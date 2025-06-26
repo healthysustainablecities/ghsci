@@ -2,3 +2,5 @@
 name = "ghsci"
 version = "0.0.0"
 description = "Global Health and Sustainable Cities Indicators software"
+readme = "README.md"
+dependencies = []
