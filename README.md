@@ -6,3 +6,5 @@ This software can be configured to support comparisons within- and between-citie
 
 This repository is for a rebuild of the software commencing in 2025, according to plans outlined here:
 https://github.com/healthysustainablecities/ghsci-software-planning
+
+Miro board sketch pad is here: https://miro.com/app/board/uXjVIkLYfCg=/?share_link_id=42390876726
