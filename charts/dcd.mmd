@@ -1,0 +1,59 @@
+---
+config:
+    layout: elk
+---
+
+classDiagram
+
+direction TB
+
+    namespace datasources {
+        
+        class Backend {
+	        +load(bounds, tags)
+        }
+        class PBFBackend {
+	        +__init__(path)
+	        +load(bounds, tags)
+        }
+      
+        class DuckDBBackend {
+            +__init__(db_path, table)
+            +load(bounds, tags)
+        }
+
+
+        class DataSource {
+            +load(**kwargs)
+        }
+        class OSMSource {
+            +__init__(backend, cfg)
+            +load(bounds, filter_expr)
+        }
+        class VectorSource {
+            +__init__(backend, cfg)
+            +load(bounds, filter_expr)
+        }
+        class RasterSource {
+            +__init__(backend, cfg)
+            +load(bounds, filter_expr)
+        }
+        class DataSourceFactory {
+            +make_datasource(cfg) DataSource
+        }
+    }
+
+	<<interface>> Backend
+	<<interface>> DataSource
+
+
+    Backend <|.. PBFBackend
+    Backend <|.. DuckDBBackend
+    DataSource <|.. OSMSource
+    DataSource <|.. VectorSource
+    DataSource <|.. RasterSource
+    OSMSource o-- Backend : backend
+    VectorSource o-- Backend : backend
+    RasterSource o-- Backend : backend
+    DataSourceFactory ..> DataSource : creates
+    DataSourceFactory ..> Backend : creates
