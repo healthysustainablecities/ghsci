@@ -5,6 +5,15 @@ build/
 dist/
 wheels/
 *.egg-info
+*.duckdb
+
+db/*
+output/*
+data/*
+working/*
+
+.DS_Store
 
 # Virtual environments
 .venv
+

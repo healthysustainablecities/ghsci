@@ -1,0 +1,14 @@
+# config.yaml
+
+OSM_dir: "osm" # where OSM extracts are stored
+output_dir: "output" # where your code writes results
+working_dir: "working" # where intermediate files are stored
+db_dir: "db" # where database files are stored
+migrations_dir: "migrations" # where migration scripts are stored
+db_url: "datastore.duckdb"
+
+debug: true # toggle verbose/logging
+
+data_dir: "data" # where raw/processed inputs live
+osm_extract_file: "Turin.osm.pbf" # OSM extract filename
+
