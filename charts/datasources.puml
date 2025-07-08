@@ -1,0 +1,98 @@
+@startuml dcd
+!pragma layout smetana
+
+skinparam packageStyle rectangle
+
+package datasources {
+    package config {
+        class BackendConfig
+        class SourceConfig
+    }
+    
+    package backends {
+        interface Backend {
+            +getCapabilities() : Set<String>
+            +load(bounds, tags)
+            +init()
+            +close()
+        }
+        
+        interface VectorBackend {
+            +loadVectorData(bounds, tags)
+        }
+        
+        interface RasterBackend {
+            +loadRasterData(bounds)
+        }
+        
+        class PBFBackend {
+            +__init__(path)
+            +load(bounds, tags)
+        }
+        
+        class DuckDBBackend {
+            +__init__(db_path, table)
+            +load(bounds, tags)
+        }
+    }
+
+    package sources {
+        interface DataSource {
+            +load(**kwargs) : Result
+            +init()
+            +close()
+            +getSupportedBackendTypes() : Set<String>
+        }
+        class OSMSource {
+            +__init__(backend, cfg)
+            +load(bounds, filter_expr)
+        }
+        class VectorSource {
+            +__init__(backend, cfg)
+            +load(bounds, filter_expr)
+        }
+        class RasterSource {
+            +__init__(backend, cfg)
+            +load(bounds, filter_expr)
+        }
+    }
+
+    package factory {
+        class BackendRegistry {
+            +register(type, builder, capabilities)
+            +getCompatibleBackends(source) : List<Backend>
+        }
+        
+        class DataSourceRegistry {
+            +register(type, builder, supportedBackendTypes)
+            +getAvailableSources()
+        }
+        
+        class DataSourceFactory {
+            +make_datasource(cfg) : DataSource
+            +make_compatible_backend(source, cfg) : Backend
+        }
+    }
+}
+
+Backend <|-- VectorBackend
+Backend <|-- RasterBackend
+VectorBackend <|.. PBFBackend
+VectorBackend <|.. DuckDBBackend
+
+DataSource <|-- OSMSource
+DataSource <|-- VectorSource
+DataSource <|-- RasterSource
+
+OSMSource o-- Backend : backend
+VectorSource o-- Backend : backend
+RasterSource o-- Backend : backend
+
+DataSourceFactory ..> DataSource : creates
+DataSourceFactory ..> Backend : creates
+
+Backend o-- BackendConfig
+DataSource o-- SourceConfig
+DataSourceFactory o-- DataSourceRegistry
+DataSourceFactory o-- BackendRegistry
+@enduml
