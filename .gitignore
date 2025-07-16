@@ -11,6 +11,7 @@ db/*
 output/*
 data/*
 working/*
+files/*
 
 .DS_Store
 
