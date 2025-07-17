@@ -22,7 +22,7 @@ def _geopandas_to_crs(data, crs):
 def _geoarrow_to_crs(data, crs):
     raise NotImplementedError("CRS transformation for geoarrow is not implemented.")
 
-@register_crs_transformer(NDARRAY)
+@register_crs_transformer("ndarray")
 def _ndarray_to_crs(data, crs):
     raise NotImplementedError("CRS transformation for raster/ndarray is not supported.")
 

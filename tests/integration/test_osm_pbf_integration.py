@@ -8,7 +8,7 @@ from ghsci.spatial.core.datasources.constants import GEOPANDAS, OSM, PBF
 @pytest.mark.integration
 def test_osm_extract_from_pbf_to_geodataframe():
     # Path to the PBF file from config
-    pbf_path = config.osm_extract_file
+    pbf_path = config.osm_extract_path
 
     # Configuration for OSMSource with PBFBackend
     options = {
