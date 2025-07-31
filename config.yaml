@@ -3,5 +3,7 @@
 data_dir: "data"
 output_dir: "output"
 osm_dir: "osm"
-osm_extract_file: "Turin.osm.pbf"
+osm_extract_file: "Moncalieri.osm.pbf"
+region: "moncalieri"
+osm_pois_file: "data/templates/osm_pois_definition.csv"
 

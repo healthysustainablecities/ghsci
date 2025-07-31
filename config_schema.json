@@ -24,6 +24,16 @@
     "osm_extract_file": {
       "type": "string",
       "description": "OSM extract filename"
+    },
+    "region": {
+      "type": "string",
+      "description": "Schema name for database organization (e.g., city name, analysis identifier)",
+      "default": "default"
+    },
+    "osm_pois_file": {
+      "type": "string",
+      "description": "Path to OSM destination definitions CSV file",
+      "default": "data/templates/osm_pois_definition.csv"
     }
   },
   "additionalProperties": false

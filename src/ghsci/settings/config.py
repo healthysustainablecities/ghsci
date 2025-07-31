@@ -12,7 +12,9 @@ class Config(BaseSettings):
     data_dir: Path = Field(default=Path("data"), title="Data Directory", description="Where raw inputs live.")  
     output_dir: Path = Field(default=Path("output"), title="Output Directory", description="Where results are written.") 
     osm_dir: Path = Field(default=Path("osm"), title="OSM Directory", description="Where OSM extracts are stored.")  
-    osm_extract_file: Path = Field(default=Path("extract.pbf"), title="OSM Extract Filename", description="OSM extract filename.") 
+    osm_extract_file: Path = Field(default=Path("extract.pbf"), title="OSM Extract Filename", description="OSM extract filename.")
+    region: str = Field(default="default", title="Region Name", description="Schema name for database organization (e.g., city name, analysis identifier).")
+    osm_pois_file: Path = Field(default=Path("data/templates/osm_pois_definition.csv"), title="OSM POIs File", description="Path to OSM POI definitions CSV file.") 
 
     def model_post_init(self, __context):
         """
@@ -21,7 +23,7 @@ class Config(BaseSettings):
         project_root = CoreConfig.PROJECT_ROOT
 
         for field in [
-            "data_dir", "output_dir"
+            "data_dir", "output_dir", "osm_pois_file"
         ]:
             value = getattr(self, field)
             

@@ -1,0 +1,108 @@
+import logging
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Union
+
+from .loaders import LOADERS
+from .filters import apply_all_filters
+
+logger = logging.getLogger(__name__)
+logger.addHandler(logging.NullHandler())
+
+
+def detect_format(path: str) -> str:
+    """
+    Detect the format key from a file path or identifier.
+    """
+    suffix = Path(path).suffix.lower()
+    if not suffix:
+        return 'osmnx_graph'
+
+    mapping = {
+        '.pbf': 'pbf',
+        '.geojson': 'geojson', '.json': 'geojson',
+        '.shp': 'shapefile',
+        '.gpkg': 'geopackage',
+        '.parquet': 'geoparquet',
+        '.csv': 'csv',
+        '.xlsx': 'excel', '.xls': 'excel',
+        '.tif': 'raster', '.tiff': 'raster',
+    }
+    return mapping.get(suffix, 'unknown')
+
+
+def validate_basic_params(path: str, fmt: str) -> None:
+    """
+    Validate that path is non-empty and format is supported.  
+    For file-based formats, also ensure the file exists.
+    """
+    if not isinstance(path, str) or not path:
+        raise ValueError("`path` must be a non-empty string")
+    if fmt not in LOADERS:
+        raise ValueError(f"Unsupported format '{fmt}'. Options: {', '.join(LOADERS.keys())}")
+    if fmt not in ('osmnx_graph', 'osmnx_features'):
+        if not Path(path).exists():
+            raise FileNotFoundError(f"File not found: {path}")
+
+
+def load(
+    path: Union[str, Dict[str, Any]],
+    format: Optional[str] = None,
+    output_format: Optional[str] = None,
+    crs: Optional[str] = None,
+    bounds: Optional[List[float]] = None,
+    tags: Optional[Dict[str, Any]] = None,
+    query: Optional[str] = None,
+    **kwargs: Any
+) -> Any:
+    """
+    Unified loader that dispatches to the correct backend and applies filters.  
+    Parameters can be provided directly or via a config dict:
+      load({ 'path': ..., 'format': ..., 'tags': ..., ... })
+    """
+    # Support dict-style config
+    if isinstance(path, dict):
+        config = path.copy()
+        path = config.pop('path')
+        format = config.pop('format', format)
+        output_format = config.pop('output_format', output_format)
+        crs = config.pop('crs', crs)
+        bounds = config.pop('bounds', bounds)
+        tags = config.pop('tags', tags)
+        query = config.pop('query', query)
+        kwargs.update(config)
+
+    fmt = format or detect_format(path)
+    validate_basic_params(path, fmt)
+
+    # Build loader keyword arguments
+    loader_kwargs: Dict[str, Any] = {}
+    if output_format is not None:
+        loader_kwargs['output_format'] = output_format
+    if tags is not None:
+        loader_kwargs['tags'] = tags
+    if bounds is not None:
+        loader_kwargs['bounds'] = tuple(bounds)
+    if crs is not None:
+        loader_kwargs['crs'] = crs
+    loader_kwargs.update(kwargs)
+
+    try:
+        data = LOADERS[fmt](path, **loader_kwargs)
+        logger.info(f"Loaded '{path}' as {fmt}")
+
+        # Apply query filters when requested (not for binary formats)
+        if query and fmt not in ('pbf', 'geoparquet', 'raster'):
+            data = apply_all_filters(data, {'query': query})
+
+        # Ensure CRS transform if needed (only if not already handled by loader)
+        # Skip if loader already handled CRS transformation or if already in target CRS
+        if crs and hasattr(data, 'to_crs') and 'crs' not in loader_kwargs:
+            # Check if CRS transformation is actually needed
+            current_crs = getattr(data, 'crs', None)
+            if current_crs is not None and str(current_crs) != str(crs):
+                data = data.to_crs(crs)
+
+        return data
+    except Exception as e:
+        logger.error(f"Error loading '{path}': {e}")
+        raise
