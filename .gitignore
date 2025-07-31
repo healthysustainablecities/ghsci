@@ -12,9 +12,20 @@ output/*
 data/*
 working/*
 files/*
+files
+working
+cache
 
 .DS_Store
-
 # Virtual environments
 .venv
+.claude
+.cache
+.vscode
+.env
+.env.*
+.pytest_cache
 
+output/*
+legacy
+examples
