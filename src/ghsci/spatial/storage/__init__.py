@@ -16,24 +16,25 @@ from .backends import (
     DataNotFoundError,
     QueryError
 )
+# Import core schemas to register them
+from . import core_schemas
+
 from .registry import (
-    StorageRegistry, 
-    register_backend, 
+    BackendRegistry,
+    register_backend,
     get_backend,
-    create,
-    list
+    create_backend as create,
+    list_backends as list
 )
 from .connection_manager import (
-    DuckDBConnectionManager,
-    get_connection_manager,
-    close_connection_manager,
+    ConnectionPool,
+    configure_connection,
+    get_connection,
+    close_connection,
+    close_all_connections,
     execute_write,
     execute_read,
-    get_connection,
-    create_table,
-    drop_table,
-    table_exists,
-    list_tables
+    connection_context
 )
 
 
@@ -98,20 +99,18 @@ __all__ = [
     "StorageError",
     "DataNotFoundError",
     "QueryError",
-    "StorageRegistry",
+    "BackendRegistry",
     "register_backend",
     "get_backend",
     "create",
     "list",
     "store_place_network",
-    "DuckDBConnectionManager",
-    "get_connection_manager",
-    "close_connection_manager",
+    "ConnectionPool",
+    "configure_connection",
+    "get_connection",
+    "close_connection",
+    "close_all_connections",
     "execute_write",
     "execute_read",
-    "get_connection",
-    "create_table",
-    "drop_table",
-    "table_exists",
-    "list_tables"
+    "connection_context"
 ]

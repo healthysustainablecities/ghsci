@@ -1,63 +1,72 @@
 """
 OSMnx utilities for network analysis.
 
-Simple, focused functions for common OSMnx operations.
+Simple, focused functions for common OSMnx operations with a modular, chainable approach.
 """
 
 import logging
-from typing import Any, Dict
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import geopandas as gpd
 import networkx as nx
 import osmnx as ox
+import pandas as pd
+import rustworkx as rx
+import numpy as np
 
-from ghsci.spatial.storage.backends import DuckDBBackend, StorageBackend
-from ghsci.spatial.utils.spatial_projections import get_optimal_crs
 from ghsci.settings import config
+from ghsci.spatial.datasources import load
+from ghsci.spatial.storage.backends import DuckDBBackend, StorageBackend
 
 logger = logging.getLogger(__name__)
 
+# Configuration constants
+DEFAULT_TOLERANCE = 12.0  # meters
+DEFAULT_NETWORK_TYPE = "walk"
+DEFAULT_CENTRALITY_MEASURES = ['degree', 'betweenness']
+MAX_EIGENVECTOR_ITERATIONS = 1000
+CENTRALITY_THRESHOLD = 0.1
 
-def _generate_area_name(name: str) -> str:
-    """Generate database-safe area name from human-readable name."""
-    return name.replace(", ", "_").replace(" ", "_").lower()
 
-
-def consolidate_intersections(graph: nx.MultiDiGraph, tolerance: float = 12.0, **kwargs) -> gpd.GeoDataFrame:
-    """Consolidate network intersections with automatic CRS handling."""
-
-    optimal_crs = get_optimal_crs(graph, "distance")
-    original_crs = str(graph.graph.get('crs', 'EPSG:4326'))
+def consolidate_intersections(graph: nx.MultiDiGraph, tolerance: float = DEFAULT_TOLERANCE, **kwargs) -> gpd.GeoDataFrame:
+    """Consolidate network intersections."""
+    if not isinstance(graph, nx.MultiDiGraph):
+        raise TypeError("Graph must be a NetworkX MultiDiGraph")
+    if tolerance <= 0:
+        raise ValueError("Tolerance must be positive")
+    if not graph.nodes():
+        return gpd.GeoDataFrame(columns=['geometry'])
     
-    if optimal_crs != original_crs:
-        projected_graph = ox.project_graph(graph, to_crs=optimal_crs)
-        intersections = ox.consolidate_intersections(projected_graph, tolerance=tolerance, **kwargs)
-        gdf = gpd.GeoDataFrame(intersections, columns=['geometry'])
-        return gdf.set_crs(optimal_crs).to_crs(original_crs)
-    else:
+    try:
         intersections = ox.consolidate_intersections(graph, tolerance=tolerance, **kwargs)
-        gdf = gpd.GeoDataFrame(intersections, columns=['geometry'])
-        return gdf.set_crs(original_crs) if original_crs != 'EPSG:4326' else gdf
+        if len(intersections) == 0:
+            return gpd.GeoDataFrame(columns=['geometry'])
+        return gpd.GeoDataFrame(intersections, columns=['geometry']).set_geometry('geometry')
+    except Exception:
+        return gpd.GeoDataFrame(columns=['geometry'])
 
 
-def extract_components(graph: nx.MultiDiGraph, include_intersections: bool = True, tolerance: float = 12.0) -> Dict[str, Any]:
-    """Extract network components (nodes, edges, intersections)."""
+def extract_components(graph: nx.MultiDiGraph) -> Tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
+    """Extract network nodes and edges as GeoDataFrames."""
+    if not graph.nodes():
+        return gpd.GeoDataFrame(), gpd.GeoDataFrame()
+    
     nodes_gdf, edges_gdf = ox.graph_to_gdfs(graph)
-    
-    result = {
-        'nodes': nodes_gdf,
-        'edges': edges_gdf,
-        'stats': ox.basic_stats(graph)
-    }
-    
-    if include_intersections:
-        result['intersections'] = consolidate_intersections(graph, tolerance=tolerance)
-    
-    return result
+    return nodes_gdf, edges_gdf
 
 
-def analyze_connectivity(graph: nx.MultiDiGraph, tolerance: float = 12.0) -> Dict[str, Any]:
+def analyze_connectivity(graph: nx.MultiDiGraph, tolerance: float = DEFAULT_TOLERANCE) -> Dict[str, Any]:
     """Analyze network connectivity metrics."""
+    if not graph.nodes():
+        return {
+            'total_intersections': 0,
+            'intersection_density': 0,
+            'network_density': 0,
+            'connectivity_ratio': 0,
+            'basic_stats': {},
+            'intersections': gpd.GeoDataFrame()
+        }
+    
     basic_stats = ox.basic_stats(graph)
     intersections = consolidate_intersections(graph, tolerance=tolerance)
     
@@ -69,109 +78,213 @@ def analyze_connectivity(graph: nx.MultiDiGraph, tolerance: float = 12.0) -> Dic
         'intersection_density': total_intersections / street_density if street_density > 0 else 0,
         'network_density': street_density,
         'connectivity_ratio': basic_stats.get('intersection_density', 0),
-        'basic_stats': basic_stats
+        'basic_stats': basic_stats,
+        'intersections': intersections
     }
 
 
-def _store_network_components(components: Dict[str, Any], backend: StorageBackend, 
-                            area_name: str, include_intersections: bool = True) -> Dict[str, Any]:
-    """Internal helper to store network components with consistent format."""
+def store_network(graph: nx.MultiDiGraph, backend: StorageBackend = None, 
+                 area_name: str = None) -> Dict[str, Any]:
+    """Store OSMnx network in storage backend."""
+    if graph is None:
+        raise ValueError("Graph cannot be None")
     
-    # Store components
-    backend.store(components['nodes'], f"{area_name}_nodes")
-    backend.store(components['edges'], f"{area_name}_edges")
-    
-    stored_tables = {
-        'nodes': f"{area_name}_nodes",
-        'edges': f"{area_name}_edges"
-    }
-    
-    if include_intersections and 'intersections' in components:
-        backend.store(components['intersections'], f"{area_name}_intersections")
-        stored_tables['intersections'] = f"{area_name}_intersections"
-    
-    # Calculate totals
-    total_nodes = len(components['nodes'])
-    total_edges = len(components['edges'])
-    total_intersections = len(components.get('intersections', []))
-    
-    return {
-        'tables': stored_tables,
-        'summary': {
-            'total_nodes': total_nodes,
-            'total_edges': total_edges,
-            'total_intersections': total_intersections,
-            'area_name': area_name,
-            'status': 'Success'
-        }
-    }
-
-
-def store_network(graph: nx.MultiDiGraph, backend: StorageBackend = None, area_name: str = None, 
-                 include_intersections: bool = True, 
-                 tolerance: float = 12.0) -> Dict[str, Any]:
-    """Store network components in database.
-    
-    Args:
-        graph: NetworkX graph to store
-        backend: Storage backend (defaults to DuckDBBackend)
-        area_name: Base name for stored tables (auto-generated from graph_name if None)
-        graph_name: Name for the graph (used to generate area_name if area_name is None)
-        include_intersections: Whether to include intersection analysis
-        tolerance: Intersection consolidation tolerance
-        
-    Returns:
-        Dict with storage results and summary
-    """
     backend = backend or DuckDBBackend()
     
-    # Generate area name if not provided
-    if area_name is None:
-        area_name = _generate_area_name(config.region)
+    # Extract components
+    nodes_gdf, edges_gdf = extract_components(graph)
     
-    components = extract_components(graph, include_intersections, tolerance)
-    return _store_network_components(components, backend, area_name, include_intersections)
+    if nodes_gdf.empty or edges_gdf.empty:
+        logger.warning("Empty graph components")
+        return {
+            'nodes': 0,
+            'edges': 0,
+            'area_name': area_name,
+            'status': 'empty'
+        }
+    
+    # Store components
+    prefix = f"{area_name}_" if area_name else ""
+    
+    try:
+        backend.store(nodes_gdf.reset_index(), f"{prefix}nodes", data_type="geodataframe")
+        backend.store(edges_gdf.reset_index(), f"{prefix}edges", data_type="geodataframe")
+        
+        return {
+            'nodes': len(nodes_gdf),
+            'edges': len(edges_gdf),
+            'area_name': area_name,
+            'status': 'success'
+        }
+    except Exception as e:
+        logger.error(f"Failed to store network: {e}")
+        return {
+            'nodes': 0,
+            'edges': 0,
+            'area_name': area_name,
+            'status': 'error',
+            'error': str(e)
+        }
 
 
 def store_place_network(place: str, backend: StorageBackend = None, area_name: str = None, 
-                       network_type: str = "walk", include_intersections: bool = True, 
-                       tolerance: float = 12.0, **kwargs) -> Dict[str, Any]:
-    """Load network from place and store components.
+                       network_type: str = "walk", **kwargs) -> Dict[str, Any]:
+    """Download and store place network using OSMnx."""
+    if not place:
+        raise ValueError("Place name is required")
     
-    Args:
-        place: Place name (e.g., "Rome, Italy")
-        backend: Storage backend (defaults to DuckDBBackend)
-        area_name: Base name for stored tables (auto-generated from place if None)
-        network_type: OSMnx network type ("walk", "drive", "bike", etc.)
-        include_intersections: Whether to include intersection analysis
-        tolerance: Intersection consolidation tolerance
-        **kwargs: Additional parameters for network loading
+    backend = backend or DuckDBBackend()
+    area_name = area_name or place.replace(", ", "_").replace(" ", "_")
+    
+    try:
+        # Load graph using the enhanced loader with caching
+        from ..datasources.loaders import load_osmnx_graph
+        graph = load_osmnx_graph(place, network_type=network_type, **kwargs)
         
-    Returns:
-        Dict with storage results and summary
-    """
-    from ghsci.spatial.datasources import load
-    
-    # Load network
-    graph = load(place, format="osmnx", network_type=network_type, **kwargs)
-    
-    # Generate area name if not provided
-    if area_name is None:
-        area_name = _generate_area_name(place)
-    
-    # Store using shared logic
-    return store_network(graph, backend, area_name, include_intersections, tolerance)
+        if graph is None or not graph.nodes():
+            return {
+                'nodes': 0,
+                'edges': 0,
+                'area_name': area_name,
+                'status': 'no_data'
+            }
+        
+        # Store the network
+        return store_network(graph, backend, area_name)
+        
+    except Exception as e:
+        logger.error(f"Failed to download/store place network for {place}: {e}")
+        return {
+            'nodes': 0,
+            'edges': 0,
+            'area_name': area_name,
+            'status': 'error',
+            'error': str(e)
+        }
 
 
-def load_and_analyze(place: str, network_type: str = "walk", tolerance: float = 12.0, **kwargs) -> Dict[str, Any]:
-    """Load network and analyze connectivity."""
-    from ghsci.spatial.datasources import load
-    
-    graph = load(place, format="osmnx", network_type=network_type, **kwargs)
-    connectivity = analyze_connectivity(graph, tolerance)
-    
-    return {
-        'graph': graph,
-        'connectivity': connectivity,
-        'intersections': consolidate_intersections(graph, tolerance)
-    }    
+def load_nxgraph(type: str = None, schema: str = None, backend: StorageBackend = None, 
+                 crs: str = None) -> nx.MultiDiGraph:
+    """Load graph from storage backend into NetworkX format."""
+    try:
+        if backend is None:
+            backend = DuckDBBackend()
+        
+        if type is None:
+            prefix = ""
+        else:
+            prefix = f"{type.replace(' ', '_').lower()}_"
+        
+        nodes_df = backend.retrieve(f"{prefix}nodes", schema=schema)
+        edges_df = backend.retrieve(f"{prefix}edges", schema=schema)
+        
+        if nodes_df.empty or edges_df.empty:
+            logger.warning("No data found in storage")
+            return nx.MultiDiGraph()
+        
+        # Convert to NetworkX graph
+        G = nx.MultiDiGraph()
+        
+        # Add nodes
+        for _, node_row in nodes_df.iterrows():
+            node_id = node_row.get('osmid', node_row.name)
+            node_data = {}
+            
+            # Add coordinates if available
+            for coord_col in ['y', 'x', 'lat', 'lon']:
+                if coord_col in node_row and pd.notna(node_row[coord_col]):
+                    node_data[coord_col] = float(node_row[coord_col])
+            
+            G.add_node(node_id, **node_data)
+        
+        # Add edges
+        for _, edge_row in edges_df.iterrows():
+            u = edge_row.get('u')
+            v = edge_row.get('v')
+            key = edge_row.get('key', 0)
+            
+            if u is not None and v is not None:
+                edge_data = {}
+                
+                # Add edge attributes
+                for col in ['osmid', 'oneway', 'length']:
+                    if col in edge_row and pd.notna(edge_row[col]):
+                        if col == 'length':
+                            edge_data[col] = float(edge_row[col])
+                        elif col == 'oneway':
+                            edge_data[col] = bool(edge_row[col])
+                        else:
+                            edge_data[col] = str(edge_row[col])
+                
+                G.add_edge(u, v, key=key, **edge_data)
+        
+        return G
+        
+    except Exception as e:
+        logger.error(f"Error loading graph from storage: {e}")
+        return nx.MultiDiGraph()
+
+
+def load_pygraph(type: str = None, schema: str = None, backend: StorageBackend = None) -> rx.PyGraph:
+    """Load graph from storage backend into rustworkx format."""
+    try:
+        if backend is None:
+            backend = DuckDBBackend()
+        
+        if type is None:
+            prefix = ""
+        else:
+            prefix = f"{type.replace(' ', '_').lower()}_"
+        
+        nodes_df = backend.retrieve(f"{prefix}nodes", schema=schema)
+        edges_df = backend.retrieve(f"{prefix}edges", schema=schema)
+        
+        if nodes_df.empty or edges_df.empty:
+            logger.warning("No data found in storage")
+            return rx.PyGraph()
+        
+        # Convert to rustworkx graph
+        rw_graph = rx.PyGraph()
+        rw_graph.add_nodes_from(range(len(nodes_df)))
+        
+        # Build node map
+        node_map = {osmid: idx for idx, osmid in enumerate(nodes_df['osmid'])}
+        
+        # Add node data
+        for i, (_, node_row) in enumerate(nodes_df.iterrows()):
+            node_data = {'osmid': int(node_row['osmid'])}
+            
+            # Add coordinates if available
+            for coord_col in ['y', 'x', 'lat', 'lon']:
+                if coord_col in node_row and pd.notna(node_row[coord_col]):
+                    node_data[coord_col] = float(node_row[coord_col])
+            
+            rw_graph[i] = node_data
+        
+        # Add edges
+        for _, edge_row in edges_df.iterrows():
+            source = edge_row['u']
+            target = edge_row['v']
+            
+            if source in node_map and target in node_map:
+                edge_data = {}
+                
+                # Add edge attributes
+                for col in ['key', 'osmid', 'oneway', 'length']:
+                    if col in edge_row:
+                        if col == 'key':
+                            edge_data[col] = int(edge_row[col]) if pd.notna(edge_row[col]) else 0
+                        elif col == 'length':
+                            edge_data[col] = float(edge_row[col]) if pd.notna(edge_row[col]) else 0.0
+                        elif col == 'oneway':
+                            edge_data[col] = bool(edge_row[col]) if pd.notna(edge_row[col]) else True
+                        else:
+                            edge_data[col] = str(edge_row[col]) if pd.notna(edge_row[col]) else ''
+                
+                rw_graph.add_edge(node_map[source], node_map[target], edge_data)
+        
+        return rw_graph
+        
+    except Exception as e:
+        logger.error(f"Error loading graph from storage: {e}")
+        return rx.PyGraph() 

@@ -30,3 +30,4 @@ output/*
 legacy
 examples
 sample_points.py
+uv.lock

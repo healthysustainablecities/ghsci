@@ -7,6 +7,7 @@ Simple, direct functions for PBF and OSMnx data loading/storage.
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 import geopandas as gpd
+import pandas as pd
 
 from ..datasources import load
 from ..storage.backends import StorageBackend, DuckDBBackend

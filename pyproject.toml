@@ -19,6 +19,7 @@ dependencies = [
     "geoarrow-pyarrow>=0.1.2",
     "matplotlib>=3.10.3",
     "fiona>=1.10.1",
+    "rustworkx>=0.16.0",
 ]
 
 [project.optional-dependencies]

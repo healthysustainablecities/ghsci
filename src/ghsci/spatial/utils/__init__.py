@@ -11,7 +11,6 @@ from .osmnx import (
     extract_components,
     analyze_connectivity,
     store_network,
-    load_and_analyze,
     store_place_network,
 )
 
@@ -40,6 +39,15 @@ from .pois import (
     extract_shops,
 )
 
+# Import sample points utilities
+from .sample_points import (
+    generate_sample_points,
+    filter_by_boundary,
+    filter_by_open_spaces,
+    extract_population_values,
+    filter_by_population,
+)
+
 # Global convenience instance
 projection_manager = SpatialProjectionManager()
 
@@ -49,7 +57,6 @@ __all__ = [
     "extract_components", 
     "analyze_connectivity",
     "store_network",
-    "load_and_analyze",
     "store_place_network",
     
     # Spatial projections
@@ -73,4 +80,11 @@ __all__ = [
     "extract_schools", 
     "extract_hospitals",
     "extract_shops",
+    
+    # Sample points utilities
+    "generate_sample_points",
+    "filter_by_boundary",
+    "filter_by_open_spaces",
+    "extract_population_values",
+    "filter_by_population",
 ]

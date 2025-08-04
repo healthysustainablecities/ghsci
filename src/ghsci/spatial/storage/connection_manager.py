@@ -1,228 +1,225 @@
 """
-DuckDB Connection Manager - Singleton Pattern
+DuckDB Connection Manager - Connection Pool Pattern
 
-Provides centralized DuckDB connection management across the project.
-Supports a single connection for all operations.
-This is the SINGLE source of truth for all DuckDB connections in the project.
+Manages DuckDB connections with configurable parameters and resource handling.
 """
 
-import threading
 import logging
-import os
-from typing import Optional, Dict, Any, List
+import contextlib
+from typing import Optional, Dict, Any, List, Iterator, Callable, TypeVar
 from pathlib import Path
+from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
-class DuckDBConnectionManager:
-    """
-    Singleton DuckDB connection manager.
+# Connection parameters constants
+DEFAULT_MAX_MEMORY = '8GB'
+DEFAULT_THREADS = 4
+DEFAULT_AUTO_LOAD_SPATIAL = True
+DEFAULT_AUTO_LOAD_GEOARROW = True
+DEFAULT_CONNECTION_TIMEOUT = 30
+
+# Type variable for generics
+T = TypeVar('T')
+
+class ConfigurationError(Exception):
+    """Raised when connection configuration is invalid."""
+    pass
+
+@dataclass
+class ConnectionConfig:
+    """Connection configuration with validation."""
+    db_url: str = ":memory:"
+    max_memory: str = DEFAULT_MAX_MEMORY
+    threads: int = DEFAULT_THREADS
+    auto_load_spatial: bool = DEFAULT_AUTO_LOAD_SPATIAL
+    auto_load_geoarrow: bool = DEFAULT_AUTO_LOAD_GEOARROW
+    connection_timeout: int = DEFAULT_CONNECTION_TIMEOUT
     
-    Manages a single DuckDB connection for all operations.
-    This is the ONLY way to create DuckDB connections in the project.
-    """
-    
-    _instance = None
-    _lock = threading.Lock()
-    
-    def __new__(cls, *args, **kwargs):
-        if cls._instance is None:
-            with cls._lock:
-                if cls._instance is None:
-                    cls._instance = super().__new__(cls)
-                    cls._instance._initialized = False
-        return cls._instance
-    
-    def __init__(self, db_path: Optional[str] = None, **config):
-        if self._initialized:
-            return
-        with self._lock:
-            if self._initialized:
-                return
-            self._initialized = True
-            self._db_path = db_path or ":memory:"
-            self._config = config
-            self._connection = None
-            self.max_memory = config.get('max_memory', '8GB')
-            self.threads = config.get('threads', 4)
-            self.auto_load_spatial = config.get('auto_load_spatial', True)
-            self.auto_load_geoarrow = config.get('auto_load_geoarrow', True)
-            self.connection_timeout = config.get('connection_timeout', 30)
-            self._closed = False
-            self._initialization_error = None
-            if self._db_path != ":memory:":
-                self._ensure_db_directory()
-            logger.info(f"DuckDB Connection Manager initialized with path: {self._db_path}")
+    def __post_init__(self):
+        """Validate configuration after initialization."""
+        if not isinstance(self.threads, int) or self.threads <= 0:
+            raise ConfigurationError("'threads' must be a positive integer")
+            
+        if not isinstance(self.max_memory, str):
+            raise ConfigurationError("'max_memory' must be a string (e.g., '8GB')")
+            
+        if not isinstance(self.connection_timeout, (int, float)) or self.connection_timeout <= 0:
+            raise ConfigurationError("'connection_timeout' must be a positive number")
+            
+        # Ensure the directory exists
+        if self.db_url != ":memory:":
+            self._ensure_db_directory()
     
     def _ensure_db_directory(self):
+        """Ensure the database directory exists."""
         try:
-            db_path = Path(self._db_path)
+            db_path = Path(self.db_url)
             if db_path.suffix:
                 db_path.parent.mkdir(parents=True, exist_ok=True)
             else:
                 db_path.mkdir(parents=True, exist_ok=True)
         except Exception as e:
             logger.warning(f"Could not ensure database directory exists: {e}")
+
+
+class ConnectionPool:
+    """
+    Pool of DuckDB connections.
+    Manages connections with different configurations.
+    """
     
-    @property
-    def db_path(self) -> str:
-        return self._db_path
+    def __init__(self):
+        """Initialize connection pool."""
+        self._connections: Dict[str, Any] = {}
+        self._configs: Dict[str, ConnectionConfig] = {}
     
-    @property
-    def is_closed(self) -> bool:
-        return self._closed
+    def get_connection(self, name: str = "default") -> Any:
+        """Get or create a connection by name."""
+        if name not in self._configs:
+            raise ConfigurationError(f"No connection configuration for '{name}'")
+            
+        if name not in self._connections or self._connections[name] is None:
+            self._connections[name] = self._create_connection(name)
+            
+        return self._connections[name]
     
-    @property
-    def has_initialization_error(self) -> bool:
-        return self._initialization_error is not None
+    def configure(self, name: str = "default", **config) -> None:
+        """Configure a connection with specified parameters."""
+        # Extract db_url from config or use default
+        db_url = config.pop("db_url", ":memory:")
+        
+        # Create and validate connection configuration
+        self._configs[name] = ConnectionConfig(db_url=db_url, **config)
+        
+        # Close existing connection if any
+        self.close(name)
+        
+        logger.info(f"Connection '{name}' configured with URL: {db_url}")
     
-    def get_connection(self):
-        if self._closed:
-            raise RuntimeError("Connection manager is closed")
-        if self._initialization_error:
-            raise RuntimeError(f"Connection manager has initialization error: {self._initialization_error}")
-        if self._connection is None:
-            try:
-                self._connection = self._create_connection()
-                logger.info("DuckDB connection created")
-            except Exception as e:
-                self._initialization_error = str(e)
-                raise RuntimeError(f"Failed to create DuckDB connection: {e}")
-        return self._connection
-    
-    def _create_connection(self):
+    def _create_connection(self, name: str) -> Any:
+        """Create connection based on configuration."""
         try:
             import duckdb
-            connection = duckdb.connect(self._db_path)
-            connection.execute(f"SET memory_limit='{self.max_memory}'")
-            connection.execute(f"SET threads={self.threads}")
-            if self.auto_load_spatial:
+            
+            config = self._configs[name]
+            connection = duckdb.connect(config.db_url)
+            
+            # Apply configuration settings
+            connection.execute(f"SET memory_limit='{config.max_memory}'")
+            connection.execute(f"SET threads={config.threads}")
+            
+            # Load spatial extension if configured
+            if config.auto_load_spatial:
                 try:
                     connection.execute("INSTALL spatial")
                     connection.execute("LOAD spatial")
-                    logger.debug("Spatial extension loaded for this connection")
+                    logger.debug(f"Spatial extension loaded for connection '{name}'")
                 except Exception as e:
                     logger.warning(f"Could not load spatial extension: {e}")
-            if self.auto_load_geoarrow and self.auto_load_spatial:
+            
+            # Load GeoArrow extensions if configured
+            if config.auto_load_geoarrow and config.auto_load_spatial:
                 try:
                     connection.execute("CALL register_geoarrow_extensions()")
-                    logger.debug("GeoArrow extensions registered for this connection")
+                    logger.debug(f"GeoArrow extensions registered")
                 except Exception as e:
                     logger.warning(f"Could not register GeoArrow extensions: {e}")
-            elif self.auto_load_geoarrow and not self.auto_load_spatial:
-                logger.warning("GeoArrow extensions require spatial extension to be loaded first")
+            
+            logger.info(f"Created connection '{name}'")
             return connection
+            
         except ImportError:
             raise ImportError("duckdb required. Install with: pip install duckdb")
         except Exception as e:
-            raise RuntimeError(f"Failed to create DuckDB connection: {str(e)}")
+            raise RuntimeError(f"Failed to create connection: {e}")
     
-    def close(self):
-        if self._closed:
-            return
-        self._closed = True
-        if self._connection is not None:
+    def close(self, name: str = "default") -> None:
+        """Close a specific connection."""
+        if name in self._connections and self._connections[name] is not None:
             try:
-                self._connection.close()
-                self._connection = None
-                logger.info("DuckDB connection closed")
+                self._connections[name].close()
+                self._connections[name] = None
+                logger.info(f"Closed connection '{name}'")
             except Exception as e:
-                logger.warning(f"Error closing DuckDB connection: {e}")
+                logger.warning(f"Error closing connection: {e}")
     
-    def get_connection_stats(self) -> Dict[str, Any]:
-        return {
-            'db_path': self._db_path,
-            'connection_active': self._connection is not None,
-            'extensions_configured': {
-                'auto_load_spatial': self.auto_load_spatial,
-                'auto_load_geoarrow': self.auto_load_geoarrow
-            },
-            'configuration': {
-                'max_memory': self.max_memory,
-                'threads': self.threads
-            },
-            'is_closed': self._closed,
-            'has_initialization_error': self.has_initialization_error,
-            'initialization_error': self._initialization_error
-        }
+    def close_all(self) -> None:
+        """Close all connections in the pool."""
+        for name in list(self._connections.keys()):
+            self.close(name)
     
-    def execute(self, sql: str, parameters: Optional[tuple] = None):
-        connection = self.get_connection()
+    def execute(self, sql: str, parameters: Optional[tuple] = None, name: str = "default") -> Any:
+        """Execute SQL on specified connection."""
+        conn = self.get_connection(name)
         if parameters:
-            return connection.execute(sql, parameters)
-        else:
-            return connection.execute(sql)
+            return conn.execute(sql, parameters)
+        return conn.execute(sql)
     
-    def execute_write(self, sql: str, parameters: Optional[tuple] = None):
-        """Execute a write operation."""
-        return self.execute(sql, parameters)
-    
-    def execute_read(self, sql: str, parameters: Optional[tuple] = None):
-        """Execute a read operation."""
-        return self.execute(sql, parameters)
-    
-    def __enter__(self):
+    def __enter__(self) -> 'ConnectionPool':
+        """Enter context manager."""
         return self
     
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        self.close()
-    
-    def __del__(self):
-        try:
-            if not self._closed:
-                self.close()
-        except:
-            pass
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        """Close all connections when exiting context."""
+        self.close_all()
 
-# Global instance for easy access
-_connection_manager: Optional[DuckDBConnectionManager] = None
 
-def get_connection_manager(db_path: Optional[str] = None, **config) -> DuckDBConnectionManager:
-    global _connection_manager
-    if _connection_manager is None:
-        _connection_manager = DuckDBConnectionManager(db_path, **config)
-    return _connection_manager
+# Module-level connection pool
+_pool = ConnectionPool()
 
-def close_connection_manager():
-    global _connection_manager
-    if _connection_manager is not None:
-        _connection_manager.close()
-        _connection_manager = None
-        # Reset the singleton instance for testing purposes
-        DuckDBConnectionManager._instance = None
 
-def execute_write(sql: str, parameters: Optional[tuple] = None):
-    manager = get_connection_manager()
-    return manager.execute(sql, parameters)
+# Public API functions for connection management only
+def configure_connection(name: str = "default", **config) -> None:
+    """Configure a connection with parameters."""
+    _pool.configure(name, **config)
 
-def execute_read(sql: str, parameters: Optional[tuple] = None):
-    manager = get_connection_manager()
-    return manager.execute(sql, parameters)
 
-def get_connection():
-    manager = get_connection_manager()
-    return manager.get_connection()
+def get_connection(name: str = "default") -> Any:
+    """Get a connection from the pool."""
+    return _pool.get_connection(name)
 
-def create_table(table_name: str, schema: str):
-    sql = "CREATE TABLE IF NOT EXISTS " + table_name + " (" + schema + ")"
-    return execute_write(sql)
 
-def drop_table(table_name: str):
-    sql = "DROP TABLE IF EXISTS " + table_name
-    return execute_write(sql)
+def close_connection(name: str = "default") -> None:
+    """Close a specific connection."""
+    _pool.close(name)
 
-def table_exists(table_name: str) -> bool:
-    sql = """
-        SELECT COUNT(*) 
-        FROM information_schema.tables 
-        WHERE table_name = ?
-    """
-    result = execute_read(sql, (table_name,))
-    count = result.fetchone()
-    return count[0] > 0 if count else False
 
-def list_tables() -> List[str]:
-    sql = "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'"
-    result = execute_read(sql)
-    df = result.fetchdf()
-    return df['table_name'].tolist() if not df.empty else [] 
+def close_all_connections() -> None:
+    """Close all connections in the pool."""
+    _pool.close_all()
+
+
+def execute(sql: str, parameters: Optional[tuple] = None, name: str = "default") -> Any:
+    """Execute SQL statement."""
+    return _pool.execute(sql, parameters, name)
+
+
+def execute_write(sql: str, parameters: Optional[tuple] = None, name: str = "default") -> Any:
+    """Execute write operation."""
+    return execute(sql, parameters, name)
+
+
+def execute_read(sql: str, parameters: Optional[tuple] = None, name: str = "default") -> Any:
+    """Execute read operation."""
+    return execute(sql, parameters, name)
+
+
+@contextlib.contextmanager
+def connection_context(name: str = "default") -> Iterator[Any]:
+    """Provide connection as context manager."""
+    try:
+        conn = get_connection(name)
+        yield conn
+    finally:
+        # Connections are managed by the pool, not closed here
+        pass
+
+
+def with_connection(func: Callable[..., T]) -> Callable[..., T]:
+    """Decorator to provide a connection to a function."""
+    def wrapper(*args, name: str = "default", **kwargs):
+        with connection_context(name) as conn:
+            return func(conn, *args, **kwargs)
+    return wrapper
+

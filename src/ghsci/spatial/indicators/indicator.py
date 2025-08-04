@@ -6,6 +6,7 @@ import geopandas as gpd
 import xarray as xr
 import numpy as np
 from pathlib import Path
+from typing import Optional, Tuple, Any
 
 # Spatial units imports not used in this file - removed to avoid confusion
 from ..storage.backends import StorageBackend, DuckDBBackend
@@ -132,37 +133,6 @@ class Indicator:
         
         logger.info(f"Exported {self.name} results to database table: {table}")
     
-    def compute_and_store(
-        self,
-        layers: Dict[str, Any],
-        backend=None,
-        table_name: Optional[str] = None,
-        **kwargs
-    ) -> Dict[str, Any]:
-        """Compute indicator and store results."""
-        result = self.compute(layers, **kwargs)
-        
-        if backend is None:
-            backend = DuckDBBackend()
-        elif not isinstance(backend, StorageBackend):
-            raise ValueError("backend must be a StorageBackend instance")
-        
-        table = table_name or f"{self.name}_results"
-        backend.store(result, table)
-        
-        return {
-            "result": result,
-            "storage": {
-                "table": table,
-                "rows": len(result) if hasattr(result, '__len__') else 1,
-                "summary": {
-                    "indicator_name": self.name,
-                    "total_units": len(result) if hasattr(result, '__len__') else 1,
-                    "table": table,
-                    "status": "Success"
-                }
-            }
-        }
     
     def _validate_layers(self, layers: Dict[str, Any]) -> None:
         """Validate required layers."""
@@ -217,6 +187,26 @@ class Indicator:
             "default_crs": self.default_crs
         }
     
+    def plot(
+        self, 
+        result: Union[gpd.GeoDataFrame, xr.DataArray],
+        figsize: Tuple[int, int] = (10, 8),
+        title: Optional[str] = None,
+        save_path: Optional[str] = None,
+        **kwargs
+    ) -> None:
+        """
+        Plot indicator results.
+        
+        Args:
+            result: The computed indicator result
+            figsize: Figure size as (width, height)
+            title: Plot title (uses indicator name if None)
+            save_path: Path to save the plot (optional)
+            **kwargs: Additional plotting parameters
+        """
+        raise NotImplementedError(f"Plot method not implemented for {self.__class__.__name__}")
+    
     def __repr__(self) -> str:
         """String representation."""
         return f"Indicator(name='{self.name}', units='{self.units}')"
@@ -232,6 +222,67 @@ class VectorIndicator(Indicator):
     ) -> gpd.GeoDataFrame:
         """Compute indicator values with vector spatial units."""
         return super().compute(layers, **kwargs)
+    
+    def plot(
+        self, 
+        result: gpd.GeoDataFrame,
+        figsize: Tuple[int, int] = (10, 8),
+        title: Optional[str] = None,
+        save_path: Optional[str] = None,
+        column: Optional[str] = None,
+        cmap: str = "viridis",
+        **kwargs
+    ) -> None:
+        """
+        Plot vector indicator results.
+        
+        Args:
+            result: The computed GeoDataFrame result
+            figsize: Figure size as (width, height)
+            title: Plot title (uses indicator name if None)
+            save_path: Path to save the plot (optional)
+            column: Column to use for coloring (uses first numeric column if None)
+            cmap: Colormap for the plot
+            **kwargs: Additional plotting parameters
+        """
+        try:
+            import matplotlib.pyplot as plt
+        except ImportError:
+            raise ImportError("matplotlib is required for plotting. Install with 'pip install matplotlib'")
+        
+        if title is None:
+            title = f"{self.name} - {self.units}"
+        
+        # Determine which column to plot
+        if column is None:
+            # Find first numeric column that's not geometry
+            numeric_cols = result.select_dtypes(include=[np.number]).columns
+            if len(numeric_cols) > 0:
+                column = numeric_cols[0]
+            else:
+                raise ValueError("No numeric columns found for plotting")
+        
+        fig, ax = plt.subplots(1, 1, figsize=figsize)
+        
+        # Plot the choropleth
+        result.plot(
+            column=column,
+            ax=ax,
+            cmap=cmap,
+            legend=True,
+            legend_kwds={'label': f"{column} ({self.units})"},
+            **kwargs
+        )
+        
+        ax.set_title(title)
+        ax.set_xlabel("Longitude")
+        ax.set_ylabel("Latitude")
+        
+        if save_path:
+            plt.savefig(save_path, dpi=150, bbox_inches='tight')
+            logger.info(f"Plot saved to: {save_path}")
+        
+        plt.show()
 
 
 class RasterIndicator(Indicator):
@@ -244,3 +295,55 @@ class RasterIndicator(Indicator):
     ) -> xr.DataArray:
         """Compute indicator values with raster spatial units."""
         return super().compute(layers, **kwargs)
+    
+    def plot(
+        self, 
+        result: xr.DataArray,
+        figsize: Tuple[int, int] = (10, 8),
+        title: Optional[str] = None,
+        save_path: Optional[str] = None,
+        cmap: str = "viridis",
+        aspect: str = "equal",
+        **kwargs
+    ) -> None:
+        """
+        Plot raster indicator results.
+        
+        Args:
+            result: The computed DataArray result
+            figsize: Figure size as (width, height)
+            title: Plot title (uses indicator name if None)
+            save_path: Path to save the plot (optional)
+            cmap: Colormap for the plot
+            aspect: Aspect ratio for the plot
+            **kwargs: Additional plotting parameters
+        """
+        try:
+            import matplotlib.pyplot as plt
+        except ImportError:
+            raise ImportError("matplotlib is required for plotting. Install with 'pip install matplotlib'")
+        
+        if title is None:
+            title = f"{self.name} - {self.units}"
+        
+        fig, ax = plt.subplots(1, 1, figsize=figsize)
+        
+        # Plot the raster data
+        im = ax.imshow(
+            result.values,
+            cmap=cmap,
+            aspect=aspect,
+            **kwargs
+        )
+        
+        # Add colorbar
+        cbar = plt.colorbar(im, ax=ax)
+        cbar.set_label(f"{self.units}")
+        
+        ax.set_title(title)
+        
+        if save_path:
+            plt.savefig(save_path, dpi=150, bbox_inches='tight')
+            logger.info(f"Plot saved to: {save_path}")
+        
+        plt.show()

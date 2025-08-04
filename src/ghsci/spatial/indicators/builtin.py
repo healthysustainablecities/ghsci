@@ -65,8 +65,7 @@ def _walkable_street_density_raster(layers: Dict[str, LayerType], **params) -> x
         if extract_components is None:
             raise ImportError("ghsci.spatial.utils.osmnx.extract_components is required")
         
-        components = extract_components(network_graph, include_intersections=False)
-        streets_gdf = components["edges"]
+        nodes_gdf, streets_gdf = extract_components(network_graph)
         bounds = streets_gdf.total_bounds
     
     # Create spatial units automatically based on data bounds
