@@ -7,9 +7,6 @@ including OSMnx operations, CRS handling, PBF storage, and spatial projections.
 
 # Import utilities for easy access
 from .osmnx import (
-    consolidate_intersections,
-    extract_components,
-    analyze_connectivity,
     store_network,
     store_place_network,
 )
@@ -31,21 +28,18 @@ from .osm import (
 
 # Import POI utilities
 from .pois import (
-    extract_pois,
-    extract_restaurants,
-    extract_cafes,
-    extract_schools,
-    extract_hospitals,
-    extract_shops,
+    extract_pois_from_duckdb,
+    extract_pois_from_overpass, 
+    extract_pois_from_pbf,
+    extract_pois_from_geodataframe,
+    load_tags_from_csv,
 )
 
 # Import sample points utilities
 from .sample_points import (
     generate_sample_points,
-    filter_by_boundary,
-    filter_by_open_spaces,
-    extract_population_values,
-    filter_by_population,
+    DEFAULT_SAMPLING_INTERVAL,
+    MAX_POINTS_PER_EDGE,
 )
 
 # Global convenience instance
@@ -53,9 +47,6 @@ projection_manager = SpatialProjectionManager()
 
 __all__ = [
     # OSMnx utilities
-    "consolidate_intersections",
-    "extract_components", 
-    "analyze_connectivity",
     "store_network",
     "store_place_network",
     
@@ -74,17 +65,14 @@ __all__ = [
     "store_place",
     
     # POI utilities
-    "extract_pois",
-    "extract_restaurants",
-    "extract_cafes",
-    "extract_schools", 
-    "extract_hospitals",
-    "extract_shops",
+    "extract_pois_from_duckdb",
+    "extract_pois_from_overpass", 
+    "extract_pois_from_pbf",
+    "extract_pois_from_geodataframe",
+    "load_tags_from_csv",
     
     # Sample points utilities
     "generate_sample_points",
-    "filter_by_boundary",
-    "filter_by_open_spaces",
-    "extract_population_values",
-    "filter_by_population",
+    "DEFAULT_SAMPLING_INTERVAL",
+    "MAX_POINTS_PER_EDGE",
 ]

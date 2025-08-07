@@ -19,7 +19,7 @@ def _make_dummy_gdf(lat: float = 44.05, lon: float = 7.05, epsg: int = 4326) -> 
 
 @pytest.fixture(autouse=True)
 def patch_osmnx(monkeypatch):
-    """Monkey-patch the `ox` module inside loaders so no network calls are made.
+    """Monkey-patch the `_get_osmnx` function to return a fake osmnx module.
 
     The fake implementation accepts *both* the legacy signature (4 positional
     coords) and the modern one (bbox tuple as first positional or keyword).
@@ -41,9 +41,28 @@ def patch_osmnx(monkeypatch):
         gdf["place"] = place
         return gdf
 
-    fake_ox = types.SimpleNamespace(features_from_bbox=fake_features_from_bbox, features_from_place=fake_features_from_place)
+    # Create fake settings object
+    fake_settings = types.SimpleNamespace(
+        use_cache=True,
+        log_console=False,
+        cache_folder="./cache",
+        data_folder="./cache",
+        downloads_folder="./cache",
+        imgs_folder="./cache",
+        logs_folder="./cache"
+    )
 
-    monkeypatch.setattr(loaders, "ox", fake_ox, raising=True)
+    fake_ox = types.SimpleNamespace(
+        features_from_bbox=fake_features_from_bbox, 
+        features_from_place=fake_features_from_place,
+        settings=fake_settings
+    )
+
+    # Patch the _get_osmnx function to return our fake module
+    def fake_get_osmnx():
+        return fake_ox
+
+    monkeypatch.setattr(loaders, "_get_osmnx", fake_get_osmnx, raising=True)
     yield
 
 
@@ -53,21 +72,21 @@ def patch_osmnx(monkeypatch):
 
 def test_load_with_bounds_only():
     bbox: Tuple[float, float, float, float] = (7.0, 44.0, 7.1, 44.1)
-    gdf = loaders.load_osmnx_features(bounds=bbox)
+    gdf = loaders.load_osmnx_features(bounds=bbox, tags={"amenity": "school"})
     assert isinstance(gdf, gpd.GeoDataFrame)
     assert len(gdf) == 1
 
 
 def test_load_with_place_only():
     place = "Turin, Italy"
-    gdf = loaders.load_osmnx_features(place=place)
+    gdf = loaders.load_osmnx_features(place=place, tags={"amenity": "school"})
     assert isinstance(gdf, gpd.GeoDataFrame)
     assert gdf["place"].iloc[0] == place
 
 
 def test_error_when_neither_place_nor_bounds():
-    with pytest.raises(ValueError):
-        loaders.load_osmnx_features()
+    with pytest.raises(ValueError):  # Changed from TypeError to ValueError based on our implementation
+        loaders.load_osmnx_features(tags={"amenity": "school"})
 
 
 def test_tags_passed_via_kwargs():
@@ -79,5 +98,5 @@ def test_tags_passed_via_kwargs():
 def test_crs_transformation():
     bbox = (7.0, 44.0, 7.1, 44.1)
     target_crs = "EPSG:3857"
-    gdf = loaders.load_osmnx_features(bounds=bbox, crs=target_crs)
+    gdf = loaders.load_osmnx_features(bounds=bbox, crs=target_crs, tags={"amenity": "school"})
     assert gdf.crs.to_epsg() == 3857

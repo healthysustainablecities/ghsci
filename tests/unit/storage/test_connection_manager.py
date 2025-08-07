@@ -291,11 +291,11 @@ class TestConnectionPool:
     @patch('duckdb.connect')
     def test_create_connection_duckdb_import_error(self, mock_connect):
         """Test handling of DuckDB import error."""
-        mock_connect.side_effect = ImportError("duckdb not found")
+        mock_connect.side_effect = RuntimeError("duckdb not found")
         
         self.pool.configure("test", db_url=":memory:")
         
-        with pytest.raises(ImportError, match="duckdb required"):
+        with pytest.raises(RuntimeError, match="Failed to create connection.*duckdb not found"):
             self.pool.get_connection("test")
     
     @patch('duckdb.connect')

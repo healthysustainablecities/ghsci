@@ -34,6 +34,16 @@
       "type": "string",
       "description": "Path to OSM destination definitions CSV file",
       "default": "data/templates/osm_pois_definition.csv"
+    },
+    "population_density_dir": {
+      "type": "string",
+      "description": "Directory containing local population density raster files",
+      "default": "data/population"
+    },
+    "population_density_url": {
+      "type": "string",
+      "description": "Default filename for population density raster file",
+      "default": "population_2025.tif"
     }
   },
   "additionalProperties": false

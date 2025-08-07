@@ -14,7 +14,9 @@ class Config(BaseSettings):
     osm_dir: Path = Field(default=Path("osm"), title="OSM Directory", description="Where OSM extracts are stored.")  
     osm_extract_file: Path = Field(default=Path("extract.pbf"), title="OSM Extract Filename", description="OSM extract filename.")
     region: str = Field(default="default", title="Region Name", description="Schema name for database organization (e.g., city name, analysis identifier).")
-    osm_pois_file: Path = Field(default=Path("data/templates/osm_pois_definition.csv"), title="OSM POIs File", description="Path to OSM POI definitions CSV file.") 
+    osm_pois_file: Path = Field(default=Path("data/templates/osm_pois_definition.csv"), title="OSM POIs File", description="Path to OSM POI definitions CSV file.")
+    population_density_dir: Path = Field(default=Path("data/population"), title="Population Density Directory", description="Directory containing local population density raster files.")
+    population_density_url: str = Field(default="population_2025.tif", title="Population Density Filename", description="Default filename for population density raster file.") 
 
     def model_post_init(self, __context):
         """
@@ -23,7 +25,7 @@ class Config(BaseSettings):
         project_root = CoreConfig.PROJECT_ROOT
 
         for field in [
-            "data_dir", "output_dir", "osm_pois_file"
+            "data_dir", "output_dir", "osm_pois_file", "population_density_dir"
         ]:
             value = getattr(self, field)
             
@@ -39,7 +41,7 @@ class Config(BaseSettings):
         Only applies to directory fields, not files.
         """
         for field in [
-            "data_dir", "output_dir", "osm_dir"
+            "data_dir", "output_dir", "osm_dir", "population_density_dir"
         ]:
             path = getattr(self, field)
             path.mkdir(parents=True, exist_ok=True)

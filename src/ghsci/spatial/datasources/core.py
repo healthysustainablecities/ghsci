@@ -13,7 +13,17 @@ def detect_format(path: str) -> str:
     """
     Detect the format key from a file path or identifier.
     """
-    suffix = Path(path).suffix.lower()
+    path_obj = Path(path)
+    
+    # Handle multiple extensions (e.g., .pkl.gz)
+    suffixes = path_obj.suffixes
+    if len(suffixes) >= 2:
+        # Check for compressed pickle patterns
+        if suffixes[-2].lower() in ['.pkl', '.pickle'] and suffixes[-1].lower() in ['.gz', '.bz2', '.xz']:
+            return 'pickle'
+    
+    # Single extension detection
+    suffix = path_obj.suffix.lower()
     if not suffix:
         return 'osmnx_graph'
 
@@ -26,11 +36,13 @@ def detect_format(path: str) -> str:
         '.csv': 'csv',
         '.xlsx': 'excel', '.xls': 'excel',
         '.tif': 'raster', '.tiff': 'raster',
+        '.pkl': 'pickle', '.pickle': 'pickle',
+        '.joblib': 'joblib',
     }
     return mapping.get(suffix, 'unknown')
 
 
-def validate_basic_params(path: str, fmt: str) -> None:
+def validate_params(path: str, fmt: str) -> None:
     """
     Validate that path is non-empty and format is supported.  
     For file-based formats, also ensure the file exists.
@@ -72,7 +84,7 @@ def load(
         kwargs.update(config)
 
     fmt = format or detect_format(path)
-    validate_basic_params(path, fmt)
+    validate_params(path, fmt)
 
     # Build loader keyword arguments
     loader_kwargs: Dict[str, Any] = {}

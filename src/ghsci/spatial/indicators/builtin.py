@@ -24,9 +24,9 @@ except ImportError:
     load = None
 
 try:
-    from ghsci.spatial.utils.osmnx import extract_components
+    import osmnx as ox
 except ImportError:
-    extract_components = None
+    ox = None
 
 logger = logging.getLogger(__name__)
 LayerType = Union[gpd.GeoDataFrame, Any]
@@ -61,11 +61,11 @@ def _walkable_street_density_raster(layers: Dict[str, LayerType], **params) -> x
         
         network_graph = load(place, format="osmnx_graph", network_type=network_type)
         
-        # Extract street geometries
-        if extract_components is None:
-            raise ImportError("ghsci.spatial.utils.osmnx.extract_components is required")
+        # Extract street geometries using OSMnx directly
+        if ox is None:
+            raise ImportError("OSMnx is required for graph processing")
         
-        nodes_gdf, streets_gdf = extract_components(network_graph)
+        nodes_gdf, streets_gdf = ox.graph_to_gdfs(network_graph)
         bounds = streets_gdf.total_bounds
     
     # Create spatial units automatically based on data bounds

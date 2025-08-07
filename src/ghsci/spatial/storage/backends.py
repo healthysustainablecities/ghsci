@@ -30,7 +30,7 @@ from shapely.wkb import loads as from_wkb
 from ghsci.settings.core_config import CoreConfig
 from .connection_manager import configure_connection, get_connection, execute_read, execute_write
 from .schema_registry import ensure_schema
-from .type_registry import TypeRegistry
+from .type_registry import _global_registry as TypeRegistry
 
 logger = logging.getLogger(__name__)
 

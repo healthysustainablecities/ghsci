@@ -1,7 +1,7 @@
 """
 OSMnx utilities for network analysis.
 
-Simple, focused functions for common OSMnx operations with a modular, chainable approach.
+Domain-specific functions for OSMnx operations with storage integration.
 """
 
 import logging
@@ -13,6 +13,7 @@ import osmnx as ox
 import pandas as pd
 import rustworkx as rx
 import numpy as np
+from pathlib import Path
 
 from ghsci.settings import config
 from ghsci.spatial.datasources import load
@@ -23,64 +24,6 @@ logger = logging.getLogger(__name__)
 # Configuration constants
 DEFAULT_TOLERANCE = 12.0  # meters
 DEFAULT_NETWORK_TYPE = "walk"
-DEFAULT_CENTRALITY_MEASURES = ['degree', 'betweenness']
-MAX_EIGENVECTOR_ITERATIONS = 1000
-CENTRALITY_THRESHOLD = 0.1
-
-
-def consolidate_intersections(graph: nx.MultiDiGraph, tolerance: float = DEFAULT_TOLERANCE, **kwargs) -> gpd.GeoDataFrame:
-    """Consolidate network intersections."""
-    if not isinstance(graph, nx.MultiDiGraph):
-        raise TypeError("Graph must be a NetworkX MultiDiGraph")
-    if tolerance <= 0:
-        raise ValueError("Tolerance must be positive")
-    if not graph.nodes():
-        return gpd.GeoDataFrame(columns=['geometry'])
-    
-    try:
-        intersections = ox.consolidate_intersections(graph, tolerance=tolerance, **kwargs)
-        if len(intersections) == 0:
-            return gpd.GeoDataFrame(columns=['geometry'])
-        return gpd.GeoDataFrame(intersections, columns=['geometry']).set_geometry('geometry')
-    except Exception:
-        return gpd.GeoDataFrame(columns=['geometry'])
-
-
-def extract_components(graph: nx.MultiDiGraph) -> Tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
-    """Extract network nodes and edges as GeoDataFrames."""
-    if not graph.nodes():
-        return gpd.GeoDataFrame(), gpd.GeoDataFrame()
-    
-    nodes_gdf, edges_gdf = ox.graph_to_gdfs(graph)
-    return nodes_gdf, edges_gdf
-
-
-def analyze_connectivity(graph: nx.MultiDiGraph, tolerance: float = DEFAULT_TOLERANCE) -> Dict[str, Any]:
-    """Analyze network connectivity metrics."""
-    if not graph.nodes():
-        return {
-            'total_intersections': 0,
-            'intersection_density': 0,
-            'network_density': 0,
-            'connectivity_ratio': 0,
-            'basic_stats': {},
-            'intersections': gpd.GeoDataFrame()
-        }
-    
-    basic_stats = ox.basic_stats(graph)
-    intersections = consolidate_intersections(graph, tolerance=tolerance)
-    
-    total_intersections = len(intersections)
-    street_density = basic_stats.get('street_density_km', 0)
-    
-    return {
-        'total_intersections': total_intersections,
-        'intersection_density': total_intersections / street_density if street_density > 0 else 0,
-        'network_density': street_density,
-        'connectivity_ratio': basic_stats.get('intersection_density', 0),
-        'basic_stats': basic_stats,
-        'intersections': intersections
-    }
 
 
 def store_network(graph: nx.MultiDiGraph, backend: StorageBackend = None, 
@@ -91,8 +34,8 @@ def store_network(graph: nx.MultiDiGraph, backend: StorageBackend = None,
     
     backend = backend or DuckDBBackend()
     
-    # Extract components
-    nodes_gdf, edges_gdf = extract_components(graph)
+    # Extract components using OSMnx directly
+    nodes_gdf, edges_gdf = ox.graph_to_gdfs(graph)
     
     if nodes_gdf.empty or edges_gdf.empty:
         logger.warning("Empty graph components")
@@ -288,3 +231,65 @@ def load_pygraph(type: str = None, schema: str = None, backend: StorageBackend =
     except Exception as e:
         logger.error(f"Error loading graph from storage: {e}")
         return rx.PyGraph() 
+
+
+def save_graph(
+    graph: nx.MultiDiGraph,
+    path: str,
+    *,
+    format: Optional[str] = None,
+    **kwargs
+) -> None:
+    """Save NetworkX graph using OSMnx functions.
+    
+    Args:
+        graph: NetworkX MultiDiGraph to save
+        path: Output file path
+        format: Format to save as (auto-detected from path if None)
+        **kwargs: Additional arguments passed to OSMnx save functions
+    """
+    if graph is None:
+        raise ValueError("Graph cannot be None")
+    
+    if not isinstance(graph, nx.MultiDiGraph):
+        raise TypeError("Graph must be a NetworkX MultiDiGraph")
+    
+    # Auto-detect format from path if not specified
+    if format is None:
+        path_obj = Path(path)
+        suffix = path_obj.suffix.lower()
+        
+        format_mapping = {
+            '.graphml': 'graphml',
+            '.gpkg': 'gpkg',
+            '.xml': 'xml'
+        }
+        format = format_mapping.get(suffix, 'graphml')
+    
+    # Use OSMnx functions directly
+    if format == 'graphml':
+        ox.save_graphml(graph, path, **kwargs)
+    elif format == 'gpkg':
+        ox.save_graph_geopackage(graph, path, **kwargs)
+    elif format == 'xml':
+        ox.save_graph_xml(graph, path, **kwargs)
+    else:
+        raise ValueError(f"Unsupported format: {format}. Use .graphml, .gpkg, or .xml")
+    
+    logger.info(f"Saved graph as {format}: {path}")
+
+
+# Convenience functions that directly use OSMnx
+def save_graphml(graph: nx.MultiDiGraph, path: str, **kwargs) -> None:
+    """Save graph as GraphML using OSMnx."""
+    ox.save_graphml(graph, path, **kwargs)
+
+
+def save_graph_geopackage(graph: nx.MultiDiGraph, path: str, **kwargs) -> None:
+    """Save graph as GeoPackage using OSMnx."""
+    ox.save_graph_geopackage(graph, path, **kwargs)
+
+
+def save_graph_xml(graph: nx.MultiDiGraph, path: str, **kwargs) -> None:
+    """Save graph as XML using OSMnx."""
+    ox.save_graph_xml(graph, path, **kwargs) 

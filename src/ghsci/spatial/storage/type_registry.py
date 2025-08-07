@@ -413,39 +413,106 @@ class PyArrowTableHandler(TypeHandler):
         return type_mapping.get(type_string, pa.string())
 
 
-class TypeRegistry:
-    """Registry of data type handlers."""
+class TypeHandlerRegistry:
+    """Registry for managing pluggable type handlers."""
     
-    _handlers: Dict[str, Type[TypeHandler]] = {
-        "dataframe": DataFrameHandler,
-        "geodataframe": GeoDataFrameHandler,
-        "pyarrow_table": PyArrowTableHandler,
-    }
+    def __init__(self):
+        """Initialize the registry with built-in handlers."""
+        self._handlers: Dict[str, Type[TypeHandler]] = {
+            "dataframe": DataFrameHandler,
+            "geodataframe": GeoDataFrameHandler,
+            "pyarrow_table": PyArrowTableHandler,
+        }
+        self._detectors: List[Tuple[str, Type[TypeHandler]]] = []
+        self._update_detectors()
     
-    @classmethod
-    def register_handler(cls, type_name: str, handler: Type[TypeHandler]) -> None:
+    def register_handler(self, type_name: str, handler: Type[TypeHandler]) -> None:
         """Register a type handler."""
-        cls._handlers[type_name] = handler
+        if not issubclass(handler, TypeHandler):
+            raise TypeError(f"Handler must be a subclass of TypeHandler")
+        self._handlers[type_name] = handler
+        self._update_detectors()
     
-    @classmethod
-    def get_handler(cls, type_name: str) -> Optional[Type[TypeHandler]]:
+    def unregister_handler(self, type_name: str) -> None:
+        """Unregister a type handler."""
+        if type_name in self._handlers:
+            del self._handlers[type_name]
+            self._update_detectors()
+    
+    def get_handler(self, type_name: str) -> Optional[Type[TypeHandler]]:
         """Get handler for a type."""
-        return cls._handlers.get(type_name)
+        return self._handlers.get(type_name)
     
-    @classmethod
-    def detect_type(cls, data: Any) -> str:
-        """Detect type of data."""
-        for type_name, handler in cls._handlers.items():
-            if handler.detect(data):
-                return type_name
+    def detect_type(self, data: Any) -> str:
+        """Detect type of data using registered handlers."""
+        # Check custom detectors first (in registration order)
+        for type_name, handler in self._detectors:
+            try:
+                if handler.detect(data):
+                    return type_name
+            except Exception as e:
+                logger.debug(f"Detector {type_name} failed: {e}")
         
-        # Default to general type based on Python type
+        # Fallback to basic type detection
         if isinstance(data, pd.DataFrame):
             return "dataframe"
         
         return "unknown"
     
+    def get_supported_types(self) -> List[str]:
+        """Get list of supported types."""
+        return list(self._handlers.keys())
+    
+    def list_handlers(self) -> Dict[str, Type[TypeHandler]]:
+        """Get all registered handlers."""
+        return dict(self._handlers)
+    
+    def _update_detectors(self) -> None:
+        """Update the ordered list of detectors."""
+        self._detectors = [(name, handler) for name, handler in self._handlers.items()]
+
+
+# Global registry instance
+_global_registry = TypeHandlerRegistry()
+
+# Convenience functions for direct registry access
+def register_type_handler(type_name: str, handler: Type[TypeHandler]) -> None:
+    """Register a type handler."""
+    _global_registry.register_handler(type_name, handler)
+
+def unregister_type_handler(type_name: str) -> None:
+    """Unregister a type handler."""
+    _global_registry.unregister_handler(type_name)
+
+def list_type_handlers() -> Dict[str, Type[TypeHandler]]:
+    """List all registered type handlers."""
+    return _global_registry.list_handlers()
+
+# TypeRegistry is now a simple alias for backward compatibility only where needed
+class TypeRegistry:
+    """Simplified TypeRegistry for direct access to global registry."""
+    
+    @classmethod
+    def register_handler(cls, type_name: str, handler: Type[TypeHandler]) -> None:
+        """Register a type handler."""
+        return _global_registry.register_handler(type_name, handler)
+    
+    @classmethod
+    def get_handler(cls, type_name: str) -> Optional[Type[TypeHandler]]:
+        """Get handler for a type."""
+        return _global_registry.get_handler(type_name)
+    
+    @classmethod
+    def detect_type(cls, data: Any) -> str:
+        """Detect type of data."""
+        return _global_registry.detect_type(data)
+    
     @classmethod
     def get_supported_types(cls) -> List[str]:
         """Get list of supported types."""
-        return list(cls._handlers.keys())
+        return _global_registry.get_supported_types()
+    
+    @classmethod
+    def list_handlers(cls) -> Dict[str, Type[TypeHandler]]:
+        """Get all registered handlers."""
+        return _global_registry.list_handlers()

@@ -98,41 +98,94 @@ class ConnectionPool:
         logger.info(f"Connection '{name}' configured with URL: {db_url}")
     
     def _create_connection(self, name: str) -> Any:
-        """Create connection based on configuration."""
+        """Create connection based on configuration with robust timeout handling."""
+        import time
+        import os
+        
         try:
             import duckdb
-            
-            config = self._configs[name]
-            connection = duckdb.connect(config.db_url)
-            
-            # Apply configuration settings
-            connection.execute(f"SET memory_limit='{config.max_memory}'")
-            connection.execute(f"SET threads={config.threads}")
-            
-            # Load spatial extension if configured
-            if config.auto_load_spatial:
+        except ImportError as e:
+            raise ImportError("duckdb required. Install with: pip install duckdb") from e
+        
+        config = self._configs[name]
+        max_retries = 3
+        retry_delay = 1.0  # seconds
+        
+        for attempt in range(max_retries + 1):
+            try:
+                # Set environment variables for connection timeout
+                if config.connection_timeout:
+                    os.environ.setdefault('DUCKDB_CONNECTION_TIMEOUT', str(config.connection_timeout))
+                
+                # Create connection with timeout handling
+                start_time = time.time()
+                connection = duckdb.connect(config.db_url)
+                connection_time = time.time() - start_time
+                
+                if connection_time > config.connection_timeout:
+                    logger.warning(f"Connection '{name}' took {connection_time:.2f}s, expected < {config.connection_timeout}s")
+                
+                # Apply configuration settings with error handling
                 try:
-                    connection.execute("INSTALL spatial")
-                    connection.execute("LOAD spatial")
-                    logger.debug(f"Spatial extension loaded for connection '{name}'")
+                    connection.execute(f"SET memory_limit='{config.max_memory}'")
+                    connection.execute(f"SET threads={config.threads}")
+                    
+                    # Test connection health
+                    connection.execute("SELECT 1")
+                    
                 except Exception as e:
-                    logger.warning(f"Could not load spatial extension: {e}")
-            
-            # Load GeoArrow extensions if configured
-            if config.auto_load_geoarrow and config.auto_load_spatial:
-                try:
-                    connection.execute("CALL register_geoarrow_extensions()")
-                    logger.debug(f"GeoArrow extensions registered")
-                except Exception as e:
-                    logger.warning(f"Could not register GeoArrow extensions: {e}")
-            
-            logger.info(f"Created connection '{name}'")
-            return connection
-            
-        except ImportError:
-            raise ImportError("duckdb required. Install with: pip install duckdb")
+                    connection.close()
+                    raise RuntimeError(f"Failed to configure connection: {e}")
+                
+                # Load extensions with isolation and timeout
+                self._load_extensions_with_timeout(connection, config, name)
+                
+                logger.info(f"Created connection '{name}' in {connection_time:.2f}s")
+                return connection
+                
+            except Exception as e:
+                if attempt < max_retries:
+                    logger.warning(f"Connection attempt {attempt + 1} failed for '{name}': {e}. Retrying in {retry_delay}s...")
+                    time.sleep(retry_delay)
+                    retry_delay *= 1.5  # Exponential backoff
+                else:
+                    raise RuntimeError(
+                        f"Failed to create connection '{name}' after {max_retries + 1} attempts. "
+                        f"Last error: {e}"
+                    ) from e
+    
+    def _load_extensions_with_timeout(self, connection, config, name: str) -> None:
+        """Load extensions with proper error handling and timeout."""
+        import time
+        
+        if config.auto_load_spatial:
+            try:
+                start_time = time.time()
+                connection.execute("INSTALL spatial")
+                connection.execute("LOAD spatial")
+                load_time = time.time() - start_time
+                logger.debug(f"Spatial extension loaded for '{name}' in {load_time:.2f}s")
+            except Exception as e:
+                logger.warning(f"Could not load spatial extension for '{name}': {e}")
+        
+        if config.auto_load_geoarrow and config.auto_load_spatial:
+            try:
+                start_time = time.time()
+                connection.execute("CALL register_geoarrow_extensions()")
+                load_time = time.time() - start_time
+                logger.debug(f"GeoArrow extensions registered for '{name}' in {load_time:.2f}s")
+            except Exception as e:
+                logger.warning(f"Could not register GeoArrow extensions for '{name}': {e}")
+    
+    def test_connection(self, name: str = "default") -> bool:
+        """Test if a connection is healthy and responsive."""
+        try:
+            connection = self.get_connection(name)
+            connection.execute("SELECT 1")
+            return True
         except Exception as e:
-            raise RuntimeError(f"Failed to create connection: {e}")
+            logger.error(f"Connection test failed for '{name}': {e}")
+            return False
     
     def close(self, name: str = "default") -> None:
         """Close a specific connection."""
