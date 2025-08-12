@@ -9,3 +9,17 @@ https://github.com/healthysustainablecities/ghsci-software-planning
 
 Miro board sketch pad is here: https://miro.com/app/board/uXjVIkLYfCg=/?share_link_id=42390876726
 
+
+## Getting started
+
+This is an in-development version of the GHSCI software.  It is not yet ready for use, but you can follow the steps below to get started with the codebase.
+
+### Prerequisites
+- [UV](https://github.com/astral-sh/uv?tab=readme-ov-file#installation) (Python package manager) installed
+
+1. Clone the repository
+2. Run `uv sync` to install dependencies, and build ghsci package
+3. Activate the environment by running `.venv\Scripts\activate`
+4. Run the application .... (?? See notebooks for examples; higher-level functionality to be implemented at a later date)
+5. To run tests, use `uv run pytest` or `uv run pytest --tb=short -v` for more concise output.
+- Note: some tests may fail due to scripts being in development; individual tests may be ignored, for example: `uv run pytest --ignore=tests/unit/utils/test_sample_points.py`
