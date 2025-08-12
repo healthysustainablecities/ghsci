@@ -29,5 +29,6 @@ cache
 output/*
 legacy
 examples
-sample_points.py
 uv.lock
+test_output/*
+demo/*

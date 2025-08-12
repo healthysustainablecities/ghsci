@@ -5,6 +5,14 @@ This package provides a single, consistent location for all spatial utilities
 including OSMnx operations, CRS handling, PBF storage, and spatial projections.
 """
 
+# Import geometry utilities
+from .geometry import (
+    normalize_geometry_input,
+    no_boundary_params_provided,
+    normalize_geometry_from_kwargs,
+    normalize_boundary_from_kwargs,
+)
+
 # Import utilities for easy access
 from .osmnx import (
     store_network,
@@ -42,10 +50,28 @@ from .sample_points import (
     MAX_POINTS_PER_EDGE,
 )
 
+# Import population utilities
+from .population import (
+    fetch_ghs_pop,
+    load_population_density,
+)
+
+# Raster utilities
+from .raster import (
+    rasterize_points_to_counts,
+    rasterize_points_to_counts_from_xy,
+)
+
 # Global convenience instance
 projection_manager = SpatialProjectionManager()
 
 __all__ = [
+    # Geometry utilities
+    "normalize_geometry_input",
+    "no_boundary_params_provided",
+    "normalize_geometry_from_kwargs",
+    "normalize_boundary_from_kwargs",
+    
     # OSMnx utilities
     "store_network",
     "store_place_network",
@@ -75,4 +101,12 @@ __all__ = [
     "generate_sample_points",
     "DEFAULT_SAMPLING_INTERVAL",
     "MAX_POINTS_PER_EDGE",
+
+    # Population utilities
+    "fetch_ghs_pop",
+    "load_population_density",
+
+    # Raster utilities
+    "rasterize_points_to_counts",
+    "rasterize_points_to_counts_from_xy",
 ]

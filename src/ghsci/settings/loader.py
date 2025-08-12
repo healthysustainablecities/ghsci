@@ -3,58 +3,93 @@ import json
 import os
 import logging
 from pathlib import Path
-from jsonschema import validate as js_validate, ValidationError as JSValidationError
 from pydantic import ValidationError as PydanticValidationError
-from .config import Config
+from .config import UserConfig
 from .core_config import CoreConfig
 
 logger = logging.getLogger(__name__)
 
 # Allow override via environment variables
-CONFIG_PATH = Path(os.environ.get("CONFIG_PATH", CoreConfig.PROJECT_ROOT / "config.yaml"))
-SCHEMA_PATH = Path(os.environ.get("CONFIG_SCHEMA_PATH", CoreConfig.PROJECT_ROOT / "config_schema.json"))
+_core = CoreConfig()
+CONFIG_PATH = Path(os.environ.get("CONFIG_PATH", _core.PROJECT_ROOT / "config.yaml"))
+SCHEMA_PATH = Path(os.environ.get("CONFIG_SCHEMA_PATH", _core.PROJECT_ROOT / "config_schema.json"))
 
 
-def load_config(config_path: Path = CONFIG_PATH, schema_path: Path = SCHEMA_PATH) -> Config:
+def load_user_config(config_path: Path = CONFIG_PATH) -> UserConfig:
     """
-    Load and validate config from YAML config and JSON schema.
-    Returns a Config instance.
-    Logs the config and schema paths used.
+    Load and validate user config from YAML using Pydantic only.
     """
-    # logger.info(f"Loading config from: {config_path}")
-    # logger.info(f"Using schema: {schema_path}")
     try:
         raw = yaml.safe_load(config_path.read_text())
-        schema = json.loads(schema_path.read_text())
-        js_validate(instance=raw, schema=schema)
-        config = Config(**raw)
-        # logger.info("Config loaded and validated successfully.")
-        return config
-    except (PydanticValidationError, JSValidationError) as e:
-        logger.error(f"Config validation error in {config_path} (schema: {schema_path}):\n{e}")
-        raise RuntimeError(
-            f"Config validation error in {config_path} (schema: {schema_path}):\n{e}"
-        ) from e
+        return UserConfig(**(raw or {}))
+    except PydanticValidationError as e:
+        logger.error(f"Config validation error in {config_path}:\n{e}")
+        raise RuntimeError(f"Config validation error in {config_path}:\n{e}") from e
 
-def validate_config(config_path: Path = CONFIG_PATH, schema_path: Path = SCHEMA_PATH) -> None:
+def validate_config(config_path: Path = CONFIG_PATH) -> None:
+    """Validate the config file using Pydantic only. Raises on error."""
+    _ = load_user_config(config_path)
+
+def get_config_schema() -> dict:
+    """Return the Pydantic-generated JSON schema for UI generation."""
+    return UserConfig.model_json_schema()
+
+
+def materialize_indicator_defaults(config_path: Path = CONFIG_PATH, overwrite: bool = False) -> Path:
     """
-    Validate the config file against the JSON schema. Raises on error.
-    Logs the config and schema paths used.
+    Ensure config.yaml lists all registered indicators with their default parameters.
+
+    - Reads the current YAML (or creates a new structure).
+    - Adds an `indicators:` mapping if missing.
+    - For each registered indicator id, inserts a mapping of its default
+      parameters from the registry, unless already present (unless overwrite=True).
+    - Writes the merged YAML back to disk and returns the path.
     """
-    # logger.info(f"Validating config: {config_path} with schema: {schema_path}")
-    raw = yaml.safe_load(config_path.read_text())
-    schema = json.loads(schema_path.read_text())
     try:
-        js_validate(instance=raw, schema=schema)
-        # logger.info("Config validated successfully.")
-    except JSValidationError as e:
-        logger.error(f"Config validation error in {config_path} (schema: {schema_path}):\n{e}")
-        raise
+        try:
+            data = yaml.safe_load(config_path.read_text()) or {}
+        except FileNotFoundError:
+            data = {}
 
-def get_config_schema(schema_path: Path = SCHEMA_PATH) -> dict:
-    """
-    Return the config JSON schema as a dict (for UI generation).
-    Logs the schema path used.
-    """
-    # logger.info(f"Loading config schema from: {schema_path}")
-    return json.loads(schema_path.read_text()) 
+        # Import lazily to avoid heavy imports during normal config loads
+        from ghsci.spatial.indicators.registry import list_indicators, get_indicator
+
+        # Ensure shared namespaces exist with sensible defaults, without overwriting
+        shared_defaults = {
+            "network": {
+                "neighbourhood_distance_m": 1000,
+                "timeout_s": 60,
+                "retries": 2,
+                "network_type": "walk",
+            },
+            "grid": {
+                "cell_size_m": 100,
+            },
+            "population": {
+                "year": 2025,
+            },
+        }
+
+        for section, defaults in shared_defaults.items():
+            section_map = data.get(section) or {}
+            if overwrite:
+                section_map = {**defaults, **section_map}
+            else:
+                # Only fill missing keys
+                for k, v in defaults.items():
+                    section_map.setdefault(k, v)
+            data[section] = section_map
+
+        indicators_section = data.get("indicators") or {}
+
+        for meta in list_indicators():
+            spec = get_indicator(meta["id"])  # type: ignore[index]
+            if overwrite or spec.id not in indicators_section:
+                indicators_section[spec.id] = spec.params_model().model_dump()
+
+        data["indicators"] = indicators_section
+        config_path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+        return config_path
+    except Exception as e:
+        logger.error(f"Failed to materialize indicator defaults into {config_path}: {e}")
+        raise

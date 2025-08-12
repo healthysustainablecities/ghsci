@@ -1,15 +1,17 @@
-"""Spatial indicator computation."""
+"""Spatial indicator computation.
 
-from typing import Dict, Any, Union, List, Callable, Optional
+Note: This module exposes base classes; specific indicators should be
+registered via the registry.
+"""
+
 import logging
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+
 import geopandas as gpd
 import xarray as xr
-import numpy as np
-from pathlib import Path
-from typing import Optional, Tuple, Any
 
-# Spatial units imports not used in this file - removed to avoid confusion
-from ..storage.backends import StorageBackend, DuckDBBackend
+from ..storage.backends import DuckDBBackend, StorageBackend
 
 # Optional imports
 try:
@@ -18,20 +20,19 @@ except ImportError:
     rioxarray = None
 
 try:
-    from ghsci.settings import config
+    from ghsci.settings import settings
+    _USER_SETTINGS_AVAILABLE = True
 except ImportError:
-    config = None
-
-try:
-    from ghsci.settings.core_config import CoreConfig
-except ImportError:
-    CoreConfig = None
+    settings = None  # type: ignore
+    _USER_SETTINGS_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
 
 
 class Indicator:
     """Base spatial indicator for analysis."""
+    
+    _default_use_cache = True
     
     def __init__(
         self,
@@ -40,33 +41,54 @@ class Indicator:
         description: str = "",
         units: str = "",
         parameters: Dict[str, Any] = None,
-        required_layers: List[str] = None,
-        optional_layers: List[str] = None,
-        default_crs: str = None
+        layers: List[str] = None,
     ):
         self.name = name
         self.compute_func = compute_func
         self.description = description
         self.units = units
         self.parameters = parameters or {}
-        self.required_layers = required_layers or []
-        self.optional_layers = optional_layers or []
-        
-        if config is not None:
-            self.default_crs = default_crs or getattr(config, 'default_crs', 'EPSG:4326')
-        else:
-            self.default_crs = default_crs or 'EPSG:4326'
+        self._layers = layers or []
     
     def compute(
         self,
         layers: Dict[str, Any],
+        use_cache: bool = None,
         **kwargs
     ) -> Union[gpd.GeoDataFrame, xr.DataArray]:
-        """Compute indicator values."""
+        """Compute indicator values with optional caching."""
         try:
-            self._validate_layers(layers)
-            
             params = {**self.parameters, **kwargs}
+            
+            # Use cache if enabled and available
+            if use_cache is True or (use_cache is None and self._default_use_cache):
+                try:
+                    from ghsci.caching import cache_key, get_cache
+                    cache = get_cache()
+                    
+                    # Create cache key from layers and parameters
+                    key = cache_key(
+                        operation=f"indicator_{self.name}",
+                        layers=list(layers.keys()),
+                        **params
+                    )
+                    
+                    def compute_with_cache():
+                        logger.info(f"Computing indicator: {self.name}")
+                        result = self.compute_func(layers, **params)
+                        self._validate_result(result)
+                        return result
+                    
+                    result = cache.get(key, compute_with_cache)
+                    logger.info(f"Successfully computed {self.name} (cached: {use_cache})")
+                    return result
+                    
+                except ImportError:
+                    logger.debug("Caching not available, computing without cache")
+                except Exception as e:
+                    logger.warning(f"Cache error for {self.name}, falling back to direct computation: {e}")
+            
+            # Direct computation without cache
             logger.info(f"Computing indicator: {self.name}")
             result = self.compute_func(layers, **params)
             self._validate_result(result)
@@ -76,13 +98,17 @@ class Indicator:
             
         except Exception as e:
             logger.error(f"Error computing indicator {self.name}: {str(e)}")
-            raise RuntimeError(f"Indicator computation failed for {self.name}: {str(e)}") from e
+            raise
     
-    def export_to_file(self, result: Union[gpd.GeoDataFrame, xr.DataArray], filename: str, format: str = "geojson", output_dir: Optional[str] = None):
-        """Export result to file."""
+    def export_to_file(self, result: Union[gpd.GeoDataFrame, xr.DataArray], filename: str, format: str = "parquet", output_dir: Optional[str] = None):
+        """Export result to file.
+
+        Vector outputs: Parquet (GeoParquet) recommended; GeoJSON optional.
+        Raster outputs: GeoTIFF (COG) or NetCDF.
+        """
         if output_dir is None:
-            if CoreConfig is not None:
-                output_dir = CoreConfig.output_dir
+            if _USER_SETTINGS_AVAILABLE and settings is not None:
+                output_dir = settings.user.output_dir
             else:
                 output_dir = Path.cwd() / "output"
         
@@ -102,22 +128,17 @@ class Indicator:
                 logger.info(f"Exported {self.name} raster to NetCDF: {filepath}")
             else:
                 raise ValueError(f"Unsupported raster format: {format}")
-            return
-        
         # Vector export
-        if not isinstance(result, gpd.GeoDataFrame):
-            raise ValueError("Can only export GeoDataFrame or xarray.DataArray results to file")
-        
-        if format == "csv":
-            result.to_csv(filepath, index=False)
-        elif format == "geojson":
-            result.to_file(filepath, driver="GeoJSON")
-        elif format == "shapefile":
-            result.to_file(filepath, driver="ESRI Shapefile")
-        elif format == "parquet":
-            result.to_parquet(filepath)
+        elif isinstance(result, gpd.GeoDataFrame):
+            if format == "parquet":
+                result.to_parquet(filepath)
+            elif format == "geojson":
+                result.to_file(filepath, driver="GeoJSON")
+            else:
+                raise ValueError(f"Unsupported vector format: {format}")
+            logger.info(f"Exported {self.name} vector to {filepath}")
         else:
-            raise ValueError(f"Unsupported format: {format}")
+            raise ValueError("Can only export GeoDataFrame or xarray.DataArray results to file")
         
         logger.info(f"Exported {self.name} results to {filepath}")
     
@@ -132,34 +153,6 @@ class Indicator:
         backend.store(result, table)
         
         logger.info(f"Exported {self.name} results to database table: {table}")
-    
-    
-    def _validate_layers(self, layers: Dict[str, Any]) -> None:
-        """Validate required layers."""
-        if not isinstance(layers, dict):
-            raise ValueError("layers must be a dictionary")
-        
-        # Check required layers
-        missing_layers = [layer for layer in self.required_layers if layer not in layers]
-        if missing_layers:
-            raise ValueError(f"Missing required layers for {self.name}: {missing_layers}")
-        
-        # Check for unsupported layers
-        unsupported_layers = [layer for layer in layers.keys() 
-                            if layer not in self.required_layers and layer not in self.optional_layers]
-        if unsupported_layers:
-            logger.warning(f"Unsupported layers provided for {self.name}: {unsupported_layers}")
-    
-    def get_supported_layers(self) -> Dict[str, List[str]]:
-        """Get all supported layers."""
-        return {
-            "required": self.required_layers.copy(),
-            "optional": self.optional_layers.copy()
-        }
-    
-    def get_all_supported_layers(self) -> List[str]:
-        """Get all supported layer names."""
-        return self.required_layers + self.optional_layers
     
     def _validate_result(self, result: Union[gpd.GeoDataFrame, xr.DataArray]) -> None:
         """Validate computation result."""
@@ -182,46 +175,36 @@ class Indicator:
             "description": self.description,
             "units": self.units,
             "parameters": self.parameters,
-            "required_layers": self.required_layers,
-            "optional_layers": self.optional_layers,
-            "default_crs": self.default_crs
+            "layers": self._layers,
+            "supported_output_formats": self._get_supported_formats(),
+            "compute_function": self.compute_func.__name__ if hasattr(self.compute_func, '__name__') else str(self.compute_func)
         }
     
-    def plot(
-        self, 
-        result: Union[gpd.GeoDataFrame, xr.DataArray],
-        figsize: Tuple[int, int] = (10, 8),
-        title: Optional[str] = None,
-        save_path: Optional[str] = None,
-        **kwargs
-    ) -> None:
-        """
-        Plot indicator results.
-        
-        Args:
-            result: The computed indicator result
-            figsize: Figure size as (width, height)
-            title: Plot title (uses indicator name if None)
-            save_path: Path to save the plot (optional)
-            **kwargs: Additional plotting parameters
-        """
-        raise NotImplementedError(f"Plot method not implemented for {self.__class__.__name__}")
+    def _get_supported_formats(self) -> List[str]:
+        """Get supported export formats for this indicator."""
+        return ['parquet', 'geojson', 'geotiff', 'netcdf']
     
     def __repr__(self) -> str:
         """String representation."""
         return f"Indicator(name='{self.name}', units='{self.units}')"
+    
+    @property
+    def layers(self) -> List[str]:
+        """Get the list of supported layers for this indicator."""
+        return self._layers.copy()
+    
+    @layers.setter
+    def layers(self, value: List[str]) -> None:
+        """Set the list of supported layers for this indicator."""
+        self._layers = value or []
 
 
 class VectorIndicator(Indicator):
     """Indicator for vector spatial units."""
     
-    def compute(
-        self,
-        layers: Dict[str, Any],
-        **kwargs
-    ) -> gpd.GeoDataFrame:
-        """Compute indicator values with vector spatial units."""
-        return super().compute(layers, **kwargs)
+    def __init__(self, *args, **kwargs):
+        
+        super().__init__(*args, **kwargs)
     
     def plot(
         self, 
@@ -231,6 +214,7 @@ class VectorIndicator(Indicator):
         save_path: Optional[str] = None,
         column: Optional[str] = None,
         cmap: str = "viridis",
+        show: bool = True,
         **kwargs
     ) -> None:
         """
@@ -243,19 +227,19 @@ class VectorIndicator(Indicator):
             save_path: Path to save the plot (optional)
             column: Column to use for coloring (uses first numeric column if None)
             cmap: Colormap for the plot
+            show: Whether to display the plot (default: True)
             **kwargs: Additional plotting parameters
         """
         try:
             import matplotlib.pyplot as plt
+            import numpy as np
         except ImportError:
-            raise ImportError("matplotlib is required for plotting. Install with 'pip install matplotlib'")
+            raise ImportError("matplotlib and numpy are required for plotting. Install with 'pip install matplotlib numpy'")
         
         if title is None:
             title = f"{self.name} - {self.units}"
         
-        # Determine which column to plot
         if column is None:
-            # Find first numeric column that's not geometry
             numeric_cols = result.select_dtypes(include=[np.number]).columns
             if len(numeric_cols) > 0:
                 column = numeric_cols[0]
@@ -264,7 +248,6 @@ class VectorIndicator(Indicator):
         
         fig, ax = plt.subplots(1, 1, figsize=figsize)
         
-        # Plot the choropleth
         result.plot(
             column=column,
             ax=ax,
@@ -282,19 +265,17 @@ class VectorIndicator(Indicator):
             plt.savefig(save_path, dpi=150, bbox_inches='tight')
             logger.info(f"Plot saved to: {save_path}")
         
-        plt.show()
+        if show:
+            plt.show()
 
 
 class RasterIndicator(Indicator):
     """Indicator for raster spatial units."""
     
-    def compute(
-        self,
-        layers: Dict[str, Any],
-        **kwargs
-    ) -> xr.DataArray:
-        """Compute indicator values with raster spatial units."""
-        return super().compute(layers, **kwargs)
+    def __init__(self, *args, **kwargs):
+        
+        super().__init__(*args, **kwargs)
+        
     
     def plot(
         self, 
@@ -304,6 +285,7 @@ class RasterIndicator(Indicator):
         save_path: Optional[str] = None,
         cmap: str = "viridis",
         aspect: str = "equal",
+        show: bool = True,
         **kwargs
     ) -> None:
         """
@@ -316,6 +298,7 @@ class RasterIndicator(Indicator):
             save_path: Path to save the plot (optional)
             cmap: Colormap for the plot
             aspect: Aspect ratio for the plot
+            show: Whether to display the plot (default: True)
             **kwargs: Additional plotting parameters
         """
         try:
@@ -328,7 +311,6 @@ class RasterIndicator(Indicator):
         
         fig, ax = plt.subplots(1, 1, figsize=figsize)
         
-        # Plot the raster data
         im = ax.imshow(
             result.values,
             cmap=cmap,
@@ -336,7 +318,6 @@ class RasterIndicator(Indicator):
             **kwargs
         )
         
-        # Add colorbar
         cbar = plt.colorbar(im, ax=ax)
         cbar.set_label(f"{self.units}")
         
@@ -346,4 +327,5 @@ class RasterIndicator(Indicator):
             plt.savefig(save_path, dpi=150, bbox_inches='tight')
             logger.info(f"Plot saved to: {save_path}")
         
-        plt.show()
+        if show:
+            plt.show()

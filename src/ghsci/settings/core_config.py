@@ -1,14 +1,21 @@
 from pathlib import Path
+from pydantic_settings import BaseSettings
+from pydantic import Field
 
-class CoreConfig:
+
+class CoreConfig(BaseSettings):
     """
-    Core configuration settings that should not be changed by the user.
-    All paths are absolute and based on the project root.
+    Internal configuration and computed constants.
+    Not shown to end users but modifiable by advanced users or env vars.
     """
-    PROJECT_ROOT = Path(__file__).resolve().parents[3]
-    
-    working_dir = PROJECT_ROOT / "working"
-    output_dir = PROJECT_ROOT / "output"
-    db_dir = PROJECT_ROOT / "db"
-    migrations_dir = PROJECT_ROOT / "migrations"
-    db_url = db_dir / "datastore.duckdb" 
+    PROJECT_ROOT: Path = Field(default_factory=lambda: Path(__file__).resolve().parents[3])
+    working_dir: Path = Field(default_factory=lambda: Path(__file__).resolve().parents[3] / "working")
+    db_dir: Path = Field(default_factory=lambda: Path(__file__).resolve().parents[3] / "db")
+    migrations_dir: Path = Field(default_factory=lambda: Path(__file__).resolve().parents[3] / "migrations")
+    db_url: Path = Field(default_factory=lambda: Path(__file__).resolve().parents[3] / "db" / "datastore.duckdb")
+
+    def model_post_init(self, __context):
+        for field in ["working_dir", "db_dir", "migrations_dir", "PROJECT_ROOT"]:
+            path = getattr(self, field)
+            if not path.is_absolute():
+                setattr(self, field, self.PROJECT_ROOT / path)

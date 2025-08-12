@@ -113,6 +113,52 @@ class MemoryBackend(StorageBackend):
                 raise QueryError(f"Query failed: {str(e)}")
         return data
     
+    def filter_by_tags(self, data: Any, tags: Dict[str, Any], logic: str = "OR") -> Any:
+        """Filter a DataFrame/GeoDataFrame by OSM-like tag dictionary.
+        
+        Supports single values, list of values, and booleans (True: key exists and not empty;
+        False: key missing or empty). Combines multiple tag conditions with OR logic.
+        
+        Args:
+            data: pandas DataFrame or GeoDataFrame to filter
+            tags: mapping of tag keys to values/list/bool
+            logic: currently only "OR" is supported
+        
+        Returns:
+            Same type as input with filtered rows
+        """
+        if data is None:
+            return data
+        if not isinstance(data, (pd.DataFrame, gpd.GeoDataFrame)):
+            return data
+        if len(data) == 0 or not tags:
+            return data
+        if logic.upper() != "OR":
+            # For now we only implement OR to match utilities behavior
+            logic = "OR"
+
+        df = data
+        conditions = []
+        for key, value in tags.items():
+            if key not in df.columns:
+                continue
+            if isinstance(value, list):
+                cond = df[key].isin(value)
+            elif isinstance(value, bool):
+                if value:
+                    cond = df[key].notna() & (df[key] != "")
+                else:
+                    cond = df[key].isna() | (df[key] == "")
+            else:
+                cond = df[key] == value
+            conditions.append(cond)
+        if not conditions:
+            return df
+        combined = conditions[0]
+        for cond in conditions[1:]:
+            combined = combined | cond
+        return df[combined]
+    
     def exists(self, key: str) -> bool:
         """Check if data exists in cache."""
         return key in self._cache
@@ -130,9 +176,17 @@ class DuckDBBackend(StorageBackend):
     
     def _init_database_config(self, config: Dict[str, Any]) -> None:
         """Initialize database configuration with simplified logic."""
-        # Set database URL and schema with defaults
-        self.db_url = config.get("db_url", str(CoreConfig.db_url))
-        self.schema = config.get("schema") or config.get("region") or "public"
+        # Set database URL and schema with defaults from settings
+        try:
+            from ghsci.settings import settings
+            default_db_url = str(settings.core.db_url)
+            default_schema = settings.user.region if hasattr(settings.user, 'region') else "public"
+        except Exception:
+            default_db_url = ":memory:"
+            default_schema = "public"
+
+        self.db_url = config.get("db_url", default_db_url)
+        self.schema = config.get("schema") or config.get("region") or default_schema
         
         # Generate unique connection name
         self.connection_name = config.get("connection_name", f"duckdb_{id(self)}")
@@ -538,8 +592,12 @@ class DuckDBBackend(StorageBackend):
         else:
             sql = self._build_retrieve_query(safe_schema, safe_table, **kwargs)
         
+        params = kwargs.get("params")
         try:
-            result = execute_read(sql, name=self.connection_name)
+            if params is not None:
+                result = execute_read(sql, params, name=self.connection_name)
+            else:
+                result = execute_read(sql, name=self.connection_name)
             return result.fetchdf()
         except Exception as e:
             raise QueryError(f"Query failed: {str(e)}")

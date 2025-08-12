@@ -40,7 +40,7 @@
       "description": "Directory containing local population density raster files",
       "default": "data/population"
     },
-    "population_density_url": {
+    "population_density_file": {
       "type": "string",
       "description": "Default filename for population density raster file",
       "default": "population_2025.tif"

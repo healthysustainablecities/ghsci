@@ -53,6 +53,8 @@ try:
 except ImportError:
     joblib = None
 
+# NOTE: Avoid importing utils.geometry at module import time to prevent circular imports.
+
 
 # Lazy import functions for heavy dependencies
 def _get_rioxarray():
@@ -86,6 +88,15 @@ def _get_osmnx():
     """Lazy import of osmnx."""
     try:
         import osmnx as ox
+
+        ox.settings.use_cache = True
+        ox.settings.log_console = False
+        ox.settings.cache_folder = CACHE_DIR
+        ox.settings.data_folder = CACHE_DIR
+        ox.settings.downloads_folder = CACHE_DIR
+        ox.settings.imgs_folder = CACHE_DIR
+        ox.settings.logs_folder = CACHE_DIR
+        
         return ox
     except ImportError:
         raise ImportError("OSMnx is required for network loading. Install with: pip install osmnx")
@@ -153,7 +164,12 @@ class CacheManager:
     def load(self, path: Path, format: str) -> Any:
         """Load data from cache file."""
         try:
-            if format == "graphml":
+            if format == "pickle":
+                import gzip
+                with gzip.open(path, 'rb') as f:
+                    return pickle.load(f)
+            elif format == "graphml":
+                # Legacy support for existing GraphML cache files
                 ox = _get_osmnx()
                 return ox.load_graphml(str(path))
             elif format == "geojson":
@@ -167,7 +183,12 @@ class CacheManager:
     def save(self, data: Any, path: Path, format: str) -> bool:
         """Save data to cache file."""
         try:
-            if format == "graphml":
+            if format == "pickle":
+                import gzip
+                with gzip.open(path, 'wb') as f:
+                    pickle.dump(data, f)
+            elif format == "graphml":
+                # Legacy support - prefer pickle for new graphs
                 ox = _get_osmnx()
                 ox.save_graphml(data, str(path))
             elif format == "geojson":
@@ -297,8 +318,8 @@ def _resolve_data_path(path: str) -> Path:
     
     # Import here to avoid circular imports
     try:
-        from ghsci.settings import config
-        return config.data_dir / path_obj
+        from ghsci.settings import settings
+        return settings.user.data_dir / path_obj
     except Exception as e:
         logger.error(f"Failed to resolve data path '{path}': {e}")
         raise
@@ -378,24 +399,6 @@ def _validate_spatial_params(
             raise ValueError("CRS must be a string or integer")
 
 
-# Configure OSMnx settings for optimal caching (lazy)
-def _configure_osmnx():
-    """Configure OSMnx settings for optimal caching."""
-    try:
-        ox = _get_osmnx()
-        ox.settings.use_cache = True
-        ox.settings.log_console = False
-        ox.settings.cache_folder = CACHE_DIR
-        ox.settings.data_folder = CACHE_DIR
-        ox.settings.downloads_folder = CACHE_DIR
-        ox.settings.imgs_folder = CACHE_DIR
-        ox.settings.logs_folder = CACHE_DIR
-    except ImportError:
-        # OSMnx not available, skip configuration
-        pass
-
-
-# GeoPandas-based loader helper
 def _load_geopandas_format(
     path: str,
     reader: Any,
@@ -415,7 +418,7 @@ def _load_geopandas_format(
         _handle_loader_error("load", path, e)
 
 
-# File-based loaders
+
 @resolve_data_path
 def load_geojson(
     path: str,
@@ -513,23 +516,32 @@ def load_raster(
     bands: Optional[List[int]] = None,
     bounds: Optional[Tuple[float, float, float, float]] = None,
     crs: Optional[Union[str, int]] = None,
+    use_dask: bool = False,
+    chunks: Optional[Dict[str, int]] = None,
     **kwargs: Any,
 ) -> Any:  # Return type will be xr.DataArray but we need to import it lazily
-    """Load raster file using rioxarray."""
+    """Load raster file using rioxarray (optionally chunked via Dask)."""
     rioxarray = _get_rioxarray()
     _validate_spatial_params(bounds, crs)
     
     try:
-        da = rioxarray.open_rasterio(path, **kwargs)
+        open_kwargs = dict(kwargs)
+        if use_dask:
+            open_kwargs["chunks"] = chunks or {"x": 2048, "y": 2048}
+        da = rioxarray.open_rasterio(path, **open_kwargs)
         
         # Select specific bands if requested
         if bands is not None:
             da = da.sel(band=bands)
         
-        # Apply spatial filtering
+        # Apply spatial filtering using rioxarray-aware clip to handle axis order
         if bounds:
             minx, miny, maxx, maxy = bounds
-            da = da.sel(x=slice(minx, maxx), y=slice(miny, maxy))
+            try:
+                da = da.rio.clip_box(minx=minx, miny=miny, maxx=maxx, maxy=maxy)
+            except Exception:
+                # Fallback to coordinate slice if clip_box unavailable
+                da = da.sel(x=slice(minx, maxx), y=slice(miny, maxy))
         
         # Apply CRS transformation
         if crs and hasattr(da, 'rio') and str(da.rio.crs) != str(crs):
@@ -569,9 +581,11 @@ def load_excel(path: str, **kwargs: Any) -> pd.DataFrame:
 
 @resolve_data_path
 def load_parquet(path: str, **kwargs: Any) -> pd.DataFrame:
-    """Load Parquet file."""
+    """Load Parquet/GeoParquet via geopandas for modern, fast loading."""
     try:
-        return pd.read_parquet(path, **kwargs)
+        # geopandas.read_parquet handles both regular Parquet and GeoParquet files
+        # It automatically detects the format and returns appropriate DataFrame/GeoDataFrame
+        return gpd.read_parquet(path, **kwargs)
     except Exception as e:
         _handle_loader_error("load Parquet", path, e)
 
@@ -659,213 +673,10 @@ def load_json(
         _handle_loader_error("load JSON", path, e)
 
 
-# OSMnx-based loaders
-def load_osmnx_graph(
-    place: str,
-    *,
-    network_type: str = 'walk',
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    crs: Optional[Union[str, int]] = None,
-    use_cache: bool = True,
-    cache_expiry_days: Optional[int] = None,
-    force_refresh: bool = False,
-    **kwargs: Any,
-) -> Any:
-    """Load OSMnx network graph with caching.
-    
-    Args:
-        place: Place name (required)
-        network_type: Network type ('drive', 'walk', 'bike', etc.)
-        bounds: Bounding box for truncation
-        crs: Target coordinate reference system
-        use_cache: Enable caching
-        cache_expiry_days: Cache expiration in days
-        force_refresh: Force fresh download
-        **kwargs: Additional OSMnx parameters
-    
-    Returns:
-        NetworkX MultiDiGraph
-    
-    Raises:
-        ValueError: If place is invalid or network not found
-        RuntimeError: If download fails
-    """
-    ox = _get_osmnx()
-    _validate_spatial_params(bounds, crs)
-    
-    # Configure OSMnx settings on first use
-    _configure_osmnx()
-    
-    # Validate that place is provided (fail fast)
-    if not place or not place.strip():
-        raise ValueError(
-            "Place parameter is required and cannot be empty. "
-            "Examples: 'Moncalieri, Italy', 'Turin, Piedmont, Italy'"
-        )
-    
-    # Generate cache key
-    cache_key = _generate_cache_key(place, network_type, bounds=bounds, **kwargs)
-    cache_file = cache_manager.get_cache_path(cache_key, "graphml")
-    
-    # Try cache first (if enabled and not forcing refresh)
-    if use_cache and not force_refresh:
-        try:
-            if cache_manager.is_valid(cache_file, cache_expiry_days):
-                G = cache_manager.load(cache_file, "graphml")
-                logger.info(f"Loaded graph from cache: {len(G.nodes)} nodes, {len(G.edges)} edges")
-                
-                # Apply post-processing (bounds, CRS) to cached data
-                if bounds:
-                    G = ox.truncate.truncate_graph_bbox(G, *bounds)
-                if crs:
-                    G = ox.project_graph(G, to_crs=crs)
-                
-                return G
-        except Exception as e:
-            logger.warning(f"Failed to load from cache: {e}")
-    
-    # Download from OSM
-    logger.info(f"Downloading graph for {place} ({network_type}) from OSM...")
-    try:
-        G = ox.graph_from_place(place, network_type=network_type, **kwargs)
-        
-        # Apply post-processing
-        if bounds:
-            G = ox.truncate.truncate_graph_bbox(G, *bounds)
-        if crs:
-            G = ox.project_graph(G, to_crs=crs)
-        
-        # Save to cache (if enabled)
-        if use_cache:
-            try:
-                cache_manager.save(G, cache_file, "graphml")
-                logger.info(f"Saved graph to cache: {len(G.nodes)} nodes, {len(G.edges)} edges")
-            except Exception as e:
-                logger.warning(f"Failed to save to cache: {e}")
-        
-        return G
-        
-    except Exception as e:
-        if "InsufficientResponseError" in str(type(e).__name__) or "No matching features" in str(e):
-            error_msg = (
-                f"No OSM network found for '{place}' with network_type '{network_type}'. "
-                "Possible causes: place doesn't exist, no road data, or API unavailable. "
-                f"Error: {e}"
-            )
-            raise ValueError(error_msg) from e
-        elif "geocoder" in str(e).lower() or "nominatim" in str(e).lower():
-            error_msg = (
-                f"Could not geocode place '{place}'. "
-                "Check spelling or use more specific format (e.g., 'Moncalieri, Turin, Italy'). "
-                f"Error: {e}"
-            )
-            raise ValueError(error_msg) from e
-        else:
-            error_msg = f"Failed to download OSM network for '{place}': {e}"
-            raise RuntimeError(error_msg) from e
+from .osmnx_loaders import load_osmnx_graph
 
 
-def load_osmnx_features(
-    place: Optional[str] = None,
-    *,
-    tags: Dict[str, Union[str, bool]],
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    crs: Optional[Union[str, int]] = None,
-    use_cache: bool = True,
-    cache_expiry_days: Optional[int] = None,
-    force_refresh: bool = False,
-    **kwargs: Any,
-) -> gpd.GeoDataFrame:
-    """Load OSMnx features with caching.
-    
-    Args:
-        place: Place name (optional if bounds provided)
-        tags: OSM tags to filter features (required)
-        bounds: Bounding box (takes precedence over place)
-        crs: Target coordinate reference system
-        use_cache: Enable caching
-        cache_expiry_days: Cache expiration in days
-        force_refresh: Force fresh download
-        **kwargs: Additional OSMnx parameters
-    
-    Returns:
-        GeoDataFrame with OSM features
-    
-    Raises:
-        ValueError: If tags is empty or no features found
-        RuntimeError: If download fails
-    
-    Note:
-        Bounds take precedence over place if both provided.
-    """
-    ox = _get_osmnx()
-    _validate_spatial_params(bounds, crs)
-    
-    # Configure OSMnx settings on first use
-    _configure_osmnx()
-    
-    if not tags:
-        raise ValueError(
-            "Tags parameter is required and cannot be empty. "
-            "Examples: {'building': True}, {'highway': True}, {'amenity': True}"
-        )
-    
-    cache_key = _generate_cache_key(place, tags=tags, bounds=bounds, **kwargs)
-    cache_file = cache_manager.get_cache_path(cache_key, "geojson")
-    
-    # Try cache first (if enabled and not forcing refresh)
-    if use_cache and not force_refresh:
-        try:
-            if cache_manager.is_valid(cache_file, cache_expiry_days):
-                gdf = cache_manager.load(cache_file, "geojson")
-                logger.info(f"Loaded features from cache: {len(gdf)} features")
-                
-                # Apply post-processing
-                return _apply_spatial_postprocessing(gdf, bounds, crs)
-        except Exception as e:
-            logger.warning(f"Failed to load from cache: {e}")
-    
-    # Download from OSM
-    logger.info(f"Downloading features for {place or 'bounds'} from OSM...")
-    try:
-        if bounds is not None:
-            # Warn if both bounds and place are provided
-            if place:
-                logger.warning(
-                    f"Both bounds and place provided. Using bounds {bounds}, ignoring place '{place}'."
-                )
-            left, bottom, right, top = bounds
-            gdf = ox.features_from_bbox((left, bottom, right, top), tags=tags, **kwargs)
-        elif place:
-            gdf = ox.features_from_place(place, tags=tags, **kwargs)
-        else:
-            raise ValueError("Either place or bounds must be provided")
-        
-        # Apply post-processing
-        gdf = _apply_spatial_postprocessing(gdf, bounds, crs)
-        
-        # Save to cache (if enabled)
-        if use_cache:
-            try:
-                cache_manager.save(gdf, cache_file, "geojson")
-                logger.info(f"Saved features to cache: {len(gdf)} features")
-            except Exception as e:
-                logger.warning(f"Failed to save to cache: {e}")
-        
-        return gdf
-        
-    except Exception as e:
-        if isinstance(e, ValueError):
-            raise  # Re-raise ValueError directly
-        elif "InsufficientResponseError" in str(type(e).__name__) or "No matching features" in str(e):
-            error_msg = (
-                f"No OSM features found for '{place or 'bounds'}' with tags {tags}. "
-                f"Possible causes: no data available or API error. Error: {e}"
-            )
-            raise ValueError(error_msg) from e
-        else:
-            error_msg = f"Failed to download OSM features: {e}"
-            raise RuntimeError(error_msg) from e
+from .osmnx_loaders import load_osmnx_features
 
 
 # Register all loaders with metadata

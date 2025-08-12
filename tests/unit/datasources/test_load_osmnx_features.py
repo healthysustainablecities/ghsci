@@ -72,7 +72,7 @@ def patch_osmnx(monkeypatch):
 
 def test_load_with_bounds_only():
     bbox: Tuple[float, float, float, float] = (7.0, 44.0, 7.1, 44.1)
-    gdf = loaders.load_osmnx_features(bounds=bbox, tags={"amenity": "school"})
+    gdf = loaders.load_osmnx_features(bounds=bbox, crs="EPSG:4326", tags={"amenity": "school"})
     assert isinstance(gdf, gpd.GeoDataFrame)
     assert len(gdf) == 1
 
@@ -91,7 +91,7 @@ def test_error_when_neither_place_nor_bounds():
 
 def test_tags_passed_via_kwargs():
     bbox = (7.0, 44.0, 7.1, 44.1)
-    gdf = loaders.load_osmnx_features(bounds=bbox, **{"tags": {"amenity": "school"}})
+    gdf = loaders.load_osmnx_features(bounds=bbox, crs="EPSG:4326", **{"tags": {"amenity": "school"}})
     assert len(gdf) == 1
 
 

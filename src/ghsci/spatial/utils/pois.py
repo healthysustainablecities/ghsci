@@ -7,7 +7,9 @@ Provides source-specific functions to extract POIs from different data sources
 
 import pandas as pd
 import geopandas as gpd
+from shapely.wkb import loads as _wkb_loads
 from typing import Dict, Any, Union, Tuple, Optional
+from pathlib import Path
 import logging
 import os
 from functools import lru_cache
@@ -15,7 +17,11 @@ from functools import lru_cache
 from ..datasources import load
 from ..datasources.loaders import load_osmnx_features
 from ..storage import create as create_backend
-from ...settings import load_config
+from ...settings import settings
+
+# Backward-compatibility shim for tests that patch load_config
+def load_config():
+    return settings.user
 
 logger = logging.getLogger(__name__)
 
@@ -158,6 +164,18 @@ def load_tags_from_csv(file_path: str) -> Dict[str, Any]:
             else:
                 tags[key] = value
         
+        # Deduplicate list values
+        for k, v in list(tags.items()):
+            if isinstance(v, list):
+                # Preserve order while deduping
+                seen = set()
+                deduped = []
+                for item in v:
+                    if item not in seen:
+                        seen.add(item)
+                        deduped.append(item)
+                tags[k] = deduped
+
         if not tags:
             raise ValueError("No valid tag entries found in CSV file")
         
@@ -277,13 +295,52 @@ def extract_pois_from_duckdb(
         
         # Convert to GeoDataFrame if needed
         if not isinstance(filtered_data, gpd.GeoDataFrame):
-            # Try to convert DataFrame to GeoDataFrame
-            try:
-                filtered_data = gpd.GeoDataFrame(filtered_data, crs='EPSG:4326')
-            except Exception:
-                # If conversion fails, return as DataFrame
-                logger.warning("Could not convert result to GeoDataFrame, returning DataFrame")
-                return filtered_data
+            df = filtered_data.copy()
+            geometry_column = None
+            for candidate in ["geometry", "geom", "wkb_geometry", "geometry_wkb"]:
+                if candidate in df.columns:
+                    geometry_column = candidate
+                    break
+
+            if geometry_column is not None:
+                try:
+                    def _to_geom(val):
+                        if val is None or (isinstance(val, float) and pd.isna(val)):
+                            return None
+                        # Already a shapely geometry
+                        if hasattr(val, "geom_type"):
+                            return val
+                        # memoryview/bytes/bytearray → WKB
+                        if hasattr(val, "tobytes"):
+                            try:
+                                return _wkb_loads(bytes(val))
+                            except Exception:
+                                return None
+                        if isinstance(val, (bytes, bytearray)):
+                            try:
+                                return _wkb_loads(val)
+                            except Exception:
+                                return None
+                        # HEX WKB string as fallback
+                        if isinstance(val, str):
+                            try:
+                                return _wkb_loads(bytes.fromhex(val))
+                            except Exception:
+                                return None
+                        return None
+
+                    geoms = df[geometry_column].apply(_to_geom)
+                    if geometry_column != "geometry":
+                        df = df.drop(columns=[geometry_column])
+                    df["geometry"] = geoms
+                    filtered_data = gpd.GeoDataFrame(df, geometry="geometry", crs="EPSG:4326")
+                except Exception:
+                    logger.warning("Could not convert result to GeoDataFrame, returning DataFrame")
+                    return df
+            else:
+                # No recognizable geometry column; return DataFrame
+                logger.warning("No geometry column found in DuckDB result; returning DataFrame")
+                return df
         
         result = _convert_to_points(filtered_data) if as_points else filtered_data
         logger.info(f"Extracted {len(result)} POIs from DuckDB table '{table_name}'")
@@ -334,37 +391,97 @@ def extract_pois_from_overpass(
         >>> pois = extract_pois_from_overpass("Turin, Italy")  # Uses config.osm_pois_file
     """
     resolved_tags = _resolve_tags(tags, tags_file)
-    
-    # Validate bounding box if provided
+    # Maintain compatibility with tests expecting positional argument
+    geometry = None
+    region = None
+    bounds = None
+    place = None
     if isinstance(place_or_bbox, tuple):
-        _validate_bbox(place_or_bbox)
-    elif isinstance(place_or_bbox, str):
-        if not place_or_bbox.strip():
-            raise ValueError("Place name cannot be empty")
+        bounds = place_or_bbox
+        # Validate bbox to preserve ValueError semantics/messages from tests
+        _validate_bbox(bounds)
     else:
-        raise ValueError(f"Invalid place_or_bbox type: {type(place_or_bbox)}. Expected string or tuple")
-    
+        place = place_or_bbox
+        if not isinstance(place, str) or not place.strip():
+            # Preserve exact error behavior expected by tests
+            raise ValueError("Place name cannot be empty")
+
     try:
-        # Let OSMnx handle the Overpass API query with server-side filtering
-        if isinstance(place_or_bbox, tuple):
-            data = load_osmnx_features(tags=resolved_tags, bounds=place_or_bbox, **kwargs)
-        else:
-            data = load_osmnx_features(tags=resolved_tags, place=place_or_bbox, **kwargs)
-        
+        # Delegate to loaders with unified boundary
+        data = load_osmnx_features(
+            tags=resolved_tags,
+            geometry=geometry,
+            region=region,
+            bounds=bounds,
+            place=place,
+            crs=kwargs.get('crs')
+        )
+
         if len(data) == 0:
-            logger.warning(f"No POIs found in Overpass API for '{place_or_bbox}' with tags: {resolved_tags}")
+            logger.warning("No POIs found in Overpass API for boundary with given tags")
             return gpd.GeoDataFrame(columns=['geometry'])
-        
+
         result = _convert_to_points(data) if as_points else data
         logger.info(f"Extracted {len(result)} POIs from Overpass API for '{place_or_bbox}'")
         return result
-        
+
     except Exception as e:
         if "InsufficientResponseError" in str(type(e).__name__) or "No matching features" in str(e):
             logger.warning(f"No POIs found in Overpass API for '{place_or_bbox}' with tags: {resolved_tags}")
             return gpd.GeoDataFrame(columns=['geometry'])
+        if isinstance(e, ValueError) and "Place name cannot be empty" in str(e):
+            # Preserve original ValueError expectation from tests
+            raise
         else:
             raise RuntimeError(f"Failed to extract POIs from Overpass API for '{place_or_bbox}': {e}")
+
+
+def extract_pois(
+    *,
+    geometry: Optional[Union[str, Path, gpd.GeoDataFrame]] = None,
+    place: Optional[str] = None,
+    region: Optional[object] = None,
+    bounds: Optional[Tuple[float, float, float, float]] = None,
+    crs: Optional[Union[str, int]] = None,
+    tags: Optional[Dict[str, Any]] = None,
+    tags_file: Optional[str] = None,
+    as_points: bool = True,
+    timeout: Optional[int] = None,
+    retries: Optional[int] = None,
+    **kwargs: Any,
+) -> gpd.GeoDataFrame:
+    """Unified-boundary POI extraction via normalized boundary/OSMnx features.
+    Normalizes boundary using normalize_geometry_input and delegates to load_osmnx_features.
+    """
+    resolved_tags = _resolve_tags(tags, tags_file)
+
+    # Pass timeout/retries to loaders via kwargs if provided
+    loader_kwargs: Dict[str, Any] = dict(kwargs)
+    if timeout is not None:
+        loader_kwargs['timeout'] = timeout
+    if retries is not None:
+        loader_kwargs['retries'] = retries
+
+    try:
+        gdf = load_osmnx_features(
+            geometry=geometry,
+            place=place,
+            region=region,
+            bounds=bounds,
+            crs=crs,
+            tags=resolved_tags,
+            **loader_kwargs,
+        )
+
+        if len(gdf) == 0:
+            return gpd.GeoDataFrame(columns=['geometry'])
+
+        return _convert_to_points(gdf) if as_points else gdf
+    except Exception as e:
+        # Mirror error semantics of extract_pois_from_overpass for consistency
+        if isinstance(e, ValueError):
+            raise
+        raise RuntimeError(f"Failed to extract POIs: {e}")
 
 
 def extract_pois_from_pbf(

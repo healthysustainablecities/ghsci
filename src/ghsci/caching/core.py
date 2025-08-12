@@ -103,6 +103,37 @@ class Cache:
             self._cleanup_if_needed()
         
         return data
+
+    def peek(self, key: str, max_age_days: Optional[int] = None) -> Any:
+        """Try to load an object from cache without invoking a loader.
+        Returns the cached object or None if not found/expired.
+        """
+        cache_file = self._get_path(key)
+        valid = self._is_valid(cache_file, max_age_days)
+        if not valid:
+            return None
+        try:
+            return self._load(valid)
+        except Exception:
+            try:
+                if valid.exists():
+                    valid.unlink()
+            except Exception:
+                pass
+            return None
+
+    def set(self, key: str, data: Any) -> None:
+        """Explicitly save an object to cache, overwriting any existing entry."""
+        cache_file = self._get_path(key)
+        # Remove previously saved variants to avoid stale duplicates
+        try:
+            for ext in self.SUPPORTED_EXTENSIONS:
+                path = cache_file.with_suffix(ext)
+                if path.exists():
+                    path.unlink()
+        except Exception:
+            pass
+        self._save_with_error_handling(data, cache_file)
     
     def clear(self, pattern: str = "*") -> Dict[str, Any]:
         """Clear cache files matching pattern.
@@ -296,7 +327,7 @@ class Cache:
                 raise ValueError(f"Failed to load GeoPackage: {e}")
                 
         elif path.suffix == '.graphml':
-            # GraphML → NetworkX Graph
+            # GraphML → NetworkX Graph (legacy support)
             try:
                 import osmnx as ox
                 return ox.load_graphml(str(path))
@@ -350,17 +381,19 @@ class Cache:
             except Exception as e:
                 logger.debug(f"GeoPackage save failed, using pickle: {e}")
         
-        # NetworkX Graph → GraphML
+        # NetworkX Graph → Compressed Pickle (faster than GraphML)
         elif hasattr(data, 'nodes') and hasattr(data, 'edges'):
-            cache_path = path.with_suffix('.graphml')
+            cache_path = path.with_suffix('.pkl')
             try:
-                import osmnx as ox
-                ox.save_graphml(data, str(cache_path))
+                import gzip
+                with gzip.open(cache_path, 'wb') as f:
+                    pickle.dump(data, f)
                 if cache_path != path:
                     path.unlink(missing_ok=True)
                 return
             except Exception as e:
-                logger.debug(f"GraphML save failed, using pickle: {e}")
+                logger.debug(f"NetworkX pickle save failed: {e}")
+                # Continue to fallback pickle below
         
         # Everything else → Compressed pickle
         cache_path = path.with_suffix('.pkl')

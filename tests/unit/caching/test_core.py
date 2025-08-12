@@ -287,32 +287,26 @@ class TestCacheDataTypes:
         assert cache_files[0].suffix == ".gpkg"
     
     def test_cache_networkx_data(self, cache):
-        """Test caching NetworkX Graph (GraphML)."""
-        # Mock NetworkX Graph - be specific about attributes
-        mock_graph = Mock(spec=['nodes', 'edges'])  # Only these attributes
-        mock_graph.nodes = Mock()
-        mock_graph.edges = Mock()
-        
-        # Mock the osmnx import and save_graphml function
-        with patch('osmnx.save_graphml') as mock_save_graphml:
-            # Mock save_graphml to create a file
-            def mock_save_graphml_func(graph, path):
-                Path(path).touch()
-            mock_save_graphml.side_effect = mock_save_graphml_func
-            
-            def loader():
-                return mock_graph
-            
-            key = "networkx_test"
-            result = cache.get(key, loader)
-            
-            assert result == mock_graph
-            mock_save_graphml.assert_called_once()
-            
-            # Check GraphML file was created
-            cache_files = list(cache.cache_dir.glob("networkx_test.*"))
-            assert len(cache_files) == 1
-            assert cache_files[0].suffix == ".graphml"
+        """Test caching NetworkX Graph using compressed pickle."""
+        # Create a minimal pickleable object with nodes/edges attributes
+        class DummyGraph:
+            def __init__(self):
+                self.nodes = []
+                self.edges = []
+        dummy_graph = DummyGraph()
+
+        def loader():
+            return dummy_graph
+
+        key = "networkx_test"
+        result = cache.get(key, loader)
+
+        assert result is dummy_graph
+
+        # Check Pickle file was created
+        cache_files = list(cache.cache_dir.glob("networkx_test.*"))
+        assert len(cache_files) == 1
+        assert cache_files[0].suffix == ".pkl"
     
     def test_save_fallback_to_pickle(self, cache):
         """Test fallback to pickle when specific format fails."""

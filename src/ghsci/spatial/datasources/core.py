@@ -99,7 +99,11 @@ def load(
     loader_kwargs.update(kwargs)
 
     try:
-        data = LOADERS[fmt](path, **loader_kwargs)
+        # OSMnx loaders are boundary-based and accept keyword-only args; treat `path` as `place`
+        if fmt in ('osmnx_graph', 'osmnx_features'):
+            data = LOADERS[fmt](place=path, **loader_kwargs)
+        else:
+            data = LOADERS[fmt](path, **loader_kwargs)
         logger.info(f"Loaded '{path}' as {fmt}")
 
         # Apply query filters when requested (not for binary formats)

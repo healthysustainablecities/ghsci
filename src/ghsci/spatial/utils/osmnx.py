@@ -10,12 +10,14 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import geopandas as gpd
 import networkx as nx
 import osmnx as ox
+ox.settings.all_oneway = True
+
 import pandas as pd
 import rustworkx as rx
 import numpy as np
 from pathlib import Path
 
-from ghsci.settings import config
+from ghsci.settings import settings
 from ghsci.spatial.datasources import load
 from ghsci.spatial.storage.backends import DuckDBBackend, StorageBackend
 
@@ -82,7 +84,7 @@ def store_place_network(place: str, backend: StorageBackend = None, area_name: s
     try:
         # Load graph using the enhanced loader with caching
         from ..datasources.loaders import load_osmnx_graph
-        graph = load_osmnx_graph(place, network_type=network_type, **kwargs)
+        graph = load_osmnx_graph(place=place, network_type=network_type, **kwargs)
         
         if graph is None or not graph.nodes():
             return {
@@ -161,6 +163,51 @@ def load_nxgraph(type: str = None, schema: str = None, backend: StorageBackend =
                 
                 G.add_edge(u, v, key=key, **edge_data)
         
+        # Attempt to set CRS on the graph for downstream IO functions (e.g., OSMnx XML writer)
+        try:
+            # 1) Explicit override via function parameter
+            if crs:
+                G.graph['crs'] = crs
+                return G
+
+            detected_crs = None
+
+            # Prefer CRS coming directly from restored GeoDataFrames
+            if hasattr(nodes_df, 'crs') and getattr(nodes_df, 'crs', None):
+                detected_crs = str(nodes_df.crs)
+            elif hasattr(edges_df, 'crs') and getattr(edges_df, 'crs', None):
+                detected_crs = str(edges_df.crs)
+
+            # Fallback: read from stored metadata (including spatial_metadata.original_crs)
+            if detected_crs is None and hasattr(backend, 'get_info'):
+                try:
+                    nodes_info = backend.get_info(f"{prefix}nodes", schema=schema)
+                except Exception:
+                    nodes_info = None
+                try:
+                    edges_info = backend.get_info(f"{prefix}edges", schema=schema)
+                except Exception:
+                    edges_info = None
+
+                for info in (nodes_info, edges_info):
+                    if not info:
+                        continue
+                    metadata = info.get('metadata') if isinstance(info, dict) else None
+                    if isinstance(metadata, dict):
+                        detected_crs = metadata.get('crs')
+                        if not detected_crs:
+                            spatial_meta = metadata.get('spatial_metadata')
+                            if isinstance(spatial_meta, dict):
+                                detected_crs = spatial_meta.get('original_crs')
+                    if detected_crs:
+                        break
+
+            # Set if found (no heuristic defaulting)
+            if detected_crs:
+                G.graph['crs'] = detected_crs
+        except Exception as e:
+            logger.debug(f"Could not determine/set CRS for loaded graph: {e}")
+
         return G
         
     except Exception as e:
@@ -284,11 +331,9 @@ def save_graphml(graph: nx.MultiDiGraph, path: str, **kwargs) -> None:
     """Save graph as GraphML using OSMnx."""
     ox.save_graphml(graph, path, **kwargs)
 
-
 def save_graph_geopackage(graph: nx.MultiDiGraph, path: str, **kwargs) -> None:
     """Save graph as GeoPackage using OSMnx."""
     ox.save_graph_geopackage(graph, path, **kwargs)
-
 
 def save_graph_xml(graph: nx.MultiDiGraph, path: str, **kwargs) -> None:
     """Save graph as XML using OSMnx."""

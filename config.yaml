@@ -1,11 +1,25 @@
-# config.yaml
+data_dir: data
+output_dir: output
+osm_dir: osm
+osm_extract_file: Moncalieri.osm.pbf
+region: moncalieri
+osm_pois_file: data/templates/osm_pois_definition.csv
+population_density_dir: data/population
+population_density_file: population_2025.tif
 
-data_dir: "data"
-output_dir: "output"
-osm_dir: "osm"
-osm_extract_file: "Moncalieri.osm.pbf"
-region: "moncalieri"
-osm_pois_file: "data/templates/osm_pois_definition.csv"
-population_density_dir: "data/population"
-population_density_url: "population_2025.tif"
+indicators:
+  population_per_sqkm:
+    neighbourhood_distance_m: 1000
 
+
+network:
+  neighbourhood_distance_m: 1000
+  timeout_s: 60
+  retries: 2
+  network_type: walk
+
+grid:
+  cell_size_m: 50
+
+population:
+  year: 2025
