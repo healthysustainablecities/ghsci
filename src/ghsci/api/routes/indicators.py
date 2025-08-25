@@ -11,9 +11,11 @@ from ghsci.api.services.job_runner import job_runner
 import hashlib
 import json
 import traceback
+import time
 from datetime import datetime, timezone
 import uuid
 import os
+from ghsci.settings import settings
 
 router = APIRouter()
 
@@ -22,7 +24,7 @@ def compute_param_hash(indicator_id, parameters, layers):
         "indicator_id": indicator_id,
         "parameters": parameters,
         "layers": layers,
-    }, sort_keys=True)
+    }, sort_keys=True, default=str)
     return hashlib.sha1(param_blob.encode()).hexdigest()
 
 @router.get("/indicators", response_model=List[IndicatorSchema])
@@ -56,36 +58,44 @@ async def run_indicator(indicator_id: str, request: RunIndicatorRequest, backgro
         param_hash = compute_param_hash(
             indicator_id,
             request.parameters,
-            {k: v.model_dump() if hasattr(v, 'model_dump') else v for k, v in request.layers.items()}
+            {k: (v.model_dump() if hasattr(v, 'model_dump') else v) for k, v in request.layers.items()}
         )
+        
+        # Generate deterministic job_id based on request parameters (without timestamp)
+        deterministic_seed = f"{indicator_id}-{param_hash}"
+        job_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, deterministic_seed))
+        
         async with JobStore() as job_store:
             existing = await job_store.get_job_by_param_hash(param_hash)
             if existing:
                 return RunIndicatorResponse(jobId=existing.id, status=existing.status, message="Job already exists")
             now = datetime.now(timezone.utc)
-            job_id = str(uuid.uuid4())
             job = JobResponse(
                 id=job_id,
+                indicator_id=indicator_id,
                 param_hash=param_hash,
                 status="queued",
                 createdAt=now,
                 startedAt=None,
                 finishedAt=None,
                 error=None,
-                notes=[],
                 outputs={},
                 progress=0.0,
                 modifiedAt=now,
             )
             await job_store.create_job(job)
-        logs_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "../../../../logs")
-        logs_dir = os.path.abspath(logs_dir)
-        os.makedirs(logs_dir, exist_ok=True)
-        log_path = os.path.join(logs_dir, f"job_{job_id}.log")
-        with open(log_path, "a") as f:
+        # Create log file in job output directory instead of separate logs directory
+        from ghsci.api.services.job_executor import ResultPathManager
+        rpm = ResultPathManager()
+        log_path = rpm.get_job_log_path(job_id, indicator_id)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        
+        # Create the actual log file
+        with open(log_path, "w") as f:
             f.write(f"Job {job_id} created at {now.isoformat()}\n")
+        
         async with JobLogStore() as log_store:
-            await log_store.create_log_entry(job_id, log_path)
+            await log_store.create_log_entry(job_id, str(log_path))
         # Enqueue job to the in-process runner (lifespan-managed)
         job_runner.enqueue(job_id, indicator_id, request.model_dump())
         return RunIndicatorResponse(jobId=job_id, status="queued", message="Job submitted")

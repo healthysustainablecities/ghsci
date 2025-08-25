@@ -3,7 +3,8 @@
 from typing import Dict, Any, Optional, List, Callable, Literal
 from pydantic import BaseModel, Field
 from enum import Enum
-from datetime import datetime
+from datetime import datetime, timezone
+from ghsci.settings import settings
 
 class HealthResponse(BaseModel):
     status: str
@@ -53,7 +54,7 @@ class IndicatorSchema(BaseModel):
     parameters: Dict[str, Any]
     output_type: DataType
     output_format: str
-    version: str = "1.0.0"
+    version: str = settings.core.indicator_version
 
 # --- Indicator API Models ---
 class IndicatorBasic(BaseModel):
@@ -75,13 +76,13 @@ class RunIndicatorResponse(BaseModel):
 
 class JobResponse(BaseModel):
     id: str                # UUID
+    indicator_id: str      # ID of the indicator being computed
     param_hash: str        # Hash of indicator_id + parameters + layers
     status: str
     createdAt: datetime
     startedAt: Optional[datetime] = None
     finishedAt: Optional[datetime] = None
     error: Optional[str] = None
-    notes: List[str]
     outputs: Dict[str, Any]
     progress: Optional[float] = None
     modifiedAt: datetime
@@ -89,9 +90,11 @@ class JobResponse(BaseModel):
 
 class ResultItem(BaseModel):
     """Result item information."""
+    job_id: str
     name: str
     path: str
     ext: str
+    type: str  # This will be the file extension/format type
     metadata: Dict[str, Any]
     sizeBytes: Optional[int] = None
     modifiedAt: Optional[datetime] = None
@@ -147,7 +150,6 @@ class JobUpdateRequest(BaseModel):
     status: Optional[str] = None
     progress: Optional[float] = None
     error: Optional[str] = None
-    notes: Optional[List[str]] = None
     outputs: Optional[Dict[str, Any]] = None
     startedAt: Optional[datetime] = None
     finishedAt: Optional[datetime] = None

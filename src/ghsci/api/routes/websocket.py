@@ -8,6 +8,7 @@ from ghsci.api.services.job_logs_store import JobLogStore
 import os
 from ghsci.api.services.jobs_event_bus import job_event_bus
 from ghsci.api.models import JobEvent
+from ghsci.settings import settings
 
 router = APIRouter()
 
@@ -44,13 +45,20 @@ async def websocket_endpoint(websocket: WebSocket):
         data = await websocket.receive_text()
         msg = json.loads(data)
         job_id_filter = msg.get("job_id")
+        
+        # Log subscription type
+        if job_id_filter == "all":
+            print(f"WebSocket subscribed to ALL jobs")
+        else:
+            print(f"WebSocket subscribed to specific job: {job_id_filter}")
+            
         await websocket.send_text(json.dumps({"type": "subscribed", "job_id": job_id_filter}))
         event_gen = job_event_bus.subscribe()
-        heartbeat_interval = int(os.environ.get("HEARTBEAT_INTERVAL", 30))
+        heartbeat_interval = settings.core.heartbeat_interval
         while True:
             try:
                 event = await asyncio.wait_for(event_gen.__anext__(), timeout=heartbeat_interval)
-                if event.job_id == job_id_filter:
+                if job_id_filter == "all" or event.job_id == job_id_filter:
                     await websocket.send_text(event.model_dump_json())
             except asyncio.TimeoutError:
                 await websocket.send_text(json.dumps({"type": "ping"}))

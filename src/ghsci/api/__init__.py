@@ -1,3 +1,5 @@
-"""GHSCI API module for FastAPI-based web services."""
+"""GHSCI API package."""
 
-__version__ = "0.1.0"
+from ghsci.settings import settings
+
+__version__ = settings.core.api_version

@@ -7,41 +7,45 @@ from ghsci.settings import settings
 from ghsci.utils.migration import run_migrations
 from contextlib import asynccontextmanager
 from ghsci.api.services.job_runner import job_runner
+from ghsci.api.services.jobs_event_bus import job_event_bus
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings.user.ensure_directories()
     run_migrations(settings.core.db_url, settings.core.migrations_dir)
     run_migrations(settings.core.db_jobs_url, settings.core.migrations_dir)
-    # Start in-process job runner
-    job_runner.start()
+    
+    # Start job runner before serving requests
+    await job_runner.start()
+    
     yield
-    # Graceful shutdown
-    import asyncio
+    
+    # Stop job runner after all requests are done with error handling
     try:
-        asyncio.get_event_loop()
-    except RuntimeError:
-        pass
-    finally:
-        # Ensure runner is stopped
-        try:
-            import anyio
-            anyio.from_thread.run(asyncio.run, job_runner.stop())
-        except Exception:
-            # Best-effort stop in this context
-            pass
+        await job_runner.stop()
+    except Exception:
+        # Log the error but don't fail the shutdown
+        import logging
+        logging.getLogger(__name__).error("Failed to stop job runner gracefully", exc_info=True)
+    
+    # CRITICAL FIX: Shutdown event bus to clean up WebSocket subscribers
+    try:
+        await job_event_bus.shutdown()
+    except Exception:
+        import logging
+        logging.getLogger(__name__).error("Failed to shutdown job event bus gracefully", exc_info=True)
 
 app = FastAPI(
     title="GHSCI API",
     description="Geospatial Health and Sustainability City Indicators API",
-    version="0.1.0",
+    version=settings.core.api_version,
     lifespan=lifespan
 )
 
 # CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.core.cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

@@ -45,3 +45,4 @@ cache
 docs/*
 docs
 notebooks/*
+/test_*

@@ -84,6 +84,38 @@ class ConnectionPool:
             
         return self._connections[name]
     
+    def get_pool_status(self) -> dict:
+        """Get current connection pool status."""
+        return {
+            "total_connections": len(self._connections),
+            "active_connections": sum(1 for conn in self._connections.values() if conn is not None),
+            "pool_name": "default"
+        }
+    
+    def cleanup_broken_connections(self):
+        """Remove broken connections from the pool."""
+        broken_connections = []
+        
+        for name, conn in self._connections.items():
+            if conn is not None:
+                try:
+                    # Test if connection is still valid
+                    conn.execute("SELECT 1")
+                except Exception:
+                    # Connection is broken, mark for removal
+                    broken_connections.append(name)
+        
+        # Remove broken connections
+        for name in broken_connections:
+            try:
+                self._connections[name].close()
+            except Exception:
+                pass  # Already broken
+            del self._connections[name]
+            
+        if broken_connections:
+            print(f"WARNING: Cleaned up {len(broken_connections)} broken connections")
+    
     def configure(self, name: str = "default", **config) -> None:
         """Configure a connection with specified parameters."""
         # Extract db_url from config or use default
@@ -202,12 +234,17 @@ class ConnectionPool:
         for name in list(self._connections.keys()):
             self.close(name)
     
-    def execute(self, sql: str, parameters: Optional[tuple] = None, name: str = "default") -> Any:
+    def execute(self, sql: str, parameters: Optional[tuple] = None, name: str = "default", fetchdf: bool = False) -> Any:
         """Execute SQL on specified connection."""
         conn = self.get_connection(name)
         if parameters:
-            return conn.execute(sql, parameters)
-        return conn.execute(sql)
+            result = conn.execute(sql, parameters)
+        else:
+            result = conn.execute(sql)
+        
+        if fetchdf:
+            return result.fetchdf()
+        return result
     
     def __enter__(self) -> 'ConnectionPool':
         """Enter context manager."""
@@ -243,9 +280,9 @@ def close_all_connections() -> None:
     _pool.close_all()
 
 
-def execute(sql: str, parameters: Optional[tuple] = None, name: str = "default") -> Any:
+def execute(sql: str, parameters: Optional[tuple] = None, name: str = "default", fetchdf: bool = False) -> Any:
     """Execute SQL statement."""
-    return _pool.execute(sql, parameters, name)
+    return _pool.execute(sql, parameters, name, fetchdf)
 
 
 def execute_write(sql: str, parameters: Optional[tuple] = None, name: str = "default") -> Any:

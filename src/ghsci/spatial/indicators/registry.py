@@ -165,15 +165,18 @@ class LayerLoaderFactory:
 
     def _load_file(self, spec: LayerSpec, source: LayerSource):
         # Delegate to datasources loaders based on data type
+        # Ensure path is converted to string to avoid DuckDB type errors
+        path_str = str(source.path) if source.path else None
+        
         if spec.data_type == DataType.NETWORK:
             from ghsci.spatial.datasources.osmnx_loaders import load_osmnx_graph
-            return load_osmnx_graph(source.path)
+            return load_osmnx_graph(path_str)
         elif spec.data_type == DataType.RASTER:
             from ghsci.spatial.datasources.loaders import load_raster
-            return load_raster(source.path)
+            return load_raster(path_str)
         elif spec.data_type == DataType.VECTOR:
             from ghsci.spatial.datasources.loaders import load_vector
-            return load_vector(source.path)
+            return load_vector(path_str)
         else:
             raise ValueError(f"Unsupported data type for file loading: {spec.data_type}")
 

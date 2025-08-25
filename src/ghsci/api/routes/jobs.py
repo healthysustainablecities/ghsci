@@ -17,11 +17,19 @@ async def list_jobs() -> List[JobResponse]:
 
 @router.get("/jobs/{job_id}", response_model=JobResponse)
 async def get_job(job_id: str) -> JobResponse:
-    async with JobStore() as store:
-        job = await store.get_job(job_id)
-        if not job:
-            raise HTTPException(status_code=404, detail="Job not found")
-        return job
+    try:
+        async with JobStore() as store:
+            job = await store.get_job(job_id)
+            if not job:
+                raise HTTPException(status_code=404, detail="Job not found")
+            return job
+    except RuntimeError as e:
+        if "Database connection unavailable" in str(e):
+            raise HTTPException(status_code=503, detail="Database temporarily unavailable")
+        raise HTTPException(status_code=500, detail="Internal server error")
+    except Exception as e:
+        print(f"ERROR: Unexpected error getting job {job_id}: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 @router.delete("/jobs/{job_id}")
 async def cancel_job(job_id: str) -> dict:

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import List, Optional, Dict, Any
 import asyncio
 import inspect
+import os
 
 from ghsci.settings import settings
 from ghsci.api.services.jobs_store import JobStore
@@ -47,6 +48,10 @@ class ResultPathManager:
     def make_output_file(self, job_id: str, indicator_id: str, filename: str) -> Path:
         """Create an output file path under the job directory (does not write the file)."""
         return self.get_job_output_dir(job_id, indicator_id) / filename
+
+    def get_job_log_path(self, job_id: str, indicator_id: str) -> Path:
+        """Get the log file path for a job (same directory as outputs)."""
+        return self.get_job_output_dir(job_id, indicator_id) / f"job_{job_id}.log"
 
 
 class StepManager:
@@ -96,9 +101,33 @@ class StepManager:
             job = await store.get_job(self.job_id)
             if job is None:
                 return
-            job.status = "running" if step_key != "completed" else "completed"
+            
+            # TIMESTAMP MANAGEMENT: Set startedAt when job starts executing
+            if step_key == "initializing" and job.status == "queued":
+                from datetime import datetime, timezone
+                # CRITICAL FIX: Use UTC time explicitly to avoid timezone confusion
+                job.startedAt = datetime.now(timezone.utc)
+                job.status = "running"
+            
+            # TIMESTAMP MANAGEMENT: Set finishedAt when job completes
+            elif step_key == "completed":
+                from datetime import datetime, timezone
+                # CRITICAL FIX: Use UTC time explicitly to avoid timezone confusion
+                job.finishedAt = datetime.now(timezone.utc)
+                job.status = "completed"
+            
+            # TIMESTAMP MANAGEMENT: Always update modifiedAt and progress
+            from datetime import datetime, timezone
+            # CRITICAL FIX: Use UTC time explicitly to avoid timezone confusion
+            job.modifiedAt = datetime.now(timezone.utc)
             job.progress = progress
+            
+            # JobStore will handle Path conversion automatically
             await store.update_job(job)
+
+        # Log the step message if provided
+        if message:
+            await self.log(message)
 
         # Publish status + progress events
         await job_event_bus.publish(JobEvent(
@@ -122,24 +151,64 @@ class StepManager:
 
     async def log(self, message: str, level: str = "info", context: Optional[Dict[str, Any]] = None) -> None:
         """Emit an informational log line (streams + persists) without affecting progress."""
-        # Persist a human-readable log line
-        async with JobLogStore() as logs:
-            await logs.write_log_line(self.job_id, message)
+        try:
+            # Persist a human-readable log line
+            async with JobLogStore() as logs:
+                await logs.write_log_line(self.job_id, message)
+        except Exception as e:
+            # If logging fails, don't fail the job, just print the error
+            print(f"Failed to write log for job {self.job_id}: {e}")
 
         # Stream a structured log event
-        payload = {"level": level, "message": message}
-        if context:
-            payload["context"] = context
-        await job_event_bus.publish(JobEvent(type="log", job_id=self.job_id, data=payload))
+        try:
+            payload = {"level": level, "message": message}
+            if context:
+                payload["context"] = context
+            await job_event_bus.publish(JobEvent(type="log", job_id=self.job_id, data=payload))
+        except Exception as e:
+            # If event publishing fails, don't fail the job
+            print(f"Failed to publish log event for job {self.job_id}: {e}")
 
 
 async def execute_indicator_worker(job_id: str, indicator_id: str, request: RunIndicatorRequest) -> None:
-    """Background worker that executes an indicator job end-to-end.
+    """Background worker that executes an indicator job end-to-end."""
+    # Resolve timeout: settings.core.job_timeout_seconds > env GHSCI_JOB_TIMEOUT > default
+    default_timeout = 1800  # 30 minutes
+    if hasattr(settings.core, 'job_timeout_seconds'):
+        JOB_TIMEOUT_SECONDS = settings.core.job_timeout_seconds  # type: ignore[attr-defined]
+    else:
+        env_val = os.getenv('GHSCI_JOB_TIMEOUT', default_timeout)
+        try:
+            JOB_TIMEOUT_SECONDS = int(env_val)
+        except Exception as e:
+            raise ValueError(f"Invalid GHSCI_JOB_TIMEOUT value: {env_val}") from e
+    
+    try:
+        # Wrap entire execution in timeout
+        await asyncio.wait_for(
+            _execute_indicator_worker_impl(job_id, indicator_id, request),
+            timeout=JOB_TIMEOUT_SECONDS
+        )
+    except asyncio.TimeoutError:
+        # Handle timeout as job failure
+        error_msg = f"Job {job_id} timed out after {JOB_TIMEOUT_SECONDS} seconds"
+        
+        async with JobStore() as store:
+            job = await store.get_job(job_id)
+            if job:
+                from datetime import datetime, timezone
+                job.status = "failed"
+                job.error = error_msg
+                job.finishedAt = datetime.now(timezone.utc)  # TIMESTAMP: Set completion time
+                job.modifiedAt = datetime.now(timezone.utc)  # TIMESTAMP: Update modification time
+                await store.update_job(job)
+        
+        await job_event_bus.publish(JobEvent(type="error", job_id=job_id, data={"error": error_msg}))
+        raise RuntimeError(error_msg)
 
-    This function is intentionally minimal and relies on StepManager for
-    DB updates, event streaming, and logging. It reloads layers based on the
-    provided request and writes outputs to a region-based path.
-    """
+
+async def _execute_indicator_worker_impl(job_id: str, indicator_id: str, request: RunIndicatorRequest) -> None:
+    """Internal implementation of indicator execution (extracted for timeout wrapping)."""
     steps = [
         "initializing",
         "loading_layers",
@@ -160,8 +229,11 @@ async def execute_indicator_worker(job_id: str, indicator_id: str, request: RunI
             async with JobStore() as store:
                 job = await store.get_job(job_id)
                 if job:
+                    from datetime import datetime, timezone
                     job.status = "failed"
                     job.error = error_msg
+                    job.finishedAt = datetime.now(timezone.utc)  # TIMESTAMP: Set completion time
+                    job.modifiedAt = datetime.now(timezone.utc)  # TIMESTAMP: Update modification time
                     await store.update_job(job)
             await job_event_bus.publish(JobEvent(type="error", job_id=job_id, data={"error": error_msg}))
             return
@@ -219,7 +291,8 @@ async def execute_indicator_worker(job_id: str, indicator_id: str, request: RunI
             try:
                 import rioxarray  # noqa: F401
                 if hasattr(result_obj, "rio") and hasattr(result_obj.rio, "to_raster"):
-                    tif_path = out_dir / "result.tif"
+                    # Name the raster output after the indicator
+                    tif_path = out_dir / f"{indicator_id}.tif"
                     result_obj.rio.to_raster(str(tif_path))
                     outputs["geotiff"] = str(tif_path)
                     saved_any = True
@@ -249,10 +322,18 @@ async def execute_indicator_worker(job_id: str, indicator_id: str, request: RunI
                     else:
                         json.dump({"result": str(result_obj)}, f)
                 outputs["json"] = str(json_path)
+                saved_any = True
             except Exception as e:
                 await stepper.log(f"Failed to serialize result: {e}", level="error")
 
+        # CRITICAL FIX: Ensure at least one output format was saved
+        if not saved_any:
+            error_msg = "Failed to save result in any supported format"
+            await stepper.log(error_msg, level="error")
+            raise RuntimeError(error_msg)
+
         # Update job outputs and complete
+        # JobStore will handle Path conversion automatically
         async with JobStore() as store:
             job = await store.get_job(job_id)
             if job:
@@ -266,14 +347,19 @@ async def execute_indicator_worker(job_id: str, indicator_id: str, request: RunI
         # On any failure, mark job failed and emit error event
         err_msg = f"Job failed: {e}"
         await stepper.log(err_msg, level="error")
-        await stepper.log(traceback.format_exc(), level="debug")
+        await stepper.log(traceback.format_exc(), level="error")
         async with JobStore() as store:
             job = await store.get_job(job_id)
             if job:
+                from datetime import datetime, timezone
                 job.status = "failed"
                 job.error = str(e)
+                job.finishedAt = datetime.now(timezone.utc)  # TIMESTAMP: Set completion time
+                job.modifiedAt = datetime.now(timezone.utc)  # TIMESTAMP: Update modification time
+                # JobStore will handle Path conversion automatically
                 await store.update_job(job)
         await job_event_bus.publish(JobEvent(type="error", job_id=job_id, data={"error": str(e)}))
+            
 
 
 
