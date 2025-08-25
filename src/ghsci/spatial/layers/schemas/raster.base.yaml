@@ -1,0 +1,28 @@
+$id: "raster.base"
+$schema: "https://json-schema.org/draft/2020-12/schema"
+type: object
+additionalProperties: true
+properties:
+  source:
+    type: string
+  source_url:
+    type: string
+  license:
+    type: string
+  dataset_version:
+    type: string
+  year:
+    type: [integer, string]
+  resolution:
+    type: [number, string]
+  crs:
+    type: string
+  created_at:
+    type: string
+    format: date-time
+  parameters:
+    type: object
+  nodata:
+    type: [number, "null"]
+required: [source, crs]
+

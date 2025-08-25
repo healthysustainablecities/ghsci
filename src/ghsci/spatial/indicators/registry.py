@@ -2,19 +2,53 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from pydantic import BaseModel
+from enum import Enum
+from typing import Dict, Any, Optional, List, Callable
 import logging
-from typing import Callable, Dict, List, Mapping, Optional, Any, Iterable
 import json
 import hashlib
 from importlib import metadata
 
 from .indicator import Indicator
+from ghsci.spatial.storage.backends import StorageBackend
+
 
 logger = logging.getLogger(__name__)
 
-# Global registry storage
-_INDICATORS: Dict[str, IndicatorSpec] = {}
+# --- INDICATOR REGISTRATION SYSTEM (DEFAULT) ---
+_INDICATORS: Dict[str, tuple] = {}
+
+def indicator(
+    *,
+    id: str,
+    name: str,
+    description: str,
+    input_layers: Dict[str, 'LayerSpec'],
+    parameters: Dict[str, Any],
+    output_type: 'DataType',
+    output_format: str,
+    version: str = "1.0.0",
+):
+    def _decorator(func: Callable):
+        schema = IndicatorSchema(
+            id=id,
+            name=name,
+            description=description,
+            input_layers=input_layers,
+            parameters=parameters,
+            output_type=output_type,
+            output_format=output_format,
+            version=version,
+        )
+        _INDICATORS[id] = (schema, func)
+        return func
+    return _decorator
+
+def get_indicator_schema(indicator_id: str) -> 'IndicatorSchema':
+    if indicator_id not in _INDICATORS:
+        raise Exception(f"Indicator '{indicator_id}' not found in registry.")
+    return _INDICATORS[indicator_id][0]
 
 
 class IndicatorRegistrationError(Exception):
@@ -33,409 +67,142 @@ class IndicatorNotFoundError(Exception):
         self.indicator_id = indicator_id
 
 
-@dataclass
-class IndicatorMetadata:
-    """Metadata for a spatial indicator."""
+class DataType(str, Enum):
+    VECTOR = "vector"
+    RASTER = "raster"
+    NETWORK = "network"
+    TABLE = "table"
+
+class LayerSpec(BaseModel):
+    """
+    Declarative specification for an input layer required by an indicator.
+    """
+    name: str
+    data_type: DataType
+    crs: Optional[str] = None
+    columns: Optional[List[str]] = None
+    geometry_type: Optional[str] = None
+    description: Optional[str] = None
+    # Add more fields as needed
+
+class LayerSourceType(str, Enum):
+    FILE = "file"
+    DATABASE = "database"
+    API = "api"
+    SERVICE = "service"
+    # Add more as needed (e.g., MEMORY, S3, etc.)
+
+# --- Loader Registry for Hybrid Loader Selection ---
+LAYER_LOADER_REGISTRY = {}
+
+def register_layer_loader(layer_name, source_type, loader_func, provider=None, loader_name=None):
+    key = (layer_name, source_type, provider, loader_name)
+    LAYER_LOADER_REGISTRY[key] = loader_func
+
+def get_layer_loader(layer_name, source_type, provider=None, loader_name=None):
+    return LAYER_LOADER_REGISTRY.get((layer_name, source_type, provider, loader_name))
+
+# --- Extend LayerSource for Hybrid Loader Selection ---
+class LayerSource(BaseModel):
+    """
+    Declarative specification for how to load a layer at runtime.
+    Supports hybrid loader selection: explicit function, loader name, provider, or fallback.
+    """
+    source_type: LayerSourceType
+    path: Optional[str] = None
+    connection: Optional[str] = None  # StorageBackend reference (as string for serialization)
+    query: Optional[dict] = None
+    service_url: Optional[str] = None
+    loader_func: Optional[str] = None  # String reference for serialization
+    loader_name: Optional[str] = None
+    provider: Optional[str] = None
+    # Add more fields as needed
+
+# --- LayerLoaderFactory with Hybrid Loader Selection ---
+class LayerLoaderFactory:
+    """
+    Centralized loader for all indicator input layers, using LayerSource and LayerSpec.
+    Hybrid loader selection order:
+      1. Use loader_func if provided.
+      2. Use loader_name if provided (lookup in registry).
+      3. Use provider if provided (lookup in registry).
+      4. Fallback to registry by (layer name, source type).
+      5. Fallback to default logic by DataType.
+    """
+    def load_layer(self, spec: LayerSpec, source: LayerSource):
+        # 1. Explicit function
+        if getattr(source, 'loader_func', None):
+            return source.loader_func(spec, source)
+        # 2. Loader name (config/UI-driven)
+        if getattr(source, 'loader_name', None):
+            loader = get_layer_loader(spec.name, source.source_type, loader_name=source.loader_name)
+            if loader:
+                return loader(spec, source)
+        # 3. Provider
+        if getattr(source, 'provider', None):
+            loader = get_layer_loader(spec.name, source.source_type, provider=source.provider)
+            if loader:
+                return loader(spec, source)
+        # 4. Registry by (layer name, source type)
+        loader = get_layer_loader(spec.name, source.source_type)
+        if loader:
+            return loader(spec, source)
+        # 5. Fallback to default logic
+        return self._default_load(spec, source)
+
+    def _default_load(self, spec: LayerSpec, source: LayerSource):
+        # Fallback to DataType-based dispatch
+        if source.source_type == LayerSourceType.FILE:
+            return self._load_file(spec, source)
+        elif source.source_type == LayerSourceType.DATABASE:
+            return self._load_database(spec, source)
+        elif source.source_type == LayerSourceType.API:
+            return self._load_api(spec, source)
+        elif source.source_type == LayerSourceType.SERVICE:
+            return self._load_service(spec, source)
+        else:
+            raise ValueError(f"Unsupported LayerSourceType: {source.source_type}")
+
+    def _load_file(self, spec: LayerSpec, source: LayerSource):
+        # Delegate to datasources loaders based on data type
+        if spec.data_type == DataType.NETWORK:
+            from ghsci.spatial.datasources.osmnx_loaders import load_osmnx_graph
+            return load_osmnx_graph(source.path)
+        elif spec.data_type == DataType.RASTER:
+            from ghsci.spatial.datasources.loaders import load_raster
+            return load_raster(source.path)
+        elif spec.data_type == DataType.VECTOR:
+            from ghsci.spatial.datasources.loaders import load_vector
+            return load_vector(source.path)
+        else:
+            raise ValueError(f"Unsupported data type for file loading: {spec.data_type}")
+
+    def _load_database(self, spec: LayerSpec, source: LayerSource):
+        # TODO: Use StorageBackend for database/cloud loading
+        raise NotImplementedError("Database loading not implemented yet. Use StorageBackend abstraction.")
+
+    def _load_api(self, spec: LayerSpec, source: LayerSource):
+        # TODO: Implement API loading logic or delegate to datasources if available
+        raise NotImplementedError("API loading not implemented yet.")
+
+    def _load_service(self, spec: LayerSpec, source: LayerSource):
+        # TODO: Implement service loading logic or delegate to datasources if available
+        raise NotImplementedError("Service loading not implemented yet.")
+
+    def _validate_layer(self, layer, spec: LayerSpec):
+        # TODO: Implement validation logic (CRS, columns, geometry_type, etc.)
+        pass
+
+
+class IndicatorSchema(BaseModel):
+    """
+    Declarative schema for a spatial indicator, including input layers and parameters.
+    """
     id: str
     name: str
     description: str
-    units: str
-    version: str
+    input_layers: Dict[str, LayerSpec]
     parameters: Dict[str, Any]
-    layers: List[str] = field(default_factory=list)  
-
-
-@dataclass
-class IndicatorSpec:
-    """A registered indicator with its metadata and compute function.
-    
-    Args:
-        metadata: Indicator metadata
-        compute_func: Function that computes the indicator values
-    """
-    metadata: IndicatorMetadata
-    compute_func: Callable
-
-
-def register_indicator(indicator: IndicatorSpec) -> None:
-    """Register an indicator in the global registry.
-    
-    Args:
-        indicator: The indicator to register
-        
-    Raises:
-        IndicatorRegistrationError: If registration fails due to invalid metadata
-    """
-    if not indicator.metadata.id:
-        raise IndicatorRegistrationError("Indicator ID cannot be empty", indicator.metadata.id)
-    
-    if not callable(indicator.compute_func):
-        raise IndicatorRegistrationError("Compute function must be callable", indicator.metadata.id)
-    
-    if indicator.metadata.id in _INDICATORS:
-        logger.warning(f"Overwriting existing indicator registration: {indicator.metadata.id}")
-    
-    _INDICATORS[indicator.metadata.id] = indicator
-
-
-def list_indicators() -> List[Dict[str, str]]:
-    """List all registered indicators with basic metadata."""
-    return [
-        {
-            "id": indicator.metadata.id,
-            "name": indicator.metadata.name,
-            "description": indicator.metadata.description,
-            "units": indicator.metadata.units,
-            "version": indicator.metadata.version,
-        }
-        for indicator in _INDICATORS.values()
-    ]
-
-
-def export_catalog_schema() -> Dict[str, object]:
-    """Export a consolidated JSON schema catalog for all indicators."""
-    catalog: Dict[str, object] = {"indicators": {}}
-    for indicator in _INDICATORS.values():
-        catalog["indicators"][indicator.metadata.id] = {
-            "name": indicator.metadata.name,
-            "description": indicator.metadata.description,
-            "version": indicator.metadata.version,
-            "units": indicator.metadata.units,
-            "layers": indicator.metadata.layers,
-        }
-    return catalog
-
-
-def get_indicator(indicator_id: str) -> IndicatorSpec:
-    """Get a registered indicator by ID.
-    
-    Args:
-        indicator_id: The ID of the indicator to retrieve
-        
-    Returns:
-        The registered indicator
-        
-    Raises:
-        IndicatorNotFoundError: If indicator is not found
-    """
-    if indicator_id not in _INDICATORS:
-        raise IndicatorNotFoundError(f"Indicator '{indicator_id}' not found. Available: {_INDICATORS.keys()}", indicator_id)
-    return _INDICATORS[indicator_id]
-
-
-def get_indicator_schema(indicator_id: str) -> Dict[str, Any]:
-    """Get indicator schema for OpenAPI/JSON Schema compatibility.
-    
-    Args:
-        indicator_id: ID of the indicator
-        
-    Returns:
-        Dictionary with schema information
-        
-    Raises:
-        IndicatorNotFoundError: If indicator is not found
-    """
-    indicator = get_indicator(indicator_id)
-    
-    schema = {
-        "type": "object",
-        "properties": {},
-        "layers": indicator.metadata.layers,
-        "title": indicator.metadata.name,
-        "description": indicator.metadata.description,
-        "units": indicator.metadata.units,
-        "version": indicator.metadata.version,
-    }
-    
-    # Add parameter properties
-    # Type mapping for parameter schema generation
-    type_mapping = {
-        bool: "boolean",
-        int: "number", 
-        float: "number",
-        str: "string"
-    }
-    
-    for param_name, param_value in indicator.metadata.parameters.items():
-        param_type = type_mapping.get(type(param_value), "string")
-        default_value = param_value if param_type != "string" else str(param_value)
-        
-        schema["properties"][param_name] = {
-            "type": param_type,
-            "default": default_value,
-        }
-    
-    return schema
-
-
-def _get_settings_module() -> Optional[Any]:
-    """Get the settings module if available.
-    
-    Returns:
-        Settings module or None if not available
-    """
-    try:
-        from ghsci.settings import settings
-        return settings
-    except ImportError:
-        logger.debug("Settings module not available")
-        return None
-    except Exception as e:
-        logger.warning(f"Error loading settings: {e}")
-        return None
-
-
-def _gather_shared_settings() -> Dict[str, object]:
-    """Gather shared settings from configuration.
-    
-    Returns:
-        Merged settings dictionary, empty if configuration unavailable
-    """
-    settings = _get_settings_module()
-    if not settings:
-        return {}
-
-    merged: Dict[str, object] = {}
-    for section_name in ("network", "grid", "population"):
-        section = getattr(settings.user, section_name, None)
-        if section is None:
-            continue
-        if isinstance(section, dict):
-            merged.update(section)
-        else:
-            # typed model
-            try:
-                merged.update(section.model_dump())  # type: ignore[attr-defined]
-            except AttributeError as e:
-                logger.debug(f"Section '{section_name}' has no model_dump method: {e}")
-            except Exception as e:
-                logger.warning(f"Failed to extract settings from section '{section_name}': {e}")
-    return merged
-
-
-def _get_per_indicator_overrides(indicator_id: str) -> Dict[str, object]:
-    """Get per-indicator overrides from configuration.
-    
-    Args:
-        indicator_id: ID of the indicator to get overrides for
-        
-    Returns:
-        Override parameters dictionary
-    """
-    settings = _get_settings_module()
-    if not settings:
-        return {}
-    
-    overrides = getattr(settings.user, "indicators", {}) or {}
-    return overrides.get(indicator_id, {})
-
-
-def clear_registry() -> None:
-    """Clear all registered indicators. Useful for testing."""
-    global _INDICATORS
-    _INDICATORS.clear()
-    logger.debug("Indicator registry cleared")
-
-
-def is_registered(indicator_id: str) -> bool:
-    """Check if an indicator is registered.
-    
-    Args:
-        indicator_id: ID of the indicator to check
-        
-    Returns:
-        True if indicator is registered, False otherwise
-    """
-    return indicator_id in _INDICATORS
-
-
-def unregister_indicator(indicator_id: str) -> bool:
-    """Unregister an indicator from the registry.
-    
-    Args:
-        indicator_id: ID of the indicator to unregister
-        
-    Returns:
-        True if indicator was found and removed, False otherwise
-    """
-    if indicator_id in _INDICATORS:
-        del _INDICATORS[indicator_id]
-        logger.info(f"Unregistered indicator: {indicator_id}")
-        return True
-    return False
-
-
-def resolve_parameters(indicator_id: str, overrides: Optional[Mapping[str, object]] = None) -> Dict[str, object]:
-    """Resolve parameters with precedence: defaults < shared < per-indicator < runtime overrides.
-    
-    Args:
-        indicator_id: ID of the indicator
-        overrides: Runtime parameter overrides
-        
-    Returns:
-        Resolved parameters dictionary
-        
-    Raises:
-        IndicatorNotFoundError: If indicator is not found
-        ValueError: If parameter validation fails
-    """
-    indicator = get_indicator(indicator_id)
-    defaults = indicator.metadata.parameters
-    shared = _gather_shared_settings()
-    # Map global grid.compute_crs to per-indicator processing_crs if not explicitly provided
-    if 'compute_crs' in shared and 'processing_crs' not in defaults and (not overrides or 'processing_crs' not in overrides):
-        shared['processing_crs'] = shared.pop('compute_crs')
-    per_indicator = _get_per_indicator_overrides(indicator_id)
-    result: Dict[str, object] = {**defaults, **shared, **per_indicator}
-    if overrides:
-        result.update(overrides)
-    
-    return result
-
-
-def instantiate_indicator(indicator_id: str, overrides: Optional[Mapping[str, object]] = None) -> Indicator:
-    """Instantiate an indicator with resolved parameters."""
-    indicator = get_indicator(indicator_id)
-    effective_params = resolve_parameters(indicator_id, overrides)
-    
-    return Indicator(
-        name=indicator.metadata.id,
-        compute_func=indicator.compute_func,
-        description=indicator.metadata.description,
-        units=indicator.metadata.units,
-        parameters=effective_params,
-        layers=indicator.metadata.layers,
-    )
-
-
-def parameters_hash(parameters: Mapping[str, object]) -> str:
-    """Stable hash for parameters for use in filenames/caches."""
-    blob = json.dumps(parameters, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:12]
-
-
-def discover_indicators() -> int:
-    """Load external indicators via entry points (group: 'ghsci.indicators').
-    
-    Returns:
-        Number of successfully loaded indicator modules
-    """
-    count = 0
-    try:
-        eps = metadata.entry_points().select(group="ghsci.indicators")
-    except Exception as e:
-        logger.error(f"Failed to discover entry points: {e}")
-        return 0
-    
-    for ep in eps:
-        try:
-            obj = ep.load()
-            res = obj()
-            if isinstance(res, list):
-                for indicator in res:
-                    register_indicator(indicator)
-                    count += 1
-            else:
-                logger.warning(f"Entry point {ep.name} did not return a list of indicators")
-        except Exception as e:
-            logger.error(f"Failed to load indicator from entry point {ep.name}: {e}")
-            continue
-    
-    logger.info(f"Discovered {count} external indicators")
-    return count
-
-
-def get_registry_stats() -> Dict[str, Any]:
-    """Get statistics about the current registry state.
-    
-    Returns:
-        Dictionary with registry statistics
-    """
-    unique_layers = {layer for ind in _INDICATORS.values() for layer in (ind.metadata.layers or [])}
-    return {
-        "n_indicators": len(_INDICATORS),
-        "n_indicators_by_version": _count_by_field(_INDICATORS.values(), lambda i: i.metadata.version),
-        "n_indicators_with_layers": sum(1 for i in _INDICATORS.values() if i.metadata.layers),
-        "n_layers": len(unique_layers),
-    }
-
-
-def _count_by_field(indicators: Iterable[IndicatorSpec], field_getter: Callable) -> Dict[str, int]:
-    """Helper to count indicators by a field value."""
-    counts: Dict[str, int] = {}
-    for indicator in indicators:
-        value = field_getter(indicator)
-        counts[value] = counts.get(value, 0) + 1
-    return counts
-
-
-def indicator(
-    *,
-    id: str,
-    name: str,
-    units: str,
-    description: str = "",
-    version: str = "1.0.0",
-    defaults: Mapping[str, Any] = None,
-    layers: Optional[List[str]] = None,
-):
-    """Simplified decorator to register a function as an indicator.
-    
-    Args:
-        id: Unique identifier for the indicator
-        name: Human-readable name
-        units: Units of measurement
-            description: Detailed description
-    version: Version string
-    defaults: Default parameter values
-    layers: Required input layers
-        
-    Returns:
-        Decorator function
-        
-    Raises:
-        IndicatorRegistrationError: If registration parameters are invalid
-        
-    Example:
-        @indicator(
-            id="population_density",
-            name="Population Density",
-            units="people/km²",
-            description="Population per unit area",
-            defaults={"grid_size": 1000},
-            layers=["population", "area"]
-        )
-        def compute_population_density(layers, grid_size=1000, **kwargs):
-            return layers["population"] / layers["area"] * grid_size
-    """
-    if not id or not isinstance(id, str):
-        raise IndicatorRegistrationError("Indicator ID must be a non-empty string", id)
-    
-    if not name or not isinstance(name, str):
-        raise IndicatorRegistrationError("Indicator name must be a non-empty string", id)
-    
-    if not units or not isinstance(units, str):
-        raise IndicatorRegistrationError("Indicator units must be a non-empty string", id)
-    
-    defaults = defaults or {}
-
-    def _decorator(func: Callable):
-        metadata_obj = IndicatorMetadata(
-            id=id,
-            name=name,
-            description=description,
-            units=units,
-            version=version,
-            parameters=defaults,
-            layers=layers or [],
-        )
-        
-        registered_indicator = IndicatorSpec(
-            metadata=metadata_obj,
-            compute_func=func
-        )
-        
-        register_indicator(registered_indicator)
-        return func
-
-    return _decorator
+    output_type: DataType
+    output_format: str
+    version: str = "1.0.0"

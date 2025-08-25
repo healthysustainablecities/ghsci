@@ -40,14 +40,6 @@ def compute_indicator(
     if missing:
         raise ValueError(f"Missing required layers for '{indicator_id}': {missing}")
 
-    # TODO (future): Need for an ExecutionContext abstraction to coordinate cross-cutting concerns:
-    # - Logging/tracing: structured logs with run_id/indicator_id; per-step durations; telemetry hooks
-    # - Caching: centralized cache handle and policies to avoid recomputation across indicators/steps
-    # - Intermediates: shared scratch space (local/cloud) for storing intermediate rasters/vectors
-    # - Resource control: shared pools/clients (e.g., dask client, rate limiter) to avoid oversubscription
-    # - Orchestration: batched runs and cancellation/deadlines propagated to inner loops
-    # For now, keep compute minimal and stateless and rely on explicit kwargs.
-
     # Determine extent: explicit boundary kwargs take precedence; otherwise derive from layers
     extent_strategy: str = kwargs.pop('extent_strategy', 'union')
     has_explicit_boundary = any(kwargs.get(k) is not None for k in ('geometry', 'place', 'region', 'bounds'))

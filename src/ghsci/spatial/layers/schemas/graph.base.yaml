@@ -1,0 +1,21 @@
+$id: "graph.base"
+$schema: "https://json-schema.org/draft/2020-12/schema"
+type: object
+additionalProperties: true
+properties:
+  source:
+    type: string
+  dataset_version:
+    type: string
+  source_url:
+    type: string
+  license:
+    type: string
+  parameters:
+    type: object
+  crs:
+    type: string
+  created_at:
+    type: string
+    format: date-time
+required: [source, crs]
