@@ -32,3 +32,16 @@ examples
 uv.lock
 test_output/*
 demo/*
+frontend/*
+logs/*
+db/*
+output/*
+data/*
+working/*
+files/*
+files
+working
+cache
+docs/*
+docs
+notebooks/*
