@@ -54,15 +54,63 @@ class IndicatorResult:
             data_path = directory / f"{base}.parquet"
             self.payload.to_parquet(data_path)
         elif isinstance(self.payload, xr.DataArray):
-            # Try Cloud Optimized GeoTIFF if possible
+            # Write Cloud Optimized GeoTIFF by default (fallbacks if needed)
             data_path = directory / f"{base}.tif"
             try:
-                self.payload.rio.to_raster(str(data_path), compress="lzw", driver="COG")
-            except (ValueError, OSError) as e:
-                # Fallback to standard GeoTIFF if COG fails
+                # Use rio-cogeo to create a proper COG (avoids strict GDAL/libgdal alignment)
+                import rasterio
+                from affine import Affine
+                from rio_cogeo.cogeo import cog_translate
+                from rio_cogeo.profiles import cog_profiles
+                import logging
+
+                da = self.payload
+                vals = da.values
+                transform = da.rio.transform()
+                crs = da.rio.crs
+
+                tmp_path = str(data_path).replace(".tif", ".tmp.tif")
+                with rasterio.open(
+                    tmp_path,
+                    "w",
+                    driver="GTiff",
+                    height=vals.shape[0],
+                    width=vals.shape[1],
+                    count=1,
+                    dtype=vals.dtype,
+                    crs=crs.to_string() if crs is not None else None,
+                    transform=Affine.from_gdal(transform.c, transform.a, transform.b, transform.f, transform.d, transform.e),
+                ) as dst:
+                    dst.write(vals, 1)
+
+                profile = cog_profiles.get("deflate")
+                profile.update({"blocksize": 512})
+
+                cog_translate(
+                    tmp_path,
+                    str(data_path),
+                    dst_kwargs=profile,
+                    overview_resampling="average",
+                    in_memory=False,
+                    quiet=True,
+                )
+
+                try:
+                    import os
+                    os.remove(tmp_path)
+                except Exception:
+                    pass
+
+            except Exception as e:
+                # Warn and fallback to GeoTIFF via rioxarray if COG creation fails
+                import logging
+                logging.getLogger(__name__).warning(
+                    "COG creation via rio-cogeo failed; falling back to GeoTIFF. Error: %s",
+                    e,
+                )
                 try:
                     self.payload.rio.to_raster(str(data_path))
-                except (ValueError, OSError) as e2:
+                except (ValueError, OSError):
                     # Final fallback to NetCDF
                     data_path = directory / f"{base}.nc"
                     self.payload.to_netcdf(str(data_path))

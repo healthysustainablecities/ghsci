@@ -33,6 +33,7 @@ class LayerSpec(BaseModel):
     columns: Optional[List[str]] = None
     geometry_type: Optional[str] = None
     description: Optional[str] = None
+    year: Optional[int] = None
     # Add more fields as needed
 
 class LayerSource(BaseModel):
@@ -56,6 +57,9 @@ class IndicatorSchema(BaseModel):
     output_format: str
     version: str = settings.core.indicator_version
 
+
+    
+
 # --- Indicator API Models ---
 class IndicatorBasic(BaseModel):
     id: str
@@ -71,6 +75,7 @@ class RunIndicatorRequest(BaseModel):
 
 class RunIndicatorResponse(BaseModel):
     jobId: str
+    indicator_id: str  # Add indicator_id so frontend can immediately display indicator name
     status: Optional[str] = None
     message: Optional[str] = None
 

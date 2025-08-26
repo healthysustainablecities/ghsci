@@ -1,3 +1,26 @@
+## Raster rendering via tiles (2025-08)
+
+We moved from server-side raster→vector conversion to direct raster tiles in deck.gl.
+
+Key changes:
+- Backend
+  - Added `/api/v1/tiles/{z}/{x}/{y}.webp?url=<COG_URL>&colormap=<name>&rescale=min,max` (server-side colorization, immutable cache).
+  - Added `/api/v1/tiles/bounds?url=<COG_URL>` and `/api/v1/tiles/info?url=<COG_URL>`.
+  - Mounted static COG hosting at `/api/v1/static/rasters` pointing to `settings.user.output_dir`.
+  - GZip for small JSON and long-lived Cache-Control for static rasters.
+  - Removed legacy vectorization endpoints.
+
+- Outputs
+  - Indicators now save Cloud-Optimized GeoTIFF (`.tif`, driver=COG, LZW) by default; fallback to GeoTIFF/NetCDF if needed.
+
+- Frontend
+  - `RasterMap.tsx` uses `TileLayer + BitmapLayer` with server-side colormap (default `viridis`) and a global percentile stretch (p2–p98) from `/tiles/info`.
+  - Minimal UI for colormap and opacity.
+
+Operational notes:
+- COG URLs: `http://<api>/api/v1/static/rasters/<region>/indicators/<indicator>/job_<id>/<file>.tif`
+- Tile template must include style params to maximize cache hits.
+
 # Progress utilities
 
 Simple progress indicators with smart backend selection:

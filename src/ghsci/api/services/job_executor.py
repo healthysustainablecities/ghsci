@@ -24,6 +24,8 @@ from ghsci.api.models import JobEvent
 from ghsci.spatial.indicators.registry import get_indicator_schema, LayerLoaderFactory, _INDICATORS
 from ghsci.api.models import RunIndicatorRequest
 import traceback
+import time
+from datetime import datetime, timezone
 
 
 class ResultPathManager:
@@ -104,20 +106,17 @@ class StepManager:
             
             # TIMESTAMP MANAGEMENT: Set startedAt when job starts executing
             if step_key == "initializing" and job.status == "queued":
-                from datetime import datetime, timezone
                 # CRITICAL FIX: Use UTC time explicitly to avoid timezone confusion
                 job.startedAt = datetime.now(timezone.utc)
                 job.status = "running"
             
             # TIMESTAMP MANAGEMENT: Set finishedAt when job completes
             elif step_key == "completed":
-                from datetime import datetime, timezone
                 # CRITICAL FIX: Use UTC time explicitly to avoid timezone confusion
                 job.finishedAt = datetime.now(timezone.utc)
                 job.status = "completed"
             
             # TIMESTAMP MANAGEMENT: Always update modifiedAt and progress
-            from datetime import datetime, timezone
             # CRITICAL FIX: Use UTC time explicitly to avoid timezone confusion
             job.modifiedAt = datetime.now(timezone.utc)
             job.progress = progress
@@ -196,7 +195,6 @@ async def execute_indicator_worker(job_id: str, indicator_id: str, request: RunI
         async with JobStore() as store:
             job = await store.get_job(job_id)
             if job:
-                from datetime import datetime, timezone
                 job.status = "failed"
                 job.error = error_msg
                 job.finishedAt = datetime.now(timezone.utc)  # TIMESTAMP: Set completion time
@@ -209,6 +207,10 @@ async def execute_indicator_worker(job_id: str, indicator_id: str, request: RunI
 
 async def _execute_indicator_worker_impl(job_id: str, indicator_id: str, request: RunIndicatorRequest) -> None:
     """Internal implementation of indicator execution (extracted for timeout wrapping)."""
+    
+    # ✅ Start timing from the very beginning (includes layer loading)
+    start_time = time.time()
+    
     steps = [
         "initializing",
         "loading_layers",
@@ -221,6 +223,19 @@ async def _execute_indicator_worker_impl(job_id: str, indicator_id: str, request
 
     try:
         await stepper.next_step("initializing", message="Starting job execution")
+        
+        # ✅ Update job status to "running" with start time
+        now = datetime.now(timezone.utc)
+        async with JobStore() as store:
+            job = await store.get_job(job_id)
+            if job:
+                job.status = "running"
+                job.startedAt = now
+                job.modifiedAt = now
+                await store.update_job(job)
+        
+        # Publish status update
+        await job_event_bus.publish(JobEvent(type="status", job_id=job_id, data={"status": "running", "startedAt": now.isoformat()}))
 
         # CRITICAL FIX: Check indicator existence BEFORE calling get_indicator_schema
         if indicator_id not in _INDICATORS:
@@ -229,7 +244,6 @@ async def _execute_indicator_worker_impl(job_id: str, indicator_id: str, request
             async with JobStore() as store:
                 job = await store.get_job(job_id)
                 if job:
-                    from datetime import datetime, timezone
                     job.status = "failed"
                     job.error = error_msg
                     job.finishedAt = datetime.now(timezone.utc)  # TIMESTAMP: Set completion time
@@ -293,7 +307,52 @@ async def _execute_indicator_worker_impl(job_id: str, indicator_id: str, request
                 if hasattr(result_obj, "rio") and hasattr(result_obj.rio, "to_raster"):
                     # Name the raster output after the indicator
                     tif_path = out_dir / f"{indicator_id}.tif"
-                    result_obj.rio.to_raster(str(tif_path))
+                    try:
+                        # Create COG using rio-cogeo
+                        import rasterio
+                        from affine import Affine
+                        from rio_cogeo.cogeo import cog_translate
+                        from rio_cogeo.profiles import cog_profiles
+
+                        vals = result_obj.values
+                        transform = result_obj.rio.transform()
+                        crs = result_obj.rio.crs
+
+                        tmp_path = str(tif_path).replace(".tif", ".tmp.tif")
+                        with rasterio.open(
+                            tmp_path,
+                            "w",
+                            driver="GTiff",
+                            height=vals.shape[0],
+                            width=vals.shape[1],
+                            count=1,
+                            dtype=vals.dtype,
+                            crs=crs.to_string() if crs is not None else None,
+                            transform=Affine.from_gdal(transform.c, transform.a, transform.b, transform.f, transform.d, transform.e),
+                        ) as dst:
+                            dst.write(vals, 1)
+
+                        profile = cog_profiles.get("deflate")
+                        profile.update({"blocksize": 512})
+
+                        cog_translate(
+                            tmp_path,
+                            str(tif_path),
+                            dst_kwargs=profile,
+                            overview_resampling="average",
+                            in_memory=False,
+                            quiet=True,
+                        )
+
+                        try:
+                            import os
+                            os.remove(tmp_path)
+                        except Exception:
+                            pass
+
+                    except Exception:
+                        # Fallback to GeoTIFF via rioxarray
+                        result_obj.rio.to_raster(str(tif_path))
                     outputs["geotiff"] = str(tif_path)
                     saved_any = True
             except Exception:
@@ -338,10 +397,17 @@ async def _execute_indicator_worker_impl(job_id: str, indicator_id: str, request
             job = await store.get_job(job_id)
             if job:
                 job.outputs = outputs
+                job.status = "completed"
+                job.finishedAt = datetime.now(timezone.utc)
+                job.modifiedAt = datetime.now(timezone.utc)
                 await store.update_job(job)
 
+        # ✅ Calculate total execution time (includes layer loading)
+        execution_time = time.time() - start_time
+        await stepper.log(f"Job completed successfully in {execution_time:.2f} seconds", context={"execution_time": execution_time})
+
         await stepper.next_step("completed", message="Job completed successfully")
-        await job_event_bus.publish(JobEvent(type="complete", job_id=job_id, data={"outputs": outputs}))
+        await job_event_bus.publish(JobEvent(type="complete", job_id=job_id, data={"outputs": outputs, "execution_time": execution_time}))
 
     except Exception as e:
         # On any failure, mark job failed and emit error event
@@ -351,7 +417,6 @@ async def _execute_indicator_worker_impl(job_id: str, indicator_id: str, request
         async with JobStore() as store:
             job = await store.get_job(job_id)
             if job:
-                from datetime import datetime, timezone
                 job.status = "failed"
                 job.error = str(e)
                 job.finishedAt = datetime.now(timezone.utc)  # TIMESTAMP: Set completion time

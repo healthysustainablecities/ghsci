@@ -32,7 +32,6 @@ examples
 uv.lock
 test_output/*
 demo/*
-frontend/*
 logs/*
 db/*
 output/*

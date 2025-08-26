@@ -1,8 +1,10 @@
 """FastAPI server for GHSCI API."""
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.gzip import GZipMiddleware
 from fastapi.middleware.cors import CORSMiddleware
-from ghsci.api.routes import health, indicators, jobs, results, settings as settings_router, websocket, projects
+from ghsci.api.routes import health, indicators, jobs, results, settings as settings_router, websocket, projects, tiles
 from ghsci.settings import settings
 from ghsci.utils.migration import run_migrations
 from contextlib import asynccontextmanager
@@ -51,6 +53,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Enable gzip for compressible responses (e.g., JSON like /tiles/info). Images are skipped automatically by clients.
+app.add_middleware(GZipMiddleware, minimum_size=1024)
+
 # Include routers
 app.include_router(health, prefix="/api/v1", tags=["health"])
 app.include_router(indicators, prefix="/api/v1", tags=["indicators"])
@@ -59,6 +64,28 @@ app.include_router(results, prefix="/api/v1", tags=["results"])
 app.include_router(settings_router, prefix="/api/v1", tags=["settings"])
 app.include_router(websocket, prefix="/api/v1/ws", tags=["websocket"])
 app.include_router(projects, prefix="/api/v1", tags=["projects"])
+app.include_router(tiles, prefix="/api/v1", tags=["tiles"])
+
+# Serve output directory as static rasters (HTTP range requests supported by Starlette)
+app.mount(
+    "/api/v1/static/rasters",
+    StaticFiles(directory=settings.user.output_dir, html=False),
+    name="rasters",
+)
+
+# Add long-lived caching for static rasters (clients/CDNs can cache aggressively)
+@app.middleware("http")
+async def add_cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    try:
+        if request.url.path.startswith("/api/v1/static/rasters/") and response.status_code == 200:
+            # Don't override if already set
+            if "cache-control" not in response.headers:
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    except Exception:
+        # If anything goes wrong, return response as-is
+        return response
+    return response
 
 @app.get("/")
 async def root():

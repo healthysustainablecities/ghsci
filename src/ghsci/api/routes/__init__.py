@@ -8,5 +8,5 @@ from .results import router as results
 from .settings import router as settings
 from .websocket import router as websocket
 from .projects import router as projects
-
-__all__ = ['health', 'indicators', 'jobs', 'results', 'settings', 'websocket', 'projects']
+from .tiles import router as tiles
+__all__ = ['health', 'indicators', 'jobs', 'results', 'settings', 'websocket', 'projects', 'tiles']

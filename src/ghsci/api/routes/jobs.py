@@ -33,17 +33,41 @@ async def get_job(job_id: str) -> JobResponse:
 
 @router.delete("/jobs/{job_id}")
 async def cancel_job(job_id: str) -> dict:
-    async with JobStore() as store:
-        job = await store.get_job(job_id)
-        if not job:
-            raise HTTPException(status_code=404, detail="Job not found")
-        await store.delete_job(job_id)
-    async with JobLogStore() as log_store:
-        log_entry = await log_store.get_log_by_job_id(job_id)
-        if log_entry and os.path.exists(log_entry.log_path):
-            os.remove(log_entry.log_path)
-        await log_store.delete_log_by_job_id(job_id)
-    return {"message": f"Job {job_id} and its logs cancelled/deleted"}
+    try:
+        # First, handle log deletion to avoid foreign key constraint violations
+        try:
+            async with JobLogStore() as log_store:
+                log_entry = await log_store.get_log_by_job_id(job_id)
+                if log_entry and log_entry.log_path:
+                    # Check if file exists before trying to remove it
+                    if os.path.exists(log_entry.log_path):
+                        try:
+                            os.remove(log_entry.log_path)
+                        except OSError as e:
+                            print(f"Warning: Could not remove log file {log_entry.log_path}: {e}")
+                            # Continue with deletion even if file removal fails
+                    
+                    # Delete log entry from database FIRST
+                    await log_store.delete_log_by_job_id(job_id)
+        except Exception as log_error:
+            print(f"Warning: Error handling log deletion for job {job_id}: {log_error}")
+            # Continue with job deletion even if log handling fails
+        
+        # Then delete the job (after logs are removed)
+        async with JobStore() as store:
+            job = await store.get_job(job_id)
+            if not job:
+                raise HTTPException(status_code=404, detail="Job not found")
+            await store.delete_job(job_id)
+        
+        return {"message": f"Job {job_id} and its logs cancelled/deleted"}
+        
+    except HTTPException:
+        # Re-raise HTTP exceptions (like 404)
+        raise
+    except Exception as e:
+        print(f"ERROR: Unexpected error cancelling job {job_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 @router.get("/jobs/{job_id}/log")
 async def get_job_log(job_id: str):

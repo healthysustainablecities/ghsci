@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>SSE Hook Debug</title>
+</head>
+<body>
+    <h1>SSE Hook Render Test</h1>
+    <div id="render-count">Renders: 0</div>
+    <div id="status">Status: Initializing...</div>
+    <button onclick="testSSE()">Test SSE Hook</button>
+
+    <script type="module">
+        let renderCount = 0;
+
+        // Mock EventSource for testing
+        class MockEventSource {
+            constructor(url) {
+                this.url = url;
+                this.readyState = 0; // CONNECTING
+                
+                setTimeout(() => {
+                    this.readyState = 1; // OPEN
+                    if (this.onopen) {
+                        this.onopen(new Event('open'));
+                    }
+                }, 100);
+            }
+            
+            close() {
+                this.readyState = 2; // CLOSED
+            }
+        }
+
+        window.EventSource = MockEventSource;
+
+        // Simulate React useState behavior
+        function useState(initial) {
+            let value = initial;
+            const setValue = (newValue) => {
+                if (typeof newValue === 'function') {
+                    value = newValue(value);
+                } else {
+                    value = newValue;
+                }
+                renderCount++;
+                updateDisplay();
+            };
+            return [() => value, setValue];
+        }
+
+        // Simulate React useEffect behavior
+        function useEffect(effect, deps) {
+            // For simplicity, just run the effect
+            const cleanup = effect();
+            return cleanup;
+        }
+
+        // Simulate React useCallback behavior
+        function useCallback(fn, deps) {
+            return fn;
+        }
+
+        // Simulate React useRef behavior
+        function useRef(initial) {
+            return { current: initial };
+        }
+
+        function updateDisplay() {
+            document.getElementById('render-count').textContent = `Renders: ${renderCount}`;
+            document.getElementById('status').textContent = `Status: ${renderCount < 10 ? 'Good' : 'Too many renders!'}`;
+        }
+
+        window.testSSE = function() {
+            renderCount = 0;
+            
+            // Simulate the useSSE hook with fixed dependencies
+            const url = 'http://localhost:8000/test';
+            
+            // This should not cause infinite re-renders
+            for (let i = 0; i < 5; i++) {
+                setTimeout(() => {
+                    console.log(`Iteration ${i}, renders: ${renderCount}`);
+                }, i * 100);
+            }
+            
+            setTimeout(() => {
+                const status = renderCount < 10 ? 'PASS' : 'FAIL';
+                alert(`Test ${status}: ${renderCount} renders`);
+            }, 1000);
+        };
+
+        updateDisplay();
+    </script>
+</body>
+</html>

@@ -26,6 +26,10 @@ dependencies = [
     "tqdm>=4.67.1",
     "pyinstrument>=5",
     "dask[complete]>=2025.7.0",
+    "pillow>=11.0.0",
+    "rio-tiler>=6.6.0",
+    "boto3>=1.34.0",
+    "rio-cogeo>=5.2.1",
 ]
 
 [project.optional-dependencies]

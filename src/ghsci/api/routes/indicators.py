@@ -20,10 +20,13 @@ from ghsci.settings import settings
 router = APIRouter()
 
 def compute_param_hash(indicator_id, parameters, layers):
+    # 🔄 TEMPORARILY MODIFIED: Add timestamp to make each job unique
+    # TODO: Revert to original hash generation when duplicate prevention is re-enabled
     param_blob = json.dumps({
         "indicator_id": indicator_id,
         "parameters": parameters,
         "layers": layers,
+        "timestamp": time.time(),  # Add current timestamp to make each job unique
     }, sort_keys=True, default=str)
     return hashlib.sha1(param_blob.encode()).hexdigest()
 
@@ -44,17 +47,24 @@ async def get_indicator_schema_endpoint(indicator_id: str) -> IndicatorSchema:
 async def run_indicator(indicator_id: str, request: RunIndicatorRequest, background_tasks: BackgroundTasks) -> RunIndicatorResponse:
     try:
         schema = get_indicator_schema(indicator_id)
-        loader_factory = LayerLoaderFactory()
-        loaded_layers = {}
+        
+        # Validate that all required layers are provided (but don't load them yet)
         for lname, spec in schema.input_layers.items():
             if lname not in request.layers:
                 raise HTTPException(status_code=400, detail=f"Missing layer source for '{lname}'")
-            try:
-                loaded_layer = loader_factory.load_layer(spec, request.layers[lname])
-                loaded_layers[lname] = loaded_layer
-            except Exception as e:
-                traceback.print_exc()
-                raise HTTPException(status_code=500, detail=f"Failed to load layer '{lname}': {e}")
+        
+        # Layer loading moved to job execution phase for proper timing
+        # loader_factory = LayerLoaderFactory()
+        # loaded_layers = {}
+        # for lname, spec in schema.input_layers.items():
+        #     if lname not in request.layers:
+        #         raise HTTPException(status_code=400, detail=f"Missing layer source for '{lname}'")
+        #     try:
+        #         loaded_layer = loader_factory.load_layer(spec, request.layers[lname])
+        #         loaded_layers[lname] = loaded_layer
+        #     except Exception as e:
+        #         traceback.print_exc()
+        #         raise HTTPException(status_code=400, detail=f"Failed to load layer '{lname}': {e}")
         param_hash = compute_param_hash(
             indicator_id,
             request.parameters,
@@ -66,9 +76,11 @@ async def run_indicator(indicator_id: str, request: RunIndicatorRequest, backgro
         job_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, deterministic_seed))
         
         async with JobStore() as job_store:
-            existing = await job_store.get_job_by_param_hash(param_hash)
-            if existing:
-                return RunIndicatorResponse(jobId=existing.id, status=existing.status, message="Job already exists")
+            # 🔄 TEMPORARILY DISABLED: Duplicate job prevention
+            # TODO: Re-enable duplicate prevention by uncommenting the next 3 lines when needed
+            # existing = await job_store.get_job_by_param_hash(param_hash)
+            # if existing:
+            #     return RunIndicatorResponse(jobId=existing.id, status=existing.status, message="Job already exists")
             now = datetime.now(timezone.utc)
             job = JobResponse(
                 id=job_id,
@@ -98,7 +110,7 @@ async def run_indicator(indicator_id: str, request: RunIndicatorRequest, backgro
             await log_store.create_log_entry(job_id, str(log_path))
         # Enqueue job to the in-process runner (lifespan-managed)
         job_runner.enqueue(job_id, indicator_id, request.model_dump())
-        return RunIndicatorResponse(jobId=job_id, status="queued", message="Job submitted")
+        return RunIndicatorResponse(jobId=job_id, indicator_id=indicator_id, status="queued", message="Job submitted")
     except Exception as e:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Indicator execution failed: {e}")

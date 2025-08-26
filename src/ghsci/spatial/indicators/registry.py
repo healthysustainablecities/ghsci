@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from numpy import place
 from pydantic import BaseModel
 from enum import Enum
 from typing import Dict, Any, Optional, List, Callable
@@ -9,6 +10,8 @@ import logging
 import json
 import hashlib
 from importlib import metadata
+
+from ghsci.spatial.utils.population import fetch_ghs_pop
 
 from .indicator import Indicator
 from ghsci.spatial.storage.backends import StorageBackend
@@ -189,12 +192,22 @@ class LayerLoaderFactory:
         raise NotImplementedError("API loading not implemented yet.")
 
     def _load_service(self, spec: LayerSpec, source: LayerSource):
-        # TODO: Implement service loading logic or delegate to datasources if available
-        raise NotImplementedError("Service loading not implemented yet.")
+        if spec.name == "population":
+            # Get place from query dict instead of direct attribute
+            place = source.query.get("place") if source.query else None
+            if place:
+                return fetch_ghs_pop(place=place)
+            else:
+                raise ValueError("Place is required for service-based population loading")
+        else:
+            raise NotImplementedError(f"Service loading not implemented for {spec.name}")
+
 
     def _validate_layer(self, layer, spec: LayerSpec):
         # TODO: Implement validation logic (CRS, columns, geometry_type, etc.)
         pass
+
+
 
 
 class IndicatorSchema(BaseModel):

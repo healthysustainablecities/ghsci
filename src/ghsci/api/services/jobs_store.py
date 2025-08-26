@@ -75,9 +75,11 @@ class JobStore:
         if job.finishedAt is not None:
             raise ValueError(f"New job {job.id} cannot have finishedAt timestamp")
         
-        existing_job = await self.get_job_by_param_hash(job.param_hash)
-        if existing_job:
-            return existing_job
+        # 🔄 TEMPORARILY DISABLED: Duplicate job prevention in JobStore
+        # TODO: Re-enable duplicate prevention by uncommenting the next 2 lines when needed
+        # existing_job = await self.get_job_by_param_hash(job.param_hash)
+        # if existing_job:
+        #     return existing_job
         sql = f"""
         INSERT INTO {self.table} (
             id, indicator_id, param_hash, status, created_at, started_at, finished_at, error, outputs, progress, modified_at
@@ -99,9 +101,22 @@ class JobStore:
             job.progress,
             job.modifiedAt,
         ), name='jobs')
-        await job_event_bus.publish(JobEvent(type="status", job_id=job.id, data={"status": job.status}))
+        await job_event_bus.publish(JobEvent(type="status", job_id=job.id, data={
+            "status": job.status,
+            "indicator_id": job.indicator_id,
+            "param_hash": job.param_hash,
+            "createdAt": job.createdAt.isoformat() if job.createdAt else None,
+            "startedAt": job.startedAt.isoformat() if job.startedAt else None,
+            "finishedAt": job.finishedAt.isoformat() if job.finishedAt else None,
+            "modifiedAt": job.modifiedAt.isoformat() if job.modifiedAt else None,
+        }))
         if job.progress is not None:
-            await job_event_bus.publish(JobEvent(type="progress", job_id=job.id, data={"progress": job.progress}))
+            await job_event_bus.publish(JobEvent(type="progress", job_id=job.id, data={
+                "progress": job.progress,
+                "indicator_id": job.indicator_id,
+                "param_hash": job.param_hash,
+                "status": job.status,
+            }))
         return job
 
     async def update_job(self, job: JobResponse):
@@ -148,9 +163,22 @@ class JobStore:
             job.modifiedAt,
             job.id,
         ), name='jobs')
-        await job_event_bus.publish(JobEvent(type="status", job_id=job.id, data={"status": job.status}))
+        await job_event_bus.publish(JobEvent(type="status", job_id=job.id, data={
+            "status": job.status,
+            "indicator_id": job.indicator_id,
+            "param_hash": job.param_hash,
+            "createdAt": job.createdAt.isoformat() if job.createdAt else None,
+            "startedAt": job.startedAt.isoformat() if job.startedAt else None,
+            "finishedAt": job.finishedAt.isoformat() if job.finishedAt else None,
+            "modifiedAt": job.modifiedAt.isoformat() if job.modifiedAt else None,
+        }))
         if job.progress is not None:
-            await job_event_bus.publish(JobEvent(type="progress", job_id=job.id, data={"progress": job.progress}))
+            await job_event_bus.publish(JobEvent(type="progress", job_id=job.id, data={
+                "progress": job.progress,
+                "indicator_id": job.indicator_id,
+                "param_hash": job.param_hash,
+                "status": job.status,
+            }))
 
     async def get_job(self, job_id: str) -> Optional[JobResponse]:
         """Get job by ID with guaranteed connection cleanup."""
