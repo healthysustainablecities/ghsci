@@ -49,7 +49,8 @@ class ResultsService:
                             path=output_path,
                             ext=file_ext,
                             type=self._get_file_type(file_ext),  # Use file extension as type
-                            metadata=await self.get_result_metadata(output_path)
+                            metadata=await self.get_result_metadata(output_path),
+                            modifiedAt=getattr(job, 'createdAt', None)
                         ))
         except Exception:
             # Return empty list on any error
@@ -75,7 +76,8 @@ class ResultsService:
                             path=output_path,
                             ext=file_ext,
                             type=self._get_file_type(file_ext),  # Use file extension as type
-                            metadata=await self.get_result_metadata(output_path)
+                            metadata=await self.get_result_metadata(output_path),
+                            modifiedAt=getattr(job, 'createdAt', None)
                         ))
         except Exception:
             # Return empty list on any error

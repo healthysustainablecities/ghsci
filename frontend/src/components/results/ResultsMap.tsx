@@ -99,12 +99,20 @@ export default function ResultsMap({
     return ext === 'gpkg' || ext === 'geojson' || ext === 'parquet';
   }, [selectedLayer]);
 
-  // Fetch results from API
+  // Fetch results from API with automatic polling
   const {
     data: resultsResponse,
     isLoading,
     error,
-  } = useListResultsApiV1ResultsGet();
+  } = useListResultsApiV1ResultsGet({
+    query: {
+      refetchInterval: 5000, // Check for new results every 5 seconds
+      refetchIntervalInBackground: true,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+      staleTime: 2000,
+    },
+  });
 
   // Fetch indicators to map indicator_id -> human name
   const indicatorsQuery = useListIndicatorsApiV1IndicatorsGet();
@@ -169,14 +177,14 @@ export default function ResultsMap({
         byPlaceByName.set(place, inner);
       }
       const prev = inner.get(name);
-      const rTime = r.modifiedAt ? Date.parse(r.modifiedAt) : (r as any).createdAt ? Date.parse((r as any).createdAt) : 0;
-      const pTime = prev?.modifiedAt ? Date.parse(prev.modifiedAt) : (prev as any)?.createdAt ? Date.parse((prev as any).createdAt) : -1;
+      const rTime = r.modifiedAt ? Date.parse(r.modifiedAt) : 0;
+      const pTime = prev?.modifiedAt ? Date.parse(prev.modifiedAt) : -1;
       if (!prev || rTime >= pTime) inner.set(name, r);
     }
     for (const [place, inner] of byPlaceByName) {
       const arr = Array.from(inner.values()).sort((a, b) => {
-        const at = a.modifiedAt ? Date.parse(a.modifiedAt) : (a as any).createdAt ? Date.parse((a as any).createdAt) : 0;
-        const bt = b.modifiedAt ? Date.parse(b.modifiedAt) : (b as any).createdAt ? Date.parse((b as any).createdAt) : 0;
+              const at = a.modifiedAt ? Date.parse(a.modifiedAt) : 0;
+      const bt = b.modifiedAt ? Date.parse(b.modifiedAt) : 0;
         return at - bt; // oldest first within group
       });
       placeToItems.set(place, arr);
@@ -217,16 +225,34 @@ export default function ResultsMap({
     return nodes;
   }, [groupedByPlace, indicatorNameById]);
 
-  // Auto-select first available result (prefer any; previously only raster)
+  // Auto-select last (most recent) available result
   useEffect(() => {
     if (groupedItemsFlat.length === 0) return;
+    
+    // Find the most recent result by comparing timestamps
+    const mostRecent = groupedItemsFlat.reduce((latest, current) => {
+      const currentTime = current.modifiedAt ? Date.parse(current.modifiedAt) : 0;
+      const latestTime = latest.modifiedAt ? Date.parse(latest.modifiedAt) : 0;
+      return currentTime > latestTime ? current : latest;
+    });
+    
     const currentInList = selectedLayer && groupedItemsFlat.some(r => r.job_id === selectedLayer.jobId);
+    
     if (!selectedLayer || !currentInList) {
-      const first = groupedItemsFlat[0]; // first element of first group
-      console.log('🎯 Auto-selecting first result (grouped):', first.name, first.modifiedAt || (first as any).createdAt);
-      setSelectedLayer({ jobId: first.job_id, result: first });
+      // No layer selected or current layer not in list - select the most recent
+      console.log('🎯 Auto-selecting most recent result:', mostRecent.name, mostRecent.modifiedAt);
+      setSelectedLayer({ jobId: mostRecent.job_id, result: mostRecent });
+    } else if (selectedLayer && mostRecent.job_id !== selectedLayer.jobId) {
+      // Check if there's a newer result available and auto-switch to it
+      const currentTime = selectedLayer.result.modifiedAt ? Date.parse(selectedLayer.result.modifiedAt) : 0;
+      const newestTime = mostRecent.modifiedAt ? Date.parse(mostRecent.modifiedAt) : 0;
+      
+      if (newestTime > currentTime) {
+        console.log('🔄 Auto-switching to newer result:', mostRecent.name, mostRecent.modifiedAt);
+        setSelectedLayer({ jobId: mostRecent.job_id, result: mostRecent });
+      }
     }
-  }, [groupedItemsFlat, selectedLayer]);
+  }, [groupedItemsFlat, selectedLayer, resultsResponse?.data]);
 
   // Build COG URL helper
   function buildCogUrl(rawPath: string): string {
@@ -764,6 +790,14 @@ export default function ResultsMap({
                   >
                     {selectOptions}
                   </Select>
+                  {/* Auto-refresh indicator */}
+                  <Typography 
+                    variant="caption" 
+                    color="text.secondary" 
+                    sx={{ mt: 0.5, display: 'block' }}
+                  >
+                    {resultsResponse ? 'Auto-refreshing every 5s' : 'Loading results...'}
+                  </Typography>
                 </FormControl>
               </Grid>
 

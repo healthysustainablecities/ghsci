@@ -249,7 +249,7 @@ export default function TasksManager({ onAddTask }: TasksManagerProps) {
     <Paper sx={{ p: 3, boxShadow: 0 }}>
       <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 2 }}>
         <Typography variant="h6" component="h2">
-          Task Monitoring
+          Tasks Monitoring
         </Typography>
 
         <Stack

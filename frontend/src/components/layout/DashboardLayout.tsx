@@ -39,7 +39,6 @@ export interface DashboardLayoutProps {
 
 const defaultNavigationItems: NavigationItem[] = [
   { id: 'home', label: 'Home', icon: <HomeIcon />, path: '/' },
-  { id: 'results-map', label: 'Results Map', icon: <MapIcon />, path: '/results-map' },
   { id: 'settings', label: 'Settings', icon: <SettingsIcon />, path: '/settings' },
 ];
 

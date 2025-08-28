@@ -103,47 +103,5 @@ def compute_way_length(layers: dict, **kwargs):
     if G is None:
         raise ValueError("Missing required 'street-network' layer (nx.Graph)")
 
-    import osmnx as ox
-
-    # Extract edges with identifiers for mapping back (u, v, key)
-    edges = ox.graph_to_gdfs(G, nodes=False, edges=True)
-    if edges.empty:
-        return G
-
-    # Ensure CRS on edges GeoDataFrame
-    src_crs = edges.crs or G.graph.get("crs") or "EPSG:4326"
-    if edges.crs is None:
-        try:
-            edges.set_crs(src_crs, inplace=True, allow_override=True)
-        except Exception:
-            pass
-
-    # Project to UTM/metric CRS to compute length accurately
-    try:
-        utm = edges.estimate_utm_crs()
-        edges_m = edges.to_crs(utm) if utm is not None else edges
-    except Exception:
-        edges_m = edges
-
-    # Compute length in meters (raw)
-    length_m = edges_m.geometry.length.astype("float64")
-    length_m = np.where(np.isfinite(length_m), length_m, 0.0)
-
-    # Map normalized length back to graph edges using (u, v, key) index
-    # Ensure the index contains u, v, key; if reset, get from columns
-    if {"u", "v", "key"}.issubset(edges.columns):
-        uvk_iter = zip(edges["u"].to_numpy(), edges["v"].to_numpy(), edges["key"].to_numpy(), length_m)
-    else:
-        # If index is MultiIndex (u,v,key)
-        uvk_iter = ((idx[0], idx[1], idx[2] if len(idx) > 2 else 0, val) for idx, val in zip(edges.index, length_m))
-
-    for u, v, k, ln in uvk_iter:
-        try:
-            G[u][v][k]["length"] = float(ln)
-        except Exception:
-            try:
-                G[u][v]["length"] = float(ln)
-            except Exception:
-                continue
 
     return G

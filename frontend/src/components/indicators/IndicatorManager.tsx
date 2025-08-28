@@ -152,12 +152,13 @@ export default function IndicatorManager({ geographicExtent, onAddTask }: Indica
             placement="top"
           >
             <span>
+              <Typography variant="body2" component="span" sx={{ mr: 1 }}>Compute all indicators</Typography>
               <IconButton
                 size="medium"
                 onClick={handleRunSelected}
                 disabled={!geographicExtent || selectedIds.length === 0}
               >
-                                  <PlayCircleOutlineIcon />
+              <PlayCircleOutlineIcon />
               </IconButton>
             </span>
           </Tooltip>

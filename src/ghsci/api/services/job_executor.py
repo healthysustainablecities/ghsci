@@ -431,15 +431,13 @@ async def _execute_indicator_worker_impl(job_id: str, indicator_id: str, request
                        
                         from osmnx import graph_to_gdfs  # type: ignore
                         # Also export edges as a tabular geodata file for convenience
-                        try:
-                            edges = graph_to_gdfs(result_obj, nodes=False, edges=True)
-                            edges_gpkg_path = out_dir / "edges.gpkg"
-                            # Save edges to GeoPackage with layer name 'edges'
-                            edges.to_file(str(edges_gpkg_path), layer="edges", driver="GPKG")
-                            outputs["edges_gpkg"] = str(edges_gpkg_path)
-                        except Exception:
-                            # If edges export fails, continue with graphml only
-                            pass
+                        
+                        edges = graph_to_gdfs(result_obj, nodes=False, edges=True)
+                        edges_gpkg_path = out_dir / "edges.gpkg"
+                        # Save edges to GeoPackage with layer name 'edges'
+                        edges.to_file(str(edges_gpkg_path), layer="edges", driver="GPKG")
+                        outputs["edges_gpkg"] = str(edges_gpkg_path)
+                        
 
                         saved_any = True
                     except Exception as e:
