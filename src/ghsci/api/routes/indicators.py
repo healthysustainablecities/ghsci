@@ -98,7 +98,18 @@ async def run_indicator(indicator_id: str, request: RunIndicatorRequest, backgro
             await job_store.create_job(job)
         # Create log file in job output directory instead of separate logs directory
         from ghsci.api.services.job_executor import ResultPathManager
-        rpm = ResultPathManager()
+        # Use place (if provided) for the base output/log directory; fallback to region
+        location_name = None
+        try:
+            for _lname, src in (request.layers or {}).items():
+                q = getattr(src, 'query', None) or {}
+                place = q.get('place') if isinstance(q, dict) else None
+                if place:
+                    location_name = str(place).strip().lower().replace(' ', '_')
+                    break
+        except Exception:
+            location_name = None
+        rpm = ResultPathManager(location_name=location_name)
         log_path = rpm.get_job_log_path(job_id, indicator_id)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         

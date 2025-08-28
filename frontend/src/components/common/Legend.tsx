@@ -16,7 +16,7 @@ export interface LegendProps {
 
 export default function Legend({ mode, continuous, categorical, elevation = 0, border = false, radius = 0.75 }: LegendProps) {
   return (
-    <Box sx={{ p: 1, bgcolor: (t) => t.palette.background.paper, border: border ? '1px solid rgba(0,0,0,0.12)' : 'none', borderRadius: radius, boxShadow: elevation ? (elevation as any) : 'none' }}>
+    <Box sx={{ p: 0.5, bgcolor: (t) => t.palette.background.paper, border: border ? '1px solid rgba(0,0,0,0.12)' : 'none', borderRadius: radius, boxShadow: elevation ? (elevation as any) : 'none', opacity: 0.8 }}>
       {mode === 'continuous' && continuous && (
         <Colorbar {...continuous} />
       )}

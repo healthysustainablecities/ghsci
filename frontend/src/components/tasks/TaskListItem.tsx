@@ -1,14 +1,5 @@
 import { memo } from 'react';
-import {
-  ListItem,
-  ListItemButton,
-  LinearProgress,
-  Typography,
-  Box,
-  Divider,
-  Stack,
-  Avatar,
-} from '@mui/material';
+import { ListItem, ListItemButton, LinearProgress, Typography, Box, Stack, Avatar } from '@mui/material';
 import {
   CheckCircle as CheckCircleIcon,
   Schedule as ScheduleIcon,
@@ -18,7 +9,7 @@ import {
 } from '@mui/icons-material';
 import type { JobResponse } from '../../generated/api';
 
-export interface JobListItemProps {
+export interface TaskListItemProps {
   job: JobResponse;
   selected: boolean;
   showDivider: boolean;
@@ -103,18 +94,13 @@ const formatDuration = (
   return `${Math.round(whole / 3600)}h ${Math.round((whole % 3600) / 60)}m`;
 };
 
-const JobListItemComponent: React.FC<JobListItemProps> = ({
+const TaskListItemComponent: React.FC<TaskListItemProps> = ({
   job,
   selected,
   showDivider,
   onSelect,
   indicatorName,
 }) => {
-  // Use the indicator name passed from parent, or fallback to job ID
-  const indicatorTitle = indicatorName;
-
-  
-
   const hasProgress = typeof job.progress === 'number';
   const progressValue =
     job.status === 'completed' ? 100 : hasProgress ? job.progress || 0 : 0;
@@ -127,8 +113,9 @@ const JobListItemComponent: React.FC<JobListItemProps> = ({
 
   const statusIcon = getStatusIcon(job.status);
   const statusColor = getStatusColor(job.status);
+  // Optional current step injected via SSE merge (not part of JobResponse schema)
+  const currentStep = (job as any).lastStep as string | undefined;
 
-  
   // Format live duration for running jobs
   const displayDuration =
     job.status === 'running' && job.startedAt
@@ -155,24 +142,16 @@ const JobListItemComponent: React.FC<JobListItemProps> = ({
           selected={selected}
           disableRipple
           sx={{
-            px: 2,
-            py: 1.5,
-            borderRadius: 'inherit',
-            minHeight: 72,
-            '&.Mui-selected': {
-              bgcolor: 'primary.50',
-              borderLeft: theme => `4px solid ${theme.palette.primary.main}`,
-            },
-            '&:hover': {
-              bgcolor: 'transparent',
-            },
+            px: 0,
+            py: 0,
+            borderRadius: 'inherit'
           }}
         >
           {/* Status Avatar - Smaller and more compact */}
           <Avatar
             sx={{
-              width: 32,
-              height: 32,
+              width: 24,
+              height: 24,
               mr: 2,
               bgcolor: `${statusColor}.main`,
               color: 'white',
@@ -183,8 +162,8 @@ const JobListItemComponent: React.FC<JobListItemProps> = ({
 
           {/* Job Content */}
           <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-            <Stack spacing={0.5}>
-              {/* Header Row - Indicator Name and Region */}
+            <Stack spacing={0}>
+              {/* Header Row - Indicator Name */}
               <Stack direction="row" spacing={1} alignItems="center">
                 <Typography
                   variant="body2"
@@ -192,9 +171,8 @@ const JobListItemComponent: React.FC<JobListItemProps> = ({
                   noWrap
                   sx={{ flexGrow: 1 }}
                 >
-                  {indicatorTitle}
+                  {indicatorName}
                 </Typography>
-                
               </Stack>
 
               {/* Progress Row - Always Visible with Real-time Updates */}
@@ -218,6 +196,13 @@ const JobListItemComponent: React.FC<JobListItemProps> = ({
                   {progressLabel}
                 </Typography>
               </Box>
+
+              {/* Current Step (from SSE) */}
+              {currentStep && (
+                <Typography variant="caption" color="text.secondary" noWrap>
+                  Step: {currentStep.replace(/_/g, ' ')}
+                </Typography>
+              )}
 
               {/* Meta Info Row - Compact single line */}
               <Stack
@@ -244,10 +229,11 @@ const JobListItemComponent: React.FC<JobListItemProps> = ({
             </Stack>
           </Box>
         </ListItemButton>
+
       </ListItem>
-      {showDivider && <Divider />}
+      {showDivider && <></>}
     </>
   );
 };
 
-export const JobListItem = memo(JobListItemComponent);
+export const TaskListItem = memo(TaskListItemComponent);

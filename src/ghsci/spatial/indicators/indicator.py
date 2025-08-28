@@ -108,7 +108,7 @@ class Indicator:
         """
         if output_dir is None:
             if _USER_SETTINGS_AVAILABLE and settings is not None:
-                output_dir = settings.user.output_dir
+                output_dir = settings.core.output_dir
             else:
                 output_dir = Path.cwd() / "output"
         

@@ -451,7 +451,7 @@ def load_population_density(
     """Load population density data from a raster file.
     
     Args:
-        filename: Raster file name (relative to population_density_dir). 
+        filename: Raster file name (relative to population_dir). 
                  If None, uses default from config.
         bands: Band numbers to load (None = all bands)
         bounds: Spatial bounds (minx, miny, maxx, maxy) for clipping
@@ -469,17 +469,17 @@ def load_population_density(
     try:
         from ghsci.settings import settings
     except ImportError as e:
-        raise ImportError("Configuration system not available. Cannot access population_density_dir.") from e
+        raise ImportError("Configuration system not available. Cannot access population_dir.") from e
     
     # Use default filename if none provided
     if filename is None:
-        filename = settings.user.population_density_file
+        filename = settings.user.population_processing.raster_file
         logger.info(f"Using default population density file: {filename}")
     else:
         logger.info(f"Loading population density file: {filename}")
     
-    # Construct full path relative to population_density_dir
-    population_dir = settings.user.population_density_dir
+    # Construct full path relative to population_dir
+    population_dir = settings.user.population_dir
     file_path = population_dir / filename
     
     if not file_path.exists():

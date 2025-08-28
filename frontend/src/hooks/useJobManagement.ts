@@ -1,32 +1,34 @@
-// Job management hook for clearing job lists and other job-related operations
+// Task management hook for clearing task lists and other task-related operations
 import { useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
+import type { JobResponse } from '../generated/api';
+import { getListJobsApiV1JobsGetQueryKey } from '../generated/api';
 
 export const useJobManagement = () => {
   const queryClient = useQueryClient();
 
   const clearJobList = useCallback(async () => {
     try {
-      // Clear jobs via REST API - delete all jobs one by one
+      // Clear tasks via REST API - delete all tasks one by one
       const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
       
-      // Get current jobs from cache to delete them
-      const currentJobs = queryClient.getQueryData(['listJobsApiV1JobsGet'])?.data || [];
+      // Get current tasks from cache to delete them
+      const currentJobs = queryClient.getQueryData(getListJobsApiV1JobsGetQueryKey())?.data || [];
       
       if (currentJobs.length === 0) {
-        console.log('No jobs to clear');
+        console.log('No tasks to clear');
         return true;
       }
 
-      // Delete all jobs one by one
-      const deletePromises = currentJobs.map(async (job: any) => {
+      // Delete all tasks one by one
+      const deletePromises = currentJobs.map(async (job: JobResponse) => {
         try {
           await axios.delete(`${baseUrl}/jobs/${job.id}`);
-          console.log(`Deleted job ${job.id}`);
+          console.log(`Deleted task ${job.id}`);
           return { success: true, jobId: job.id };
         } catch (error) {
-          console.error(`Failed to delete job ${job.id}:`, error);
+          console.error(`Failed to delete task ${job.id}:`, error);
           return { success: false, jobId: job.id, error };
         }
       });
@@ -38,7 +40,7 @@ export const useJobManagement = () => {
       let successCount = 0;
       let failureCount = 0;
       
-      results.forEach((result) => {
+      results.forEach((result: PromiseSettledResult<{ success: boolean; jobId: string; error?: unknown }>) => {
         if (result.status === 'fulfilled') {
           if (result.value.success) {
             successCount++;
@@ -50,14 +52,16 @@ export const useJobManagement = () => {
         }
       });
 
-      console.log(`Job clearing completed: ${successCount} deleted, ${failureCount} failed`);
+      console.log(`Task clearing completed: ${successCount} deleted, ${failureCount} failed`);
       
-      // Clear the React Query cache for jobs
-      queryClient.setQueryData(['listJobsApiV1JobsGet'], []);
+      // Invalidate the React Query cache for tasks to trigger a fresh fetch
+      queryClient.invalidateQueries({ 
+        queryKey: getListJobsApiV1JobsGetQueryKey() 
+      });
       
       return { successCount, failureCount };
     } catch (error) {
-      console.error('Failed to clear job list:', error);
+      console.error('Failed to clear task list:', error);
       throw error;
     }
   }, [queryClient]);

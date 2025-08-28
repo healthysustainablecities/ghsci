@@ -1,10 +1,7 @@
 import { createContext } from 'react';
+import type { ToastContextValue } from '../components/common/toasts';
 
-export interface ToastContextType {
-  showSuccess: (message: string, options?: { action?: { label: string; onClick: () => void } }) => void;
-  showError: (message: string, options?: { action?: { label: string; onClick: () => void } }) => void;
-  showWarning: (message: string, options?: { action?: { label: string; onClick: () => void } }) => void;
-  showInfo: (message: string, options?: { action?: { label: string; onClick: () => void } }) => void;
-}
+export const ToastContext = createContext<ToastContextValue | undefined>(undefined);
 
-export const ToastContext = createContext<ToastContextType | undefined>(undefined);
+// Re-export the type for backward compatibility
+export type ToastContextType = ToastContextValue;

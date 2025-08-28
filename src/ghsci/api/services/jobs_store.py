@@ -4,7 +4,7 @@ from ghsci.api.models import JobResponse
 from ghsci.settings import settings
 from ghsci.spatial.storage.connection_manager import configure_connection, execute, execute_write
 from datetime import datetime, timezone
-from ghsci.api.services.jobs_event_bus import job_event_bus
+from ghsci.api.services.event_bus import event_bus
 from ghsci.api.models import JobEvent
 
 class JobStore:
@@ -101,22 +101,6 @@ class JobStore:
             job.progress,
             job.modifiedAt,
         ), name='jobs')
-        await job_event_bus.publish(JobEvent(type="status", job_id=job.id, data={
-            "status": job.status,
-            "indicator_id": job.indicator_id,
-            "param_hash": job.param_hash,
-            "createdAt": job.createdAt.isoformat() if job.createdAt else None,
-            "startedAt": job.startedAt.isoformat() if job.startedAt else None,
-            "finishedAt": job.finishedAt.isoformat() if job.finishedAt else None,
-            "modifiedAt": job.modifiedAt.isoformat() if job.modifiedAt else None,
-        }))
-        if job.progress is not None:
-            await job_event_bus.publish(JobEvent(type="progress", job_id=job.id, data={
-                "progress": job.progress,
-                "indicator_id": job.indicator_id,
-                "param_hash": job.param_hash,
-                "status": job.status,
-            }))
         return job
 
     async def update_job(self, job: JobResponse):
@@ -163,22 +147,7 @@ class JobStore:
             job.modifiedAt,
             job.id,
         ), name='jobs')
-        await job_event_bus.publish(JobEvent(type="status", job_id=job.id, data={
-            "status": job.status,
-            "indicator_id": job.indicator_id,
-            "param_hash": job.param_hash,
-            "createdAt": job.createdAt.isoformat() if job.createdAt else None,
-            "startedAt": job.startedAt.isoformat() if job.startedAt else None,
-            "finishedAt": job.finishedAt.isoformat() if job.finishedAt else None,
-            "modifiedAt": job.modifiedAt.isoformat() if job.modifiedAt else None,
-        }))
-        if job.progress is not None:
-            await job_event_bus.publish(JobEvent(type="progress", job_id=job.id, data={
-                "progress": job.progress,
-                "indicator_id": job.indicator_id,
-                "param_hash": job.param_hash,
-                "status": job.status,
-            }))
+        # No event publishing here. StepManager is the single source of status/progress events.
 
     async def get_job(self, job_id: str) -> Optional[JobResponse]:
         """Get job by ID with guaranteed connection cleanup."""

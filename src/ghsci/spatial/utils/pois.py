@@ -66,7 +66,7 @@ def _resolve_tags(
         >>> tags = _resolve_tags(tags_file="my_pois.csv")
         
         >>> # Config default (when both are None)
-        >>> tags = _resolve_tags()  # Uses config.osm_pois_file
+        >>> tags = _resolve_tags()  # Uses config.osm.pois_file
     """
     # Priority 1: Direct tags dict
     if tags is not None:
@@ -81,12 +81,12 @@ def _resolve_tags(
     
     # Priority 3: Config default CSV
     config = load_config()
-    if hasattr(config, 'osm_pois_file') and config.osm_pois_file:
-        tags_dict = load_tags_from_csv(str(config.osm_pois_file))
+    if hasattr(config, 'osm') and hasattr(config.osm, 'pois_file') and config.osm.pois_file:
+        tags_dict = load_tags_from_csv(str(config.osm.pois_file))
         _validate_tag_dictionary(tags_dict)
         return tags_dict
     
-    raise ValueError("No tags provided. Use tags=dict or tags_file=path or configure default in config.osm_pois_file")
+    raise ValueError("No tags provided. Use tags=dict or tags_file=path or configure default in config.osm.pois_file")
 
 
 @lru_cache(maxsize=32)
@@ -269,7 +269,7 @@ def extract_pois_from_duckdb(
         >>> pois = extract_pois_from_duckdb(tags_file="food_pois.csv")
         
         >>> # Extract using config default
-        >>> pois = extract_pois_from_duckdb()  # Uses config.osm_pois_file
+        >>> pois = extract_pois_from_duckdb()  # Uses config.osm.pois_file
     """
     resolved_tags = _resolve_tags(tags, tags_file)
     
@@ -388,7 +388,7 @@ def extract_pois_from_overpass(
         ... )
         
         >>> # Extract using config default
-        >>> pois = extract_pois_from_overpass("Turin, Italy")  # Uses config.osm_pois_file
+        >>> pois = extract_pois_from_overpass("Turin, Italy")  # Uses config.osm.pois_file
     """
     resolved_tags = _resolve_tags(tags, tags_file)
     # Maintain compatibility with tests expecting positional argument
@@ -523,7 +523,7 @@ def extract_pois_from_pbf(
         ... )
         
         >>> # Extract using config default
-        >>> pois = extract_pois_from_pbf("data/city.osm.pbf")  # Uses config.osm_pois_file
+        >>> pois = extract_pois_from_pbf("data/city.osm.pbf")  # Uses config.osm.pois_file
     """
     if not pbf_file_path.lower().endswith('.pbf'):
         raise ValueError(f"Expected PBF file, got: {pbf_file_path}")
@@ -594,7 +594,7 @@ def extract_pois_from_geodataframe(
         ... )
         
         >>> # Filter using config default
-        >>> pois = extract_pois_from_geodataframe(osm_data)  # Uses config.osm_pois_file
+        >>> pois = extract_pois_from_geodataframe(osm_data)  # Uses config.osm.pois_file
     """
     if not isinstance(gdf, gpd.GeoDataFrame):
         raise ValueError(f"Expected GeoDataFrame, got: {type(gdf)}")

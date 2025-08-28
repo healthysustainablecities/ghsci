@@ -1,16 +1,13 @@
-from ghsci.settings import settings
-from ghsci.utils.migration import run_migrations
+"""
+Main entry point for GHSCI API server.
+This file provides a clean entry point for running the FastAPI application.
+"""
 
-
-def main():
-    # Ensure required directories exist at startup
-    settings.user.ensure_directories()
-    # Run migrations for both main and jobs DBs
-    run_migrations(settings.core.db_url, settings.core.migrations_dir)
-    run_migrations(settings.core.db_jobs_url, settings.core.migrations_dir)
+from ghsci.api.server import app
 
 if __name__ == "__main__":
-    main()
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000, reload=True)
 
 
 

@@ -96,7 +96,7 @@ class JobsService:
                 job_created = True
             
             # Create log entry
-            log_dir = Path(settings.user.output_dir) / settings.user.region / "logs"
+            log_dir = Path(settings.core.output_dir) / settings.user.region / "logs"
             log_dir.mkdir(parents=True, exist_ok=True)
             log_path = log_dir / f"job_{job_id}.log"
             

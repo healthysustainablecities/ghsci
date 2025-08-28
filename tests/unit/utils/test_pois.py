@@ -36,7 +36,7 @@ class TestTagResolution:
     @patch('ghsci.spatial.utils.pois.load_config')
     def test_resolve_tags_none_input(self, mock_config):
         """Test None input raises error."""
-        mock_config.return_value.osm_pois_file = None
+        mock_config.return_value.osm.pois_file = None
         with pytest.raises(ValueError, match="No tags provided"):
             _resolve_tags()
     
@@ -48,7 +48,7 @@ class TestTagResolution:
     @patch('ghsci.spatial.utils.pois.load_config')
     def test_resolve_tags_config_default(self, mock_config):
         """Test config default loading."""
-        mock_config.return_value.osm_pois_file = "test.csv"
+        mock_config.return_value.osm.pois_file = "test.csv"
         with patch('ghsci.spatial.utils.pois.load_tags_from_csv') as mock_load:
             mock_load.return_value = {"amenity": "restaurant"}
             result = _resolve_tags()

@@ -319,7 +319,7 @@ def _resolve_data_path(path: str) -> Path:
     # Import here to avoid circular imports
     try:
         from ghsci.settings import settings
-        return settings.user.data_dir / path_obj
+        return settings.core.data_dir / path_obj
     except Exception as e:
         logger.error(f"Failed to resolve data path '{path}': {e}")
         raise

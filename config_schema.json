@@ -33,14 +33,14 @@
     "osm_pois_file": {
       "type": "string",
       "description": "Path to OSM destination definitions CSV file",
-      "default": "data/templates/osm_pois_definition.csv"
+      "default": "osm_pois_definition.csv"
     },
-    "population_density_dir": {
+    "population_dir": {
       "type": "string",
       "description": "Directory containing local population density raster files",
-      "default": "data/population"
+      "default": "population"
     },
-    "population_density_file": {
+    "population_file": {
       "type": "string",
       "description": "Default filename for population density raster file",
       "default": "population_2025.tif"

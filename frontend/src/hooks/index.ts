@@ -6,6 +6,6 @@
  */
 
 // Utility hooks (still in use)
-export * from './useWebSocket';
+// WebSocket hooks removed; SSE is handled via generated API
 export * from './useCommonToasts';
 export * from './useJobManagement';

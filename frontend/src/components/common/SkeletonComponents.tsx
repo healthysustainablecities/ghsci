@@ -510,7 +510,7 @@ export function EmptyStateSkeleton() {
 export default {
   IndicatorCard: IndicatorCardSkeleton,
   IndicatorList: IndicatorListSkeleton,
-  JobListItem: JobListItemSkeleton,
+  TaskListItem: JobListItemSkeleton,
   JobDashboard: JobDashboardSkeleton,
   SettingsPage: SettingsPageSkeleton,
   MapContainer: MapContainerSkeleton,

@@ -8,30 +8,21 @@ import {
 } from '@mui/material';
 
 // API Hooks - Now using Orval generated hooks
-import { 
+import {
   useGetIndicatorSchemaEndpointApiV1IndicatorsIndicatorIdSchemaGet,
-  useRunIndicatorApiV1IndicatorsIndicatorIdRunPost 
 } from '../generated/api';
 import type { IndicatorSchema } from '../generated/api';
-
-// Loading States - not currently used
-// import {
-//   LoadingSpinner,
-//   CardSkeleton,
-//   ErrorState,
-// } from '../components/common/LoadingStates';
 
 // Components
 import RunIndicatorDialog from '../components/common/RunIndicatorDialog';
 import RegionSelector from '../components/common/RegionSelector';
 import { IndicatorManager } from '../components/indicators';
-import { JobMonitoringDashboard } from '../components/jobs';
+import { TasksManager } from '../components/tasks';
+import { ResultsMap } from '../components/results';
+// import SSEDebugger from '../components/common/SSEDebugger';
 
 // Toast System
 import { useCommonToasts } from '../hooks/useCommonToasts';
-
-// Job Management
-import { useJobManagement } from '../hooks/useJobManagement';
 
 
 
@@ -40,18 +31,17 @@ import type { GeographicExtent } from '@/types/geographic';
 
 const ApiDemo = () => {
   const toasts = useCommonToasts();
-  const { clearJobList } = useJobManagement();
+
+
+
 
   // State declarations first
   const [selectedIndicator, setSelectedIndicator] = useState<IndicatorSchema | null>(null);
   const [runDialogOpen, setRunDialogOpen] = useState(false);
   const [geographicExtent, setGeographicExtent] = useState<GeographicExtent | null>(null);
-
-  // Enhanced clearJobList with toast notification
-  const handleClearJobs = useCallback(() => {
-    clearJobList();
-    toasts.showInfo('All jobs cleared (including running jobs) for new computation batch');
-  }, [clearJobList, toasts]);
+  
+  // Function to add tasks to the TasksManager
+  const [addTaskFunction, setAddTaskFunction] = useState<((indicatorId: string, place: string) => void) | null>(null);
 
   // Create stable references to avoid infinite loops in RegionSelector
   const toastsRef = useRef(toasts);
@@ -63,9 +53,7 @@ const ApiDemo = () => {
     setGeographicExtentRef.current = setGeographicExtent;
   }, [toasts, setGeographicExtent]);
 
-  // API Hooks - Now using Orval generated hooks
-  // const indicatorsQuery = useIndicators(); // Not currently used
-  const runIndicatorMutation = useRunIndicatorApiV1IndicatorsIndicatorIdRunPost();
+
 
   // Get schema for selected indicator
   const selectedIndicatorSchema = useGetIndicatorSchemaEndpointApiV1IndicatorsIndicatorIdSchemaGet(
@@ -79,21 +67,18 @@ const ApiDemo = () => {
     setSelectedIndicator(null);
   };
 
-  // Handle running indicator with parameters
+  // Handle running indicator with parameters (used by RunIndicatorDialog)
   const handleRunIndicator = (parameters: Record<string, unknown>) => {
     if (!selectedIndicator) return;
 
-    // Separate geographical parameters from technical parameters
+    // Extract geographical parameters
     const geographicalParams = ['place', 'bounds', 'geometry', 'crs'];
     const geographicalParameters: Record<string, unknown> = {};
-    const technicalParameters: Record<string, unknown> = {};
 
     // Extract geographical parameters
     Object.entries(parameters).forEach(([key, value]) => {
       if (geographicalParams.includes(key)) {
         geographicalParameters[key] = value;
-      } else {
-        technicalParameters[key] = value;
       }
     });
 
@@ -114,22 +99,15 @@ const ApiDemo = () => {
       }
     }
 
-    // Create the request payload - simplified for now
-    const request = {
-      parameters: technicalParameters,
-      layers: {} // Empty layers for now, will need proper structure
-    };
+
 
     toasts.showInfo('Running indicator with provided parameters...');
 
-    // Clear the job list before starting new indicator
-    handleClearJobs();
-
-    // Run the indicator
-    runIndicatorMutation.mutate({
-      indicatorId: selectedIndicator.id,
-      data: request
-    });
+    // Run the indicator via the addTaskFunction callback
+    if (addTaskFunction) {
+      const place = geographicalParameters.place as string || 'Alessandria';
+      addTaskFunction(selectedIndicator.id, place);
+    }
 
     // Close the dialog
     handleCloseRunDialog();
@@ -165,15 +143,36 @@ const ApiDemo = () => {
 
       {/* Multi-Indicator Management System */}
       <Paper sx={{ p: 3, mb: 4 }}>
-          <IndicatorManager 
-            geographicExtent={geographicExtent} 
-            onIndicatorsRunStart={handleClearJobs}
+          <IndicatorManager
+            geographicExtent={geographicExtent}
+            onAddTask={(indicatorId: string, place: string) => {
+              if (addTaskFunction) {
+                addTaskFunction(indicatorId, place);
+              }
+            }}
           />
       </Paper>
         
-      {/* Jobs Section */}
+      {/* Tasks Section */}
       <Paper sx={{ p: 3, mb: 4 }}>
-        <JobMonitoringDashboard />
+        <TasksManager onAddTask={useCallback((addTaskFn: (indicatorId: string, place: string) => void) => {
+          setAddTaskFunction(() => addTaskFn);
+        }, [])} />
+
+
+      </Paper>
+
+      {/* Results Map Section */}
+      <Paper sx={{ p: 3, mb: 4 }}>
+        <Typography variant="h5" component="h2" gutterBottom>
+          Results
+        </Typography>
+        <Divider sx={{ mb: 2 }} />
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+          View and interact with computed indicator results on an interactive map. 
+          Use the sidebar to control layer visibility and global map settings.
+        </Typography>
+        <ResultsMap height={600} />
       </Paper>
 
       {/* Run Indicator Dialog */}
@@ -182,22 +181,12 @@ const ApiDemo = () => {
         indicator={selectedIndicatorSchema.data || null}
         onClose={handleCloseRunDialog}
         onRun={handleRunIndicator}
-        loading={runIndicatorMutation.isPending || selectedIndicatorSchema.isLoading}
+        loading={selectedIndicatorSchema.isLoading}
       />
 
-      {/* Mutation Status */}
-      {runIndicatorMutation.isSuccess && (
-        <Alert severity="success" sx={{ mt: 2 }}>
-          ✅ Indicator started successfully! Job ID:{' '}
-          {runIndicatorMutation.data?.data?.jobId}
-        </Alert>
-      )}
+      {/* SSE Debugger Component
+      <SSEDebugger /> */}
 
-      {runIndicatorMutation.isError && (
-        <Alert severity="error" sx={{ mt: 2 }}>
-          ❌ Failed to start indicator: {runIndicatorMutation.error?.message}
-        </Alert>
-      )}
     </Box>
   );
 };

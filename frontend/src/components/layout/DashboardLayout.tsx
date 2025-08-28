@@ -18,7 +18,10 @@ import {
   ChevronRight as ChevronRightIcon,
   Home as HomeIcon,
   Settings as SettingsIcon,
+  Map as MapIcon,
 } from '@mui/icons-material';
+
+
 import { Outlet, useNavigate } from 'react-router-dom';
 
 export interface NavigationItem {
@@ -35,18 +38,9 @@ export interface DashboardLayoutProps {
 }
 
 const defaultNavigationItems: NavigationItem[] = [
-  {
-    id: 'home',
-    label: 'Home',
-    icon: <HomeIcon />,
-    path: '/',
-  },
-  {
-    id: 'settings',
-    label: 'Settings',
-    icon: <SettingsIcon />,
-    path: '/settings',
-  },
+  { id: 'home', label: 'Home', icon: <HomeIcon />, path: '/' },
+  { id: 'results-map', label: 'Results Map', icon: <MapIcon />, path: '/results-map' },
+  { id: 'settings', label: 'Settings', icon: <SettingsIcon />, path: '/settings' },
 ];
 
 export default function DashboardLayout({

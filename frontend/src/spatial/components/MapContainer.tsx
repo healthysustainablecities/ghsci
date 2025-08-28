@@ -243,8 +243,10 @@ import bbox from '@turf/bbox';
             // Apply initial fit to bounds before exposing ready
             if (initialBounds) {
               try {
-                map.fitBounds(initialBounds as any, { padding: initialFitPadding as number, duration: 0 });
-              } catch {}
+                map.fitBounds(initialBounds, { padding: initialFitPadding, duration: 0 });
+              } catch (error) {
+                console.warn('Failed to fit initial bounds:', error);
+              }
             }
             setReady(true);
             onMap?.(map);

@@ -6,7 +6,7 @@ import axios from 'axios';
 
 // Set the base URL for all axios requests
 axios.defaults.baseURL = 'http://localhost:8000';
-axios.defaults.timeout = 30000;
+axios.defaults.timeout = 300000;
 
 // Add request interceptor for logging
 axios.interceptors.request.use(

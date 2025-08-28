@@ -11,7 +11,9 @@ import json
 import hashlib
 from importlib import metadata
 
+from ghsci.spatial.datasources import osmnx_loaders
 from ghsci.spatial.utils.population import fetch_ghs_pop
+from ghsci.api.models import IndicatorSchema, ParameterSchema, LayerSpec, DataType
 
 from .indicator import Indicator
 from ghsci.spatial.storage.backends import StorageBackend
@@ -39,7 +41,7 @@ def indicator(
             name=name,
             description=description,
             input_layers=input_layers,
-            parameters=parameters,
+            parameters=parameters,  # Use parameters directly - no auto-enhancement
             output_type=output_type,
             output_format=output_format,
             version=version,
@@ -70,23 +72,7 @@ class IndicatorNotFoundError(Exception):
         self.indicator_id = indicator_id
 
 
-class DataType(str, Enum):
-    VECTOR = "vector"
-    RASTER = "raster"
-    NETWORK = "network"
-    TABLE = "table"
 
-class LayerSpec(BaseModel):
-    """
-    Declarative specification for an input layer required by an indicator.
-    """
-    name: str
-    data_type: DataType
-    crs: Optional[str] = None
-    columns: Optional[List[str]] = None
-    geometry_type: Optional[str] = None
-    description: Optional[str] = None
-    # Add more fields as needed
 
 class LayerSourceType(str, Enum):
     FILE = "file"
@@ -192,15 +178,29 @@ class LayerLoaderFactory:
         raise NotImplementedError("API loading not implemented yet.")
 
     def _load_service(self, spec: LayerSpec, source: LayerSource):
+        place = source.query.get("place") if source.query else None
+        network_type = (source.query or {}).get("network_type", "walk")
+
+        # Allow networks to be fetched by place directly (no service_url needed)
+        if spec.data_type == DataType.NETWORK:
+            if not place:
+                raise ValueError("Place is required for service-based network loading")
+            from ghsci.spatial.datasources.osmnx_loaders import load_osmnx_graph
+            return load_osmnx_graph(place=place, network_type=network_type)
+
+        # Existing population behavior
         if spec.name == "population":
-            # Get place from query dict instead of direct attribute
-            place = source.query.get("place") if source.query else None
             if place:
                 return fetch_ghs_pop(place=place)
             else:
                 raise ValueError("Place is required for service-based population loading")
-        else:
-            raise NotImplementedError(f"Service loading not implemented for {spec.name}")
+
+        # Keep previous service_url hook if you need it:
+        if source.service_url and place:
+            from ghsci.spatial.datasources import osmnx_loaders
+            return osmnx_loaders.load_osmnx_graph(place=place, network_type=network_type)
+
+        raise NotImplementedError(f"Service loading not implemented for {spec.name}")
 
 
     def _validate_layer(self, layer, spec: LayerSpec):
@@ -208,17 +208,3 @@ class LayerLoaderFactory:
         pass
 
 
-
-
-class IndicatorSchema(BaseModel):
-    """
-    Declarative schema for a spatial indicator, including input layers and parameters.
-    """
-    id: str
-    name: str
-    description: str
-    input_layers: Dict[str, LayerSpec]
-    parameters: Dict[str, Any]
-    output_type: DataType
-    output_format: str
-    version: str = "1.0.0"

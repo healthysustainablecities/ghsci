@@ -10,6 +10,6 @@ class NetworkOptions(BaseModel):
     )
     walk_speed_kmh: confloat(gt=0) = Field(default=5.0, description="Walking speed in km/h for time-based thresholds.")
     max_travel_time_min: conint(ge=1, le=180) = Field(default=15, description="Maximum travel time in minutes for neighbourhood computations.")
-    max_distance_m: conint(ge=1) | None = Field(default=None, description="Optional distance cap in meters.")
+    max_distance_m: conint(ge=1) = Field(default=50, description="Optional distance cap in meters.")
 
 

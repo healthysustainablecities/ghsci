@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from ghsci.api.models import JobLog
 from ghsci.settings import settings
 from ghsci.spatial.storage.connection_manager import configure_connection, execute, execute_write
-from ghsci.api.services.jobs_event_bus import job_event_bus
+from ghsci.api.services.event_bus import event_bus
 from ghsci.api.models import JobEvent
 from pathlib import Path
 
@@ -68,11 +68,7 @@ class JobLogStore:
             # Log the error but don't fail the job
             print(f"Failed to write log line for job {job_id}: {e}")
         
-        # Always publish event immediately for real-time updates
-        try:
-            await job_event_bus.publish(JobEvent(type="log", job_id=job_id, data={"line": log_line}))
-        except Exception as e:
-            print(f"Failed to publish log event for job {job_id}: {e}")
+        # Do not publish log events from the store; StepManager handles streaming logs
 
     def _row_to_job_log(self, row) -> JobLog:
         """Convert database row to JobLog model."""

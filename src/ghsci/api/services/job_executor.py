@@ -19,7 +19,7 @@ import os
 from ghsci.settings import settings
 from ghsci.api.services.jobs_store import JobStore
 from ghsci.api.services.job_logs_store import JobLogStore
-from ghsci.api.services.jobs_event_bus import job_event_bus
+from ghsci.api.services.event_bus import event_bus
 from ghsci.api.models import JobEvent
 from ghsci.spatial.indicators.registry import get_indicator_schema, LayerLoaderFactory, _INDICATORS
 from ghsci.api.models import RunIndicatorRequest
@@ -34,16 +34,15 @@ class ResultPathManager:
     Current policy (region-based):
       {output_dir}/{region}/indicators/{indicator_id}/job_{job_id}/
 
-    Future policy (project-based) can be implemented by replacing this class
-    or adding a strategy flag with minimal changes to callers.
     """
 
-    def __init__(self, region: Optional[str] = None) -> None:
-        self._region = region or settings.user.region
-        self._output_dir: Path = settings.user.output_dir
+    def __init__(self, region: Optional[str] = None, location_name: Optional[str] = None) -> None:
+        # Prefer explicit location_name (e.g., request place), fallback to provided region, then settings
+        self._base_name = (location_name or region or settings.user.region) or "default"
+        self._output_dir: Path = settings.core.output_dir
 
     def get_job_output_dir(self, job_id: str, indicator_id: str) -> Path:
-        base = self._output_dir / self._region / "indicators" / indicator_id / f"job_{job_id}"
+        base = self._output_dir / self._base_name / "indicators" / indicator_id / f"job_{job_id}"
         base.mkdir(parents=True, exist_ok=True)
         return base
 
@@ -54,6 +53,39 @@ class ResultPathManager:
     def get_job_log_path(self, job_id: str, indicator_id: str) -> Path:
         """Get the log file path for a job (same directory as outputs)."""
         return self.get_job_output_dir(job_id, indicator_id) / f"job_{job_id}.log"
+
+
+async def _mark_job_failed(job_id: str, error_msg: str) -> None:
+    """Mark a job as failed with timestamps and persist the change."""
+    async with JobStore() as store:
+        job = await store.get_job(job_id)
+        if job:
+            job.status = "failed"
+            job.error = error_msg
+            job.finishedAt = datetime.now(timezone.utc)
+            job.modifiedAt = job.finishedAt
+            await store.update_job(job)
+
+
+def _resolve_job_timeout_seconds(default_timeout: int = 1800) -> int:
+    """Resolve job timeout: settings.core > env GHSCI_JOB_TIMEOUT > default."""
+    # Prefer explicit setting on core settings
+    if hasattr(settings.core, 'job_timeout_seconds'):
+        try:
+            return int(settings.core.job_timeout_seconds)  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
+    # Fallback to environment variable
+    env_timeout = os.getenv('GHSCI_JOB_TIMEOUT')
+    if env_timeout is not None:
+        try:
+            return int(env_timeout)
+        except ValueError:
+            pass
+
+    # Default (30 minutes)
+    return default_timeout
 
 
 class StepManager:
@@ -71,12 +103,14 @@ class StepManager:
         self,
         job_id: str,
         steps: List[str],
+        indicator: Optional[str] = None,
     ) -> None:
         if not steps:
             raise ValueError("steps must be a non-empty list of step keys")
         self.job_id = job_id
         self.steps = steps
         self.step_index: int = -1
+        self.indicator = indicator
 
     async def next_step(self, step_key: str, message: Optional[str] = None) -> None:
         """Advance to the named step, update DB progress, and publish events.
@@ -106,18 +140,15 @@ class StepManager:
             
             # TIMESTAMP MANAGEMENT: Set startedAt when job starts executing
             if step_key == "initializing" and job.status == "queued":
-                # CRITICAL FIX: Use UTC time explicitly to avoid timezone confusion
                 job.startedAt = datetime.now(timezone.utc)
                 job.status = "running"
             
             # TIMESTAMP MANAGEMENT: Set finishedAt when job completes
             elif step_key == "completed":
-                # CRITICAL FIX: Use UTC time explicitly to avoid timezone confusion
                 job.finishedAt = datetime.now(timezone.utc)
                 job.status = "completed"
             
             # TIMESTAMP MANAGEMENT: Always update modifiedAt and progress
-            # CRITICAL FIX: Use UTC time explicitly to avoid timezone confusion
             job.modifiedAt = datetime.now(timezone.utc)
             job.progress = progress
             
@@ -129,9 +160,10 @@ class StepManager:
             await self.log(message)
 
         # Publish status + progress events
-        await job_event_bus.publish(JobEvent(
+        await event_bus.publish(JobEvent(
             type="status",
             job_id=self.job_id,
+            indicator=self.indicator,
             data={
                 "step": step_key,
                 "step_number": self.step_index + 1,
@@ -139,9 +171,10 @@ class StepManager:
                 "message": message or "",
             },
         ))
-        await job_event_bus.publish(JobEvent(
+        await event_bus.publish(JobEvent(
             type="progress",
             job_id=self.job_id,
+            indicator=self.indicator,
             data={
                 "step": step_key,
                 "progress": progress,
@@ -163,7 +196,12 @@ class StepManager:
             payload = {"level": level, "message": message}
             if context:
                 payload["context"] = context
-            await job_event_bus.publish(JobEvent(type="log", job_id=self.job_id, data=payload))
+            await event_bus.publish(JobEvent(
+                type="log", 
+                job_id=self.job_id, 
+                indicator=self.indicator,
+                data=payload
+            ))
         except Exception as e:
             # If event publishing fails, don't fail the job
             print(f"Failed to publish log event for job {self.job_id}: {e}")
@@ -171,16 +209,8 @@ class StepManager:
 
 async def execute_indicator_worker(job_id: str, indicator_id: str, request: RunIndicatorRequest) -> None:
     """Background worker that executes an indicator job end-to-end."""
-    # Resolve timeout: settings.core.job_timeout_seconds > env GHSCI_JOB_TIMEOUT > default
-    default_timeout = 1800  # 30 minutes
-    if hasattr(settings.core, 'job_timeout_seconds'):
-        JOB_TIMEOUT_SECONDS = settings.core.job_timeout_seconds  # type: ignore[attr-defined]
-    else:
-        env_val = os.getenv('GHSCI_JOB_TIMEOUT', default_timeout)
-        try:
-            JOB_TIMEOUT_SECONDS = int(env_val)
-        except Exception as e:
-            raise ValueError(f"Invalid GHSCI_JOB_TIMEOUT value: {env_val}") from e
+
+    JOB_TIMEOUT_SECONDS = _resolve_job_timeout_seconds()
     
     try:
         # Wrap entire execution in timeout
@@ -191,37 +221,36 @@ async def execute_indicator_worker(job_id: str, indicator_id: str, request: RunI
     except asyncio.TimeoutError:
         # Handle timeout as job failure
         error_msg = f"Job {job_id} timed out after {JOB_TIMEOUT_SECONDS} seconds"
-        
-        async with JobStore() as store:
-            job = await store.get_job(job_id)
-            if job:
-                job.status = "failed"
-                job.error = error_msg
-                job.finishedAt = datetime.now(timezone.utc)  # TIMESTAMP: Set completion time
-                job.modifiedAt = datetime.now(timezone.utc)  # TIMESTAMP: Update modification time
-                await store.update_job(job)
-        
-        await job_event_bus.publish(JobEvent(type="error", job_id=job_id, data={"error": error_msg}))
+
+        await _mark_job_failed(job_id, error_msg)
+
+        await event_bus.publish(JobEvent(
+            type="error", 
+            job_id=job_id, 
+            indicator=indicator_id,
+            data={"error": error_msg}
+        ))
         raise RuntimeError(error_msg)
 
 
 async def _execute_indicator_worker_impl(job_id: str, indicator_id: str, request: RunIndicatorRequest) -> None:
     """Internal implementation of indicator execution (extracted for timeout wrapping)."""
     
-    # ✅ Start timing from the very beginning (includes layer loading)
+    # ✅ Start timing from the very beginning 
     start_time = time.time()
     
     steps = [
         "initializing",
         "loading_layers",
-        # "validating_data",  # reserved; optionally emit if validation added
         "computing_indicator",
         "saving_results",
         "completed",
     ]
-    stepper = StepManager(job_id=job_id, steps=steps)
+
+    stepper = StepManager(job_id=job_id, steps=steps, indicator=indicator_id)
 
     try:
+
         await stepper.next_step("initializing", message="Starting job execution")
         
         # ✅ Update job status to "running" with start time
@@ -234,13 +263,12 @@ async def _execute_indicator_worker_impl(job_id: str, indicator_id: str, request
                 job.modifiedAt = now
                 await store.update_job(job)
         
-        # Publish status update
-        await job_event_bus.publish(JobEvent(type="status", job_id=job_id, data={"status": "running", "startedAt": now.isoformat()}))
+        # StepManager will emit status/progress for steps; avoid duplicate status publish here
 
-        # CRITICAL FIX: Check indicator existence BEFORE calling get_indicator_schema
         if indicator_id not in _INDICATORS:
             error_msg = f"Indicator '{indicator_id}' not found in registry"
             await stepper.log(error_msg, level="error")
+            
             async with JobStore() as store:
                 job = await store.get_job(job_id)
                 if job:
@@ -249,13 +277,22 @@ async def _execute_indicator_worker_impl(job_id: str, indicator_id: str, request
                     job.finishedAt = datetime.now(timezone.utc)  # TIMESTAMP: Set completion time
                     job.modifiedAt = datetime.now(timezone.utc)  # TIMESTAMP: Update modification time
                     await store.update_job(job)
-            await job_event_bus.publish(JobEvent(type="error", job_id=job_id, data={"error": error_msg}))
+            
+            await event_bus.publish(JobEvent(
+                type="error", 
+                job_id=job_id, 
+                indicator=indicator_id,
+                data={"error": error_msg}
+            ))
             return
 
         # Now safe to resolve schema and indicator function
         schema = get_indicator_schema(indicator_id)
         indicator_func = _INDICATORS[indicator_id][1]
-
+        
+        # Update StepManager with the extracted values
+        stepper.indicator = indicator_id
+        
         # Load layers
         await stepper.next_step("loading_layers", message="Loading input layers")
         loader_factory = LayerLoaderFactory()
@@ -267,7 +304,6 @@ async def _execute_indicator_worker_impl(job_id: str, indicator_id: str, request
                 await stepper.log(error_msg, level="error")
                 raise ValueError(error_msg)
             
-            # CRITICAL FIX: Support async layer loaders
             layer_obj = loader_factory.load_layer(spec, source)
             if inspect.isawaitable(layer_obj):
                 layer_obj = await layer_obj
@@ -279,7 +315,7 @@ async def _execute_indicator_worker_impl(job_id: str, indicator_id: str, request
         await stepper.next_step("computing_indicator", message="Running indicator computation")
         parameters = request.parameters or {}
         
-        # CRITICAL FIX: Support async indicator functions
+    
         result = indicator_func(loaded_layers, **parameters)
         if inspect.isawaitable(result):
             result_obj = await result
@@ -288,7 +324,22 @@ async def _execute_indicator_worker_impl(job_id: str, indicator_id: str, request
 
         # Save outputs
         await stepper.next_step("saving_results", message="Saving outputs")
-        rpm = ResultPathManager()
+        
+        # Try to derive a friendly location name from request.layers (e.g., service query.place)
+        location_name: Optional[str] = None
+        try:
+            for _lname, src in (request.layers or {}).items():
+                q = getattr(src, 'query', None) or {}
+                # query could be dict-like
+                place = q.get('place') if isinstance(q, dict) else None
+                if place:
+                    # sanitize: lower-case, spaces -> underscores
+                    location_name = str(place).strip().lower().replace(' ', '_')
+                    break
+        except Exception:
+            location_name = None
+
+        rpm = ResultPathManager(location_name=location_name)
         out_dir = rpm.get_job_output_dir(job_id, indicator_id)
 
         outputs = {}
@@ -301,6 +352,7 @@ async def _execute_indicator_worker_impl(job_id: str, indicator_id: str, request
             has_xr = False
 
         saved_any = False
+        
         if has_xr:
             try:
                 import rioxarray  # noqa: F401
@@ -370,6 +422,33 @@ async def _execute_indicator_worker_impl(job_id: str, indicator_id: str, request
             except Exception:
                 pass
 
+        # NEW: Handle NetworkX graphs (save GraphML and edges as Parquet) before JSON fallback
+        if not saved_any:
+            try:
+                import networkx as nx  # type: ignore
+                if isinstance(result_obj, (nx.Graph, nx.DiGraph, nx.MultiGraph, nx.MultiDiGraph)):
+                    try:
+                       
+                        from osmnx import graph_to_gdfs  # type: ignore
+                        # Also export edges as a tabular geodata file for convenience
+                        try:
+                            edges = graph_to_gdfs(result_obj, nodes=False, edges=True)
+                            edges_gpkg_path = out_dir / "edges.gpkg"
+                            # Save edges to GeoPackage with layer name 'edges'
+                            edges.to_file(str(edges_gpkg_path), layer="edges", driver="GPKG")
+                            outputs["edges_gpkg"] = str(edges_gpkg_path)
+                        except Exception:
+                            # If edges export fails, continue with graphml only
+                            pass
+
+                        saved_any = True
+                    except Exception as e:
+                        # If OSMnx not available or save fails, fall back later
+                        await stepper.log(f"NetworkX save failed: {e}", level="warning")
+            except Exception:
+                # networkx not installed or import failed; proceed to next fallback
+                pass
+
         if not saved_any:
             # As a last resort, JSON dump (small results only)
             import json
@@ -407,7 +486,12 @@ async def _execute_indicator_worker_impl(job_id: str, indicator_id: str, request
         await stepper.log(f"Job completed successfully in {execution_time:.2f} seconds", context={"execution_time": execution_time})
 
         await stepper.next_step("completed", message="Job completed successfully")
-        await job_event_bus.publish(JobEvent(type="complete", job_id=job_id, data={"outputs": outputs, "execution_time": execution_time}))
+        await event_bus.publish(JobEvent(
+            type="complete", 
+            job_id=job_id, 
+            indicator=indicator_id,
+            data={"outputs": outputs, "execution_time": execution_time}
+        ))
 
     except Exception as e:
         # On any failure, mark job failed and emit error event
@@ -423,7 +507,12 @@ async def _execute_indicator_worker_impl(job_id: str, indicator_id: str, request
                 job.modifiedAt = datetime.now(timezone.utc)  # TIMESTAMP: Update modification time
                 # JobStore will handle Path conversion automatically
                 await store.update_job(job)
-        await job_event_bus.publish(JobEvent(type="error", job_id=job_id, data={"error": str(e)}))
+        await event_bus.publish(JobEvent(
+            type="error", 
+            job_id=job_id, 
+            indicator=indicator_id,
+            data={"error": str(e)}
+        ))
             
 
 

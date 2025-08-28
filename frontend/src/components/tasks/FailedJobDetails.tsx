@@ -6,7 +6,7 @@ import {
   Stack,
   Alert,
 } from '@mui/material';
-import type { JobResponse } from '../../types/api';
+import type { JobResponse } from '../../generated/api';
 
 export interface FailedJobDetailsProps {
   job: JobResponse;
@@ -16,7 +16,7 @@ export const FailedJobDetails: React.FC<FailedJobDetailsProps> = ({ job }) => {
   if (!job.error) {
     return (
       <Alert severity="info">
-        No error details available for this job.
+        No error details available for this task.
       </Alert>
     );
   }
@@ -33,14 +33,14 @@ export const FailedJobDetails: React.FC<FailedJobDetailsProps> = ({ job }) => {
         </Typography>
       </Paper>
 
-      {/* Job Information */}
+      {/* Task Information */}
       <Paper sx={{ p: 2 }}>
         <Typography variant="h6" gutterBottom>
-          Job Information
+          Task Information
         </Typography>
         <Stack spacing={1}>
           <Typography variant="body2">
-            <strong>Job ID:</strong> {job.id}
+            <strong>Task ID:</strong> {job.id}
           </Typography>
           <Typography variant="body2">
             <strong>Status:</strong> {job.status}

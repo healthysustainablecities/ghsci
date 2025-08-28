@@ -34,7 +34,7 @@ def _to_local_path_if_static(url: str) -> str:
         parsed = urlparse(url)
         if parsed.scheme in ("http", "https") and parsed.path.startswith(_STATIC_PREFIX):
             rel = parsed.path[len(_STATIC_PREFIX):].lstrip("/")
-            local = Path(settings.user.output_dir) / rel
+            local = Path(settings.core.output_dir) / rel
             return str(local)
     except Exception:
         pass
@@ -134,16 +134,38 @@ def get_tile(
 ):
     """Return a colorized raster tile at z/x/y."""
     src = _to_local_path_if_static(url)
+
+    # Convert XYZ to TMS coordinates (flip Y coordinate)
+    tms_y = (1 << z) - 1 - y
+    logger.info(f"Tile request: XYZ({x},{y},{z}) -> TMS({x},{tms_y},{z}), URL: {src}")
+
     try:
         try:
             with COGReader(src) as cog:
-                data, mask = cog.tile(x, y, z, tilesize=tilesize)
+                # Log COG info once when we have the reader open
+                bounds = cog.bounds
+                logger.info(f"COG bounds: {bounds}, COG shape: {cog.dataset.width}x{cog.dataset.height}")
+                data, mask = cog.tile(x, tms_y, z, tilesize=tilesize)
+                logger.info(f"COGReader success: data shape {data.shape}, mask shape {mask.shape}")
         except Exception as e:
             logger.warning("COGReader failed for %s; falling back to Reader. Error: %s", src, e)
             with Reader(src) as cog:
-                data, mask = cog.tile(x, y, z, tilesize=tilesize)
+                bounds = cog.bounds
+                logger.info(f"Reader bounds: {bounds}, Reader shape: {cog.dataset.width}x{cog.dataset.height}")
+                data, mask = cog.tile(x, tms_y, z, tilesize=tilesize)
+                logger.info(f"Reader success: data shape {data.shape}, mask shape {mask.shape}")
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Failed to read tile: {exc}") from exc
+        # Check if it's an out-of-bounds error - return transparent tile instead of error
+        if "outside bounds" in str(exc):
+            logger.info(f"Tile {x},{tms_y},{z} is outside COG bounds, returning transparent tile")
+            # Return a transparent tile instead of error
+            rgba = np.zeros((tilesize, tilesize, 4), dtype=np.uint8)
+            body, media = _encode_image(rgba, ext)
+            return Response(content=body, media_type=media, headers={
+                "Cache-Control": "public, max-age=31536000, immutable"
+            })
+        else:
+            raise HTTPException(status_code=400, detail=f"Failed to read tile: {exc}") from exc
 
     vmin = vmax = None
     if rescale:
@@ -154,6 +176,13 @@ def get_tile(
             raise HTTPException(status_code=400, detail="Invalid rescale format; expected 'min,max'") from exc
 
     rgba = _normalize_and_colorize(data, mask, vmin, vmax, colormap, maskZeros, maskNaN)
+
+    # Log data statistics for debugging
+    if np.any(mask):
+        valid_data = data[0][mask > 0]
+        if len(valid_data) > 0:
+            logger.info(f"Tile data stats: min={valid_data.min():.3f}, max={valid_data.max():.3f}, mean={valid_data.mean():.3f}")
+
     body, media = _encode_image(rgba, ext)
     return Response(content=body, media_type=media, headers={
         "Cache-Control": "public, max-age=31536000, immutable"

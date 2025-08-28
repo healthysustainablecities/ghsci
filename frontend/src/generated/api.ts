@@ -52,7 +52,7 @@ export interface HealthResponse {
 
 export type IndicatorSchemaInputLayers = {[key: string]: LayerSpec};
 
-export type IndicatorSchemaParameters = { [key: string]: unknown };
+export type IndicatorSchemaParameters = {[key: string]: ParameterSchema};
 
 export interface IndicatorSchema {
   id: string;
@@ -171,6 +171,51 @@ export interface LayerSpec {
   geometry_type?: LayerSpecGeometryType;
   description?: LayerSpecDescription;
   year?: LayerSpecYear;
+}
+
+export type ParameterSchemaTitle = string | null;
+
+export type ParameterSchemaDescription = string | null;
+
+export type ParameterSchemaFormat = string | null;
+
+export type ParameterSchemaEnum = unknown[] | null;
+
+export type ParameterSchemaMinimum = number | null;
+
+export type ParameterSchemaMaximum = number | null;
+
+export type ParameterSchemaPattern = string | null;
+
+export type ParameterSchemaItemsAnyOf = { [key: string]: unknown };
+
+export type ParameterSchemaItems = ParameterSchemaItemsAnyOf | null;
+
+export type ParameterSchemaMinItems = number | null;
+
+export type ParameterSchemaMaxItems = number | null;
+
+export type ParameterSchemaRequired = boolean | null;
+
+export type ParameterSchemaDefault = unknown | null;
+
+/**
+ * JSON Schema for a parameter field
+ */
+export interface ParameterSchema {
+  type: string;
+  title?: ParameterSchemaTitle;
+  description?: ParameterSchemaDescription;
+  format?: ParameterSchemaFormat;
+  enum?: ParameterSchemaEnum;
+  minimum?: ParameterSchemaMinimum;
+  maximum?: ParameterSchemaMaximum;
+  pattern?: ParameterSchemaPattern;
+  items?: ParameterSchemaItems;
+  minItems?: ParameterSchemaMinItems;
+  maxItems?: ParameterSchemaMaxItems;
+  required?: ParameterSchemaRequired;
+  default?: ParameterSchemaDefault;
 }
 
 export type ProjectCreateRequestTags = string[] | null;
@@ -310,6 +355,26 @@ export interface ValidationError {
 
 export type CancelJobApiV1JobsJobIdDelete200 = { [key: string]: unknown };
 
+export type UpdateSettingsApiV1SettingsPutBody = { [key: string]: unknown };
+
+export type StreamJobsApiV1SseJobsStreamGetParams = {
+/**
+ * Job ID filter
+ */
+job_id: string;
+/**
+ * Last event ID
+ */
+last_event_id?: number;
+};
+
+export type StreamJobLogsApiV1SseJobsJobIdLogsStreamGetParams = {
+/**
+ * Last event ID
+ */
+last_event_id?: number;
+};
+
 export type DeleteProjectApiV1ProjectsProjectNameDelete200 = { [key: string]: unknown };
 
 export type GetTileApiV1TilesZXYExtGetParams = {
@@ -352,6 +417,36 @@ export type GetInfoApiV1TilesInfoGetParams = {
  * COG URL (file://, http://, https://, or s3://)
  */
 url: string;
+};
+
+export type GetGeojsonApiV1VectorsGeojsonGetParams = {
+/**
+ * Absolute or project-relative file path to a vector dataset (GPKG/GeoJSON/Parquet)
+ */
+path: string;
+west?: number | null;
+south?: number | null;
+east?: number | null;
+north?: number | null;
+/**
+ * Output CRS for GeoJSON (default WGS84)
+ */
+target_crs?: string;
+/**
+ * Max features to return
+ */
+limit?: number | null;
+};
+
+export type GetBoundsApiV1VectorsBoundsGetParams = {
+/**
+ * Absolute or project-relative file path to a vector dataset (GPKG/GeoJSON/Parquet)
+ */
+path: string;
+/**
+ * Output CRS for bounds
+ */
+target_crs?: string;
 };
 
 /**
@@ -1321,9 +1416,9 @@ export function useGetJobResultsApiV1ResultsJobIdGet<TData = Awaited<ReturnType<
 
 /**
  * Get application settings.
- * @summary Get Settings
+ * @summary Get Settings Endpoint
  */
-export const getSettingsApiV1SettingsGet = (
+export const getSettingsEndpointApiV1SettingsGet = (
      options?: AxiosRequestConfig
  ): Promise<AxiosResponse<SettingsResponse>> => {
     
@@ -1334,67 +1429,489 @@ export const getSettingsApiV1SettingsGet = (
   }
 
 
-export const getGetSettingsApiV1SettingsGetQueryKey = () => {
+export const getGetSettingsEndpointApiV1SettingsGetQueryKey = () => {
     return [`/api/v1/settings`] as const;
     }
 
     
-export const getGetSettingsApiV1SettingsGetQueryOptions = <TData = Awaited<ReturnType<typeof getSettingsApiV1SettingsGet>>, TError = AxiosError<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSettingsApiV1SettingsGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+export const getGetSettingsEndpointApiV1SettingsGetQueryOptions = <TData = Awaited<ReturnType<typeof getSettingsEndpointApiV1SettingsGet>>, TError = AxiosError<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSettingsEndpointApiV1SettingsGet>>, TError, TData>>, axios?: AxiosRequestConfig}
 ) => {
 
 const {query: queryOptions, axios: axiosOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetSettingsApiV1SettingsGetQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getGetSettingsEndpointApiV1SettingsGetQueryKey();
 
   
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSettingsApiV1SettingsGet>>> = ({ signal }) => getSettingsApiV1SettingsGet({ signal, ...axiosOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSettingsEndpointApiV1SettingsGet>>> = ({ signal }) => getSettingsEndpointApiV1SettingsGet({ signal, ...axiosOptions });
 
       
 
       
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSettingsApiV1SettingsGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSettingsEndpointApiV1SettingsGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
-export type GetSettingsApiV1SettingsGetQueryResult = NonNullable<Awaited<ReturnType<typeof getSettingsApiV1SettingsGet>>>
-export type GetSettingsApiV1SettingsGetQueryError = AxiosError<unknown>
+export type GetSettingsEndpointApiV1SettingsGetQueryResult = NonNullable<Awaited<ReturnType<typeof getSettingsEndpointApiV1SettingsGet>>>
+export type GetSettingsEndpointApiV1SettingsGetQueryError = AxiosError<unknown>
 
 
-export function useGetSettingsApiV1SettingsGet<TData = Awaited<ReturnType<typeof getSettingsApiV1SettingsGet>>, TError = AxiosError<unknown>>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSettingsApiV1SettingsGet>>, TError, TData>> & Pick<
+export function useGetSettingsEndpointApiV1SettingsGet<TData = Awaited<ReturnType<typeof getSettingsEndpointApiV1SettingsGet>>, TError = AxiosError<unknown>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSettingsEndpointApiV1SettingsGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getSettingsApiV1SettingsGet>>,
+          Awaited<ReturnType<typeof getSettingsEndpointApiV1SettingsGet>>,
           TError,
-          Awaited<ReturnType<typeof getSettingsApiV1SettingsGet>>
+          Awaited<ReturnType<typeof getSettingsEndpointApiV1SettingsGet>>
         > , 'initialData'
       >, axios?: AxiosRequestConfig}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetSettingsApiV1SettingsGet<TData = Awaited<ReturnType<typeof getSettingsApiV1SettingsGet>>, TError = AxiosError<unknown>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSettingsApiV1SettingsGet>>, TError, TData>> & Pick<
+export function useGetSettingsEndpointApiV1SettingsGet<TData = Awaited<ReturnType<typeof getSettingsEndpointApiV1SettingsGet>>, TError = AxiosError<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSettingsEndpointApiV1SettingsGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getSettingsApiV1SettingsGet>>,
+          Awaited<ReturnType<typeof getSettingsEndpointApiV1SettingsGet>>,
           TError,
-          Awaited<ReturnType<typeof getSettingsApiV1SettingsGet>>
+          Awaited<ReturnType<typeof getSettingsEndpointApiV1SettingsGet>>
         > , 'initialData'
       >, axios?: AxiosRequestConfig}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetSettingsApiV1SettingsGet<TData = Awaited<ReturnType<typeof getSettingsApiV1SettingsGet>>, TError = AxiosError<unknown>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSettingsApiV1SettingsGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+export function useGetSettingsEndpointApiV1SettingsGet<TData = Awaited<ReturnType<typeof getSettingsEndpointApiV1SettingsGet>>, TError = AxiosError<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSettingsEndpointApiV1SettingsGet>>, TError, TData>>, axios?: AxiosRequestConfig}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary Get Settings
+ * @summary Get Settings Endpoint
  */
 
-export function useGetSettingsApiV1SettingsGet<TData = Awaited<ReturnType<typeof getSettingsApiV1SettingsGet>>, TError = AxiosError<unknown>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSettingsApiV1SettingsGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+export function useGetSettingsEndpointApiV1SettingsGet<TData = Awaited<ReturnType<typeof getSettingsEndpointApiV1SettingsGet>>, TError = AxiosError<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSettingsEndpointApiV1SettingsGet>>, TError, TData>>, axios?: AxiosRequestConfig}
  , queryClient?: QueryClient 
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGetSettingsApiV1SettingsGetQueryOptions(options)
+  const queryOptions = getGetSettingsEndpointApiV1SettingsGetQueryOptions(options)
+
+  const query = useQuery(queryOptions , queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  query.queryKey = queryOptions.queryKey ;
+
+  return query;
+}
+
+
+
+
+/**
+ * Update application settings.
+ * @summary Update Settings
+ */
+export const updateSettingsApiV1SettingsPut = (
+    updateSettingsApiV1SettingsPutBody: UpdateSettingsApiV1SettingsPutBody, options?: AxiosRequestConfig
+ ): Promise<AxiosResponse<unknown>> => {
+    
+    
+    return axios.default.put(
+      `/api/v1/settings`,
+      updateSettingsApiV1SettingsPutBody,options
+    );
+  }
+
+
+
+export const getUpdateSettingsApiV1SettingsPutMutationOptions = <TError = AxiosError<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateSettingsApiV1SettingsPut>>, TError,{data: UpdateSettingsApiV1SettingsPutBody}, TContext>, axios?: AxiosRequestConfig}
+): UseMutationOptions<Awaited<ReturnType<typeof updateSettingsApiV1SettingsPut>>, TError,{data: UpdateSettingsApiV1SettingsPutBody}, TContext> => {
+
+const mutationKey = ['updateSettingsApiV1SettingsPut'];
+const {mutation: mutationOptions, axios: axiosOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, axios: undefined};
+
+      
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateSettingsApiV1SettingsPut>>, {data: UpdateSettingsApiV1SettingsPutBody}> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateSettingsApiV1SettingsPut(data,axiosOptions)
+        }
+
+        
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateSettingsApiV1SettingsPutMutationResult = NonNullable<Awaited<ReturnType<typeof updateSettingsApiV1SettingsPut>>>
+    export type UpdateSettingsApiV1SettingsPutMutationBody = UpdateSettingsApiV1SettingsPutBody
+    export type UpdateSettingsApiV1SettingsPutMutationError = AxiosError<HTTPValidationError>
+
+    /**
+ * @summary Update Settings
+ */
+export const useUpdateSettingsApiV1SettingsPut = <TError = AxiosError<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateSettingsApiV1SettingsPut>>, TError,{data: UpdateSettingsApiV1SettingsPutBody}, TContext>, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateSettingsApiV1SettingsPut>>,
+        TError,
+        {data: UpdateSettingsApiV1SettingsPutBody},
+        TContext
+      > => {
+
+      const mutationOptions = getUpdateSettingsApiV1SettingsPutMutationOptions(options);
+
+      return useMutation(mutationOptions , queryClient);
+    }
+    
+/**
+ * Stream job events with proper frontend support
+ * @summary Stream Jobs
+ */
+export const streamJobsApiV1SseJobsStreamGet = (
+    params: StreamJobsApiV1SseJobsStreamGetParams, options?: AxiosRequestConfig
+ ): Promise<AxiosResponse<unknown>> => {
+    
+    
+    return axios.default.get(
+      `/api/v1/sse/jobs/stream`,{
+    ...options,
+        params: {...params, ...options?.params},}
+    );
+  }
+
+
+export const getStreamJobsApiV1SseJobsStreamGetQueryKey = (params?: StreamJobsApiV1SseJobsStreamGetParams,) => {
+    return [`/api/v1/sse/jobs/stream`, ...(params ? [params]: [])] as const;
+    }
+
+    
+export const getStreamJobsApiV1SseJobsStreamGetQueryOptions = <TData = Awaited<ReturnType<typeof streamJobsApiV1SseJobsStreamGet>>, TError = AxiosError<HTTPValidationError>>(params: StreamJobsApiV1SseJobsStreamGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamJobsApiV1SseJobsStreamGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+) => {
+
+const {query: queryOptions, axios: axiosOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getStreamJobsApiV1SseJobsStreamGetQueryKey(params);
+
+  
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof streamJobsApiV1SseJobsStreamGet>>> = ({ signal }) => streamJobsApiV1SseJobsStreamGet(params, { signal, ...axiosOptions });
+
+      
+
+      
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof streamJobsApiV1SseJobsStreamGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type StreamJobsApiV1SseJobsStreamGetQueryResult = NonNullable<Awaited<ReturnType<typeof streamJobsApiV1SseJobsStreamGet>>>
+export type StreamJobsApiV1SseJobsStreamGetQueryError = AxiosError<HTTPValidationError>
+
+
+export function useStreamJobsApiV1SseJobsStreamGet<TData = Awaited<ReturnType<typeof streamJobsApiV1SseJobsStreamGet>>, TError = AxiosError<HTTPValidationError>>(
+ params: StreamJobsApiV1SseJobsStreamGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamJobsApiV1SseJobsStreamGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof streamJobsApiV1SseJobsStreamGet>>,
+          TError,
+          Awaited<ReturnType<typeof streamJobsApiV1SseJobsStreamGet>>
+        > , 'initialData'
+      >, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStreamJobsApiV1SseJobsStreamGet<TData = Awaited<ReturnType<typeof streamJobsApiV1SseJobsStreamGet>>, TError = AxiosError<HTTPValidationError>>(
+ params: StreamJobsApiV1SseJobsStreamGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamJobsApiV1SseJobsStreamGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof streamJobsApiV1SseJobsStreamGet>>,
+          TError,
+          Awaited<ReturnType<typeof streamJobsApiV1SseJobsStreamGet>>
+        > , 'initialData'
+      >, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStreamJobsApiV1SseJobsStreamGet<TData = Awaited<ReturnType<typeof streamJobsApiV1SseJobsStreamGet>>, TError = AxiosError<HTTPValidationError>>(
+ params: StreamJobsApiV1SseJobsStreamGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamJobsApiV1SseJobsStreamGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Stream Jobs
+ */
+
+export function useStreamJobsApiV1SseJobsStreamGet<TData = Awaited<ReturnType<typeof streamJobsApiV1SseJobsStreamGet>>, TError = AxiosError<HTTPValidationError>>(
+ params: StreamJobsApiV1SseJobsStreamGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamJobsApiV1SseJobsStreamGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient 
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getStreamJobsApiV1SseJobsStreamGetQueryOptions(params,options)
+
+  const query = useQuery(queryOptions , queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  query.queryKey = queryOptions.queryKey ;
+
+  return query;
+}
+
+
+
+
+/**
+ * Stream job logs for frontend log viewer
+ * @summary Stream Job Logs
+ */
+export const streamJobLogsApiV1SseJobsJobIdLogsStreamGet = (
+    jobId: string,
+    params?: StreamJobLogsApiV1SseJobsJobIdLogsStreamGetParams, options?: AxiosRequestConfig
+ ): Promise<AxiosResponse<unknown>> => {
+    
+    
+    return axios.default.get(
+      `/api/v1/sse/jobs/${jobId}/logs/stream`,{
+    ...options,
+        params: {...params, ...options?.params},}
+    );
+  }
+
+
+export const getStreamJobLogsApiV1SseJobsJobIdLogsStreamGetQueryKey = (jobId?: string,
+    params?: StreamJobLogsApiV1SseJobsJobIdLogsStreamGetParams,) => {
+    return [`/api/v1/sse/jobs/${jobId}/logs/stream`, ...(params ? [params]: [])] as const;
+    }
+
+    
+export const getStreamJobLogsApiV1SseJobsJobIdLogsStreamGetQueryOptions = <TData = Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError = AxiosError<HTTPValidationError>>(jobId: string,
+    params?: StreamJobLogsApiV1SseJobsJobIdLogsStreamGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+) => {
+
+const {query: queryOptions, axios: axiosOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getStreamJobLogsApiV1SseJobsJobIdLogsStreamGetQueryKey(jobId,params);
+
+  
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>> = ({ signal }) => streamJobLogsApiV1SseJobsJobIdLogsStreamGet(jobId,params, { signal, ...axiosOptions });
+
+      
+
+      
+
+   return  { queryKey, queryFn, enabled: !!(jobId), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type StreamJobLogsApiV1SseJobsJobIdLogsStreamGetQueryResult = NonNullable<Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>>
+export type StreamJobLogsApiV1SseJobsJobIdLogsStreamGetQueryError = AxiosError<HTTPValidationError>
+
+
+export function useStreamJobLogsApiV1SseJobsJobIdLogsStreamGet<TData = Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError = AxiosError<HTTPValidationError>>(
+ jobId: string,
+    params: undefined |  StreamJobLogsApiV1SseJobsJobIdLogsStreamGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>,
+          TError,
+          Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>
+        > , 'initialData'
+      >, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStreamJobLogsApiV1SseJobsJobIdLogsStreamGet<TData = Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError = AxiosError<HTTPValidationError>>(
+ jobId: string,
+    params?: StreamJobLogsApiV1SseJobsJobIdLogsStreamGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>,
+          TError,
+          Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>
+        > , 'initialData'
+      >, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStreamJobLogsApiV1SseJobsJobIdLogsStreamGet<TData = Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError = AxiosError<HTTPValidationError>>(
+ jobId: string,
+    params?: StreamJobLogsApiV1SseJobsJobIdLogsStreamGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Stream Job Logs
+ */
+
+export function useStreamJobLogsApiV1SseJobsJobIdLogsStreamGet<TData = Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError = AxiosError<HTTPValidationError>>(
+ jobId: string,
+    params?: StreamJobLogsApiV1SseJobsJobIdLogsStreamGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient 
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getStreamJobLogsApiV1SseJobsJobIdLogsStreamGetQueryOptions(jobId,params,options)
+
+  const query = useQuery(queryOptions , queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  query.queryKey = queryOptions.queryKey ;
+
+  return query;
+}
+
+
+
+
+/**
+ * Get event bus statistics for frontend monitoring
+ * @summary Get Event Bus Stats
+ */
+export const getEventBusStatsApiV1SseEventsStatsGet = (
+     options?: AxiosRequestConfig
+ ): Promise<AxiosResponse<unknown>> => {
+    
+    
+    return axios.default.get(
+      `/api/v1/sse/events/stats`,options
+    );
+  }
+
+
+export const getGetEventBusStatsApiV1SseEventsStatsGetQueryKey = () => {
+    return [`/api/v1/sse/events/stats`] as const;
+    }
+
+    
+export const getGetEventBusStatsApiV1SseEventsStatsGetQueryOptions = <TData = Awaited<ReturnType<typeof getEventBusStatsApiV1SseEventsStatsGet>>, TError = AxiosError<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEventBusStatsApiV1SseEventsStatsGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+) => {
+
+const {query: queryOptions, axios: axiosOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetEventBusStatsApiV1SseEventsStatsGetQueryKey();
+
+  
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getEventBusStatsApiV1SseEventsStatsGet>>> = ({ signal }) => getEventBusStatsApiV1SseEventsStatsGet({ signal, ...axiosOptions });
+
+      
+
+      
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getEventBusStatsApiV1SseEventsStatsGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetEventBusStatsApiV1SseEventsStatsGetQueryResult = NonNullable<Awaited<ReturnType<typeof getEventBusStatsApiV1SseEventsStatsGet>>>
+export type GetEventBusStatsApiV1SseEventsStatsGetQueryError = AxiosError<unknown>
+
+
+export function useGetEventBusStatsApiV1SseEventsStatsGet<TData = Awaited<ReturnType<typeof getEventBusStatsApiV1SseEventsStatsGet>>, TError = AxiosError<unknown>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEventBusStatsApiV1SseEventsStatsGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getEventBusStatsApiV1SseEventsStatsGet>>,
+          TError,
+          Awaited<ReturnType<typeof getEventBusStatsApiV1SseEventsStatsGet>>
+        > , 'initialData'
+      >, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetEventBusStatsApiV1SseEventsStatsGet<TData = Awaited<ReturnType<typeof getEventBusStatsApiV1SseEventsStatsGet>>, TError = AxiosError<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEventBusStatsApiV1SseEventsStatsGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getEventBusStatsApiV1SseEventsStatsGet>>,
+          TError,
+          Awaited<ReturnType<typeof getEventBusStatsApiV1SseEventsStatsGet>>
+        > , 'initialData'
+      >, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetEventBusStatsApiV1SseEventsStatsGet<TData = Awaited<ReturnType<typeof getEventBusStatsApiV1SseEventsStatsGet>>, TError = AxiosError<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEventBusStatsApiV1SseEventsStatsGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Event Bus Stats
+ */
+
+export function useGetEventBusStatsApiV1SseEventsStatsGet<TData = Awaited<ReturnType<typeof getEventBusStatsApiV1SseEventsStatsGet>>, TError = AxiosError<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEventBusStatsApiV1SseEventsStatsGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient 
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetEventBusStatsApiV1SseEventsStatsGetQueryOptions(options)
+
+  const query = useQuery(queryOptions , queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  query.queryKey = queryOptions.queryKey ;
+
+  return query;
+}
+
+
+
+
+/**
+ * Health check endpoint for load balancers
+ * @summary Health Check
+ */
+export const healthCheckApiV1SseEventsHealthGet = (
+     options?: AxiosRequestConfig
+ ): Promise<AxiosResponse<unknown>> => {
+    
+    
+    return axios.default.get(
+      `/api/v1/sse/events/health`,options
+    );
+  }
+
+
+export const getHealthCheckApiV1SseEventsHealthGetQueryKey = () => {
+    return [`/api/v1/sse/events/health`] as const;
+    }
+
+    
+export const getHealthCheckApiV1SseEventsHealthGetQueryOptions = <TData = Awaited<ReturnType<typeof healthCheckApiV1SseEventsHealthGet>>, TError = AxiosError<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof healthCheckApiV1SseEventsHealthGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+) => {
+
+const {query: queryOptions, axios: axiosOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getHealthCheckApiV1SseEventsHealthGetQueryKey();
+
+  
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof healthCheckApiV1SseEventsHealthGet>>> = ({ signal }) => healthCheckApiV1SseEventsHealthGet({ signal, ...axiosOptions });
+
+      
+
+      
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof healthCheckApiV1SseEventsHealthGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type HealthCheckApiV1SseEventsHealthGetQueryResult = NonNullable<Awaited<ReturnType<typeof healthCheckApiV1SseEventsHealthGet>>>
+export type HealthCheckApiV1SseEventsHealthGetQueryError = AxiosError<unknown>
+
+
+export function useHealthCheckApiV1SseEventsHealthGet<TData = Awaited<ReturnType<typeof healthCheckApiV1SseEventsHealthGet>>, TError = AxiosError<unknown>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof healthCheckApiV1SseEventsHealthGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof healthCheckApiV1SseEventsHealthGet>>,
+          TError,
+          Awaited<ReturnType<typeof healthCheckApiV1SseEventsHealthGet>>
+        > , 'initialData'
+      >, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useHealthCheckApiV1SseEventsHealthGet<TData = Awaited<ReturnType<typeof healthCheckApiV1SseEventsHealthGet>>, TError = AxiosError<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof healthCheckApiV1SseEventsHealthGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof healthCheckApiV1SseEventsHealthGet>>,
+          TError,
+          Awaited<ReturnType<typeof healthCheckApiV1SseEventsHealthGet>>
+        > , 'initialData'
+      >, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useHealthCheckApiV1SseEventsHealthGet<TData = Awaited<ReturnType<typeof healthCheckApiV1SseEventsHealthGet>>, TError = AxiosError<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof healthCheckApiV1SseEventsHealthGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Health Check
+ */
+
+export function useHealthCheckApiV1SseEventsHealthGet<TData = Awaited<ReturnType<typeof healthCheckApiV1SseEventsHealthGet>>, TError = AxiosError<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof healthCheckApiV1SseEventsHealthGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient 
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getHealthCheckApiV1SseEventsHealthGetQueryOptions(options)
 
   const query = useQuery(queryOptions , queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -2053,6 +2570,182 @@ export function useGetInfoApiV1TilesInfoGet<TData = Awaited<ReturnType<typeof ge
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetInfoApiV1TilesInfoGetQueryOptions(params,options)
+
+  const query = useQuery(queryOptions , queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  query.queryKey = queryOptions.queryKey ;
+
+  return query;
+}
+
+
+
+
+/**
+ * @summary Get Geojson
+ */
+export const getGeojsonApiV1VectorsGeojsonGet = (
+    params: GetGeojsonApiV1VectorsGeojsonGetParams, options?: AxiosRequestConfig
+ ): Promise<AxiosResponse<unknown>> => {
+    
+    
+    return axios.default.get(
+      `/api/v1/vectors/geojson`,{
+    ...options,
+        params: {...params, ...options?.params},}
+    );
+  }
+
+
+export const getGetGeojsonApiV1VectorsGeojsonGetQueryKey = (params?: GetGeojsonApiV1VectorsGeojsonGetParams,) => {
+    return [`/api/v1/vectors/geojson`, ...(params ? [params]: [])] as const;
+    }
+
+    
+export const getGetGeojsonApiV1VectorsGeojsonGetQueryOptions = <TData = Awaited<ReturnType<typeof getGeojsonApiV1VectorsGeojsonGet>>, TError = AxiosError<HTTPValidationError>>(params: GetGeojsonApiV1VectorsGeojsonGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGeojsonApiV1VectorsGeojsonGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+) => {
+
+const {query: queryOptions, axios: axiosOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetGeojsonApiV1VectorsGeojsonGetQueryKey(params);
+
+  
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getGeojsonApiV1VectorsGeojsonGet>>> = ({ signal }) => getGeojsonApiV1VectorsGeojsonGet(params, { signal, ...axiosOptions });
+
+      
+
+      
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getGeojsonApiV1VectorsGeojsonGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetGeojsonApiV1VectorsGeojsonGetQueryResult = NonNullable<Awaited<ReturnType<typeof getGeojsonApiV1VectorsGeojsonGet>>>
+export type GetGeojsonApiV1VectorsGeojsonGetQueryError = AxiosError<HTTPValidationError>
+
+
+export function useGetGeojsonApiV1VectorsGeojsonGet<TData = Awaited<ReturnType<typeof getGeojsonApiV1VectorsGeojsonGet>>, TError = AxiosError<HTTPValidationError>>(
+ params: GetGeojsonApiV1VectorsGeojsonGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGeojsonApiV1VectorsGeojsonGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getGeojsonApiV1VectorsGeojsonGet>>,
+          TError,
+          Awaited<ReturnType<typeof getGeojsonApiV1VectorsGeojsonGet>>
+        > , 'initialData'
+      >, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetGeojsonApiV1VectorsGeojsonGet<TData = Awaited<ReturnType<typeof getGeojsonApiV1VectorsGeojsonGet>>, TError = AxiosError<HTTPValidationError>>(
+ params: GetGeojsonApiV1VectorsGeojsonGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGeojsonApiV1VectorsGeojsonGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getGeojsonApiV1VectorsGeojsonGet>>,
+          TError,
+          Awaited<ReturnType<typeof getGeojsonApiV1VectorsGeojsonGet>>
+        > , 'initialData'
+      >, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetGeojsonApiV1VectorsGeojsonGet<TData = Awaited<ReturnType<typeof getGeojsonApiV1VectorsGeojsonGet>>, TError = AxiosError<HTTPValidationError>>(
+ params: GetGeojsonApiV1VectorsGeojsonGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGeojsonApiV1VectorsGeojsonGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Geojson
+ */
+
+export function useGetGeojsonApiV1VectorsGeojsonGet<TData = Awaited<ReturnType<typeof getGeojsonApiV1VectorsGeojsonGet>>, TError = AxiosError<HTTPValidationError>>(
+ params: GetGeojsonApiV1VectorsGeojsonGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGeojsonApiV1VectorsGeojsonGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient 
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetGeojsonApiV1VectorsGeojsonGetQueryOptions(params,options)
+
+  const query = useQuery(queryOptions , queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  query.queryKey = queryOptions.queryKey ;
+
+  return query;
+}
+
+
+
+
+/**
+ * @summary Get Bounds
+ */
+export const getBoundsApiV1VectorsBoundsGet = (
+    params: GetBoundsApiV1VectorsBoundsGetParams, options?: AxiosRequestConfig
+ ): Promise<AxiosResponse<unknown>> => {
+    
+    
+    return axios.default.get(
+      `/api/v1/vectors/bounds`,{
+    ...options,
+        params: {...params, ...options?.params},}
+    );
+  }
+
+
+export const getGetBoundsApiV1VectorsBoundsGetQueryKey = (params?: GetBoundsApiV1VectorsBoundsGetParams,) => {
+    return [`/api/v1/vectors/bounds`, ...(params ? [params]: [])] as const;
+    }
+
+    
+export const getGetBoundsApiV1VectorsBoundsGetQueryOptions = <TData = Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError = AxiosError<HTTPValidationError>>(params: GetBoundsApiV1VectorsBoundsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+) => {
+
+const {query: queryOptions, axios: axiosOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetBoundsApiV1VectorsBoundsGetQueryKey(params);
+
+  
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>> = ({ signal }) => getBoundsApiV1VectorsBoundsGet(params, { signal, ...axiosOptions });
+
+      
+
+      
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetBoundsApiV1VectorsBoundsGetQueryResult = NonNullable<Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>>
+export type GetBoundsApiV1VectorsBoundsGetQueryError = AxiosError<HTTPValidationError>
+
+
+export function useGetBoundsApiV1VectorsBoundsGet<TData = Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError = AxiosError<HTTPValidationError>>(
+ params: GetBoundsApiV1VectorsBoundsGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>,
+          TError,
+          Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>
+        > , 'initialData'
+      >, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBoundsApiV1VectorsBoundsGet<TData = Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError = AxiosError<HTTPValidationError>>(
+ params: GetBoundsApiV1VectorsBoundsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>,
+          TError,
+          Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>
+        > , 'initialData'
+      >, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBoundsApiV1VectorsBoundsGet<TData = Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError = AxiosError<HTTPValidationError>>(
+ params: GetBoundsApiV1VectorsBoundsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Bounds
+ */
+
+export function useGetBoundsApiV1VectorsBoundsGet<TData = Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError = AxiosError<HTTPValidationError>>(
+ params: GetBoundsApiV1VectorsBoundsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError, TData>>, axios?: AxiosRequestConfig}
+ , queryClient?: QueryClient 
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetBoundsApiV1VectorsBoundsGetQueryOptions(params,options)
 
   const query = useQuery(queryOptions , queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

@@ -1,36 +1,129 @@
 from pydantic_settings import BaseSettings
-from pydantic import Field
+from pydantic import Field, BaseModel, field_serializer
 from pathlib import Path
-from typing import Dict, Any
+from typing import Literal
 
-from ghsci.spatial.params import NetworkOptions, GridOptions, PopulationOptions
+# Nested configuration models for better organization
+class NetworkConfig(BaseModel):
+    network_type: Literal["walk", "bike", "drive"] = Field(
+        default="walk", 
+        title="Network Type", 
+        description="Transportation network type for routing analysis."
+    )
+    walk_speed_kmh: float = Field(
+        default=5.0, 
+        title="Walking Speed (km/h)", 
+        description="Average walking speed for time-based calculations.",
+        gt=0
+    )
+    max_travel_time_min: int = Field(
+        default=15, 
+        title="Max Travel Time (minutes)", 
+        description="Maximum travel time threshold for accessibility analysis.",
+        ge=1, le=180
+    )
+    max_distance_m: int = Field(
+        default=50, 
+        title="Max Distance (meters)", 
+        description="Optional maximum distance limit for analysis.",
+        ge=10
+    )
+
+class RasterConfig(BaseModel):
+    cell_size_m: int = Field(
+        default=100, 
+        title="Cell Size (meters)", 
+        description="Raster cell resolution for spatial analysis.",
+        ge=1
+    )
+    origin: Literal["corner", "center"] = Field(
+        default="corner", 
+        title="Cell Origin", 
+        description="Raster cell positioning reference point."
+    )
+
+class PopulationConfig(BaseModel):
+    year: int = Field(
+        default=2025, 
+        title="Data Year", 
+        description="Reference year for population data.",
+        ge=1970, le=2100
+    )
+    resolution: Literal["3ss", "9ss"] = Field(
+        default="3ss", 
+        title="Spatial Resolution", 
+        description="Arc-second resolution for population data."
+    )
+    dataset: Literal["GHS-POP"] = Field(
+        default="GHS-POP", 
+        title="Dataset", 
+        description="Population dataset source identifier."
+    )
+    raster_file: str = Field(
+        default="population_2025.tif", 
+        title="Population Raster", 
+        description="Population density raster file (GeoTIFF format)."
+    )
+
+class OSMConfig(BaseModel):
+    extract_file: Path = Field(
+        default=Path("extract.pbf"), 
+        title="OSM Extract File", 
+        description="OSM data extract filename (PBF format)."
+    )
+    pois_file: Path = Field(
+        default=Path("osm_pois_definition.csv"), 
+        title="POI Definition File", 
+        description="CSV file defining Points of Interest categories and tags."
+    )
 
 class UserConfig(BaseSettings):
-    """User-editable settings loaded from YAML and env vars."""
+    """User-editable configuration for GHSCI analysis parameters."""
 
-    # Paths
-    data_dir: Path = Field(default=Path("data"), title="Data directory", description="Root folder for input data.")
-    output_dir: Path = Field(default=Path("output"), title="Output directory", description="Folder for generated outputs.")
+    # ========================================
+    # REGION & SCOPE
+    # ========================================
+    region: str = Field(
+        default="default", 
+        title="Analysis Region", 
+        description="Geographic region identifier for analysis scope."
+    )
 
-    # OSM
-    osm_dir: Path = Field(default=Path("osm"), title="OSM working directory", description="Folder for OSM extracts and intermediates.")
-    osm_extract_file: Path = Field(default=Path("extract.pbf"), title="OSM extract file", description="Filename of the main OSM extract (within osm_dir).")
-    osm_pois_file: Path = Field(default=Path("data/templates/osm_pois_definition.csv"), title="POI tags CSV", description="CSV with POI tag definitions.")
+    # ========================================
+    # NETWORK PARAMETERS
+    # ========================================
+    network: NetworkConfig = Field(
+        default_factory=NetworkConfig, 
+        title="Network Analysis", 
+        description="Transportation network routing and accessibility parameters."
+    )
 
-    # Region / scope
-    region: str = Field(default="default", title="Region/schema", description="Name of the analysis region.")
+    # ========================================
+    # RASTER PARAMETERS
+    # ========================================
+    raster: RasterConfig = Field(
+        default_factory=RasterConfig, 
+        title="Raster Processing", 
+        description="Spatial raster resolution and processing parameters."
+    )
 
-    # Population
-    population_density_dir: Path = Field(default=Path("data/population"), title="Population data directory", description="Folder containing population rasters.")
-    population_density_file: str = Field(default="population_2025.tif", title="Population raster file", description="Default population raster filename (within population directory).")
+    # ========================================
+    # POPULATION PROCESSING PARAMETERS
+    # ========================================
+    population_processing: PopulationConfig = Field(
+        default_factory=PopulationConfig, 
+        title="Population Analysis", 
+        description="Population data processing and analysis parameters."
+    )
 
-    # Shared parameter namespaces for indicators (typed)
-    network: Dict[str, Any] | NetworkOptions = Field(default_factory=NetworkOptions, title="Network parameters", description="Shared network parameters.")
-    grid: Dict[str, Any] | GridOptions = Field(default_factory=GridOptions, title="Grid parameters", description="Shared grid parameters.")
-    population: Dict[str, Any] | PopulationOptions = Field(default_factory=PopulationOptions, title="Population parameters", description="Shared population parameters.")
-
-    # Per-indicator overrides keyed by indicator id
-    indicators: Dict[str, Dict[str, Any]] = Field(default_factory=dict, title="Indicator overrides", description="Optional per-indicator parameter overrides.")
+    # ========================================
+    # OSM CONFIGURATION
+    # ========================================
+    osm: OSMConfig = Field(
+        default_factory=OSMConfig, 
+        title="OpenStreetMap Data", 
+        description="OSM data files and POI definitions."
+    )
 
     def model_post_init(self, __context):
         """
@@ -40,36 +133,47 @@ class UserConfig(BaseSettings):
         project_root = Path(__file__).resolve().parents[3]
 
         # 1) Resolve base directories and standalone files relative to project root
-        for field in [
-            "data_dir", "output_dir", "osm_pois_file"
-        ]:
+        for field in []:
             value = getattr(self, field)
             
             if not value.is_absolute():
                 setattr(self, field, project_root / value)
-        # 2) Resolve child directories relative to data_dir
-        if not self.osm_dir.is_absolute():
-            self.osm_dir = self.data_dir / self.osm_dir
-        if not self.population_density_dir.is_absolute():
-            self.population_density_dir = self.data_dir / self.population_density_dir
+        # 2) Resolve child directories relative to data_dir (now from CoreConfig)
+        # Note: These will be resolved when ensure_directories is called
 
     def ensure_directories(self) -> None:
         """
         Ensure all required directories exist, creating them if needed.
         Only applies to directory fields, not files.
         """
-        for field in [
-            "data_dir", "output_dir", "osm_dir", "population_density_dir"
-        ]:
-            path = getattr(self, field)
-            path.mkdir(parents=True, exist_ok=True)
+        # Import here to avoid circular import
+        from ghsci.settings import get_settings
+        settings = get_settings()
+        
+        # Core directories (from CoreConfig)
+        settings.core.data_dir.mkdir(parents=True, exist_ok=True)
+        settings.core.output_dir.mkdir(parents=True, exist_ok=True)
+        settings.core.osm_dir.mkdir(parents=True, exist_ok=True)
+        settings.core.population_dir.mkdir(parents=True, exist_ok=True)
 
     @property
     def osm_extract_path(self) -> Path:
         """Return the full path to the OSM extract file."""
-        return self.osm_dir / self.osm_extract_file 
+        from ghsci.settings import get_settings
+        settings = get_settings()
+        return settings.core.osm_dir / self.osm.extract_file 
 
     @property
     def population_density_path(self) -> Path:
         """Return the full path to the default population raster file."""
-        return self.population_density_dir / self.population_density_file
+        from ghsci.settings import get_settings
+        settings = get_settings()
+        return settings.core.population_dir / self.population_processing.raster_file
+
+    @field_serializer('osm')
+    def serialize_osm_config(self, value: OSMConfig) -> dict:
+        """Convert OSMConfig to dict for JSON schema generation."""
+        return {
+            'extract_file': str(value.extract_file),
+            'pois_file': str(value.pois_file)
+        }

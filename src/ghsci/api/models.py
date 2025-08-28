@@ -1,6 +1,6 @@
 """API models and data structures."""
 
-from typing import Dict, Any, Optional, List, Callable, Literal
+from typing import Dict, Any, Optional, List, Callable, Literal, Union
 from pydantic import BaseModel, Field
 from enum import Enum
 from datetime import datetime, timezone
@@ -47,12 +47,28 @@ class LayerSource(BaseModel):
     provider: Optional[str] = None
     # Add more fields as needed
 
+class ParameterSchema(BaseModel):
+    """JSON Schema for a parameter field"""
+    type: str
+    title: Optional[str] = None
+    description: Optional[str] = None
+    format: Optional[str] = None
+    enum: Optional[List[Any]] = None
+    minimum: Optional[float] = None
+    maximum: Optional[float] = None
+    pattern: Optional[str] = None
+    items: Optional[Dict[str, Any]] = None
+    minItems: Optional[int] = None
+    maxItems: Optional[int] = None
+    required: Optional[bool] = False
+    default: Optional[Any] = None
+
 class IndicatorSchema(BaseModel):
     id: str
     name: str
     description: str
     input_layers: Dict[str, LayerSpec]
-    parameters: Dict[str, Any]
+    parameters: Dict[str, ParameterSchema]  # Changed from Dict[str, Any] to structured
     output_type: DataType
     output_format: str
     version: str = settings.core.indicator_version
@@ -163,4 +179,5 @@ class JobUpdateRequest(BaseModel):
 class JobEvent(BaseModel):
     type: Literal["status", "progress", "log", "error", "complete"]
     job_id: str
+    indicator: Optional[str] = None  
     data: dict

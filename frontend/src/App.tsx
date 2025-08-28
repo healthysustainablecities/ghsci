@@ -5,9 +5,11 @@ import { CssBaseline } from '@mui/material';
 import DashboardLayout from './components/layout/DashboardLayout';
 import ApiDemo from './pages/ApiDemo';
 import Settings from './pages/Settings';
+import ResultsMapDemo from './pages/ResultsMapDemo';
+
 import { reactQueryClient } from './lib/queryClient';
 import { GlobalErrorBoundary } from './components/common/GlobalErrorBoundary';
-import { ToastProvider } from './components/common/ToastProvider';
+import { ToastProvider } from './components/common/toasts';
 import { Logger } from './utils/logger';
 
 // Create MUI theme with dark mode
@@ -44,6 +46,7 @@ function App() {
                 <Route path="/" element={<DashboardLayout />}>
                   <Route index element={<ApiDemo />} />
                   <Route path="settings" element={<Settings />} />
+                  <Route path="results-map" element={<ResultsMapDemo />} />
                 </Route>
               </Routes>
             </Router>

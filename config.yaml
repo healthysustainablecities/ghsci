@@ -1,25 +1,38 @@
-data_dir: data
-output_dir: output
-osm_dir: osm
-osm_extract_file: Moncalieri.osm.pbf
-region: moncalieri
-osm_pois_file: data/templates/osm_pois_definition.csv
-population_density_dir: data/population
-population_density_file: population_2025.tif
+# ========================================
+# REGION & SCOPE
+# ========================================
+region: default
 
-indicators:
-  population_per_sqkm:
-    neighbourhood_distance_m: 1000
-
-
+# ========================================
+# NETWORK PARAMETERS
+# ========================================
 network:
-  neighbourhood_distance_m: 1000
-  timeout_s: 60
-  retries: 2
   network_type: walk
+  walk_speed_kmh: 5.0
+  max_travel_time_min: 15
+  max_distance_m: 50
 
-grid:
-  cell_size_m: 50
+# ========================================
+# RASTER PARAMETERS
+# ========================================
+raster:
+  cell_size_m: 25
+  origin: corner
 
-population:
+# ========================================
+# POPULATION PROCESSING PARAMETERS
+# ========================================
+population_processing:
   year: 2025
+  resolution: 3ss
+  dataset: GHS-POP
+  raster_file: population_2025.tif
+
+# ========================================
+# OSM CONFIGURATION
+# ========================================
+osm:
+  extract_file: extract.pbf
+  pois_file: osm_pois_definition.csv
+
+

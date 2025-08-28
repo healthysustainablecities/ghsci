@@ -4,12 +4,12 @@ from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 from fastapi.middleware.cors import CORSMiddleware
-from ghsci.api.routes import health, indicators, jobs, results, settings as settings_router, websocket, projects, tiles
+from ghsci.api.routes import health, indicators, jobs, results, settings as settings_router, sse, projects, tiles
 from ghsci.settings import settings
 from ghsci.utils.migration import run_migrations
 from contextlib import asynccontextmanager
 from ghsci.api.services.job_runner import job_runner
-from ghsci.api.services.jobs_event_bus import job_event_bus
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -30,12 +30,13 @@ async def lifespan(app: FastAPI):
         import logging
         logging.getLogger(__name__).error("Failed to stop job runner gracefully", exc_info=True)
     
-    # CRITICAL FIX: Shutdown event bus to clean up WebSocket subscribers
+    # CRITICAL FIX: Shutdown event bus to clean up SSE subscribers
     try:
-        await job_event_bus.shutdown()
+        from ghsci.api.services.event_bus import event_bus
+        await event_bus.shutdown()
     except Exception:
         import logging
-        logging.getLogger(__name__).error("Failed to shutdown job event bus gracefully", exc_info=True)
+        logging.getLogger(__name__).error("Failed to shutdown event bus gracefully", exc_info=True)
 
 app = FastAPI(
     title="GHSCI API",
@@ -62,14 +63,16 @@ app.include_router(indicators, prefix="/api/v1", tags=["indicators"])
 app.include_router(jobs, prefix="/api/v1", tags=["jobs"])
 app.include_router(results, prefix="/api/v1", tags=["results"])
 app.include_router(settings_router, prefix="/api/v1", tags=["settings"])
-app.include_router(websocket, prefix="/api/v1/ws", tags=["websocket"])
+app.include_router(sse, prefix="/api/v1/sse", tags=["sse"])
 app.include_router(projects, prefix="/api/v1", tags=["projects"])
 app.include_router(tiles, prefix="/api/v1", tags=["tiles"])
+from ghsci.api.routes.vectors import router as vectors_router
+app.include_router(vectors_router, prefix="/api/v1", tags=["vectors"])
 
 # Serve output directory as static rasters (HTTP range requests supported by Starlette)
 app.mount(
     "/api/v1/static/rasters",
-    StaticFiles(directory=settings.user.output_dir, html=False),
+    StaticFiles(directory=settings.core.output_dir, html=False),
     name="rasters",
 )
 

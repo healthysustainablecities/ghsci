@@ -32,27 +32,28 @@ function formatTick(value: number): string {
 }
 
 export function Colorbar(props: ColorbarProps) {
-  const { colormap, min, max, title, ticks, orientation = 'horizontal', barThickness = 12, dense = true, units } = props;
+  const { colormap, min, max, title, ticks, orientation = 'horizontal', barThickness = 8, dense = true, units } = props;
   const map = getColormap(colormap);
   const gradient = cssLinearGradientFromStops(map.stops, orientation === 'horizontal' ? 'to right' : 'to top');
   const tickValues = generateTicks(min, max, ticks);
 
-  const spacing = dense ? 0.5 : 1;
-  const fontSize = dense ? 11 : 12;
+  const spacing = dense ? 0.25 : 0.5;
+  const fontSize = dense ? 10 : 11;
   const barLength = orientation === 'horizontal' ? '100%' : 160;
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: orientation === 'horizontal' ? 'column' : 'row', gap: 1.0 }}>
+    <Box sx={{ display: 'flex', flexDirection: orientation === 'horizontal' ? 'column' : 'row', gap: 1.0, width: '100%' }}>
       {title && (
         <Typography variant="caption" sx={{ fontSize, opacity: 0.9 }}>{title}</Typography>
       )}
-      <Box sx={{ display: 'flex', flexDirection: orientation === 'horizontal' ? 'column' : 'row', alignItems: 'center', gap: spacing }}>
+      <Box sx={{ display: 'flex', flexDirection: orientation === 'horizontal' ? 'column' : 'row', alignItems: 'center', gap: spacing, width: '100%' }}>
         <Box
           sx={{
-            width: orientation === 'horizontal' ? barLength : barThickness,
+            width: orientation === 'horizontal' ? '100%' : barThickness,
             height: orientation === 'horizontal' ? barThickness : barLength,
             backgroundImage: gradient,
             borderRadius: 0.75,
+            flexGrow: orientation === 'horizontal' ? 1 : 0,
           }}
         />
         <Box sx={{ display: 'flex', flexDirection: orientation === 'horizontal' ? 'row' : 'column', justifyContent: 'space-between', width: orientation === 'horizontal' ? barLength : undefined, height: orientation === 'horizontal' ? undefined : barLength }}>
