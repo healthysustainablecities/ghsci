@@ -24,7 +24,7 @@ This is an in-development version of the GHSCI software.  It is not yet ready fo
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/your-username/ghsci.git
+   git clone https://github.com/healthysustainablecities/ghsci.git
    cd ghsci
    ```
 
