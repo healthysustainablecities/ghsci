@@ -7,41 +7,69 @@ wheels/
 *.egg-info
 *.duckdb
 
-db/*
-output/*
-data/*
-working/*
-files/*
-files
-working
-cache
+# Keep required directories but ignore their contents
+# Database files (but keep the db directory)
+db/*.duckdb
+db/*.sqlite
+db/*.db
 
-.DS_Store
+# Output files (but keep the output directory)
+output/*.tif
+output/*.tiff
+output/*.geojson
+output/*.shp
+output/*.csv
+output/*.json
+output/*.png
+output/*.jpg
+output/*.jpeg
+
+# Data files (but keep the data directory)
+data/*.pbf
+data/*.osm
+data/*.tif
+data/*.tiff
+data/*.geojson
+data/*.shp
+data/*.csv
+data/*.zip
+data/*.tar.gz
+
+# Working directory contents (but keep the working directory)
+working/*
+!working/.gitkeep
+
+# Cache contents (but keep the cache directory)
+cache/*
+!cache/.gitkeep
+
+# Log files (but keep the logs directory)
+logs/*.log
+logs/*.txt
+
 # Virtual environments
 .venv
+venv
 .claude
 .cache
 .vscode
 .env
 .env.*
-.pytest_cache
 
-output/*
-legacy
-examples
-uv.lock
+# Test and demo outputs
 test_output/*
 demo/*
-logs/*
-db/*
-output/*
-data/*
-working/*
-files/*
-files
-working
-cache
-docs/*
-docs
+examples/*
 notebooks/*
 /test_*
+
+# IDE and system files
+.DS_Store
+.pytest_cache
+
+# Lock files (optional - some teams prefer to commit these)
+# uv.lock
+
+# Documentation build artifacts
+docs/_build/
+docs/build/
