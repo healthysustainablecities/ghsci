@@ -99,6 +99,21 @@ export default function ResultsMap({
     return ext === 'gpkg' || ext === 'geojson' || ext === 'parquet';
   }, [selectedLayer]);
 
+  // Debug: Track selectedLayer changes
+  useEffect(() => {
+    console.log('🔄 selectedLayer State Changed:', {
+      selectedLayer: selectedLayer ? {
+        jobId: selectedLayer.jobId,
+        resultName: selectedLayer.result.name,
+        resultType: selectedLayer.result.type,
+        resultExt: selectedLayer.result.ext,
+        resultPath: selectedLayer.result.path
+      } : null,
+      isRaster,
+      isVector
+    });
+  }, [selectedLayer, isRaster, isVector]);
+
   // Fetch results from API with automatic polling
   const {
     data: resultsResponse,
@@ -225,9 +240,19 @@ export default function ResultsMap({
     return nodes;
   }, [groupedByPlace, indicatorNameById]);
 
-  // Auto-select last (most recent) available result
+  // Auto-select last (most recent) available result (only once)
+  const hasAutoSelected = useRef(false);
   useEffect(() => {
-    if (groupedItemsFlat.length === 0) return;
+    if (groupedItemsFlat.length === 0 || hasAutoSelected.current) return;
+    
+    console.log('📋 Available Layers:', groupedItemsFlat.map(item => ({
+      jobId: item.job_id,
+      name: item.name,
+      type: item.type,
+      ext: item.ext,
+      path: item.path,
+      modifiedAt: item.modifiedAt
+    })));
     
     // Find the most recent result by comparing timestamps
     const mostRecent = groupedItemsFlat.reduce((latest, current) => {
@@ -236,23 +261,56 @@ export default function ResultsMap({
       return currentTime > latestTime ? current : latest;
     });
     
+    // Prefer raster layers over vector layers for auto-selection
+    const rasterLayers = groupedItemsFlat.filter(item => {
+      const ext = (item.ext || '').toLowerCase();
+      return item.type === 'geotiff' || ext === 'tif' || ext === 'tiff' || ext === 'cog';
+    });
+    
+    const vectorLayers = groupedItemsFlat.filter(item => {
+      const ext = (item.ext || '').toLowerCase();
+      return ext === 'gpkg' || ext === 'geojson' || ext === 'parquet';
+    });
+    
+    console.log('🔍 Layer Types Found:', {
+      rasterCount: rasterLayers.length,
+      vectorCount: vectorLayers.length,
+      rasterLayers: rasterLayers.map(l => ({ name: l.name, type: l.type, ext: l.ext })),
+      vectorLayers: vectorLayers.map(l => ({ name: l.name, type: l.type, ext: l.ext }))
+    });
+    
+    // Prefer most recent raster layer, fallback to most recent vector layer
+    let preferredLayer = mostRecent;
+    if (rasterLayers.length > 0) {
+      preferredLayer = rasterLayers.reduce((latest, current) => {
+        const currentTime = current.modifiedAt ? Date.parse(current.modifiedAt) : 0;
+        const latestTime = latest.modifiedAt ? Date.parse(latest.modifiedAt) : 0;
+        return currentTime > latestTime ? current : latest;
+      });
+      console.log('🎯 Preferring raster layer:', preferredLayer.name, preferredLayer.type);
+    } else {
+      console.log('🎯 No raster layers found, using vector layer:', preferredLayer.name, preferredLayer.type);
+    }
+    
     const currentInList = selectedLayer && groupedItemsFlat.some(r => r.job_id === selectedLayer.jobId);
     
     if (!selectedLayer || !currentInList) {
-      // No layer selected or current layer not in list - select the most recent
-      console.log('🎯 Auto-selecting most recent result:', mostRecent.name, mostRecent.modifiedAt);
-      setSelectedLayer({ jobId: mostRecent.job_id, result: mostRecent });
-    } else if (selectedLayer && mostRecent.job_id !== selectedLayer.jobId) {
-      // Check if there's a newer result available and auto-switch to it
+      // No layer selected or current layer not in list - select the preferred layer
+      console.log('🎯 Auto-selecting preferred layer:', preferredLayer.name, preferredLayer.modifiedAt, 'Type:', preferredLayer.type);
+      setSelectedLayer({ jobId: preferredLayer.job_id, result: preferredLayer });
+      hasAutoSelected.current = true; // Mark as auto-selected to prevent re-running
+    } else if (selectedLayer && preferredLayer.job_id !== selectedLayer.jobId) {
+      // Check if there's a better layer available and auto-switch to it
       const currentTime = selectedLayer.result.modifiedAt ? Date.parse(selectedLayer.result.modifiedAt) : 0;
-      const newestTime = mostRecent.modifiedAt ? Date.parse(mostRecent.modifiedAt) : 0;
+      const preferredTime = preferredLayer.modifiedAt ? Date.parse(preferredLayer.modifiedAt) : 0;
       
-      if (newestTime > currentTime) {
-        console.log('🔄 Auto-switching to newer result:', mostRecent.name, mostRecent.modifiedAt);
-        setSelectedLayer({ jobId: mostRecent.job_id, result: mostRecent });
+      // Only auto-switch if the preferred layer is significantly newer (more than 1 minute)
+      if (preferredTime > currentTime + 60000) {
+        console.log('🔄 Auto-switching to preferred layer:', preferredLayer.name, preferredLayer.modifiedAt);
+        setSelectedLayer({ jobId: preferredLayer.job_id, result: preferredLayer });
       }
     }
-  }, [groupedItemsFlat, selectedLayer, resultsResponse?.data]);
+  }, [groupedItemsFlat]); // Only run when available layers change, not on every API refresh
 
   // Build COG URL helper
   function buildCogUrl(rawPath: string): string {
@@ -782,22 +840,27 @@ export default function ResultsMap({
                     label="Choose a layer to display"
                     onChange={e => {
                       const jobId = String(e.target.value);
+                      console.log('🎯 Layer Selection Change:', { jobId });
+                      
                       const result = groupedItemsFlat.find(r => r.job_id === jobId);
+                      console.log('🎯 Found Result:', result);
+                      
                       if (result) {
+                        console.log('🎯 Setting Selected Layer:', {
+                          jobId,
+                          resultName: result.name,
+                          resultType: result.type,
+                          resultExt: result.ext,
+                          resultPath: result.path
+                        });
                         setSelectedLayer({ jobId, result });
+                      } else {
+                        console.error('🎯 No result found for jobId:', jobId);
                       }
                     }}
                   >
                     {selectOptions}
                   </Select>
-                  {/* Auto-refresh indicator */}
-                  <Typography 
-                    variant="caption" 
-                    color="text.secondary" 
-                    sx={{ mt: 0.5, display: 'block' }}
-                  >
-                    {resultsResponse ? 'Auto-refreshing every 5s' : 'Loading results...'}
-                  </Typography>
                 </FormControl>
               </Grid>
 

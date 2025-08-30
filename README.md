@@ -16,6 +16,8 @@ This is an in-development version of the GHSCI software.  It is not yet ready fo
 
 ### Prerequisites
 - Python 3.12 or higher
+- Node.js 18 or higher (for frontend)
+- npm or yarn package manager
 - pip (Python package manager)
 
 ### Installation
@@ -39,67 +41,56 @@ This is an in-development version of the GHSCI software.  It is not yet ready fo
 
 ### Running the FastAPI Application
 
-1. **Ensure all required directories exist** (they should be created automatically, but if you encounter errors):
-   ```bash
-   python setup_directories.py
-   ```
-
-2. **Start the FastAPI server**
+1. **Start the FastAPI server**
    ```bash
    uvicorn ghsci.api.server:app --host 0.0.0.0 --port 8000 --reload
    ```
 
-3. **Access the API**
+2. **Access the API**
    - API Documentation: http://localhost:8000/docs
    - Root endpoint: http://localhost:8000/
    - Health check: http://localhost:8000/api/v1/health
 
-### Alternative Installation with UV
+### Frontend Setup and Development
 
-If you prefer using UV:
+The GHSCI frontend is a React application built with TypeScript, Vite, and Material-UI. It provides an interactive web interface for the GHSCI API.
 
-1. **Install UV** (if not already installed)
+#### Frontend Prerequisites
+- **Node.js 18+**: Download from [nodejs.org](https://nodejs.org/)
+- **npm**: Usually comes with Node.js, or install yarn: `npm install -g yarn`
+
+#### Frontend Installation
+
+1. **Navigate to the frontend directory**
    ```bash
-   curl -LsSf https://astral.sh/uv/install.sh | sh
+   cd frontend
    ```
 
-2. **Install dependencies and build package**
+2. **Install dependencies**
    ```bash
-   uv sync
+   npm install
+   # or with yarn:
+   # yarn install
    ```
 
-3. **Activate environment and run**
+3. **Generate API client code** (this connects to your FastAPI backend)
    ```bash
-   source .venv/bin/activate
-   uvicorn ghsci.api.server:app --host 0.0.0.0 --port 8000 --reload
+   npm run generate:api
+   # or with yarn:
+   # yarn generate:api
    ```
 
-### Testing
+#### Running the Frontend
 
-To run tests:
-```bash
-pytest
-# or for more verbose output:
-pytest --tb=short -v
-```
+1. **Start the development server**
+   ```bash
+   npm run dev
+   # or with yarn:
+   # yarn dev
+   ```
 
-### Project Structure
+2. **Access the frontend**
+   - Frontend: http://localhost:3000
+   - The app will automatically open in your browser
 
-The required directories are automatically created and tracked in git:
-- `output/` - Analysis results and outputs
-- `data/` - Input data (OSM, population, etc.)
-- `db/` - Database files
-- `working/` - Temporary working files
-- `cache/` - Cached data for performance
-- `logs/` - Application logs
 
-### API Endpoints
-
-- **Health**: `/api/v1/health`
-- **Indicators**: `/api/v1/indicators`
-- **Jobs**: `/api/v1/jobs`
-- **Results**: `/api/v1/results`
-- **Settings**: `/api/v1/settings`
-- **Projects**: `/api/v1/projects`
-- **Tiles**: `/api/v1/tiles`
-- **Vectors**: `/api/v1/vectors`
