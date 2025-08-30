@@ -14,15 +14,8 @@ db/*.sqlite
 db/*.db
 
 # Output files (but keep the output directory)
-output/*.tif
-output/*.tiff
-output/*.geojson
-output/*.shp
-output/*.csv
-output/*.json
-output/*.png
-output/*.jpg
-output/*.jpeg
+output/*
+!output/.gitkeep
 
 # Data files (but keep the data directory)
 data/*.pbf
@@ -44,8 +37,8 @@ cache/*
 !cache/.gitkeep
 
 # Log files (but keep the logs directory)
-logs/*.log
-logs/*.txt
+logs/*
+!logs/.gitkeep
 
 # Virtual environments
 .venv
