@@ -31,7 +31,7 @@ This is an in-development version of the GHSCI software.  It is not yet ready fo
 2. **Create and activate a virtual environment**
    ```bash
    python -m venv venv
-   source venv/bin/activate  # On Windows: venv\Scripts\activate
+   source venv/bin/activate  # On Windows: .venv\Scripts\activate
    ```
 
 3. **Install the package in development mode**
@@ -43,7 +43,7 @@ This is an in-development version of the GHSCI software.  It is not yet ready fo
 
 1. **Start the FastAPI server**
    ```bash
-   uvicorn ghsci.api.server:app --host 0.0.0.0 --port 8000 --reload
+   python -m uvicorn ghsci.api.server:app --host 0.0.0.0 --port 8000 --reload
    ```
 
 2. **Access the API**
