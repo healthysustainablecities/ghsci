@@ -1,15 +1,16 @@
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
-from contextlib import contextmanager
 from typing import Iterator
 
-from .loader import load_user_config
+from .config import UserConfig
 from .core_config import CoreConfig
+from .loader import load_user_config
 
 
 @dataclass(frozen=True)
 class SettingsState:
-    user: object  # forward ref to avoid import cycle at import time
+    user: UserConfig
     core: CoreConfig
 
 
@@ -39,10 +40,9 @@ def override_settings(**overrides) -> Iterator[SettingsState]:
         def _patched_get_settings() -> SettingsState:
             return SettingsState(user=new_user, core=current.core)
 
-        globals()['get_settings'] = _patched_get_settings
+        globals()["get_settings"] = _patched_get_settings
         yield _patched_get_settings()
     finally:
         # Restore
-        globals()['get_settings'] = get_settings  # type: ignore[assignment]
+        globals()["get_settings"] = get_settings  # type: ignore[assignment]
         get_settings.cache_clear()  # type: ignore[attr-defined]
-

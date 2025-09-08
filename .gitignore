@@ -27,6 +27,7 @@ data/*.shp
 data/*.csv
 data/*.zip
 data/*.tar.gz
+data/*
 
 # Working directory contents (but keep the working directory)
 working/*
@@ -59,6 +60,7 @@ notebooks/*
 # IDE and system files
 .DS_Store
 .pytest_cache
+.mypy_cache
 
 # Lock files (optional - some teams prefer to commit these)
 # uv.lock
@@ -66,3 +68,7 @@ notebooks/*
 # Documentation build artifacts
 docs/_build/
 docs/build/
+
+api/cache/*
+cache
+legacy

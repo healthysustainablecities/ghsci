@@ -1,22 +1,23 @@
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any, Dict, Optional
 import json
 import logging
+from pathlib import Path
+from typing import Any, Dict, Optional
 
 import geopandas as gpd  # type: ignore
 
 from .core import Layer
 from .factory import as_layer
-from .metadata import get_layer_metadata
 from .interop import embed_metadata
-
+from .metadata import get_layer_metadata
 
 logger = logging.getLogger(__name__)
 
 
-def _inject_parquet_schema_metadata(parquet_path: Path, payload: Dict[str, Any]) -> None:
+def _inject_parquet_schema_metadata(
+    parquet_path: Path, payload: Dict[str, Any]
+) -> None:
     """Append custom kv metadata to an existing Parquet file schema.
 
     - Keeps existing metadata (e.g., GeoParquet 'geo' block) intact
@@ -25,7 +26,9 @@ def _inject_parquet_schema_metadata(parquet_path: Path, payload: Dict[str, Any])
     try:
         import pyarrow.parquet as pq  # type: ignore
     except ImportError as e:
-        logger.warning(f"pyarrow not available; cannot inject schema metadata into {parquet_path}: {e}")
+        logger.warning(
+            f"pyarrow not available; cannot inject schema metadata into {parquet_path}: {e}"
+        )
         return
 
     try:
@@ -39,7 +42,9 @@ def _inject_parquet_schema_metadata(parquet_path: Path, payload: Dict[str, Any])
         logger.warning(f"Failed to inject schema metadata into {parquet_path}: {e}")
 
 
-def _write_sidecar(base_path: Path, metadata: Dict[str, Any], *, sidecar_name: Optional[str] = None) -> None:
+def _write_sidecar(
+    base_path: Path, metadata: Dict[str, Any], *, sidecar_name: Optional[str] = None
+) -> None:
     """Write metadata to a sidecar JSON file next to the data file.
 
     Logs a warning on failure; does not raise.
@@ -92,18 +97,21 @@ def save_layer(
     if fmt in {"parquet"} and isinstance(data, gpd.GeoDataFrame):
         data.to_parquet(path)
         # Add our own metadata kv alongside GeoParquet metadata
-        _inject_parquet_schema_metadata(path, {"layer": layer.metadata, "kind": layer.kind, "name": layer.name})
+        _inject_parquet_schema_metadata(
+            path, {"layer": layer.metadata, "kind": layer.kind, "name": layer.name}
+        )
         # Optional sidecar metadata
         if write_sidecar:
             _write_sidecar(Path(str(path)), layer.metadata, sidecar_name=sidecar_name)
         return path
 
     if fmt in {"tif", "tiff", "geotiff", "nc", "netcdf"}:
-        
         try:
             import xarray as xr  # type: ignore
         except ImportError as e:
-            raise ImportError("xarray is required for saving raster layers. Install with 'pip install xarray rioxarray'") from e
+            raise ImportError(
+                "xarray is required for saving raster layers. Install with 'pip install xarray rioxarray'"
+            ) from e
         if isinstance(data, xr.DataArray):
             # Decide by extension
             if fmt in {"tif", "tiff", "geotiff"}:
@@ -115,26 +123,39 @@ def save_layer(
                 data.to_netcdf(str(path))
             # Optional sidecar metadata
             if write_sidecar:
-                _write_sidecar(Path(str(path)), layer.metadata, sidecar_name=sidecar_name)
+                _write_sidecar(
+                    Path(str(path)), layer.metadata, sidecar_name=sidecar_name
+                )
             return path
-       
+
     if fmt in {"graphml"}:
         try:
             import networkx as nx  # type: ignore
             import osmnx as ox  # type: ignore
+
             if isinstance(data, nx.Graph):
                 ox.save_graphml(data, str(path))
                 # Optional sidecar metadata
                 if write_sidecar:
-                    _write_sidecar(Path(str(path)), layer.metadata, sidecar_name=sidecar_name)
+                    _write_sidecar(
+                        Path(str(path)), layer.metadata, sidecar_name=sidecar_name
+                    )
                 return path
         except Exception as e:
             raise RuntimeError(f"Failed to write GraphML: {e}")
 
-    raise ValueError(f"Unsupported format or data type for save_layer: fmt={fmt}, type={type(data)}")
+    raise ValueError(
+        f"Unsupported format or data type for save_layer: fmt={fmt}, type={type(data)}"
+    )
 
 
-def load_layer(path: str | Path, *, kind: Optional[str] = None, schema: Optional[str] = None, name: Optional[str] = None) -> Layer[Any]:
+def load_layer(
+    path: str | Path,
+    *,
+    kind: Optional[str] = None,
+    schema: Optional[str] = None,
+    name: Optional[str] = None,
+) -> Layer[Any]:
     """Load a dataset from disk and return a Layer.
 
     Attempts to read embedded metadata when available, otherwise falls back to
@@ -147,8 +168,9 @@ def load_layer(path: str | Path, *, kind: Optional[str] = None, schema: Optional
     if ext == ".parquet":
         # Try to extract our schema kv then load via geopandas
         meta: Dict[str, Any] = {}
-        
+
         import pyarrow.parquet as pq  # type: ignore
+
         table = pq.read_table(path)
         if table.schema.metadata and b"ghsci:metadata" in table.schema.metadata:
             meta_blob = table.schema.metadata[b"ghsci:metadata"].decode("utf-8")
@@ -165,12 +187,19 @@ def load_layer(path: str | Path, *, kind: Optional[str] = None, schema: Optional
         gdf = gpd.read_parquet(path)
         if not meta:
             meta = get_layer_metadata(gdf)
-        return as_layer(gdf, metadata=(meta or None), kind=(kind or "vector"), schema=schema, name=name)
+        return as_layer(
+            gdf,
+            metadata=(meta or None),
+            kind=(kind or "vector"),
+            schema=schema,
+            name=name,
+        )
 
     # Raster GeoTIFF / NetCDF
     if ext in {".tif", ".tiff", ".geotiff", ".nc"}:
         try:
             import xarray as xr  # type: ignore
+
             if ext in {".nc"}:
                 ds = xr.open_dataset(path)
                 # pick first variable to form a DataArray
@@ -183,7 +212,9 @@ def load_layer(path: str | Path, *, kind: Optional[str] = None, schema: Optional
             try:
                 import rioxarray  # type: ignore
             except ImportError as e:
-                logger.error("rioxarray required to read GeoTIFF. Install with 'pip install rioxarray'")
+                logger.error(
+                    "rioxarray required to read GeoTIFF. Install with 'pip install rioxarray'"
+                )
                 raise
             da = rioxarray.open_rasterio(path)
         meta = get_layer_metadata(da)
@@ -192,12 +223,19 @@ def load_layer(path: str | Path, *, kind: Optional[str] = None, schema: Optional
         if sidecar:
             sidecar_meta = sidecar.get("layer", sidecar)
             meta = {**(meta or {}), **sidecar_meta}
-        return as_layer(da, metadata=(meta or None), kind=(kind or "raster"), schema=schema, name=name)
+        return as_layer(
+            da,
+            metadata=(meta or None),
+            kind=(kind or "raster"),
+            schema=schema,
+            name=name,
+        )
 
     # Network GraphML
     if ext == ".graphml":
         try:
             import osmnx as ox  # type: ignore
+
             G = ox.load_graphml(path)
         except Exception as e:
             raise RuntimeError(f"Failed to read GraphML: {e}")
@@ -207,11 +245,15 @@ def load_layer(path: str | Path, *, kind: Optional[str] = None, schema: Optional
         if sidecar:
             sidecar_meta = sidecar.get("layer", sidecar)
             meta = {**(meta or {}), **sidecar_meta}
-        return as_layer(G, metadata=(meta or None), kind=(kind or "network"), schema=schema, name=name)
+        return as_layer(
+            G,
+            metadata=(meta or None),
+            kind=(kind or "network"),
+            schema=schema,
+            name=name,
+        )
 
     raise ValueError(f"Unsupported file type for load_layer: {ext}")
 
 
 __all__ = ["save_layer", "load_layer"]
-
-

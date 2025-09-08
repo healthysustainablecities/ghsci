@@ -14,31 +14,31 @@ const DEFAULT_LIMIT = 15;
  */
 export function buildSearchUrl(options: PlaceSearchOptions, baseUrl = DEFAULT_BASE_URL): string {
   const url = new URL(`${baseUrl}/search`);
-  
+
   url.searchParams.set('q', options.query);
   url.searchParams.set('format', 'geojson');
   url.searchParams.set('limit', String(options.limit ?? DEFAULT_LIMIT));
-  
+
   if (options.includePolygon) {
     url.searchParams.set('polygon_geojson', '1');
   }
-  
+
   if (options.includeAddressDetails) {
     url.searchParams.set('addressdetails', '1');
   }
-  
+
   if (options.includeExtraTags) {
     url.searchParams.set('extratags', '1');
   }
-  
+
   if (options.includeNameDetails) {
     url.searchParams.set('namedetails', '1');
   }
-  
+
   if (options.acceptLanguage) {
     url.searchParams.set('accept-language', options.acceptLanguage);
   }
-  
+
   return url.toString();
 }
 
@@ -46,24 +46,24 @@ export function buildSearchUrl(options: PlaceSearchOptions, baseUrl = DEFAULT_BA
  * Build lookup URL for OSM ID boundary fetching
  */
 export function buildLookupUrl(
-  osmIds: string[], 
+  osmIds: string[],
   options: Partial<PlaceSearchOptions> = {},
   baseUrl = DEFAULT_BASE_URL
 ): string {
   const url = new URL(`${baseUrl}/lookup`);
-  
+
   url.searchParams.set('osm_ids', osmIds.join(','));
   url.searchParams.set('format', 'geojson');
   url.searchParams.set('polygon_geojson', '1');
-  
+
   if (options.includeNameDetails) {
     url.searchParams.set('namedetails', '1');
   }
-  
+
   if (options.acceptLanguage) {
     url.searchParams.set('accept-language', options.acceptLanguage);
   }
-  
+
   return url.toString();
 }
 
@@ -79,7 +79,7 @@ export function formatOsmId(osmType: string, osmId: number): string {
  * Make HTTP request to Nominatim with proper headers
  */
 export async function makeNominatimRequest(
-  url: string, 
+  url: string,
   userAgent = DEFAULT_USER_AGENT
 ): Promise<NominatimResponse> {
   const response = await fetch(url, {
@@ -88,11 +88,11 @@ export async function makeNominatimRequest(
       'User-Agent': userAgent,
     },
   });
-  
+
   if (!response.ok) {
     throw new Error(`Nominatim request failed: ${response.status} ${response.statusText}`);
   }
-  
+
   const data = await response.json() as NominatimResponse;
   return data;
 }
@@ -109,7 +109,7 @@ export async function searchPlaces(options: PlaceSearchOptions): Promise<Nominat
  * Lookup place boundaries using Nominatim lookup endpoint
  */
 export async function lookupBoundaries(
-  osmIds: string[], 
+  osmIds: string[],
   options: Partial<PlaceSearchOptions> = {}
 ): Promise<NominatimResponse> {
   const url = buildLookupUrl(osmIds, options);
@@ -131,6 +131,6 @@ export async function searchCityAlternative(
     includeNameDetails: true,
     acceptLanguage: 'local,en',
   };
-  
+
   return searchPlaces(alternativeOptions);
 }

@@ -7,15 +7,15 @@ optionally write them to a YAML file for reference or bootstrapping config.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, Any
+from typing import Any, Dict
 
 import yaml
 
 from .registry import (
-    list_indicators,
-    get_indicator,
     export_catalog_schema,
+    get_indicator,
     get_indicator_schema,
+    list_indicators,
 )
 
 
@@ -46,11 +46,15 @@ def render_indicator_defaults_yaml(include_metadata: bool = True) -> str:
     return yaml.safe_dump(data, sort_keys=True, allow_unicode=True)
 
 
-def write_indicator_defaults_yaml(path: str | Path, include_metadata: bool = True) -> Path:
+def write_indicator_defaults_yaml(
+    path: str | Path, include_metadata: bool = True
+) -> Path:
     """Write the indicator defaults YAML to a file and return the path."""
     output_path = Path(path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(render_indicator_defaults_yaml(include_metadata=include_metadata))
+    output_path.write_text(
+        render_indicator_defaults_yaml(include_metadata=include_metadata)
+    )
     return output_path
 
 
@@ -65,4 +69,3 @@ def get_consolidated_schema() -> Dict[str, Any]:
         "type": "object",
         "properties": {iid: get_indicator_schema(iid) for iid in ids},
     }
-

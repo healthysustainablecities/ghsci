@@ -4,14 +4,15 @@ Pytest configuration and fixtures for caching tests.
 Provides common fixtures and configuration for all caching tests.
 """
 
-import tempfile
-import pytest
-import sys
 import os
+import sys
+import tempfile
 from pathlib import Path
 
+import pytest
+
 # Add project root to Python path for imports
-project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../..'))
+project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
@@ -33,7 +34,7 @@ def clean_cache(temp_cache_dir):
         auto_cleanup=False,  # Disable auto-cleanup for predictable testing
         max_age_days=30,
         max_size_gb=1.0,
-        compression=True
+        compression=True,
     )
 
 
@@ -46,10 +47,10 @@ def populated_cache(clean_cache):
         ("test2", {"data": "value2", "number": 2}),
         ("test3", {"data": "value3", "number": 3}),
     ]
-    
+
     for key, data in test_data:
         clean_cache.get(key, lambda d=data: d)
-    
+
     return clean_cache
 
 
@@ -63,9 +64,9 @@ def performance_data():
         "complex": {
             "nested": {
                 "level1": {"level2": {"data": list(range(1000))}},
-                "arrays": [{"id": i, "value": f"item_{i}"} for i in range(100)]
+                "arrays": [{"id": i, "value": f"item_{i}"} for i in range(100)],
             }
-        }
+        },
     }
 
 
@@ -73,18 +74,18 @@ def performance_data():
 def mock_expensive_operation():
     """Provide a mock expensive operation for testing."""
     import time
-    
+
     call_count = {"count": 0}
-    
+
     def expensive_op(delay=0.01, data="test_data"):
         call_count["count"] += 1
         time.sleep(delay)
         return {
             "data": data,
             "call_number": call_count["count"],
-            "timestamp": time.time()
+            "timestamp": time.time(),
         }
-    
+
     expensive_op.call_count = call_count
     return expensive_op
 
@@ -93,8 +94,7 @@ def mock_expensive_operation():
 def pytest_configure(config):
     """Configure custom pytest markers."""
     config.addinivalue_line(
-        "markers", 
-        "slow: marks tests as slow (may take several seconds)"
+        "markers", "slow: marks tests as slow (may take several seconds)"
     )
 
 
@@ -102,5 +102,8 @@ def pytest_collection_modifyitems(config, items):
     """Automatically mark tests based on their names."""
     for item in items:
         # Mark slow tests
-        if any(keyword in item.nodeid.lower() for keyword in ["concurrent", "large_data", "stress"]):
+        if any(
+            keyword in item.nodeid.lower()
+            for keyword in ["concurrent", "large_data", "stress"]
+        ):
             item.add_marker(pytest.mark.slow)

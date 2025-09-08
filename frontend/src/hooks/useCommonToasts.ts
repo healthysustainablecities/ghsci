@@ -61,8 +61,8 @@ export function useCommonToasts() {
 
   // Action toasts with common patterns
   const showSuccessWithAction = useCallback((
-    message: string, 
-    actionLabel: string, 
+    message: string,
+    actionLabel: string,
     actionCallback: () => void,
     options?: ToastOptions
   ) => {
@@ -84,25 +84,25 @@ export function useCommonToasts() {
     showInfo,
     showWarning,
     clearToasts,
-    
+
     // Common success patterns
     showOperationSuccess,
     showSaveSuccess,
     showDeleteSuccess,
-    
+
     // Common error patterns
     showOperationError,
     showNetworkError,
     showValidationError,
-    
+
     // Common info patterns
     showProcessing,
     showRedirecting,
-    
+
     // Common warning patterns
     showUnsavedChanges,
     showConfirmationRequired,
-    
+
     // Action toasts
     showSuccessWithAction,
   };

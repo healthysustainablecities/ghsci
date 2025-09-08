@@ -63,7 +63,7 @@ export class Logger {
    * Error level logging - all environments
    */
   static error(message: string, error?: Error | unknown, context?: LogContext): void {
-    const errorInfo = error instanceof Error 
+    const errorInfo = error instanceof Error
       ? { message: error.message, stack: error.stack, name: error.name }
       : error;
 
@@ -121,7 +121,7 @@ export class Logger {
   static performance(operation: string, duration: number, context?: LogContext): void {
     const level = duration > 1000 ? 'warn' : 'debug';
     const message = `⚡ Performance: ${operation} took ${duration}ms`;
-    
+
     if (level === 'warn') {
       this.warn(message, { ...context, type: 'performance', operation, duration });
     } else {

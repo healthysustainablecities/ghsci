@@ -13,8 +13,8 @@ CREATE TABLE IF NOT EXISTS crs_schema (
 );
 
 -- Index for efficient lookups
-CREATE INDEX IF NOT EXISTS idx_crs_schema_lookup 
+CREATE INDEX IF NOT EXISTS idx_crs_schema_lookup
 ON crs_schema(table_name, schema_name);
 
 -- Add comment for documentation
-COMMENT ON TABLE crs_schema IS 'CRS metadata for spatial tables - remove when DuckDB supports native CRS'; 
+COMMENT ON TABLE crs_schema IS 'CRS metadata for spatial tables - remove when DuckDB supports native CRS';

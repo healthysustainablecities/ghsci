@@ -7,5 +7,3 @@ export const REGION_COLORS = {
 } as const;
 
 export type RgbaColor = Uint8Array;
-
-

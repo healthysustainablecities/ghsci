@@ -21,13 +21,13 @@ orvalHttpClient.interceptors.request.use(
     const requestId = crypto.randomUUID();
     config.headers = config.headers || {};
     config.headers['X-Request-ID'] = requestId;
-    
+
     // Add auth token if available (for future use)
     const token = localStorage.getItem('auth_token');
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
-    
+
     return config;
   },
   (error: AxiosError) => {
@@ -51,7 +51,7 @@ orvalHttpClient.interceptors.response.use(
       isNotFoundError: error.response?.status === 404,
       isValidationError: error.response?.status === 422,
     };
-    
+
     return Promise.reject(enhancedError);
   }
 );

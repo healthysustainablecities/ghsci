@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Mapping, Optional, Tuple
-from pathlib import Path
 import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Mapping, Optional, Tuple
 
 # Core dependencies - imported at module level for better error handling
 try:
     import geopandas as gpd
-    import xarray as xr
     import numpy as np
     import rioxarray  # noqa: F401
+    import xarray as xr
+
     HAS_SPATIAL_DEPS = True
 except ImportError:
     HAS_SPATIAL_DEPS = False
@@ -25,7 +26,7 @@ class IndicatorResult:
     version: str
     units: str
     parameters: Mapping[str, Any]
-    produced_at: str 
+    produced_at: str
     payload: Any  # GeoDataFrame | DataFrame | xarray.DataArray
     requested_bbox: Optional[Tuple[float, float, float, float]] = None
     requested_bbox_crs: Optional[str] = None
@@ -58,11 +59,12 @@ class IndicatorResult:
             data_path = directory / f"{base}.tif"
             try:
                 # Use rio-cogeo to create a proper COG (avoids strict GDAL/libgdal alignment)
+                import logging
+
                 import rasterio
                 from affine import Affine
                 from rio_cogeo.cogeo import cog_translate
                 from rio_cogeo.profiles import cog_profiles
-                import logging
 
                 da = self.payload
                 vals = da.values
@@ -79,7 +81,14 @@ class IndicatorResult:
                     count=1,
                     dtype=vals.dtype,
                     crs=crs.to_string() if crs is not None else None,
-                    transform=Affine.from_gdal(transform.c, transform.a, transform.b, transform.f, transform.d, transform.e),
+                    transform=Affine.from_gdal(
+                        transform.c,
+                        transform.a,
+                        transform.b,
+                        transform.f,
+                        transform.d,
+                        transform.e,
+                    ),
                 ) as dst:
                     dst.write(vals, 1)
 
@@ -97,6 +106,7 @@ class IndicatorResult:
 
                 try:
                     import os
+
                     os.remove(tmp_path)
                 except Exception:
                     pass
@@ -104,6 +114,7 @@ class IndicatorResult:
             except Exception as e:
                 # Warn and fallback to GeoTIFF via rioxarray if COG creation fails
                 import logging
+
                 logging.getLogger(__name__).warning(
                     "COG creation via rio-cogeo failed; falling back to GeoTIFF. Error: %s",
                     e,
@@ -139,7 +150,9 @@ class IndicatorResult:
         meta_path.write_text(json.dumps(metadata, indent=2))
         return data_path
 
-    def validate(self, *, expected_columns: Optional[list[str]] = None, min_rows: int = 1) -> Mapping[str, Any]:
+    def validate(
+        self, *, expected_columns: Optional[list[str]] = None, min_rows: int = 1
+    ) -> Mapping[str, Any]:
         """Validate structure of this result.
 
         - For vector results (GeoDataFrame) check type, row count, optional columns, nulls
@@ -158,7 +171,9 @@ class IndicatorResult:
             gdf = self.payload
             if len(gdf) < min_rows:
                 report["is_valid"] = False
-                report["errors"].append(f"Result has {len(gdf)} rows, minimum required: {min_rows}")
+                report["errors"].append(
+                    f"Result has {len(gdf)} rows, minimum required: {min_rows}"
+                )
             if expected_columns:
                 missing = [c for c in expected_columns if c not in gdf.columns]
                 if missing:
@@ -172,9 +187,9 @@ class IndicatorResult:
                 report["errors"].append("Raster payload is empty")
             # Check for non-finite values in raster data
             if not np.isfinite(da.values).all():
-                report["warnings"].append("Raster contains non-finite values (NaN, inf)")
+                report["warnings"].append(
+                    "Raster contains non-finite values (NaN, inf)"
+                )
         # Other payload types: best-effort only
 
         return report
-
-

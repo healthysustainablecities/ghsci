@@ -4,27 +4,27 @@
  * Following modern MUI v7 and UX best practices
  */
 import {
+  Add as AddIcon,
+  Assignment as AssignmentIcon,
+  CloudUpload as CloudUploadIcon,
+  Map as MapIcon,
+  PlayArrow as PlayArrowIcon,
+  Refresh as RefreshIcon,
+  SearchOff as SearchOffIcon,
+  Settings as SettingsIcon,
+  Speed as SpeedIcon,
+  Visibility as VisibilityIcon,
+} from '@mui/icons-material';
+import {
   Box,
-  Typography,
   Button,
-  Stack,
   Card,
   CardContent,
   Container,
   Paper,
+  Stack,
+  Typography,
 } from '@mui/material';
-import {
-  SearchOff as SearchOffIcon,
-  Assignment as AssignmentIcon,
-  Speed as SpeedIcon,
-  Map as MapIcon,
-  Settings as SettingsIcon,
-  CloudUpload as CloudUploadIcon,
-  Refresh as RefreshIcon,
-  Add as AddIcon,
-  PlayArrow as PlayArrowIcon,
-  Visibility as VisibilityIcon,
-} from '@mui/icons-material';
 
 interface EmptyStateProps {
   title: string;
@@ -64,9 +64,9 @@ export function EmptyState({
 }: EmptyStateProps) {
   const iconSize = size === 'compact' ? 48 : size === 'large' ? 80 : 64;
   const spacing = size === 'compact' ? 2 : size === 'large' ? 4 : 3;
-  
+
   const content = (
-    <Stack 
+    <Stack
       spacing={spacing}
       alignItems="center"
       textAlign="center"
@@ -91,7 +91,7 @@ export function EmptyState({
       )}
 
       {/* Title */}
-      <Typography 
+      <Typography
         variant={size === 'compact' ? 'h6' : size === 'large' ? 'h4' : 'h5'}
         component="h2"
         color="text.primary"
@@ -101,7 +101,7 @@ export function EmptyState({
       </Typography>
 
       {/* Description */}
-      <Typography 
+      <Typography
         variant={size === 'compact' ? 'body2' : 'body1'}
         color="text.secondary"
         sx={{
@@ -114,11 +114,11 @@ export function EmptyState({
 
       {/* Actions */}
       {(action || secondaryAction) && (
-        <Stack 
-          direction={{ xs: 'column', sm: 'row' }} 
+        <Stack
+          direction={{ xs: 'column', sm: 'row' }}
           spacing={2}
           alignItems="center"
-          sx={{ 
+          sx={{
             mt: size === 'compact' ? 2 : 3,
             width: '100%',
           }}
@@ -138,7 +138,7 @@ export function EmptyState({
               {action.label}
             </Button>
           )}
-          
+
           {secondaryAction && (
             <Button
               variant={secondaryAction.variant || 'outlined'}
@@ -162,9 +162,7 @@ export function EmptyState({
   if (variant === 'card') {
     return (
       <Card elevation={1}>
-        <CardContent>
-          {content}
-        </CardContent>
+        <CardContent>{content}</CardContent>
       </Card>
     );
   }
@@ -174,11 +172,11 @@ export function EmptyState({
   }
 
   return (
-    <Paper 
+    <Paper
       variant="outlined"
-      sx={{ 
+      sx={{
         borderRadius: 2,
-        backgroundColor: 'background.default',
+        backgroundColor: theme => theme.vars.palette.background.default,
       }}
     >
       {content}
@@ -203,24 +201,28 @@ export function NoSearchResults({
       icon={<SearchOffIcon />}
       title="No results found"
       description={
-        searchTerm 
+        searchTerm
           ? `We couldn't find anything matching "${searchTerm}". Try adjusting your search terms or filters.`
-          : "No items match your current search criteria. Try adjusting your filters."
+          : 'No items match your current search criteria. Try adjusting your filters.'
       }
       action={
-        onClearSearch ? {
-          label: "Clear Search",
-          onClick: onClearSearch,
-          startIcon: <RefreshIcon />,
-        } : undefined
+        onClearSearch
+          ? {
+              label: 'Clear Search',
+              onClick: onClearSearch,
+              startIcon: <RefreshIcon />,
+            }
+          : undefined
       }
       secondaryAction={
-        onRetry ? {
-          label: "Retry",
-          onClick: onRetry,
-          variant: 'text',
-          startIcon: <RefreshIcon />,
-        } : undefined
+        onRetry
+          ? {
+              label: 'Retry',
+              onClick: onRetry,
+              variant: 'text',
+              startIcon: <RefreshIcon />,
+            }
+          : undefined
       }
     />
   );
@@ -244,19 +246,23 @@ export function NoJobs({
       title="No jobs found"
       description="You don't have any analysis jobs yet. Create your first job to start analyzing spatial data and indicators."
       action={
-        canCreate && onCreateJob ? {
-          label: "Create First Job",
-          onClick: onCreateJob,
-          startIcon: <AddIcon />,
-        } : undefined
+        canCreate && onCreateJob
+          ? {
+              label: 'Create First Job',
+              onClick: onCreateJob,
+              startIcon: <AddIcon />,
+            }
+          : undefined
       }
       secondaryAction={
-        onRefresh ? {
-          label: "Refresh",
-          onClick: onRefresh,
-          variant: 'outlined',
-          startIcon: <RefreshIcon />,
-        } : undefined
+        onRefresh
+          ? {
+              label: 'Refresh',
+              onClick: onRefresh,
+              variant: 'outlined',
+              startIcon: <RefreshIcon />,
+            }
+          : undefined
       }
     />
   );
@@ -278,19 +284,23 @@ export function NoIndicators({
       title="No indicators available"
       description="No spatial indicators are currently available. This might be due to a configuration issue or the indicators haven't been loaded yet."
       action={
-        onLoadIndicators ? {
-          label: "Load Indicators",
-          onClick: onLoadIndicators,
-          startIcon: <PlayArrowIcon />,
-        } : undefined
+        onLoadIndicators
+          ? {
+              label: 'Load Indicators',
+              onClick: onLoadIndicators,
+              startIcon: <PlayArrowIcon />,
+            }
+          : undefined
       }
       secondaryAction={
-        onRefresh ? {
-          label: "Refresh",
-          onClick: onRefresh,
-          variant: 'outlined',
-          startIcon: <RefreshIcon />,
-        } : undefined
+        onRefresh
+          ? {
+              label: 'Refresh',
+              onClick: onRefresh,
+              variant: 'outlined',
+              startIcon: <RefreshIcon />,
+            }
+          : undefined
       }
     />
   );
@@ -312,19 +322,23 @@ export function NoGeographicRegion({
       title="Select a geographic region"
       description="Choose a geographic area on the map to analyze. This will enable indicator calculations and spatial analysis for your selected region."
       action={
-        onSelectRegion ? {
-          label: "Select Region",
-          onClick: onSelectRegion,
-          startIcon: <MapIcon />,
-        } : undefined
+        onSelectRegion
+          ? {
+              label: 'Select Region',
+              onClick: onSelectRegion,
+              startIcon: <MapIcon />,
+            }
+          : undefined
       }
       secondaryAction={
-        onViewExamples ? {
-          label: "View Examples",
-          onClick: onViewExamples,
-          variant: 'text',
-          startIcon: <VisibilityIcon />,
-        } : undefined
+        onViewExamples
+          ? {
+              label: 'View Examples',
+              onClick: onViewExamples,
+              variant: 'text',
+              startIcon: <VisibilityIcon />,
+            }
+          : undefined
       }
       variant="card"
     />
@@ -337,8 +351,8 @@ export function NoGeographicRegion({
 export function ConfigurationNeeded({
   onConfigure,
   onHelp,
-  title = "Configuration required",
-  description = "Some settings need to be configured before you can use this feature. Please check your configuration and try again.",
+  title = 'Configuration required',
+  description = 'Some settings need to be configured before you can use this feature. Please check your configuration and try again.',
 }: {
   onConfigure?: () => void;
   onHelp?: () => void;
@@ -351,18 +365,22 @@ export function ConfigurationNeeded({
       title={title}
       description={description}
       action={
-        onConfigure ? {
-          label: "Configure Settings",
-          onClick: onConfigure,
-          startIcon: <SettingsIcon />,
-        } : undefined
+        onConfigure
+          ? {
+              label: 'Configure Settings',
+              onClick: onConfigure,
+              startIcon: <SettingsIcon />,
+            }
+          : undefined
       }
       secondaryAction={
-        onHelp ? {
-          label: "Get Help",
-          onClick: onHelp,
-          variant: 'text',
-        } : undefined
+        onHelp
+          ? {
+              label: 'Get Help',
+              onClick: onHelp,
+              variant: 'text',
+            }
+          : undefined
       }
     />
   );
@@ -374,7 +392,7 @@ export function ConfigurationNeeded({
 export function EmptyDataImport({
   onImportData,
   onViewFormats,
-  supportedFormats = ["GeoJSON", "Shapefile", "CSV"],
+  supportedFormats = ['GeoJSON', 'Shapefile', 'CSV'],
 }: {
   onImportData?: () => void;
   onViewFormats?: () => void;
@@ -384,20 +402,24 @@ export function EmptyDataImport({
     <EmptyState
       icon={<CloudUploadIcon />}
       title="Import your data"
-      description={`Upload your spatial data files to get started. Supported formats: ${supportedFormats.join(", ")}.`}
+      description={`Upload your spatial data files to get started. Supported formats: ${supportedFormats.join(', ')}.`}
       action={
-        onImportData ? {
-          label: "Import Data",
-          onClick: onImportData,
-          startIcon: <CloudUploadIcon />,
-        } : undefined
+        onImportData
+          ? {
+              label: 'Import Data',
+              onClick: onImportData,
+              startIcon: <CloudUploadIcon />,
+            }
+          : undefined
       }
       secondaryAction={
-        onViewFormats ? {
-          label: "Supported Formats",
-          onClick: onViewFormats,
-          variant: 'text',
-        } : undefined
+        onViewFormats
+          ? {
+              label: 'Supported Formats',
+              onClick: onViewFormats,
+              variant: 'text',
+            }
+          : undefined
       }
       size="large"
     />
@@ -409,10 +431,10 @@ export function EmptyDataImport({
  */
 export function CenteredEmptyState({
   children,
-  maxWidth = "sm",
+  maxWidth = 'sm',
 }: {
   children: React.ReactNode;
-  maxWidth?: "xs" | "sm" | "md" | "lg";
+  maxWidth?: 'xs' | 'sm' | 'md' | 'lg';
 }) {
   return (
     <Container maxWidth={maxWidth}>

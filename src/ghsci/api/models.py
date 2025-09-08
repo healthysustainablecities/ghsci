@@ -1,17 +1,22 @@
 """API models and data structures."""
 
-from typing import Dict, Any, Optional, List, Callable, Literal, Union
-from pydantic import BaseModel, Field
-from enum import Enum
 from datetime import datetime, timezone
+from enum import Enum
+from typing import Any, Callable, Dict, List, Literal, Optional, Union
+
+from pydantic import BaseModel, Field
+
 from ghsci.settings import settings
 
-class HealthResponse(BaseModel):
-    status: str
+
+class StatusResponse(BaseModel):
+    status: Literal["ok", "error"] = "ok"
+
 
 class SettingsResponse(BaseModel):
     config: dict
-    jsonSchema: dict = None
+    jsonSchema: Optional[dict] = None
+
 
 # --- Loader Enums and Models ---
 class DataType(str, Enum):
@@ -20,11 +25,13 @@ class DataType(str, Enum):
     NETWORK = "network"
     TABLE = "table"
 
+
 class LayerSourceType(str, Enum):
     FILE = "file"
     DATABASE = "database"
     API = "api"
     SERVICE = "service"
+
 
 class LayerSpec(BaseModel):
     name: str
@@ -36,10 +43,13 @@ class LayerSpec(BaseModel):
     year: Optional[int] = None
     # Add more fields as needed
 
+
 class LayerSource(BaseModel):
     source_type: LayerSourceType
     path: Optional[str] = None
-    connection: Optional[str] = None  # StorageBackend reference (as string for serialization)
+    connection: Optional[
+        str
+    ] = None  # StorageBackend reference (as string for serialization)
     query: Optional[dict] = None
     service_url: Optional[str] = None
     loader_func: Optional[str] = None  # String reference for serialization
@@ -47,8 +57,10 @@ class LayerSource(BaseModel):
     provider: Optional[str] = None
     # Add more fields as needed
 
+
 class ParameterSchema(BaseModel):
     """JSON Schema for a parameter field"""
+
     type: str
     title: Optional[str] = None
     description: Optional[str] = None
@@ -63,6 +75,7 @@ class ParameterSchema(BaseModel):
     required: Optional[bool] = False
     default: Optional[Any] = None
 
+
 class IndicatorSchema(BaseModel):
     id: str
     name: str
@@ -74,8 +87,6 @@ class IndicatorSchema(BaseModel):
     version: str = settings.core.indicator_version
 
 
-    
-
 # --- Indicator API Models ---
 class IndicatorBasic(BaseModel):
     id: str
@@ -85,9 +96,11 @@ class IndicatorBasic(BaseModel):
     version: str
     category: Optional[str] = None
 
+
 class RunIndicatorRequest(BaseModel):
     parameters: Dict[str, Any]
     layers: Dict[str, LayerSource]
+
 
 class RunIndicatorResponse(BaseModel):
     jobId: str
@@ -95,10 +108,11 @@ class RunIndicatorResponse(BaseModel):
     status: Optional[str] = None
     message: Optional[str] = None
 
+
 class JobResponse(BaseModel):
-    id: str                # UUID
-    indicator_id: str      # ID of the indicator being computed
-    param_hash: str        # Hash of indicator_id + parameters + layers
+    id: str  # UUID
+    indicator_id: str  # ID of the indicator being computed
+    param_hash: str  # Hash of indicator_id + parameters + layers
     status: str
     createdAt: datetime
     startedAt: Optional[datetime] = None
@@ -111,6 +125,7 @@ class JobResponse(BaseModel):
 
 class ResultItem(BaseModel):
     """Result item information."""
+
     job_id: str
     name: str
     path: str
@@ -124,6 +139,7 @@ class ResultItem(BaseModel):
 # Project API models
 class ProjectRegion(BaseModel):
     """Region configuration for projects."""
+
     bounds: List[float]  # [minx, miny, maxx, maxy]
     crs: str  # e.g., 'EPSG:4326'
     name: str
@@ -131,6 +147,7 @@ class ProjectRegion(BaseModel):
 
 class ProjectResponse(BaseModel):
     """Response model for project data."""
+
     name: str
     description: str
     region: ProjectRegion
@@ -143,6 +160,7 @@ class ProjectResponse(BaseModel):
 
 class ProjectCreateRequest(BaseModel):
     """Request model for creating a new project."""
+
     name: str
     description: str
     region: ProjectRegion
@@ -154,6 +172,7 @@ class ProjectCreateRequest(BaseModel):
 
 class ProjectUpdateRequest(BaseModel):
     """Request model for updating an existing project."""
+
     description: Optional[str] = None
     region: Optional[ProjectRegion] = None
     indicators: Optional[List[str]] = None
@@ -161,11 +180,13 @@ class ProjectUpdateRequest(BaseModel):
     metadata: Optional[Dict[str, Any]] = None
     parameters: Optional[Dict[str, Any]] = None
 
+
 class JobLog(BaseModel):
     id: str
     job_id: str
     log_path: str
     created_at: datetime
+
 
 class JobUpdateRequest(BaseModel):
     status: Optional[str] = None
@@ -176,8 +197,25 @@ class JobUpdateRequest(BaseModel):
     finishedAt: Optional[datetime] = None
     modifiedAt: Optional[datetime] = None
 
+
 class JobEvent(BaseModel):
     type: Literal["status", "progress", "log", "error", "complete"]
     job_id: str
-    indicator: Optional[str] = None  
+    indicator: Optional[str] = None
     data: dict
+
+
+class SimpleResponse(BaseModel):
+    message: str
+
+
+class ApiRootResponse(BaseModel):
+    message: str = Field(
+        ...,
+        json_schema_extra={"example": "GHSCI API is running"},
+    )
+
+
+class ErrorResponse(BaseModel):
+    detail: str
+    code: Optional[str] = None

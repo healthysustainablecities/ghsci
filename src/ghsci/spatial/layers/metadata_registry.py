@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any, Dict, Optional
 import json
 import logging
+from pathlib import Path
+from typing import Any, Dict, Optional
 
 try:
     import yaml  # type: ignore
@@ -26,7 +26,9 @@ def register_schema(name: str, schema: Dict[str, Any]) -> None:
     _SCHEMAS[name] = schema
 
 
-def get_schema(name: Optional[str], *, kind: Optional[str] = None) -> Optional[Dict[str, Any]]:
+def get_schema(
+    name: Optional[str], *, kind: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
     if name is not None and name in _SCHEMAS:
         return _SCHEMAS[name]
     # fall back to kind defaults if provided, e.g. vector.base
@@ -65,7 +67,13 @@ def load_schemas_from_dir(path: str | Path) -> int:
     return count
 
 
-def validate_metadata(metadata: Dict[str, Any], *, schema_name: Optional[str], kind: Optional[str], mode: str = "lax") -> Dict[str, Any]:
+def validate_metadata(
+    metadata: Dict[str, Any],
+    *,
+    schema_name: Optional[str],
+    kind: Optional[str],
+    mode: str = "lax",
+) -> Dict[str, Any]:
     """Validate metadata against the resolved schema.
 
     Modes:
@@ -89,8 +97,12 @@ def validate_metadata(metadata: Dict[str, Any], *, schema_name: Optional[str], k
 
     msg = "; ".join([f"{list(e.path)}: {e.message}" for e in errors])
     if mode == "strict":
-        raise ValueError(f"Layer metadata does not conform to schema '{schema_name or kind}': {msg}")
-    logger.warning(f"Layer metadata validation warnings for schema '{schema_name or kind}': {msg}")
+        raise ValueError(
+            f"Layer metadata does not conform to schema '{schema_name or kind}': {msg}"
+        )
+    logger.warning(
+        f"Layer metadata validation warnings for schema '{schema_name or kind}': {msg}"
+    )
     # Lax: we could try to drop offending keys, but error locations may be nested.
     # Keep metadata unchanged to avoid silent data loss.
     return metadata
@@ -102,5 +114,3 @@ __all__ = [
     "load_schemas_from_dir",
     "validate_metadata",
 ]
-
-

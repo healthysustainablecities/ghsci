@@ -1,18 +1,19 @@
-import React, { useState, useMemo } from 'react';
-import {
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  Paper,
-  Box,
-  Typography,
-  CircularProgress,
-  IconButton,
-  Stack
-} from '@mui/material';
 import { Close as CloseIcon } from '@mui/icons-material';
+import {
+  Box,
+  CircularProgress,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  IconButton,
+  Paper,
+  Stack,
+  Typography,
+} from '@mui/material';
 import Form from '@rjsf/mui';
+import type { RJSFSchema } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
+import { useMemo, useState } from 'react';
 import type { IndicatorSchema, ParameterSchema } from '../../generated/api';
 
 interface SettingsDialogProps {
@@ -26,32 +27,33 @@ export default function SettingsDialog({
   open,
   onClose,
   indicator,
-  onSave
+  onSave,
 }: SettingsDialogProps) {
   const [loading, setLoading] = useState(false);
 
   // Transform the ParameterSchema objects into RJSF-compatible schema
-  const schema = useMemo(() => {
+  const schema = useMemo<RJSFSchema>(() => {
     if (!indicator?.parameters) {
       return {
         type: 'object',
         title: '',
-        properties: {}
-      };
+        properties: {},
+      } as RJSFSchema;
     }
 
-    const properties: Record<string, any> = {};
+    const properties: NonNullable<RJSFSchema['properties']> = {};
     const required: string[] = [];
-    
-    Object.entries(indicator.parameters).forEach(([key, param]) => {
-      const paramSchema = param as ParameterSchema;
+
+    Object.entries(
+      indicator.parameters as Record<string, ParameterSchema>
+    ).forEach(([key, paramSchema]) => {
       properties[key] = {
-        type: paramSchema.type || 'string',
-        title: paramSchema.title || key,
-        description: paramSchema.description,
-        default: paramSchema.default
+        type: (paramSchema.type ?? 'string') as RJSFSchema['type'],
+        title: paramSchema.title ?? key,
+        description: paramSchema.description ?? undefined,
+        default: (paramSchema.default ?? undefined) as RJSFSchema['default'],
       };
-      
+
       // Add to required array if the parameter is required
       if (paramSchema.required) {
         required.push(key);
@@ -62,16 +64,16 @@ export default function SettingsDialog({
       type: 'object',
       title: '',
       properties,
-      required
-    };
+      required,
+    } as RJSFSchema;
   }, [indicator]);
 
-  const handleSubmit = async (data: any) => {
+  const handleSubmit = async (data: { formData?: Record<string, unknown> }) => {
     setLoading(true);
     try {
       await onSave(data.formData || {});
       onClose();
-    } catch (error) {
+    } catch (error: unknown) {
       console.error('Failed to save parameters:', error);
     } finally {
       setLoading(false);
@@ -81,14 +83,13 @@ export default function SettingsDialog({
   if (!indicator) return null;
 
   return (
-    <Dialog 
-      open={open} 
-      onClose={onClose}
-      maxWidth="md"
-      fullWidth
-    >
+    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
       <DialogTitle>
-        <Stack direction="row" justifyContent="space-between" alignItems="center">
+        <Stack
+          direction="row"
+          justifyContent="space-between"
+          alignItems="center"
+        >
           <Box>
             <Typography variant="h6" component="div">
               Settings
@@ -97,24 +98,20 @@ export default function SettingsDialog({
               {indicator.description}
             </Typography>
           </Box>
-          <IconButton
-            onClick={onClose}
-            size="small"
-            
-          >
+          <IconButton onClick={onClose} size="small">
             <CloseIcon fontSize="small" />
           </IconButton>
         </Stack>
       </DialogTitle>
-      
+
       <DialogContent>
-        <Paper 
-          elevation={0} 
-          sx={{ 
-            p: 2, 
-            border: 1, 
+        <Paper
+          elevation={0}
+          sx={{
+            p: 2,
+            border: 1,
             borderColor: 'divider',
-            backgroundColor: 'background.default'
+            backgroundColor: theme => theme.vars.palette.background.default,
           }}
         >
           {loading ? (
@@ -127,9 +124,9 @@ export default function SettingsDialog({
               validator={validator}
               onSubmit={handleSubmit}
               uiSchema={{
-                "ui:submitButtonOptions": {
-                  submitText: "Save"
-                }
+                'ui:submitButtonOptions': {
+                  submitText: 'Save',
+                },
               }}
             />
           )}

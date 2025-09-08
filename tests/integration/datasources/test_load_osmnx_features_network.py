@@ -28,6 +28,7 @@ def _has_internet(host: str = "overpass-api.de") -> bool:  # simple DNS check
 # Pytest hooks / markers
 # -----------------------------------------------------------------------------
 
+
 def pytest_addoption(parser):
     parser.addoption(
         "--run-network",
@@ -50,6 +51,7 @@ def pytest_collection_modifyitems(config, items):
 # -----------------------------------------------------------------------------
 # Tests
 # -----------------------------------------------------------------------------
+
 
 @pytest.mark.network  # custom marker recognised by collection hook above
 @pytest.mark.skipif(not _has_internet(), reason="No internet connection")

@@ -81,7 +81,7 @@ export function validateToastAction(action?: unknown): action is NonNullable<Toa
   if (!action || typeof action !== 'object' || action === null) {
     return false;
   }
-  
+
   const actionObj = action as Record<string, unknown>;
   return (
     typeof actionObj.label === 'string' &&
@@ -96,12 +96,12 @@ export function addToastToQueue(
   maxQueueSize: number = 5
 ): Toast[] {
   const newQueue = [...queue, toast];
-  
+
   // Remove oldest toasts if queue exceeds max size
   if (newQueue.length > maxQueueSize) {
     return newQueue.slice(-maxQueueSize);
   }
-  
+
   return newQueue;
 }
 

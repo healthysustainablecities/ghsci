@@ -1,0 +1,112 @@
+"""Common helper functions for vector tile processing.
+
+This module contains shared utility functions used across the vector tile API
+to reduce code duplication and improve maintainability.
+"""
+
+import hashlib
+import logging
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import HTTPException
+from fastapi.responses import JSONResponse
+
+from ghsci.settings import settings
+
+logger = logging.getLogger(__name__)
+
+
+def parse_keep_parameter(keep: Optional[str]) -> Optional[List[str]]:
+    """Parse comma-separated keep parameter into list of strings."""
+    if not keep:
+        return None
+    return [attr.strip() for attr in keep.split(",") if attr.strip()]
+
+
+def resolve_crs_parameter(crs: str, target_crs: Optional[str]) -> str:
+    """Resolve CRS parameter, handling deprecated target_crs alias."""
+    return target_crs or crs
+
+
+def generate_cache_key(path: Path, *components: Any) -> str:
+    """Generate cache key from path and additional components."""
+    file_stat = path.stat()
+    key_parts = [str(path), str(file_stat.st_mtime_ns), str(file_stat.st_size)]
+    key_parts.extend(str(c) for c in components)
+    return "|".join(key_parts)
+
+
+def generate_etag(cache_key: str) -> str:
+    """Generate ETag from cache key."""
+    return hashlib.md5(cache_key.encode()).hexdigest()
+
+
+def create_cache_headers(etag: str, cache_ttl: Optional[int] = None) -> Dict[str, str]:
+    """Create standard cache headers."""
+    if cache_ttl is None:
+        cache_ttl = getattr(settings.core, "vector_tile_ttl_seconds", 300)
+
+    return {
+        "ETag": f'"{etag}"',
+        "Cache-Control": f"public, max-age={cache_ttl}, must-revalidate",
+    }
+
+
+def create_tile_headers(etag: str, cache_ttl: Optional[int] = None) -> Dict[str, str]:
+    """Create headers for tile responses."""
+    headers = create_cache_headers(etag, cache_ttl)
+    headers["Content-Type"] = "application/vnd.mapbox-vector-tile"
+    return headers
+
+
+def create_geojson_headers(etag: str) -> Dict[str, str]:
+    """Create headers for GeoJSON responses."""
+    return create_cache_headers(etag, 300)
+
+
+def create_bounds_headers(etag: str) -> Dict[str, str]:
+    """Create headers for bounds responses."""
+    return create_cache_headers(etag, 300)
+
+
+def handle_service_error(error: Exception, operation: str, **context: Any) -> None:
+    """Handle service-level errors with consistent logging and HTTP exceptions."""
+    context_str = ", ".join(f"{k}={v}" for k, v in context.items())
+    logger.exception(f"Failed to {operation}: {error}. Context: {context_str}")
+    raise HTTPException(status_code=400, detail=f"Failed to {operation}: {error}")
+
+
+def create_error_response(message: str, status_code: int = 500) -> JSONResponse:
+    """Create standardized error response."""
+    return JSONResponse(content={"error": message}, status_code=status_code)
+
+
+def validate_bounding_box_parameters(
+    west: Optional[float],
+    south: Optional[float],
+    east: Optional[float],
+    north: Optional[float],
+) -> bool:
+    """Validate that all bbox parameters are provided together."""
+    bbox_params = [west, south, east, north]
+    provided = [p for p in bbox_params if p is not None]
+    return len(provided) == 0 or len(provided) == 4
+
+
+def get_configured_thread_pool_executor():
+    """Get configured thread pool executor for async operations.
+
+    Uses a singleton pattern to prevent resource waste from multiple
+    ThreadPoolExecutor instances across different service instances.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    # Use a singleton pattern to share the executor across all instances
+    if not hasattr(get_configured_thread_pool_executor, "_executor"):
+        max_workers = getattr(settings.core, "vector_tile_max_workers", 4)
+        get_configured_thread_pool_executor._executor = ThreadPoolExecutor(
+            max_workers=max_workers, thread_name_prefix="vector-tile"
+        )
+
+    return get_configured_thread_pool_executor._executor

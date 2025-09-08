@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
-from dataclasses import dataclass
 import logging
+from dataclasses import dataclass
+from typing import Any, Dict, Optional
 
-from .core import Layer
-from .utils import detect_kind
-from .metadata_registry import validate_metadata
-from .metadata import get_layer_metadata
 from ghsci.settings import settings
 
+from .core import Layer
+from .metadata import get_layer_metadata
+from .metadata_registry import validate_metadata
+from .utils import detect_kind
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +66,9 @@ def as_layer(
 
     # Optionally validate (lax by default)
     try:
-        effective_meta = validate_metadata(effective_meta, schema_name=schema, kind=resolved_kind, mode=validation_mode)
+        effective_meta = validate_metadata(
+            effective_meta, schema_name=schema, kind=resolved_kind, mode=validation_mode
+        )
     except Exception as e:
         if validation_mode == "strict":
             raise
@@ -83,5 +85,3 @@ def to_native(obj_or_layer: Any) -> Any:
 
 
 __all__ = ["as_layer", "to_native"]
-
-

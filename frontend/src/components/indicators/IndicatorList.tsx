@@ -1,15 +1,15 @@
 import {
-  Grid,
-  Typography,
-  Stack,
-  Box,
-  IconButton,
-  Tooltip,
-} from '@mui/material';
-import {
-  SelectAll as SelectAllIcon,
   Deselect as DeselectIcon,
+  SelectAll as SelectAllIcon,
 } from '@mui/icons-material';
+import {
+  Box,
+  Grid,
+  IconButton,
+  Stack,
+  Tooltip,
+  Typography,
+} from '@mui/material';
 
 import type { IndicatorSchema } from '../../generated/api';
 import IndicatorCard from './IndicatorCard';
@@ -38,25 +38,24 @@ export default function IndicatorList({
   return (
     <Box>
       {/* Header with selection controls */}
-      <Stack direction="row" justifyContent="right" alignItems="center" sx={{ p: 2, pb: 1 }}>
+      <Stack
+        direction="row"
+        justifyContent="right"
+        alignItems="center"
+        sx={{ p: 2, pb: 1 }}
+      >
         <Stack direction="row" spacing={1} alignItems="center">
           <Typography variant="body2" color="text.secondary">
             {selectedIds.length} selected
           </Typography>
           <Stack direction="row" spacing={1}>
-            <Tooltip title="Select all indicators">
-              <IconButton
-                size="small"
-                onClick={onSelectAll}
-              >
+            <Tooltip title="Select all indicators" placement="top">
+              <IconButton size="small" onClick={onSelectAll}>
                 <SelectAllIcon fontSize="small" />
               </IconButton>
             </Tooltip>
-            <Tooltip title="Deselect all indicators">
-              <IconButton
-                size="small"
-                onClick={onSelectNone}
-              >
+            <Tooltip title="Deselect all indicators" placement="top">
+              <IconButton size="small" onClick={onSelectNone}>
                 <DeselectIcon fontSize="small" />
               </IconButton>
             </Tooltip>
@@ -66,7 +65,7 @@ export default function IndicatorList({
 
       {/* Indicator Grid */}
       <Grid container spacing={2} sx={{ p: 2, pt: 0 }}>
-        {indicators.map((indicator) => (
+        {indicators.map(indicator => (
           <Grid size={{ xs: 12, sm: 12, md: 6, lg: 6 }} key={indicator.id}>
             <IndicatorCard
               indicator={indicator}

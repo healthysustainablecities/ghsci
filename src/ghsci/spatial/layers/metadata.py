@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from typing import Any, Mapping, Optional, Dict
-from datetime import datetime, UTC
 import logging
-
+from datetime import UTC, datetime
+from typing import Any, Dict, Mapping, Optional
 
 STANDARD_KEYS = {
     "source",
@@ -41,6 +40,7 @@ def attach_layer_metadata(layer: Any, metadata: Mapping[str, Any]) -> Any:
     # xarray
     try:
         import xarray as xr  # type: ignore
+
         if isinstance(layer, xr.DataArray):
             layer.attrs.update(metadata)
             return layer
@@ -52,6 +52,7 @@ def attach_layer_metadata(layer: Any, metadata: Mapping[str, Any]) -> Any:
     # geopandas
     try:
         import geopandas as gpd  # type: ignore
+
         if isinstance(layer, gpd.GeoDataFrame):
             # pandas supports .attrs (dict-like)
             try:
@@ -60,13 +61,16 @@ def attach_layer_metadata(layer: Any, metadata: Mapping[str, Any]) -> Any:
                 layer.attrs = dict(metadata)
             return layer
     except ImportError:
-        logging.debug("geopandas not available; skipping GeoDataFrame metadata attachment")
+        logging.debug(
+            "geopandas not available; skipping GeoDataFrame metadata attachment"
+        )
     except Exception as e:
         logging.warning(f"Failed to attach metadata to GeoDataFrame: {e}")
 
     # networkx graph
     try:
         import networkx as nx  # type: ignore
+
         if isinstance(layer, nx.Graph):
             meta = dict(layer.graph.get("metadata", {}))
             meta.update(metadata)
@@ -79,8 +83,10 @@ def attach_layer_metadata(layer: Any, metadata: Mapping[str, Any]) -> Any:
 
     # pyarrow.Table / GeoArrow: store JSON under schema metadata key 'ghsci:metadata'
     try:
-        import pyarrow as pa  # type: ignore
         import json as _json
+
+        import pyarrow as pa  # type: ignore
+
         if isinstance(layer, pa.Table):
             # Merge existing schema kv metadata
             existing = dict(layer.schema.metadata or {})
@@ -113,6 +119,7 @@ def get_layer_metadata(layer: Any) -> Dict[str, Any]:
     # xarray
     try:
         import xarray as xr  # type: ignore
+
         if isinstance(layer, xr.DataArray):
             payload = dict(getattr(layer, "attrs", {}) or {})
     except ImportError:
@@ -124,10 +131,13 @@ def get_layer_metadata(layer: Any) -> Dict[str, Any]:
     if not payload:
         try:
             import geopandas as gpd  # type: ignore
+
             if isinstance(layer, gpd.GeoDataFrame):
                 payload = dict(getattr(layer, "attrs", {}) or {})
         except ImportError:
-            logging.debug("geopandas not available; skipping GeoDataFrame metadata read")
+            logging.debug(
+                "geopandas not available; skipping GeoDataFrame metadata read"
+            )
         except Exception as e:
             logging.warning(f"Failed to read metadata from GeoDataFrame: {e}")
 
@@ -135,6 +145,7 @@ def get_layer_metadata(layer: Any) -> Dict[str, Any]:
     if not payload:
         try:
             import networkx as nx  # type: ignore
+
             if isinstance(layer, nx.Graph):
                 payload = dict(layer.graph.get("metadata", {}) or {})
         except ImportError:
@@ -145,8 +156,10 @@ def get_layer_metadata(layer: Any) -> Dict[str, Any]:
     # pyarrow.Table / GeoArrow: read JSON from schema metadata key 'ghsci:metadata'
     if not payload:
         try:
-            import pyarrow as pa  # type: ignore
             import json as _json
+
+            import pyarrow as pa  # type: ignore
+
             if isinstance(layer, pa.Table) and layer.schema.metadata:
                 blob = layer.schema.metadata.get(b"ghsci:metadata")
                 if blob:
@@ -160,5 +173,3 @@ def get_layer_metadata(layer: Any) -> Dict[str, Any]:
     if payload:
         return {k: v for k, v in payload.items() if k in STANDARD_KEYS}
     return {}
-
-

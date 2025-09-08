@@ -37,7 +37,7 @@ export default function SchemaBasedForm({
   const handleFieldChange = (fieldName: string, value: unknown) => {
     const newValues = { ...values, [fieldName]: value };
     setValues(newValues);
-    
+
     // Validate the field
     const fieldError = validateField(value, schema[fieldName]);
     setErrors(prev => ({
@@ -74,7 +74,7 @@ export default function SchemaBasedForm({
           }
         }
         break;
-      
+
       case 'number':
         if (typeof value !== 'number') return 'Must be a number';
         if (field.minimum !== undefined && value < field.minimum) {
@@ -84,7 +84,7 @@ export default function SchemaBasedForm({
           return `Maximum value is ${field.maximum}`;
         }
         break;
-      
+
       case 'boolean':
         if (typeof value !== 'boolean') return 'Must be true or false';
         break;
@@ -134,7 +134,7 @@ export default function SchemaBasedForm({
             </FormControl>
           );
         }
-        
+
         return (
           <TextField
             fullWidth

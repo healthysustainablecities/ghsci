@@ -1,9 +1,11 @@
 """Results API endpoints."""
 
-from fastapi import APIRouter, HTTPException
 from typing import List
-from ghsci.api.services.results_service import ResultsService
+
+from fastapi import APIRouter, HTTPException
+
 from ghsci.api.models import ResultItem
+from ghsci.api.services.results_service import ResultsService
 
 router = APIRouter()
 results_service = ResultsService()

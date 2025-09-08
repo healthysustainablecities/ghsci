@@ -1,9 +1,11 @@
-import yaml
 import json
-import os
 import logging
+import os
 from pathlib import Path
+
+import yaml
 from pydantic import ValidationError as PydanticValidationError
+
 from .config import UserConfig
 from .core_config import CoreConfig
 
@@ -12,7 +14,9 @@ logger = logging.getLogger(__name__)
 # Allow override via environment variables
 _core = CoreConfig()
 CONFIG_PATH = Path(os.environ.get("CONFIG_PATH", _core.PROJECT_ROOT / "config.yaml"))
-SCHEMA_PATH = Path(os.environ.get("CONFIG_SCHEMA_PATH", _core.PROJECT_ROOT / "config_schema.json"))
+SCHEMA_PATH = Path(
+    os.environ.get("CONFIG_SCHEMA_PATH", _core.PROJECT_ROOT / "config_schema.json")
+)
 
 
 def load_user_config(config_path: Path = CONFIG_PATH) -> UserConfig:
@@ -26,16 +30,20 @@ def load_user_config(config_path: Path = CONFIG_PATH) -> UserConfig:
         logger.error(f"Config validation error in {config_path}:\n{e}")
         raise RuntimeError(f"Config validation error in {config_path}:\n{e}") from e
 
+
 def validate_config(config_path: Path = CONFIG_PATH) -> None:
     """Validate the config file using Pydantic only. Raises on error."""
     _ = load_user_config(config_path)
+
 
 def get_config_schema() -> dict:
     """Return the Pydantic-generated JSON schema for UI generation."""
     return UserConfig.model_json_schema()
 
 
-def materialize_indicator_defaults(config_path: Path = CONFIG_PATH, overwrite: bool = False) -> Path:
+def materialize_indicator_defaults(
+    config_path: Path = CONFIG_PATH, overwrite: bool = False
+) -> Path:
     """
     Ensure config.yaml lists all registered indicators with their default parameters.
 
@@ -52,7 +60,7 @@ def materialize_indicator_defaults(config_path: Path = CONFIG_PATH, overwrite: b
             data = {}
 
         # Import lazily to avoid heavy imports during normal config loads
-        from ghsci.spatial.indicators.registry import list_indicators, get_indicator
+        from ghsci.spatial.indicators.registry import get_indicator, list_indicators
 
         # Ensure shared namespaces exist with sensible defaults, without overwriting
         shared_defaults = {
@@ -88,8 +96,12 @@ def materialize_indicator_defaults(config_path: Path = CONFIG_PATH, overwrite: b
                 indicators_section[spec.id] = spec.params_model().model_dump()
 
         data["indicators"] = indicators_section
-        config_path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+        config_path.write_text(
+            yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+        )
         return config_path
     except Exception as e:
-        logger.error(f"Failed to materialize indicator defaults into {config_path}: {e}")
+        logger.error(
+            f"Failed to materialize indicator defaults into {config_path}: {e}"
+        )
         raise

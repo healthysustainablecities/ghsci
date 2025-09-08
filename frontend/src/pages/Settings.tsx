@@ -1,20 +1,20 @@
-import { useState, useCallback, useMemo, useEffect } from 'react';
-import { 
-  Box, 
-  Typography, 
-  Alert, 
+import { Refresh as RefreshIcon, Save as SaveIcon } from '@mui/icons-material';
+import {
+  Alert,
   AlertTitle,
-  CircularProgress,  
-  Paper,  
-  Snackbar,
-  Container,
+  Box,
+  Button,
+  CircularProgress,
+  Divider,
+  Paper,
+  Skeleton,
   Stack,
-  Button
+  Typography,
 } from '@mui/material';
-import { Save as SaveIcon } from '@mui/icons-material';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Form from '@rjsf/mui';
 import validator from '@rjsf/validator-ajv8';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useGetSettingsEndpointApiV1SettingsGet } from '../generated/api';
 import { useCommonToasts } from '../hooks/useCommonToasts';
 
@@ -25,11 +25,15 @@ const Settings = () => {
   const queryClient = useQueryClient();
   const toasts = useCommonToasts();
   const [formData, setFormData] = useState<FormData | null>(null);
+  const [originalData, setOriginalData] = useState<FormData | null>(null);
   const [isDirty, setIsDirty] = useState(false);
 
-  const { data: schemaResponse, isLoading: schemaLoading, error: schemaError } = useGetSettingsEndpointApiV1SettingsGet();
-  
-  const { data: currentSettings, isLoading: settingsLoading } = useGetSettingsEndpointApiV1SettingsGet();
+  // Single API call for both schema and current settings
+  const {
+    data: settingsResponse,
+    isLoading: settingsLoading,
+    error: settingsError,
+  } = useGetSettingsEndpointApiV1SettingsGet();
 
   // Settings update mutation
   const saveSettingsMutation = useMutation({
@@ -41,12 +45,12 @@ const Settings = () => {
         },
         body: JSON.stringify(data),
       });
-      
+
       if (!response.ok) {
         const error = await response.json();
         throw new Error(error.detail || 'Failed to save settings');
       }
-      
+
       return response.json();
     },
     onSuccess: () => {
@@ -61,16 +65,33 @@ const Settings = () => {
 
   // Initialize form data when settings load
   useEffect(() => {
-    if (currentSettings?.data?.config && !formData) {
-      setFormData(currentSettings.data.config);
+    if (settingsResponse?.data?.config && !formData) {
+      const config = settingsResponse.data.config;
+      setFormData(config);
+      setOriginalData(config);
+      setIsDirty(false);
     }
-  }, [currentSettings, formData]);
+  }, [settingsResponse, formData]);
 
-  const handleFormChange = useCallback((data: { formData?: FormData }) => {
-    if (data.formData) {
-      setFormData(data.formData);
+  const handleFormChange = useCallback(
+    (data: { formData?: FormData }) => {
+      if (data.formData) {
+        setFormData(data.formData);
+        // Check if form is dirty by comparing with original
+        const hasChanges =
+          JSON.stringify(data.formData) !== JSON.stringify(originalData);
+        setIsDirty(hasChanges);
+      }
+    },
+    [originalData]
+  );
+
+  const handleReset = useCallback(() => {
+    if (originalData) {
+      setFormData(originalData);
+      setIsDirty(false);
     }
-  }, []);
+  }, [originalData]);
 
   const handleSave = useCallback(() => {
     if (formData) {
@@ -79,105 +100,149 @@ const Settings = () => {
   }, [formData, saveSettingsMutation]);
 
   // Memoize schema to avoid unnecessary re-renders
-  const schema = useMemo(() => 
-    schemaResponse?.data?.jsonSchema, 
-    [schemaResponse]
+  const schema = useMemo(
+    () => settingsResponse?.data?.jsonSchema,
+    [settingsResponse]
   );
 
   // Loading state
-  if (schemaLoading || settingsLoading) {
+  if (settingsLoading) {
     return (
-      <Container maxWidth="lg">
-        <Box sx={{ 
-          display: 'flex', 
-          justifyContent: 'center', 
-          alignItems: 'center', 
-          minHeight: '400px' 
-        }}>
-          <Stack spacing={2} alignItems="center">
-            <CircularProgress size={40} />
-            <Typography variant="body2" color="text.secondary">
-              Loading settings...
-            </Typography>
+      <Box>
+        <Paper sx={{ m: 0, p: 3 }}>
+          <Stack spacing={3}>
+            <Skeleton variant="text" height={32} width="40%" />
+            <Skeleton variant="rectangular" height={200} />
+            <Skeleton variant="rectangular" height={120} />
+            <Box
+              sx={{ mt: 3, display: 'flex', justifyContent: 'space-between' }}
+            >
+              <Skeleton variant="rectangular" height={40} width={120} />
+              <Skeleton variant="rectangular" height={40} width={140} />
+            </Box>
           </Stack>
-        </Box>
-      </Container>
+        </Paper>
+      </Box>
     );
   }
 
   // Error states
-  if (schemaError) {
+  if (settingsError) {
     return (
-      <Container maxWidth="lg">
-        <Box sx={{ py: 3 }}>
-          <Typography variant="h4" component="h1" gutterBottom>
-            Application Settings
-          </Typography>
+      <Box>
+        <Paper sx={{ m: 0, p: 3 }}>
           <Alert severity="error">
-            <AlertTitle>Schema Error</AlertTitle>
-            Failed to load settings schema: {schemaError.message}
+            <AlertTitle>Settings Error</AlertTitle>
+            Failed to load settings: {settingsError.message}
           </Alert>
-        </Box>
-      </Container>
+        </Paper>
+      </Box>
     );
   }
 
-  if (!schemaResponse || !currentSettings) {
+  if (!settingsResponse) {
     return (
-      <Container maxWidth="lg">
-        <Box sx={{ py: 3 }}>
-          <Typography variant="h4" component="h1" gutterBottom>
-            Application Settings
-          </Typography>
+      <Box>
+        <Paper sx={{ m: 0, p: 3 }}>
           <Alert severity="warning">
             <AlertTitle>No Data</AlertTitle>
-            No schema or settings data found.
+            No settings data found.
           </Alert>
-        </Box>
-      </Container>
+        </Paper>
+      </Box>
     );
   }
 
   if (!schema) {
     return (
-      <Container maxWidth="lg">
-        <Box sx={{ py: 3 }}>
-          <Typography variant="h4" component="h1" gutterBottom>
-            Application Settings
-          </Typography>
+      <Box>
+        <Paper sx={{ m: 0, p: 3 }}>
           <Alert severity="error">
             <AlertTitle>Invalid Schema</AlertTitle>
             Invalid schema format.
           </Alert>
-        </Box>
-      </Container>
+        </Paper>
+      </Box>
     );
   }
 
   return (
-    <Container maxWidth="lg">
-           
-          <Box>
-            <Form
-              schema={schema}
-              formData={formData}
-              validator={validator}
-              onChange={handleFormChange}
-              showErrorList={false}
-              noHtml5Validate
-              omitExtraData
-              onSubmit={() => {
-                return handleSave();
-              }}
-              uiSchema={{
-                "ui:submitButtonOptions": {
-                  submitText: "Save"
-                }
-              }}
-            />
-          </Box>
+    <Box>
+      <Paper sx={{ m: 0, p: 3 }}>
+        <Typography variant="h5" component="h2" gutterBottom>
+          Settings
+        </Typography>
+        <Divider sx={{ mb: 3 }} />
 
-    </Container>
+        {/* Form */}
+        <Form
+          schema={schema}
+          formData={formData}
+          validator={validator}
+          onChange={handleFormChange}
+          showErrorList={false}
+          noHtml5Validate
+          omitExtraData
+          onSubmit={handleSave}
+          uiSchema={{
+            'ui:submitButtonOptions': {
+              norender: true, // Hide default submit button
+            },
+          }}
+        />
+
+        {/* Custom Action Bar */}
+        <Divider sx={{ my: 3 }} />
+        <Stack
+          direction={{ xs: 'column', sm: 'row' }}
+          spacing={{ xs: 1, sm: 2 }}
+          justifyContent="space-between"
+          alignItems={{ xs: 'stretch', sm: 'center' }}
+          sx={{
+            '& .MuiButton-root': {
+              minHeight: { xs: 44, sm: 36 },
+            },
+          }}
+        >
+          <Button
+            variant="outlined"
+            color="secondary"
+            onClick={handleReset}
+            disabled={!isDirty || saveSettingsMutation.isPending}
+            startIcon={<RefreshIcon />}
+            size="medium"
+          >
+            Reset Changes
+          </Button>
+
+          <Button
+            variant="contained"
+            onClick={handleSave}
+            disabled={!isDirty || saveSettingsMutation.isPending}
+            startIcon={
+              saveSettingsMutation.isPending ? (
+                <CircularProgress size={16} color="inherit" />
+              ) : (
+                <SaveIcon />
+              )
+            }
+            size="medium"
+            sx={{
+              minWidth: { xs: 'auto', sm: 140 },
+            }}
+          >
+            {saveSettingsMutation.isPending ? 'Saving...' : 'Save Settings'}
+          </Button>
+        </Stack>
+
+        {/* Dirty State Warning */}
+        {isDirty && (
+          <Alert severity="info" sx={{ mt: 2 }}>
+            You have unsaved changes. Click "Save Settings" to apply them.
+          </Alert>
+        )}
+      </Paper>
+    </Box>
   );
 };
 

@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict
 
-from ghsci.spatial.indicators.registry import indicator, LayerSpec, DataType
-from ghsci.api.models import ParameterSchema
 import numpy as np
-import logging
 from rasterio.enums import Resampling
 
+from ghsci.api.models import ParameterSchema
+from ghsci.spatial.indicators.registry import DataType, LayerSpec, indicator
+
 logger = logging.getLogger(__name__)
+
 
 @indicator(
     id="population_per_sqkm",
@@ -19,17 +21,17 @@ logger = logging.getLogger(__name__)
             name="population",
             data_type=DataType.RASTER,
             crs="EPSG:4326",
-            description="GHS-POP raster layer"
+            description="GHS-POP raster layer",
         )
     },
-    parameters = {
+    parameters={
         "processing_crs": ParameterSchema(
             type="string",
             title="Processing CRS",
             description="Coordinate Reference System for processing (e.g., EPSG:32632)",
             format="crs",
             required=False,
-            default="EPSG:4326"
+            default="EPSG:4326",
         )
     },
     output_type=DataType.RASTER,
@@ -39,13 +41,15 @@ def compute_population_per_sqkm(layers: dict, **kwargs):
     da = layers.get("population")
     if da is None:
         raise ValueError("Missing required 'population' layer (xarray.DataArray)")
-    
+
     src_crs = da.rio.crs
     projected_crs = da.rio.estimate_utm_crs()
-    
+
     if projected_crs is not None and str(src_crs) != str(projected_crs):
         da_proj = da.rio.reproject(projected_crs, resampling=Resampling.sum)
-        logger.info(f"Reprojected counts from {src_crs} to UTM {projected_crs} (sum resampling)")
+        logger.info(
+            f"Reprojected counts from {src_crs} to UTM {projected_crs} (sum resampling)"
+        )
     else:
         da_proj = da
     x_res, y_res = da_proj.rio.resolution()
@@ -63,9 +67,6 @@ def compute_population_per_sqkm(layers: dict, **kwargs):
     return per_sqkm
 
 
-
-
-
 @indicator(
     id="way_length",
     name="Way length (m)",
@@ -75,7 +76,7 @@ def compute_population_per_sqkm(layers: dict, **kwargs):
             name="street-network",
             data_type=DataType.NETWORK,
             crs="EPSG:4326",
-            description="OSM walk network"
+            description="OSM walk network",
         )
     },
     parameters={
@@ -85,11 +86,11 @@ def compute_population_per_sqkm(layers: dict, **kwargs):
             description="Coordinate Reference System for processing (e.g., EPSG:32632)",
             format="crs",
             required=False,
-            default="EPSG:4326"
+            default="EPSG:4326",
         )
     },
     output_type=DataType.NETWORK,
-    output_format="geopackage",
+    output_format="parquet",
 )
 def compute_way_length(layers: dict, **kwargs):
     """Annotate the input NetworkX graph with edge length in meters and return the graph.
@@ -102,6 +103,5 @@ def compute_way_length(layers: dict, **kwargs):
     G = layers.get("street-network")
     if G is None:
         raise ValueError("Missing required 'street-network' layer (nx.Graph)")
-
 
     return G

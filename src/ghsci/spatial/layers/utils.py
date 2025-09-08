@@ -1,11 +1,9 @@
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, Mapping, Optional, Tuple
 
-import logging
-
 from .core import Layer
-
 
 logger = logging.getLogger(__name__)
 
@@ -18,24 +16,28 @@ def detect_kind(obj: Any) -> str:
     # import locally to avoid hard deps at import time
     try:
         import geopandas as gpd  # type: ignore
+
         if isinstance(obj, gpd.GeoDataFrame):
             return "vector"
     except Exception:
         pass
     try:
         import xarray as xr  # type: ignore
+
         if isinstance(obj, xr.DataArray):
             return "raster"
     except Exception:
         pass
     try:
         import networkx as nx  # type: ignore
+
         if isinstance(obj, nx.Graph):
             return "network"
     except Exception:
         pass
     try:
         import pyarrow as pa  # type: ignore
+
         if isinstance(obj, pa.Table):
             return "table"
     except Exception:
@@ -48,12 +50,14 @@ def get_crs(layer: Layer) -> Optional[str]:
     data = layer.data
     try:
         import geopandas as gpd  # type: ignore
+
         if isinstance(data, gpd.GeoDataFrame):
             return str(data.crs) if data.crs is not None else None
     except Exception:
         pass
     try:
         import xarray as xr  # type: ignore
+
         if isinstance(data, xr.DataArray) and hasattr(data, "rio"):
             crs = getattr(data.rio, "crs", None)
             return str(crs) if crs is not None else None
@@ -61,6 +65,7 @@ def get_crs(layer: Layer) -> Optional[str]:
         pass
     try:
         import networkx as nx  # type: ignore
+
         if isinstance(data, nx.Graph):
             crs = data.graph.get("crs")
             return str(crs) if crs is not None else None
@@ -74,16 +79,23 @@ def get_bounds(layer: Layer) -> Optional[Tuple[float, float, float, float]]:
     data = layer.data
     try:
         import geopandas as gpd  # type: ignore
+
         if isinstance(data, gpd.GeoDataFrame) and not data.empty:
             tb = data.total_bounds
             return float(tb[0]), float(tb[1]), float(tb[2]), float(tb[3])
     except Exception:
         pass
     try:
-        import xarray as xr  # type: ignore
         import numpy as np  # type: ignore
+        import xarray as xr  # type: ignore
+
         if isinstance(data, xr.DataArray):
-            if "x" in data.coords and "y" in data.coords and data.sizes.get("x") and data.sizes.get("y"):
+            if (
+                "x" in data.coords
+                and "y" in data.coords
+                and data.sizes.get("x")
+                and data.sizes.get("y")
+            ):
                 minx = float(np.nanmin(data.x.values))
                 maxx = float(np.nanmax(data.x.values))
                 miny = float(np.nanmin(data.y.values))
@@ -93,13 +105,16 @@ def get_bounds(layer: Layer) -> Optional[Tuple[float, float, float, float]]:
         pass
     try:
         import networkx as nx  # type: ignore
+
         if isinstance(data, nx.Graph):
             xs = []
             ys = []
             for _, d in data.nodes(data=True):
-                x = d.get("x"); y = d.get("y")
+                x = d.get("x")
+                y = d.get("y")
                 if x is not None and y is not None:
-                    xs.append(float(x)); ys.append(float(y))
+                    xs.append(float(x))
+                    ys.append(float(y))
             if xs and ys:
                 return (min(xs), min(ys), max(xs), max(ys))
     except Exception:
@@ -107,7 +122,9 @@ def get_bounds(layer: Layer) -> Optional[Tuple[float, float, float, float]]:
     return None
 
 
-def derive_extent(layers: Mapping[str, Layer], strategy: str = "union") -> Tuple[Tuple[float, float, float, float], str]:
+def derive_extent(
+    layers: Mapping[str, Layer], strategy: str = "union"
+) -> Tuple[Tuple[float, float, float, float], str]:
     """Derive a common extent (bbox, crs) from multiple layers.
 
     - strategy: "union" or "intersect"
@@ -124,7 +141,9 @@ def derive_extent(layers: Mapping[str, Layer], strategy: str = "union") -> Tuple
             candidates.append((b, str(c)))
 
     if not candidates:
-        raise ValueError("Cannot derive extent from layers: no usable spatial layers with CRS")
+        raise ValueError(
+            "Cannot derive extent from layers: no usable spatial layers with CRS"
+        )
 
     crs_values = {crs for _, crs in candidates}
     if len(crs_values) != 1:
@@ -174,39 +193,47 @@ def describe(layer: Layer) -> Dict[str, Any]:
     data = layer.data
     try:
         import geopandas as gpd  # type: ignore
+
         if isinstance(data, gpd.GeoDataFrame):
-            summary.update({
-                "rows": int(len(data)),
-                "geometry_types": sorted(list(map(str, set(getattr(data, 'geom_type', []))))),
-            })
+            summary.update(
+                {
+                    "rows": int(len(data)),
+                    "geometry_types": sorted(
+                        list(map(str, set(getattr(data, "geom_type", []))))
+                    ),
+                }
+            )
             return summary
     except Exception:
         pass
     try:
         import xarray as xr  # type: ignore
+
         if isinstance(data, xr.DataArray):
-            summary.update({
-                "shape": tuple(int(s) for s in data.shape),
-                "dtype": str(data.dtype),
-                "nodata": data.rio.nodata if hasattr(data, 'rio') else None,
-            })
+            summary.update(
+                {
+                    "shape": tuple(int(s) for s in data.shape),
+                    "dtype": str(data.dtype),
+                    "nodata": data.rio.nodata if hasattr(data, "rio") else None,
+                }
+            )
             return summary
     except Exception:
         pass
     try:
         import networkx as nx  # type: ignore
+
         if isinstance(data, nx.Graph):
-            summary.update({
-                "nodes": int(data.number_of_nodes()),
-                "edges": int(data.number_of_edges()),
-                "directed": bool(data.is_directed()),
-            })
+            summary.update(
+                {
+                    "nodes": int(data.number_of_nodes()),
+                    "edges": int(data.number_of_edges()),
+                    "directed": bool(data.is_directed()),
+                }
+            )
             return summary
     except Exception:
         pass
     # Fallback
     summary["type"] = type(data).__name__
     return summary
-
-
-

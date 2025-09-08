@@ -1,4 +1,4 @@
-import { Box, Typography, Stack } from '@mui/material';
+import { Box, Stack, Typography } from '@mui/material';
 
 export interface CategoricalLegendItem {
   label: string;
@@ -36,7 +36,7 @@ export default function CategoricalLegend({
         height: swatchSize,
         bgcolor: color,
         borderRadius: swatchShape === 'circle' ? '50%' : 0.5,
-        border: '1px solid rgba(0,0,0,0.2)'
+        border: theme => `1px solid ${theme.palette.divider}`,
       }}
     />
   );
@@ -44,14 +44,18 @@ export default function CategoricalLegend({
   const Item = ({ item }: { item: CategoricalLegendItem }) => (
     <Stack direction="row" spacing={0.75} alignItems="center">
       <Swatch color={item.color} />
-      <Typography variant="caption" sx={{ fontSize }}>{item.label}</Typography>
+      <Typography variant="caption" sx={{ fontSize }}>
+        {item.label}
+      </Typography>
     </Stack>
   );
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap }}>
       {title && (
-        <Typography variant="caption" sx={{ fontSize, opacity: 0.9 }}>{title}</Typography>
+        <Typography variant="caption" sx={{ fontSize, opacity: 0.9 }}>
+          {title}
+        </Typography>
       )}
       {orientation === 'vertical' ? (
         <Stack direction="column" spacing={gap}>
@@ -64,7 +68,7 @@ export default function CategoricalLegend({
           sx={{
             display: 'grid',
             gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
-            gap
+            gap,
           }}
         >
           {items.map((it, idx) => (

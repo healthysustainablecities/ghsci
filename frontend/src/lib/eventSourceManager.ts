@@ -58,7 +58,7 @@ export class EventSourceManager {
    */
   async connect(jobIds: string[] = []): Promise<void> {
     if (this.isConnecting) return;
-    
+
     if (this.abortController) {
       this.disconnect();
     }
@@ -74,7 +74,7 @@ export class EventSourceManager {
     const jobFilter = jobIds.length === 0 ? 'all' : jobIds.join(',');
     const baseUrl = this.config.baseUrl.replace(/\/api\/v1\/?$/, '');
     const url = `${baseUrl}/api/v1/sse/jobs/stream?job_id=${jobFilter}&last_event_id=0`;
-    
+
     console.log('🔌 EventSourceManager: jobIds:', jobIds);
     console.log('🔌 EventSourceManager: jobFilter:', jobFilter);
     console.log('🔌 EventSourceManager: baseUrl:', baseUrl);
@@ -86,19 +86,19 @@ export class EventSourceManager {
       this.abortController = abortController;
 
       console.log('🔌 EventSourceManager: Calling fetchEventSource with URL:', url);
-      
+
       // Store reference to 'this' for use in callbacks
       // eslint-disable-next-line @typescript-eslint/no-this-alias
       const self = this;
 
       console.log('🔌 EventSourceManager: About to call fetchEventSource...');
-      
+
       // Add a timeout to prevent hanging
       const timeoutId = setTimeout(() => {
         console.log('🔌 EventSourceManager: Connection timeout after 10 seconds');
         abortController.abort();
       }, 10000);
-      
+
       try {
         await fetchEventSource(url, {
           method: 'GET',
@@ -131,7 +131,7 @@ export class EventSourceManager {
             self.updateConnectionState('disconnected');
           }
         });
-        
+
         console.log('🔌 EventSourceManager: fetchEventSource completed');
       } finally {
         clearTimeout(timeoutId);
@@ -162,7 +162,7 @@ export class EventSourceManager {
    */
   subscribe(handler: JobUpdateCallback): () => void {
     this.eventHandlers.add(handler);
-    
+
     // Return unsubscribe function
     return () => {
       this.eventHandlers.delete(handler);
@@ -174,7 +174,7 @@ export class EventSourceManager {
    */
   onConnectionChange(handler: (state: ConnectionState, error?: Error) => void): () => void {
     this.connectionHandlers.add(handler);
-    
+
     // Return unsubscribe function
     return () => {
       this.connectionHandlers.delete(handler);
@@ -187,7 +187,7 @@ export class EventSourceManager {
   private handleEvent(event: { data: string; id?: string }): void {
     try {
       const eventData = JSON.parse(event.data);
-      
+
       const parsedEvent: ParsedJobEvent = {
         jobId: eventData.job_id || event.id || '',
         eventType: eventData.event || 'message',

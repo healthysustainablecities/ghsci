@@ -7,14 +7,16 @@
 
 from __future__ import annotations
 
-from typing import Tuple, Optional
 import logging
+from math import cos, radians
+from typing import Optional, Tuple
+
 import geopandas as gpd
 import numpy as np
 import xarray as xr
-from shapely.geometry import box as shapely_box, Polygon
 from pyproj import CRS
-from math import cos, radians
+from shapely.geometry import Polygon
+from shapely.geometry import box as shapely_box
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +86,9 @@ def create_raster_units(
     num_x = int(np.floor((xmax - xmin) / x_step))
     num_y = int(np.floor((ymax - ymin) / y_step))
     if num_x <= 0 or num_y <= 0:
-        raise ValueError("Bounds too small for the chosen resolution to form at least one cell")
+        raise ValueError(
+            "Bounds too small for the chosen resolution to form at least one cell"
+        )
 
     if origin == "corner":
         x_coords = xmin + np.arange(num_x) * x_step
@@ -99,15 +103,25 @@ def create_raster_units(
         np.full((len(y_coords), len(x_coords)), fill_value),
         coords={"y": y_coords, "x": x_coords},
         dims=["y", "x"],
-        attrs={"origin": origin, "x_step": x_step, "y_step": y_step, "bounds": (xmin, ymin, xmax, ymax), "crs": str(crs)},
+        attrs={
+            "origin": origin,
+            "x_step": x_step,
+            "y_step": y_step,
+            "bounds": (xmin, ymin, xmax, ymax),
+            "crs": str(crs),
+        },
     )
 
     try:
         import rioxarray  # noqa: F401
+
         raster = raster.rio.write_crs(crs, inplace=False)
         try:
             from rasterio.transform import from_bounds
-            transform = from_bounds(xmin, ymin, xmax, ymax, raster.sizes["x"], raster.sizes["y"])
+
+            transform = from_bounds(
+                xmin, ymin, xmax, ymax, raster.sizes["x"], raster.sizes["y"]
+            )
             raster = raster.rio.write_transform(transform, inplace=False)
         except Exception:
             logger.debug("rasterio not available; transform not written")
@@ -128,37 +142,39 @@ def raster_from_layer(
         raise ValueError("Layer is empty")
     bounds = layer.total_bounds
     layer_crs = layer.crs or "EPSG:4326"
-    return create_raster_units(tuple(bounds), resolution, str(layer_crs), fill_value, origin=origin)
+    return create_raster_units(
+        tuple(bounds), resolution, str(layer_crs), fill_value, origin=origin
+    )
 
 
 def raster_to_vector_units(raster: xr.DataArray) -> gpd.GeoDataFrame:
     """Convert raster to vector polygons using optimized pixel-level vectorization."""
-    
+
     from rasterio.transform import xy
     from shapely import polygons
-    
+
     if raster.size == 0:
         raise ValueError("Raster is empty")
-    
+
     data_array = raster.data
-    transform = raster.attrs['transform']
-    crs = raster.attrs['crs']
+    transform = raster.attrs["transform"]
+    crs = raster.attrs["crs"]
     mask = ~np.isnan(data_array)
     rows, cols = np.where(mask)
     ulx, uly = xy(transform, rows, cols, offset="ul")
     lrx, lry = xy(transform, rows, cols, offset="lr")
-    ulx = np.asarray(ulx); uly = np.asarray(uly)
-    lrx = np.asarray(lrx); lry = np.asarray(lry)
+    ulx = np.asarray(ulx)
+    uly = np.asarray(uly)
+    lrx = np.asarray(lrx)
+    lry = np.asarray(lry)
     xs = np.stack([ulx, lrx, lrx, ulx, ulx], axis=1)
     ys = np.stack([uly, uly, lry, lry, uly], axis=1)
     coords = np.stack([xs, ys], axis=-1)
     geoms = polygons(coords)
     values = data_array[rows, cols]
     gdf_notebook = gpd.GeoDataFrame({"value": values}, geometry=geoms, crs=crs)
-        
+
     return gdf_notebook
-
-
 
 
 def create_grid_units(
@@ -176,7 +192,9 @@ def create_grid_units(
 
     # Warn for geographic CRS: resolution interpreted as degrees
     if _is_geographic(crs):
-        logger.warning("create_grid_units: CRS is geographic; resolution is interpreted in degrees")
+        logger.warning(
+            "create_grid_units: CRS is geographic; resolution is interpreted in degrees"
+        )
 
     x_coords = np.arange(xmin, xmax, resolution)
     y_coords = np.arange(ymin, ymax, resolution)
@@ -185,72 +203,81 @@ def create_grid_units(
     xx, yy = np.meshgrid(x_coords, y_coords)
     x_flat = xx.ravel()
     y_flat = yy.ravel()
-    
+
     # Create boxes using vectorized operations
     boxes = [
         shapely_box(x, y, x + resolution, y + resolution)
         for x, y in zip(x_flat, y_flat)
     ]
-    
+
     # Create indices for grid cells
-    y_indices, x_indices = np.meshgrid(range(len(y_coords)), range(len(x_coords)), indexing='ij')
+    y_indices, x_indices = np.meshgrid(
+        range(len(y_coords)), range(len(x_coords)), indexing="ij"
+    )
     ids = [f"cell_{i}_{j}" for i, j in zip(y_indices.ravel(), x_indices.ravel())]
-    
+
     # Create GeoDataFrame with vectorized data
-    gdf = gpd.GeoDataFrame({
-        "grid_id": ids,
-        "geometry": boxes,
-        "x": x_flat,
-        "y": y_flat,
-    }, crs=crs)
+    gdf = gpd.GeoDataFrame(
+        {
+            "grid_id": ids,
+            "geometry": boxes,
+            "x": x_flat,
+            "y": y_flat,
+        },
+        crs=crs,
+    )
     logger.info("Created %d grid units", len(gdf))
     return gdf
 
 
 def benchmark_grid_functions():
     """Benchmark function to test performance of grid creation functions.
-    
+
     This function creates sample data and measures the time taken by each
     grid creation function. It's useful for verifying performance improvements
     and comparing different implementations.
-    
+
     Returns:
         dict: A dictionary containing timing and count information for each function.
     """
     import time
-    
+
     # Test bounds for benchmarking
     bounds = (0, 0, 1000, 1000)  # 1km x 1km area
     resolution = 100  # 100m resolution
-    
+
     # Benchmark create_grid_units
     start_time = time.time()
     grid_units = create_grid_units(bounds, resolution)
     grid_time = time.time() - start_time
-    
+
     # No H3 benchmark as H3 support has been removed
     h3_time = 0
     h3_units = []
-    
+
     # Create a simple raster for testing raster_to_vector_units
     start_time = time.time()
     raster = create_raster_units(bounds, resolution)
     raster_creation_time = time.time() - start_time
-    
+
     start_time = time.time()
     vector_units = raster_to_vector_units(raster)
     raster_to_vector_time = time.time() - start_time
-    
-    print(f"Grid units creation time: {grid_time:.4f} seconds ({len(grid_units)} units)")
+
+    print(
+        f"Grid units creation time: {grid_time:.4f} seconds ({len(grid_units)} units)"
+    )
     print(f"Raster creation time: {raster_creation_time:.4f} seconds")
-    print(f"Raster to vector conversion time: {raster_to_vector_time:.4f} seconds ({len(vector_units)} units)")
-    
+    print(
+        f"Raster to vector conversion time: {raster_to_vector_time:.4f} seconds ({len(vector_units)} units)"
+    )
+
     return {
         "grid_units_time": grid_time,
         "raster_creation_time": raster_creation_time,
         "raster_to_vector_time": raster_to_vector_time,
         "grid_units_count": len(grid_units),
-        "vector_units_count": len(vector_units)
+        "vector_units_count": len(vector_units),
     }
 
 
@@ -262,4 +289,3 @@ __all__ = [
     "create_grid_units",
     "benchmark_grid_functions",  # Added for testing
 ]
-    

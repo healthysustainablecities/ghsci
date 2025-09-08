@@ -1,12 +1,11 @@
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import sys
-from typing import Any, Dict
-import contextvars
 from datetime import datetime, timezone
-
+from typing import Any, Dict
 
 # Request-scoped context for logging correlation
 request_context: contextvars.ContextVar[Dict[str, Any]] = contextvars.ContextVar(
@@ -69,5 +68,3 @@ __all__ = [
     "configure_json_logging",
     "request_context",
 ]
-
-

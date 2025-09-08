@@ -1,18 +1,21 @@
 from __future__ import annotations
 
 from typing import Dict
-import numpy as np
+
 import geopandas as gpd
+import numpy as np
 
 
-def aggregate(results: Dict[str, gpd.GeoDataFrame], *, on: str = "unit_id", method: str = "mean") -> gpd.GeoDataFrame:
+def aggregate(
+    results: Dict[str, gpd.GeoDataFrame], *, on: str = "unit_id", method: str = "mean"
+) -> gpd.GeoDataFrame:
     if not results:
         raise ValueError("No results provided")
     if method not in {"mean", "sum", "median", "min", "max"}:
         raise ValueError(f"Unsupported method: {method}")
 
     keys = list(results.keys())
-    base = results[keys[0]][[on, 'geometry']].copy()
+    base = results[keys[0]][[on, "geometry"]].copy()
     crs = results[keys[0]].crs
 
     numeric_arrays = []
@@ -20,7 +23,7 @@ def aggregate(results: Dict[str, gpd.GeoDataFrame], *, on: str = "unit_id", meth
         df = results[k]
         if df.crs != crs:
             df = df.to_crs(crs)
-        joined = base[[on]].merge(df.drop(columns=['geometry']), on=on, how='left')
+        joined = base[[on]].merge(df.drop(columns=["geometry"]), on=on, how="left")
         vals = joined.select_dtypes(include=[np.number]).to_numpy()
         if vals.size == 0:
             continue
@@ -44,7 +47,7 @@ def aggregate(results: Dict[str, gpd.GeoDataFrame], *, on: str = "unit_id", meth
         agg = np.nanmax(stacked, axis=0)
 
     out = base.copy()
-    out['aggregated_value'] = agg
+    out["aggregated_value"] = agg
     return gpd.GeoDataFrame(out, crs=crs)
 
 
@@ -63,5 +66,3 @@ def summary(payload: gpd.GeoDataFrame) -> Dict[str, float]:
             "count": int(s.count()),
         }
     return stats
-
-

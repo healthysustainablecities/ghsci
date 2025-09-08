@@ -8,14 +8,14 @@ import {
   Button,
   Stack,
   Typography,
-  useTheme,
   useMediaQuery,
+  useTheme,
 } from '@mui/material';
 import { useCommonToasts } from '../../../hooks/useCommonToasts';
 import {
+  ADVANCED_TOAST_ACTIONS,
   COMMON_TOAST_ACTIONS,
   OPERATION_TOAST_ACTIONS,
-  ADVANCED_TOAST_ACTIONS,
   type ToastActionButtonConfig,
 } from './ToastTypes';
 
@@ -73,8 +73,8 @@ function ToastActionGroup({ title, actions, toasts }: ToastActionGroupProps) {
               textTransform: 'none',
               borderColor: theme.palette.divider,
               '&:hover': {
-                borderColor: theme.palette.primary.main,
-                backgroundColor: theme.palette.primary.main + '08',
+                borderColor: theme.vars.palette.primary.main,
+                backgroundColor: `rgba(${theme.vars.palette.primary.mainChannel} / 0.08)`,
               },
             }}
           >
@@ -97,7 +97,7 @@ export function ToastActions() {
         p: theme.spacing(3),
         border: `1px solid ${theme.palette.divider}`,
         borderRadius: theme.shape.borderRadius,
-        backgroundColor: theme.palette.background.paper,
+        backgroundColor: theme.vars.palette.background.paper,
         boxShadow: theme.shadows[1],
         maxWidth: isMobile ? '100%' : theme.spacing(80),
         mx: 'auto',
@@ -173,19 +173,21 @@ export function ToastActions() {
             <Button
               variant="outlined"
               size="small"
-              onClick={() => toasts.showSuccessWithAction(
-                'Profile updated successfully!',
-                'View Profile',
-                () => toasts.showInfo('Navigating to profile view...')
-              )}
+              onClick={() =>
+                toasts.showSuccessWithAction(
+                  'Profile updated successfully!',
+                  'View Profile',
+                  () => toasts.showInfo('Navigating to profile view...')
+                )
+              }
               sx={{
                 minWidth: isMobile ? '100%' : 'auto',
                 justifyContent: 'flex-start',
                 textTransform: 'none',
                 borderColor: theme.palette.divider,
                 '&:hover': {
-                  borderColor: theme.palette.success.main,
-                  backgroundColor: theme.palette.success.main + '08',
+                  borderColor: theme.vars.palette.success.main,
+                  backgroundColor: `rgba(${theme.vars.palette.success.mainChannel} / 0.08)`,
                 },
               }}
             >
@@ -194,22 +196,20 @@ export function ToastActions() {
             <Button
               variant="outlined"
               size="small"
-              onClick={() => toasts.showToast(
-                'This is a custom positioned toast!',
-                'info',
-                {
+              onClick={() =>
+                toasts.showToast('This is a custom positioned toast!', 'info', {
                   position: { vertical: 'top', horizontal: 'center' },
                   autoHideDuration: 10000,
-                }
-              )}
+                })
+              }
               sx={{
                 minWidth: isMobile ? '100%' : 'auto',
                 justifyContent: 'flex-start',
                 textTransform: 'none',
                 borderColor: theme.palette.divider,
                 '&:hover': {
-                  borderColor: theme.palette.info.main,
-                  backgroundColor: theme.palette.info.main + '08',
+                  borderColor: theme.vars.palette.info.main,
+                  backgroundColor: `rgba(${theme.vars.palette.info.mainChannel} / 0.08)`,
                 },
               }}
             >
@@ -218,19 +218,21 @@ export function ToastActions() {
             <Button
               variant="outlined"
               size="small"
-              onClick={() => toasts.showToast(
-                'This toast will stay until you close it manually.',
-                'warning',
-                { persistent: true }
-              )}
+              onClick={() =>
+                toasts.showToast(
+                  'This toast will stay until you close it manually.',
+                  'warning',
+                  { persistent: true }
+                )
+              }
               sx={{
                 minWidth: isMobile ? '100%' : 'auto',
                 justifyContent: 'flex-start',
                 textTransform: 'none',
                 borderColor: theme.palette.divider,
                 '&:hover': {
-                  borderColor: theme.palette.warning.main,
-                  backgroundColor: theme.palette.warning.main + '08',
+                  borderColor: theme.vars.palette.warning.main,
+                  backgroundColor: `rgba(${theme.vars.palette.warning.mainChannel} / 0.08)`,
                 },
               }}
             >

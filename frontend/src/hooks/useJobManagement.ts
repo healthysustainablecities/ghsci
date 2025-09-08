@@ -12,10 +12,10 @@ export const useJobManagement = () => {
     try {
       // Clear tasks via REST API - delete all tasks one by one
       const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
-      
+
       // Get current tasks from cache to delete them
       const currentJobs = queryClient.getQueryData(getListJobsApiV1JobsGetQueryKey())?.data || [];
-      
+
       if (currentJobs.length === 0) {
         console.log('No tasks to clear');
         return true;
@@ -35,11 +35,11 @@ export const useJobManagement = () => {
 
       // Wait for all deletions to complete
       const results = await Promise.allSettled(deletePromises);
-      
+
       // Count successes and failures
       let successCount = 0;
       let failureCount = 0;
-      
+
       results.forEach((result: PromiseSettledResult<{ success: boolean; jobId: string; error?: unknown }>) => {
         if (result.status === 'fulfilled') {
           if (result.value.success) {
@@ -53,12 +53,12 @@ export const useJobManagement = () => {
       });
 
       console.log(`Task clearing completed: ${successCount} deleted, ${failureCount} failed`);
-      
+
       // Invalidate the React Query cache for tasks to trigger a fresh fetch
-      queryClient.invalidateQueries({ 
-        queryKey: getListJobsApiV1JobsGetQueryKey() 
+      queryClient.invalidateQueries({
+        queryKey: getListJobsApiV1JobsGetQueryKey()
       });
-      
+
       return { successCount, failureCount };
     } catch (error) {
       console.error('Failed to clear task list:', error);

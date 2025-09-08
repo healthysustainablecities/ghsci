@@ -34,5 +34,3 @@ population_processing:
 osm:
   extract_file: extract.pbf
   pois_file: osm_pois_definition.csv
-
-

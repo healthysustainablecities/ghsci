@@ -18,19 +18,28 @@ def embed_metadata(layer: Layer, policy: str = "standard") -> Any:
         return layer.data
 
     payload = layer.data
-    metadata = layer.metadata if policy == "full" else {k: v for k, v in layer.metadata.items() if k in set(
-        [
-            "source",
-            "dataset_version",
-            "year",
-            "resolution",
-            "source_url",
-            "license",
-            "parameters",
-            "crs",
-            "created_at",
-        ]
-    )}
+    metadata = (
+        layer.metadata
+        if policy == "full"
+        else {
+            k: v
+            for k, v in layer.metadata.items()
+            if k
+            in set(
+                [
+                    "source",
+                    "dataset_version",
+                    "year",
+                    "resolution",
+                    "source_url",
+                    "license",
+                    "parameters",
+                    "crs",
+                    "created_at",
+                ]
+            )
+        }
+    )
 
     return attach_layer_metadata(payload, metadata)
 
@@ -42,5 +51,3 @@ def serialize_metadata(layer: Layer) -> dict:
 
 
 __all__ = ["embed_metadata", "serialize_metadata"]
-
-

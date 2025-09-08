@@ -6,11 +6,12 @@ Simple, direct functions for PBF and OSMnx data loading/storage.
 
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
 import geopandas as gpd
 import pandas as pd
 
 from ..datasources import load
-from ..storage.backends import StorageBackend, DuckDBBackend
+from ..storage.backends import DuckDBBackend, StorageBackend
 
 
 def store_pbf(
@@ -25,7 +26,7 @@ def store_pbf(
     **kwargs,
 ) -> Dict[str, Any]:
     """Load PBF file and store in DuckDB.
-    
+
     Args:
         pbf_path: Path to PBF file
         backend: DuckDB backend instance (creates new if None)
@@ -36,23 +37,27 @@ def store_pbf(
         bounds: Spatial bounds [minx, miny, maxx, maxy]
         crs: Target CRS for transformation
         **kwargs: Additional parameters for PBF loading
-        
+
     Returns:
         Dict with storage results and summary
     """
     if pbf_path is None:
         raise ValueError("pbf_path is required")
-    
+
     if not Path(pbf_path).exists():
         raise FileNotFoundError(f"PBF file not found: {pbf_path}")
-    
+
     gdf = load(pbf_path, format="pbf", tags=tags, bounds=bounds, crs=crs, **kwargs)
-    
-    if gdf is None or (hasattr(gdf, 'empty') and gdf.empty):
-        return {"tables": {}, "rows": 0, "summary": {"total_features": 0, "tables": [], "status": "No data found"}}
-    
+
+    if gdf is None or (hasattr(gdf, "empty") and gdf.empty):
+        return {
+            "tables": {},
+            "rows": 0,
+            "summary": {"total_features": 0, "tables": [], "status": "No data found"},
+        }
+
     backend = backend or DuckDBBackend()
-    
+
     if strategy == "single_table":
         table = table_name or "osm_features"
         backend.store(gdf, table)
@@ -62,10 +67,10 @@ def store_pbf(
             "summary": {
                 "total_features": len(gdf),
                 "tables": [table],
-                "status": "Success"
-            }
+                "status": "Success",
+            },
         }
-    
+
     elif strategy == "split_by_type":
         prefix = table_prefix or "osm"
         results = {}
@@ -74,7 +79,7 @@ def store_pbf(
             table = f"{prefix}_{geom_type.lower()}"
             backend.store(subset, table)
             results[table] = len(subset)
-        
+
         total = sum(results.values())
         return {
             "tables": results,
@@ -82,10 +87,10 @@ def store_pbf(
             "summary": {
                 "total_features": total,
                 "tables": list(results.keys()),
-                "status": "Success"
-            }
+                "status": "Success",
+            },
         }
-    
+
     else:
         raise ValueError(f"Unknown strategy: {strategy}")
 
@@ -103,7 +108,7 @@ def store_place(
     **kwargs,
 ) -> Dict[str, Any]:
     """Load OSM data from Overpass API and store in DuckDB.
-    
+
     Args:
         place: Place name (e.g., "Turin, Italy")
         backend: DuckDB backend instance (creates new if None)
@@ -114,16 +119,22 @@ def store_place(
         bounds: Spatial bounds [minx, miny, maxx, maxy]
         crs: Target CRS for transformation
         **kwargs: Additional parameters for OSMnx loading
-        
+
     Returns:
         Dict with storage results and summary
     """
-    gdfs = load(place, format="osmnx_features", tags=tags, bounds=bounds, crs=crs, **kwargs)
-    
+    gdfs = load(
+        place, format="osmnx_features", tags=tags, bounds=bounds, crs=crs, **kwargs
+    )
+
     # Standard empty check using same logic as store_pbf
-    if gdfs is None or (hasattr(gdfs, 'empty') and gdfs.empty):
-        return {"tables": {}, "rows": 0, "summary": {"total_features": 0, "tables": [], "status": "No data found"}}
-    
+    if gdfs is None or (hasattr(gdfs, "empty") and gdfs.empty):
+        return {
+            "tables": {},
+            "rows": 0,
+            "summary": {"total_features": 0, "tables": [], "status": "No data found"},
+        }
+
     # Handle both dict and single GeoDataFrame cases
     if isinstance(gdfs, dict):
         # Multiple feature types - flatten to single GeoDataFrame for consistent handling
@@ -131,21 +142,32 @@ def store_place(
         for feature_type, gdf in gdfs.items():
             if gdf is not None and not gdf.empty:
                 gdf = gdf.copy()
-                gdf['feature_type'] = feature_type
+                gdf["feature_type"] = feature_type
                 all_data.append(gdf)
-        
+
         if not all_data:
-            return {"tables": {}, "rows": 0, "summary": {"total_features": 0, "tables": [], "status": "No data found"}}
-        
+            return {
+                "tables": {},
+                "rows": 0,
+                "summary": {
+                    "total_features": 0,
+                    "tables": [],
+                    "status": "No data found",
+                },
+            }
+
         # Combine all data into single GeoDataFrame
-        combined_gdf = gpd.GeoDataFrame(pd.concat(all_data, ignore_index=True), crs=all_data[0].crs if all_data else None)
+        combined_gdf = gpd.GeoDataFrame(
+            pd.concat(all_data, ignore_index=True),
+            crs=all_data[0].crs if all_data else None,
+        )
     else:
         # Single GeoDataFrame
         combined_gdf = gdfs
-    
+
     # Now use the same storage logic as store_pbf
     backend = backend or DuckDBBackend()
-    
+
     if strategy == "single_table":
         table = table_name or "osm_features"
         backend.store(combined_gdf, table)
@@ -155,14 +177,14 @@ def store_place(
             "summary": {
                 "total_features": len(combined_gdf),
                 "tables": [table],
-                "status": "Success"
-            }
+                "status": "Success",
+            },
         }
-    
+
     elif strategy == "split_by_type":
         prefix = table_prefix or "osm"
         results = {}
-        
+
         if isinstance(gdfs, dict):
             # Use OSMnx feature types for table naming
             for feature_type, gdf in gdfs.items():
@@ -177,7 +199,7 @@ def store_place(
                 table = f"{prefix}_{geom_type.lower()}"
                 backend.store(subset, table)
                 results[table] = len(subset)
-        
+
         total = sum(results.values())
         return {
             "tables": results,
@@ -185,11 +207,9 @@ def store_place(
             "summary": {
                 "total_features": total,
                 "tables": list(results.keys()),
-                "status": "Success"
-            }
+                "status": "Success",
+            },
         }
-    
+
     else:
         raise ValueError(f"Unknown strategy: {strategy}")
-
-

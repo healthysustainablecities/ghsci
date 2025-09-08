@@ -4,11 +4,11 @@
  */
 
 import type { Feature, Polygon, MultiPolygon } from 'geojson';
-import type { 
-  NominatimResponse, 
-  NominatimSearchResult, 
-  ProcessedPlace, 
-  PlaceSearchResult 
+import type {
+  NominatimResponse,
+  NominatimSearchResult,
+  ProcessedPlace,
+  PlaceSearchResult
 } from './types';
 
 /**
@@ -16,14 +16,14 @@ import type {
  */
 export function isRelevantPlace(result: NominatimSearchResult): boolean {
   const props = result.properties || {};
-  
+
   // Accept if it has polygon geometry and is a relevant place type
-  const hasRelevantClass = 
-    props.class === 'boundary' || 
+  const hasRelevantClass =
+    props.class === 'boundary' ||
     props.class === 'place' ||
     props.class === undefined; // Accept undefined class if type is relevant
-  
-  const hasRelevantType = 
+
+  const hasRelevantType =
     props.type === 'administrative' ||
     props.type === 'city' ||
     props.type === 'town' ||
@@ -31,11 +31,11 @@ export function isRelevantPlace(result: NominatimSearchResult): boolean {
     props.type === 'municipality' ||
     props.type === 'state' ||
     props.type === 'country';
-  
-  const hasPolygonGeometry = 
-    result.geometry?.type === 'Polygon' || 
+
+  const hasPolygonGeometry =
+    result.geometry?.type === 'Polygon' ||
     result.geometry?.type === 'MultiPolygon';
-  
+
   return hasRelevantClass && hasRelevantType && hasPolygonGeometry;
 }
 
@@ -49,21 +49,21 @@ export function processPlaceNames(result: NominatimSearchResult): {
   rawDisplayName: string;
 } {
   const props = result.properties || {};
-  
+
   // Extract names from various sources
-  const nameDetails = (result as unknown as Record<string, unknown>)['nameDetails'] || 
+  const nameDetails = (result as unknown as Record<string, unknown>)['nameDetails'] ||
                      props.namedetails as Record<string, string> | undefined;
-  
+
   const localName = (props.name as string) || '';
   const englishName = (nameDetails as Record<string, string>)?.['name:en'] || '';
   const rawDisplayName = (props.display_name as string) || '';
-  
+
   // Create best display name - prefer local name, show English in parentheses if different
   let displayName = localName || englishName || rawDisplayName;
   if (localName && englishName && localName !== englishName && !rawDisplayName.includes(englishName)) {
     displayName = `${localName} (${englishName})`;
   }
-  
+
   return {
     localName,
     englishName,
@@ -78,14 +78,14 @@ export function processPlaceNames(result: NominatimSearchResult): {
 export function processPlace(result: NominatimSearchResult): ProcessedPlace {
   const { localName, englishName, displayName, rawDisplayName } = processPlaceNames(result);
   const props = result.properties || {};
-  
+
   // Generate OSM ID for boundary lookup
   let osmId: string | undefined;
   if (props.osm_type && props.osm_id) {
     const prefix = props.osm_type === 'relation' ? 'R' : props.osm_type === 'way' ? 'W' : 'N';
     osmId = `${prefix}${props.osm_id}`;
   }
-  
+
   return {
     feature: result,
     displayName,
@@ -102,20 +102,20 @@ export function processPlace(result: NominatimSearchResult): ProcessedPlace {
  */
 export function processSearchResults(response: NominatimResponse): ProcessedPlace[] {
   const relevantResults = (response.features || []).filter(isRelevantPlace);
-  
+
   // Process each result and deduplicate by display name
   const processed: ProcessedPlace[] = [];
   const seen = new Set<string>();
-  
+
   for (const result of relevantResults) {
     const place = processPlace(result);
-    
+
     if (!seen.has(place.displayName)) {
       seen.add(place.displayName);
       processed.push(place);
     }
   }
-  
+
   return processed;
 }
 
@@ -124,7 +124,7 @@ export function processSearchResults(response: NominatimResponse): ProcessedPlac
  */
 export function toGeoJsonFeature(place: ProcessedPlace): Feature<Polygon | MultiPolygon> {
   const feature = place.feature;
-  
+
   // Ensure the properties include our processed names
   const enhancedProperties = {
     ...feature.properties,
@@ -132,7 +132,7 @@ export function toGeoJsonFeature(place: ProcessedPlace): Feature<Polygon | Multi
     originalName: place.localName,
     englishName: place.englishName,
   };
-  
+
   return {
     type: 'Feature',
     geometry: feature.geometry as Polygon | MultiPolygon,
@@ -145,7 +145,7 @@ export function toGeoJsonFeature(place: ProcessedPlace): Feature<Polygon | Multi
  */
 export function filterPolygonResults(response: NominatimResponse): NominatimSearchResult[] {
   return (response.features || []).filter(
-    (result): result is NominatimSearchResult => 
+    (result): result is NominatimSearchResult =>
       result.geometry?.type === 'Polygon' || result.geometry?.type === 'MultiPolygon'
   );
 }

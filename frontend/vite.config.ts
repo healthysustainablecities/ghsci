@@ -1,6 +1,6 @@
-import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import { defineConfig } from 'vite';
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -21,6 +21,15 @@ export default defineConfig({
     port: 3000,
     open: true,
     host: true,
+    proxy: {
+      // Proxy API requests to the FastAPI backend during development
+      '/api/v1': {
+        target: 'http://localhost:8000',
+        changeOrigin: true,
+        ws: true,
+        // No path rewrite: keep /api/v1 exactly as-is
+      },
+    },
   },
   build: {
     outDir: 'dist',

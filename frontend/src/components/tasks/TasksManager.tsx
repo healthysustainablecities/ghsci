@@ -1,20 +1,33 @@
-import { useState, useCallback, useEffect, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { useListJobsApiV1JobsGet, useListIndicatorsApiV1IndicatorsGet, useRunIndicatorApiV1IndicatorsIndicatorIdRunPost, useCancelJobApiV1JobsJobIdDelete } from '../../generated/api';
-import { Paper, Typography, List, Box, Stack, IconButton, Divider, ButtonGroup } from '@mui/material';
 import {
   DeleteSweep as DeleteSweepIcon,
   Refresh as RefreshIcon,
 } from '@mui/icons-material';
+import {
+  Box,
+  Button,
+  ButtonGroup,
+  Divider,
+  List,
+  Paper,
+  Stack,
+  Tooltip,
+  Typography,
+} from '@mui/material';
+import type { JobResponse, RunIndicatorRequest } from '../../generated/api';
+import {
+  useCancelJobApiV1JobsJobIdDelete,
+  useListIndicatorsApiV1IndicatorsGet,
+  useListJobsApiV1JobsGet,
+  useRunIndicatorApiV1IndicatorsIndicatorIdRunPost,
+} from '../../generated/api';
 import { useCommonToasts } from '../../hooks/useCommonToasts';
 import { TaskListItem } from './TaskListItem';
-import type { JobResponse } from '../../generated/api';
 
 interface TasksManagerProps {
-  onAddTask?: (
-    addTaskFn: (indicatorId: string, place: string) => void
-  ) => void;
+  onAddTask?: (addTaskFn: (indicatorId: string, place: string) => void) => void;
 }
 
 export default function TasksManager({ onAddTask }: TasksManagerProps) {
@@ -38,6 +51,10 @@ export default function TasksManager({ onAddTask }: TasksManagerProps) {
   });
 
   const toasts = useCommonToasts();
+  const toastsRef = useRef(toasts);
+  useEffect(() => {
+    toastsRef.current = toasts;
+  }, [toasts]);
 
   // Get indicators data for looking up names
   const indicatorsQuery = useListIndicatorsApiV1IndicatorsGet();
@@ -48,7 +65,12 @@ export default function TasksManager({ onAddTask }: TasksManagerProps) {
 
   // Mutation hooks
   const cancelJobMutation = useCancelJobApiV1JobsJobIdDelete();
-  const runIndicatorMutation = useRunIndicatorApiV1IndicatorsIndicatorIdRunPost();
+  const runIndicatorMutation =
+    useRunIndicatorApiV1IndicatorsIndicatorIdRunPost();
+  const runIndicatorRef = useRef(runIndicatorMutation.mutateAsync);
+  useEffect(() => {
+    runIndicatorRef.current = runIndicatorMutation.mutateAsync;
+  }, [runIndicatorMutation.mutateAsync]);
 
   // Helper function to get indicator name by ID
   const getIndicatorName = useCallback(
@@ -73,7 +95,23 @@ export default function TasksManager({ onAddTask }: TasksManagerProps) {
   // Initialize jobs from REST API
   useEffect(() => {
     if (restData?.data) {
-      setMergedJobs(restData.data);
+      setMergedJobs(prev => {
+        // Preserve optimistic jobs (temporary IDs) and merge with server data by ID
+        const optimistic = prev.filter(j => j.id?.startsWith('temp-'));
+        const byId = new Map<string, JobResponse>();
+
+        for (const j of restData.data) byId.set(j.id, j);
+        for (const j of optimistic) if (!byId.has(j.id)) byId.set(j.id, j);
+
+        const combined = Array.from(byId.values());
+        combined.sort((a, b) => {
+          const aTime = new Date(a.createdAt ?? a.modifiedAt ?? 0).getTime();
+          const bTime = new Date(b.createdAt ?? b.modifiedAt ?? 0).getTime();
+          return bTime - aTime; // newest first
+        });
+
+        return combined;
+      });
     }
   }, [restData]);
 
@@ -100,35 +138,36 @@ export default function TasksManager({ onAddTask }: TasksManagerProps) {
       setMergedJobs(prev => [optimisticJob, ...prev]);
 
       try {
-        console.log(
-          `🚀 Submitting indicator run for ${indicatorId} with place: ${place}`
-        );
+        if (import.meta.env.DEV) {
+          console.log(
+            `🚀 Submitting indicator run for ${indicatorId} with place: ${place}`
+          );
+        }
 
         // Prepare the request body exactly as in Python CLI
-        const layers: any =
+        const layers: RunIndicatorRequest['layers'] =
           indicatorId === 'way_length'
             ? {
                 'street-network': {
-                  source_type: 'service' as const,
+                  source_type: 'service',
                   query: { place, network_type: 'walk' },
                 },
               }
             : {
                 population: {
-                  source_type: 'service' as const,
+                  source_type: 'service',
                   query: { place },
                 },
               };
 
-        const requestData: any = {
-          parameters: {},
-          layers,
-        };
+        const requestData: RunIndicatorRequest = { parameters: {}, layers };
 
-        console.log('📤 Request body:', JSON.stringify(requestData, null, 2));
+        if (import.meta.env.DEV) {
+          console.log('📤 Request body:', JSON.stringify(requestData, null, 2));
+        }
 
         // Try different parameter names based on the generated API
-        const response = await runIndicatorMutation.mutateAsync({
+        const response = await runIndicatorRef.current({
           indicatorId,
           data: requestData, // Changed from requestBody to data
         });
@@ -146,34 +185,32 @@ export default function TasksManager({ onAddTask }: TasksManagerProps) {
                 : job
             )
           );
-          // Invalidate results list so ResultsMap refreshes when new outputs land
-          try {
-            // orval exposes the query key helper; but we can use the path key as well
-            queryClient.invalidateQueries({ queryKey: ['/api/v1/results'] });
-          } catch {}
+          // Invalidate results list so ResultsMapViewer refreshes when new outputs land
+          // Invalidate results list so ResultsMapViewer refreshes when new outputs land
+          queryClient.invalidateQueries({ queryKey: ['/api/v1/results'] });
         } else {
           console.warn('⚠️ No jobId in response:', response);
-          toasts.showWarning('Task submitted but no job ID returned');
+          toastsRef.current.showWarning(
+            'Task submitted but no job ID returned'
+          );
         }
       } catch (error) {
         console.error('❌ Failed to submit indicator run:', error);
 
         // Remove optimistic job on error
         setMergedJobs(prev => prev.filter(job => job.id !== tempId));
-
-        
+        toastsRef.current.showError('Failed to submit indicator run');
       }
     },
-    [runIndicatorMutation, toasts, refetchJobs]
+    [queryClient]
   );
 
   // Stable reference to addTask function - only update when onAddTask prop changes
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (onAddTask) {
       onAddTask(addTask);
     }
-  }, [onAddTask]); // Remove addTask from dependencies to prevent infinite loop
+  }, [onAddTask, addTask]);
 
   const handleJobSelect = useCallback(
     (jobId: string) => {
@@ -247,33 +284,41 @@ export default function TasksManager({ onAddTask }: TasksManagerProps) {
 
   return (
     <Paper sx={{ p: 3, boxShadow: 0 }}>
-      <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 2 }}>
-        <Typography variant="h6" component="h2">
-          Tasks Monitoring
-        </Typography>
-
+      <Stack direction="row" spacing={2} mb={2}>
         <Stack
           direction="row"
           spacing={1}
-          alignItems="center"
-          sx={{ ml: 'auto' }}
+          flexGrow={1}
+          justifyContent="flex-end"
         >
-          <ButtonGroup size="small" variant="outlined">
-            <IconButton
-              size="small"
-              onClick={handleRefresh}
-              title="Refresh task list"
-            >
-              <RefreshIcon />
-            </IconButton>
-            <IconButton
-              size="small"
-              onClick={handleClearJobs}
-              disabled={mergedJobs.length === 0}
-              title="Clear all tasks"
-            >
-              <DeleteSweepIcon />
-            </IconButton>
+          <ButtonGroup
+            size="small"
+            variant="outlined"
+            aria-label="Tasks actions"
+          >
+            <Tooltip title="Refresh" placement="top">
+              <span style={{ display: 'inline-flex' }}>
+                <Button
+                  onClick={handleRefresh}
+                  aria-label="Refresh"
+                  sx={{ minWidth: 0, color: 'text.primary' }}
+                >
+                  <RefreshIcon fontSize="small" />
+                </Button>
+              </span>
+            </Tooltip>
+            <Tooltip title="Clear all" placement="top">
+              <span style={{ display: 'inline-flex' }}>
+                <Button
+                  onClick={handleClearJobs}
+                  disabled={mergedJobs.length === 0}
+                  aria-label="Clear all"
+                  sx={{ minWidth: 0, color: 'text.primary' }}
+                >
+                  <DeleteSweepIcon fontSize="small" />
+                </Button>
+              </span>
+            </Tooltip>
           </ButtonGroup>
         </Stack>
       </Stack>
@@ -284,32 +329,39 @@ export default function TasksManager({ onAddTask }: TasksManagerProps) {
         </Box>
       ) : mergedJobs.length === 0 ? (
         <Box sx={{ p: 2, textAlign: 'center' }}>
-          <Typography color="text.secondary">
-            No tasks found (mergedJobs length: {mergedJobs.length})
-          </Typography>
+          <Typography color="text.secondary">No tasks found</Typography>
         </Box>
       ) : (
         <List sx={{ width: '100%' }}>
-          {mergedJobs.slice(0, MAX_DISPLAY_JOBS).map((job, index: number) => {
-            const indicatorName = getIndicatorName(job.indicator_id);
+          {[...mergedJobs]
+            .sort((a, b) => {
+              const aTime = new Date(
+                a.createdAt ?? a.modifiedAt ?? 0
+              ).getTime();
+              const bTime = new Date(
+                b.createdAt ?? b.modifiedAt ?? 0
+              ).getTime();
+              return bTime - aTime;
+            })
+            .slice(0, MAX_DISPLAY_JOBS)
+            .map((job, index, arr) => {
+              const indicatorName = getIndicatorName(job.indicator_id);
 
-            return (
-              <Box key={`${job.id}-${index}`}>
-                <TaskListItem
-                  job={job}
-                  selected={selectedJobId === job.id}
-                  showDivider={false}
-                  onSelect={handleJobSelect}
-                  indicatorName={indicatorName}
-                />
+              return (
+                <Box key={job.id}>
+                  <TaskListItem
+                    job={job}
+                    selected={selectedJobId === job.id}
+                    showDivider={false}
+                    onSelect={handleJobSelect}
+                    indicatorName={indicatorName}
+                  />
 
-                {/* Add divider between jobs */}
-                {index < Math.min(mergedJobs.length, MAX_DISPLAY_JOBS) - 1 && (
-                  <Divider sx={{ my: 2 }} />
-                )}
-              </Box>
-            );
-          })}
+                  {/* Add divider between jobs */}
+                  {index < arr.length - 1 && <Divider sx={{ my: 2 }} />}
+                </Box>
+              );
+            })}
         </List>
       )}
     </Paper>

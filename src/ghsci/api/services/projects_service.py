@@ -1,36 +1,326 @@
-"""Projects service layer."""
+import json
+import uuid
+from datetime import datetime, timezone
+from typing import List, Optional
 
-from typing import List, Dict, Any
-from ghsci.api.models import ProjectResponse, ProjectCreateRequest, ProjectUpdateRequest
+from ghsci.api.models import (
+    ProjectCreateRequest,
+    ProjectRegion,
+    ProjectResponse,
+    ProjectUpdateRequest,
+)
+from ghsci.settings import settings
+from ghsci.spatial.storage.connection_manager import (
+    configure_connection,
+    execute,
+    execute_write,
+)
 
 
 class ProjectsService:
-    """Service for managing projects."""
-    
     def __init__(self):
-        pass
-    
-    async def list_projects(self) -> List[ProjectResponse]:
-        """List all projects."""
-        # TODO: Implement actual project listing
-        return []
-    
-    async def get_project(self, project_name: str) -> ProjectResponse:
-        """Get project by name."""
-        # TODO: Implement actual project retrieval
-        raise ValueError(f"Project {project_name} not found")
-    
+        # Configure the connection using the connection manager
+        configure_connection(
+            "projects",
+            db_url=str(settings.core.db_url),
+            max_memory="2GB",
+            threads=2,
+            auto_load_spatial=True,
+        )
+
+        # Set DuckDB timezone to UTC to avoid timezone confusion
+        try:
+            execute("SET TimeZone='UTC'", name="projects")
+        except Exception as e:
+            print(f"WARNING: Could not set DuckDB timezone to UTC: {e}")
+        self.table = "projects"
+
+    async def _ensure_connection_healthy(self):
+        """Check if database connection is available and healthy."""
+        try:
+            # Simple health check - try to execute a lightweight query
+            result = execute("SELECT 1", name="projects", fetchdf=True)
+            print(
+                f"DEBUG: DB connection healthy for projects (URL: {settings.core.db_url})"
+            )
+            return True
+        except Exception as e:
+            import os
+
+            print(
+                f"ERROR: Database connection health check failed for projects. URL: {settings.core.db_url}. Error: {e}"
+            )
+            if "lock" in str(e).lower():
+                print(
+                    f"DEBUG: Potential lock holder PID from error: extract if possible, e.g., via lsof or ps"
+                )
+            return False
+
+    def _ensure_no_paths(self, obj):
+        """Recursively convert any Path objects to strings to avoid DuckDB errors."""
+        if isinstance(obj, dict):
+            return {k: self._ensure_no_paths(v) for k, v in obj.items()}
+        elif isinstance(obj, list):
+            return [self._ensure_no_paths(item) for item in obj]
+        elif hasattr(
+            obj, "__fspath__"
+        ):  # Check if it's a path-like object (Path, str, etc.)
+            return str(obj)
+        else:
+            return obj
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        """GUARANTEED cleanup - always called even on exceptions."""
+        try:
+            # Force cleanup any active connections
+            if hasattr(self, "_active_connection"):
+                self._active_connection.close()
+                self._active_connection = None
+        except Exception as cleanup_error:
+            # Log cleanup errors but don't suppress the original exception
+            print(f"ERROR: Error during connection cleanup: {cleanup_error}")
+
+        # Always re-raise the original exception if there was one
+        if exc_type is not None:
+            return False  # Re-raise the exception
+        return True
+
     async def create_project(self, request: ProjectCreateRequest) -> ProjectResponse:
-        """Create a new project."""
-        # TODO: Implement actual project creation
-        raise NotImplementedError("Project creation not implemented")
-    
-    async def update_project(self, project_name: str, request: ProjectUpdateRequest) -> ProjectResponse:
-        """Update an existing project."""
-        # TODO: Implement actual project update
-        raise NotImplementedError("Project update not implemented")
-    
-    async def delete_project(self, project_name: str) -> bool:
-        """Delete a project."""
-        # TODO: Implement actual project deletion
-        raise NotImplementedError("Project deletion not implemented")
+        """Create a new project with validation."""
+        # VALIDATION: Ensure new projects have proper initial state
+        if not request.name or len(request.name.strip()) == 0:
+            raise ValueError(f"Project name cannot be empty for {request.name}")
+
+        now = datetime.now(timezone.utc)
+        project_id = str(uuid.uuid4())  # Generate UUID for ID
+        safe_metadata = self._ensure_no_paths(request.metadata or {})
+        safe_parameters = self._ensure_no_paths(request.parameters or {})
+        safe_tags = request.tags or []
+
+        sql = f"""
+        INSERT INTO {self.table} (
+            id, name, description, region, indicators, tags, metadata, parameters, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """
+        execute_write(
+            sql,
+            (
+                project_id,
+                request.name,
+                request.description,
+                json.dumps(request.region.model_dump()),
+                json.dumps(request.indicators),
+                json.dumps(safe_tags),
+                json.dumps(safe_metadata),
+                json.dumps(safe_parameters),
+                now,
+            ),
+            name="projects",
+        )
+
+        # Return the created project
+        created_project = ProjectResponse(
+            name=request.name,
+            description=request.description,
+            region=request.region,
+            indicators=request.indicators,
+            tags=safe_tags,
+            metadata=safe_metadata,
+            parameters=safe_parameters,
+            createdAt=now,
+        )
+        return created_project
+
+    async def get_project(self, name: str) -> Optional[ProjectResponse]:
+        """Get project by name with guaranteed connection cleanup."""
+        if not await self._ensure_connection_healthy():
+            print(f"ERROR: Cannot get project: database connection unhealthy")
+            raise RuntimeError("Database connection unavailable")
+
+        try:
+            sql = f"SELECT * FROM {self.table} WHERE name = ?"
+            result = execute(sql, (name,), name="projects", fetchdf=True)
+
+            if result.empty:
+                return None
+
+            row = result.iloc[0]
+            return self._row_to_project(row)
+
+        except Exception as e:
+            print(f"ERROR: Failed to get project {name}: {e}")
+            raise
+
+    async def list_projects(self) -> List[ProjectResponse]:
+        """List all projects with guaranteed connection cleanup."""
+        if not await self._ensure_connection_healthy():
+            print(f"ERROR: Cannot list projects: database connection unhealthy")
+            raise RuntimeError("Database connection unavailable")
+
+        try:
+            sql = f"SELECT * FROM {self.table} ORDER BY created_at DESC"
+            result = execute(sql, name="projects", fetchdf=True)
+            return [self._row_to_project(result.iloc[i]) for i in range(len(result))]
+
+        except Exception as e:
+            print(f"ERROR: Failed to list projects: {e}")
+            raise
+
+    async def update_project(
+        self, name: str, update: ProjectUpdateRequest
+    ) -> Optional[ProjectResponse]:
+        """Update project with validation for partial updates."""
+        # VALIDATION: Ensure at least one field to update
+        if not any(
+            [
+                update.description is not None,
+                update.region is not None,
+                update.indicators is not None,
+                update.tags is not None,
+                update.metadata is not None,
+                update.parameters is not None,
+            ]
+        ):
+            raise ValueError(f"No fields to update for project {name}")
+
+        # Get existing project first
+        existing = await self.get_project(name)
+        if not existing:
+            return None
+
+        # Merge updates
+        updated_description = (
+            update.description
+            if update.description is not None
+            else existing.description
+        )
+        updated_region = (
+            update.region.model_dump()
+            if update.region is not None
+            else existing.region.model_dump()
+        )
+        updated_indicators = (
+            update.indicators if update.indicators is not None else existing.indicators
+        )
+        updated_tags = update.tags if update.tags is not None else existing.tags
+        updated_metadata = self._ensure_no_paths(update.metadata or existing.metadata)
+        updated_parameters = self._ensure_no_paths(
+            update.parameters or existing.parameters
+        )
+        updated_modified_at = datetime.now(timezone.utc)
+
+        safe_metadata = json.dumps(updated_metadata)
+        safe_parameters = json.dumps(updated_parameters)
+        safe_tags = json.dumps(updated_tags)
+
+        sql = f"""
+        UPDATE {self.table} SET
+            description=?, region=?, indicators=?, tags=?, metadata=?, parameters=?, created_at=created_at
+        WHERE name=?
+        """
+        execute_write(
+            sql,
+            (
+                updated_description,
+                json.dumps(updated_region),
+                json.dumps(updated_indicators),
+                safe_tags,
+                safe_metadata,
+                safe_parameters,
+                name,
+            ),
+            name="projects",
+        )
+
+        # Return updated project
+        updated_project = ProjectResponse(
+            name=name,
+            description=updated_description,
+            region=ProjectRegion(**updated_region),
+            indicators=updated_indicators,
+            tags=updated_tags,
+            metadata=updated_metadata,
+            parameters=updated_parameters,
+            createdAt=existing.createdAt,
+        )
+        return updated_project
+
+    async def delete_project(self, name: str) -> bool:
+        """Delete project with guaranteed connection cleanup."""
+        if not await self._ensure_connection_healthy():
+            print(f"ERROR: Cannot delete project: database connection unhealthy")
+            raise RuntimeError("Database connection unavailable")
+
+        try:
+            sql = f"DELETE FROM {self.table} WHERE name = ?"
+            execute_write(sql, (name,), name="projects")
+            return True
+
+        except Exception as e:
+            print(f"ERROR: Failed to delete project {name}: {e}")
+            raise
+
+    def _row_to_project(self, row) -> ProjectResponse:
+        """Convert database row to ProjectResponse model."""
+
+        def convert_value(value):
+            """Convert pandas types to Python types."""
+            from datetime import datetime, timezone
+
+            import numpy as np
+            import pandas as pd
+
+            # Handle pandas NaT (Not a Time)
+            if pd.isna(value):
+                return None
+
+            # Handle pandas Timestamp
+            if hasattr(value, "to_pydatetime"):
+                dt = value.to_pydatetime()
+                # Always ensure timezone-aware UTC datetimes
+                if dt is not None:
+                    if dt.tzinfo is None:
+                        # If naive, assume it's UTC and make it explicit
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    else:
+                        # If already timezone-aware, convert to UTC
+                        dt = dt.astimezone(timezone.utc)
+                return dt
+
+            # Handle numpy types
+            if isinstance(value, np.floating):
+                return float(value)
+            if isinstance(value, np.integer):
+                return int(value)
+
+            # Return as-is for other types (str, None, etc.)
+            return value
+
+        try:
+            # Parse JSON fields
+            region_data = json.loads(row["region"]) if row["region"] else {}
+            indicators_data = json.loads(row["indicators"]) if row["indicators"] else []
+            tags_data = json.loads(row["tags"]) if row["tags"] else []
+            metadata_data = json.loads(row["metadata"]) if row["metadata"] else {}
+            parameters_data = json.loads(row["parameters"]) if row["parameters"] else {}
+
+            project = ProjectResponse(
+                name=row["name"],
+                description=row["description"],
+                region=ProjectRegion(**region_data),
+                indicators=indicators_data,
+                tags=tags_data,
+                metadata=metadata_data,
+                parameters=parameters_data,
+                createdAt=convert_value(row["created_at"]),
+            )
+            return project
+        except Exception as e:
+            print(f"DEBUG: Exception in _row_to_project: {type(e).__name__}: {e}")
+            import traceback
+
+            traceback.print_exc()
+            raise

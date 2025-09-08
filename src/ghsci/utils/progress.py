@@ -24,6 +24,7 @@ from typing import Any, Iterator, Optional, Protocol
 def _is_rich_available() -> bool:
     try:
         import rich  # noqa: F401
+
         return True
     except ImportError:
         return False
@@ -32,6 +33,7 @@ def _is_rich_available() -> bool:
 def _is_tqdm_available() -> bool:
     try:
         import tqdm  # noqa: F401
+
         return True
     except ImportError:
         return False
@@ -43,24 +45,25 @@ _TQDM_AVAILABLE = _is_tqdm_available()
 
 # Progress Counter Protocol
 class ProgressCounter(Protocol):
-    def update(self, n: int = 1, note: Optional[str] = None) -> None: ...
-    def finish(self) -> None: ...
+    def update(self, n: int = 1, note: Optional[str] = None) -> None:
+        ...
+
+    def finish(self) -> None:
+        ...
 
 
 # Rich Implementation
 if _RICH_AVAILABLE:
-    from rich.progress import (
-        Progress as _RichProgress,
-        BarColumn,
-        TimeElapsedColumn, 
-        TimeRemainingColumn,
-        SpinnerColumn,
-        TextColumn,
-        MofNCompleteColumn,
-        TaskProgressColumn,
-    )
     from rich.console import Console as _RichConsole
-
+    from rich.progress import BarColumn, MofNCompleteColumn
+    from rich.progress import Progress as _RichProgress
+    from rich.progress import (
+        SpinnerColumn,
+        TaskProgressColumn,
+        TextColumn,
+        TimeElapsedColumn,
+        TimeRemainingColumn,
+    )
 
     class _RichCounter:
         def __init__(self, total: Optional[int], desc: str, unit: str):
@@ -78,16 +81,15 @@ if _RICH_AVAILABLE:
             self._progress.start()
             self._task_id = self._progress.add_task(desc, total=total)
             self._base_desc = desc
-            
+
         def update(self, n: int = 1, note: Optional[str] = None) -> None:
             desc = self._base_desc
             if note:
                 desc = f"{self._base_desc} - {note}"
             self._progress.update(self._task_id, advance=n, description=desc)
-        
+
         def finish(self) -> None:
             self._progress.stop()
-
 
     class _RichMultiProgress:
         def __init__(self):
@@ -95,7 +97,7 @@ if _RICH_AVAILABLE:
                 SpinnerColumn(),
                 TextColumn("{task.description}"),
                 BarColumn(),
-                TaskProgressColumn(), 
+                TaskProgressColumn(),
                 MofNCompleteColumn(),
                 TimeElapsedColumn(),
                 TimeRemainingColumn(),
@@ -103,15 +105,17 @@ if _RICH_AVAILABLE:
                 expand=True,
                 console=_RichConsole(),
             )
-            
+
         def __enter__(self):
             self._progress.start()
             return self
-            
+
         def __exit__(self, exc_type, exc_val, exc_tb):
             self._progress.stop()
-            
-        def add_task(self, description: str, *, total: Optional[int] = None, unit: str = "item"):
+
+        def add_task(
+            self, description: str, *, total: Optional[int] = None, unit: str = "item"
+        ):
             task_id = self._progress.add_task(description, total=total)
             return _MultiTask(self._progress, task_id)
 
@@ -120,22 +124,23 @@ if _RICH_AVAILABLE:
 if _TQDM_AVAILABLE:
     from tqdm.auto import tqdm as _tqdm
 
-
     class _TqdmCounter:
         def __init__(self, total: Optional[int], desc: str, unit: str):
-            self._bar = _tqdm(total=total, desc=desc, unit=unit, dynamic_ncols=True, leave=True)
+            self._bar = _tqdm(
+                total=total, desc=desc, unit=unit, dynamic_ncols=True, leave=True
+            )
             self._base_desc = desc
-            
+
         def update(self, n: int = 1, note: Optional[str] = None) -> None:
             if note:
                 new_desc = f"{self._base_desc} - {note}" if self._base_desc else note
                 self._bar.set_description(new_desc)
-            
+
             if n > 0:
                 self._bar.update(n)
             elif note:
                 self._bar.refresh()
-        
+
         def finish(self) -> None:
             self._bar.close()
 
@@ -151,35 +156,35 @@ class _SimpleCounter:
         self.last_update = 0.0
         self._current_note: Optional[str] = None
         self._last_line_length = 0
-        
+
     def update(self, n: int = 1, note: Optional[str] = None) -> None:
         if not self.enabled:
             return
-            
+
         old_current = self.current
         self.current += n
         now = time.time()
-        
+
         if note is not None:
             self._current_note = note
-            
+
         should_print = (
-            self.current != old_current or
-            (now - self.last_update) > 0.5 or
-            (note is not None)
+            self.current != old_current
+            or (now - self.last_update) > 0.5
+            or (note is not None)
         )
-        
+
         if should_print:
             self._print_status()
             self.last_update = now
-    
+
     def finish(self) -> None:
         if not self.enabled:
             return
         self._print_status(final=True)
-        sys.stdout.write('\n')
+        sys.stdout.write("\n")
         sys.stdout.flush()
-    
+
     def _print_status(self, final: bool = False) -> None:
         if self.total is not None:
             if final:
@@ -194,26 +199,26 @@ class _SimpleCounter:
         else:
             progress_info = f"{self.current} {self.unit}"
             percentage = ""
-        
+
         line_parts = [self.desc]
-        
+
         if progress_info:
             line_parts.append(progress_info)
-            
+
         if percentage:
             line_parts.append(f"({percentage})")
-            
+
         if self._current_note:
             line_parts.append(f"- {self._current_note}")
-            
+
         if final:
             line_parts.append("✓")
-        
+
         if len(line_parts) == 1:
             line = line_parts[0]
         else:
             line = f"{line_parts[0]}: {' '.join(line_parts[1:])}"
-        
+
         sys.stdout.write(f'\r{" " * self._last_line_length}\r{line}')
         self._last_line_length = len(line)
         sys.stdout.flush()
@@ -222,18 +227,20 @@ class _SimpleCounter:
 class _SimpleMultiProgress:
     def __init__(self):
         self._tasks: list[_SimpleCounter] = []
-        
+
     def __enter__(self):
         return self
-        
+
     def __exit__(self, exc_type, exc_val, exc_tb):
         for task in self._tasks:
             try:
                 task.finish()
             except Exception:
                 pass
-                
-    def add_task(self, description: str, *, total: Optional[int] = None, unit: str = "item"):
+
+    def add_task(
+        self, description: str, *, total: Optional[int] = None, unit: str = "item"
+    ):
         task_counter = _SimpleCounter(total, description, unit, enabled=True)
         self._tasks.append(task_counter)
         return _MultiTask(None, task_counter)
@@ -244,8 +251,14 @@ class _MultiTask:
     def __init__(self, impl, task_id_or_counter):
         self._impl = impl
         self._id = task_id_or_counter
-        
-    def update(self, advance: int = 1, *, description: Optional[str] = None, note: Optional[str] = None):
+
+    def update(
+        self,
+        advance: int = 1,
+        *,
+        description: Optional[str] = None,
+        note: Optional[str] = None,
+    ):
         if self._impl is not None:
             desc = description or (f"{note}" if note else None)
             self._impl.update(self._id, advance=advance, description=desc)
@@ -257,26 +270,33 @@ class _MultiTask:
 class _SilentCounter:
     def update(self, n: int = 1, note: Optional[str] = None) -> None:
         pass
+
     def finish(self) -> None:
         pass
 
 
 class _SilentMultiTask:
-    def update(self, advance: int = 1, *, description: Optional[str] = None, note: Optional[str] = None):
+    def update(
+        self,
+        advance: int = 1,
+        *,
+        description: Optional[str] = None,
+        note: Optional[str] = None,
+    ):
         pass
 
 
 # Public API Functions
 def counter(
-    total: Optional[int], 
-    *, 
-    desc: str = "Processing", 
-    unit: str = "item", 
-    enabled: bool = True
+    total: Optional[int],
+    *,
+    desc: str = "Processing",
+    unit: str = "item",
+    enabled: bool = True,
 ) -> ProgressCounter:
     if not enabled or not sys.stdout.isatty():
         return _SilentCounter()
-    
+
     if _RICH_AVAILABLE:
         return _RichCounter(total, desc, unit)
     elif _TQDM_AVAILABLE:
@@ -290,9 +310,10 @@ def spinner(desc: str = "Working", *, enabled: bool = True) -> Iterator[None]:
     if not enabled or not sys.stdout.isatty():
         yield
         return
-    
+
     if _RICH_AVAILABLE:
         from rich.console import Console
+
         console = Console()
         with console.status(desc):
             yield
@@ -309,18 +330,27 @@ def spinner(desc: str = "Working", *, enabled: bool = True) -> Iterator[None]:
 @contextlib.contextmanager
 def multi() -> Iterator[Any]:
     if not sys.stdout.isatty():
+
         class _SilentMultiProgress:
             def __enter__(self):
                 return self
+
             def __exit__(self, exc_type, exc_val, exc_tb):
                 pass
-            def add_task(self, description: str, *, total: Optional[int] = None, unit: str = "item"):
+
+            def add_task(
+                self,
+                description: str,
+                *,
+                total: Optional[int] = None,
+                unit: str = "item",
+            ):
                 return _SilentMultiTask()
-        
+
         with _SilentMultiProgress() as progress:
             yield progress
         return
-    
+
     if _RICH_AVAILABLE:
         with _RichMultiProgress() as progress:
             yield progress
@@ -330,9 +360,16 @@ def multi() -> Iterator[Any]:
 
 
 # Legacy API Compatibility
-def get_progress_indicator(total: int, description: str = "Processing", unit: str = "item", enabled: bool = True):
+def get_progress_indicator(
+    total: int,
+    description: str = "Processing",
+    unit: str = "item",
+    enabled: bool = True,
+):
     return counter(total, desc=description, unit=unit, enabled=enabled)
 
 
-def get_download_progress(total: Optional[int] = None, description: str = "Downloading", enabled: bool = True):
+def get_download_progress(
+    total: Optional[int] = None, description: str = "Downloading", enabled: bool = True
+):
     return counter(total, desc=description, unit="bytes", enabled=enabled)

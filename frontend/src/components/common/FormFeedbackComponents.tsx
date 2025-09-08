@@ -4,30 +4,29 @@
  * Following modern MUI v7 and accessibility best practices
  */
 import {
+  CheckCircle as CheckCircleIcon,
+  Close as CloseIcon,
+  Error as ErrorIcon,
+  Info as InfoIcon,
+  Visibility as VisibilityIcon,
+  VisibilityOff as VisibilityOffIcon,
+  Warning as WarningIcon,
+} from '@mui/icons-material';
+import {
   Alert,
   AlertTitle,
   Box,
   Chip,
   CircularProgress,
   Collapse,
+  Fade,
   FormHelperText,
-
   IconButton,
   LinearProgress,
+  Paper,
   Stack,
   Typography,
-  Fade,
-  Paper,
 } from '@mui/material';
-import {
-  CheckCircle as CheckCircleIcon,
-  Error as ErrorIcon,
-  Warning as WarningIcon,
-  Info as InfoIcon,
-  Close as CloseIcon,
-  Visibility as VisibilityIcon,
-  VisibilityOff as VisibilityOffIcon,
-} from '@mui/icons-material';
 import { useState } from 'react';
 
 /**
@@ -66,7 +65,7 @@ export function FormFieldFeedback({
 
   // Determine the primary state
   // const state = hasError ? 'error' : hasWarning ? 'warning' : hasSuccess ? 'success' : 'default';
-  
+
   const getMessage = () => {
     if (hasError) return error;
     if (hasWarning) return warning;
@@ -88,7 +87,7 @@ export function FormFieldFeedback({
     <Box>
       <Box sx={{ position: 'relative' }}>
         {children}
-        
+
         {/* Loading overlay */}
         {loading && (
           <Fade in={loading}>
@@ -99,7 +98,8 @@ export function FormFieldFeedback({
                 left: 0,
                 right: 0,
                 bottom: 0,
-                backgroundColor: 'rgba(255, 255, 255, 0.7)',
+                backgroundColor: theme =>
+                  theme.vars.palette.action.disabledBackground,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -112,19 +112,21 @@ export function FormFieldFeedback({
         )}
 
         {/* Validation icon */}
-        {showValidationIcon && !loading && (hasError || hasWarning || hasSuccess) && (
-          <Box
-            sx={{
-              position: 'absolute',
-              right: 12,
-              top: '50%',
-              transform: 'translateY(-50%)',
-              pointerEvents: 'none',
-            }}
-          >
-            {getIcon()}
-          </Box>
-        )}
+        {showValidationIcon &&
+          !loading &&
+          (hasError || hasWarning || hasSuccess) && (
+            <Box
+              sx={{
+                position: 'absolute',
+                right: 12,
+                top: '50%',
+                transform: 'translateY(-50%)',
+                pointerEvents: 'none',
+              }}
+            >
+              {getIcon()}
+            </Box>
+          )}
       </Box>
 
       {/* Character count */}
@@ -150,7 +152,13 @@ export function FormFieldFeedback({
             display: 'flex',
             alignItems: 'flex-start',
             gap: 0.5,
-            color: hasWarning ? 'warning.main' : hasSuccess ? 'success.main' : hasInfo ? 'info.main' : undefined,
+            color: hasWarning
+              ? 'warning.main'
+              : hasSuccess
+                ? 'success.main'
+                : hasInfo
+                  ? 'info.main'
+                  : undefined,
           }}
         >
           {!showValidationIcon && getIcon()}
@@ -204,12 +212,14 @@ export function FormSectionProgress({
         ...(error && {
           borderColor: 'error.main',
           backgroundColor: 'error.light',
-          backgroundImage: 'linear-gradient(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.9))',
+          backgroundImage:
+            'linear-gradient(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.9))',
         }),
         ...(isComplete && {
           borderColor: 'success.main',
           backgroundColor: 'success.light',
-          backgroundImage: 'linear-gradient(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.9))',
+          backgroundImage:
+            'linear-gradient(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.9))',
         }),
       }}
     >
@@ -220,7 +230,7 @@ export function FormSectionProgress({
             <Typography variant="h6" component="h3" sx={{ flexGrow: 1 }}>
               {title}
             </Typography>
-            
+
             {isComplete ? (
               <CheckCircleIcon color="success" />
             ) : error ? (
@@ -251,7 +261,7 @@ export function FormSectionProgress({
             sx={{
               height: 6,
               borderRadius: 3,
-              backgroundColor: 'grey.200',
+              backgroundColor: theme => theme.vars.palette.action.hover,
             }}
           />
           <Typography
@@ -335,7 +345,7 @@ export function PasswordStrengthIndicator({
 
   const metRequirements = checks.filter(check => check.met).length;
   const strength = metRequirements / checks.length;
-  
+
   const getStrengthColor = () => {
     if (strength < 0.3) return 'error';
     if (strength < 0.7) return 'warning';
@@ -357,15 +367,15 @@ export function PasswordStrengthIndicator({
             <Typography variant="caption" color="text.secondary">
               Password strength:
             </Typography>
-            <Typography 
-              variant="caption" 
+            <Typography
+              variant="caption"
               color={`${getStrengthColor()}.main`}
               fontWeight={600}
             >
               {getStrengthLabel()}
             </Typography>
           </Stack>
-          
+
           <LinearProgress
             variant="determinate"
             value={strength * 100}
@@ -382,14 +392,25 @@ export function PasswordStrengthIndicator({
       {/* Requirements checklist */}
       {password.length > 0 && (
         <Box>
-          <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: 'block' }}>
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ mb: 1, display: 'block' }}
+          >
             Requirements:
           </Typography>
           <Stack spacing={0.5}>
             {checks.map((check, index) => (
-              <Stack key={index} direction="row" alignItems="center" spacing={1}>
+              <Stack
+                key={index}
+                direction="row"
+                alignItems="center"
+                spacing={1}
+              >
                 {check.met ? (
-                  <CheckCircleIcon sx={{ fontSize: 16, color: 'success.main' }} />
+                  <CheckCircleIcon
+                    sx={{ fontSize: 16, color: 'success.main' }}
+                  />
                 ) : (
                   <Box
                     sx={{
@@ -397,7 +418,7 @@ export function PasswordStrengthIndicator({
                       height: 16,
                       borderRadius: '50%',
                       border: 2,
-                      borderColor: 'grey.300',
+                      borderColor: theme => theme.vars.palette.divider,
                     }}
                   />
                 )}
@@ -441,17 +462,19 @@ interface FormSummaryProps {
 }
 
 export function FormValidationSummary({
-  title = "Form Validation",
+  title = 'Form Validation',
   errors,
   warnings,
   onDismissError,
   onDismissWarning,
   collapsible = true,
 }: FormSummaryProps) {
-  const [isExpanded, setIsExpanded] = useState(!collapsible || errors.length > 0);
-  
+  const [isExpanded, setIsExpanded] = useState(
+    !collapsible || errors.length > 0
+  );
+
   const hasIssues = errors.length > 0 || warnings.length > 0;
-  
+
   if (!hasIssues) return null;
 
   const content = (
@@ -464,7 +487,10 @@ export function FormValidationSummary({
           </AlertTitle>
           <Stack spacing={1} sx={{ mt: 1 }}>
             {errors.map((error, index) => (
-              <Box key={index} sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
+              <Box
+                key={index}
+                sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}
+              >
                 <Typography variant="body2" sx={{ flexGrow: 1 }}>
                   • {error}
                 </Typography>
@@ -491,7 +517,10 @@ export function FormValidationSummary({
           </AlertTitle>
           <Stack spacing={1} sx={{ mt: 1 }}>
             {warnings.map((warning, index) => (
-              <Box key={index} sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
+              <Box
+                key={index}
+                sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}
+              >
                 <Typography variant="body2" sx={{ flexGrow: 1 }}>
                   • {warning}
                 </Typography>
@@ -553,11 +582,9 @@ export function FormValidationSummary({
           </Stack>
         </Stack>
       </Box>
-      
+
       <Collapse in={isExpanded}>
-        <Box sx={{ p: 2, pt: 0 }}>
-          {content}
-        </Box>
+        <Box sx={{ p: 2, pt: 0 }}>{content}</Box>
       </Collapse>
     </Paper>
   );

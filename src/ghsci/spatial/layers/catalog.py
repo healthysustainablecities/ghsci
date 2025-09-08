@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from typing import Dict, Optional
-from pathlib import Path
 import logging
+from pathlib import Path
+from typing import Dict, Optional
+
 import yaml
 
 from .core import Layer
 from .io import load_layer, save_layer
-
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,9 @@ def load_manifest(manifest_path: str | Path) -> int:
     return count
 
 
-def save_manifest(manifest_path: str | Path, *, base_dir: str | Path, formats: Dict[str, str]) -> Path:
+def save_manifest(
+    manifest_path: str | Path, *, base_dir: str | Path, formats: Dict[str, str]
+) -> Path:
     """Save current in-memory catalog to a YAML manifest and write files.
 
     - base_dir: directory to write files
@@ -95,5 +97,3 @@ __all__ = [
     "load_manifest",
     "save_manifest",
 ]
-
-

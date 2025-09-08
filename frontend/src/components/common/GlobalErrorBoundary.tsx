@@ -2,24 +2,24 @@
  * Global Error Boundary with user-friendly fallback UI and retry mechanisms
  * Handles unexpected errors across the entire application
  */
-import React, { Component } from 'react';
-import type { ReactNode } from 'react';
 import {
-  Box,
-  Typography,
-  Button,
-  Alert,
-  Card,
-  CardContent,
-  Stack,
-  Divider,
-  Chip,
-} from '@mui/material';
-import {
-  Refresh as RefreshIcon,
   BugReport as BugReportIcon,
   Home as HomeIcon,
+  Refresh as RefreshIcon,
 } from '@mui/icons-material';
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  Divider,
+  Stack,
+  Typography,
+} from '@mui/material';
+import type { ReactNode } from 'react';
+import React, { Component } from 'react';
 import { Logger } from '../../utils/logger';
 
 interface Props {
@@ -55,7 +55,7 @@ export class GlobalErrorBoundary extends Component<Props, State> {
   static getDerivedStateFromError(error: Error): Partial<State> {
     // Generate unique error ID for tracking
     const errorId = `error_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-    
+
     return {
       hasError: true,
       error,
@@ -85,7 +85,7 @@ export class GlobalErrorBoundary extends Component<Props, State> {
 
   handleRetry = () => {
     this.retryCount++;
-    
+
     Logger.userAction('retry', 'GlobalErrorBoundary', {
       errorId: this.state.errorId,
       retryCount: this.retryCount,
@@ -118,43 +118,45 @@ export class GlobalErrorBoundary extends Component<Props, State> {
 
   getErrorSeverity(): 'error' | 'warning' {
     const { error } = this.state;
-    
+
     // Classify error severity based on error type/message
-    if (error?.message.includes('ChunkLoadError') || 
-        error?.message.includes('Loading chunk')) {
+    if (
+      error?.message.includes('ChunkLoadError') ||
+      error?.message.includes('Loading chunk')
+    ) {
       return 'warning'; // Network/loading errors are less severe
     }
-    
+
     return 'error'; // Default to error for unknown issues
   }
 
   getErrorTitle(): string {
     const { error } = this.state;
     const severity = this.getErrorSeverity();
-    
+
     if (severity === 'warning') {
       return 'Connection Issue';
     }
-    
+
     if (error?.name === 'TypeError') {
       return 'Application Error';
     }
-    
+
     return 'Unexpected Error';
   }
 
   getErrorMessage(): string {
     const { error } = this.state;
     const severity = this.getErrorSeverity();
-    
+
     if (severity === 'warning') {
       return 'There was a problem loading part of the application. This usually happens due to network issues or when the application has been updated.';
     }
-    
+
     if (error?.name === 'TypeError') {
       return 'The application encountered an unexpected error. This might be due to a temporary issue or a bug in the application.';
     }
-    
+
     return 'Something went wrong while running the application. Our team has been notified and is working on a fix.';
   }
 
@@ -176,7 +178,7 @@ export class GlobalErrorBoundary extends Component<Props, State> {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            bgcolor: 'grey.50',
+            bgcolor: theme => theme.vars.palette.background.default,
             p: 3,
           }}
         >
@@ -190,11 +192,11 @@ export class GlobalErrorBoundary extends Component<Props, State> {
             <CardContent sx={{ p: 4 }}>
               <Stack spacing={3} alignItems="center" textAlign="center">
                 {/* Error Icon */}
-                <BugReportIcon 
-                  sx={{ 
-                    fontSize: 64, 
-                    color: severity === 'error' ? 'error.main' : 'warning.main' 
-                  }} 
+                <BugReportIcon
+                  sx={{
+                    fontSize: 64,
+                    color: severity === 'error' ? 'error.main' : 'warning.main',
+                  }}
                 />
 
                 {/* Error Title */}
@@ -208,15 +210,18 @@ export class GlobalErrorBoundary extends Component<Props, State> {
                 </Typography>
 
                 {/* Error Details Alert */}
-                <Alert 
-                  severity={severity} 
+                <Alert
+                  severity={severity}
                   sx={{ width: '100%', textAlign: 'left' }}
                 >
                   <Typography variant="body2">
                     <strong>Error ID:</strong> {this.state.errorId}
                   </Typography>
                   {import.meta.env.DEV && this.state.error && (
-                    <Typography variant="body2" sx={{ mt: 1, fontFamily: 'monospace' }}>
+                    <Typography
+                      variant="body2"
+                      sx={{ mt: 1, fontFamily: 'monospace' }}
+                    >
                       <strong>Details:</strong> {this.state.error.message}
                     </Typography>
                   )}
@@ -225,9 +230,9 @@ export class GlobalErrorBoundary extends Component<Props, State> {
                 <Divider sx={{ width: '100%' }} />
 
                 {/* Action Buttons */}
-                <Stack 
-                  direction={{ xs: 'column', sm: 'row' }} 
-                  spacing={2} 
+                <Stack
+                  direction={{ xs: 'column', sm: 'row' }}
+                  spacing={2}
                   sx={{ width: '100%' }}
                 >
                   {/* Retry Button */}
@@ -241,7 +246,7 @@ export class GlobalErrorBoundary extends Component<Props, State> {
                     >
                       Try Again
                       {this.retryCount > 0 && (
-                        <Chip 
+                        <Chip
                           label={`${this.retryCount}/${this.maxRetries}`}
                           size="small"
                           sx={{ ml: 1 }}
@@ -275,14 +280,17 @@ export class GlobalErrorBoundary extends Component<Props, State> {
 
                 {/* Development Information */}
                 {import.meta.env.DEV && this.state.errorInfo && (
-                  <Alert severity="info" sx={{ width: '100%', textAlign: 'left' }}>
+                  <Alert
+                    severity="info"
+                    sx={{ width: '100%', textAlign: 'left' }}
+                  >
                     <Typography variant="body2">
                       <strong>Development Info:</strong>
                     </Typography>
-                    <Typography 
-                      variant="body2" 
-                      sx={{ 
-                        fontFamily: 'monospace', 
+                    <Typography
+                      variant="body2"
+                      sx={{
+                        fontFamily: 'monospace',
                         fontSize: '0.75rem',
                         mt: 1,
                         maxHeight: 200,
@@ -299,7 +307,8 @@ export class GlobalErrorBoundary extends Component<Props, State> {
                 {!canRetry && this.retryCount >= this.maxRetries && (
                   <Alert severity="warning" sx={{ width: '100%' }}>
                     <Typography variant="body2">
-                      Maximum retry attempts reached. Please reload the page or contact support if the problem persists.
+                      Maximum retry attempts reached. Please reload the page or
+                      contact support if the problem persists.
                     </Typography>
                   </Alert>
                 )}

@@ -2,23 +2,23 @@
  * Loading Components and Progress Indicators
  * Provides consistent loading feedback throughout the application
  */
-import React from 'react';
-import {
-  Box,
-  CircularProgress,
-  LinearProgress,
-  Typography,
-  Backdrop,
-  Paper,
-  Stack,
-  Fade,
-  Chip,
-  Button,
-} from '@mui/material';
 import {
   Cancel as CancelIcon,
   Refresh as RefreshIcon,
 } from '@mui/icons-material';
+import {
+  Backdrop,
+  Box,
+  Button,
+  Chip,
+  CircularProgress,
+  Fade,
+  LinearProgress,
+  Paper,
+  Stack,
+  Typography,
+} from '@mui/material';
+import React from 'react';
 
 /**
  * Full-screen loading overlay
@@ -45,10 +45,9 @@ export function LoadingOverlay({
   return (
     <Backdrop
       sx={{
-        color: '#fff',
-        zIndex: (theme) => theme.zIndex.drawer + 1,
+        color: theme => theme.vars.palette.common.white,
+        zIndex: theme => theme.zIndex.drawer + 1,
         backdropFilter: 'blur(2px)',
-        backgroundColor: 'rgba(0, 0, 0, 0.7)',
       }}
       open={open}
     >
@@ -269,13 +268,21 @@ export function StepProgress({
       <Stack spacing={variant === 'detailed' ? 3 : 2}>
         {/* Progress Header */}
         <Box>
-          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
-            <Typography variant={variant === 'detailed' ? 'h6' : 'body1'} component="div">
+          <Stack
+            direction="row"
+            justifyContent="space-between"
+            alignItems="center"
+            sx={{ mb: 1 }}
+          >
+            <Typography
+              variant={variant === 'detailed' ? 'h6' : 'body1'}
+              component="div"
+            >
               {stepLabel || `Step ${currentStep} of ${totalSteps}`}
             </Typography>
-            <Chip 
-              label={`${currentStep}/${totalSteps}`} 
-              size="small" 
+            <Chip
+              label={`${currentStep}/${totalSteps}`}
+              size="small"
               color="primary"
               variant="outlined"
             />
@@ -296,7 +303,7 @@ export function StepProgress({
             sx={{
               height: variant === 'detailed' ? 8 : 6,
               borderRadius: 4,
-              backgroundColor: 'grey.200',
+              backgroundColor: theme => theme.vars.palette.action.hover,
             }}
           />
           <Typography
@@ -353,12 +360,18 @@ export function LoadingPlaceholder({
           sx={{
             width: index === lines - 1 ? '70%' : width,
             height,
-            backgroundColor: 'grey.300',
-            borderRadius: variant === 'circular' ? '50%' : variant === 'rectangular' ? 1 : 0.5,
+            backgroundColor: theme => theme.vars.palette.action.hover,
+            borderRadius:
+              variant === 'circular'
+                ? '50%'
+                : variant === 'rectangular'
+                  ? 1
+                  : 0.5,
             ...(animation && {
-              animation: animation === 'pulse' 
-                ? 'pulse 1.5s ease-in-out infinite'
-                : 'wave 1.6s linear infinite',
+              animation:
+                animation === 'pulse'
+                  ? 'pulse 1.5s ease-in-out infinite'
+                  : 'wave 1.6s linear infinite',
             }),
           }}
         />
@@ -407,12 +420,18 @@ export function LoadingButton({
       size={size}
       onClick={onClick}
       disabled={disabled || loading}
-      startIcon={loading ? <CircularProgress size={loadingSize} color="inherit" /> : startIcon}
+      startIcon={
+        loading ? (
+          <CircularProgress size={loadingSize} color="inherit" />
+        ) : (
+          startIcon
+        )
+      }
       endIcon={!loading ? endIcon : undefined}
       fullWidth={fullWidth}
       {...props}
     >
-      {loading ? (loadingText || 'Loading...') : children}
+      {loading ? loadingText || 'Loading...' : children}
     </Button>
   );
 }

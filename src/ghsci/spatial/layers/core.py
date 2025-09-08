@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Generic, Optional, TypeVar
 
-
 T = TypeVar("T")
 
 
@@ -28,5 +27,3 @@ class Layer(Generic[T]):
 
 
 __all__ = ["Layer"]
-
-

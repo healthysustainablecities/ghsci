@@ -4,19 +4,19 @@ Supports COGs from local filesystem or S3/MinIO via s3:// URLs.
 Server-side colorization with perceptual colormaps (default: viridis).
 """
 
-from fastapi import APIRouter, HTTPException, Query, Response
-from typing import Literal, Optional
-from rio_tiler.io import COGReader
-from rio_tiler.io import Reader
-import numpy as np
-from PIL import Image
-from io import BytesIO
-from matplotlib import cm
 import logging
-from urllib.parse import urlparse
+from io import BytesIO
 from pathlib import Path
-from ghsci.settings import settings
+from typing import Literal, Optional
+from urllib.parse import urlparse
 
+import numpy as np
+from fastapi import APIRouter, HTTPException, Query, Response
+from matplotlib import cm
+from PIL import Image
+from rio_tiler.io import COGReader, Reader
+
+from ghsci.settings import settings
 
 router = APIRouter(prefix="/tiles")
 logger = logging.getLogger(__name__)
@@ -32,8 +32,10 @@ def _to_local_path_if_static(url: str) -> str:
     """
     try:
         parsed = urlparse(url)
-        if parsed.scheme in ("http", "https") and parsed.path.startswith(_STATIC_PREFIX):
-            rel = parsed.path[len(_STATIC_PREFIX):].lstrip("/")
+        if parsed.scheme in ("http", "https") and parsed.path.startswith(
+            _STATIC_PREFIX
+        ):
+            rel = parsed.path[len(_STATIC_PREFIX) :].lstrip("/")
             local = Path(settings.core.output_dir) / rel
             return str(local)
     except Exception:
@@ -45,7 +47,9 @@ def _get_cmap(name: str):
     try:
         return cm.get_cmap(name)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid colormap '{name}'") from exc
+        raise HTTPException(
+            status_code=400, detail=f"Invalid colormap '{name}'"
+        ) from exc
 
 
 def _compute_range(band: np.ndarray, base_valid: np.ndarray) -> tuple[float, float]:
@@ -64,15 +68,15 @@ def _normalize_and_colorize(
     vmin: Optional[float],
     vmax: Optional[float],
     cmap_name: str,
-    mask_zeros: bool,
-    mask_nan: bool,
 ) -> np.ndarray:
     """Normalize data to 0-1 and apply colormap -> RGBA uint8."""
     if data.ndim != 3 or data.shape[0] != 1:
-        raise HTTPException(status_code=400, detail="Expected single-band raster for colorization")
+        raise HTTPException(
+            status_code=400, detail="Expected single-band raster for colorization"
+        )
 
     raw = data[0].astype("float32")
-    base_valid = (mask > 0)
+    base_valid = mask > 0
     finite = np.isfinite(raw)
 
     # determine vmin/vmax on finite valid samples
@@ -81,18 +85,12 @@ def _normalize_and_colorize(
     if vmin is None or vmax is None:
         vmin, vmax = vmin_calc, vmax_calc
 
-    # Choose band values used for normalization
+    # Fill NaNs with vmin so they render at the low end instead of transparent
     band = raw.copy()
-    if not mask_nan:
-        # Fill NaNs with vmin so they render at the low end instead of transparent
-        band[~finite] = vmin
+    band[~finite] = vmin
 
-    # Final visibility mask
+    # Use base validity mask - show all data including zeros
     valid = base_valid
-    if mask_nan:
-        valid &= finite
-    if mask_zeros:
-        valid &= (band != 0)
 
     if not np.any(valid):
         rgba = np.zeros((band.shape[0], band.shape[1], 4), dtype=np.uint8)
@@ -127,45 +125,60 @@ def get_tile(
     ext: Literal["png", "webp"] = "webp",
     url: str = Query(..., description="COG URL (file://, http://, https://, or s3://)"),
     colormap: str = Query("viridis", description="Matplotlib colormap name"),
-    rescale: Optional[str] = Query(None, description="min,max for linear rescale (e.g., 0,5000)"),
+    rescale: Optional[str] = Query(
+        None, description="min,max for linear rescale (e.g., 0,5000)"
+    ),
     tilesize: int = Query(512, ge=64, le=1024),
-    maskZeros: bool = Query(False, description="Make zero values transparent"),
-    maskNaN: bool = Query(True, description="Make NaN values transparent"),
 ):
     """Return a colorized raster tile at z/x/y."""
     src = _to_local_path_if_static(url)
 
-    # Convert XYZ to TMS coordinates (flip Y coordinate)
-    tms_y = (1 << z) - 1 - y
-    logger.info(f"Tile request: XYZ({x},{y},{z}) -> TMS({x},{tms_y},{z}), URL: {src}")
+    # COGReader expects XYZ coordinates directly, no conversion needed
+    logger.info(f"Tile request: XYZ({x},{y},{z}), URL: {src}")
 
     try:
         try:
             with COGReader(src) as cog:
                 # Log COG info once when we have the reader open
                 bounds = cog.bounds
-                logger.info(f"COG bounds: {bounds}, COG shape: {cog.dataset.width}x{cog.dataset.height}")
-                data, mask = cog.tile(x, tms_y, z, tilesize=tilesize)
-                logger.info(f"COGReader success: data shape {data.shape}, mask shape {mask.shape}")
+                logger.info(
+                    f"COG bounds: {bounds}, COG shape: {cog.dataset.width}x{cog.dataset.height}"
+                )
+                data, mask = cog.tile(x, y, z, tilesize=tilesize)
+                logger.info(
+                    f"COGReader success: data shape {data.shape}, mask shape {mask.shape}"
+                )
         except Exception as e:
-            logger.warning("COGReader failed for %s; falling back to Reader. Error: %s", src, e)
+            logger.warning(
+                "COGReader failed for %s; falling back to Reader. Error: %s", src, e
+            )
             with Reader(src) as cog:
                 bounds = cog.bounds
-                logger.info(f"Reader bounds: {bounds}, Reader shape: {cog.dataset.width}x{cog.dataset.height}")
-                data, mask = cog.tile(x, tms_y, z, tilesize=tilesize)
-                logger.info(f"Reader success: data shape {data.shape}, mask shape {mask.shape}")
+                logger.info(
+                    f"Reader bounds: {bounds}, Reader shape: {cog.dataset.width}x{cog.dataset.height}"
+                )
+                data, mask = cog.tile(x, y, z, tilesize=tilesize)
+                logger.info(
+                    f"Reader success: data shape {data.shape}, mask shape {mask.shape}"
+                )
     except Exception as exc:
         # Check if it's an out-of-bounds error - return transparent tile instead of error
         if "outside bounds" in str(exc):
-            logger.info(f"Tile {x},{tms_y},{z} is outside COG bounds, returning transparent tile")
+            logger.info(
+                f"Tile {x},{y},{z} is outside COG bounds, returning transparent tile"
+            )
             # Return a transparent tile instead of error
             rgba = np.zeros((tilesize, tilesize, 4), dtype=np.uint8)
             body, media = _encode_image(rgba, ext)
-            return Response(content=body, media_type=media, headers={
-                "Cache-Control": "public, max-age=31536000, immutable"
-            })
+            return Response(
+                content=body,
+                media_type=media,
+                headers={"Cache-Control": "public, max-age=31536000, immutable"},
+            )
         else:
-            raise HTTPException(status_code=400, detail=f"Failed to read tile: {exc}") from exc
+            raise HTTPException(
+                status_code=400, detail=f"Failed to read tile: {exc}"
+            ) from exc
 
     vmin = vmax = None
     if rescale:
@@ -173,24 +186,32 @@ def get_tile(
             parts = [p.strip() for p in rescale.split(",")]
             vmin, vmax = float(parts[0]), float(parts[1])
         except Exception as exc:
-            raise HTTPException(status_code=400, detail="Invalid rescale format; expected 'min,max'") from exc
+            raise HTTPException(
+                status_code=400, detail="Invalid rescale format; expected 'min,max'"
+            ) from exc
 
-    rgba = _normalize_and_colorize(data, mask, vmin, vmax, colormap, maskZeros, maskNaN)
+    rgba = _normalize_and_colorize(data, mask, vmin, vmax, colormap)
 
     # Log data statistics for debugging
     if np.any(mask):
         valid_data = data[0][mask > 0]
         if len(valid_data) > 0:
-            logger.info(f"Tile data stats: min={valid_data.min():.3f}, max={valid_data.max():.3f}, mean={valid_data.mean():.3f}")
+            logger.info(
+                f"Tile data stats: min={valid_data.min():.3f}, max={valid_data.max():.3f}, mean={valid_data.mean():.3f}"
+            )
 
     body, media = _encode_image(rgba, ext)
-    return Response(content=body, media_type=media, headers={
-        "Cache-Control": "public, max-age=31536000, immutable"
-    })
+    return Response(
+        content=body,
+        media_type=media,
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
 @router.get("/bounds")
-def get_bounds(url: str = Query(..., description="COG URL (file://, http://, https://, or s3://)")):
+def get_bounds(
+    url: str = Query(..., description="COG URL (file://, http://, https://, or s3://)")
+):
     """Return dataset bounds (left, bottom, right, top). If data is in EPSG:4326 these are lon/lat."""
     src = _to_local_path_if_static(url)
     try:
@@ -198,16 +219,24 @@ def get_bounds(url: str = Query(..., description="COG URL (file://, http://, htt
             with COGReader(src) as cog:
                 left, bottom, right, top = cog.bounds
         except Exception as e:
-            logger.warning("COGReader bounds failed for %s; falling back to Reader. Error: %s", src, e)
+            logger.warning(
+                "COGReader bounds failed for %s; falling back to Reader. Error: %s",
+                src,
+                e,
+            )
             with Reader(src) as cog:
                 left, bottom, right, top = cog.bounds
         return {"west": left, "south": bottom, "east": right, "north": top}
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Failed to read bounds: {exc}") from exc
+        raise HTTPException(
+            status_code=400, detail=f"Failed to read bounds: {exc}"
+        ) from exc
 
 
 @router.get("/info")
-def get_info(url: str = Query(..., description="COG URL (file://, http://, https://, or s3://)")):
+def get_info(
+    url: str = Query(..., description="COG URL (file://, http://, https://, or s3://)")
+):
     """Return basic info and statistics for the first band."""
     src = _to_local_path_if_static(url)
     try:
@@ -224,7 +253,11 @@ def get_info(url: str = Query(..., description="COG URL (file://, http://, https
                 }
                 arr, mask = cog.preview()
         except Exception as e:
-            logger.warning("COGReader info failed for %s; falling back to Reader. Error: %s", src, e)
+            logger.warning(
+                "COGReader info failed for %s; falling back to Reader. Error: %s",
+                src,
+                e,
+            )
             with Reader(src) as cog:
                 ds = cog.dataset
                 info = {
@@ -250,6 +283,6 @@ def get_info(url: str = Query(..., description="COG URL (file://, http://, https
             info["statistics"] = None
         return info
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Failed to read info: {exc}") from exc
-
-
+        raise HTTPException(
+            status_code=400, detail=f"Failed to read info: {exc}"
+        ) from exc

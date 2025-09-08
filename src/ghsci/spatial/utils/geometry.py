@@ -1,10 +1,10 @@
-from pathlib import Path
-from typing import Optional, Tuple, Union, TYPE_CHECKING, Any
 from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Optional, Tuple, Union
 
 import geopandas as gpd
-from pyproj import CRS
 import shapely
+from pyproj import CRS
 
 if TYPE_CHECKING:
     from ghsci.spatial.region import Region
@@ -28,10 +28,12 @@ def no_boundary_params_provided(**kwargs: Any) -> bool:
     crs = kwargs.get("crs")
 
     is_missing_geometry = geometry is None
-    is_missing_place = (place is None) or (isinstance(place, str) and place.strip() == "")
+    is_missing_place = (place is None) or (
+        isinstance(place, str) and place.strip() == ""
+    )
     is_missing_region = region is None
-    is_missing_bounds = (
-        bounds is None or (isinstance(bounds, (list, tuple)) and len(bounds) == 0)
+    is_missing_bounds = bounds is None or (
+        isinstance(bounds, (list, tuple)) and len(bounds) == 0
     )
     is_missing_crs = (crs is None) or (isinstance(crs, str) and str(crs).strip() == "")
 
@@ -81,13 +83,13 @@ def normalize_boundary_from_kwargs(**kwargs: Any) -> "Boundary":
 def normalize_geometry_input(
     geometry: Optional[Union[str, Path, shapely.Geometry, gpd.GeoDataFrame]] = None,
     place: Optional[str] = None,
-    region: Optional['Region'] = None,
+    region: Optional["Region"] = None,
     bounds: Optional[Tuple[float, float, float, float]] = None,
     crs: Optional[Union[str, CRS]] = None,
 ) -> Tuple[shapely.Geometry, str]:
     """
     Normalize different geometry inputs to (geometry, crs) tuple.
-    
+
     Args:
         geometry: Shapely geometry, GeoDataFrame, or file path
         place: Place name (e.g., "Turin, Italy") - uses OSMnx geocoding
@@ -95,10 +97,10 @@ def normalize_geometry_input(
         bounds: (minx, miny, maxx, maxy) tuple
         crs: Coordinate reference system. Required for bounds and for bare Shapely
              geometry inputs that lack an inherent CRS.
-    
+
     Returns:
         Tuple of (geometry, crs_string)
-    
+
     Raises:
         ValueError: If no valid input provided or invalid inputs
         FileNotFoundError: If file path doesn't exist
@@ -106,19 +108,23 @@ def normalize_geometry_input(
     # Optimized input validation - count non-None values
     inputs = [geometry, place, region, bounds]
     provided = sum(1 for x in inputs if x is not None)
-    
+
     if provided == 0:
-        raise ValueError("Must provide exactly one of: region, geometry, bounds, or place")
+        raise ValueError(
+            "Must provide exactly one of: region, geometry, bounds, or place"
+        )
     elif provided > 1:
-        raise ValueError("Must provide exactly one of: region, geometry, bounds, or place (not multiple)")
-    
+        raise ValueError(
+            "Must provide exactly one of: region, geometry, bounds, or place (not multiple)"
+        )
+
     # Normalize CRS once for bounds case
     normalized_crs = _normalize_crs(crs) if crs is not None else None
 
     # If bounds are provided, CRS must be specified (project-wide rule)
     if bounds is not None and normalized_crs is None:
         raise ValueError("CRS parameter is required when using bounds")
-    
+
     if place is not None:
         return _handle_place_name(place)
     elif region is not None:
@@ -132,6 +138,7 @@ def normalize_geometry_input(
 @dataclass(frozen=True)
 class Boundary:
     """Canonical boundary representation for spatial operations."""
+
     geometry: shapely.Geometry
     crs: str
 
@@ -164,7 +171,7 @@ def _to_wgs84(geom: shapely.Geometry, crs: str) -> shapely.Geometry:
 def normalize_boundary_to_wgs84(
     *,
     geometry: Optional[Union[str, Path, shapely.Geometry, gpd.GeoDataFrame]] = None,
-    region: Optional['Region'] = None,
+    region: Optional["Region"] = None,
     bounds: Optional[Tuple[float, float, float, float]] = None,
     crs: Optional[Union[str, CRS]] = None,
     place: Optional[str] = None,
@@ -193,43 +200,50 @@ def with_normalized_boundary(func):
             # Map to keyword based on type
             provided_bounds = False
             if isinstance(first, (str, Path)):
-                kwargs.setdefault('place', first)
+                kwargs.setdefault("place", first)
             elif isinstance(first, tuple) and len(first) == 4:
-                kwargs.setdefault('bounds', first)
+                kwargs.setdefault("bounds", first)
                 provided_bounds = True
             else:
                 # Attempt to detect shapely geometry / GeoDataFrame / Region-like
                 try:
-                    import shapely as _shp
                     import geopandas as _gpd
+                    import shapely as _shp
                 except Exception:
                     _shp = None
                     _gpd = None
                 if _shp is not None and isinstance(first, _shp.Geometry):
-                    kwargs.setdefault('geometry', first)
+                    kwargs.setdefault("geometry", first)
                 elif _gpd is not None and isinstance(first, _gpd.GeoDataFrame):
-                    kwargs.setdefault('geometry', first)
-                elif hasattr(first, 'geometry') and hasattr(first, 'crs'):
-                    kwargs.setdefault('region', first)
+                    kwargs.setdefault("geometry", first)
+                elif hasattr(first, "geometry") and hasattr(first, "crs"):
+                    kwargs.setdefault("region", first)
             # Drop the consumed positional argument
             args = args[1:]
 
         # Extract boundary spec from kwargs
         try:
             boundary = normalize_boundary_to_wgs84(
-                geometry=kwargs.pop('geometry', None),
-                region=kwargs.pop('region', None),
-                bounds=kwargs.pop('bounds', None),
-                crs=kwargs.get('crs', None),  # do not pop: used by wrapped for reprojection
-                place=kwargs.pop('place', None),
+                geometry=kwargs.pop("geometry", None),
+                region=kwargs.pop("region", None),
+                bounds=kwargs.pop("bounds", None),
+                crs=kwargs.get(
+                    "crs", None
+                ),  # do not pop: used by wrapped for reprojection
+                place=kwargs.pop("place", None),
             )
         except ValueError as e:
             # Provide friendlier message for invalid bbox to satisfy existing expectations
-            if 'bounds' in kwargs or ('provided_bounds' in locals() and provided_bounds):
-                raise ValueError("Left coordinate must be less than right coordinate") from e
+            if "bounds" in kwargs or (
+                "provided_bounds" in locals() and provided_bounds
+            ):
+                raise ValueError(
+                    "Left coordinate must be less than right coordinate"
+                ) from e
             raise
-        kwargs['boundary'] = boundary
+        kwargs["boundary"] = boundary
         return func(*args, **kwargs)
+
     return wrapper
 
 
@@ -237,15 +251,18 @@ def _handle_place_name(place_name: str) -> Tuple[shapely.Geometry, str]:
     """Handle place name input using OSMnx geocoding."""
     if not place_name or not place_name.strip():
         raise ValueError("Place name cannot be empty")
-    
+
     try:
         import osmnx as ox
+
         gdf = ox.geocoder.geocode_to_gdf(place_name)
         if gdf.empty:
             raise ValueError(f"No geometry found for place: {place_name}")
         return gdf.geometry.iloc[0], str(gdf.crs)
     except ImportError:
-        raise ImportError("OSMnx is required for place name geocoding. Install with: pip install osmnx")
+        raise ImportError(
+            "OSMnx is required for place name geocoding. Install with: pip install osmnx"
+        )
     except Exception as e:
         raise ValueError(f"Failed to geocode place '{place_name}': {e}")
 
@@ -258,51 +275,58 @@ def _handle_region(region: object) -> Tuple[shapely.Geometry, str]:
         raise ValueError("Region object must have 'geometry' and 'crs' attributes")
 
 
-def _handle_bounds(bounds: Tuple[float, float, float, float], crs: str) -> Tuple[shapely.Geometry, str]:
+def _handle_bounds(
+    bounds: Tuple[float, float, float, float], crs: str
+) -> Tuple[shapely.Geometry, str]:
     """Handle bounds tuple input."""
     if crs is None:
         raise ValueError("CRS parameter is required when using bounds")
-    
+
     # Validate bounds format
     if len(bounds) != 4:
-        raise ValueError(f"Bounds must be a 4-tuple (minx, miny, maxx, maxy), got {len(bounds)} values")
-    
+        raise ValueError(
+            f"Bounds must be a 4-tuple (minx, miny, maxx, maxy), got {len(bounds)} values"
+        )
+
     minx, miny, maxx, maxy = bounds
-    
+
     # Validate bounds values
     if minx >= maxx:
-        raise ValueError(f"Invalid bounds: minx ({minx}) must be less than maxx ({maxx})")
+        raise ValueError(
+            f"Invalid bounds: minx ({minx}) must be less than maxx ({maxx})"
+        )
     if miny >= maxy:
-        raise ValueError(f"Invalid bounds: miny ({miny}) must be less than maxy ({maxy})")
-    
+        raise ValueError(
+            f"Invalid bounds: miny ({miny}) must be less than maxy ({maxy})"
+        )
+
     return shapely.box(minx, miny, maxx, maxy), crs
 
 
 def _handle_geometry(
-    geometry: Union[str, Path, shapely.Geometry, gpd.GeoDataFrame],
-    crs: Optional[str]
+    geometry: Union[str, Path, shapely.Geometry, gpd.GeoDataFrame], crs: Optional[str]
 ) -> Tuple[shapely.Geometry, str]:
     """Handle geometry input (Shapely, GeoDataFrame, or file path)."""
     # File path
     if isinstance(geometry, (str, Path)):
         return _handle_file_path(geometry)
-    
+
     # GeoDataFrame
     if isinstance(geometry, gpd.GeoDataFrame):
         return _handle_geodataframe(geometry)
-    
+
     # Shapely geometry
     if isinstance(geometry, shapely.Geometry):
         if crs is None:
             raise ValueError("CRS parameter is required when using a Shapely geometry")
         return geometry, crs
-    
+
     # Fallback detection for edge cases
-    if hasattr(geometry, '__geo_interface__') or hasattr(geometry, 'geoms'):
+    if hasattr(geometry, "__geo_interface__") or hasattr(geometry, "geoms"):
         if crs is None:
             raise ValueError("CRS parameter is required when using a Shapely geometry")
         return geometry, crs
-    
+
     raise ValueError(f"Unsupported geometry type: {type(geometry)}")
 
 
@@ -311,7 +335,7 @@ def _handle_file_path(path: Union[str, Path]) -> Tuple[shapely.Geometry, str]:
     path = Path(path)
     if not path.exists():
         raise FileNotFoundError(f"File not found: {path}")
-    
+
     try:
         gdf = gpd.read_file(path)  # Path object works directly
         if gdf.empty:
@@ -327,10 +351,10 @@ def _handle_geodataframe(gdf: gpd.GeoDataFrame) -> Tuple[shapely.Geometry, str]:
     """Handle GeoDataFrame input."""
     if gdf.empty:
         raise ValueError("GeoDataFrame is empty - cannot extract geometry")
-    
+
     if gdf.crs is None:
         raise ValueError("GeoDataFrame must have a CRS defined")
-    
+
     return gdf.geometry.iloc[0], _normalize_crs(gdf.crs)
 
 
@@ -338,15 +362,15 @@ def _normalize_crs(crs: Optional[Union[str, CRS]]) -> str:
     """Normalize CRS to string format."""
     if crs is None:
         return "EPSG:4326"
-    
+
     # If already a string, return as is
     if isinstance(crs, str):
         return crs
-    
+
     # If it's a pyproj.CRS object, convert to string
     if isinstance(crs, CRS):
         return str(crs)
-    
+
     # Fallback for other CRS-like objects
     try:
         return str(crs)

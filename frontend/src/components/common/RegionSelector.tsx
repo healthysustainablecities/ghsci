@@ -52,13 +52,13 @@ const isCompleteBounds = (bounds?: Bounds): bounds is Bounds => {
 };
 
 const extractBoundsFromGeometry = (geometry: Polygon | MultiPolygon): Bounds => {
-  const coords = geometry.type === 'Polygon' 
-    ? geometry.coordinates[0] 
+  const coords = geometry.type === 'Polygon'
+    ? geometry.coordinates[0]
     : geometry.coordinates[0][0];
-  
+
   const xs = coords.map(c => c[0]);
   const ys = coords.map(c => c[1]);
-  
+
   return [
     Math.min(...xs),
     Math.min(...ys),
@@ -133,7 +133,7 @@ export default function RegionSelector({
   // Notify parent of changes - use separate useEffects to avoid circular dependencies
   useEffect(() => {
     if (!onChange || !geometry) return;
-    
+
     const bounds = extractBoundsFromGeometry(geometry.geometry);
     onChange({
       place: (geometry.properties as { name?: string } | undefined)?.name,
@@ -146,7 +146,7 @@ export default function RegionSelector({
 
   useEffect(() => {
     if (!onChange || mode !== 'bbox' || !isCompleteBounds(bbox)) return;
-    
+
     onChange({
       crs: `EPSG:${crsCode || '4326'}`,
       bounds: bbox,
@@ -156,7 +156,7 @@ export default function RegionSelector({
 
   useEffect(() => {
     if (!onChange || !placeResult) return;
-    
+
     // When a place is selected, we should emit the same data structure as geometry
     // This ensures consistency and provides bounds/geometry data
     const bounds = extractBoundsFromGeometry(placeResult.feature.geometry as Polygon | MultiPolygon);
@@ -174,7 +174,7 @@ export default function RegionSelector({
   // Debounced place search using the new Nominatim service
   useEffect(() => {
     if (placeDebounce.current) window.clearTimeout(placeDebounce.current);
-    
+
     if (!placeQuery.trim()) {
       setPlaceOptions([]);
       return;
@@ -183,17 +183,17 @@ export default function RegionSelector({
     placeDebounce.current = window.setTimeout(async () => {
       try {
         setPlaceLoading(true);
-        
+
         if (import.meta.env.DEV) {
           // Use Logger for search debugging
           // Logger.debug('Searching for places', { query: placeQuery });
         }
-        
+
         const result = await searchPlacesWithFallback(placeQuery, {
           limit: NOMINATIM_LIMIT,
           acceptLanguage: 'en,it,es,fr,de'
         });
-        
+
         if (import.meta.env.DEV) {
           // Logger for development debugging
           // Logger.debug('Search result', {
@@ -202,7 +202,7 @@ export default function RegionSelector({
           //   errors: result.errors
           // });
         }
-        
+
         setPlaceOptions(result.places);
       } catch (error) {
         if (import.meta.env.DEV) {
@@ -228,11 +228,11 @@ export default function RegionSelector({
       const text = await file.text();
       const obj = JSON.parse(text);
       const feat: Feature<Polygon | MultiPolygon> = obj.type === 'Feature' ? obj : obj.features?.[0];
-      
+
       if (!feat || (feat.geometry.type !== 'Polygon' && feat.geometry.type !== 'MultiPolygon')) {
         throw new Error('File must contain a Polygon or MultiPolygon feature');
       }
-      
+
       setPolygon(feat);
       setError(null);
     } catch (err) {
@@ -243,20 +243,20 @@ export default function RegionSelector({
 
   const handleBboxChange = useCallback((idx: number, value: string) => {
     const nextDraft = [...bboxDraft];
-    
+
     if (value === '') {
       nextDraft[idx] = undefined;
     } else {
       const num = Number(value);
       nextDraft[idx] = Number.isFinite(num) ? num : undefined;
     }
-    
+
     setBboxDraft(nextDraft);
-    
+
     const complete = nextDraft.every((n) => typeof n === 'number' && Number.isFinite(n)) &&
       (nextDraft[0] as number) < (nextDraft[2] as number) &&
       (nextDraft[1] as number) < (nextDraft[3] as number);
-    
+
     setBbox(complete ? (nextDraft as Bounds) : undefined);
   }, [bboxDraft]);
 
@@ -266,14 +266,14 @@ export default function RegionSelector({
         setError('Please enter GeoJSON data');
         return;
       }
-      
+
       const obj = JSON.parse(geojsonText);
       const feat: Feature<Polygon | MultiPolygon> = obj.type === 'Feature' ? obj : obj.features?.[0];
-      
+
       if (!feat || (feat.geometry.type !== 'Polygon' && feat.geometry.type !== 'MultiPolygon')) {
         throw new Error('Must contain a Polygon or MultiPolygon feature');
       }
-      
+
       setPolygon(feat);
       setError(null);
       setTextModalOpen(false);
@@ -342,7 +342,7 @@ export default function RegionSelector({
           const value = bboxDraft[field.idx];
           const isNumber = typeof value === 'number' && Number.isFinite(value);
           const outOfRange = isNumber ? (value! < field.min || value! > field.max) : false;
-          
+
           // Cross-validation logic
           const minVal = bboxDraft[field.idx % 2 === 0 ? field.idx : field.idx - 1];
           const maxVal = bboxDraft[field.idx % 2 === 0 ? field.idx + 2 : field.idx];
@@ -351,9 +351,9 @@ export default function RegionSelector({
               ? (bboxDraft[0] as number) >= (bboxDraft[2] as number)
               : (bboxDraft[1] as number) >= (bboxDraft[3] as number)
             : false;
-          
+
           const error = outOfRange || crossInvalid;
-          
+
           return (
             <Grid size={{ xs: 12, sm: 6, md: 3, lg: 3 }} key={field.key}>
               <TextField
@@ -377,7 +377,7 @@ export default function RegionSelector({
             </Grid>
           );
         })}
-        
+
         <Grid size={{ xs: 12, sm: 6, md: 3, lg: 3 }}>
           <TextField
             required
@@ -440,12 +440,12 @@ export default function RegionSelector({
             <Tab label="Bounds" value="bbox" />
             <Tab label="Polygon" value="polygon" />
           </Tabs>
-          
+
           <Box sx={{ mt: 1 }}>
             {mode === 'place' && renderPlaceTab()}
             {mode === 'bbox' && renderBoundsTab()}
             {mode === 'polygon' && renderPolygonTab()}
-            
+
             {error && (
               <Alert severity="error" sx={{ mt: 2 }}>
                 {error}
@@ -476,7 +476,7 @@ export default function RegionSelector({
             Paste or edit your GeoJSON data. Must contain a valid Polygon or MultiPolygon feature.
           </DialogContentText>
         </DialogTitle>
-        
+
         <DialogContent>
           <TextField
             multiline
@@ -494,17 +494,17 @@ export default function RegionSelector({
             }}
           />
         </DialogContent>
-        
+
         <DialogActions>
-          <Button 
+          <Button
             onClick={() => setTextModalOpen(false)}
             size={buttonSize}
             variant="outlined"
           >
             Cancel
           </Button>
-          <Button 
-            onClick={handleTextModalSubmit} 
+          <Button
+            onClick={handleTextModalSubmit}
             variant="contained"
             size={buttonSize}
           >
@@ -515,5 +515,3 @@ export default function RegionSelector({
     </>
   );
 }
-
-

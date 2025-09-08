@@ -33,9 +33,9 @@ export default function IndicatorCard({
   disabled = false,
 }: IndicatorCardProps) {
   return (
-    <Card 
-      variant="outlined" 
-      sx={{ 
+    <Card
+      variant="outlined"
+      sx={{
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
@@ -51,26 +51,26 @@ export default function IndicatorCard({
               size="small"
             />
           </Box>
-          
+
           {/* Text content in the middle */}
           <Box sx={{ flexGrow: 1, minWidth: 0 }}>
             <Stack spacing={1}>
-              
+
               <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexGrow: 1 }}>
                   <Typography>
                     {indicator.name}
                   </Typography>
                   {indicator.version && (
-                    <Chip 
-                      label={`v${indicator.version}`} 
-                      size="small" 
+                    <Chip
+                      label={`v${indicator.version}`}
+                      size="small"
                       variant="outlined"
                       color="secondary"
                     />
                   )}
                 </Box>
-                
+
                 {/* Buttons in upper right corner */}
                 <Stack direction="row" spacing={1}>
                   <IconButton
@@ -79,7 +79,7 @@ export default function IndicatorCard({
                   >
                     <SettingsIcon fontSize="small" />
                   </IconButton>
-                  
+
                   <IconButton
                     size="small"
                     onClick={() => onRun(indicator)}
@@ -89,9 +89,9 @@ export default function IndicatorCard({
                   </IconButton>
                 </Stack>
               </Box>
-              
-              <Typography 
-                variant="body2" 
+
+              <Typography
+                variant="body2"
                 color="text.secondary"
               >
                 {indicator.description}

@@ -123,14 +123,14 @@ python3 -m pytest tests/integration/caching/ -m "slow" -v -s
 def test_complete_workflow():
     # Cache miss → store → cache hit → management
     key = cache_key(operation="workflow_test")
-    
+
     # First call - cache miss
     result1 = cache.get(key, expensive_loader)
-    
+
     # Second call - cache hit
     result2 = cache.get(key, expensive_loader)
     assert result1 == result2
-    
+
     # Cache management
     info = cache_info()
     clear_cache()
@@ -142,7 +142,7 @@ def test_performance_validation():
     # Measure cache miss vs hit performance
     miss_time = time_cache_miss()
     hit_time = time_cache_hit()
-    
+
     speedup = miss_time / hit_time
     assert speedup > 100  # At least 100x faster
 ```
@@ -154,7 +154,7 @@ def test_data_pipeline():
     raw_data = cache.get("raw", load_raw_data)
     processed = cache.get("processed", lambda: process(raw_data))
     report = cache.get("report", lambda: generate_report(processed))
-    
+
     # Verify pipeline efficiency
     assert all_stages_cached()
 ```
@@ -166,7 +166,7 @@ def test_concurrent_access():
     with ThreadPoolExecutor(max_workers=10) as executor:
         futures = [executor.submit(cache_operation) for _ in range(100)]
         results = [f.result() for f in futures]
-    
+
     # Verify correctness and performance
     assert all_results_consistent(results)
 ```

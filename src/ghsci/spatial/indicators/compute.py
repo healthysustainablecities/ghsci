@@ -2,24 +2,27 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Mapping, Optional, Tuple, List
+import hashlib
 import json
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from datetime import datetime, UTC
-from .registry import instantiate_indicator, get_indicator
-from .result import IndicatorResult
-from ghsci.caching.core import cache as global_cache, cache_key as make_cache_key
+import geopandas as gpd
+import networkx as nx
+import numpy as np
+import xarray as xr
+
+from ghsci.caching.core import cache as global_cache
+from ghsci.caching.core import cache_key as make_cache_key
 from ghsci.settings import settings as global_settings
-import hashlib
 from ghsci.spatial.layers.metadata import get_layer_metadata
 from ghsci.spatial.utils.geometry import normalize_boundary_to_wgs84
 
-import geopandas as gpd  
-import xarray as xr 
-import numpy as np  
-import networkx as nx  
+from .registry import get_indicator, instantiate_indicator
+from .result import IndicatorResult
+
 
 def compute_indicator(
     indicator_id: str,
@@ -29,10 +32,10 @@ def compute_indicator(
     **kwargs: Any,
 ):
     """Instantiate and run an indicator by id."""
-    
+
     spec = get_indicator(indicator_id)
     instance = instantiate_indicator(indicator_id, overrides)
-    
+
     layers = layers or {}
 
     required = spec.metadata.layers or []
@@ -41,16 +44,20 @@ def compute_indicator(
         raise ValueError(f"Missing required layers for '{indicator_id}': {missing}")
 
     # Determine extent: explicit boundary kwargs take precedence; otherwise derive from layers
-    extent_strategy: str = kwargs.pop('extent_strategy', 'union')
-    has_explicit_boundary = any(kwargs.get(k) is not None for k in ('geometry', 'place', 'region', 'bounds'))
+    extent_strategy: str = kwargs.pop("extent_strategy", "union")
+    has_explicit_boundary = any(
+        kwargs.get(k) is not None for k in ("geometry", "place", "region", "bounds")
+    )
 
     if has_explicit_boundary:
         # Normalize provided boundary to WGS84 for consistent caching/metadata
         boundary = normalize_boundary_to_wgs84(**kwargs)
-        requested_place = kwargs.get('place')
+        requested_place = kwargs.get("place")
     else:
         # Derive extent from layers (no data reprojection). Normalize the extent polygon to WGS84 only.
-        derived_bbox, derived_crs = _derive_extent_from_layers(layers or {}, extent_strategy)
+        derived_bbox, derived_crs = _derive_extent_from_layers(
+            layers or {}, extent_strategy
+        )
         boundary = normalize_boundary_to_wgs84(bounds=derived_bbox, crs=derived_crs)
         requested_place = None
 
@@ -59,8 +66,9 @@ def compute_indicator(
     requested_bbox = boundary.bounds
     requested_bbox_crs = boundary.crs
     # Geometry digest from WGS84 WKT (deterministic)
-    geom_digest = hashlib.sha1(boundary.geometry_wgs84.wkt.encode('utf-8')).hexdigest()[:12]
-        
+    geom_digest = hashlib.sha1(boundary.geometry_wgs84.wkt.encode("utf-8")).hexdigest()[
+        :12
+    ]
 
     # Compute
     start = time.time()
@@ -85,7 +93,11 @@ def compute_indicator(
         name=spec.metadata.name,
         version=spec.metadata.version,
         units=spec.metadata.units,
-        processing_crs=(params_effective.get('processing_crs') if isinstance(params_effective, Mapping) else None),
+        processing_crs=(
+            params_effective.get("processing_crs")
+            if isinstance(params_effective, Mapping)
+            else None
+        ),
         requested_bbox=requested_bbox,
         requested_bbox_crs=requested_bbox_crs,
         requested_place=requested_place,
@@ -99,23 +111,27 @@ def compute_indicator(
 
 def _derive_extent_from_layers(
     layers: Dict[str, Any],
-    strategy: str = 'union',
+    strategy: str = "union",
 ) -> Tuple[Tuple[float, float, float, float], str]:
     """Derive extent (bbox, crs) from layers without reprojection.
 
     Supports GeoDataFrame, xarray.DataArray, and networkx.Graph. All usable layers
     must share the same non-null CRS.
     """
-    if strategy not in ('union', 'intersect'):
+    if strategy not in ("union", "intersect"):
         raise ValueError("extent_strategy must be 'union' or 'intersect'")
 
     # Gather (bbox, crs) pairs
     candidates: List[Tuple[Tuple[float, float, float, float], str]] = [
-        res for obj in (layers or {}).values() if (res := _try_get_bbox_and_crs(obj)) is not None
+        res
+        for obj in (layers or {}).values()
+        if (res := _try_get_bbox_and_crs(obj)) is not None
     ]
 
     if not candidates:
-        raise ValueError("Cannot derive extent from layers: no usable spatial layers with CRS")
+        raise ValueError(
+            "Cannot derive extent from layers: no usable spatial layers with CRS"
+        )
 
     crs_values = {crs for _, crs in candidates}
     if len(crs_values) != 1:
@@ -131,7 +147,7 @@ def _derive_extent_from_layers(
     xs_max = [bb[2] for bb in bboxes]
     ys_max = [bb[3] for bb in bboxes]
 
-    if strategy == 'union':
+    if strategy == "union":
         union_bbox = (min(xs_min), min(ys_min), max(xs_max), max(ys_max))
         return union_bbox, common_crs
     else:
@@ -141,31 +157,51 @@ def _derive_extent_from_layers(
         return inter_bbox, common_crs
 
 
-def _try_get_bbox_and_crs(obj: Any) -> Optional[Tuple[Tuple[float, float, float, float], str]]:
+def _try_get_bbox_and_crs(
+    obj: Any,
+) -> Optional[Tuple[Tuple[float, float, float, float], str]]:
     """Extract (bbox, crs) from common spatial layer types; return None if unsupported."""
     # GeoPandas GeoDataFrame
     if gpd is not None and isinstance(obj, gpd.GeoDataFrame):
-        crs = getattr(obj, 'crs', None)
+        crs = getattr(obj, "crs", None)
         if crs and not obj.empty:
             tb = obj.total_bounds
             return (float(tb[0]), float(tb[1]), float(tb[2]), float(tb[3])), str(crs)
 
     # xarray.DataArray
-    if xr is not None and isinstance(obj, xr.DataArray) and hasattr(obj, 'rio') and getattr(obj.rio, 'crs', None) is not None:
-        if 'x' in obj.coords and 'y' in obj.coords and obj.sizes.get('x') and obj.sizes.get('y'):
-            minx = float(np.nanmin(obj.x.values)); maxx = float(np.nanmax(obj.x.values))
-            miny = float(np.nanmin(obj.y.values)); maxy = float(np.nanmax(obj.y.values))
+    if (
+        xr is not None
+        and isinstance(obj, xr.DataArray)
+        and hasattr(obj, "rio")
+        and getattr(obj.rio, "crs", None) is not None
+    ):
+        if (
+            "x" in obj.coords
+            and "y" in obj.coords
+            and obj.sizes.get("x")
+            and obj.sizes.get("y")
+        ):
+            minx = float(np.nanmin(obj.x.values))
+            maxx = float(np.nanmax(obj.x.values))
+            miny = float(np.nanmin(obj.y.values))
+            maxy = float(np.nanmax(obj.y.values))
             return (minx, miny, maxx, maxy), str(obj.rio.crs)
 
     # networkx.Graph
-    if nx is not None and isinstance(obj, nx.Graph) and obj.graph.get('crs') is not None:
+    if (
+        nx is not None
+        and isinstance(obj, nx.Graph)
+        and obj.graph.get("crs") is not None
+    ):
         xs: List[float] = []
         ys: List[float] = []
         for _, data in obj.nodes(data=True):
-            x = data.get('x'); y = data.get('y')
+            x = data.get("x")
+            y = data.get("y")
             if x is not None and y is not None:
-                xs.append(float(x)); ys.append(float(y))
+                xs.append(float(x))
+                ys.append(float(y))
         if xs and ys:
-            return (min(xs), min(ys), max(xs), max(ys)), str(obj.graph['crs'])
+            return (min(xs), min(ys), max(xs), max(ys)), str(obj.graph["crs"])
 
     return None

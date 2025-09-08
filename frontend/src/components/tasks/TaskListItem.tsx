@@ -1,12 +1,20 @@
-import { memo } from 'react';
-import { ListItem, ListItemButton, LinearProgress, Typography, Box, Stack, Avatar } from '@mui/material';
 import {
-  CheckCircle as CheckCircleIcon,
-  Schedule as ScheduleIcon,
-  PlayArrow as PlayArrowIcon,
-  Error as ErrorIcon,
   Cancel as CancelIcon,
+  CheckCircle as CheckCircleIcon,
+  Error as ErrorIcon,
+  PlayArrow as PlayArrowIcon,
+  Schedule as ScheduleIcon,
 } from '@mui/icons-material';
+import {
+  Avatar,
+  Box,
+  LinearProgress,
+  ListItem,
+  ListItemButton,
+  Stack,
+  Typography,
+} from '@mui/material';
+import { memo } from 'react';
 import type { JobResponse } from '../../generated/api';
 
 export interface TaskListItemProps {
@@ -144,7 +152,7 @@ const TaskListItemComponent: React.FC<TaskListItemProps> = ({
           sx={{
             px: 0,
             py: 0,
-            borderRadius: 'inherit'
+            borderRadius: 'inherit',
           }}
         >
           {/* Status Avatar - Smaller and more compact */}
@@ -154,7 +162,7 @@ const TaskListItemComponent: React.FC<TaskListItemProps> = ({
               height: 24,
               mr: 2,
               bgcolor: `${statusColor}.main`,
-              color: 'white',
+              color: 'common.white',
             }}
           >
             {statusIcon}
@@ -229,7 +237,6 @@ const TaskListItemComponent: React.FC<TaskListItemProps> = ({
             </Stack>
           </Box>
         </ListItemButton>
-
       </ListItem>
       {showDivider && <></>}
     </>

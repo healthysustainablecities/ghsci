@@ -2,44 +2,39 @@
  * Enhanced Toast Notification System
  * Features: Toast queuing, better state management, MUI theme integration
  */
-import { useState, useMemo, useRef, useCallback, useEffect } from 'react';
+import { Alert, Box, Button, Snackbar, useTheme } from '@mui/material';
 import type { ReactNode } from 'react';
-import {
-  Snackbar,
-  Alert,
-  Button,
-  Box,
-  useTheme,
-} from '@mui/material';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ToastContext } from '../../../contexts/ToastContext';
-import type { Toast, ToastOptions, ToastSeverity, ToastContextValue } from './ToastTypes';
+import type {
+  Toast,
+  ToastContextValue,
+  ToastOptions,
+  ToastSeverity,
+} from './ToastTypes';
 import {
-  generateToastId,
-  validateToastOptions,
-  calculateToastDuration,
-  getToastPosition,
-  validateToastAction,
-  addToastToQueue,
   cleanupExpiredToasts,
-  getToastAriaLabel,
-  getToastRole,
-  formatOperationMessage,
-  formatOperationErrorMessage,
-  formatProcessingMessage,
   formatNetworkErrorMessage,
+  formatOperationErrorMessage,
+  formatOperationMessage,
+  formatProcessingMessage,
   formatUnsavedChangesMessage,
+  generateToastId,
+  getToastAriaLabel,
+  getToastPosition,
+  getToastRole,
+  validateToastAction,
+  validateToastOptions,
 } from './ToastUtils';
 
 interface ToastProviderProps {
   children: ReactNode;
-  maxQueueSize?: number;
   maxToastAge?: number;
 }
 
-export function ToastProvider({ 
-  children, 
-  maxQueueSize = 5,
-  maxToastAge = 30000 
+export function ToastProvider({
+  children,
+  maxToastAge = 30000,
 }: ToastProviderProps) {
   const theme = useTheme();
   const [toastQueue, setToastQueue] = useState<Toast[]>([]);
@@ -48,29 +43,28 @@ export function ToastProvider({
   const cleanupIntervalRef = useRef<NodeJS.Timeout | undefined>(undefined);
 
   // ===== Toast Management Functions =====
-  const showToast = useCallback((
-    message: string, 
-    severity: ToastSeverity, 
-    options?: ToastOptions
-  ) => {
-    const validatedOptions = validateToastOptions(options);
+  const showToast = useCallback(
+    (message: string, severity: ToastSeverity, options?: ToastOptions) => {
+      const validatedOptions = validateToastOptions(options);
 
-    const toast: Toast = {
-      id: generateToastId(),
-      message,
-      severity,
-      options: validatedOptions,
-      timestamp: Date.now(),
-    };
+      const toast: Toast = {
+        id: generateToastId(),
+        message,
+        severity,
+        options: validatedOptions,
+        timestamp: Date.now(),
+      };
 
-    // Show immediately and auto-hide after 2s; drop any queued items for snappy UX
-    if (timeoutRef.current) clearTimeout(timeoutRef.current);
-    setToastQueue([]);
-    setCurrentToast(toast);
-    timeoutRef.current = setTimeout(() => {
-      setCurrentToast(null);
-    }, 2000);
-  }, []);
+      // Show immediately and auto-hide after 2s; drop any queued items for snappy UX
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      setToastQueue([]);
+      setCurrentToast(toast);
+      timeoutRef.current = setTimeout(() => {
+        setCurrentToast(null);
+      }, 2000);
+    },
+    []
+  );
 
   const showNextToast = useCallback(() => {
     // Simple: just clear; next toast will set itself
@@ -86,36 +80,64 @@ export function ToastProvider({
   }, []);
 
   // ===== Toast Context Methods =====
-  const contextValue: ToastContextValue = useMemo(() => ({
-    showToast,
-    showSuccess: (message: string, options?: ToastOptions) => 
-      showToast(message, 'success', options),
-    showError: (message: string, options?: ToastOptions) => 
-      showToast(message, 'error', options),
-    showWarning: (message: string, options?: ToastOptions) => 
-      showToast(message, 'warning', options),
-    showInfo: (message: string, options?: ToastOptions) => 
-      showToast(message, 'info', options),
-    showOperationSuccess: (operation: string, target: string, options?: ToastOptions) => 
-      showToast(formatOperationMessage(operation, target), 'success', options),
-    showOperationError: (operation: string, reason: string, options?: ToastOptions) => 
-      showToast(formatOperationErrorMessage(operation, reason), 'error', options),
-    showProcessing: (target: string, duration: number, options?: ToastOptions) => 
-      showToast(formatProcessingMessage(target, duration), 'info', options),
-    showSuccessWithAction: (message: string, actionLabel: string, actionCallback: () => void, options?: ToastOptions) => 
-      showToast(message, 'success', {
-        ...options,
-        action: {
-          label: actionLabel,
-          onClick: actionCallback,
-        },
-      }),
-    showNetworkError: (options?: ToastOptions) => 
-      showToast(formatNetworkErrorMessage(), 'error', options),
-    showUnsavedChanges: (options?: ToastOptions) => 
-      showToast(formatUnsavedChangesMessage(), 'warning', options),
-    clearToasts,
-  }), [showToast, clearToasts]);
+  const contextValue: ToastContextValue = useMemo(
+    () => ({
+      showToast,
+      showSuccess: (message: string, options?: ToastOptions) =>
+        showToast(message, 'success', options),
+      showError: (message: string, options?: ToastOptions) =>
+        showToast(message, 'error', options),
+      showWarning: (message: string, options?: ToastOptions) =>
+        showToast(message, 'warning', options),
+      showInfo: (message: string, options?: ToastOptions) =>
+        showToast(message, 'info', options),
+      showOperationSuccess: (
+        operation: string,
+        target: string,
+        options?: ToastOptions
+      ) =>
+        showToast(
+          formatOperationMessage(operation, target),
+          'success',
+          options
+        ),
+      showOperationError: (
+        operation: string,
+        reason: string,
+        options?: ToastOptions
+      ) =>
+        showToast(
+          formatOperationErrorMessage(operation, reason),
+          'error',
+          options
+        ),
+      showProcessing: (
+        target: string,
+        duration: number,
+        options?: ToastOptions
+      ) =>
+        showToast(formatProcessingMessage(target, duration), 'info', options),
+      showSuccessWithAction: (
+        message: string,
+        actionLabel: string,
+        actionCallback: () => void,
+        options?: ToastOptions
+      ) =>
+        showToast(message, 'success', {
+          ...options,
+          action: {
+            label: actionLabel,
+            onClick: actionCallback,
+          },
+        }),
+      showNetworkError: (options?: ToastOptions) =>
+        showToast(formatNetworkErrorMessage(), 'error', options),
+      showUnsavedChanges: (options?: ToastOptions) =>
+        showToast(formatUnsavedChangesMessage(), 'warning', options),
+      clearToasts,
+    }),
+    [showToast, clearToasts]
+  );
 
   // ===== Toast Close Handler =====
   const handleToastClose = useCallback(() => {
@@ -126,10 +148,13 @@ export function ToastProvider({
   }, [showNextToast]);
 
   // ===== Toast Action Handler =====
-  const handleToastAction = useCallback((action: NonNullable<ToastOptions['action']>) => {
-    action.onClick();
-    handleToastClose();
-  }, [handleToastClose]);
+  const handleToastAction = useCallback(
+    (action: NonNullable<ToastOptions['action']>) => {
+      action.onClick();
+      handleToastClose();
+    },
+    [handleToastClose]
+  );
 
   // ===== Effects =====
   // Cleanup expired toasts periodically
@@ -168,7 +193,7 @@ export function ToastProvider({
   return (
     <ToastContext.Provider value={contextValue}>
       {children}
-      
+
       {/* Toast Display */}
       {currentToast && (
         <Snackbar
@@ -181,7 +206,7 @@ export function ToastProvider({
           }}
           slotProps={{
             clickAwayListener: {
-              onClickAway: (event) => {
+              onClickAway: event => {
                 // Prevent click away for persistent toasts
                 if (currentToast.options?.persistent) {
                   event.preventDefault();
@@ -194,11 +219,14 @@ export function ToastProvider({
             severity={currentToast.severity}
             onClose={handleToastClose}
             action={
-              currentToast.options?.action && validateToastAction(currentToast.options.action) ? (
+              currentToast.options?.action &&
+              validateToastAction(currentToast.options.action) ? (
                 <Button
                   color="inherit"
                   size="small"
-                  onClick={() => handleToastAction(currentToast.options!.action!)}
+                  onClick={() =>
+                    handleToastAction(currentToast.options!.action!)
+                  }
                   sx={{
                     minWidth: 'auto',
                     px: theme.spacing(1),
@@ -217,7 +245,10 @@ export function ToastProvider({
               },
             }}
             role={getToastRole(currentToast.severity)}
-            aria-label={getToastAriaLabel(currentToast.severity, currentToast.message)}
+            aria-label={getToastAriaLabel(
+              currentToast.severity,
+              currentToast.message
+            )}
             variant="filled"
           >
             {currentToast.message}
@@ -233,7 +264,7 @@ export function ToastProvider({
             bottom: theme.spacing(2),
             left: theme.spacing(2),
             zIndex: theme.zIndex.snackbar - 1,
-            backgroundColor: theme.palette.background.paper,
+            backgroundColor: theme.vars.palette.background.paper,
             border: `1px solid ${theme.palette.divider}`,
             borderRadius: theme.shape.borderRadius,
             px: theme.spacing(1),
@@ -246,7 +277,8 @@ export function ToastProvider({
           aria-live="polite"
           aria-label={`${toastQueue.length} more notification${toastQueue.length !== 1 ? 's' : ''} pending`}
         >
-          {toastQueue.length} more notification{toastQueue.length !== 1 ? 's' : ''}
+          {toastQueue.length} more notification
+          {toastQueue.length !== 1 ? 's' : ''}
         </Box>
       )}
     </ToastContext.Provider>

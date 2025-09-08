@@ -1,5 +1,5 @@
-from .network import NetworkOptions
 from .grid import GridOptions
+from .network import NetworkOptions
 from .population import PopulationOptions
 
 __all__ = [
@@ -7,5 +7,3 @@ __all__ = [
     "GridOptions",
     "PopulationOptions",
 ]
-
-

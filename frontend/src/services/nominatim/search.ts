@@ -5,11 +5,11 @@
 
 import type { PlaceSearchOptions, PlaceSearchResult, ProcessedPlace } from './types';
 import { searchPlaces, lookupBoundaries, searchCityAlternative, formatOsmId } from './api';
-import { 
-  processSearchResults, 
-  filterPolygonResults, 
-  processPlace, 
-  createPlaceSearchResult 
+import {
+  processSearchResults,
+  filterPolygonResults,
+  processPlace,
+  createPlaceSearchResult
 } from './processing';
 
 /**
@@ -37,25 +37,25 @@ export async function searchPlacesWithFallback(
     ...options,
     query
   };
-  
+
   const errors: string[] = [];
   let usedFallback = false;
-  
+
   try {
     // Primary search: full search with polygon requirement
     const primaryResponse = await searchPlaces(searchOptions);
     const primaryPlaces = processSearchResults(primaryResponse);
-    
+
     if (primaryPlaces.length > 0) {
       return createPlaceSearchResult(primaryResponse, primaryPlaces, errors, usedFallback);
     }
-    
+
     // Fallback 1: If no polygon results, try to fetch boundary for first result
     if (primaryResponse.features && primaryResponse.features.length > 0) {
       usedFallback = true;
       const firstResult = primaryResponse.features[0];
       const props = firstResult.properties;
-      
+
       if (props?.osm_type && props?.osm_id) {
         try {
           const osmId = formatOsmId(props.osm_type, props.osm_id);
@@ -64,20 +64,20 @@ export async function searchPlacesWithFallback(
             acceptLanguage: searchOptions.acceptLanguage,
             userAgent: searchOptions.userAgent
           });
-          
+
           const boundaryPlaces: ProcessedPlace[] = [];
           const boundaryResults = filterPolygonResults(boundaryResponse);
-          
+
           for (const boundaryResult of boundaryResults) {
             // Merge properties from original result with boundary data
             const enhancedResult = {
               ...boundaryResult,
               properties: { ...props, ...boundaryResult.properties }
             };
-            
+
             boundaryPlaces.push(processPlace(enhancedResult));
           }
-          
+
           if (boundaryPlaces.length > 0) {
             return createPlaceSearchResult(boundaryResponse, boundaryPlaces, errors, usedFallback);
           }
@@ -86,18 +86,18 @@ export async function searchPlacesWithFallback(
         }
       }
     }
-    
+
     // Fallback 2: Alternative search with city-specific terms
     try {
       const altResponse = await searchCityAlternative(query, {
         limit: searchOptions.limit,
         userAgent: searchOptions.userAgent
       });
-      
+
       const altResults = filterPolygonResults(altResponse);
       const altPlaces: ProcessedPlace[] = [];
       const seen = new Set<string>();
-      
+
       for (const result of altResults) {
         const place = processPlace(result);
         if (!seen.has(place.displayName)) {
@@ -105,20 +105,20 @@ export async function searchPlacesWithFallback(
           altPlaces.push(place);
         }
       }
-      
+
       if (altPlaces.length > 0) {
         return createPlaceSearchResult(altResponse, altPlaces, errors, true);
       }
     } catch (altError) {
       errors.push(`Alternative search failed: ${altError instanceof Error ? altError.message : 'Unknown error'}`);
     }
-    
+
     // No results found after all attempts
     return createPlaceSearchResult(primaryResponse, [], errors, usedFallback);
-    
+
   } catch (primaryError) {
     errors.push(`Primary search failed: ${primaryError instanceof Error ? primaryError.message : 'Unknown error'}`);
-    
+
     // Return empty result with error
     return createPlaceSearchResult(
       { type: 'FeatureCollection', licence: '', features: [] },
@@ -141,11 +141,11 @@ export async function searchPlacesSimple(
     ...options,
     query
   };
-  
+
   try {
     const response = await searchPlaces(searchOptions);
     const places = processSearchResults(response);
-    
+
     return createPlaceSearchResult(response, places, [], false);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : 'Unknown error';
@@ -166,7 +166,7 @@ export async function findBestPlace(
   options: Partial<PlaceSearchOptions> = {}
 ): Promise<ProcessedPlace | null> {
   const result = await searchPlacesWithFallback(query, options);
-  
+
   // Return the first (highest importance) result
   return result.places.length > 0 ? result.places[0] : null;
 }

@@ -66,4 +66,3 @@ reload_settings()
 ### Error semantics for spatial bounds
 
 When specifying bounds, a CRS is required. This is enforced project-wide by `normalize_geometry_input` in `ghsci.spatial.utils.geometry`.
-

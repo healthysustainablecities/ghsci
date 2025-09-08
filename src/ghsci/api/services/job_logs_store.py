@@ -1,23 +1,28 @@
 import uuid
 from datetime import datetime, timezone
-from ghsci.api.models import JobLog
-from ghsci.settings import settings
-from ghsci.spatial.storage.connection_manager import configure_connection, execute, execute_write
-from ghsci.api.services.event_bus import event_bus
-from ghsci.api.models import JobEvent
 from pathlib import Path
+
+from ghsci.api.models import JobEvent, JobLog
+from ghsci.api.services.event_bus import event_bus
+from ghsci.settings import settings
+from ghsci.spatial.storage.connection_manager import (
+    configure_connection,
+    execute,
+    execute_write,
+)
+
 
 class JobLogStore:
     def __init__(self):
         # Configure the connection using the connection manager
         configure_connection(
-            'jobs',
+            "jobs",
             db_url=str(settings.core.db_jobs_url),
-            max_memory='2GB',
+            max_memory="2GB",
             threads=2,
-            auto_load_spatial=True
+            auto_load_spatial=True,
         )
-        self.table = 'job_logs'
+        self.table = "job_logs"
 
     async def __aenter__(self):
         return self
@@ -25,8 +30,6 @@ class JobLogStore:
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         # Connection is managed by the pool, no need to close here
         pass
-
-
 
     async def create_log_entry(self, job_id: str, log_path: str) -> JobLog:
         log_id = str(uuid.uuid4())
@@ -37,12 +40,12 @@ class JobLogStore:
         INSERT INTO {self.table} (id, job_id, log_path, created_at)
         VALUES (?, ?, ?, ?)
         """
-        execute_write(sql, (log_id, job_id, log_path_str, now), name='jobs')
+        execute_write(sql, (log_id, job_id, log_path_str, now), name="jobs")
         return JobLog(id=log_id, job_id=job_id, log_path=log_path_str, created_at=now)
 
     async def get_log_by_job_id(self, job_id: str) -> JobLog:
         sql = f"SELECT * FROM {self.table} WHERE job_id = ?"
-        cur = execute(sql, (job_id,), name='jobs')
+        cur = execute(sql, (job_id,), name="jobs")
         row = cur.fetchone()
         if not row:
             return None
@@ -50,7 +53,7 @@ class JobLogStore:
 
     async def delete_log_by_job_id(self, job_id: str):
         sql = f"DELETE FROM {self.table} WHERE job_id = ?"
-        execute_write(sql, (job_id,), name='jobs')
+        execute_write(sql, (job_id,), name="jobs")
 
     async def write_log_line(self, job_id: str, log_line: str):
         """Write a log line directly to the log file."""
@@ -58,7 +61,7 @@ class JobLogStore:
         if not log_entry:
             # Log entry should already exist, created by the indicators route
             return
-        
+
         # Write directly to the log file
         try:
             with open(log_entry.log_path, "a") as f:
@@ -67,15 +70,10 @@ class JobLogStore:
         except Exception as e:
             # Log the error but don't fail the job
             print(f"Failed to write log line for job {job_id}: {e}")
-        
+
         # Do not publish log events from the store; StepManager handles streaming logs
 
     def _row_to_job_log(self, row) -> JobLog:
         """Convert database row to JobLog model."""
         # Assuming row is a tuple with columns in order: id, job_id, log_path, created_at
-        return JobLog(
-            id=row[0],
-            job_id=row[1],
-            log_path=row[2],
-            created_at=row[3]
-        )
+        return JobLog(id=row[0], job_id=row[1], log_path=row[2], created_at=row[3])
