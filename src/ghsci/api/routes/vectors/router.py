@@ -17,6 +17,8 @@ from fastapi.responses import JSONResponse, Response
 from ghsci.settings import settings
 
 from .cache import clear_cache
+from .cache_analysis import analysis_cache
+from .data_analysis import data_analyzer
 from .dependencies import MVT_AVAILABLE, get_dependency_info, require_mvt
 from .helpers import (
     create_error_response,
@@ -24,8 +26,16 @@ from .helpers import (
     parse_keep_parameter,
     resolve_crs_parameter,
 )
-from .models import BoundsRequest, BoundsResponse, GeoJSONRequest, VectorTileRequest
+from .models import (
+    BoundsRequest,
+    BoundsResponse,
+    GeoJSONRequest,
+    StatsRequest,
+    StatsResponse,
+    VectorTileRequest,
+)
 from .service import vector_tile_service
+from .validation import validate_vector_file
 
 logger = logging.getLogger(__name__)
 
@@ -343,3 +353,128 @@ async def get_bounds(
         raise
     except Exception as e:
         handle_service_error(e, "read bounds", path=path)
+
+
+@router.get("/validate")
+async def validate_vector(
+    path: str = Query(
+        ...,
+        description="Absolute or project-relative file path to a vector dataset (GPKG/GeoJSON/Parquet/Shapefile)",
+    ),
+    expect: str = Query("any", description="Expected geometry: 'any' or 'polygon'"),
+):
+    """Validate a vector dataset and return lightweight metadata.
+
+    Reuses existing readers and path validation logic. Returns a small JSON
+    payload suitable for client-side validation flows.
+    """
+    try:
+        if expect not in {"any", "polygon"}:
+            raise HTTPException(status_code=400, detail="Invalid expect parameter")
+
+        result = validate_vector_file(path, expect=expect)
+        return JSONResponse(content=result)
+    except HTTPException:
+        raise
+    except Exception as e:
+        handle_service_error(e, "validate vector dataset", path=path)
+
+
+@router.get("/stats", response_model=StatsResponse)
+async def get_vector_stats(
+    request: Request,
+    path: str = Query(
+        ...,
+        description="Absolute or project-relative file path to a vector dataset (GPKG/GeoJSON/Parquet)",
+    ),
+    attribute: str = Query(
+        ...,
+        description="Attribute name to analyze for styling",
+    ),
+    method: str = Query(
+        "quantiles",
+        description="Analysis method: 'quantiles' (default) or 'equal-interval'",
+    ),
+    sample_size: int = Query(
+        10000,
+        ge=100,
+        le=100000,
+        description="Maximum number of features to sample for analysis (default: 10000)",
+    ),
+):
+    """
+    Analyze vector data attribute for data-driven styling.
+
+    This endpoint analyzes a specific attribute in vector data and returns:
+    - Basic statistics (min, max, mean, median, std)
+    - Data characteristics (numeric vs categorical)
+
+    The frontend uses this data to generate appropriate styling.
+    The analysis is cached for performance and can be extended with additional
+    methods and validation in future versions.
+    """
+    try:
+        logger.info(
+            f"Analyzing attribute '{attribute}' in {path} using method '{method}'"
+        )
+
+        # Analyze the data
+        result = await data_analyzer.analyze_attribute(
+            path=path, attribute=attribute, method=method, sample_size=sample_size
+        )
+
+        # Convert to response model
+        response = StatsResponse(**result)
+
+        logger.info(
+            f"Analysis complete: {response.count} values, range {response.min:.2f}-{response.max:.2f}"
+        )
+        return response
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Stats analysis failed for {path}:{attribute}: {e}")
+        handle_service_error(e, "analyze vector data", path=path, attribute=attribute)
+
+
+@router.get("/stats/cache")
+async def get_analysis_cache_stats():
+    """
+    Get cache statistics for data analysis.
+
+    Returns information about cached analysis results including:
+    - Total number of entries
+    - Active (non-expired) entries
+    - Expired entries
+    - Cache configuration
+    """
+    try:
+        stats = analysis_cache.stats()
+        return JSONResponse(content=stats)
+    except Exception as e:
+        logger.error(f"Failed to get cache stats: {e}")
+        return JSONResponse(
+            content={"error": "Failed to get cache statistics"}, status_code=500
+        )
+
+
+@router.post("/stats/cache/clear")
+async def clear_analysis_cache():
+    """
+    Clear all cached analysis results.
+
+    This is useful for testing and debugging, or when you want to force
+    fresh analysis of all datasets.
+    """
+    try:
+        cleared_count = analysis_cache.clear()
+        return JSONResponse(
+            content={
+                "message": "Analysis cache cleared successfully",
+                "cleared_entries": cleared_count,
+            }
+        )
+    except Exception as e:
+        logger.error(f"Failed to clear cache: {e}")
+        return JSONResponse(content={"error": "Failed to clear cache"}, status_code=500)

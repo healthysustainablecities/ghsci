@@ -3,18 +3,15 @@ import { Box, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import React, { useCallback, useState } from 'react';
 
 import type { IndicatorSchema } from '../../generated/api';
-import { useListIndicatorsApiV1IndicatorsGet } from '../../generated/api';
-import type { GeographicExtent } from '../../types/geographic';
+import { useGetSettingsEndpointApiV1SettingsGet, useListIndicatorsApiV1IndicatorsGet } from '../../generated/api';
 import IndicatorList from './IndicatorList';
 import SettingsDialog from './SettingsDialog';
 
 interface IndicatorManagerProps {
-  geographicExtent: GeographicExtent | null;
   onAddTask?: ((indicatorId: string, place: string) => void) | null;
 }
 
 export default function IndicatorManager({
-  geographicExtent,
   onAddTask,
 }: IndicatorManagerProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -28,8 +25,18 @@ export default function IndicatorManager({
     error: indicatorsError,
   } = useListIndicatorsApiV1IndicatorsGet();
 
+  const {
+    data: settingsResponse,
+    isLoading: isLoadingSettings,
+    error: settingsError,
+  } = useGetSettingsEndpointApiV1SettingsGet();
+
   // Extract indicators from AxiosResponse
-  const indicators = indicatorsResponse?.data || [];
+  const indicators = indicatorsResponse || [];
+
+  // Extract region and place name from settings
+  const region = (settingsResponse?.config?.region as any) || null;
+  const placeName = region?.place_name || 'Unknown location';
 
   // Set all indicators selected by default when they load (once)
   React.useEffect(() => {
@@ -86,34 +93,28 @@ export default function IndicatorManager({
 
   const handleRunIndicator = useCallback(
     async (indicator: IndicatorSchema) => {
-      if (!geographicExtent) return;
-
-      // Get the place from geographicExtent
-      const place = geographicExtent.place || 'Alessandria';
+      if (!region) return;
 
       // Just call the callback - let the parent handle the API call
       if (onAddTask) {
-        onAddTask(indicator.id, place);
+        onAddTask(indicator.id, placeName);
       }
     },
-    [geographicExtent, onAddTask]
+    [region, placeName, onAddTask]
   );
 
   const handleRunSelected = useCallback(async () => {
-    if (!geographicExtent || selectedIds.length === 0) return;
-
-    // Get the place from geographicExtent
-    const place = geographicExtent.place || 'Alessandria';
+    if (!region || selectedIds.length === 0) return;
 
     // Just call the callback for all selected indicators - let the parent handle the API calls
     if (onAddTask) {
       selectedIds.forEach(indicatorId => {
-        onAddTask(indicatorId, place);
+        onAddTask(indicatorId, placeName);
       });
     }
-  }, [geographicExtent, selectedIds, onAddTask]);
+  }, [region, placeName, selectedIds, onAddTask]);
 
-  if (isLoadingIndicators) {
+  if (isLoadingIndicators || isLoadingSettings) {
     return (
       <Box sx={{ p: 2, textAlign: 'center' }}>
         <Typography>Loading indicators...</Typography>
@@ -121,11 +122,11 @@ export default function IndicatorManager({
     );
   }
 
-  if (indicatorsError) {
+  if (indicatorsError || settingsError) {
     return (
       <Box sx={{ p: 2, textAlign: 'center' }}>
         <Typography color="error">
-          Error loading indicators: {indicatorsError.message}
+          Error loading data: {(indicatorsError as any)?.message || (settingsError as any)?.message}
         </Typography>
       </Box>
     );
@@ -139,6 +140,16 @@ export default function IndicatorManager({
     );
   }
 
+  if (!region) {
+    return (
+      <Box sx={{ p: 2, textAlign: 'center' }}>
+        <Typography color="text.secondary">
+          Please configure a region in Settings to run indicators.
+        </Typography>
+      </Box>
+    );
+  }
+
   return (
     <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       {/* Local actions header: Compute selected indicators */}
@@ -146,8 +157,8 @@ export default function IndicatorManager({
         <Box sx={{ flex: 1 }} />
         <Tooltip
           title={
-            !geographicExtent
-              ? 'Please select a geographic region first'
+            !region
+              ? 'Please configure a region in Settings first'
               : selectedIds.length === 0
                 ? 'Select at least one indicator'
                 : 'Compute selected indicators'
@@ -157,7 +168,7 @@ export default function IndicatorManager({
           <span>
             <IconButton
               onClick={handleRunSelected}
-              disabled={!geographicExtent || selectedIds.length === 0}
+              disabled={!region || selectedIds.length === 0}
               size="large"
             >
               <PlayCircleOutlineIcon />
@@ -174,7 +185,7 @@ export default function IndicatorManager({
         onSelectNone={handleSelectNone}
         onSettings={handleSettings}
         onRun={handleRunIndicator}
-        disabled={!geographicExtent}
+        disabled={!region}
       />
 
       {/* Settings Dialog */}

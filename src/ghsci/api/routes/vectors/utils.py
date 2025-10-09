@@ -14,6 +14,7 @@ from shapely.geometry.base import BaseGeometry
 from shapely.ops import transform as shp_transform
 
 from ghsci.settings import settings
+from ghsci.settings.loader import get_active_project, get_projects_root
 
 
 def resolve_and_validate_path(path: str) -> Path:
@@ -28,6 +29,24 @@ def resolve_and_validate_path(path: str) -> Path:
         settings.core.working_dir.resolve(),
     ]
 
+    # Include active project's root (and common subdirs) in resolution/allowlist
+    try:
+        active = get_active_project()
+        if active:
+            projects_root = get_projects_root()
+            project_root = (projects_root / active).resolve()
+            allowlist.extend(
+                [
+                    project_root,
+                    (project_root / "data").resolve(),
+                    (project_root / "output").resolve(),
+                    (project_root / "working").resolve(),
+                ]
+            )
+    except Exception:
+        # If project metadata is unavailable, proceed with core dirs only
+        pass
+
     candidate = Path(path)
 
     # Quick reject of URL-like inputs and potentially dangerous patterns
@@ -41,7 +60,7 @@ def resolve_and_validate_path(path: str) -> Path:
     if candidate.is_absolute():
         resolved = candidate.resolve()
     else:
-        # Try resolving relative to each base
+        # Try resolving relative to each base (core dirs and active project dirs)
         for base in allowlist:
             trial = (base / candidate).resolve()
             if trial.exists():

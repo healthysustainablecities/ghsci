@@ -1,29 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Alert,
-  Box,
-  Button,
-  CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogContentText,
-  DialogTitle,
-  Grid,
-  InputAdornment,
-  Stack,
-  Tab,
-  Tabs,
-  TextField,
-} from '@mui/material';
-import Autocomplete from '@mui/material/Autocomplete';
-import CloudUploadIcon from '@mui/icons-material/CloudUpload';
-import EditIcon from '@mui/icons-material/Edit';
-import MapContainer from '@/spatial/components/MapContainer';
-import { searchPlacesWithFallback, toGeoJsonFeature, type ProcessedPlace } from '@/services/nominatim';
-import type { Feature, FeatureCollection, Polygon, MultiPolygon } from 'geojson';
+import { convertToProcessedPlaces, toGeoJsonFeature, useSearchPlaces, type ProcessedPlace } from '@/services/geocoding';
+// Map rendering handled by RegionPreviewMap
 import type { GeographicExtent } from '@/types/geographic';
 import Logger from '@/utils/logger';
+import {
+    Alert,
+    Box,
+    Stack,
+} from '@mui/material';
+// Autocomplete moved into PlaceNameInput
+import type { Feature, FeatureCollection, MultiPolygon, Polygon } from 'geojson';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import BoundsEditor from './region/BoundsEditor';
+import PlaceNameInput from './region/PlaceNameInput';
+import PolygonPreviewLoader from './region/PolygonPreviewLoader';
+import RegionPreviewMap from './region/RegionPreviewMap';
+import RegionTypeToggle from './region/RegionTypeToggle';
 
 // Types
 type Bounds = [number, number, number, number];
@@ -41,8 +32,7 @@ interface RegionSelectorProps {
 }
 
 // Constants
-const DEBOUNCE_DELAY = 350;
-const NOMINATIM_LIMIT = 15;
+const DEBOUNCE_DELAY = 500; // Increased from 350ms to 500ms
 
 // Utility functions
 const isCompleteBounds = (bounds?: Bounds): bounds is Bounds => {
@@ -86,14 +76,9 @@ const createBboxFeatureCollection = (bounds: Bounds): FeatureCollection => ({
 });
 
 // Bounds field configuration
-const BOUNDS_FIELDS = [
-  { key: 'minX', idx: 0, label: 'West (min lon)', min: -180, max: 180 },
-  { key: 'minY', idx: 1, label: 'South (min lat)', min: -90, max: 90 },
-  { key: 'maxX', idx: 2, label: 'East (max lon)', min: -180, max: 180 },
-  { key: 'maxY', idx: 3, label: 'North (max lat)', min: -90, max: 90 },
-] as const;
+// Bounds fields now defined in BoundsEditor
 
-export default function RegionSelector({
+const RegionSelector = memo(function RegionSelector({
   initialMode = 'place',
   initialBounds,
   initialPolygon,
@@ -115,20 +100,22 @@ export default function RegionSelector({
   const [polygon, setPolygon] = useState<Feature<Polygon | MultiPolygon> | null>(initialPolygon || null);
   const [error, setError] = useState<string | null>(null);
   const [crsCode, setCrsCode] = useState<string>('4326');
-  const [textModalOpen, setTextModalOpen] = useState(false);
-  const [geojsonText, setGeojsonText] = useState('');
+  // Polygon text modal & text moved into PolygonPreviewLoader
 
   // Refs
   const placeDebounce = useRef<number | null>(null);
 
+  // Orval-based geocoding search
+  const shouldSearch = placeQuery.trim().length >= 4; // Increased from 3 to 4 characters
+  const { data: searchResponse, isLoading: hookLoading } = useSearchPlaces({ q: placeQuery, limit: 15, enabled: shouldSearch });
+
   // Computed values
   const geometry = useMemo(() => {
-    if (polygon) return polygon;
-    if (placeResult) return toGeoJsonFeature(placeResult);
+    // Prefer geometry from the active mode to avoid stale preview from previous modes
+    if (mode === 'polygon' && polygon) return polygon;
+    if (mode === 'place' && placeResult) return toGeoJsonFeature(placeResult);
     return null;
-  }, [polygon, placeResult]);
-
-  // Map rendering is delegated to MapContainer
+  }, [mode, polygon, placeResult]);
 
   // Notify parent of changes - use separate useEffects to avoid circular dependencies
   useEffect(() => {
@@ -169,9 +156,7 @@ export default function RegionSelector({
     });
   }, [placeResult, onChange]);
 
-  // Place search is driven by debounced Autocomplete below
-
-  // Debounced place search using the new Nominatim service
+  // Debounced user input to avoid spamming keystrokes to the hook
   useEffect(() => {
     if (placeDebounce.current) window.clearTimeout(placeDebounce.current);
 
@@ -180,34 +165,13 @@ export default function RegionSelector({
       return;
     }
 
-    placeDebounce.current = window.setTimeout(async () => {
+    placeDebounce.current = window.setTimeout(() => {
       try {
         setPlaceLoading(true);
-
-        if (import.meta.env.DEV) {
-          // Use Logger for search debugging
-          // Logger.debug('Searching for places', { query: placeQuery });
-        }
-
-        const result = await searchPlacesWithFallback(placeQuery, {
-          limit: NOMINATIM_LIMIT,
-          acceptLanguage: 'en,it,es,fr,de'
-        });
-
-        if (import.meta.env.DEV) {
-          // Logger for development debugging
-          // Logger.debug('Search result', {
-          //   places: result.places,
-          //   usedFallback: result.usedFallback,
-          //   errors: result.errors
-          // });
-        }
-
-        setPlaceOptions(result.places);
-      } catch (error) {
-        if (import.meta.env.DEV) {
-          Logger.error('Place search failed', error instanceof Error ? error : new Error(String(error)));
-        }
+        const places = searchResponse ? convertToProcessedPlaces(searchResponse) : [];
+        setPlaceOptions(places);
+      } catch (e) {
+        if (import.meta.env.DEV) Logger.error('Place search failed', e instanceof Error ? e : new Error(String(e)));
         setPlaceOptions([]);
       } finally {
         setPlaceLoading(false);
@@ -217,29 +181,10 @@ export default function RegionSelector({
     return () => {
       if (placeDebounce.current) window.clearTimeout(placeDebounce.current);
     };
-  }, [placeQuery]);
+  }, [placeQuery, searchResponse]);
 
   // Event handlers
-  const handleFileUpload = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    try {
-      const text = await file.text();
-      const obj = JSON.parse(text);
-      const feat: Feature<Polygon | MultiPolygon> = obj.type === 'Feature' ? obj : obj.features?.[0];
-
-      if (!feat || (feat.geometry.type !== 'Polygon' && feat.geometry.type !== 'MultiPolygon')) {
-        throw new Error('File must contain a Polygon or MultiPolygon feature');
-      }
-
-      setPolygon(feat);
-      setError(null);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Invalid GeoJSON';
-      setError(message);
-    }
-  }, []);
+  // File upload moved into PolygonPreviewLoader
 
   const handleBboxChange = useCallback((idx: number, value: string) => {
     const nextDraft = [...bboxDraft];
@@ -260,28 +205,7 @@ export default function RegionSelector({
     setBbox(complete ? (nextDraft as Bounds) : undefined);
   }, [bboxDraft]);
 
-  const handleTextModalSubmit = useCallback(() => {
-    try {
-      if (!geojsonText.trim()) {
-        setError('Please enter GeoJSON data');
-        return;
-      }
-
-      const obj = JSON.parse(geojsonText);
-      const feat: Feature<Polygon | MultiPolygon> = obj.type === 'Feature' ? obj : obj.features?.[0];
-
-      if (!feat || (feat.geometry.type !== 'Polygon' && feat.geometry.type !== 'MultiPolygon')) {
-        throw new Error('Must contain a Polygon or MultiPolygon feature');
-      }
-
-      setPolygon(feat);
-      setError(null);
-      setTextModalOpen(false);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Invalid GeoJSON';
-      setError(message);
-    }
-  }, [geojsonText]);
+  // Text modal submit moved into PolygonPreviewLoader
 
   const handlePlaceSelect = useCallback((value: ProcessedPlace | null) => {
     if (value) {
@@ -296,138 +220,45 @@ export default function RegionSelector({
   // Render functions
   const renderPlaceTab = () => (
     <Stack spacing={spacing}>
-      <Autocomplete
-        fullWidth
-        options={placeOptions}
-        loading={placeLoading}
-        getOptionLabel={(option) => option.displayName}
-        isOptionEqualToValue={(a, b) => {
-          // Use OSM ID if available, otherwise compare display names
-          return (a.osmId && b.osmId && a.osmId === b.osmId) || a.displayName === b.displayName;
-        }}
+      <PlaceNameInput
         value={placeResult}
         inputValue={placeQuery}
-        onInputChange={(_, v) => setPlaceQuery(v)}
-        forcePopupIcon={false}
-        clearOnEscape
-        onChange={(_, value) => handlePlaceSelect(value)}
-        renderInput={(params) => (
-          <TextField
-            {...params}
-            label="Search for a place"
-            size={textFieldSize}
-            variant="outlined"
-            fullWidth
-            slotProps={{
-              input: {
-                ...params.InputProps,
-                endAdornment: (
-                  <>
-                    {placeLoading ? <CircularProgress color="inherit" size={20} /> : null}
-                    {params.InputProps?.endAdornment}
-                  </>
-                ),
-              },
-            }}
-          />
-        )}
+        onInputChange={setPlaceQuery}
+        options={placeOptions}
+        loading={placeLoading || hookLoading}
+        onChange={handlePlaceSelect}
+        textFieldSize={textFieldSize}
       />
     </Stack>
   );
 
   const renderBoundsTab = () => (
     <Stack spacing={spacing}>
-      <Grid container spacing={2}>
-        {BOUNDS_FIELDS.map((field) => {
-          const value = bboxDraft[field.idx];
-          const isNumber = typeof value === 'number' && Number.isFinite(value);
-          const outOfRange = isNumber ? (value! < field.min || value! > field.max) : false;
-
-          // Cross-validation logic
-          const minVal = bboxDraft[field.idx % 2 === 0 ? field.idx : field.idx - 1];
-          const maxVal = bboxDraft[field.idx % 2 === 0 ? field.idx + 2 : field.idx];
-          const crossInvalid = typeof minVal === 'number' && typeof maxVal === 'number'
-            ? (field.idx === 0 || field.idx === 2)
-              ? (bboxDraft[0] as number) >= (bboxDraft[2] as number)
-              : (bboxDraft[1] as number) >= (bboxDraft[3] as number)
-            : false;
-
-          const error = outOfRange || crossInvalid;
-
-          return (
-            <Grid size={{ xs: 12, sm: 6, md: 3, lg: 3 }} key={field.key}>
-              <TextField
-                required
-                label={field.label}
-                type="number"
-                size={textFieldSize}
-                variant="outlined"
-                fullWidth
-                value={isNumber ? value : ''}
-                error={error}
-                slotProps={{
-                  htmlInput: {
-                    step: '0.0001',
-                    min: field.min,
-                    max: field.max,
-                  },
-                }}
-                onChange={(e) => handleBboxChange(field.idx, e.target.value)}
-              />
-            </Grid>
-          );
-        })}
-
-        <Grid size={{ xs: 12, sm: 6, md: 3, lg: 3 }}>
-          <TextField
-            required
-            size={textFieldSize}
-            variant="outlined"
-            fullWidth
-            label="CRS"
-            value={crsCode}
-            onChange={(e) => setCrsCode(e.target.value.replace(/[^0-9]/g, ''))}
-            slotProps={{
-              input: {
-                startAdornment: (
-                  <InputAdornment position="start">EPSG:</InputAdornment>
-                ),
-              },
-            }}
-          />
-        </Grid>
-      </Grid>
+      <BoundsEditor
+        bboxDraft={bboxDraft}
+        onBboxChange={handleBboxChange}
+        crsCode={crsCode}
+        onCrsChange={(v) => setCrsCode(v.replace(/[^0-9]/g, ''))}
+        textFieldSize={textFieldSize}
+      />
     </Stack>
   );
 
   const renderPolygonTab = () => (
     <Stack spacing={spacing}>
-      <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 2 }}>
-        <Button
-          variant="outlined"
-          component="label"
-          sx={{ minWidth: 200, flex: 1 }}
-          startIcon={<CloudUploadIcon />}
-          size={buttonSize}
-        >
-          Upload GeoJSON
-          <input
-            hidden
-            type="file"
-            accept=".json,.geojson,application/geo+json,application/json"
-            onChange={handleFileUpload}
-          />
-        </Button>
-        <Button
-          variant="outlined"
-          sx={{ minWidth: 200, flex: 1 }}
-          startIcon={<EditIcon />}
-          size={buttonSize}
-          onClick={() => setTextModalOpen(true)}
-        >
-          Edit as Text
-        </Button>
-      </Stack>
+      <PolygonPreviewLoader
+        buttonSize={buttonSize}
+        spacing={spacing}
+        onPolygonChange={(feat, err) => {
+          if (feat) {
+            setPolygon(feat);
+            setError(null);
+          } else {
+            setPolygon(null);
+            setError(err);
+          }
+        }}
+      />
     </Stack>
   );
 
@@ -435,11 +266,7 @@ export default function RegionSelector({
     <>
       <Stack spacing={spacing}>
         <Stack spacing={spacing}>
-          <Tabs value={mode} onChange={(_, v) => setMode(v)} variant="fullWidth">
-            <Tab label="Place" value="place" />
-            <Tab label="Bounds" value="bbox" />
-            <Tab label="Polygon" value="polygon" />
-          </Tabs>
+          <RegionTypeToggle value={mode} onChange={setMode} />
 
           <Box sx={{ mt: 1 }}>
             {mode === 'place' && renderPlaceTab()}
@@ -455,63 +282,17 @@ export default function RegionSelector({
         </Stack>
 
         <Stack>
-          <MapContainer
-            interactions={{ scrollZoom: false }}
+          <RegionPreviewMap
             height={300}
-            geometry={geometry || (mode === 'bbox' && isCompleteBounds(bbox) ? createBboxFeatureCollection(bbox) : null)}
+            geometry={geometry}
+            bboxGeometry={mode === 'bbox' && isCompleteBounds(bbox) ? createBboxFeatureCollection(bbox) : null}
           />
         </Stack>
       </Stack>
 
-      {/* GeoJSON Text Editor Modal */}
-      <Dialog
-        open={textModalOpen}
-        onClose={() => setTextModalOpen(false)}
-        maxWidth="md"
-        fullWidth
-      >
-        <DialogTitle>
-          Edit GeoJSON
-          <DialogContentText variant="body2" sx={{ mt: 1, fontWeight: 'normal' }}>
-            Paste or edit your GeoJSON data. Must contain a valid Polygon or MultiPolygon feature.
-          </DialogContentText>
-        </DialogTitle>
-
-        <DialogContent>
-          <TextField
-            multiline
-            rows={12}
-            fullWidth
-            variant="outlined"
-            size={textFieldSize}
-            placeholder='{"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]}}'
-            value={geojsonText}
-            onChange={(e) => setGeojsonText(e.target.value)}
-            slotProps={{
-              input: {
-                style: { fontFamily: 'monospace', fontSize: '14px' }
-              }
-            }}
-          />
-        </DialogContent>
-
-        <DialogActions>
-          <Button
-            onClick={() => setTextModalOpen(false)}
-            size={buttonSize}
-            variant="outlined"
-          >
-            Cancel
-          </Button>
-          <Button
-            onClick={handleTextModalSubmit}
-            variant="contained"
-            size={buttonSize}
-          >
-            Load Polygon
-          </Button>
-        </DialogActions>
-      </Dialog>
+      {/* Polygon text modal moved into PolygonPreviewLoader */}
     </>
   );
-}
+});
+
+export default RegionSelector;

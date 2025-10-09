@@ -21,30 +21,70 @@ export default defineConfig({
     port: 3000,
     open: true,
     host: true,
-    proxy: {
-      // Proxy API requests to the FastAPI backend during development
-      '/api/v1': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
-        ws: true,
-        // No path rewrite: keep /api/v1 exactly as-is
-      },
-    },
   },
   build: {
     outDir: 'dist',
     sourcemap: true,
+    // Increase chunk size warning limit
+    chunkSizeWarningLimit: 1000,
     rollupOptions: {
       output: {
-        manualChunks: {
-          vendor: ['react', 'react-dom'],
-          mui: ['@mui/material', '@mui/icons-material'],
-          router: ['react-router-dom'],
+        manualChunks: (id) => {
+          // Vendor chunks
+          if (id.includes('node_modules')) {
+            if (id.includes('react') || id.includes('react-dom')) {
+              return 'react-vendor';
+            }
+            if (id.includes('@mui')) {
+              return 'mui-vendor';
+            }
+            if (id.includes('@tanstack/react-query')) {
+              return 'query-vendor';
+            }
+            if (id.includes('maplibre-gl') || id.includes('@maplibre')) {
+              return 'map-vendor';
+            }
+            if (id.includes('axios')) {
+              return 'axios-vendor';
+            }
+            if (id.includes('react-router')) {
+              return 'router-vendor';
+            }
+            // Other vendor libraries
+            return 'vendor';
+          }
+
+          // Feature-based chunks
+          if (id.includes('/components/results/') || id.includes('/components/spatial/') || id.includes('/spatial/')) {
+            return 'map-components';
+          }
+          if (id.includes('/components/common/') || id.includes('/components/indicators/')) {
+            return 'form-components';
+          }
+          if (id.includes('/components/tasks/')) {
+            return 'task-components';
+          }
+          if (id.includes('/generated/')) {
+            return 'api-generated';
+          }
         },
       },
     },
   },
   optimizeDeps: {
-    include: ['react', 'react-dom', '@mui/material', '@mui/icons-material'],
+    include: [
+      'react',
+      'react-dom',
+      '@mui/material',
+      '@mui/icons-material',
+      '@tanstack/react-query',
+      'axios',
+      'react-router-dom',
+      'maplibre-gl' // Include MapLibre GL for proper bundling
+    ],
+  },
+  // Define global constants for MapLibre GL
+  define: {
+    global: 'globalThis',
   },
 });

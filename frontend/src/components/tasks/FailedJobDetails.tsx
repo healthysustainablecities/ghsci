@@ -1,11 +1,11 @@
-import React from 'react';
 import {
-  Box,
-  Typography,
-  Paper,
-  Stack,
-  Alert,
+    Alert,
+    Box,
+    Paper,
+    Stack,
+    Typography,
 } from '@mui/material';
+import React from 'react';
 import type { JobResponse } from '../../generated/api';
 
 export interface FailedJobDetailsProps {

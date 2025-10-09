@@ -1,0 +1,77 @@
+import DeleteIcon from '@mui/icons-material/Delete';
+import { Card, CardActionArea, CardContent, CardHeader, Grid, IconButton, Tooltip, Typography } from '@mui/material';
+
+export interface ProjectGridProps {
+  projects: Array<{ name: string }>;
+  loading?: boolean;
+  error?: unknown;
+  onOpen: (projectName: string) => void;
+  onDelete?: (projectName: string) => void;
+  spacing?: number;
+  dense?: boolean;
+}
+
+export default function ProjectGrid({ projects, loading, error, onOpen, onDelete, spacing = 3, dense = false }: ProjectGridProps) {
+  if (loading) {
+    return (
+      <Grid container spacing={spacing}>
+        {[1, 2, 3, 4].map((i) => (
+          <Grid size={{ xs: 12, sm: 6, md: 4, lg: 3 }} key={i}>
+            <Card>
+              <CardContent>
+                <Typography variant="body2" color="text.secondary">Loading...</Typography>
+              </CardContent>
+            </Card>
+          </Grid>
+        ))}
+      </Grid>
+    );
+  }
+
+  if (error) {
+    return (
+      <Typography color="text.secondary">Failed to load projects.</Typography>
+    );
+  }
+
+  if (!projects.length) {
+    return (
+      <Typography color="text.secondary">No projects found.</Typography>
+    );
+  }
+
+  return (
+    <Grid container spacing={spacing}>
+      {projects.map((p) => (
+        <Grid size={{ xs: 12, sm: 6, md: 4, lg: 3 }} key={p.name}>
+          <Card sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+            <CardHeader
+              titleTypographyProps={{ variant: dense ? 'subtitle1' : 'h6' }}
+              title={p.name}
+              action={onDelete ? (
+                <Tooltip title="Delete project">
+                  <span>
+                    <IconButton
+                      onClick={() => onDelete(p.name)}
+                      size="small"
+                      aria-label={`Delete project ${p.name}`}
+                    >
+                      <DeleteIcon />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+              ) : undefined}
+            />
+            <CardActionArea onClick={() => onOpen(p.name)} sx={{ flexGrow: 1 }}>
+              <CardContent>
+                <Typography variant="body2" color="text.secondary">
+                  Click to open project
+                </Typography>
+              </CardContent>
+            </CardActionArea>
+          </Card>
+        </Grid>
+      ))}
+    </Grid>
+  );
+}

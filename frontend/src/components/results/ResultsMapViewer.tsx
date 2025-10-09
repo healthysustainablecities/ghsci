@@ -9,18 +9,22 @@
  */
 import type { Layer } from '@deck.gl/core';
 import {
-  Alert,
-  Backdrop,
-  Box,
-  CircularProgress,
-  Typography,
+    Alert,
+    Backdrop,
+    Box,
+    CircularProgress,
+    Typography,
 } from '@mui/material';
 import React, { useMemo, useState } from 'react';
+import {
+    getBoundsApiV1TilesBoundsGet,
+    getInfoApiV1TilesInfoGet
+} from '../../generated/api';
 
 // Map components
 import {
-  MapContainer,
-  type MapContainerRef,
+    MapContainer,
+    type MapContainerRef,
 } from '../../spatial/components/MapContainer';
 
 // Control components
@@ -32,6 +36,7 @@ import { MapLegend, type MapLegendLayer } from './MapLegend';
 
 // Hooks and utilities
 import type { ResultItem } from '../../generated/api';
+import { createAutoStylingConfig } from '../../utils/LayerStylingConfig';
 import { useIndicators, useResultsData, type SelectedLayer } from './hooks';
 
 export interface ResultsMapViewerProps {
@@ -80,6 +85,47 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
     initialSelectedLayer || null
   );
   const [mapRef, setMapRef] = useState<MapContainerRef | null>(null);
+
+  // Helper method to fit map to bounds
+  const fitMapToBounds = React.useCallback((bounds: [number, number, number, number]) => {
+    if (!mapRef) {
+      console.warn('Map reference not available for bounds fitting');
+      return;
+    }
+
+    const mapBounds: [[number, number], [number, number]] = [
+      [bounds[0], bounds[1]], // [west, south]
+      [bounds[2], bounds[3]], // [east, north]
+    ];
+
+    console.log('Fitting map to computed bounds:', mapBounds);
+
+    // Try multiple times with increasing delays to ensure map is ready
+    const tryFitBounds = (attempt = 1) => {
+      try {
+        const map = mapRef.getMap();
+        if (map) {
+          map.fitBounds(mapBounds, {
+            padding: 50,
+            duration: 1000,
+          });
+          console.log('Map bounds fitted successfully on attempt', attempt);
+        } else if (attempt < 5) {
+          console.log(`Map not ready, retrying in ${attempt * 100}ms (attempt ${attempt})`);
+          const timeoutId = setTimeout(() => tryFitBounds(attempt + 1), attempt * 100);
+          // Store timeout ID for potential cleanup (though React will handle it on unmount)
+          return timeoutId;
+        } else {
+          console.error('Map reference is null after 5 attempts');
+        }
+      } catch (error) {
+        console.error('Failed to fit map bounds:', error);
+      }
+      return null;
+    };
+
+    return tryFitBounds();
+  }, [mapRef]);
   const [isLayerLoading, setIsLayerLoading] = useState(false);
   // UI state: raster opacity (0..1)
   const [rasterOpacity, setRasterOpacity] = useState<number>(1.0);
@@ -134,24 +180,9 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
           let vmin: number | undefined;
           let vmax: number | undefined;
           try {
-            const infoUrl = `${normalizedBase}/tiles/info?url=${encodeURIComponent(
-              selectedLayer.result.path
-            )}`;
-            const response = await fetch(infoUrl);
-            if (!response.ok) {
-              const text = await response.text().catch(() => '');
-              throw new Error(
-                `Info fetch failed: ${response.status} ${response.statusText} ${text.slice(0, 200)}`
-              );
-            }
-            const ct = response.headers.get('content-type') || '';
-            if (!ct.includes('application/json')) {
-              const text = await response.text().catch(() => '');
-              throw new Error(
-                `Non-JSON info response (${ct}): ${text.slice(0, 200)}`
-              );
-            }
-            const info = await response.json();
+            const info = await getInfoApiV1TilesInfoGet({
+              url: selectedLayer.result.path
+            });
 
             const toNum = (v: any): number | undefined => {
               const n = typeof v === 'string' ? Number(v) : v;
@@ -258,30 +289,9 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
           setDeckLayers(layers);
 
           // Fetch bounds and auto-fit to raster data
-          const boundsUrl = `${normalizedBase}/tiles/bounds?url=${encodeURIComponent(
-            selectedLayer.result.path
-          )}`;
-
-          fetch(boundsUrl)
-            .then(async response => {
-              if (!response.ok) {
-                const text = await response.text().catch(() => '');
-                throw new Error(
-                  `Bounds fetch failed: ${response.status} ${response.statusText} ${text.slice(
-                    0,
-                    200
-                  )}`
-                );
-              }
-              const ct = response.headers.get('content-type') || '';
-              if (!ct.includes('application/json')) {
-                const text = await response.text().catch(() => '');
-                throw new Error(
-                  `Non-JSON bounds response (${ct}): ${text.slice(0, 200)}`
-                );
-              }
-              return response.json();
-            })
+          getBoundsApiV1TilesBoundsGet({
+            url: selectedLayer.result.path
+          })
             .then(boundsData => {
               if (
                 mapRef &&
@@ -324,18 +334,21 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
       // Assume vector layer for other formats
       import('./layers/VectorLayerController')
         .then(({ VectorLayerController }) => {
-          const controller = new VectorLayerController(baseApiUrl, {
-            onLoadingChange: (isLoading: boolean) => {
-              setIsLayerLoading(isLoading);
-            },
-          });
+          // Create auto-styling configuration based on layer name
+          const autoStyleConfig = createAutoStylingConfig(selectedLayer.result.name || '');
+
           const config = {
             id: `vector-${selectedLayer.jobId}`,
             type: 'vector' as const,
             visible: true,
             opacity: rasterOpacity,
             path: selectedLayer.result.path,
-            format: 'mvt' as const,
+            format: 'geojson' as const, // Use GeoJSON to avoid URL length issues
+
+            // Auto-styling configuration
+            autoStyle: autoStyleConfig,
+
+            // Fallback manual styling (will be overridden by auto-styling)
             style: {
               fillColor: [74, 144, 226, 180] as [
                 number,
@@ -354,8 +367,35 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
               stroked: true,
             },
           };
-          const layers = controller.createDeckLayers(config);
-          setDeckLayers(layers);
+
+          const controller = new VectorLayerController(baseApiUrl, {
+            onLoadingChange: (isLoading: boolean) => {
+              setIsLayerLoading(isLoading);
+            },
+            onDataLoad: (layerId: string, data: any, format: string, bounds?: [number, number, number, number]) => {
+              console.log('Vector data loaded with bounds:', bounds);
+              if (bounds) {
+                fitMapToBounds(bounds);
+              }
+            },
+            onStyleUpdate: () => {
+              try {
+                const refreshed = controller.createDeckLayers(config);
+                setDeckLayers(refreshed);
+              } catch (err) {
+                console.error('Failed to refresh vector layers after style update:', err);
+              }
+            }
+          });
+
+          try {
+            const layers = controller.createDeckLayers(config);
+            setDeckLayers(layers);
+          } catch (error) {
+            console.error('Failed to create vector layers:', error);
+            setDeckLayers([]);
+            setIsLayerLoading(false);
+          }
         })
         .catch(error => {
           console.error('Failed to create vector layers:', error);

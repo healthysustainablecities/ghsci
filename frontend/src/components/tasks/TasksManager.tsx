@@ -2,26 +2,26 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  DeleteSweep as DeleteSweepIcon,
-  Refresh as RefreshIcon,
+    DeleteSweep as DeleteSweepIcon,
+    Refresh as RefreshIcon,
 } from '@mui/icons-material';
 import {
-  Box,
-  Button,
-  ButtonGroup,
-  Divider,
-  List,
-  Paper,
-  Stack,
-  Tooltip,
-  Typography,
+    Box,
+    Button,
+    ButtonGroup,
+    Divider,
+    List,
+    Paper,
+    Stack,
+    Tooltip,
+    Typography,
 } from '@mui/material';
 import type { JobResponse, RunIndicatorRequest } from '../../generated/api';
 import {
-  useCancelJobApiV1JobsJobIdDelete,
-  useListIndicatorsApiV1IndicatorsGet,
-  useListJobsApiV1JobsGet,
-  useRunIndicatorApiV1IndicatorsIndicatorIdRunPost,
+    useCancelJobApiV1JobsJobIdDelete,
+    useListIndicatorsApiV1IndicatorsGet,
+    useListJobsApiV1JobsGet,
+    useRunIndicatorApiV1IndicatorsIndicatorIdRunPost,
 } from '../../generated/api';
 import { useCommonToasts } from '../../hooks/useCommonToasts';
 import { TaskListItem } from './TaskListItem';
@@ -59,8 +59,8 @@ export default function TasksManager({ onAddTask }: TasksManagerProps) {
   // Get indicators data for looking up names
   const indicatorsQuery = useListIndicatorsApiV1IndicatorsGet();
   const indicators = useMemo(
-    () => indicatorsQuery.data?.data || [],
-    [indicatorsQuery.data?.data]
+    () => indicatorsQuery.data || [],
+    [indicatorsQuery.data]
   );
 
   // Mutation hooks

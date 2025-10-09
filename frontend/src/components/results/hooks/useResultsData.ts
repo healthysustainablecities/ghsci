@@ -3,9 +3,9 @@
  */
 import { useMemo } from 'react';
 import {
-  useListIndicatorsApiV1IndicatorsGet,
-  useListResultsApiV1ResultsGet,
-  type ResultItem,
+    useListIndicatorsApiV1IndicatorsGet,
+    useListResultsApiV1ResultsGet,
+    type ResultItem,
 } from '../../../generated/api';
 
 export interface UseResultsDataOptions {
@@ -107,7 +107,7 @@ export function useIndicators(): UseIndicatorsReturn {
 
   const indicatorNameById = useMemo(() => {
     const map = new Map<string, string>();
-    const list = indicatorsQuery.data?.data || [];
+    const list = indicatorsQuery.data || [];
 
     for (const indicator of list) {
       const ind = indicator as any;
@@ -117,11 +117,11 @@ export function useIndicators(): UseIndicatorsReturn {
     }
 
     return map;
-  }, [indicatorsQuery.data?.data]);
+  }, [indicatorsQuery.data]);
 
   return {
     indicatorNameById,
-    indicators: indicatorsQuery.data?.data || [],
+    indicators: indicatorsQuery.data || [],
     isLoading: indicatorsQuery.isLoading,
     error: indicatorsQuery.error as Error | null,
   };

@@ -12,13 +12,20 @@ from starlette.middleware.gzip import GZipMiddleware
 from ghsci.api.routes import indicators, jobs, projects, results
 from ghsci.api.routes import settings as settings_router
 from ghsci.api.routes import sse, status, tiles
+from ghsci.api.routes.geocoding import router as geocoding_router
 from ghsci.api.services.job_runner import job_runner
 from ghsci.settings import settings
+from ghsci.settings.loader import bootstrap_default_project
 from ghsci.utils.migration import run_migrations
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Ensure at least one filesystem project exists; create 'default' if missing
+    try:
+        bootstrap_default_project("default")
+    except Exception:
+        pass
     settings.user.ensure_directories()
     run_migrations(settings.core.db_url, settings.core.migrations_dir)
     run_migrations(settings.core.db_jobs_url, settings.core.migrations_dir)
@@ -82,6 +89,7 @@ app.include_router(settings_router, prefix="/api/v1", tags=["settings"])
 app.include_router(sse, prefix="/api/v1/sse", tags=["sse"])
 app.include_router(projects, prefix="/api/v1", tags=["projects"])
 app.include_router(tiles, prefix="/api/v1", tags=["tiles"])
+app.include_router(geocoding_router, tags=["geocoding"])
 from ghsci.api.routes.vectors import router as vectors_router
 
 app.include_router(vectors_router, prefix="/api/v1", tags=["vectors"])

@@ -10,7 +10,13 @@ from pydantic import ValidationError
 from ghsci.api.models import SettingsResponse
 from ghsci.settings import get_settings, reload_settings
 from ghsci.settings.config import UserConfig
-from ghsci.settings.loader import get_config_schema
+from ghsci.settings.loader import (
+    _resolve_config_path,
+    get_active_project,
+    get_config_schema,
+    get_projects_root,
+)
+from ghsci.utils.yaml_formatter import format_config_yaml
 
 router = APIRouter()
 
@@ -44,7 +50,18 @@ async def get_settings_endpoint() -> SettingsResponse:
         # Get the JSON schema for UserConfig
         schema = get_config_schema()
 
-        return SettingsResponse(config=user_config_dict, jsonSchema=schema)
+        # Compute meta info for UI
+        active = get_active_project()
+        dynamic_config_path = _resolve_config_path()
+        needs_setup = not dynamic_config_path.exists()
+        meta = {
+            "activeProject": active,
+            "configFilePath": str(dynamic_config_path),
+            "projectsRoot": str(get_projects_root()),
+            "needsSetup": needs_setup,
+        }
+
+        return SettingsResponse(config=user_config_dict, jsonSchema=schema, meta=meta)
     except Exception as e:
         raise HTTPException(
             status_code=500, detail=f"Failed to load settings: {str(e)}"
@@ -88,14 +105,34 @@ async def update_settings(config_data: dict):
             else:
                 yaml_safe_config[key] = value
 
-        # Save to config.yaml
+        # Save to config.yaml atomically (write temp file then replace)
         # Use the config path from settings to ensure we're writing to the right location
-        from ghsci.settings.loader import CONFIG_PATH
+        # Compute config path dynamically to reflect the current active project
+        config_path = _resolve_config_path()
 
-        config_path = CONFIG_PATH
+        try:
+            import os
+            import tempfile
 
-        with open(config_path, "w") as f:
-            yaml.dump(yaml_safe_config, f, default_flow_style=False, sort_keys=False)
+            config_dir = config_path.parent
+            config_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                delete=False,
+                dir=str(config_dir),
+                prefix="config.",
+                suffix=".yaml",
+            ) as tmp:
+                tmp_path = Path(tmp.name)
+                # Use custom formatter for better YAML structure with comments and spacing
+                formatted_yaml = format_config_yaml(yaml_safe_config)
+                tmp.write(formatted_yaml)
+            os.replace(tmp_path, config_path)
+        except Exception as write_err:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to write config.yaml atomically: {str(write_err)}",
+            )
 
         # Reload settings to reflect changes
         reload_settings()
@@ -111,4 +148,101 @@ async def update_settings(config_data: dict):
     except Exception as e:
         raise HTTPException(
             status_code=500, detail=f"Failed to update settings: {str(e)}"
+        )
+
+
+@router.post("/settings/reload", response_model=SettingsResponse)
+async def reload_settings_endpoint() -> SettingsResponse:
+    """Reload settings from disk and return updated configuration.
+
+    This endpoint is useful after project switches to refresh the settings
+    without requiring a full page reload.
+    """
+    try:
+        # Trigger settings reload
+        reload_settings()
+
+        # Return the updated settings
+        return await get_settings_endpoint()
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Failed to reload settings: {str(e)}"
+        )
+
+
+# =============================
+# Raw YAML read/write endpoints
+# =============================
+
+
+@router.get("/settings/raw")
+async def get_settings_raw() -> dict:
+    """Return the raw YAML contents of the active config.yaml (preserves comments)."""
+    try:
+        config_path = _resolve_config_path()
+        if not config_path.exists():
+            return {"content": "", "path": str(config_path)}
+        content = config_path.read_text()
+        return {"content": content, "path": str(config_path)}
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Failed to read raw config.yaml: {e}"
+        )
+
+
+@router.put("/settings/raw")
+async def update_settings_raw(payload: dict):
+    """Validate and write the raw YAML to config.yaml atomically.
+
+    - Parse YAML to a dict and validate with UserConfig (pydantic)
+    - If valid, write the original raw string so comments/formatting are kept
+    """
+    try:
+        raw = payload.get("content")
+        if not isinstance(raw, str):
+            raise HTTPException(
+                status_code=400, detail="'content' must be a YAML string"
+            )
+
+        # Validate YAML syntax and semantics
+        try:
+            data = yaml.safe_load(raw) or {}
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Invalid YAML: {e}")
+
+        try:
+            _ = UserConfig(**data)
+        except ValidationError as e:
+            raise HTTPException(
+                status_code=400, detail=f"Invalid configuration: {str(e)}"
+            )
+
+        # Write atomically
+        import os
+        import tempfile
+
+        config_path = _resolve_config_path()
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            delete=False,
+            dir=str(config_path.parent),
+            prefix="config.",
+            suffix=".yaml",
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            tmp.write(raw)
+        os.replace(tmp_path, config_path)
+
+        # Reload settings
+        reload_settings()
+        return {
+            "message": "Raw settings updated successfully",
+            "path": str(config_path),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Failed to write raw config.yaml: {e}"
         )

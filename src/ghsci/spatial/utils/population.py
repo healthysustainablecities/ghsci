@@ -493,9 +493,13 @@ def load_population_density(
             "Configuration system not available. Cannot access population_dir."
         ) from e
 
-    # Use default filename if none provided
+    # Use default filename if none provided; handle flattened union
     if filename is None:
-        filename = settings.user.population_processing.raster_file
+        pop = settings.user.population
+        filename = getattr(pop, "raster_file", None)
+        if filename is None:
+            # Provider-based sources don't have a file; use default name
+            filename = "population.tif"
         logger.info(f"Using default population density file: {filename}")
     else:
         logger.info(f"Loading population density file: {filename}")

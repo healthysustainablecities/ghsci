@@ -10,6 +10,7 @@ from ghsci.api.models import (
     ProjectUpdateRequest,
 )
 from ghsci.settings import settings
+from ghsci.settings.loader import CONFIG_PATH, get_projects_root
 from ghsci.spatial.storage.connection_manager import (
     configure_connection,
     execute,
@@ -120,6 +121,47 @@ class ProjectsService:
             ),
             name="projects",
         )
+
+        # Optionally create filesystem layout and config template
+        try:
+            if request.createDirectories:
+                projects_root = get_projects_root()
+                project_dir = projects_root / request.name
+                data_dir = project_dir / "data"
+                (data_dir / "osm").mkdir(parents=True, exist_ok=True)
+                (data_dir / "population").mkdir(parents=True, exist_ok=True)
+                (project_dir / "output").mkdir(parents=True, exist_ok=True)
+
+            if request.writeConfigTemplate:
+                projects_root = get_projects_root()
+                project_dir = projects_root / request.name
+                cfg_path = project_dir / "config.yaml"
+                if not cfg_path.exists():
+                    template = {
+                        "region": {
+                            "name": request.name,
+                            "bounds": [0.0, 0.0, 1.0, 1.0],
+                            "crs": "EPSG:4326",
+                        },
+                        "network": {},
+                        "raster": {},
+                        "population": {
+                            "type": "ghspop",
+                            "year": 2025,
+                            "resolution": "3ss",
+                        },
+                        "osm": {"extract_file": "extract.pbf"},
+                        "pois": {"pois_file": "osm_pois_definition.csv"},
+                    }
+                    import yaml
+
+                    cfg_path.write_text(
+                        yaml.safe_dump(template, sort_keys=False, allow_unicode=True)
+                    )
+        except Exception as e:
+            print(
+                f"WARNING: Failed to initialize filesystem for project {request.name}: {e}"
+            )
 
         # Return the created project
         created_project = ProjectResponse(

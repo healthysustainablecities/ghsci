@@ -85,15 +85,15 @@ def _resolve_tags(
     config = load_config()
     if (
         hasattr(config, "osm")
-        and hasattr(config.osm, "pois_file")
-        and config.osm.pois_file
+        and hasattr(config.pois, "pois_file")
+        and config.pois.pois_file
     ):
-        tags_dict = load_tags_from_csv(str(config.osm.pois_file))
+        tags_dict = load_tags_from_csv(str(config.pois.pois_file))
         _validate_tag_dictionary(tags_dict)
         return tags_dict
 
     raise ValueError(
-        "No tags provided. Use tags=dict or tags_file=path or configure default in config.osm.pois_file"
+        "No tags provided. Use tags=dict or tags_file=path or configure default in config.pois.pois_file"
     )
 
 

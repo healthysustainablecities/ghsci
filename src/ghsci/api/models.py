@@ -16,6 +16,7 @@ class StatusResponse(BaseModel):
 class SettingsResponse(BaseModel):
     config: dict
     jsonSchema: Optional[dict] = None
+    meta: Optional[dict] = None
 
 
 # --- Loader Enums and Models ---
@@ -168,6 +169,27 @@ class ProjectCreateRequest(BaseModel):
     tags: Optional[List[str]] = None
     metadata: Optional[Dict[str, Any]] = None
     parameters: Optional[Dict[str, Any]] = None
+    initialSettings: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description=(
+            "Optional full settings payload to write as the initial config.yaml. "
+            "If provided, it will be written instead of a templated file."
+        ),
+    )
+    # Filesystem side-effects
+    createDirectories: bool = Field(
+        default=True,
+        description="Create projects/<name>/{data/osm,population,output} on create.",
+    )
+    writeConfigTemplate: bool = Field(
+        default=False,
+        description="Write a templated config.yaml under the project directory.",
+    )
+
+
+class FilesystemProject(BaseModel):
+    name: str
+    configPath: str
 
 
 class ProjectUpdateRequest(BaseModel):

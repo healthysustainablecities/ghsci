@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
-import { eventSourceManager } from '../lib/eventSourceManager';
 import type { ParsedJobEvent } from '../lib/eventSourceManager';
+import { eventSourceManager } from '../lib/eventSourceManager';
 
 /**
  * Specialized hook for job updates - simplified to replicate Python demo

@@ -5,21 +5,21 @@ import { useColorScheme } from '@mui/material/styles';
 import bbox from '@turf/bbox';
 import type { Feature, FeatureCollection, Geometry } from 'geojson';
 import type {
-  ControlPosition,
-  FitBoundsOptions,
-  IControl,
-  LngLatBoundsLike,
-  StyleSpecification,
+    ControlPosition,
+    FitBoundsOptions,
+    IControl,
+    LngLatBoundsLike,
+    StyleSpecification,
 } from 'maplibre-gl';
-import maplibregl, { Map as MapLibreMap } from 'maplibre-gl';
+import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import React, {
-  forwardRef,
-  useEffect,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
+    forwardRef,
+    useEffect,
+    useImperativeHandle,
+    useMemo,
+    useRef,
+    useState,
 } from 'react';
 
 // ===== Types =====
@@ -99,11 +99,15 @@ export interface MapContainerProps {
   onError?: (e: unknown) => void;
 }
 
-// Basemap styles for light/dark modes
+// Basemap styles for light/dark modes (using label-light versions to reduce glyph warnings)
 const DARK_STYLE_URL =
-  'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
+  'https://basemaps.cartocdn.com/gl/dark-matter-nolabels-gl-style/style.json';
 const LIGHT_STYLE_URL =
-  'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json';
+  'https://basemaps.cartocdn.com/gl/positron-nolabels-gl-style/style.json';
+
+// Alternative: OpenStreetMap style with minimal labels (uncomment to use)
+// const DARK_STYLE_URL = 'https://tiles.stadiamaps.com/styles/osm_bright.json';
+// const LIGHT_STYLE_URL = 'https://tiles.stadiamaps.com/styles/osm_bright.json';
 const DEFAULT_CENTER: [number, number] = [7.68, 45.07];
 
 // ===== Utility =====
@@ -203,6 +207,8 @@ export const MapContainer = forwardRef<MapContainerRef, MapContainerProps>(
           zoom,
           bearing,
           pitch,
+          // Reduce label density to prevent glyph warnings
+          maxZoom: 18, // Limit max zoom to reduce label density
           // interactions will be applied in a separate effect so they can change dynamically
         });
         mapRef.current = map;
@@ -214,6 +220,26 @@ export const MapContainer = forwardRef<MapContainerRef, MapContainerProps>(
         map.addControl(overlay);
 
         map.once('load', () => {
+          // Reduce label density by modifying style layers
+          try {
+            const style = map.getStyle();
+            if (style && style.layers) {
+              // Reduce label density for all text layers
+              style.layers.forEach((layer: any) => {
+                if (layer.type === 'symbol' && layer.layout) {
+                  // Increase minimum zoom for labels to reduce density
+                  if (layer.layout['text-field']) {
+                    layer.layout['text-min-zoom'] = 10; // Only show labels at zoom 10+
+                    layer.layout['text-max-zoom'] = 16; // Hide labels at high zoom
+                  }
+                }
+              });
+              map.setStyle(style);
+            }
+          } catch (error) {
+            console.warn('Failed to modify style for label reduction:', error);
+          }
+
           // Apply initial fit to bounds before exposing ready
           if (initialBounds) {
             try {

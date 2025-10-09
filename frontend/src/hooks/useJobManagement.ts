@@ -1,30 +1,25 @@
 // Task management hook for clearing task lists and other task-related operations
-import { useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import axios from 'axios';
-import type { JobResponse } from '../generated/api';
-import { getListJobsApiV1JobsGetQueryKey } from '../generated/api';
+import { useCallback } from 'react';
+import { cancelJobApiV1JobsJobIdDelete, getListJobsApiV1JobsGetQueryKey, type JobResponse } from '../generated/api';
 
 export const useJobManagement = () => {
   const queryClient = useQueryClient();
 
   const clearJobList = useCallback(async () => {
     try {
-      // Clear tasks via REST API - delete all tasks one by one
-      const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
-
       // Get current tasks from cache to delete them
-      const currentJobs = queryClient.getQueryData(getListJobsApiV1JobsGetQueryKey())?.data || [];
+      const currentJobs = (queryClient.getQueryData(getListJobsApiV1JobsGetQueryKey()) as JobResponse[]) || [];
 
       if (currentJobs.length === 0) {
         console.log('No tasks to clear');
         return true;
       }
 
-      // Delete all tasks one by one
+      // Delete all tasks one by one using the generated API function
       const deletePromises = currentJobs.map(async (job: JobResponse) => {
         try {
-          await axios.delete(`${baseUrl}/jobs/${job.id}`);
+          await cancelJobApiV1JobsJobIdDelete(job.id);
           console.log(`Deleted task ${job.id}`);
           return { success: true, jobId: job.id };
         } catch (error) {

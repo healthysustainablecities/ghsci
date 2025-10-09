@@ -115,3 +115,37 @@ class VectorLayer(BaseModel):
 
     name: str
     features: List[VectorFeature]
+
+
+class StatsRequest(BaseModel):
+    """Request model for data analysis endpoints."""
+
+    path: str = Field(..., description="Path to vector dataset")
+    attribute: str = Field(..., description="Attribute name to analyze")
+    method: str = Field(
+        "quantiles", description="Analysis method (quantiles, equal-interval)"
+    )
+    sample_size: int = Field(
+        10000, ge=100, le=100000, description="Maximum features to sample"
+    )
+
+
+class StatsResponse(BaseModel):
+    """Response model for data analysis."""
+
+    attribute: str
+    method: str
+    sample_size: int
+    total_features: int
+
+    # Basic statistics
+    min: float
+    max: float
+    mean: float
+    median: float
+    std: float
+    count: int
+
+    # Data characteristics
+    is_numeric: bool
+    is_categorical: bool

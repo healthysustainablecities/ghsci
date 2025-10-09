@@ -30,6 +30,13 @@ class CoreConfig(BaseSettings):
         default_factory=lambda: CoreConfig._project_root() / "cache"
     )
 
+    # Projects root (multi-project support)
+    # Can be overridden via env var PROJECTS_ROOT
+    projects_root: Path = Field(
+        default_factory=lambda: CoreConfig._project_root() / "projects",
+        description="Root directory containing all project subdirectories.",
+    )
+
     # Core system directories (moved from UserConfig)
     data_dir: Path = Field(
         default_factory=lambda: CoreConfig._project_root() / "data",
@@ -124,7 +131,12 @@ class CoreConfig(BaseSettings):
             "data_dir",
             "osm_dir",
             "population_dir",
+            "projects_root",
         ]:
             path = getattr(self, field)
             if not path.is_absolute():
                 setattr(self, field, self.PROJECT_ROOT / path)
+
+        # Ensure projects_root exists (bootstrap-friendly)
+        if not self.projects_root.exists():
+            self.projects_root.mkdir(parents=True, exist_ok=True)

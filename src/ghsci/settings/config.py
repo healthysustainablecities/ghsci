@@ -1,11 +1,68 @@
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, Field, field_serializer
 from pydantic_settings import BaseSettings
 
-
 # Nested configuration models for better organization
+
+
+class BaseRegion(BaseModel):
+    name: str = Field(
+        default="default",
+        title="Region Name",
+        description="Geographic region identifier for analysis scope.",
+    )
+
+
+class BoundsRegion(BaseRegion):
+    type: Literal["bounds"] = Field(
+        default="bounds",
+        title="Region Type",
+        description="Region defined by bounding box.",
+    )
+    bounds: list[float] = Field(
+        default_factory=lambda: [0.0, 0.0, 1.0, 1.0],
+        title="Region Bounds",
+        description="[min_lon, min_lat, max_lon, max_lat] in decimal degrees.",
+        min_length=4,
+        max_length=4,
+    )
+    crs: str = Field(
+        default="EPSG:4326",
+        title="Coordinate Reference System",
+        description="CRS used when bounds are provided.",
+    )
+
+
+class FileRegion(BaseRegion):
+    type: Literal["polygon_file"] = Field(
+        default="polygon_file",
+        title="Region Type",
+        description="Region defined by a polygon file on the server.",
+    )
+    polygon_file: str = Field(
+        default="",
+        title="Polygon File (server path)",
+        description="Path to a polygon vector file on the server (e.g., GeoJSON, GPKG).",
+        min_length=1,
+    )
+
+
+class PlaceRegion(BaseRegion):
+    type: Literal["place_name"] = Field(
+        default="place_name",
+        title="Region Type",
+        description="Region defined by a place name resolved via OSM geocoder.",
+    )
+    place_name: str = Field(
+        default="Turin, Italy",
+        title="Place Name",
+        description="A place name resolved via OSM geocoder (e.g., 'Turin, Italy').",
+        min_length=1,
+    )
+
+
 class NetworkConfig(BaseModel):
     network_type: Literal["walk", "bike", "drive"] = Field(
         default="walk",
@@ -47,54 +104,110 @@ class RasterConfig(BaseModel):
     )
 
 
-class PopulationConfig(BaseModel):
+class BasePopulationSource(BaseModel):
+    """Base class for population data sources."""
+
+    pass
+
+
+class GHSPOPProvider(BasePopulationSource):
+    type: Literal["ghspop"] = Field(
+        default="ghspop",
+        title="Population Source Type",
+        description="Population data source type.",
+    )
     year: int = Field(
         default=2025,
-        title="Data Year",
-        description="Reference year for population data.",
         ge=1970,
-        le=2100,
+        le=2025,
+        title="Data Year",
+        description="Reference year for GHSPOP data.",
     )
     resolution: Literal["3ss", "9ss"] = Field(
         default="3ss",
-        title="Spatial Resolution",
-        description="Arc-second resolution for population data.",
+        title="Resolution",
+        description="Arc-second resolution (3ss = ~100m, 9ss = ~300m).",
     )
-    dataset: Literal["GHS-POP"] = Field(
-        default="GHS-POP",
-        title="Dataset",
-        description="Population dataset source identifier.",
+
+
+class CustomFilePopulation(BasePopulationSource):
+    type: Literal["custom_file"] = Field(
+        default="custom_file",
+        title="Population Source Type",
+        description="Population data source type.",
     )
     raster_file: str = Field(
-        default="population_2025.tif",
-        title="Population Raster",
-        description="Population density raster file (GeoTIFF format).",
+        default="",
+        title="Custom Raster File",
+        description="Path to custom population density raster (GeoTIFF format).",
     )
+
+
+PopulationSourceConfig = Annotated[
+    Union[GHSPOPProvider, CustomFilePopulation], Field(discriminator="type")
+]
+
+
+# Flattened population: directly use discriminated union at top-level
+PopulationConfig = PopulationSourceConfig
 
 
 class OSMConfig(BaseModel):
-    extract_file: Path = Field(
-        default=Path("extract.pbf"),
+    # Use strings in schema to avoid ajv unknown path format warnings
+    extract_file: str = Field(
+        default="extract.pbf",
         title="OSM Extract File",
         description="OSM data extract filename (PBF format).",
     )
-    pois_file: Path = Field(
-        default=Path("osm_pois_definition.csv"),
+
+
+class POIsConfig(BaseModel):
+    # Use strings in schema to avoid ajv unknown path format warnings
+    pois_file: str = Field(
+        default="osm_pois_definition.csv",
         title="POI Definition File",
         description="CSV file defining Points of Interest categories and tags.",
     )
 
 
 class UserConfig(BaseSettings):
-    """User-editable configuration for GHSCI analysis parameters."""
-
     # ========================================
     # REGION & SCOPE
     # ========================================
-    region: str = Field(
-        default="default",
-        title="Analysis Region",
-        description="Geographic region identifier for analysis scope.",
+    region: Annotated[
+        Union[BoundsRegion, FileRegion, PlaceRegion],
+        Field(discriminator="type"),
+    ] = Field(
+        default_factory=PlaceRegion,
+        title="Region",
+        description="Geographic region configuration including bounds and coordinate system.",
+    )
+
+    # ========================================
+    # OSM CONFIGURATION
+    # ========================================
+    osm: OSMConfig = Field(
+        default_factory=OSMConfig,
+        title="OpenStreetMap Data",
+        description="OSM data extract files for spatial analysis.",
+    )
+
+    # ========================================
+    # POI CONFIGURATION
+    # ========================================
+    pois: POIsConfig = Field(
+        default_factory=POIsConfig,
+        title="Points of Interest",
+        description="POI definition files for interest point analysis.",
+    )
+
+    # ========================================
+    # POPULATION PROCESSING PARAMETERS
+    # ========================================
+    population: PopulationSourceConfig = Field(
+        default_factory=GHSPOPProvider,
+        title="Population Data",
+        description="Population data processing.",
     )
 
     # ========================================
@@ -113,24 +226,6 @@ class UserConfig(BaseSettings):
         default_factory=RasterConfig,
         title="Raster Processing",
         description="Spatial raster resolution and processing parameters.",
-    )
-
-    # ========================================
-    # POPULATION PROCESSING PARAMETERS
-    # ========================================
-    population_processing: PopulationConfig = Field(
-        default_factory=PopulationConfig,
-        title="Population Analysis",
-        description="Population data processing and analysis parameters.",
-    )
-
-    # ========================================
-    # OSM CONFIGURATION
-    # ========================================
-    osm: OSMConfig = Field(
-        default_factory=OSMConfig,
-        title="OpenStreetMap Data",
-        description="OSM data files and POI definitions.",
     )
 
     def model_post_init(self, __context):
@@ -179,12 +274,9 @@ class UserConfig(BaseSettings):
         from ghsci.settings import get_settings
 
         settings = get_settings()
-        return settings.core.population_dir / self.population_processing.raster_file
-
-    @field_serializer("osm")
-    def serialize_osm_config(self, value: OSMConfig) -> dict:
-        """Convert OSMConfig to dict for JSON schema generation."""
-        return {
-            "extract_file": str(value.extract_file),
-            "pois_file": str(value.pois_file),
-        }
+        # Handle nested population source structure
+        if hasattr(self.population, "raster_file"):
+            return settings.core.population_dir / self.population.raster_file
+        else:
+            # For provider-based sources, return a default path
+            return settings.core.population_dir / "population.tif"
