@@ -36,28 +36,28 @@ class BoundsRegion(BaseRegion):
 
 
 class FileRegion(BaseRegion):
-    type: Literal["polygon_file"] = Field(
-        default="polygon_file",
+    type: Literal["file"] = Field(
+        default="file",
         title="Region Type",
         description="Region defined by a polygon file on the server.",
     )
-    polygon_file: str = Field(
+    file: str = Field(
         default="",
-        title="Polygon File (server path)",
+        title="Region File (server path)",
         description="Path to a polygon vector file on the server (e.g., GeoJSON, GPKG).",
         min_length=1,
     )
 
 
 class PlaceRegion(BaseRegion):
-    type: Literal["place_name"] = Field(
-        default="place_name",
+    type: Literal["place"] = Field(
+        default="place",
         title="Region Type",
         description="Region defined by a place name resolved via OSM geocoder.",
     )
-    place_name: str = Field(
+    place: str = Field(
         default="Turin, Italy",
-        title="Place Name",
+        title="Place",
         description="A place name resolved via OSM geocoder (e.g., 'Turin, Italy').",
         min_length=1,
     )
@@ -131,14 +131,14 @@ class GHSPOPProvider(BasePopulationSource):
 
 
 class CustomFilePopulation(BasePopulationSource):
-    type: Literal["custom_file"] = Field(
-        default="custom_file",
+    type: Literal["file"] = Field(
+        default="file",
         title="Population Source Type",
         description="Population data source type.",
     )
-    raster_file: str = Field(
+    file: str = Field(
         default="",
-        title="Custom Raster File",
+        title="Population File",
         description="Path to custom population density raster (GeoTIFF format).",
     )
 
@@ -152,22 +152,71 @@ PopulationSourceConfig = Annotated[
 PopulationConfig = PopulationSourceConfig
 
 
-class OSMConfig(BaseModel):
-    # Use strings in schema to avoid ajv unknown path format warnings
-    extract_file: str = Field(
+class BaseOSMSource(BaseModel):
+    """Base class for OSM data sources."""
+
+    pass
+
+
+class OSMFileSource(BaseOSMSource):
+    type: Literal["file"] = Field(
+        default="file",
+        title="OSM Source Type",
+        description="OSM data source type.",
+    )
+    file: str = Field(
         default="extract.pbf",
-        title="OSM Extract File",
+        title="OSM File",
         description="OSM data extract filename (PBF format).",
     )
 
 
-class POIsConfig(BaseModel):
-    # Use strings in schema to avoid ajv unknown path format warnings
-    pois_file: str = Field(
+class OSMOverpassSource(BaseOSMSource):
+    type: Literal["overpass"] = Field(
+        default="overpass",
+        title="OSM Source Type",
+        description="OSM data source type.",
+    )
+    place: str = Field(
+        default="",
+        title="Place",
+        description="Place name for Overpass API query (e.g., 'Las Palmas, Spain').",
+    )
+
+
+OSMSourceConfig = Annotated[
+    Union[OSMFileSource, OSMOverpassSource], Field(discriminator="type")
+]
+
+
+# Flattened OSM: directly use discriminated union at top-level
+OSMConfig = OSMSourceConfig
+
+
+class BasePOIsSource(BaseModel):
+    """Base class for POIs data sources."""
+
+    pass
+
+
+class POIsFileSource(BasePOIsSource):
+    type: Literal["file"] = Field(
+        default="file",
+        title="POIs Source Type",
+        description="POIs data source type.",
+    )
+    file: str = Field(
         default="osm_pois_definition.csv",
-        title="POI Definition File",
+        title="POIs File",
         description="CSV file defining Points of Interest categories and tags.",
     )
+
+
+POIsSourceConfig = Annotated[Union[POIsFileSource], Field(discriminator="type")]
+
+
+# Flattened POIs: directly use discriminated union at top-level
+POIsConfig = POIsSourceConfig
 
 
 class UserConfig(BaseSettings):
@@ -187,7 +236,7 @@ class UserConfig(BaseSettings):
     # OSM CONFIGURATION
     # ========================================
     osm: OSMConfig = Field(
-        default_factory=OSMConfig,
+        default_factory=OSMFileSource,
         title="OpenStreetMap Data",
         description="OSM data extract files for spatial analysis.",
     )
@@ -196,7 +245,7 @@ class UserConfig(BaseSettings):
     # POI CONFIGURATION
     # ========================================
     pois: POIsConfig = Field(
-        default_factory=POIsConfig,
+        default_factory=POIsFileSource,
         title="Points of Interest",
         description="POI definition files for interest point analysis.",
     )
@@ -266,7 +315,12 @@ class UserConfig(BaseSettings):
         from ghsci.settings import get_settings
 
         settings = get_settings()
-        return settings.core.osm_dir / self.osm.extract_file
+        # Handle nested OSM source structure
+        if hasattr(self.osm, "file"):
+            return settings.core.osm_dir / self.osm.file
+        else:
+            # For overpass-based sources, return a default path
+            return settings.core.osm_dir / "extract.pbf"
 
     @property
     def population_density_path(self) -> Path:
@@ -275,8 +329,8 @@ class UserConfig(BaseSettings):
 
         settings = get_settings()
         # Handle nested population source structure
-        if hasattr(self.population, "raster_file"):
-            return settings.core.population_dir / self.population.raster_file
+        if hasattr(self.population, "file"):
+            return settings.core.population_dir / self.population.file
         else:
             # For provider-based sources, return a default path
             return settings.core.population_dir / "population.tif"

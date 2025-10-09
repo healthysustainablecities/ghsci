@@ -1,5 +1,5 @@
 import { FormControl, FormControlLabel, InputLabel, MenuItem, Radio, RadioGroup, Select, Stack, TextField, Typography } from '@mui/material';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import FileUploadInput from '../common/FileUploadInput';
 
 interface PopulationFieldProps {
@@ -10,46 +10,63 @@ interface PopulationFieldProps {
 }
 
 export default function PopulationField({ formData, onChange, formContext, schema }: PopulationFieldProps) {
+  // Use stable getter from formContext to avoid stale/undefined formData issues in RJSF
+  const populationFromContext = typeof formContext?.getPopulationData === 'function' ? formContext.getPopulationData() : undefined;
+  const effectiveFormData = formData || populationFromContext;
   const activeProject: string | undefined = formContext?.activeProject || undefined;
+  const populationVersion: number | undefined = formContext?.populationVersion;
 
   // Helper to mark user interaction
   const markUserInteraction = useCallback(() => {
+    userInteractedRef.current = true;
     if (formContext?.setUserInteracted) formContext.setUserInteracted();
   }, [formContext]);
 
-  const [sourceType, setSourceType] = useState<'ghspop' | 'custom_file'>(
-    formData?.type || 'ghspop'
-  );
+  const [sourceType, setSourceType] = useState<'ghspop' | 'file'>('ghspop');
+  const [year, setYear] = useState<number>(2025);
+  const [resolution, setResolution] = useState<'3ss' | '9ss'>('3ss');
+  const [rasterFile, setRasterFile] = useState<string>('');
 
-  // State for GHSPOP provider
-  const [year, setYear] = useState<number>(formData?.year || 2025);
-  const [resolution, setResolution] = useState<'3ss' | '9ss'>(formData?.resolution || '3ss');
+  // Track user interaction to prevent onChange during initialization
+  const userInteractedRef = useRef(false);
 
-  // State for custom file
-  const [rasterFile, setRasterFile] = useState<string>(formData?.raster_file || '');
-
-  // Update state when formData changes (e.g., after API reload)
+  // Initialize from formData (config file) - same pattern as RegionSelector
   useEffect(() => {
-    if (formData) {
-      setSourceType(formData.type || 'ghspop');
-      setYear(formData.year || 2025);
-      setResolution(formData.resolution || '3ss');
-      setRasterFile(formData.raster_file || '');
+    if (!effectiveFormData) {
+      return;
     }
-  }, [formData]);
+
+    setSourceType(effectiveFormData.type || 'ghspop');
+    setYear(effectiveFormData.year || 2025);
+    setResolution(effectiveFormData.resolution || '3ss');
+    setRasterFile(effectiveFormData.file || '');
+  }, [effectiveFormData, populationVersion]);
 
   // Build settings value based on source type
   const settingsValue = useMemo(() => {
     if (sourceType === 'ghspop') {
       return { type: 'ghspop', year, resolution };
     } else {
-      return { type: 'custom_file', raster_file: rasterFile };
+      return { type: 'file', file: rasterFile };
     }
   }, [sourceType, year, resolution, rasterFile]);
 
-  // Emit changes to RJSF
+  // Emit changes to RJSF only when settingsValue actually changes
+  const prevSettingsValueRef = useRef<any>(null);
   useEffect(() => {
-    onChange(settingsValue);
+    const prevValue = prevSettingsValueRef.current;
+    const currentValue = settingsValue;
+
+    // Only emit if user interacted; prevents initial emit on mount
+    if (prevValue === null || JSON.stringify(prevValue) !== JSON.stringify(currentValue)) {
+      if (userInteractedRef.current) {
+        prevSettingsValueRef.current = currentValue;
+        onChange(currentValue);
+      } else {
+        // Update the ref even if we don't call onChange
+        prevSettingsValueRef.current = currentValue;
+      }
+    }
   }, [settingsValue, onChange]);
 
   return (
@@ -71,8 +88,9 @@ export default function PopulationField({ formData, onChange, formContext, schem
             setSourceType(e.target.value as any);
           }}
         >
+          <FormControlLabel value="file" control={<Radio size="small" />} label="File" />
           <FormControlLabel value="ghspop" control={<Radio size="small" />} label="GHSPOP" />
-          <FormControlLabel value="custom_file" control={<Radio size="small" />} label="Custom File" />
+
         </RadioGroup>
       </FormControl>
 
@@ -109,7 +127,7 @@ export default function PopulationField({ formData, onChange, formContext, schem
       )}
 
       {/* Custom file upload */}
-      {sourceType === 'custom_file' && (
+      {sourceType === 'file' && (
         <FileUploadInput
           value={rasterFile}
           onChange={(v) => {
@@ -118,6 +136,7 @@ export default function PopulationField({ formData, onChange, formContext, schem
           }}
           kind="population"
           accept=".tif,.tiff"
+          allowedExtensions={[".tif", ".tiff"]}
           label="Population Raster File"
           projectName={activeProject || ''}
           helperText="Upload a custom population density raster (GeoTIFF format)"

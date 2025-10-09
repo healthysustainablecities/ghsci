@@ -35,7 +35,7 @@ import { useToast } from '../../hooks/useToast';
 import { formatErrorMessage } from '../../utils/errorMessages';
 import LoadingOverlay from '../common/LoadingOverlay';
 import { ThemeToggle } from '../common/ThemeToggle';
-import NewProjectModal from '../projects/NewProjectModal';
+import NewProjectWizardModal from '../projects/NewProjectWizardModal';
 import OpenProjectModal from '../projects/OpenProjectModal';
 import ProjectSwitcher from '../projects/ProjectSwitcher';
 
@@ -45,7 +45,7 @@ export default function TopAppBar() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
-  const [newProjectModalOpen, setNewProjectModalOpen] = useState(false);
+  const [newProjectWizardOpen, setNewProjectWizardOpen] = useState(false);
   const [openProjectModalOpen, setOpenProjectModalOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
 
@@ -66,7 +66,7 @@ export default function TopAppBar() {
 
   const handleNewProject = () => {
     handleMobileDrawerClose();
-    setNewProjectModalOpen(true);
+    setNewProjectWizardOpen(true);
   };
 
   const handleOpenProject = () => {
@@ -296,9 +296,9 @@ export default function TopAppBar() {
       />
 
       {/* Modals */}
-      <NewProjectModal
-        open={newProjectModalOpen}
-        onClose={() => setNewProjectModalOpen(false)}
+      <NewProjectWizardModal
+        open={newProjectWizardOpen}
+        onClose={() => setNewProjectWizardOpen(false)}
       />
 
       <OpenProjectModal

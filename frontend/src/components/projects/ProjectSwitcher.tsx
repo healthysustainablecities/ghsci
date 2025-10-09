@@ -14,40 +14,25 @@ import {
     useClearActiveProjectApiV1ProjectsActiveDelete,
 } from '../../generated/api';
 import { useActiveProjectName } from '../../hooks/useActiveProjectName';
-import { useProjectsList } from '../../hooks/useProjectsList';
 import { useToast } from '../../hooks/useToast';
 import { formatErrorMessage } from '../../utils/errorMessages';
 import LoadingOverlay from '../common/LoadingOverlay';
-import NewProjectModal from './NewProjectModal';
+import NewProjectWizardModal from './NewProjectWizardModal';
 import OpenProjectModal from './OpenProjectModal';
 
 export default function ProjectSwitcher() {
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const open = Boolean(anchorEl);
   const [switching, setSwitching] = useState(false);
-  const [newProjectModalOpen, setNewProjectModalOpen] = useState(false);
+  const [newProjectWizardOpen, setNewProjectWizardOpen] = useState(false);
   const [openProjectModalOpen, setOpenProjectModalOpen] = useState(false);
 
   const activeProject = useActiveProjectName();
-  const { projects, handleOpen } = useProjectsList();
   const { mutateAsync: clearActiveProject } = useClearActiveProjectApiV1ProjectsActiveDelete();
   const { showSuccess, showError } = useToast();
 
   // activeProject provided by hook
 
-  const handleProjectSelect = async (projectName: string) => {
-    if (projectName === activeProject) return;
-
-    setSwitching(true);
-    try {
-      await handleOpen(projectName);
-      showSuccess(`Switched to project "${projectName}"`);
-    } catch (error) {
-      showError(formatErrorMessage(error));
-    } finally {
-      setSwitching(false);
-    }
-  };
 
   const handleMenuClick = (event: React.MouseEvent<HTMLButtonElement>) => {
     setAnchorEl(event.currentTarget);
@@ -59,7 +44,7 @@ export default function ProjectSwitcher() {
 
   const handleNewProject = () => {
     handleClose();
-    setNewProjectModalOpen(true);
+    setNewProjectWizardOpen(true);
   };
 
   const handleOpenProject = () => {
@@ -87,7 +72,7 @@ export default function ProjectSwitcher() {
     <>
       <LoadingOverlay
         open={switching}
-        message="Switching project..."
+        message="Closing project..."
       />
 
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -175,9 +160,9 @@ export default function ProjectSwitcher() {
         ]}
       </Menu>
 
-      <NewProjectModal
-        open={newProjectModalOpen}
-        onClose={() => setNewProjectModalOpen(false)}
+      <NewProjectWizardModal
+        open={newProjectWizardOpen}
+        onClose={() => setNewProjectWizardOpen(false)}
       />
 
       <OpenProjectModal

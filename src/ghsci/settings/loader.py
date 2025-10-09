@@ -67,9 +67,9 @@ def _resolve_config_path() -> Path:
 
     active = get_active_project()
     if not active:
-        # No active project set yet; point to a non-existing default under projects_root
+        # No active project set yet; return a path that will be rejected by API endpoints
         # UI can detect missing file and drive first-run flow
-        return _core.projects_root / "default" / "config.yaml"
+        return _core.projects_root / "NO_ACTIVE_PROJECT" / "config.yaml"
     return _core.projects_root / active / "config.yaml"
 
 
@@ -94,14 +94,12 @@ def load_user_config(config_path: Path = CONFIG_PATH) -> UserConfig:
             region_val = raw.get("region")
             if isinstance(region_val, dict) and "type" not in region_val:
                 inferred_type = "bounds"
-                if isinstance(region_val.get("polygon_file"), str) and region_val.get(
-                    "polygon_file"
+                if isinstance(region_val.get("file"), str) and region_val.get("file"):
+                    inferred_type = "file"
+                elif isinstance(region_val.get("place"), str) and region_val.get(
+                    "place"
                 ):
-                    inferred_type = "polygon_file"
-                elif isinstance(region_val.get("place_name"), str) and region_val.get(
-                    "place_name"
-                ):
-                    inferred_type = "place_name"
+                    inferred_type = "place"
                 region_val["type"] = inferred_type  # mutate in-place
                 raw["region"] = region_val
 
@@ -109,16 +107,14 @@ def load_user_config(config_path: Path = CONFIG_PATH) -> UserConfig:
         # Eagerly validate region by constructing it (will raise on invalid)
         try:
             region_dict = cfg.region.model_dump()
-            # If polygon_file type, resolve path relative to project directory
-            if region_dict.get("type") == "polygon_file" and region_dict.get(
-                "polygon_file"
-            ):
-                polygon_path = Path(region_dict["polygon_file"])
-                if not polygon_path.is_absolute():
+            # If file type, resolve path relative to project directory
+            if region_dict.get("type") == "file" and region_dict.get("file"):
+                file_path = Path(region_dict["file"])
+                if not file_path.is_absolute():
                     # Resolve relative to project directory (where config.yaml lives)
                     project_dir = config_path.parent
-                    resolved_path = project_dir / polygon_path
-                    region_dict["polygon_file"] = str(resolved_path)
+                    resolved_path = project_dir / file_path
+                    region_dict["file"] = str(resolved_path)
 
             RegionFactory.from_settings(region_dict)
         except Exception as e:
@@ -128,55 +124,6 @@ def load_user_config(config_path: Path = CONFIG_PATH) -> UserConfig:
     except PydanticValidationError as e:
         logger.error(f"Config validation error in {config_path}:\n{e}")
         raise RuntimeError(f"Config validation error in {config_path}:\n{e}") from e
-
-
-def bootstrap_default_project(default_name: str = "default") -> Path | None:
-    """Create a default project if none exist and set it active.
-
-    Returns the created config path or None if not created.
-    """
-    root = get_projects_root()
-    try:
-        # If any project with config.yaml exists, do nothing
-        if root.exists():
-            for child in root.iterdir():
-                if child.is_dir() and (child / "config.yaml").exists():
-                    return None
-
-        # Create default project structure
-        project_dir = root / default_name
-        data_dir = project_dir / "data"
-        (data_dir / "osm").mkdir(parents=True, exist_ok=True)
-        (data_dir / "population").mkdir(parents=True, exist_ok=True)
-        (project_dir / "output").mkdir(parents=True, exist_ok=True)
-
-        cfg_path = project_dir / "config.yaml"
-        if not cfg_path.exists():
-            template = {
-                "region": {
-                    "type": "bounds",
-                    "name": default_name,
-                    "bounds": [0.0, 0.0, 1.0, 1.0],
-                    "crs": "EPSG:4326",
-                },
-                "network": {},
-                "raster": {},
-                "population": {"type": "ghspop", "year": 2025, "resolution": "3ss"},
-                "osm": {"extract_file": "extract.pbf"},
-                "pois": {"pois_file": "osm_pois_definition.csv"},
-            }
-            cfg_path.write_text(
-                yaml.safe_dump(template, sort_keys=False, allow_unicode=True)
-            )
-
-        # Set active and refresh CONFIG_PATH
-        set_active_project(default_name)
-        global CONFIG_PATH
-        CONFIG_PATH = _resolve_config_path()
-        return cfg_path
-    except Exception as e:
-        logger.error(f"Failed to bootstrap default project in {root}: {e}")
-        return None
 
 
 def validate_config(config_path: Path = CONFIG_PATH) -> None:

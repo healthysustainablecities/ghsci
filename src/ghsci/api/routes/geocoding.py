@@ -2,14 +2,16 @@
 Geocoding API endpoints for place search and details.
 """
 
+import logging
 from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
-from ...services.geocoding.cached import GeocodingService
+from ...services.geocoding.nominatim_client import GeocodingService
 
 router = APIRouter(prefix="/api/v1/geocoding", tags=["geocoding"])
+logger = logging.getLogger(__name__)
 
 # Initialize geocoding service (Nominatim-backed)
 geocoding_service = GeocodingService()
@@ -30,7 +32,19 @@ class PlaceSearchResponse(BaseModel):
     total: int
 
 
-@router.get("/search", response_model=PlaceSearchResponse)
+class PlaceName(BaseModel):
+    display_name: str
+    osm_id: Optional[str] = None
+
+
+class PlaceNamesResponse(BaseModel):
+    places: List[PlaceName]
+    total: int
+
+
+@router.get(
+    "/search", response_model=PlaceSearchResponse, response_model_exclude_none=True
+)
 async def search_places(
     q: str = Query(
         ..., min_length=3, max_length=100, description="Search query (3-100 characters)"
@@ -41,13 +55,39 @@ async def search_places(
     ),
     # viewbox/bounded removed from service
     namedetails: bool = Query(True, description="Include name details"),
+    accept_language: Optional[str] = Query(
+        None, description="IETF BCP 47 language tag (e.g. en, it-IT)"
+    ),
 ):
     """Search for places using geocoding service."""
-    import logging
+    # Normalize inputs
+    q = q.strip()
+    if not q or len(q) < 3:
+        raise HTTPException(
+            status_code=422, detail="Query must be at least 3 characters after trimming"
+        )
+    if countrycodes:
+        import re
 
-    logger = logging.getLogger(__name__)
+        if not re.match(r"^[A-Za-z]{2}(,[A-Za-z]{2})*$", countrycodes):
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid countrycodes format; use comma-separated ISO-2 codes",
+            )
+        countrycodes = countrycodes.lower()
+
+    # Cap limit to be gentle to providers
+    limit = min(limit or 5, 10)
+
     logger.info(
-        f"[GEOCODING] /search called with q='{q}', limit={limit}, countrycodes={countrycodes}, namedetails={namedetails}"
+        "geocoding.search.request",
+        extra={
+            "q": q[:120],
+            "limit": limit,
+            "countrycodes": countrycodes or None,
+            "namedetails": namedetails,
+            "accept_language": accept_language,
+        },
     )
 
     try:
@@ -57,6 +97,7 @@ async def search_places(
             countrycodes=countrycodes,
             # viewbox/bounded not supported
             namedetails=namedetails,
+            accept_language=accept_language,
         )
 
         places = []
@@ -74,34 +115,118 @@ async def search_places(
             )
 
         logger.info(
-            f"[GEOCODING] /search returned {len(places)} results for query '{q}'"
+            "geocoding.search.response", extra={"count": len(places), "q": q[:120]}
         )
-        for i, place in enumerate(places):
-            logger.info(
-                f"[GEOCODING]   Result {i+1}: {place.display_name} (osm_id={place.osm_id}, type={place.place_type}, has_feature={place.feature is not None})"
-            )
         return PlaceSearchResponse(places=places, total=len(places))
+    except HTTPException:
+        raise
     except Exception as e:
-        # Log the error for debugging
-        logger.error(f"[GEOCODING] /search failed for query '{q}': {str(e)}")
+        logger.exception("geocoding.search.error", extra={"q": q[:120]})
         raise HTTPException(status_code=500, detail="Geocoding search failed")
 
 
-@router.get("/details/{osm_id}", response_model=PlaceSearchResult)
+@router.get(
+    "/search/names", response_model=PlaceNamesResponse, response_model_exclude_none=True
+)
+async def search_place_names(
+    q: str = Query(
+        ..., min_length=3, max_length=100, description="Search query (3-100 characters)"
+    ),
+    limit: int = Query(
+        5, ge=1, le=50, description="Maximum number of results (capped to 10)"
+    ),
+    countrycodes: Optional[str] = Query(
+        None, description="Comma-separated country codes"
+    ),
+    accept_language: Optional[str] = Query(
+        None, description="IETF BCP 47 language tag (e.g. en, it-IT)"
+    ),
+):
+    """Minimal search endpoint that returns only display_name and osm_id."""
+    # Normalize inputs
+    q = q.strip()
+    if not q or len(q) < 3:
+        raise HTTPException(
+            status_code=422, detail="Query must be at least 3 characters after trimming"
+        )
+    if countrycodes:
+        import re
+
+        if not re.match(r"^[A-Za-z]{2}(,[A-Za-z]{2})*$", countrycodes):
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid countrycodes format; use comma-separated ISO-2 codes",
+            )
+        countrycodes = countrycodes.lower()
+
+    # Cap limit to be gentle to providers
+    limit = min(limit or 5, 10)
+
+    logger.info(
+        "geocoding.search_names.request",
+        extra={
+            "q": q[:120],
+            "limit": limit,
+            "countrycodes": countrycodes or None,
+            "accept_language": accept_language,
+        },
+    )
+
+    try:
+        result = await geocoding_service.search_names(
+            query=q,
+            limit=limit,
+            countrycodes=countrycodes,
+            accept_language=accept_language,
+        )
+        names: List[PlaceName] = [
+            PlaceName(display_name=p.get("display_name", ""), osm_id=p.get("osm_id"))
+            for p in result.get("places", [])
+        ]
+        logger.info(
+            "geocoding.search_names.response", extra={"count": len(names), "q": q[:120]}
+        )
+        return PlaceNamesResponse(places=names, total=len(names))
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("geocoding.search_names.error", extra={"q": q[:120]})
+        raise HTTPException(status_code=500, detail="Geocoding search (names) failed")
+
+
+@router.get(
+    "/details/{osm_id}",
+    response_model=PlaceSearchResult,
+    response_model_exclude_none=True,
+)
 async def get_place_details(
     osm_id: str,
     namedetails: bool = Query(True, description="Include name details"),
     polygon_geojson: bool = Query(True, description="Include GeoJSON polygon"),
     polygon_threshold: float = Query(
-        0.001, description="Polygon simplification threshold"
+        0.001, description="Polygon simplification threshold (degrees)"
+    ),
+    accept_language: Optional[str] = Query(
+        None, description="IETF BCP 47 language tag (e.g. en, it-IT)"
     ),
 ):
     """Get detailed information about a specific place by OSM ID."""
-    import logging
+    # Clamp threshold to a safe range
+    try:
+        polygon_threshold = float(polygon_threshold)
+    except Exception:
+        polygon_threshold = 0.001
+    polygon_threshold = max(0.0, min(0.01, polygon_threshold))
 
-    logger = logging.getLogger(__name__)
     logger.info(
-        f"[GEOCODING] /details/{osm_id} called with namedetails={namedetails}, polygon_geojson={polygon_geojson}, polygon_threshold={polygon_threshold}"
+        "geocoding.details.request",
+        extra={
+            "osm_id": osm_id,
+            "namedetails": namedetails,
+            "polygon_geojson": polygon_geojson,
+            "polygon_threshold": polygon_threshold,
+            "accept_language": accept_language,
+        },
     )
 
     try:
@@ -110,6 +235,7 @@ async def get_place_details(
             namedetails=namedetails,
             polygon_geojson=polygon_geojson,
             polygon_threshold=polygon_threshold,
+            accept_language=accept_language,
         )
 
         if not result:
@@ -126,23 +252,25 @@ async def get_place_details(
             feature=result.get("feature"),
         )
 
-        logger.info(
-            f"[GEOCODING] /details/{osm_id} returned successfully for '{place_result.display_name}'"
-        )
-        logger.info(
-            f"[GEOCODING]   Details: type={place_result.place_type}, lat={place_result.lat}, lon={place_result.lon}"
-        )
-        logger.info(f"[GEOCODING]   Bbox: {place_result.bbox}")
+        geom_type = None
         if place_result.feature:
-            geom_type = place_result.feature.get("geometry", {}).get("type", "unknown")
-            logger.info(f"[GEOCODING]   Feature: geometry_type={geom_type}")
-        else:
-            logger.info(f"[GEOCODING]   Feature: None")
+            geom_type = place_result.feature.get("geometry", {}).get("type")
+        logger.info(
+            "geocoding.details.response",
+            extra={
+                "osm_id": osm_id,
+                "display_name": place_result.display_name,
+                "place_type": place_result.place_type,
+                "lat": place_result.lat,
+                "lon": place_result.lon,
+                "bbox": place_result.bbox,
+                "geometry_type": geom_type,
+            },
+        )
 
         return place_result
     except HTTPException:
         raise
-    except Exception as e:
-        # Log the error for debugging
-        logger.error(f"[GEOCODING] /details/{osm_id} failed: {str(e)}")
+    except Exception:
+        logger.exception("geocoding.details.error", extra={"osm_id": osm_id})
         raise HTTPException(status_code=500, detail="Failed to get place details")

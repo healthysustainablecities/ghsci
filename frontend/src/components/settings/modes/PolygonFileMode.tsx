@@ -40,6 +40,7 @@ export default function PolygonFileMode({
         onChange={onPathChange}
         kind="region"
         accept=".geojson,.gpkg,.parquet,.json"
+        allowedExtensions={[".geojson", ".gpkg", ".parquet", ".json"]}
         label="Region Boundary File"
         projectName={activeProject || ''}
         helperText="Choose a vector file for the analysis region boundary"

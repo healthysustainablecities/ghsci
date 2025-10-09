@@ -496,7 +496,7 @@ def load_population_density(
     # Use default filename if none provided; handle flattened union
     if filename is None:
         pop = settings.user.population
-        filename = getattr(pop, "raster_file", None)
+        filename = getattr(pop, "file", None)
         if filename is None:
             # Provider-based sources don't have a file; use default name
             filename = "population.tif"

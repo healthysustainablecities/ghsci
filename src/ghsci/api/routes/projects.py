@@ -84,8 +84,8 @@ async def create_project(request: ProjectCreateRequest):
                             "year": 2025,
                             "resolution": "3ss",
                         },
-                        "osm": {"extract_file": "extract.pbf"},
-                        "pois": {"pois_file": "osm_pois_definition.csv"},
+                        "osm": {"type": "file", "file": "extract.pbf"},
+                        "pois": {"type": "file", "file": "osm_pois_definition.csv"},
                     }
                 import yaml
 

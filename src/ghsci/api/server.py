@@ -15,20 +15,18 @@ from ghsci.api.routes import sse, status, tiles
 from ghsci.api.routes.geocoding import router as geocoding_router
 from ghsci.api.services.job_runner import job_runner
 from ghsci.settings import settings
-from ghsci.settings.loader import bootstrap_default_project
+from ghsci.settings.example_defaults import initialize_example_project
 from ghsci.utils.migration import run_migrations
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Ensure at least one filesystem project exists; create 'default' if missing
-    try:
-        bootstrap_default_project("default")
-    except Exception:
-        pass
     settings.user.ensure_directories()
     run_migrations(settings.core.db_url, settings.core.migrations_dir)
     run_migrations(settings.core.db_jobs_url, settings.core.migrations_dir)
+
+    # Initialize example project on first launch
+    initialize_example_project()
 
     # Start job runner before serving requests
     await job_runner.start()

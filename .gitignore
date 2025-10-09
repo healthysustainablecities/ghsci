@@ -27,7 +27,7 @@ data/*.shp
 data/*.csv
 data/*.zip
 data/*.tar.gz
-data/*
+
 
 # Working directory contents (but keep the working directory)
 working/*

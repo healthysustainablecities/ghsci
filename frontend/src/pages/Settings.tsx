@@ -18,11 +18,14 @@ import validator from '@rjsf/validator-ajv8';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import FileUploadWidget from '../components/settings/FileUploadWidget';
+import OsmField from '../components/settings/OsmField';
+import { PoisField } from '../components/settings/PoisField';
 import PopulationField from '../components/settings/PopulationField';
 import RegionSelector from '../components/settings/RegionSelector';
 import YamlEditor from '../components/settings/YamlEditor';
 import { useGetSettingsEndpointApiV1SettingsGet, useGetSettingsRawApiV1SettingsRawGet, useUpdateSettingsApiV1SettingsPut, useUpdateSettingsRawApiV1SettingsRawPut } from '../generated/api';
 import { useCommonToasts } from '../hooks/useCommonToasts';
+import { getOsmUiSchema, getPoisUiSchema, getPopulationUiSchema, getRegionUiSchema } from '../utils/forms/uiSchemas';
 import { getYamlSyntaxError, isValidYaml, stringifyYaml, validateYamlConfig } from '../utils/yamlUtils';
 
 // Define a more specific type for form data
@@ -42,6 +45,7 @@ const Settings = () => {
   const baseYamlRef = useRef<string>('');
 
   const userInteractedRef = useRef<boolean>(false);
+  const isProcessingChangeRef = useRef<boolean>(false);
 
   // Single API call for both schema and current settings
   const {
@@ -81,6 +85,7 @@ const Settings = () => {
   useEffect(() => {
     if (settingsResponse?.config) {
       const config = settingsResponse.config;
+
       // Strip meta fields to avoid false positives
       const strip = (v: any) => {
         if (!v) return v;
@@ -122,28 +127,55 @@ const Settings = () => {
     });
   }, [editorMode, formData, rawYamlQuery.data]);
 
+  const formDataRef = useRef<FormData | null>(null);
+  const originalDataRef = useRef<FormData | null>(null);
+
+  // Update refs when values change
+  useEffect(() => {
+    formDataRef.current = formData;
+  }, [formData]);
+
+  useEffect(() => {
+    originalDataRef.current = originalData;
+  }, [originalData]);
+
   const handleFormChange = useCallback(
     (data: { formData?: FormData }) => {
-      if (!data.formData) return;
+      if (!data.formData || isProcessingChangeRef.current) return;
 
-      // Strip meta fields to avoid false positives
-      const strip = (v: any) => {
-        if (!v) return v;
-        const copy = { ...v };
-        delete (copy as any)._core_paths;
-        return copy;
-      };
+      // Prevent recursive calls
+      isProcessingChangeRef.current = true;
 
-      const cleanData = strip(data.formData);
-      setFormData(cleanData);
+      try {
+        // Strip meta fields to avoid false positives
+        const strip = (v: any) => {
+          if (!v) return v;
+          const copy = { ...v };
+          delete (copy as any)._core_paths;
+          return copy;
+        };
 
-      // Only track changes if user has interacted
-      if (userInteractedRef.current) {
-        const hasChanges = JSON.stringify(cleanData) !== JSON.stringify(originalData);
-        setIsDirty(hasChanges);
+        const cleanData = strip(data.formData);
+
+        // Only update if the data has actually changed to prevent infinite loops
+        const currentDataString = JSON.stringify(formDataRef.current);
+        const newDataString = JSON.stringify(cleanData);
+
+        if (currentDataString !== newDataString) {
+          setFormData(cleanData);
+        }
+
+        // Only track changes if user has interacted
+        if (userInteractedRef.current) {
+          const hasChanges = newDataString !== JSON.stringify(originalDataRef.current);
+          setIsDirty(hasChanges);
+        }
+      } finally {
+        // Reset the processing flag
+        isProcessingChangeRef.current = false;
       }
     },
-    [originalData]
+    [] // No dependencies to prevent recreation
   );
 
   const handleReset = useCallback(() => {
@@ -173,6 +205,15 @@ const Settings = () => {
     delete cleanFormData['_core_paths'];
     saveSettingsMutation.mutate({ data: cleanFormData });
   }, [saveSettingsMutation]);
+
+  // Memoized onChange handler for the Form component
+  const handleFormOnChange = useCallback((data: { formData?: FormData }) => {
+    if (editorMode !== 'form') return;
+    handleFormChange(data);
+    if (data.formData) {
+      latestFormDataRef.current = data.formData as FormData;
+    }
+  }, [editorMode, handleFormChange]);
 
   const rawSaveMutation = useUpdateSettingsRawApiV1SettingsRawPut({
     mutation: {
@@ -236,6 +277,51 @@ const Settings = () => {
     }
   }, [formData]);
 
+  // Stable OSM data via ref to avoid RJSF re-render issues
+  const osmDataRef = useRef<any>(null);
+  const [osmVersion, setOsmVersion] = useState<number>(0);
+  useEffect(() => {
+    const prev = osmDataRef.current;
+    const next = (formData as any)?.osm;
+    osmDataRef.current = next;
+    // Bump version when OSM value changes (shallow compare JSON)
+    const prevKey = prev ? JSON.stringify(prev) : '';
+    const nextKey = next ? JSON.stringify(next) : '';
+    if (prevKey !== nextKey) {
+      setOsmVersion((v) => v + 1);
+    }
+  }, [formData]);
+
+  // Stable POIS data via ref to avoid RJSF re-render issues
+  const poisDataRef = useRef<any>(null);
+  const [poisVersion, setPoisVersion] = useState<number>(0);
+  useEffect(() => {
+    const prev = poisDataRef.current;
+    const next = (formData as any)?.pois;
+    poisDataRef.current = next;
+    // Bump version when POIS value changes (shallow compare JSON)
+    const prevKey = prev ? JSON.stringify(prev) : '';
+    const nextKey = next ? JSON.stringify(next) : '';
+    if (prevKey !== nextKey) {
+      setPoisVersion((v) => v + 1);
+    }
+  }, [formData]);
+
+  // Stable Population data via ref to avoid RJSF re-render issues
+  const populationDataRef = useRef<any>(null);
+  const [populationVersion, setPopulationVersion] = useState<number>(0);
+  useEffect(() => {
+    const prev = populationDataRef.current;
+    const next = (formData as any)?.population;
+    populationDataRef.current = next;
+    // Bump version when Population value changes (shallow compare JSON)
+    const prevKey = prev ? JSON.stringify(prev) : '';
+    const nextKey = next ? JSON.stringify(next) : '';
+    if (prevKey !== nextKey) {
+      setPopulationVersion((v) => v + 1);
+    }
+  }, [formData]);
+
   // Strip oneOf/anyOf/allOf from region and population to avoid default union UI duplicating our custom fields
   const normalizedSchema = useMemo(() => {
     if (!schema) return schema;
@@ -256,6 +342,20 @@ const Settings = () => {
         region.additionalProperties = true;
       }
 
+      // Handle OSM section - check both possible locations
+      const osm = copy?.properties?.osm || copy?.$defs?.UserConfig?.properties?.osm;
+      if (osm) {
+        delete osm.oneOf;
+        delete osm.anyOf;
+        delete osm.allOf;
+        delete osm.discriminator;
+
+        // Replace with a generic object schema to prevent RJSF from filtering it out
+        osm.type = 'object';
+        osm.properties = {};
+        osm.additionalProperties = true;
+      }
+
       // Handle population section (flattened union at top-level)
       if (copy?.properties?.population) {
         const pop = copy.properties.population;
@@ -264,8 +364,22 @@ const Settings = () => {
         delete pop.allOf;
         delete pop.discriminator;
         pop.type = 'object';
-        pop.properties = {};
+        // Don't clear properties - let the custom field handle the structure
         pop.additionalProperties = true;
+      }
+
+      // Handle POIS section - check both possible locations
+      const pois = copy?.properties?.pois || copy?.$defs?.UserConfig?.properties?.pois;
+      if (pois) {
+        delete pois.oneOf;
+        delete pois.anyOf;
+        delete pois.allOf;
+        delete pois.discriminator;
+
+        // Replace with a generic object schema to prevent RJSF from filtering it out
+        pois.type = 'object';
+        pois.properties = {};
+        pois.additionalProperties = true;
       }
 
       return copy;
@@ -292,22 +406,10 @@ const Settings = () => {
   }, [settingsResponse]);
 
   const uiSchema = useMemo(() => ({
-    region: {
-      'ui:field': 'RegionSelector',
-      'ui:options': { title: false },
-      type: { 'ui:widget': 'hidden' },
-      name: { 'ui:widget': 'hidden' },
-    },
-    osm: {
-      extract_file: { 'ui:field': 'FileUploadWidget' },
-    },
-    pois: {
-      pois_file: { 'ui:field': 'FileUploadWidget' },
-    },
-    population: {
-      'ui:field': 'PopulationField',
-      'ui:options': { title: false },
-    },
+    ...getRegionUiSchema(),
+    ...getOsmUiSchema(),
+    ...getPopulationUiSchema(),
+    ...getPoisUiSchema(),
   }), []);
 
   // Memoized formContext value computed unconditionally to keep hook order stable
@@ -315,8 +417,14 @@ const Settings = () => {
     activeProject: effectiveProject,
     setUserInteracted: () => { userInteractedRef.current = true; },
     getRegionData: () => regionDataRef.current,
-    regionVersion
-  }), [effectiveProject, regionVersion]);
+    regionVersion,
+    getOsmData: () => osmDataRef.current,
+    osmVersion,
+    getPoisData: () => poisDataRef.current,
+    poisVersion,
+    getPopulationData: () => populationDataRef.current,
+    populationVersion
+  }), [effectiveProject, regionVersion, osmVersion, poisVersion, populationVersion]);
 
   // Loading state
   if (settingsLoading) {
@@ -420,13 +528,7 @@ const Settings = () => {
             schema={normalizedSchema || schema}
             formData={formData}
             validator={validator}
-            onChange={(data) => {
-              if (editorMode !== 'form') return;
-              handleFormChange(data);
-              if (data.formData) {
-                latestFormDataRef.current = data.formData as FormData;
-              }
-            }}
+            onChange={handleFormOnChange}
             showErrorList={false}
             noHtml5Validate
             omitExtraData={false}
@@ -440,8 +542,10 @@ const Settings = () => {
             }}
             fields={{
               RegionSelector: RegionSelector,
+              OsmField: OsmField,
               FileUploadWidget: FileUploadWidget,
-              PopulationField: PopulationField
+              PopulationField: PopulationField,
+              PoisField: PoisField
             }}
             formContext={formContextValue}
           />

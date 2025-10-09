@@ -24,7 +24,7 @@ export default function RegionSelector({ formData, onChange, formContext, schema
   const regionVersion: number | undefined = formContext?.regionVersion;
 
 
-  const [type, setType] = useState<'bounds' | 'polygon_file' | 'place_name'>('place_name');
+  const [type, setType] = useState<'bounds' | 'file' | 'place'>('place');
   const [polygonPath, setPolygonPath] = useState<string>('');
   const [placeQuery, setPlaceQuery] = useState<string>('');
   const [placeOptions, setPlaceOptions] = useState<ProcessedPlace[]>([]);
@@ -58,11 +58,11 @@ export default function RegionSelector({ formData, onChange, formContext, schema
       return;
     }
 
-    setType(effectiveFormData.type || 'place_name');
+    setType(effectiveFormData.type || 'place');
 
     // Initialize based on type
-    if (effectiveFormData.type === 'place_name' && typeof effectiveFormData.place_name === 'string') {
-      const placeName = effectiveFormData.place_name.trim();
+    if (effectiveFormData.type === 'place' && typeof effectiveFormData.place === 'string') {
+      const placeName = effectiveFormData.place.trim();
       // Initialize once per distinct place name
       if (placeName && initializedPlaceNameRef.current !== placeName) {
         initializedPlaceNameRef.current = placeName;
@@ -76,8 +76,8 @@ export default function RegionSelector({ formData, onChange, formContext, schema
         if (typeof effectiveFormData.crs === 'string') {
           setCrs(effectiveFormData.crs);
         }
-      } else if (effectiveFormData.type === 'polygon_file' && typeof effectiveFormData.polygon_file === 'string') {
-        setPolygonPath(effectiveFormData.polygon_file);
+      } else if (effectiveFormData.type === 'file' && typeof effectiveFormData.file === 'string') {
+        setPolygonPath(effectiveFormData.file);
       }
     }
   }, [effectiveFormData, regionVersion]);
@@ -102,16 +102,16 @@ export default function RegionSelector({ formData, onChange, formContext, schema
 
   // Compute the settings value to emit to rjsf
   const settingsValue = useMemo(() => {
-    if (type === 'polygon_file') {
+    if (type === 'file') {
       const path = (polygonPath || '').trim();
       const obj: any = { type };
-      if (path.length > 0) obj.polygon_file = path;
+      if (path.length > 0) obj.file = path;
       return obj;
     }
-    if (type === 'place_name') {
+    if (type === 'place') {
       const name = (placeResult?.displayName || '').trim();
       const obj: any = { type };
-      if (name.length > 0) obj.place_name = name;
+      if (name.length > 0) obj.place = name;
       return obj;
     }
     // bounds mode: only emit bounds if present; include crs only if present in formData or bounds exist
@@ -140,8 +140,8 @@ export default function RegionSelector({ formData, onChange, formContext, schema
     // Compare only the region-relevant subset to avoid JSON noise
     const pick = (v: any) => ({
       type: v?.type,
-      polygon_file: v?.polygon_file,
-      place_name: v?.place_name,
+      file: v?.file,
+      place: v?.place,
       bounds: Array.isArray(v?.bounds) ? v.bounds : undefined,
       crs: v?.crs,
     });
@@ -156,7 +156,7 @@ export default function RegionSelector({ formData, onChange, formContext, schema
   const hasUpdatedPlaceResultRef = useRef<string | null>(null);
 
   // Geocoding hooks with optimized caching
-  const shouldSearchPlaces = type === 'place_name' && placeQuery.trim().length >= 4;
+  const shouldSearchPlaces = type === 'place' && placeQuery.trim().length >= 4;
   const {
     data: searchResponse,
     isLoading: searchLoading
@@ -174,7 +174,7 @@ export default function RegionSelector({ formData, onChange, formContext, schema
 
   // Process place options from geocoding hook and handle auto-selection during init
   useEffect(() => {
-    if (type !== 'place_name') {
+    if (type !== 'place') {
       setPlaceOptions([]);
       return;
     }
@@ -249,13 +249,13 @@ export default function RegionSelector({ formData, onChange, formContext, schema
             setType(e.target.value as any);
           }}
         >
-          <FormControlLabel value="place_name" control={<Radio size="small" />} label="Place" />
+          <FormControlLabel value="place" control={<Radio size="small" />} label="Place" />
           <FormControlLabel value="bounds" control={<Radio size="small" />} label="Bounds" />
-          <FormControlLabel value="polygon_file" control={<Radio size="small" />} label="File" />
+          <FormControlLabel value="file" control={<Radio size="small" />} label="File" />
         </RadioGroup>
       </FormControl>
 
-      {type === 'place_name' && (
+      {type === 'place' && (
         <PlaceNameMode
           placeQuery={placeQuery}
           placeResult={placeResult}
@@ -293,7 +293,7 @@ export default function RegionSelector({ formData, onChange, formContext, schema
         />
       )}
 
-      {type === 'polygon_file' && (
+      {type === 'file' && (
         <PolygonFileMode
           polygonPath={polygonPath}
           activeProject={activeProject || ''}

@@ -34,18 +34,8 @@ async def get_settings_endpoint() -> SettingsResponse:
             if not field_name.startswith("_") and field_name != "model_post_init":
                 user_config_dict[field_name] = field_value
 
-        # Add core directory information to the response for reference
-        # These are now read-only system paths
-        user_config_dict.update(
-            {
-                "_core_paths": {
-                    "data_dir": str(settings.core.data_dir),
-                    "output_dir": str(settings.core.output_dir),
-                    "osm_dir": str(settings.core.osm_dir),
-                    "population_dir": str(settings.core.population_dir),
-                }
-            }
-        )
+        # Note: Core directory paths are now computed from project structure
+        # and no longer exposed as user-configurable fields
 
         # Get the JSON schema for UserConfig
         schema = get_config_schema()
@@ -71,6 +61,14 @@ async def get_settings_endpoint() -> SettingsResponse:
 @router.put("/settings")
 async def update_settings(config_data: dict):
     """Update application settings."""
+    # Check if there's an active project - don't create directories if none exists
+    active_project = get_active_project()
+    if not active_project:
+        raise HTTPException(
+            status_code=400,
+            detail="No active project. Please create and select a project first.",
+        )
+
     try:
         # Filter out core directory fields that users shouldn't modify
         core_fields = ["data_dir", "output_dir", "osm_dir", "population_dir"]
@@ -196,7 +194,16 @@ async def update_settings_raw(payload: dict):
 
     - Parse YAML to a dict and validate with UserConfig (pydantic)
     - If valid, write the original raw string so comments/formatting are kept
+    - Requires an active project to write settings
     """
+    # Check if there's an active project - don't create directories if none exists
+    active_project = get_active_project()
+    if not active_project:
+        raise HTTPException(
+            status_code=400,
+            detail="No active project. Please create and select a project first.",
+        )
+
     try:
         raw = payload.get("content")
         if not isinstance(raw, str):

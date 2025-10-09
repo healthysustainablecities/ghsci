@@ -2,6 +2,6 @@
 Geocoding services package.
 """
 
-from .cached import GeocodingService
+from .nominatim_client import GeocodingService
 
 __all__ = ["GeocodingService"]

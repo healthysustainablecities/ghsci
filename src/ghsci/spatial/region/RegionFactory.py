@@ -13,14 +13,13 @@ class RegionFactory:
 
         Expected shape:
         {
-          "type": "bounds" | "polygon_file" | "place_name",
+          "type": "bounds" | "file" | "place",
           # bounds
           "bounds"?: [minx, miny, maxx, maxy],
           "crs"?: str,
-          # polygon_file
-          "polygon_file"?: str,
-          # place_name
-          "place_name"?: str,
+          "file"?: str,
+          # place
+          "place"?: str,
           # common
           "name"?: str,
         }
@@ -42,16 +41,16 @@ class RegionFactory:
             crs = str(cfg.get("crs") or "EPSG:4326")
             return Region.from_bounds((minx, miny, maxx, maxy), crs, name_str)
 
-        if t == "polygon_file":
-            path = cfg.get("polygon_file")
+        if t == "file":
+            path = cfg.get("file")
             if not isinstance(path, str) or not path:
-                raise ValueError("region.polygon_file must be a non-empty string path")
+                raise ValueError("region.file must be a non-empty string path")
             return Region.from_file(path, name_str)
 
-        if t == "place_name":
-            place = cfg.get("place_name")
+        if t == "place":
+            place = cfg.get("place")
             if not isinstance(place, str) or not place:
-                raise ValueError("region.place_name must be a non-empty string")
+                raise ValueError("region.place must be a non-empty string")
             return Region.from_place(place, name_str)
 
         raise ValueError(f"Unsupported region.type: {t}")

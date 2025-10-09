@@ -1,5 +1,5 @@
 import DeleteIcon from '@mui/icons-material/Delete';
-import { Card, CardActionArea, CardContent, CardHeader, Grid, IconButton, Tooltip, Typography } from '@mui/material';
+import { Card, CardActionArea, CardContent, CardHeader, Chip, Grid, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 
 export interface ProjectGridProps {
   projects: Array<{ name: string }>;
@@ -47,7 +47,21 @@ export default function ProjectGrid({ projects, loading, error, onOpen, onDelete
           <Card sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
             <CardHeader
               titleTypographyProps={{ variant: dense ? 'subtitle1' : 'h6' }}
-              title={p.name}
+              title={
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <Typography variant={dense ? 'subtitle1' : 'h6'} component="span">
+                    {p.name}
+                  </Typography>
+                  {p.name === 'example' && (
+                    <Chip
+                      label="Example"
+                      size="small"
+                      color="primary"
+                      variant="outlined"
+                    />
+                  )}
+                </Stack>
+              }
               action={onDelete ? (
                 <Tooltip title="Delete project">
                   <span>
@@ -65,7 +79,10 @@ export default function ProjectGrid({ projects, loading, error, onOpen, onDelete
             <CardActionArea onClick={() => onOpen(p.name)} sx={{ flexGrow: 1 }}>
               <CardContent>
                 <Typography variant="body2" color="text.secondary">
-                  Click to open project
+                  {p.name === 'example'
+                    ? 'Try out the app with sample data from Las Palmas'
+                    : 'Click to open project'
+                  }
                 </Typography>
               </CardContent>
             </CardActionArea>

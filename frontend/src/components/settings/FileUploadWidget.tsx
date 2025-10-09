@@ -1,7 +1,10 @@
 import FileUploadInput from '../common/FileUploadInput';
 
 interface FileUploadWidgetProps {
+  // When used as a widget, RJSF provides `value`
   value?: string;
+  // When used as a field, RJSF provides `formData` for the current property
+  formData?: any;
   onChange: (value: string) => void;
   schema?: any;
   uiSchema?: any;
@@ -9,13 +12,20 @@ interface FileUploadWidgetProps {
 }
 
 export default function FileUploadWidget({
-  value = '',
+  value,
+  formData,
   onChange,
   schema,
-  uiSchema,
+  uiSchema: _uiSchema,
   formContext
 }: FileUploadWidgetProps) {
   const activeProject = formContext?.activeProject || '';
+  const currentValue: string = (value ?? (typeof formData === 'string' ? formData : '')) || '';
+
+  try {
+    // eslint-disable-next-line no-console
+    console.debug('[FileUploadWidget] value/formData', { value, formData: formData ?? null, currentValue, fieldTitle: schema?.title });
+  } catch {}
 
   // Helper to mark user interaction
   const markUserInteraction = () => {
@@ -42,16 +52,19 @@ export default function FileUploadWidget({
   const { kind, accept } = getFieldConfig();
   const label = schema?.title || 'File';
   const helperText = schema?.description || 'Select a file';
+  const allowedExtensions = accept.split(',').map((s: string) => s.trim());
 
   return (
     <FileUploadInput
-      value={value}
+      value={currentValue}
       onChange={(v) => {
         markUserInteraction();
-        onChange(v);
+        const trimmed = (v ?? '').toString().trim();
+        onChange(trimmed === '' ? (undefined as unknown as string) : v);
       }}
       kind={kind}
       accept={accept}
+      allowedExtensions={allowedExtensions}
       label={label}
       projectName={activeProject}
       helperText={helperText}

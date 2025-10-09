@@ -21,11 +21,7 @@ export default function ProjectSelector({ errorMessage }: { errorMessage?: strin
   const [projectToDelete, setProjectToDelete] = useState<string | null>(null);
   const { showSuccess, showError } = useToast();
 
-  // Project name validation is handled inside NewProjectForm
-
-  // Project name validation handled by NewProjectForm
-
-  // New project creation is handled by NewProjectForm
+  // New project creation is handled by NewProjectWizardModal
 
   const handleSelect = async (name: string) => {
     setSelecting(true);
@@ -106,7 +102,7 @@ export default function ProjectSelector({ errorMessage }: { errorMessage?: strin
             </Typography>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
               <Button variant="contained" onClick={() => setWizardOpen(true)}>
-                Start guided setup
+                Start
               </Button>
             </Stack>
           </Box>

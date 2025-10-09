@@ -222,6 +222,18 @@ export interface ParameterSchema {
   default?: ParameterSchemaDefault;
 }
 
+export type PlaceNameOsmId = string | null;
+
+export interface PlaceName {
+  display_name: string;
+  osm_id?: PlaceNameOsmId;
+}
+
+export interface PlaceNamesResponse {
+  places: PlaceName[];
+  total: number;
+}
+
 export interface PlaceSearchResponse {
   places: PlaceSearchResult[];
   total: number;
@@ -491,6 +503,33 @@ countrycodes?: string | null;
  * Include name details
  */
 namedetails?: boolean;
+/**
+ * IETF BCP 47 language tag (e.g. en, it-IT)
+ */
+accept_language?: string | null;
+};
+
+export type SearchPlaceNamesApiV1GeocodingSearchNamesGetParams = {
+/**
+ * Search query (3-100 characters)
+ * @minLength 3
+ * @maxLength 100
+ */
+q: string;
+/**
+ * Maximum number of results (capped to 10)
+ * @minimum 1
+ * @maximum 50
+ */
+limit?: number;
+/**
+ * Comma-separated country codes
+ */
+countrycodes?: string | null;
+/**
+ * IETF BCP 47 language tag (e.g. en, it-IT)
+ */
+accept_language?: string | null;
 };
 
 export type GetPlaceDetailsApiV1GeocodingDetailsOsmIdGetParams = {
@@ -503,9 +542,13 @@ namedetails?: boolean;
  */
 polygon_geojson?: boolean;
 /**
- * Polygon simplification threshold
+ * Polygon simplification threshold (degrees)
  */
 polygon_threshold?: number;
+/**
+ * IETF BCP 47 language tag (e.g. en, it-IT)
+ */
+accept_language?: string | null;
 };
 
 export type CompareMvtTileSizesApiV1VectorsTilesZXYMvtCompareGetParams = {
@@ -1866,6 +1909,7 @@ export function useGetSettingsRawApiV1SettingsRawGet<TData = Awaited<ReturnType<
 
 - Parse YAML to a dict and validate with UserConfig (pydantic)
 - If valid, write the original raw string so comments/formatting are kept
+- Requires an active project to write settings
  * @summary Update Settings Raw
  */
 export const updateSettingsRawApiV1SettingsRawPut = (
@@ -3453,6 +3497,96 @@ export function useSearchPlacesApiV1GeocodingSearchGet<TData = Awaited<ReturnTyp
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getSearchPlacesApiV1GeocodingSearchGetQueryOptions(params,options)
+
+  const query = useQuery(queryOptions , queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  query.queryKey = queryOptions.queryKey ;
+
+  return query;
+}
+
+
+
+
+/**
+ * Minimal search endpoint that returns only display_name and osm_id.
+ * @summary Search Place Names
+ */
+export const searchPlaceNamesApiV1GeocodingSearchNamesGet = (
+    params: SearchPlaceNamesApiV1GeocodingSearchNamesGetParams,
+ signal?: AbortSignal
+) => {
+
+
+      return customInstance<PlaceNamesResponse>(
+      {url: `/api/v1/geocoding/search/names`, method: 'GET',
+        params, signal
+    },
+      );
+    }
+
+
+export const getSearchPlaceNamesApiV1GeocodingSearchNamesGetQueryKey = (params?: SearchPlaceNamesApiV1GeocodingSearchNamesGetParams,) => {
+    return [`/api/v1/geocoding/search/names`, ...(params ? [params]: [])] as const;
+    }
+
+
+export const getSearchPlaceNamesApiV1GeocodingSearchNamesGetQueryOptions = <TData = Awaited<ReturnType<typeof searchPlaceNamesApiV1GeocodingSearchNamesGet>>, TError = HTTPValidationError>(params: SearchPlaceNamesApiV1GeocodingSearchNamesGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof searchPlaceNamesApiV1GeocodingSearchNamesGet>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getSearchPlaceNamesApiV1GeocodingSearchNamesGetQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof searchPlaceNamesApiV1GeocodingSearchNamesGet>>> = ({ signal }) => searchPlaceNamesApiV1GeocodingSearchNamesGet(params, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof searchPlaceNamesApiV1GeocodingSearchNamesGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type SearchPlaceNamesApiV1GeocodingSearchNamesGetQueryResult = NonNullable<Awaited<ReturnType<typeof searchPlaceNamesApiV1GeocodingSearchNamesGet>>>
+export type SearchPlaceNamesApiV1GeocodingSearchNamesGetQueryError = HTTPValidationError
+
+
+export function useSearchPlaceNamesApiV1GeocodingSearchNamesGet<TData = Awaited<ReturnType<typeof searchPlaceNamesApiV1GeocodingSearchNamesGet>>, TError = HTTPValidationError>(
+ params: SearchPlaceNamesApiV1GeocodingSearchNamesGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof searchPlaceNamesApiV1GeocodingSearchNamesGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof searchPlaceNamesApiV1GeocodingSearchNamesGet>>,
+          TError,
+          Awaited<ReturnType<typeof searchPlaceNamesApiV1GeocodingSearchNamesGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSearchPlaceNamesApiV1GeocodingSearchNamesGet<TData = Awaited<ReturnType<typeof searchPlaceNamesApiV1GeocodingSearchNamesGet>>, TError = HTTPValidationError>(
+ params: SearchPlaceNamesApiV1GeocodingSearchNamesGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof searchPlaceNamesApiV1GeocodingSearchNamesGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof searchPlaceNamesApiV1GeocodingSearchNamesGet>>,
+          TError,
+          Awaited<ReturnType<typeof searchPlaceNamesApiV1GeocodingSearchNamesGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSearchPlaceNamesApiV1GeocodingSearchNamesGet<TData = Awaited<ReturnType<typeof searchPlaceNamesApiV1GeocodingSearchNamesGet>>, TError = HTTPValidationError>(
+ params: SearchPlaceNamesApiV1GeocodingSearchNamesGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof searchPlaceNamesApiV1GeocodingSearchNamesGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Search Place Names
+ */
+
+export function useSearchPlaceNamesApiV1GeocodingSearchNamesGet<TData = Awaited<ReturnType<typeof searchPlaceNamesApiV1GeocodingSearchNamesGet>>, TError = HTTPValidationError>(
+ params: SearchPlaceNamesApiV1GeocodingSearchNamesGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof searchPlaceNamesApiV1GeocodingSearchNamesGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getSearchPlaceNamesApiV1GeocodingSearchNamesGetQueryOptions(params,options)
 
   const query = useQuery(queryOptions , queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

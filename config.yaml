@@ -1,6 +1,10 @@
 # ========================================
 # REGION & SCOPE
 # ========================================
+region:
+  name: default
+  type: place
+  place: Turin, Italy
 
 # ========================================
 # NETWORK PARAMETERS
@@ -30,5 +34,12 @@ population:
 # OSM CONFIGURATION
 # ========================================
 osm:
-  extract_file: extract.pbf
-  pois_file: osm_pois_definition.csv
+  type: file
+  file: extract.pbf
+
+# ========================================
+# POI CONFIGURATION
+# ========================================
+pois:
+  type: file
+  file: osm_pois_definition.csv
