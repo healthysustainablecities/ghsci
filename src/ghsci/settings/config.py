@@ -175,12 +175,7 @@ class OSMOverpassSource(BaseOSMSource):
     type: Literal["overpass"] = Field(
         default="overpass",
         title="OSM Source Type",
-        description="OSM data source type.",
-    )
-    place: str = Field(
-        default="",
-        title="Place",
-        description="Place name for Overpass API query (e.g., 'Las Palmas, Spain').",
+        description="Downloads OSM data via Overpass API using region configuration.",
     )
 
 
@@ -277,6 +272,15 @@ class UserConfig(BaseSettings):
         description="Spatial raster resolution and processing parameters.",
     )
 
+    # ========================================
+    # COORDINATE REFERENCE SYSTEM
+    # ========================================
+    crs: str = Field(
+        default="EPSG:4326",
+        title="Project CRS",
+        description="Coordinate Reference System for all spatial operations. All layers will be transformed to this CRS.",
+    )
+
     def model_post_init(self, __context):
         """
         Make all directory path fields absolute, relative to the project root, if not already absolute.
@@ -305,7 +309,7 @@ class UserConfig(BaseSettings):
 
         # Core directories (from CoreConfig)
         settings.core.data_dir.mkdir(parents=True, exist_ok=True)
-        settings.core.output_dir.mkdir(parents=True, exist_ok=True)
+        # Note: output_dir is now project-specific and created when needed
         settings.core.osm_dir.mkdir(parents=True, exist_ok=True)
         settings.core.population_dir.mkdir(parents=True, exist_ok=True)
 

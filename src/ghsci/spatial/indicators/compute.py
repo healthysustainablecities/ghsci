@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -18,10 +19,16 @@ from ghsci.caching.core import cache as global_cache
 from ghsci.caching.core import cache_key as make_cache_key
 from ghsci.settings import settings as global_settings
 from ghsci.spatial.layers.metadata import get_layer_metadata
+from ghsci.spatial.utils.crs_validation import (
+    log_crs_summary,
+    validate_and_normalize_crs,
+)
 from ghsci.spatial.utils.geometry import normalize_boundary_to_wgs84
 
 from .registry import get_indicator, instantiate_indicator
 from .result import IndicatorResult
+
+logger = logging.getLogger(__name__)
 
 
 def compute_indicator(
@@ -42,6 +49,28 @@ def compute_indicator(
     missing = [name for name in required if name not in layers]
     if missing:
         raise ValueError(f"Missing required layers for '{indicator_id}': {missing}")
+
+    # Validate and normalize CRS for all layers
+    logger.info(f"Validating CRS for indicator '{indicator_id}'")
+    log_crs_summary(layers)
+
+    # Get target CRS from parameters if specified
+    target_crs = None
+    if isinstance(spec.metadata.parameters, dict):
+        target_crs = spec.metadata.parameters.get("processing_crs")
+
+    # Validate and normalize layers to consistent CRS
+    try:
+        normalized_layers, final_crs = validate_and_normalize_crs(
+            layers,
+            target_crs=target_crs,
+            strict=True,  # Strict mode ensures all layers have consistent CRS
+        )
+        layers = normalized_layers
+        logger.info(f"All layers normalized to CRS: {final_crs}")
+    except Exception as e:
+        logger.error(f"CRS validation failed for indicator '{indicator_id}': {e}")
+        raise ValueError(f"CRS validation failed: {e}") from e
 
     # Determine extent: explicit boundary kwargs take precedence; otherwise derive from layers
     extent_strategy: str = kwargs.pop("extent_strategy", "union")

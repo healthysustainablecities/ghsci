@@ -23,18 +23,33 @@ def resolve_and_validate_path(path: str) -> Path:
     Uses secure path validation with Path.is_relative_to() to prevent
     path traversal attacks while maintaining allowlist functionality.
     """
+    from ghsci.settings.loader import get_project_output_dir
+
+    try:
+        project_output_dir = get_project_output_dir()
+    except RuntimeError:
+        # No active project - raise error instead of using fallback
+        raise HTTPException(
+            status_code=400,
+            detail="No active project selected. Please select a project before accessing vector data.",
+        )
+
     allowlist = [
-        settings.core.output_dir.resolve(),
+        project_output_dir.resolve(),
         settings.core.data_dir.resolve(),
         settings.core.working_dir.resolve(),
     ]
 
     # Include active project's root (and common subdirs) in resolution/allowlist
     try:
+        from ghsci.settings.loader import get_active_project_name
+
         active = get_active_project()
         if active:
-            projects_root = get_projects_root()
-            project_root = (projects_root / active).resolve()
+            project_name = get_active_project_name()
+            if project_name:
+                projects_root = get_projects_root()
+                project_root = (projects_root / project_name).resolve()
             allowlist.extend(
                 [
                     project_root,

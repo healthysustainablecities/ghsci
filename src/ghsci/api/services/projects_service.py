@@ -97,14 +97,12 @@ class ProjectsService:
 
         now = datetime.now(timezone.utc)
         project_id = str(uuid.uuid4())  # Generate UUID for ID
-        safe_metadata = self._ensure_no_paths(request.metadata or {})
-        safe_parameters = self._ensure_no_paths(request.parameters or {})
-        safe_tags = request.tags or []
 
+        # Use minimal schema - only store id, name, description, created_at
         sql = f"""
         INSERT INTO {self.table} (
-            id, name, description, region, indicators, tags, metadata, parameters, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            id, name, description, created_at
+        ) VALUES (?, ?, ?, ?)
         """
         execute_write(
             sql,
@@ -112,11 +110,6 @@ class ProjectsService:
                 project_id,
                 request.name,
                 request.description,
-                json.dumps(request.region.model_dump()),
-                json.dumps(request.indicators),
-                json.dumps(safe_tags),
-                json.dumps(safe_metadata),
-                json.dumps(safe_parameters),
                 now,
             ),
             name="projects",
@@ -132,27 +125,26 @@ class ProjectsService:
                 (data_dir / "population").mkdir(parents=True, exist_ok=True)
                 (project_dir / "output").mkdir(parents=True, exist_ok=True)
 
-            if request.writeConfigTemplate:
+            if request.initialSettings is not None or request.writeConfigTemplate:
                 projects_root = get_projects_root()
                 project_dir = projects_root / request.name
                 cfg_path = project_dir / "config.yaml"
                 if not cfg_path.exists():
-                    template = {
-                        "region": {
-                            "name": request.name,
-                            "bounds": [0.0, 0.0, 1.0, 1.0],
-                            "crs": "EPSG:4326",
-                        },
-                        "network": {},
-                        "raster": {},
-                        "population": {
-                            "type": "ghspop",
-                            "year": 2025,
-                            "resolution": "3ss",
-                        },
-                        "osm": {"type": "file", "file": "extract.pbf"},
-                        "pois": {"type": "file", "file": "osm_pois_definition.csv"},
-                    }
+                    if request.initialSettings is not None:
+                        template = request.initialSettings
+                    else:
+                        template = {
+                            "region": request.region.model_dump(),
+                            "network": {},
+                            "raster": {},
+                            "population": {
+                                "type": "ghspop",
+                                "year": 2025,
+                                "resolution": "3ss",
+                            },
+                            "osm": {"type": "file", "file": "extract.pbf"},
+                            "pois": {"type": "file", "file": "osm_pois_definition.csv"},
+                        }
                     import yaml
 
                     cfg_path.write_text(
@@ -163,15 +155,16 @@ class ProjectsService:
                 f"WARNING: Failed to initialize filesystem for project {request.name}: {e}"
             )
 
-        # Return the created project
+        # Return the created project with placeholders for fields not stored in DB
         created_project = ProjectResponse(
+            id=project_id,
             name=request.name,
             description=request.description,
-            region=request.region,
+            region=request.region.model_dump(),  # Convert to dict
             indicators=request.indicators,
-            tags=safe_tags,
-            metadata=safe_metadata,
-            parameters=safe_parameters,
+            tags=request.tags or [],
+            metadata=request.metadata or {},
+            parameters=request.parameters or {},
             createdAt=now,
         )
         return created_project
@@ -342,27 +335,37 @@ class ProjectsService:
             return value
 
         try:
-            # Parse JSON fields
-            region_data = json.loads(row["region"]) if row["region"] else {}
-            indicators_data = json.loads(row["indicators"]) if row["indicators"] else []
-            tags_data = json.loads(row["tags"]) if row["tags"] else []
-            metadata_data = json.loads(row["metadata"]) if row["metadata"] else {}
-            parameters_data = json.loads(row["parameters"]) if row["parameters"] else {}
-
-            project = ProjectResponse(
+            # Provide placeholder values for fields not stored in DB
+            return ProjectResponse(
+                id=str(row["id"]),
                 name=row["name"],
                 description=row["description"],
-                region=ProjectRegion(**region_data),
-                indicators=indicators_data,
-                tags=tags_data,
-                metadata=metadata_data,
-                parameters=parameters_data,
+                region=ProjectRegion(
+                    name=row["name"], bounds=[0.0, 0.0, 1.0, 1.0], crs="EPSG:4326"
+                ).model_dump(),  # Convert to dict
+                indicators=[],
+                tags=[],
+                metadata={},
+                parameters={},
                 createdAt=convert_value(row["created_at"]),
             )
-            return project
         except Exception as e:
             print(f"DEBUG: Exception in _row_to_project: {type(e).__name__}: {e}")
             import traceback
 
             traceback.print_exc()
             raise
+
+    async def name_exists(self, name: str) -> bool:
+        """Lightweight existence check without parsing JSON into models."""
+        if not await self._ensure_connection_healthy():
+            print(f"ERROR: Cannot check name existence: database connection unhealthy")
+            return False
+
+        try:
+            sql = f"SELECT 1 FROM {self.table} WHERE name = ? LIMIT 1"
+            result = execute(sql, (name,), name="projects", fetchdf=True)
+            return not result.empty
+        except Exception as e:
+            print(f"ERROR: Failed to check name existence for {name}: {e}")
+            return False

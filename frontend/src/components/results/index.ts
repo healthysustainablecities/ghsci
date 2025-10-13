@@ -7,8 +7,7 @@
 
 // Main orchestrator component - MODULAR VERSION
 export {
-  ResultsMapViewer as default,
-  ResultsMapViewer,
+    ResultsMapViewer, ResultsMapViewer as default
 } from './ResultsMapViewer';
 
 // Layer components for direct use
@@ -17,12 +16,12 @@ export { VectorLayer } from './layers/VectorLayer';
 
 // Layer types and configurations
 export type {
-  LayerComponentProps,
-  LayerConfig,
-  LayerController,
-  LayerExtensions,
-  RasterLayerConfig,
-  VectorLayerConfig,
+    LayerComponentProps,
+    LayerConfig,
+    LayerController,
+    LayerExtensions,
+    RasterLayerConfig,
+    VectorLayerConfig
 } from './layers';
 
 // Control components
@@ -30,7 +29,6 @@ export { ColorMapControl } from './controls/ColorMapControl.tsx';
 export { IndicatorSelector } from './controls/IndicatorSelector.tsx';
 export { LayerSelector } from './controls/LayerSelector.tsx';
 export { OpacityControl } from './controls/OpacityControl.tsx';
-export { RegionSelector } from './controls/RegionSelector.tsx';
 
 // Legend component
 export { MapLegend } from './MapLegend';
@@ -38,13 +36,13 @@ export type { MapLegendLayer, MapLegendProps } from './MapLegend';
 
 // Hooks for data management
 export {
-  useLayerType,
-  useResultsData,
-  type SelectedLayer,
-  type UseLayerTypeOptions,
-  type UseLayerTypeReturn,
-  type UseResultsDataOptions,
-  type UseResultsDataReturn,
+    useLayerType,
+    useResultsData,
+    type SelectedLayer,
+    type UseLayerTypeOptions,
+    type UseLayerTypeReturn,
+    type UseResultsDataOptions,
+    type UseResultsDataReturn
 } from './hooks';
 
 // Results viewer component

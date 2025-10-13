@@ -7,11 +7,14 @@ import {
     useListResultsApiV1ResultsGet,
     type ResultItem,
 } from '../../../generated/api';
+import { getRegionFromResult, sanitizeRegionName } from '../../../utils/regionUtils';
 
 export interface UseResultsDataOptions {
   /** Region to filter results by */
   region?: string;
-  /** Polling interval in milliseconds (default: 5000) */
+  /** Job ID to filter results by */
+  jobId?: string | null;
+  /** Polling interval in milliseconds (default: 60000) */
   refetchInterval?: number;
   /** Whether to refetch in background (default: true) */
   refetchInBackground?: boolean;
@@ -38,11 +41,13 @@ export function useResultsData(
 ): UseResultsDataReturn {
   const {
     region,
-    refetchInterval = 5000,
+    jobId,
+    refetchInterval = 60000,  // ← Changed from 5000 to 60000 (60s safety net)
     refetchInBackground = true,
   } = options;
 
-  // Fetch results from API with automatic polling
+  // Fetch results from API with minimal polling (safety net only)
+  // SSE events trigger refetch when jobs complete
   const {
     data: resultsResponse,
     isLoading,
@@ -50,25 +55,37 @@ export function useResultsData(
     refetch,
   } = useListResultsApiV1ResultsGet({
     query: {
-      refetchInterval,
-      refetchIntervalInBackground: refetchInBackground,
+      refetchInterval,  // 60s safety net
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,
-      staleTime: 2000,
+      staleTime: 50000,  // ← Changed from 2000 to 50000
     },
   });
 
-  const allResults = resultsResponse?.data || [];
+  const allResults = resultsResponse || [];
 
-  // Filter results by region if specified
+
+  // Filter results by region and/or jobId
   const filteredResults = useMemo(() => {
-    if (!region) return allResults;
+    let filtered = allResults;
 
-    return allResults.filter((result: ResultItem) => {
-      const metadata = result.metadata as Record<string, unknown>;
-      return metadata?.region === region || result.path.includes(region);
-    });
-  }, [allResults, region]);
+    // Filter by jobId if provided
+    if (jobId) {
+      filtered = filtered.filter((result: ResultItem) => result.job_id === jobId);
+    }
+
+    // Filter by region if provided
+    if (region) {
+      const sanitizedRegion = sanitizeRegionName(region);
+      filtered = filtered.filter((result: ResultItem) => {
+        const resultRegion = getRegionFromResult(result);
+        const sanitizedResultRegion = sanitizeRegionName(resultRegion);
+        return sanitizedResultRegion === sanitizedRegion;
+      });
+    }
+
+    return filtered;
+  }, [allResults, region, jobId]);
 
   // Sort results: newest first
   const sortedResults = useMemo(() => {

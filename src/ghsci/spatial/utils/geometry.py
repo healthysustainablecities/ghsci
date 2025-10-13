@@ -252,19 +252,33 @@ def _handle_place_name(place_name: str) -> Tuple[shapely.Geometry, str]:
     if not place_name or not place_name.strip():
         raise ValueError("Place name cannot be empty")
 
+    # Check for common invalid place names
+    invalid_places = ["unknown location", "unknown", "none", "null", "undefined", ""]
+    if place_name.lower().strip() in invalid_places:
+        raise ValueError(
+            f"Invalid place name: '{place_name}'. Please provide a valid city, region, or country name."
+        )
+
     try:
         import osmnx as ox
 
         gdf = ox.geocoder.geocode_to_gdf(place_name)
         if gdf.empty:
-            raise ValueError(f"No geometry found for place: {place_name}")
+            raise ValueError(
+                f"No location found for '{place_name}'. Please check the spelling and try a more specific location (e.g., 'Turin, Italy' instead of just 'Turin')."
+            )
         return gdf.geometry.iloc[0], str(gdf.crs)
     except ImportError:
         raise ImportError(
             "OSMnx is required for place name geocoding. Install with: pip install osmnx"
         )
     except Exception as e:
-        raise ValueError(f"Failed to geocode place '{place_name}': {e}")
+        if "geocoding" in str(e).lower() or "nominatim" in str(e).lower():
+            raise ValueError(
+                f"Unable to find location '{place_name}'. Please check the spelling and try a more specific location (e.g., 'Turin, Italy' instead of just 'Turin')."
+            )
+        else:
+            raise ValueError(f"Failed to process location '{place_name}': {e}")
 
 
 def _handle_region(region: object) -> Tuple[shapely.Geometry, str]:

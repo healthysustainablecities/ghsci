@@ -36,7 +36,7 @@ export default function IndicatorManager({
 
   // Extract region and place name from settings
   const region = (settingsResponse?.config?.region as any) || null;
-  const placeName = region?.place_name || 'Unknown location';
+  const placeName = region?.place || region?.place_name || 'Turin, Italy'; // Use the actual configured place
 
   // Set all indicators selected by default when they load (once)
   React.useEffect(() => {

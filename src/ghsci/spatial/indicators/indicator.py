@@ -117,9 +117,19 @@ class Indicator:
         """
         if output_dir is None:
             if _USER_SETTINGS_AVAILABLE and settings is not None:
-                output_dir = settings.core.output_dir
+                from ghsci.settings.loader import get_project_output_dir
+
+                try:
+                    output_dir = get_project_output_dir()
+                except RuntimeError as e:
+                    # No active project - raise error instead of using fallback
+                    raise RuntimeError(
+                        f"No active project selected. Cannot save indicator results. {e}"
+                    )
             else:
-                output_dir = Path.cwd() / "output"
+                raise RuntimeError(
+                    "No settings available and no output_dir provided. Cannot save indicator results."
+                )
 
         output_path = Path(output_dir)
         output_path.mkdir(parents=True, exist_ok=True)

@@ -6,8 +6,6 @@ interface ResultsViewerProps {
   jobId?: string;
   /** Base API URL for data fetching */
   baseApiUrl?: string;
-  /** Region to filter results by */
-  region?: string;
   /** ResultItem array for the modular system */
   resultItems: ResultItem[];
 }
@@ -15,7 +13,6 @@ interface ResultsViewerProps {
 export default function ResultsViewer({
   jobId,
   baseApiUrl = '/api/v1',
-  region,
   resultItems,
 }: ResultsViewerProps) {
   const hasMapData = resultItems.some(r =>
@@ -66,7 +63,6 @@ export default function ResultsViewer({
         <Paper sx={{ p: 0, overflow: 'hidden' }}>
           <ResultsMapViewer
             baseApiUrl={baseApiUrl}
-            region={region}
             results={resultItems}
             height={600}
             showControls={true}

@@ -1,18 +1,21 @@
 """Settings API endpoints."""
 
 import json
+import logging
 from pathlib import Path
 
 import yaml
 from fastapi import APIRouter, HTTPException
 from pydantic import ValidationError
 
+logger = logging.getLogger(__name__)
+
 from ghsci.api.models import SettingsResponse
 from ghsci.settings import get_settings, reload_settings
 from ghsci.settings.config import UserConfig
 from ghsci.settings.loader import (
-    _resolve_config_path,
     get_active_project,
+    get_config_path,
     get_config_schema,
     get_projects_root,
 )
@@ -26,6 +29,12 @@ async def get_settings_endpoint() -> SettingsResponse:
     """Get application settings."""
     try:
         settings = get_settings()
+        active = get_active_project()
+        dynamic_config_path = get_config_path()
+
+        # Debug logging
+        logger.info(f"Loading settings for active project: {active}")
+        logger.info(f"Config path: {dynamic_config_path}")
 
         # Convert UserConfig to dict, excluding computed properties
         user_config_dict = {}
@@ -34,24 +43,39 @@ async def get_settings_endpoint() -> SettingsResponse:
             if not field_name.startswith("_") and field_name != "model_post_init":
                 user_config_dict[field_name] = field_value
 
-        # Note: Core directory paths are now computed from project structure
-        # and no longer exposed as user-configurable fields
+        # Convert CoreConfig to dict for output directory info
+        core_config_dict = {}
+        for field_name, field_value in settings.core.model_dump().items():
+            if not field_name.startswith("_") and field_name != "model_post_init":
+                # Convert Path objects to strings for JSON serialization
+                if hasattr(field_value, "__fspath__"):
+                    core_config_dict[field_name] = str(field_value)
+                else:
+                    core_config_dict[field_name] = field_value
 
         # Get the JSON schema for UserConfig
         schema = get_config_schema()
 
         # Compute meta info for UI
-        active = get_active_project()
-        dynamic_config_path = _resolve_config_path()
         needs_setup = not dynamic_config_path.exists()
+
+        # Extract current region from user config
+        current_region = None
+        if hasattr(settings.user, "region") and settings.user.region:
+            if hasattr(settings.user.region, "name"):
+                current_region = settings.user.region.name
+
         meta = {
             "activeProject": active,
             "configFilePath": str(dynamic_config_path),
             "projectsRoot": str(get_projects_root()),
             "needsSetup": needs_setup,
+            "currentRegion": current_region,
         }
 
-        return SettingsResponse(config=user_config_dict, jsonSchema=schema, meta=meta)
+        return SettingsResponse(
+            config=user_config_dict, core=core_config_dict, jsonSchema=schema, meta=meta
+        )
     except Exception as e:
         raise HTTPException(
             status_code=500, detail=f"Failed to load settings: {str(e)}"
@@ -89,9 +113,10 @@ async def update_settings(config_data: dict):
                 if value.is_absolute():
                     # Try to make it relative to project root
                     try:
-                        from ghsci.settings.core_config import CoreConfig
+                        from ghsci.settings import get_settings
 
-                        project_root = CoreConfig().PROJECT_ROOT
+                        settings = get_settings()
+                        project_root = settings.core.PROJECT_ROOT
                         if value.is_relative_to(project_root):
                             yaml_safe_config[key] = str(value.relative_to(project_root))
                         else:
@@ -106,7 +131,7 @@ async def update_settings(config_data: dict):
         # Save to config.yaml atomically (write temp file then replace)
         # Use the config path from settings to ensure we're writing to the right location
         # Compute config path dynamically to reflect the current active project
-        config_path = _resolve_config_path()
+        config_path = get_config_path()
 
         try:
             import os
@@ -177,7 +202,7 @@ async def reload_settings_endpoint() -> SettingsResponse:
 async def get_settings_raw() -> dict:
     """Return the raw YAML contents of the active config.yaml (preserves comments)."""
     try:
-        config_path = _resolve_config_path()
+        config_path = get_config_path()
         if not config_path.exists():
             return {"content": "", "path": str(config_path)}
         content = config_path.read_text()
@@ -228,7 +253,7 @@ async def update_settings_raw(payload: dict):
         import os
         import tempfile
 
-        config_path = _resolve_config_path()
+        config_path = get_config_path()
         config_path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
             mode="w",

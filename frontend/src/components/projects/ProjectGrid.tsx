@@ -62,7 +62,7 @@ export default function ProjectGrid({ projects, loading, error, onOpen, onDelete
                   )}
                 </Stack>
               }
-              action={onDelete ? (
+              action={onDelete && p.name !== 'example' ? (
                 <Tooltip title="Delete project">
                   <span>
                     <IconButton

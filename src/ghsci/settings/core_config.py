@@ -43,7 +43,7 @@ class CoreConfig(BaseSettings):
         description="Input data storage directory.",
     )
     output_dir: Path = Field(
-        default_factory=lambda: CoreConfig._project_root() / "output",
+        default_factory=lambda: CoreConfig._output_dir(),
         description="Analysis output storage directory.",
     )
     osm_dir: Path = Field(
@@ -109,13 +109,47 @@ class CoreConfig(BaseSettings):
     vector_tile_minzoom: int = Field(default=0, description="Minimum zoom supported")
     vector_tile_maxzoom: int = Field(default=16, description="Maximum zoom supported")
 
+    # Tile cache configuration
+    tile_cache_memory_size: int = Field(
+        default=500, description="Number of tiles to cache in memory (L1 cache)"
+    )
+    tile_cache_memory_ttl: int = Field(
+        default=3600, description="Memory cache TTL in seconds (default 1 hour)"
+    )
+    tile_cache_disk_ttl: int = Field(
+        default=86400, description="Disk cache TTL in seconds (default 24 hours)"
+    )
+
     @staticmethod
     def _project_root():
         return Path(__file__).resolve().parents[3]
 
     @staticmethod
     def _data_dir():
+        """Get data directory based on active project or fallback to global."""
+        try:
+            from ghsci.settings.loader import (
+                get_active_project,
+                get_active_project_name,
+                get_projects_root,
+            )
+
+            project_id = get_active_project()
+            if project_id:
+                project_name = get_active_project_name()
+                if project_name:
+                    projects_root = get_projects_root()
+                    return projects_root / project_name / "data"
+        except Exception:
+            pass
         return CoreConfig._project_root() / "data"
+
+    @staticmethod
+    def _output_dir():
+        """Get output directory based on active project."""
+        # During CoreConfig instantiation, return a placeholder to avoid recursion
+        # The actual project-specific path will be resolved when needed via get_project_output_dir()
+        return Path("/PLACEHOLDER_OUTPUT_DIR_NOT_USED")
 
     def model_post_init(self, __context):
         for field in [

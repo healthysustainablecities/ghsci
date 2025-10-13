@@ -1,10 +1,10 @@
 import {
+    Alert,
     FormControl,
     FormControlLabel,
     Radio,
     RadioGroup,
     Stack,
-    TextField,
     Typography
 } from '@mui/material';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -24,13 +24,10 @@ export default function OsmField({ formData, onChange, formContext, schema }: Rj
   const osmFromContext = typeof formContext?.getOsmData === 'function' ? formContext.getOsmData() : undefined;
   const effectiveFormData = formData || osmFromContext;
   const activeProject: string | undefined = formContext?.activeProject || undefined;
-  const osmVersion: number | undefined = formContext?.osmVersion;
 
   const [type, setType] = useState<'file' | 'overpass'>('file');
   const [osmFile, setOsmFile] = useState<string>('');
-  const [placeName, setPlaceName] = useState<string>('');
   const userInteractedRef = useRef(false);
-  const isInitializingRef = useRef(false);
 
   // Helper to mark user interaction and call onChange
   const markUserInteraction = useCallback(() => {
@@ -49,8 +46,6 @@ export default function OsmField({ formData, onChange, formContext, schema }: Rj
     // Initialize based on type
     if (effectiveFormData.type === 'file' && typeof effectiveFormData.file === 'string') {
       setOsmFile(effectiveFormData.file);
-    } else if (effectiveFormData.type === 'overpass' && typeof effectiveFormData.place === 'string') {
-      setPlaceName(effectiveFormData.place);
     }
   }, [effectiveFormData]);
 
@@ -63,13 +58,10 @@ export default function OsmField({ formData, onChange, formContext, schema }: Rj
       return obj;
     }
     if (type === 'overpass') {
-      const place = (placeName || '').trim();
-      const obj: any = { type };
-      if (place.length > 0) obj.place = place;
-      return obj;
+      return { type };
     }
     return { type };
-  }, [type, osmFile, placeName]);
+  }, [type, osmFile]);
 
   // Emit changes to RJSF (only if user has interacted)
   useEffect(() => {
@@ -100,10 +92,6 @@ export default function OsmField({ formData, onChange, formContext, schema }: Rj
     setOsmFile('');
   };
 
-  const handlePlaceChange = (value: string) => {
-    markUserInteraction();
-    setPlaceName(value);
-  };
 
   return (
     <Stack spacing={2}>
@@ -142,15 +130,9 @@ export default function OsmField({ formData, onChange, formContext, schema }: Rj
       )}
 
       {type === 'overpass' && (
-        <TextField
-          fullWidth
-          label="Place Name"
-          value={placeName}
-          onChange={(e) => handlePlaceChange(e.target.value)}
-          placeholder="e.g., Las Palmas, Spain"
-          helperText="Enter a place name for Overpass API query"
-          size="small"
-        />
+        <Alert severity="info">
+          OSM data will be downloaded via Overpass API using the region defined above.
+        </Alert>
       )}
     </Stack>
   );

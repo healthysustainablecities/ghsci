@@ -45,15 +45,25 @@ class JobLogStore:
 
     async def get_log_by_job_id(self, job_id: str) -> JobLog:
         sql = f"SELECT * FROM {self.table} WHERE job_id = ?"
-        cur = execute(sql, (job_id,), name="jobs")
-        row = cur.fetchone()
-        if not row:
+        result = execute(sql, (job_id,), name="jobs", fetchdf=True)
+        if result.empty:
             return None
+        row = result.iloc[0]
         return self._row_to_job_log(row)
 
     async def delete_log_by_job_id(self, job_id: str):
         sql = f"DELETE FROM {self.table} WHERE job_id = ?"
-        execute_write(sql, (job_id,), name="jobs")
+        try:
+            execute_write(sql, (job_id,), name="jobs")
+        except Exception as e:
+            # Fallback to direct connection if execute_write fails
+            import duckdb
+
+            conn = duckdb.connect(str(settings.core.db_jobs_url))
+            try:
+                conn.execute(sql, (job_id,))
+            finally:
+                conn.close()
 
     async def write_log_line(self, job_id: str, log_line: str):
         """Write a log line directly to the log file."""
@@ -76,4 +86,9 @@ class JobLogStore:
     def _row_to_job_log(self, row) -> JobLog:
         """Convert database row to JobLog model."""
         # Assuming row is a tuple with columns in order: id, job_id, log_path, created_at
-        return JobLog(id=row[0], job_id=row[1], log_path=row[2], created_at=row[3])
+        return JobLog(
+            id=row.iloc[0],
+            job_id=row.iloc[1],
+            log_path=row.iloc[2],
+            created_at=row.iloc[3],
+        )

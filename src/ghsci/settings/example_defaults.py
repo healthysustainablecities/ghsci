@@ -6,6 +6,7 @@ explore to understand the application's capabilities.
 """
 
 import os
+import uuid
 from pathlib import Path
 from typing import Any, Dict
 
@@ -27,9 +28,15 @@ def get_example_config() -> Dict[str, Any]:
             "type": "file",
             "file": "data/regions/example_las_palmas_region.geojson",
         },
-        "osm": {"type": "file", "file": "example_las_palmas_2023_osm_20230221.pbf"},
-        "population": {"type": "file", "file": "example_las_palmas_population.tif"},
-        "pois": {"type": "file", "file": "osm_destination_definitions.csv"},
+        "osm": {
+            "type": "file",
+            "file": "data/osm/example_las_palmas_2023_osm_20230221.pbf",
+        },
+        "population": {
+            "type": "file",
+            "file": "data/population/example_las_palmas_population.tif",
+        },
+        "pois": {"type": "file", "file": "data/pois/osm_destination_definitions.csv"},
         "network": {
             "network_type": "walk",
             "walk_speed_kmh": 5.0,
@@ -87,10 +94,10 @@ def initialize_example_project() -> bool:
 
     try:
         # Get the data directory from core config
-        from .core_config import CoreConfig
+        from . import get_settings
 
-        core_config = CoreConfig()
-        data_dir_root = core_config.data_dir
+        settings = get_settings()
+        data_dir_root = settings.core.data_dir
 
         # Create project directory structure
         data_dir = example_dir / "data"
@@ -211,10 +218,44 @@ This example project is fully functional and ready for immediate use. No additio
         readme_path = example_dir / "README.md"
         readme_path.write_text(readme_content)
 
-        # Set the example project as active so users see its configuration immediately
-        from .loader import set_active_project
+        # Ensure a corresponding DB row exists (idempotent)
+        try:
+            from ghsci.spatial.storage.connection_manager import (
+                configure_connection,
+                execute,
+                execute_write,
+            )
 
-        set_active_project(EXAMPLE_PROJECT_NAME)
+            from .core_config import CoreConfig
+            from .loader import get_project_id_by_name, set_active_project
+
+            core = CoreConfig()
+            configure_connection(
+                "projects",
+                db_url=str(core.db_url),
+                max_memory="2GB",
+                threads=2,
+                auto_load_spatial=True,
+            )
+
+            example_id = get_project_id_by_name(EXAMPLE_PROJECT_NAME)
+            if not example_id:
+                example_id = str(uuid.uuid4())
+                execute_write(
+                    """
+                    INSERT INTO projects (id, name, description, created_at)
+                    VALUES (?, ?, ?, now())
+                    """,
+                    (
+                        example_id,
+                        EXAMPLE_PROJECT_NAME,
+                        "Example project (Las Palmas)",
+                    ),
+                    name="projects",
+                )
+            set_active_project(example_id)
+        except Exception as e:
+            print(f"WARNING: Failed to create DB entry for example project: {e}")
 
         return True
 

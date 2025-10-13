@@ -266,14 +266,18 @@ class ConnectionPool:
     ) -> Any:
         """Execute SQL on specified connection."""
         conn = self.get_connection(name)
-        if parameters:
-            result = conn.execute(sql, parameters)
-        else:
-            result = conn.execute(sql)
+        try:
+            if parameters:
+                result = conn.execute(sql, parameters)
+            else:
+                result = conn.execute(sql)
 
-        if fetchdf:
-            return result.fetchdf()
-        return result
+            if fetchdf:
+                return result.fetchdf()
+            return result
+        finally:
+            # Close connection after each operation to prevent locks
+            self.close(name)
 
     def __enter__(self) -> "ConnectionPool":
         """Enter context manager."""

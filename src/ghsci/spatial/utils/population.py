@@ -222,7 +222,9 @@ def _download_tiles_parallel(
     tiles: List[TileCoordinate], year: int, resolution: str
 ) -> List[xr.DataArray]:
     """Download tiles in parallel using ThreadPoolExecutor."""
-    logger.debug(f"Starting parallel download of {len(tiles)} tiles")
+    logger.info(
+        f"Downloading {len(tiles)} tiles in parallel (max {MAX_WORKERS} workers)"
+    )
     tile_data = []
     failed_tiles = []
 
@@ -237,8 +239,15 @@ def _download_tiles_parallel(
         }
 
         logger.debug("Processing completed tile downloads")
+        completed = 0
         for future in as_completed(future_to_tile):
+            completed += 1
             tile = future_to_tile[future]
+
+            # Log progress every 5 tiles or at completion
+            if completed % 5 == 0 or completed == len(tiles):
+                logger.info(f"Downloaded {completed}/{len(tiles)} tiles")
+
             try:
                 data = future.result()
                 if data is not None:
@@ -250,9 +259,7 @@ def _download_tiles_parallel(
                 failed_tiles.append(str(tile))
                 logger.warning(f"Failed to load tile {tile}: {e}")
 
-    logger.info(
-        f"Download complete: {len(tile_data)} successful, {len(failed_tiles)} failed"
-    )
+    logger.info(f"Successfully downloaded {len(tile_data)}/{len(tiles)} tiles")
 
     if not tile_data:
         error_msg = "Failed to load any tiles"

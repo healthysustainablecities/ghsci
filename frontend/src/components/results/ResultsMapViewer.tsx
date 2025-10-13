@@ -13,9 +13,12 @@ import {
     Backdrop,
     Box,
     CircularProgress,
+    Container,
+    Paper,
+    Stack,
     Typography,
 } from '@mui/material';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
     getBoundsApiV1TilesBoundsGet,
     getInfoApiV1TilesInfoGet
@@ -28,6 +31,7 @@ import {
 } from '../../spatial/components/MapContainer';
 
 // Control components
+import { ColorMapControl } from './controls/ColorMapControl';
 import { LayerSelector } from './controls/LayerSelector';
 import { OpacityControl } from './controls/OpacityControl';
 
@@ -36,16 +40,18 @@ import { MapLegend, type MapLegendLayer } from './MapLegend';
 
 // Hooks and utilities
 import type { ResultItem } from '../../generated/api';
+import { useCurrentRegion } from '../../hooks/useCurrentRegion';
 import { createAutoStylingConfig } from '../../utils/LayerStylingConfig';
+import type { ColormapName } from '../common/colormaps';
 import { useIndicators, useResultsData, type SelectedLayer } from './hooks';
 
 export interface ResultsMapViewerProps {
   /** Base URL for API requests */
   baseApiUrl: string;
-  /** Region to filter results by */
-  region?: string;
   /** Available results data - if not provided, will fetch from API */
   results?: ResultItem[];
+  /** Job ID to filter results by */
+  jobId?: string | null;
   /** Initially selected layer (optional) */
   initialSelectedLayer?: SelectedLayer;
   /** Show layer controls (default: true) */
@@ -70,8 +76,8 @@ export interface ResultsMapViewerProps {
 
 export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
   baseApiUrl,
-  region,
   results: providedResults,
+  jobId,
   initialSelectedLayer,
   showControls = true,
   showLegend = true,
@@ -129,18 +135,30 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
   const [isLayerLoading, setIsLayerLoading] = useState(false);
   // UI state: raster opacity (0..1)
   const [rasterOpacity, setRasterOpacity] = useState<number>(1.0);
-  // Note: colormap fixed for now (removed control)
+  // UI state: colormap selection
+  const [selectedColormap, setSelectedColormap] = useState<ColormapName>('viridis');
+
+  // Track previous layer path to avoid unnecessary bounds fitting on colormap changes
+  const previousLayerPathRef = useRef<string | null>(null);
+
+  // Get current region from settings
+  const { currentRegion } = useCurrentRegion();
 
   // Data fetching
   const {
     results: fetchedResults,
     isLoading,
     error,
-  } = useResultsData({ region });
+  } = useResultsData({
+    region: currentRegion || undefined,
+    jobId,
+    refetchInterval: 60000,  // 60s safety net
+  });
   const { indicatorNameById } = useIndicators();
 
   // Use provided results or fetched results
   const results = providedResults || fetchedResults || [];
+
 
   // State for deck.gl layers (needed for async layer creation)
   const [deckLayers, setDeckLayers] = useState<Layer[]>([]);
@@ -152,6 +170,10 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
       setIsLayerLoading(false);
       return;
     }
+
+    // Set loading state when colormap changes
+    setIsLayerLoading(true);
+    console.log('🔄 Layer recreation triggered:', { selectedLayer: selectedLayer?.jobId, selectedColormap });
 
     // Determine layer type based on file extension
     const path = selectedLayer.result.path.toLowerCase();
@@ -252,18 +274,12 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
             ) {
               vmin = undefined;
               vmax = undefined;
-              console.warn(
-                'ResultsMapViewer: invalid rescale from /tiles/info; rendering without rescale',
-                info
-              );
+              // Invalid rescale from /tiles/info; rendering without rescale
             } else {
-              console.debug('ResultsMapViewer: using rescale', { vmin, vmax });
+              // Using rescale values
             }
           } catch (err) {
-            console.warn(
-              'tiles/info fetch failed; proceeding without fixed rescale:',
-              err
-            );
+            // Tiles/info fetch failed; proceeding without fixed rescale
           }
 
           // Now create the raster layer with a stable rescale if available
@@ -273,60 +289,77 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
             },
           });
           const config: any = {
-            id: `raster-${selectedLayer.jobId}`,
+            id: `raster-${selectedLayer.jobId}-${selectedColormap}`, // Include colormap in ID to force new layer
             type: 'raster' as const,
             visible: true,
             opacity: rasterOpacity,
             path: selectedLayer.result.path,
-            colormap: 'viridis' as const,
+            colormap: selectedColormap,
             format: 'png' as const,
             // Only include rescale if valid, else let server default
             ...(vmin != null && vmax != null
               ? { rescale: { min: vmin, max: vmax } }
               : {}),
           };
+          console.log('🎨 Raster config with colormap:', { colormap: config.colormap, path: config.path });
+
+          // For colormap changes, always recreate layers to ensure visual update
           const layers = controller.createDeckLayers(config);
+          console.log('🎨 Created new layers with colormap:', selectedColormap, 'Layer count:', layers.length);
           setDeckLayers(layers);
+          console.log('✅ Raster layers created successfully with colormap:', selectedColormap);
 
-          // Fetch bounds and auto-fit to raster data
-          getBoundsApiV1TilesBoundsGet({
-            url: selectedLayer.result.path
-          })
-            .then(boundsData => {
-              if (
-                mapRef &&
-                boundsData.west !== undefined &&
-                boundsData.south !== undefined &&
-                boundsData.east !== undefined &&
-                boundsData.north !== undefined
-              ) {
-                const bounds: [[number, number], [number, number]] = [
-                  [boundsData.west, boundsData.south],
-                  [boundsData.east, boundsData.north],
-                ];
+          // Only fit bounds if this is a new layer (not just a colormap change)
+          const isNewLayer = previousLayerPathRef.current !== selectedLayer.result.path;
+          previousLayerPathRef.current = selectedLayer.result.path;
 
-                setTimeout(() => {
-                  try {
-                    const map = mapRef.getMap();
-                    if (map) {
-                      map.fitBounds(bounds, {
-                        padding: 50,
-                        duration: 1000,
-                      });
-                    }
-                  } catch (error) {
-                    console.error('Failed to fit bounds:', error);
-                  }
-                }, 100);
-              }
+          if (isNewLayer) {
+            // Fetch bounds and auto-fit to raster data
+            getBoundsApiV1TilesBoundsGet({
+              url: selectedLayer.result.path
             })
-            .catch(error => {
-              console.error('Failed to fetch bounds:', error);
-              setIsLayerLoading(false);
-            });
+              .then((boundsData: any) => {
+                if (
+                  mapRef &&
+                  boundsData.west !== undefined &&
+                  boundsData.south !== undefined &&
+                  boundsData.east !== undefined &&
+                  boundsData.north !== undefined
+                ) {
+                  const bounds: [[number, number], [number, number]] = [
+                    [boundsData.west, boundsData.south],
+                    [boundsData.east, boundsData.north],
+                  ];
+
+                  setTimeout(() => {
+                    try {
+                      const map = mapRef.getMap();
+                      if (map) {
+                        map.fitBounds(bounds, {
+                          padding: 50,
+                          duration: 1000,
+                        });
+                      }
+                    } catch (error) {
+                      console.error('Failed to fit bounds:', error);
+                    }
+                  }, 100);
+                }
+                // Reset loading state after successful layer creation
+                setIsLayerLoading(false);
+              })
+              .catch(error => {
+                console.error('❌ Failed to fetch bounds:', error);
+                setIsLayerLoading(false);
+              });
+          } else {
+            // Same layer, just colormap change - reset loading state without fitting bounds
+            console.log('🔄 Same layer, skipping bounds fitting for colormap change');
+            setIsLayerLoading(false);
+          }
         })
         .catch(error => {
-          console.error('Failed to create raster layers:', error);
+          console.error('❌ Failed to create raster layers:', error);
           setDeckLayers([]);
           setIsLayerLoading(false);
         });
@@ -372,7 +405,7 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
             onLoadingChange: (isLoading: boolean) => {
               setIsLayerLoading(isLoading);
             },
-            onDataLoad: (layerId: string, data: any, format: string, bounds?: [number, number, number, number]) => {
+            onDataLoad: (_layerId: string, _data: any, _format: string, bounds?: [number, number, number, number]) => {
               console.log('Vector data loaded with bounds:', bounds);
               if (bounds) {
                 fitMapToBounds(bounds);
@@ -403,23 +436,23 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
           setIsLayerLoading(false);
         });
     }
-  }, [selectedLayer]);
+  }, [selectedLayer, selectedColormap]);
 
   // Live-update opacity without recreating the layer when possible
   React.useEffect(() => {
     if (!selectedLayer) return;
-    const path = selectedLayer.result.path.toLowerCase();
-    const isRasterFile =
-      path.endsWith('.tif') ||
-      path.endsWith('.tiff') ||
-      path.endsWith('.geotiff');
 
-    const targetId = `${isRasterFile ? 'raster' : 'vector'}-${selectedLayer.jobId}`;
-    setDeckLayers(prev =>
-      prev.map(l =>
-        l.id === targetId ? (l as any).clone({ opacity: rasterOpacity }) : l
-      )
-    );
+    // Only update opacity, don't recreate layers
+    setDeckLayers(prev => {
+      if (prev.length === 0) return prev;
+
+      return prev.map(l => {
+        if (l.id.includes(selectedLayer.jobId)) {
+          return (l as any).clone({ opacity: rasterOpacity });
+        }
+        return l;
+      });
+    });
   }, [rasterOpacity, selectedLayer]);
 
   // Legend layers - simplified without layer configurations
@@ -448,6 +481,17 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
         ref={setMapRef}
         height="100%"
         layers={deckLayers}
+        // Set initial center to exact raster data center
+        center={[-15.46125371533292, 28.10291354528764]}
+        zoom={11}
+        interactions={{
+          dragPan: true,
+          scrollZoom: true,
+          dragRotate: true,
+          keyboard: true,
+          doubleClickZoom: true,
+          touchZoomRotate: true,
+        }}
         onError={(error: unknown) => {
           console.error('Map error:', error);
         }}
@@ -485,24 +529,78 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
 
   // Controls component
   const controlsComponent = showControls && (
-    <Box sx={{ p: 2 }}>
-      <LayerSelector
-        results={results}
-        selectedLayer={selectedLayer}
-        onLayerChange={setSelectedLayer}
-        indicatorNameById={indicatorNameById}
-      />
-      {/* Layer opacity control (applies to raster or vector base layer) */}
-      {selectedLayer && (
-        <Box sx={{ mt: 2 }}>
-          <OpacityControl
-            value={rasterOpacity}
-            onChange={setRasterOpacity}
-            step={0.05}
-          />
+    <Paper
+      elevation={0}
+      sx={{
+        borderBottom: 1,
+        borderColor: 'divider',
+        bgcolor: 'background.paper',
+        position: 'sticky',
+        top: 0,
+        zIndex: 10,
+        mt: 1, // Add margin top for breathing room below top bar
+      }}
+    >
+      <Container maxWidth="xl" disableGutters>
+        <Box sx={{
+          px: { xs: 2, sm: 3 },  // Responsive horizontal padding
+          py: { xs: 1.5, sm: 2 }, // Compact vertical padding
+        }}>
+          <Stack
+            direction={{ xs: 'column', md: 'row' }}  // Stack on mobile, row on desktop
+            spacing={{ xs: 2, md: 2 }}
+            alignItems={{ xs: 'stretch', md: 'center' }}  // Center align on desktop
+            sx={{
+              '& > *': {
+                flex: { xs: '0 0 auto', md: '1 1 0' },  // Equal width on desktop
+                minWidth: { xs: '100%', md: 0 }
+              }
+            }}
+          >
+            {/* Indicator Selector - Always visible */}
+            <Box>
+              <LayerSelector
+                results={results}
+                selectedLayer={selectedLayer}
+                onLayerChange={setSelectedLayer}
+                indicatorNameById={indicatorNameById}
+                size="small"
+                fullWidth
+              />
+            </Box>
+
+            {/* Colormap Control - Disabled for vector layers */}
+            {selectedLayer && (
+              <Box>
+                <ColorMapControl
+                  value={selectedColormap}
+                  onChange={setSelectedColormap}
+                  size="small"
+                  fullWidth
+                  disabled={!(() => {
+                    const path = selectedLayer.result.path.toLowerCase();
+                    return path.endsWith('.tif') || path.endsWith('.tiff') || path.endsWith('.geotiff');
+                  })()}
+                />
+              </Box>
+            )}
+
+            {/* Opacity Control - Always visible when layer selected */}
+            {selectedLayer && (
+              <Box>
+                <OpacityControl
+                  value={rasterOpacity}
+                  onChange={setRasterOpacity}
+                  step={0.05}
+                  size="small"
+                  maxWidth={undefined}  // Let it flex with container
+                />
+              </Box>
+            )}
+          </Stack>
         </Box>
-      )}
-    </Box>
+      </Container>
+    </Paper>
   );
 
   // Error state
@@ -551,9 +649,11 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
       >
         <Alert severity="info">
           <Typography>
-            {region
-              ? `No results available for region "${region}"`
-              : 'No results available'}
+            {jobId
+              ? 'No results available yet for the selected job. Results will appear when the computation completes.'
+              : currentRegion
+                ? `No results available for region "${currentRegion}"`
+                : 'No results available'}
           </Typography>
         </Alert>
       </Box>

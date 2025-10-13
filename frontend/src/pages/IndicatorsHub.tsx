@@ -7,7 +7,6 @@ const ResultsMapViewer = lazy(() => import('../components/results').then(m => ({
 const TasksManager = lazy(() => import('../components/tasks').then(m => ({ default: m.TasksManager })));
 
 const IndicatorsHub = () => {
-
   // Function to add tasks to the TasksManager
   const [addTaskFunction, setAddTaskFunction] = useState<
     ((indicatorId: string, place: string) => void) | null
@@ -15,6 +14,9 @@ const IndicatorsHub = () => {
   const addTaskFnRef = useRef<
     ((indicatorId: string, place: string) => void) | null
   >(null);
+
+  // Lift selected job state to parent
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
 
   return (
     <Box>
@@ -55,6 +57,7 @@ const IndicatorsHub = () => {
               },
               []
             )}
+            onJobSelect={setSelectedJobId}
           />
         </Suspense>
       </Paper>
@@ -68,6 +71,7 @@ const IndicatorsHub = () => {
         <Suspense fallback={<Alert severity="info">Loading map viewer...</Alert>}>
           <ResultsMapViewer
             baseApiUrl="http://localhost:8000/api/v1"
+            jobId={selectedJobId}
             height={600}
             showControls={true}
             showLegend={true}

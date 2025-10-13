@@ -140,18 +140,12 @@ export abstract class BaseLayerController<
   // Standard event handlers that subclasses can use directly
   protected createDataLoadHandler(layerId: string) {
     return (data?: any) => {
-      console.log(`${this.constructor.name} - Data loaded for:`, layerId);
       this.handleDataLoad({ data, layerId });
     };
   }
 
   protected createDataErrorHandler(layerId: string) {
     return (error: any) => {
-      console.error(
-        `${this.constructor.name} - Data error for:`,
-        layerId,
-        error
-      );
       this.handleDataError(error, { layerId });
     };
   }
@@ -159,12 +153,6 @@ export abstract class BaseLayerController<
   private updateLoadingState(): void {
     const isLoading = this.loadingTokens.size > 0;
     this.onLoadingChange?.(isLoading);
-    console.log(
-      `${this.constructor.name} - Loading state:`,
-      isLoading,
-      'tokens:',
-      this.loadingTokens.size
-    );
   }
 
   cleanup(): void {

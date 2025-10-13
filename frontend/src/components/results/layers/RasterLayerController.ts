@@ -7,9 +7,9 @@ import { BitmapLayer } from '@deck.gl/layers';
 import { GL } from '@luma.gl/constants';
 import type { ColormapName } from '../../common/colormaps';
 import {
-  BaseLayerController,
-  type LayerConfig,
-  type LayerExtensions,
+    BaseLayerController,
+    type LayerConfig,
+    type LayerExtensions,
 } from './types';
 
 export interface RasterLayerConfig extends LayerConfig {
@@ -217,11 +217,14 @@ export class RasterLayerController extends BaseLayerController<RasterLayerConfig
   }
 
   updateDeckLayers(layers: Layer[], config: RasterLayerConfig): Layer[] {
+    console.log('🔄 updateDeckLayers called with config:', { colormap: config.colormap, id: config.id });
+
     const existingLayer = layers.find(
       layer => layer.id === config.id
     ) as TileLayer;
 
     if (!existingLayer) {
+      console.log('🔄 No existing layer found, creating new layers');
       return this.createDeckLayers(config);
     }
 
@@ -230,9 +233,11 @@ export class RasterLayerController extends BaseLayerController<RasterLayerConfig
     const needsRecreation = this.needsLayerRecreation(existingLayer, config);
 
     if (needsRecreation) {
+      console.log('🔄 Layer needs recreation, creating new layers');
       return this.createDeckLayers(config);
     }
 
+    console.log('🔄 Layer does not need recreation, updating existing layer');
     // Update only opacity and visibility
     const updatedLayer = existingLayer.clone({
       opacity: config.opacity ?? 1,
@@ -255,6 +260,8 @@ export class RasterLayerController extends BaseLayerController<RasterLayerConfig
     const params = new URLSearchParams({
       url: config.path,
       colormap: config.colormap || 'viridis',
+      // Add cache-busting parameter to force fresh tiles when colormap changes
+      t: Date.now().toString(),
     });
 
     // XYZ indexing is assumed by both client and server; no TMS toggle
@@ -267,6 +274,7 @@ export class RasterLayerController extends BaseLayerController<RasterLayerConfig
     params.set('tilesize', String(tileSize));
 
     const fullUrl = `${baseUrl}?${params.toString()}`;
+    console.log('🎨 Tile URL with colormap:', fullUrl);
 
     if (extensions.urlTransformer) {
       return extensions.urlTransformer(fullUrl, config);
@@ -293,11 +301,23 @@ export class RasterLayerController extends BaseLayerController<RasterLayerConfig
 
     // Check if URL-affecting properties changed
     const previousUrlTemplate = (currentProps as any).userData?.tileUrlTemplate;
-    return (
-      this.buildTileUrl(newConfig) !== previousUrlTemplate ||
-      newConfig.tileSize !== currentProps.tileSize ||
-      JSON.stringify(newConfig.bounds) !== JSON.stringify(currentProps.extent)
-    );
+    const newUrlTemplate = this.buildTileUrl(newConfig);
+    const urlChanged = newUrlTemplate !== previousUrlTemplate;
+    const tileSizeChanged = newConfig.tileSize !== currentProps.tileSize;
+    const boundsChanged = JSON.stringify(newConfig.bounds) !== JSON.stringify(currentProps.extent);
+
+    console.log('🔄 Layer recreation check:', {
+      urlChanged,
+      tileSizeChanged,
+      boundsChanged,
+      previousUrl: previousUrlTemplate,
+      newUrl: newUrlTemplate,
+      colormap: newConfig.colormap,
+      previousTileSize: currentProps.tileSize,
+      newTileSize: newConfig.tileSize
+    });
+
+    return urlChanged || tileSizeChanged || boundsChanged;
   }
 
   // Note: Bounds are taken from deck.gl's tile.bbox for alignment stability.

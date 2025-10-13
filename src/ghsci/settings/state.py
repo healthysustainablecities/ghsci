@@ -18,6 +18,7 @@ class SettingsState:
 def get_settings() -> SettingsState:
     # Import inside to avoid circular import at module load time
     user = load_user_config()
+    # Create a fresh CoreConfig instance to ensure it reflects current project state
     core = CoreConfig()
     return SettingsState(user=user, core=core)
 

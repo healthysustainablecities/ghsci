@@ -8,6 +8,7 @@ from typing import Any, Dict, List
 from ghsci.api.models import ResultItem
 from ghsci.api.services.jobs_service import JobsService
 from ghsci.settings import settings
+from ghsci.settings.loader import get_active_project, get_projects_root
 
 
 class ResultsService:
@@ -29,6 +30,33 @@ class ResultsService:
         }
         return type_mapping.get(file_ext.lower(), file_ext)
 
+    def _is_result_in_current_project(self, result_path: str) -> bool:
+        """Check if a result belongs to the current active project."""
+        try:
+            from ghsci.settings.loader import (
+                get_active_project,
+                get_active_project_name,
+            )
+
+            project_id = get_active_project()
+            if not project_id:
+                return True
+
+            # Get project name to construct path
+            project_name = get_active_project_name()
+            if not project_name:
+                return True
+
+            projects_root = get_projects_root()
+            current_project_dir = projects_root / project_name
+
+            result_path_obj = Path(result_path).resolve()
+            current_project_dir_obj = current_project_dir.resolve()
+
+            return result_path_obj.is_relative_to(current_project_dir_obj)
+        except Exception:
+            return True
+
     async def list_results(self) -> List[ResultItem]:
         """List all results from completed jobs."""
         results = []
@@ -46,6 +74,10 @@ class ResultsService:
                 job_outputs = getattr(job, "outputs", {}) or {}
                 for output_type, output_path in job_outputs.items():
                     if os.path.exists(output_path):
+                        # Only include results from the current active project
+                        if not self._is_result_in_current_project(output_path):
+                            continue
+
                         # Extract file extension
                         file_ext = Path(output_path).suffix.lstrip(".") or "unknown"
 
@@ -79,6 +111,10 @@ class ResultsService:
                 job_outputs = getattr(job, "outputs", {}) or {}
                 for output_type, output_path in job_outputs.items():
                     if os.path.exists(output_path):
+                        # Only include results from the current active project
+                        if not self._is_result_in_current_project(output_path):
+                            continue
+
                         # Extract file extension
                         file_ext = Path(output_path).suffix.lstrip(".") or "unknown"
 

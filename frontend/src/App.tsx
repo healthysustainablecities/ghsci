@@ -5,6 +5,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { Route, BrowserRouter as Router, Routes } from 'react-router-dom';
 import DashboardLayout from './components/layout/DashboardLayout';
 import IndicatorsHub from './pages/IndicatorsHub';
+import ResultsHub from './pages/ResultsHub';
 import Settings from './pages/Settings';
 
 import { GlobalErrorBoundary } from './components/common/GlobalErrorBoundary';
@@ -53,6 +54,7 @@ function App() {
                   <Routes>
                     <Route path="/" element={<DashboardLayout />}>
                       <Route index element={<IndicatorsHub />} />
+                      <Route path="results" element={<ResultsHub />} />
                       <Route path="settings" element={<Settings />} />
                     </Route>
                   </Routes>

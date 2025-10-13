@@ -46,6 +46,7 @@ export const DataType = {
 } as const;
 
 export interface FilesystemProject {
+  id: string;
   name: string;
   configPath: string;
 }
@@ -69,6 +70,8 @@ export interface IndicatorSchema {
   version?: string;
 }
 
+export type JobResponseProjectId = string | null;
+
 export type JobResponseStartedAt = string | null;
 
 export type JobResponseFinishedAt = string | null;
@@ -84,6 +87,7 @@ export interface JobResponse {
   indicator_id: string;
   param_hash: string;
   status: string;
+  project_id?: JobResponseProjectId;
   createdAt: string;
   startedAt?: JobResponseStartedAt;
   finishedAt?: JobResponseFinishedAt;
@@ -330,9 +334,20 @@ export type RunIndicatorRequestParameters = { [key: string]: unknown };
 
 export type RunIndicatorRequestLayers = {[key: string]: LayerSource};
 
+export type RunIndicatorRequestProcessingCrs = string | null;
+
+export type RunIndicatorRequestBoundaryAnyOf = { [key: string]: unknown };
+
+export type RunIndicatorRequestBoundary = RunIndicatorRequestBoundaryAnyOf | null;
+
+export type RunIndicatorRequestCropMode = string | null;
+
 export interface RunIndicatorRequest {
   parameters: RunIndicatorRequestParameters;
   layers: RunIndicatorRequestLayers;
+  processing_crs?: RunIndicatorRequestProcessingCrs;
+  boundary?: RunIndicatorRequestBoundary;
+  crop_mode?: RunIndicatorRequestCropMode;
 }
 
 export type RunIndicatorResponseStatus = string | null;
@@ -348,6 +363,10 @@ export interface RunIndicatorResponse {
 
 export type SettingsResponseConfig = { [key: string]: unknown };
 
+export type SettingsResponseCoreAnyOf = { [key: string]: unknown };
+
+export type SettingsResponseCore = SettingsResponseCoreAnyOf | null;
+
 export type SettingsResponseJsonSchemaAnyOf = { [key: string]: unknown };
 
 export type SettingsResponseJsonSchema = SettingsResponseJsonSchemaAnyOf | null;
@@ -358,6 +377,7 @@ export type SettingsResponseMeta = SettingsResponseMetaAnyOf | null;
 
 export interface SettingsResponse {
   config: SettingsResponseConfig;
+  core?: SettingsResponseCore;
   jsonSchema?: SettingsResponseJsonSchema;
   meta?: SettingsResponseMeta;
 }
@@ -466,6 +486,10 @@ rescale?: string | null;
  * @maximum 1024
  */
 tilesize?: number;
+/**
+ * Cache-busting timestamp parameter
+ */
+t?: string | null;
 };
 
 export type GetBoundsApiV1TilesBoundsGetParams = {
@@ -946,18 +970,6 @@ export function useGetIndicatorSchemaEndpointApiV1IndicatorsIndicatorIdSchemaGet
 
 
 /**
- * Run an indicator with optional force new job creation.
-
-Args:
-    indicator_id: The ID of the indicator to run.
-    request: The request containing parameters and layers.
-    force_new: If True, creates a new job even if duplicate parameters exist (default False).
-
-Returns:
-    RunIndicatorResponse with job ID and status.
-
-Raises:
-    HTTPException: 400 for validation errors, 500 for internal errors.
  * @summary Run Indicator
  */
 export const runIndicatorApiV1IndicatorsIndicatorIdRunPost = (

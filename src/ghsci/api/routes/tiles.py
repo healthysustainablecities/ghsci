@@ -16,10 +16,25 @@ from matplotlib import cm
 from PIL import Image
 from rio_tiler.io import COGReader, Reader
 
+from ghsci.api.caching import DiskBackend, MemoryBackend, TileCacheManager
 from ghsci.settings import settings
 
 router = APIRouter(prefix="/tiles")
 logger = logging.getLogger(__name__)
+
+# Initialize cache manager
+_tile_cache = TileCacheManager(
+    backends=[
+        MemoryBackend(
+            max_size=settings.core.tile_cache_memory_size,
+            max_age_seconds=settings.core.tile_cache_memory_ttl,
+        ),  # L1: Memory cache
+        DiskBackend(
+            cache_dir=settings.core.cache_dir,
+            max_age_seconds=settings.core.tile_cache_disk_ttl,
+        ),  # L2: Disk cache
+    ]
+)
 
 # Static mount prefix
 _STATIC_PREFIX = "/api/v1/static/rasters/"
@@ -36,7 +51,10 @@ def _to_local_path_if_static(url: str) -> str:
             _STATIC_PREFIX
         ):
             rel = parsed.path[len(_STATIC_PREFIX) :].lstrip("/")
-            local = Path(settings.core.output_dir) / rel
+            from ghsci.settings.loader import get_project_output_dir
+
+            project_output_dir = get_project_output_dir()
+            local = Path(project_output_dir) / rel
             return str(local)
     except Exception:
         pass
@@ -89,8 +107,9 @@ def _normalize_and_colorize(
     band = raw.copy()
     band[~finite] = vmin
 
-    # Use base validity mask - show all data including zeros
-    valid = base_valid
+    # Use base validity mask AND exclude NaN values from rendering
+    # (Zero values are now converted to NaN in the population indicator)
+    valid = base_valid & finite
 
     if not np.any(valid):
         rgba = np.zeros((band.shape[0], band.shape[1], 4), dtype=np.uint8)
@@ -101,7 +120,13 @@ def _normalize_and_colorize(
 
     cmap = _get_cmap(cmap_name)
     rgba = (cmap(norm) * 255).astype(np.uint8)
-    rgba[..., 3] = np.where(valid, rgba[..., 3], 0)
+
+    # Set invalid positions to transparent (zero RGB and alpha)
+    rgba[..., 3] = np.where(valid, rgba[..., 3], 0)  # Alpha
+    rgba[..., 0] = np.where(valid, rgba[..., 0], 0)  # Red
+    rgba[..., 1] = np.where(valid, rgba[..., 1], 0)  # Green
+    rgba[..., 2] = np.where(valid, rgba[..., 2], 0)  # Blue
+
     return rgba
 
 
@@ -129,8 +154,27 @@ def get_tile(
         None, description="min,max for linear rescale (e.g., 0,5000)"
     ),
     tilesize: int = Query(512, ge=64, le=1024),
+    t: Optional[str] = Query(None, description="Cache-busting timestamp parameter"),
 ):
     """Return a colorized raster tile at z/x/y."""
+    # Debug logging
+    logger.info(f"Tile request: colormap={colormap}, t={t}, url={url}")
+
+    # Check cache first
+    cached_data = _tile_cache.get_tile(
+        url, z, x, y, colormap, rescale, tilesize, ext, t
+    )
+    if cached_data:
+        logger.debug(f"Cache HIT for tile {z}/{x}/{y}")
+        return Response(
+            content=cached_data,
+            media_type=f"image/{ext}",
+            headers={
+                "Cache-Control": "public, max-age=31536000, immutable",
+                "X-Cache": "HIT",
+            },
+        )
+
     src = _to_local_path_if_static(url)
 
     # COGReader expects XYZ coordinates directly, no conversion needed
@@ -149,31 +193,63 @@ def get_tile(
                     f"COGReader success: data shape {data.shape}, mask shape {mask.shape}"
                 )
         except Exception as e:
-            logger.warning(
-                "COGReader failed for %s; falling back to Reader. Error: %s", src, e
-            )
-            with Reader(src) as cog:
-                bounds = cog.bounds
-                logger.info(
-                    f"Reader bounds: {bounds}, Reader shape: {cog.dataset.width}x{cog.dataset.height}"
+            # Check if it's an out-of-bounds error before logging
+            if "outside bounds" in str(e):
+                logger.debug(
+                    f"Tile {x},{y},{z} is outside COG bounds, returning transparent tile"
                 )
-                data, mask = cog.tile(x, y, z, tilesize=tilesize)
-                logger.info(
-                    f"Reader success: data shape {data.shape}, mask shape {mask.shape}"
+                # Return a transparent tile instead of error
+                rgba = np.zeros((tilesize, tilesize, 4), dtype=np.uint8)
+                body, media = _encode_image(rgba, ext)
+
+                # Cache the transparent tile to avoid repeated processing
+                _tile_cache.put_tile(
+                    url, z, x, y, colormap, rescale, tilesize, ext, body, t
                 )
+
+                return Response(
+                    content=body,
+                    media_type=media,
+                    headers={
+                        "Cache-Control": "public, max-age=31536000, immutable",
+                        "X-Cache": "MISS",
+                    },
+                )
+            else:
+                logger.warning(
+                    "COGReader failed for %s; falling back to Reader. Error: %s", src, e
+                )
+                with Reader(src) as cog:
+                    bounds = cog.bounds
+                    logger.info(
+                        f"Reader bounds: {bounds}, Reader shape: {cog.dataset.width}x{cog.dataset.height}"
+                    )
+                    data, mask = cog.tile(x, y, z, tilesize=tilesize)
+                    logger.info(
+                        f"Reader success: data shape {data.shape}, mask shape {mask.shape}"
+                    )
     except Exception as exc:
         # Check if it's an out-of-bounds error - return transparent tile instead of error
         if "outside bounds" in str(exc):
-            logger.info(
+            logger.debug(
                 f"Tile {x},{y},{z} is outside COG bounds, returning transparent tile"
             )
             # Return a transparent tile instead of error
             rgba = np.zeros((tilesize, tilesize, 4), dtype=np.uint8)
             body, media = _encode_image(rgba, ext)
+
+            # Cache the transparent tile to avoid repeated processing
+            _tile_cache.put_tile(
+                url, z, x, y, colormap, rescale, tilesize, ext, body, t
+            )
+
             return Response(
                 content=body,
                 media_type=media,
-                headers={"Cache-Control": "public, max-age=31536000, immutable"},
+                headers={
+                    "Cache-Control": "public, max-age=31536000, immutable",
+                    "X-Cache": "MISS",
+                },
             )
         else:
             raise HTTPException(
@@ -197,14 +273,23 @@ def get_tile(
         valid_data = data[0][mask > 0]
         if len(valid_data) > 0:
             logger.info(
-                f"Tile data stats: min={valid_data.min():.3f}, max={valid_data.max():.3f}, mean={valid_data.mean():.3f}"
+                f"Tile data stats: min={valid_data.min():.3f}, max={valid_data.max():.3f}, mean={valid_data.mean():.3f}, colormap={colormap}"
             )
+            # Log some sample RGBA values for debugging
+            logger.info(f"Sample RGBA values for colormap {colormap}: {rgba[0, 0, :]}")
 
     body, media = _encode_image(rgba, ext)
+
+    # Cache the generated tile
+    _tile_cache.put_tile(url, z, x, y, colormap, rescale, tilesize, ext, body, t)
+
     return Response(
         content=body,
         media_type=media,
-        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        headers={
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "X-Cache": "MISS",
+        },
     )
 
 

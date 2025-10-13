@@ -26,6 +26,10 @@ router = APIRouter()
     description="Lists projects found under projects_root that contain a config.yaml.",
 )
 async def list_projects() -> List[FilesystemProject]:
+    import duckdb
+
+    from ghsci.settings.core_config import CoreConfig
+
     root = get_projects_root()
     items = []
     try:
@@ -33,11 +37,28 @@ async def list_projects() -> List[FilesystemProject]:
             raise HTTPException(
                 status_code=500, detail=f"Projects root not found: {root}"
             )
+
+        # Get project IDs from database using direct connection
+        from ghsci.settings import get_settings
+
+        settings = get_settings()
+        db_path = str(settings.core.db_url)
+        conn = duckdb.connect(db_path)
+        projects_db = conn.execute("SELECT id, name FROM projects").fetchall()
+        conn.close()
+
+        project_map = {}
+        for row in projects_db:
+            project_map[row[1]] = str(row[0])  # Map name to ID
+
         for child in sorted(root.iterdir()):
             if child.is_dir():
                 cfg = child / "config.yaml"
                 if cfg.exists():
-                    items.append({"name": child.name, "configPath": str(cfg)})
+                    project_id = project_map.get(child.name, "unknown")
+                    items.append(
+                        {"id": project_id, "name": child.name, "configPath": str(cfg)}
+                    )
     except Exception as e:
         raise HTTPException(
             status_code=500, detail=f"Failed to list filesystem projects: {e}"
@@ -53,47 +74,19 @@ async def list_projects() -> List[FilesystemProject]:
 )
 async def create_project(request: ProjectCreateRequest):
     try:
-        root = get_projects_root()
-        project_dir = root / request.name
-        if project_dir.exists():
-            raise HTTPException(
-                status_code=400,
-                detail=f"Project '{request.name}' already exists at {project_dir}",
-            )
+        # Check for duplicate name in database first
+        from ghsci.api.services.projects_service import ProjectsService
 
-        if request.createDirectories:
-            data_dir = project_dir / "data"
-            (data_dir / "osm").mkdir(parents=True, exist_ok=True)
-            (data_dir / "population").mkdir(parents=True, exist_ok=True)
-            (project_dir / "output").mkdir(parents=True, exist_ok=True)
-        else:
-            project_dir.mkdir(parents=True, exist_ok=True)
-
-        if request.initialSettings is not None or request.writeConfigTemplate:
-            cfg_path = project_dir / "config.yaml"
-            if not cfg_path.exists():
-                if request.initialSettings is not None:
-                    template = request.initialSettings
-                else:
-                    template = {
-                        "region": request.region.model_dump(),
-                        "network": {},
-                        "raster": {},
-                        "population": {
-                            "type": "ghspop",
-                            "year": 2025,
-                            "resolution": "3ss",
-                        },
-                        "osm": {"type": "file", "file": "extract.pbf"},
-                        "pois": {"type": "file", "file": "osm_pois_definition.csv"},
-                    }
-                import yaml
-
-                cfg_path.write_text(
-                    yaml.safe_dump(template, sort_keys=False, allow_unicode=True)
+        async with ProjectsService() as svc:
+            if await svc.name_exists(request.name):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Project '{request.name}' already exists. Please choose a different name.",
                 )
+            # Create the project (this handles both DB and filesystem)
+            created_project = await svc.create_project(request)
 
-        return {"name": request.name, "path": str(project_dir)}
+        return {"name": request.name, "path": str(get_projects_root() / request.name)}
     except HTTPException:
         raise
     except Exception as e:
@@ -111,7 +104,9 @@ async def create_project(request: ProjectCreateRequest):
     description="Returns the currently active project name, if set.",
 )
 async def get_active_project_endpoint() -> SimpleResponse:
-    name = get_active_project()
+    from ghsci.settings.loader import get_active_project_name
+
+    name = get_active_project_name()  # Return name for frontend compatibility
     return SimpleResponse(message=name or "")
 
 
@@ -161,34 +156,59 @@ async def delete_project(project_name: str) -> SimpleResponse:
     root = get_projects_root()
     project_dir = root / project_name
 
-    # Check if project exists
-    if not project_dir.exists() or not project_dir.is_dir():
-        raise HTTPException(
-            status_code=404, detail=f"Project '{project_name}' not found"
-        )
-
     # Safety check: don't delete if it's the active project
-    active = get_active_project()
-    if active == project_name:
+    from ghsci.settings.loader import get_active_project_name
+
+    active_name = get_active_project_name()
+    if active_name == project_name:
         raise HTTPException(
             status_code=400,
             detail=f"Cannot delete the active project '{project_name}'. Please switch to another project first or clear the active project.",
         )
 
-    # Delete the project directory
-    try:
-        shutil.rmtree(project_dir)
-        return SimpleResponse(message=f"Project '{project_name}' deleted successfully")
-    except PermissionError as e:
+    # Safety check: don't delete the example project
+    if project_name == "example":
         raise HTTPException(
             status_code=403,
-            detail=f"Permission denied: Cannot delete project '{project_name}'. {str(e)}",
+            detail="Cannot delete the example project. This is a system project required for demonstration purposes.",
         )
+
+    # Delete from database first
+    try:
+        from ghsci.api.services.projects_service import ProjectsService
+
+        async with ProjectsService() as svc:
+            # Check if project exists in database
+            if not await svc.name_exists(project_name):
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Project '{project_name}' not found in database",
+                )
+            await svc.delete_project(project_name)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to delete project '{project_name}': {str(e)}",
+            detail=f"Failed to delete project from database: {str(e)}",
         )
+
+    # Delete the project directory if it exists
+    if project_dir.exists() and project_dir.is_dir():
+        try:
+            shutil.rmtree(project_dir)
+        except PermissionError as e:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Permission denied: Cannot delete project directory '{project_name}'. {str(e)}",
+            )
+        except Exception as e:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to delete project directory: {str(e)}",
+            )
+
+    return SimpleResponse(message=f"Project '{project_name}' deleted successfully")
 
 
 @router.post(
@@ -213,12 +233,52 @@ async def select_active_project(project_name: str) -> SimpleResponse:
             detail=f"Missing config.yaml for project '{project_name}': {config_path}",
         )
 
-    # Persist to .meta.json; rely on loader precedence (ENV overrides still win)
-    set_active_project(project_name)
+    # Look up project UUID from name
+    from ghsci.settings.loader import get_project_id_by_name
+
+    project_id = get_project_id_by_name(project_name)
+    if not project_id:
+        # If project exists on filesystem but not in DB, create a minimal entry
+        from ghsci.api.models import ProjectRegion
+        from ghsci.api.services.projects_service import ProjectsService
+
+        async with ProjectsService() as svc:
+            # Create a minimal ProjectCreateRequest for DB insertion
+            minimal_request = ProjectCreateRequest(
+                name=project_name,
+                description=f"Auto-created entry for existing filesystem project '{project_name}'",
+                region=ProjectRegion(
+                    name=project_name, bounds=[0.0, 0.0, 1.0, 1.0], crs="EPSG:4326"
+                ),  # Placeholder
+                indicators=[],
+                createDirectories=False,
+                writeConfigTemplate=False,
+            )
+            created_project = await svc.create_project(minimal_request)
+            project_id = created_project.id  # Use the newly generated ID
+
+    # Persist UUID to .meta.json
+    set_active_project(project_id)
     from ghsci.settings import reload_settings
 
+    # Clear all caches and reload settings to ensure fresh config path
     reload_settings()
-    return SimpleResponse(message=f"Active project set to '{project_name}'")
+
+    # Verify the new config path after reload
+    from ghsci.settings.loader import get_config_path
+
+    new_config_path = get_config_path()
+
+    # Debug logging
+    print(f"🔄 PROJECT SWITCHED: '{project_name}' (ID: {project_id})")
+    print(f"📁 Project directory: {project_dir}")
+    print(f"📄 Old config path: {config_path}")
+    print(f"📄 New config path: {new_config_path}")
+    print(f"✅ Config path updated: {config_path != new_config_path}")
+
+    return SimpleResponse(
+        message=f"Active project set to '{project_name}' (ID: {project_id})"
+    )
 
 
 @router.get(

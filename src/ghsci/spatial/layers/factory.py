@@ -21,6 +21,7 @@ def as_layer(
     kind: Optional[str] = None,
     schema: Optional[str] = None,
     name: Optional[str] = None,
+    target_crs: Optional[str] = None,
     fallback_from_raw: bool = True,
     merge_raw: bool = False,
     validation_mode: str = "lax",
@@ -73,6 +74,32 @@ def as_layer(
         if validation_mode == "strict":
             raise
         logger.warning(f"Layer metadata validation failed (lax mode): {e}")
+
+    # Normalize CRS before wrapping if a target CRS is defined
+    try:
+        if target_crs is None:
+            try:
+                from ghsci.settings import settings as _settings
+
+                target_crs = _settings.user.crs
+            except Exception:
+                target_crs = "EPSG:4326"
+
+        if target_crs:
+            from ghsci.spatial.utils.crs_validation import _extract_crs_info as _eci
+            from ghsci.spatial.utils.crs_validation import _normalize_crs_string as _ncs
+            from ghsci.spatial.utils.crs_validation import _normalize_layer_crs as _nlc
+
+            info = _eci(obj, name or "layer")
+            if info.get("has_crs") and info.get("crs_string"):
+                current = _ncs(info["crs_string"])
+                desired = _ncs(target_crs)
+                if current != desired:
+                    obj = _nlc(obj, desired, name or "layer")
+            elif not info.get("has_crs"):
+                obj = _nlc(obj, target_crs, name or "layer")
+    except Exception as _crs_err:
+        logger.warning(f"CRS normalization skipped for layer '{name}': {_crs_err}")
 
     return Layer(data=obj, metadata=effective_meta, kind=resolved_kind, name=name)
 

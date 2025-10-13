@@ -195,7 +195,9 @@ class DuckDBBackend(StorageBackend):
 
             default_db_url = str(settings.core.db_url)
             default_schema = (
-                settings.user.region if hasattr(settings.user, "region") else "public"
+                settings.user.region.name
+                if hasattr(settings.user, "region")
+                else "public"
             )
         except Exception:
             default_db_url = ":memory:"

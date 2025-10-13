@@ -15,6 +15,7 @@ class StatusResponse(BaseModel):
 
 class SettingsResponse(BaseModel):
     config: dict
+    core: Optional[dict] = None
     jsonSchema: Optional[dict] = None
     meta: Optional[dict] = None
 
@@ -101,6 +102,13 @@ class IndicatorBasic(BaseModel):
 class RunIndicatorRequest(BaseModel):
     parameters: Dict[str, Any]
     layers: Dict[str, LayerSource]
+    # Optional processing CRS (e.g., 'EPSG:32632')
+    processing_crs: Optional[str] = None
+    # Optional crop boundary provided by client/UI
+    # One of: geometry (GeoJSON), or bounds+crs, or place
+    boundary: Optional[Dict[str, Any]] = None
+    # Optional crop mode: auto (vector exact, raster bbox), bbox, or exact
+    crop_mode: Optional[str] = None
 
 
 class RunIndicatorResponse(BaseModel):
@@ -115,6 +123,7 @@ class JobResponse(BaseModel):
     indicator_id: str  # ID of the indicator being computed
     param_hash: str  # Hash of indicator_id + parameters + layers
     status: str
+    project_id: Optional[str] = None  # UUID of project (foreign key)
     createdAt: datetime
     startedAt: Optional[datetime] = None
     finishedAt: Optional[datetime] = None
@@ -149,6 +158,7 @@ class ProjectRegion(BaseModel):
 class ProjectResponse(BaseModel):
     """Response model for project data."""
 
+    id: str
     name: str
     description: str
     region: ProjectRegion
@@ -188,6 +198,7 @@ class ProjectCreateRequest(BaseModel):
 
 
 class FilesystemProject(BaseModel):
+    id: str  # Project UUID
     name: str
     configPath: str
 

@@ -31,6 +31,31 @@ from ghsci.spatial.indicators.registry import (
 )
 
 
+def sanitize_directory_name(name: str) -> str:
+    """Sanitize a string to be safe for use as a directory name.
+
+    Args:
+        name: String to sanitize
+
+    Returns:
+        Sanitized string safe for directory names (lowercase, underscores for spaces)
+    """
+    import re
+
+    # Convert to lowercase
+    sanitized = name.lower()
+    # Replace spaces and commas with underscores
+    sanitized = re.sub(r"[\s,]+", "_", sanitized)
+    # Remove any other problematic characters
+    sanitized = re.sub(r"[^\w\-_.]", "", sanitized)
+    # Remove multiple consecutive underscores
+    sanitized = re.sub(r"_+", "_", sanitized)
+    # Remove leading/trailing underscores
+    sanitized = sanitized.strip("_")
+    # Ensure it's not empty
+    return sanitized or "default"
+
+
 class ResultPathManager:
     """Encapsulates where job outputs/logs should be written.
 
@@ -42,9 +67,17 @@ class ResultPathManager:
     def __init__(
         self, region: Optional[str] = None, location_name: Optional[str] = None
     ) -> None:
-        # Prefer explicit location_name (e.g., request place), fallback to provided region, then settings
-        self._base_name = (location_name or region or settings.user.region) or "default"
-        self._output_dir: Path = settings.core.output_dir
+        # Use only what's explicitly passed - no fallback to global settings
+        raw_name = (location_name or region) or "default"
+        self._base_name = sanitize_directory_name(raw_name)
+        # Get output directory dynamically based on current active project
+        self._output_dir: Path = self._get_output_dir()
+
+    def _get_output_dir(self) -> Path:
+        """Get output directory based on current active project."""
+        from ghsci.settings.loader import get_project_output_dir
+
+        return get_project_output_dir()
 
     def get_job_output_dir(self, job_id: str, indicator_id: str) -> Path:
         base = (
@@ -122,6 +155,7 @@ class StepManager:
         self.steps = steps
         self.step_index: int = -1
         self.indicator = indicator
+        self.step_start_times: Dict[str, float] = {}  # Track when each step started
 
     async def next_step(self, step_key: str, message: Optional[str] = None) -> None:
         """Advance to the named step, update DB progress, and publish events.
@@ -138,10 +172,20 @@ class StepManager:
             # Ignore non-forward moves to keep semantics simple.
             return
 
+        # Log previous step duration if exists
+        if self.step_index >= 0:
+            prev_step = self.steps[self.step_index]
+            if prev_step in self.step_start_times:
+                duration = time.time() - self.step_start_times[prev_step]
+                await self.log(f"Step '{prev_step}' completed in {duration:.1f}s")
+
         self.step_index = idx
         total = len(self.steps)
         # Step-based fraction in [0,1]
         progress = (self.step_index + 1) / total
+
+        # Record start time for new step
+        self.step_start_times[step_key] = time.time()
 
         # Persist to DB and emit events
         async with JobStore() as store:
@@ -149,15 +193,18 @@ class StepManager:
             if job is None:
                 return
 
-            # TIMESTAMP MANAGEMENT: Set startedAt when job starts executing
+            # TIMESTAMP MANAGEMENT: Set status to running when job starts executing
             if step_key == "initializing" and job.status == "queued":
-                job.startedAt = datetime.now(timezone.utc)
                 job.status = "running"
+                job.startedAt = datetime.now(timezone.utc)
 
-            # TIMESTAMP MANAGEMENT: Set finishedAt when job completes
+            # TIMESTAMP MANAGEMENT: Set status to completed when job completes
             elif step_key == "completed":
-                job.finishedAt = datetime.now(timezone.utc)
                 job.status = "completed"
+                job.finishedAt = datetime.now(timezone.utc)
+            elif step_key == "failed":
+                job.status = "failed"
+                job.finishedAt = datetime.now(timezone.utc)
 
             # TIMESTAMP MANAGEMENT: Always update modifiedAt and progress
             job.modifiedAt = datetime.now(timezone.utc)
@@ -229,6 +276,37 @@ class StepManager:
             print(f"Failed to publish log event for job {self.job_id}: {e}")
 
 
+async def with_heartbeat(operation_name: str, coro_or_func, stepper, interval=30):
+    """Wrap operation with periodic heartbeat logs.
+
+    For sync functions, just calls them directly (no executor) to maintain thread safety.
+    """
+    start_time = time.time()
+
+    async def heartbeat():
+        while True:
+            await asyncio.sleep(interval)
+            elapsed = time.time() - start_time
+            await stepper.log(
+                f"{operation_name} still running ({elapsed:.0f}s elapsed)"
+            )
+
+    heartbeat_task = asyncio.create_task(heartbeat())
+    try:
+        if inspect.iscoroutine(coro_or_func):
+            result = await coro_or_func
+        else:
+            # For sync functions, call directly (maintains thread safety for GDAL/rasterio)
+            result = coro_or_func()
+        return result
+    finally:
+        heartbeat_task.cancel()
+        try:
+            await heartbeat_task
+        except asyncio.CancelledError:
+            pass
+
+
 async def execute_indicator_worker(
     job_id: str, indicator_id: str, request: RunIndicatorRequest
 ) -> None:
@@ -267,46 +345,63 @@ async def _execute_indicator_worker_impl(
     # ✅ Start timing from the very beginning
     start_time = time.time()
 
-    steps = [
-        "initializing",
-        "loading_layers",
-        "computing_indicator",
-        "saving_results",
-        "completed",
-    ]
+    # Get schema first to build dynamic steps
+    if indicator_id not in _INDICATORS:
+        error_msg = f"Indicator '{indicator_id}' not found in registry"
+        # We'll handle this error after creating a basic stepper
+        schema = None
+    else:
+        schema = get_indicator_schema(indicator_id)
+
+    # Build dynamic steps based on layers
+    if schema and schema.input_layers:
+        layer_steps = [f"loading_layer_{lname}" for lname in schema.input_layers.keys()]
+        steps = (
+            ["initializing"]
+            + layer_steps
+            + [
+                "postprocessing",
+                "computing_indicator",
+                "saving_results",
+                "completed",
+                "failed",
+            ]
+        )
+    else:
+        # Fallback for unknown indicators
+        steps = [
+            "initializing",
+            "loading_layers",
+            "postprocessing",
+            "computing_indicator",
+            "saving_results",
+            "completed",
+            "failed",
+        ]
 
     stepper = StepManager(job_id=job_id, steps=steps, indicator=indicator_id)
 
     try:
         await stepper.next_step("initializing", message="Starting job execution")
 
-        # ✅ Update job status to "running" with start time
-        now = datetime.now(timezone.utc)
-        async with JobStore() as store:
-            job = await store.get_job(job_id)
-            if job:
-                job.status = "running"
-                job.startedAt = now
-                job.modifiedAt = now
-                await store.update_job(job)
+        # Job status and startedAt are now set in the next_step("initializing") call above
 
         # StepManager will emit status/progress for steps; avoid duplicate status publish here
 
+        # Handle unknown indicator error
         if indicator_id not in _INDICATORS:
             error_msg = f"Indicator '{indicator_id}' not found in registry"
             await stepper.log(error_msg, level="error")
 
+            # Mark job as failed using next_step to ensure consistent timestamp handling
+            await stepper.next_step("failed", message=error_msg)
+
+            # Update job with error details
             async with JobStore() as store:
                 job = await store.get_job(job_id)
                 if job:
-                    job.status = "failed"
                     job.error = error_msg
-                    job.finishedAt = datetime.now(
-                        timezone.utc
-                    )  # TIMESTAMP: Set completion time
-                    job.modifiedAt = datetime.now(
-                        timezone.utc
-                    )  # TIMESTAMP: Update modification time
+                    job.modifiedAt = datetime.now(timezone.utc)
                     await store.update_job(job)
 
             await event_bus.publish(
@@ -320,37 +415,95 @@ async def _execute_indicator_worker_impl(
             return
 
         # Now safe to resolve schema and indicator function
-        schema = get_indicator_schema(indicator_id)
+        if schema is None:
+            schema = get_indicator_schema(indicator_id)
         indicator_func = _INDICATORS[indicator_id][1]
 
         # Update StepManager with the extracted values
         stepper.indicator = indicator_id
 
-        # Load layers
-        await stepper.next_step("loading_layers", message="Loading input layers")
+        # Load layers with per-layer progress tracking
         loader_factory = LayerLoaderFactory()
         loaded_layers = {}
+
         for lname, spec in schema.input_layers.items():
-            source = request.layers.get(lname)
-            if source is None:
-                error_msg = f"Missing layer source for '{lname}' in job {job_id}"
-                await stepper.log(error_msg, level="error")
-                raise ValueError(error_msg)
-
-            layer_obj = loader_factory.load_layer(spec, source)
-            if inspect.isawaitable(layer_obj):
-                layer_obj = await layer_obj
-
-            loaded_layers[lname] = layer_obj
-            await stepper.log(
-                "Loaded layer", context={"layer": lname, "job_id": job_id}
+            # Advance to this layer's step
+            await stepper.next_step(
+                f"loading_layer_{lname}", message=f"Loading {lname} layer"
             )
+
+            try:
+                source = request.layers.get(lname)
+                if source is None:
+                    raise ValueError(f"Missing layer source for '{lname}'")
+
+                await stepper.log(
+                    f"Loading {lname} from {source.source_type}",
+                    context={"layer": lname, "source_type": source.source_type},
+                )
+
+                # Use heartbeat for long-running operations
+                start = time.time()
+                layer_obj = await with_heartbeat(
+                    f"Loading {lname} layer",
+                    lambda: loader_factory.load_layer(spec, source),
+                    stepper,
+                    interval=30,
+                )
+                elapsed = time.time() - start
+                loaded_layers[lname] = layer_obj
+
+                await stepper.log(
+                    f"Loaded {lname} in {elapsed:.1f}s",
+                    context={"layer": lname, "elapsed": elapsed},
+                )
+
+            except Exception as e:
+                error_msg = f"Failed to load layer '{lname}': {e}"
+                await stepper.log(error_msg, level="error", context={"layer": lname})
+                raise ValueError(error_msg) from e
+
+        # Postprocess layers: validate/transform CRS and crop to region
+        await stepper.next_step(
+            "postprocessing", message="Postprocessing layers (CRS transform + crop)"
+        )
+
+        try:
+            from ghsci.settings import settings
+            from ghsci.spatial.processing.postprocess import postprocess_layers
+            from ghsci.spatial.utils.crs_validation import _normalize_crs_string
+
+            # Determine target CRS
+            parameters = request.parameters or {}
+            target_crs = parameters.get("processing_crs")
+
+            if not target_crs:
+                target_crs = settings.user.crs
+
+            # Normalize CRS string
+            target_crs = _normalize_crs_string(target_crs)
+
+            await stepper.log(f"Target CRS: {target_crs}")
+
+            # Postprocess all layers
+            loaded_layers = await postprocess_layers(
+                loaded_layers,
+                target_crs,
+                settings.user.region,
+                log_func=lambda msg: stepper.log(msg),
+            )
+
+            await stepper.log("Postprocessing completed successfully")
+
+        except Exception as e:
+            error_msg = f"Postprocessing failed: {e}"
+            await stepper.log(error_msg, level="error")
+            raise ValueError(error_msg) from e
 
         # Compute indicator
         await stepper.next_step(
             "computing_indicator", message="Running indicator computation"
         )
-        parameters = request.parameters or {}
 
         result = indicator_func(loaded_layers, **parameters)
         if inspect.isawaitable(result):
@@ -375,8 +528,46 @@ async def _execute_indicator_worker_impl(
         except Exception:
             location_name = None
 
+        # If no location found in request layers, try to get it from the active project's config
+        if not location_name:
+            try:
+                import yaml
+
+                from ghsci.settings.loader import (
+                    get_active_project_name,
+                    get_projects_root,
+                )
+
+                project_name = get_active_project_name()
+                print(f"🔍 JOB EXECUTION - Active project: '{project_name}'")
+                if project_name:
+                    projects_root = get_projects_root()
+                    config_path = projects_root / project_name / "config.yaml"
+                    print(f"📁 Project directory: {projects_root / project_name}")
+                    print(f"📄 Config path: {config_path}")
+
+                    if config_path.exists():
+                        with open(config_path, "r") as f:
+                            config = yaml.safe_load(f)
+                            region_config = config.get("region", {})
+                            # Try different region name fields in order of preference
+                            region_name = (
+                                region_config.get("name")
+                                or region_config.get("place")
+                                or region_config.get("file")
+                            )
+                            print(f"🌍 Region config: {region_config}")
+                            print(f"📍 Region name: '{region_name}'")
+                            if region_name:
+                                location_name = sanitize_directory_name(region_name)
+                                print(f"📂 Sanitized location: '{location_name}'")
+            except Exception:
+                pass
+
         rpm = ResultPathManager(location_name=location_name)
         out_dir = rpm.get_job_output_dir(job_id, indicator_id)
+        print(f"📁 ResultPathManager output_dir: {rpm._output_dir}")
+        print(f"📂 Final output directory: {out_dir}")
 
         outputs = {}
         try:
@@ -594,8 +785,6 @@ async def _execute_indicator_worker_impl(
             job = await store.get_job(job_id)
             if job:
                 job.outputs = outputs
-                job.status = "completed"
-                job.finishedAt = datetime.now(timezone.utc)
                 job.modifiedAt = datetime.now(timezone.utc)
                 await store.update_job(job)
 
@@ -623,18 +812,16 @@ async def _execute_indicator_worker_impl(
         err_msg = f"Job failed: {e}"
         await stepper.log(err_msg, level="error")
         await stepper.log(traceback.format_exc(), level="error")
+
+        # Mark job as failed using next_step to ensure consistent timestamp handling
+        await stepper.next_step("failed", message=err_msg)
+
+        # Update job with error details
         async with JobStore() as store:
             job = await store.get_job(job_id)
             if job:
-                job.status = "failed"
                 job.error = str(e)
-                job.finishedAt = datetime.now(
-                    timezone.utc
-                )  # TIMESTAMP: Set completion time
-                job.modifiedAt = datetime.now(
-                    timezone.utc
-                )  # TIMESTAMP: Update modification time
-                # JobStore will handle Path conversion automatically
+                job.modifiedAt = datetime.now(timezone.utc)
                 await store.update_job(job)
         await event_bus.publish(
             JobEvent(

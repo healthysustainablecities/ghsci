@@ -29,9 +29,8 @@ export function useProjectsList() {
 
   const handleOpen = async (projectName: string) => {
     await selectProject({ projectName });
-    await reloadSettings();
-    await queryClient.refetchQueries({ queryKey: ['/api/v1/settings'] });
-    await queryClient.refetchQueries({ queryKey: ['/api/v1/projects/active'] });
+    // Full page reload for clean state
+    window.location.href = '/';
   };
 
   const handleDelete = async (projectName: string) => {

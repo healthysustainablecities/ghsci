@@ -119,11 +119,27 @@ async def validation_exception_handler(request, exc: RequestValidationError):
 
 
 # Serve output directory as static rasters (HTTP range requests supported by Starlette)
-app.mount(
-    "/api/v1/static/rasters",
-    StaticFiles(directory=settings.core.output_dir, html=False),
-    name="rasters",
-)
+# Note: This will serve from the active project's output directory
+from ghsci.settings.loader import get_project_output_dir
+
+try:
+    project_output_dir = get_project_output_dir()
+    app.mount(
+        "/api/v1/static/rasters",
+        StaticFiles(directory=project_output_dir, html=False),
+        name="rasters",
+    )
+except RuntimeError:
+    # No active project - mount a placeholder directory
+    from pathlib import Path
+
+    placeholder_dir = Path("/tmp/ghsci_no_project")
+    placeholder_dir.mkdir(exist_ok=True)
+    app.mount(
+        "/api/v1/static/rasters",
+        StaticFiles(directory=placeholder_dir, html=False),
+        name="rasters",
+    )
 
 
 # Add long-lived caching for static rasters (clients/CDNs can cache aggressively)

@@ -3,6 +3,7 @@ import {
     BarChart as BarChartIcon,
     Close as CloseIcon,
     FolderOpen as FolderOpenIcon,
+    Map as MapIcon,
     Menu as MenuIcon,
     Settings as SettingsIcon
 } from '@mui/icons-material';
@@ -38,6 +39,7 @@ import { ThemeToggle } from '../common/ThemeToggle';
 import NewProjectWizardModal from '../projects/NewProjectWizardModal';
 import OpenProjectModal from '../projects/OpenProjectModal';
 import ProjectSwitcher from '../projects/ProjectSwitcher';
+import { useResultsData } from '../results/hooks/useResultsData';
 
 // No props currently used for TopAppBar
 
@@ -54,6 +56,10 @@ export default function TopAppBar() {
   const { showSuccess, showError } = useToast();
 
   const activeProject = useActiveProjectName();
+
+  // Check if there are results available
+  const { results, isLoading: resultsLoading } = useResultsData();
+  const hasResults = results && results.length > 0;
 
 
   const handleMobileDrawerToggle = () => {
@@ -101,6 +107,13 @@ export default function TopAppBar() {
   const handleHomeClick = () => {
     navigate('/');
     handleMobileDrawerClose();
+  };
+
+  const handleResultsClick = () => {
+    if (hasResults) {
+      navigate('/results');
+      handleMobileDrawerClose();
+    }
   };
 
   return (
@@ -172,6 +185,17 @@ export default function TopAppBar() {
                   onClick={handleHomeClick}
                 >
                   <BarChartIcon />
+                </IconButton>
+              </Tooltip>
+
+              {/* Results Button */}
+              <Tooltip title="Results" placement="bottom">
+                <IconButton
+                  size="large"
+                  color="inherit"
+                  onClick={handleResultsClick}
+                >
+                  <MapIcon />
                 </IconButton>
               </Tooltip>
 
@@ -267,6 +291,29 @@ export default function TopAppBar() {
                 </ListItemIcon>
                 <ListItemText primary="Indicators" />
               </ListItemButton>
+            </ListItem>
+
+            <ListItem disablePadding>
+              <Tooltip
+                title={hasResults ? "View results" : "No results available"}
+                placement="right"
+              >
+                <span>
+                  <ListItemButton
+                    onClick={handleResultsClick}
+                    disabled={!hasResults}
+                    sx={{
+                      opacity: hasResults ? 1 : 0.5,
+                      cursor: hasResults ? 'pointer' : 'not-allowed',
+                    }}
+                  >
+                    <ListItemIcon>
+                      <MapIcon />
+                    </ListItemIcon>
+                    <ListItemText primary="Results" />
+                  </ListItemButton>
+                </span>
+              </Tooltip>
             </ListItem>
 
             <ListItem disablePadding>

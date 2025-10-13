@@ -176,11 +176,11 @@ class EventBus:
         """Get missed events with proper filtering"""
         missed = []
 
-        for event in self._event_buffer:
-            if event["id"] > last_event_id:
-                if job_filter == "all" or event["data"].get("job_id") == job_filter:
-                    missed.append(event)
-
+        # NO HISTORICAL EVENTS - only send live events going forward
+        # This prevents flooding with old completed job events
+        logger.debug(
+            f"No historical events sent for job_filter={job_filter} (last_event_id={last_event_id})"
+        )
         return missed
 
     async def _remove_subscription(self, subscription_id: str) -> None:

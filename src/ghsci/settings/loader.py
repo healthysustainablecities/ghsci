@@ -22,7 +22,10 @@ def _meta_path() -> Path:
 
 
 def get_active_project() -> str | None:
-    """Resolve active project using precedence: CONFIG_PATH > ACTIVE_PROJECT > .meta.json.
+    """Resolve active project UUID using precedence: CONFIG_PATH > ACTIVE_PROJECT > .meta.json.
+
+    Returns:
+        UUID string of active project, or None if no active project set
 
     Note: If CONFIG_PATH is set, we return None to indicate explicit path is used.
     """
@@ -35,18 +38,24 @@ def get_active_project() -> str | None:
         meta_file = _meta_path()
         if meta_file.exists():
             data = json.loads(meta_file.read_text() or "{}")
-            active = data.get("activeProject")
-            if isinstance(active, str) and active.strip():
+            active = data.get("activeProjectId")  # Changed from "activeProject"
+            # Treat "None" string or empty string as None
+            if isinstance(active, str) and active.strip() and active.lower() != "none":
                 return active
     except Exception as e:
         logger.warning(f"Failed to read projects meta file {_meta_path()}: {e}")
     return None
 
 
-def set_active_project(name: str | None) -> None:
-    """Persist the active project to .meta.json."""
+def set_active_project(project_id: str | None) -> None:
+    """Persist the active project UUID to .meta.json.
+
+    Args:
+        project_id: UUID of the project to set as active, or None to clear
+    """
     meta_file = _meta_path()
-    meta = {"activeProject": name}
+    # Store None as actual None, not string "None"
+    meta = {"activeProjectId": project_id if project_id else None}
     try:
         meta_file.parent.mkdir(parents=True, exist_ok=True)
         meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2))
@@ -59,31 +68,141 @@ def get_projects_root() -> Path:
     return _core.projects_root
 
 
+def get_active_project_name() -> str | None:
+    """Get the name of the active project by looking up its UUID.
+
+    Returns:
+        Name string of active project, or None if no active project or not found
+    """
+    project_id = get_active_project()
+    if not project_id:
+        return None
+
+    try:
+        from ghsci.spatial.storage.connection_manager import (
+            configure_connection,
+            execute,
+        )
+
+        # Configure the projects connection
+        configure_connection(
+            "projects",
+            db_url=str(_core.db_url),
+            max_memory="2GB",
+            threads=2,
+            auto_load_spatial=True,
+        )
+
+        sql = "SELECT name FROM projects WHERE id = ?"
+        result = execute(sql, (project_id,), name="projects", fetchdf=True)
+
+        if result.empty:
+            logger.warning(
+                f"Active project UUID '{project_id}' not found in projects table"
+            )
+            return None
+
+        return str(result.iloc[0]["name"])
+    except Exception as e:
+        logger.error(f"Failed to get project name for UUID '{project_id}': {e}")
+        return None
+
+
+def get_project_id_by_name(project_name: str) -> str | None:
+    """Look up project UUID from project name.
+
+    Args:
+        project_name: Name of the project
+
+    Returns:
+        UUID string of project, or None if not found
+    """
+    try:
+        from ghsci.spatial.storage.connection_manager import (
+            configure_connection,
+            execute,
+        )
+
+        # Configure the projects connection
+        configure_connection(
+            "projects",
+            db_url=str(_core.db_url),
+            max_memory="2GB",
+            threads=2,
+            auto_load_spatial=True,
+        )
+
+        sql = "SELECT id FROM projects WHERE name = ?"
+        result = execute(sql, (project_name,), name="projects", fetchdf=True)
+
+        if result.empty:
+            logger.warning(f"Project '{project_name}' not found in projects table")
+            return None
+
+        return str(result.iloc[0]["id"])
+    except Exception as e:
+        logger.error(f"Failed to get project ID for name '{project_name}': {e}")
+        return None
+
+
 def _resolve_config_path() -> Path:
     # Highest precedence: explicit CONFIG_PATH
     explicit = os.environ.get("CONFIG_PATH")
     if explicit:
         return Path(explicit)
 
-    active = get_active_project()
-    if not active:
-        # No active project set yet; return a path that will be rejected by API endpoints
-        # UI can detect missing file and drive first-run flow
+    active_project_id = get_active_project()
+    if not active_project_id:
         return _core.projects_root / "NO_ACTIVE_PROJECT" / "config.yaml"
-    return _core.projects_root / active / "config.yaml"
+
+    # Look up project name from UUID
+    active_project_name = get_active_project_name()
+    if not active_project_name:
+        return _core.projects_root / "PROJECT_NOT_FOUND" / "config.yaml"
+
+    return _core.projects_root / active_project_name / "config.yaml"
 
 
-CONFIG_PATH = _resolve_config_path()
+def get_config_path() -> Path:
+    """Get the current config path, resolving it dynamically each time."""
+    return _resolve_config_path()
+
+
+def get_project_output_dir() -> Path:
+    """Get the project-specific output directory for the active project."""
+    try:
+        project_id = get_active_project()
+        if project_id:
+            project_name = get_active_project_name()
+            if project_name:
+                projects_root = get_projects_root()
+                return projects_root / project_name / "output"
+    except Exception:
+        pass
+    raise RuntimeError("No active project selected. Cannot determine output directory.")
+
+
+# Keep CONFIG_PATH for backward compatibility, but it's now a function call
+CONFIG_PATH = get_config_path()
 SCHEMA_PATH = Path(
     os.environ.get("CONFIG_SCHEMA_PATH", _core.PROJECT_ROOT / "config_schema.json")
 )
 
 
-def load_user_config(config_path: Path = CONFIG_PATH) -> UserConfig:
+def load_user_config(config_path: Path = None) -> UserConfig:
     """
     Load and validate user config from YAML using Pydantic only.
     """
     try:
+        # Use dynamic config path if none provided
+        if config_path is None:
+            config_path = get_config_path()
+
+        # Debug logging to track config path resolution
+        logger.debug(f"Loading user config from: {config_path}")
+        logger.debug(f"Active project: {get_active_project()}")
+        logger.debug(f"Active project name: {get_active_project_name()}")
+
         if not config_path.exists():
             # Missing file: return defaults for UI-led setup
             return UserConfig()
@@ -102,6 +221,14 @@ def load_user_config(config_path: Path = CONFIG_PATH) -> UserConfig:
                     inferred_type = "place"
                 region_val["type"] = inferred_type  # mutate in-place
                 raw["region"] = region_val
+
+        # Fix null values in string fields that should be empty strings
+        if isinstance(raw, dict):
+            # Fix region place field
+            region_val = raw.get("region")
+            if isinstance(region_val, dict) and region_val.get("type") == "place":
+                if region_val.get("place") is None:
+                    region_val["place"] = ""
 
         cfg = UserConfig(**(raw or {}))
         # Eagerly validate region by constructing it (will raise on invalid)
@@ -126,7 +253,7 @@ def load_user_config(config_path: Path = CONFIG_PATH) -> UserConfig:
         raise RuntimeError(f"Config validation error in {config_path}:\n{e}") from e
 
 
-def validate_config(config_path: Path = CONFIG_PATH) -> None:
+def validate_config(config_path: Path = None) -> None:
     """Validate the config file using Pydantic only. Raises on error."""
     _ = load_user_config(config_path)
 
@@ -137,7 +264,7 @@ def get_config_schema() -> dict:
 
 
 def materialize_indicator_defaults(
-    config_path: Path = CONFIG_PATH, overwrite: bool = False
+    config_path: Path = None, overwrite: bool = False
 ) -> Path:
     """
     Ensure config.yaml lists all registered indicators with their default parameters.
@@ -149,6 +276,10 @@ def materialize_indicator_defaults(
     - Writes the merged YAML back to disk and returns the path.
     """
     try:
+        # Use dynamic config path if none provided
+        if config_path is None:
+            config_path = get_config_path()
+
         try:
             data = yaml.safe_load(config_path.read_text()) or {}
         except FileNotFoundError:

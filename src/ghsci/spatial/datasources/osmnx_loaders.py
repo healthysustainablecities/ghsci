@@ -7,6 +7,7 @@ Error semantics:
 """
 
 import logging
+import time
 from collections import OrderedDict
 from typing import Any, Dict, Optional, Tuple, Union
 
@@ -110,6 +111,7 @@ def load_osmnx_graph(
     """
     logger = logging.getLogger(__name__)
     logger.info(f"Loading {network_type} network graph")
+    start = time.time()
 
     ox = _loaders._get_osmnx()
     logger.debug("OSMnx library loaded successfully")
@@ -168,8 +170,12 @@ def load_osmnx_graph(
             logger.debug(f"Disk cache check failed: {e}")
 
     logger.info("Downloading graph from OSMnx")
+    download_start = time.time()
     G = _download_graph(ox, boundary, network_type, **kwargs)
-    logger.info(f"Downloaded graph: {len(G.nodes)} nodes, {len(G.edges)} edges")
+    download_time = time.time() - download_start
+    logger.info(
+        f"Downloaded graph in {download_time:.1f}s: {len(G.nodes)} nodes, {len(G.edges)} edges"
+    )
 
     _ensure_graph_crs(G)
 
@@ -196,7 +202,10 @@ def load_osmnx_graph(
         except Exception as e:
             logger.warning(f"Disk caching failed: {e}")
 
-    logger.info(f"Graph loading complete: {len(G.nodes)} nodes, {len(G.edges)} edges")
+    total_time = time.time() - start
+    logger.info(
+        f"Graph loading complete in {total_time:.1f}s: {len(G.nodes)} nodes, {len(G.edges)} edges"
+    )
 
     attach_layer_metadata(
         G,

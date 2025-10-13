@@ -1,18 +1,18 @@
 import {
-  Cancel as CancelIcon,
-  CheckCircle as CheckCircleIcon,
-  Error as ErrorIcon,
-  PlayArrow as PlayArrowIcon,
-  Schedule as ScheduleIcon,
+    Cancel as CancelIcon,
+    CheckCircle as CheckCircleIcon,
+    Error as ErrorIcon,
+    PlayArrow as PlayArrowIcon,
+    Schedule as ScheduleIcon,
 } from '@mui/icons-material';
 import {
-  Avatar,
-  Box,
-  LinearProgress,
-  ListItem,
-  ListItemButton,
-  Stack,
-  Typography,
+    Avatar,
+    Box,
+    LinearProgress,
+    ListItem,
+    ListItemButton,
+    Stack,
+    Typography,
 } from '@mui/material';
 import { memo } from 'react';
 import type { JobResponse } from '../../generated/api';
@@ -124,6 +124,18 @@ const TaskListItemComponent: React.FC<TaskListItemProps> = ({
   // Optional current step injected via SSE merge (not part of JobResponse schema)
   const currentStep = (job as any).lastStep as string | undefined;
 
+  // Debug logging for status display
+  if (import.meta.env.DEV) {
+    console.log('🔍 TaskListItem render:', {
+      jobId: job.id,
+      status: job.status,
+      currentStep: (job as any).currentStep,
+      currentStepMessage: (job as any).currentStepMessage,
+      progress: job.progress,
+      fullJob: job
+    });
+  }
+
   // Format live duration for running jobs
   const displayDuration =
     job.status === 'running' && job.startedAt
@@ -183,7 +195,7 @@ const TaskListItemComponent: React.FC<TaskListItemProps> = ({
                 </Typography>
               </Stack>
 
-              {/* Progress Row - Always Visible with Real-time Updates */}
+              {/* Progress Row - Compact with inline status */}
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                 <LinearProgress
                   variant="determinate"
@@ -196,21 +208,47 @@ const TaskListItemComponent: React.FC<TaskListItemProps> = ({
                     transition: 'width 0.3s ease-in-out',
                   }}
                 />
-                <Typography
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{ minWidth: 35 }}
-                >
-                  {progressLabel}
-                </Typography>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  {/* Show status message - FIXED WIDTH to prevent UI shifts */}
+                  <Typography
+                    variant="caption"
+                    color={job.status === 'failed' ? 'error.main' : 'text.secondary'}
+                    noWrap
+                    sx={{
+                      fontSize: '0.7rem',
+                      minWidth: 100,
+                      maxWidth: 100,
+                      textAlign: 'right',
+                    }}
+                  >
+                    {(() => {
+                      if (job.status === 'failed') {
+                        return 'Failed';
+                      }
+                      if (job.status === 'running' || job.status === 'queued' || job.status === 'pending') {
+                        const message = (job as any).currentStepMessage;
+                        const step = (job as any).currentStep;
+                        if (message) {
+                          return message.length > 20 ? message.substring(0, 20) + '...' : message;
+                        }
+                        if (step) {
+                          return step.replace(/_/g, ' ');
+                        }
+                        return job.status.charAt(0).toUpperCase() + job.status.slice(1);
+                      }
+                      return '';
+                    })()}
+                  </Typography>
+                  {/* Always show percentage */}
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ minWidth: 35, fontSize: '0.7rem' }}
+                  >
+                    {progressLabel}
+                  </Typography>
+                </Box>
               </Box>
-
-              {/* Current Step (from SSE) */}
-              {currentStep && (
-                <Typography variant="caption" color="text.secondary" noWrap>
-                  Step: {currentStep.replace(/_/g, ' ')}
-                </Typography>
-              )}
 
               {/* Meta Info Row - Compact single line */}
               <Stack

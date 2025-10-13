@@ -4,9 +4,9 @@
 import type { Layer } from '@deck.gl/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  RasterLayerController,
-  type RasterLayerConfig,
-  type RasterLayerExtensions,
+    RasterLayerController,
+    type RasterLayerConfig,
+    type RasterLayerExtensions,
 } from './RasterLayerController';
 import type { LayerComponentProps } from './types';
 
@@ -165,7 +165,7 @@ export function RasterLayer({
           ]);
         }
       } catch (error) {
-        console.warn('Failed to fetch raster bounds:', error);
+        // Silently handle bounds fetch errors
       }
     };
 
@@ -226,7 +226,7 @@ export function RasterLayer({
           extensionsRef.current.statsProcessor?.(info) || info;
         onStatsChange?.(processedStats);
       } catch (error) {
-        console.warn('Failed to fetch raster info/stats:', error);
+        // Silently handle info/stats fetch errors
       }
     };
 

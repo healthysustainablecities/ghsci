@@ -1,10 +1,14 @@
 import json
+import logging
 from datetime import datetime, timezone
 from typing import List, Optional
 
 from ghsci.api.models import JobEvent, JobResponse
+
+logger = logging.getLogger(__name__)
 from ghsci.api.services.event_bus import event_bus
 from ghsci.settings import settings
+from ghsci.settings.loader import get_active_project
 from ghsci.spatial.storage.connection_manager import (
     configure_connection,
     execute,
@@ -84,6 +88,16 @@ class JobStore:
 
     async def create_job(self, job: JobResponse) -> JobResponse:
         """Create a new job with validation."""
+        # Debug logging
+        logger.info(f"💾 Creating job in database: {job.id}")
+        logger.info(
+            f"📊 Job details - indicator_id: {job.indicator_id}, status: {job.status}"
+        )
+
+        # Validate that project_id is provided
+        if not job.project_id:
+            raise ValueError("Cannot create job: project_id is required")
+
         # VALIDATION: Ensure new jobs have proper initial state
         if job.status != "queued":
             raise ValueError(
@@ -101,11 +115,19 @@ class JobStore:
         #     return existing_job
         sql = f"""
         INSERT INTO {self.table} (
-            id, indicator_id, param_hash, status, created_at, started_at, finished_at, error, outputs, progress, modified_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            id, indicator_id, param_hash, status, project_id, created_at, started_at, finished_at, error, outputs, progress, modified_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
         # Ensure no Path objects anywhere in job data before database save
         safe_outputs = self._ensure_no_paths(job.outputs)
+
+        # Convert timezone-aware timestamps to naive UTC for DuckDB storage
+        def to_naive_utc(dt):
+            if dt is None:
+                return None
+            if dt.tzinfo is not None:
+                return dt.astimezone(timezone.utc).replace(tzinfo=None)
+            return dt
 
         execute_write(
             sql,
@@ -114,16 +136,20 @@ class JobStore:
                 job.indicator_id,
                 job.param_hash,
                 job.status,
-                job.createdAt,
-                job.startedAt,
-                job.finishedAt,
+                job.project_id,
+                to_naive_utc(job.createdAt),
+                to_naive_utc(job.startedAt),
+                to_naive_utc(job.finishedAt),
                 job.error,
                 json.dumps(safe_outputs),
                 job.progress,
-                job.modifiedAt,
+                to_naive_utc(job.modifiedAt),
             ),
             name="jobs",
         )
+
+        # Debug logging
+        logger.info(f"✅ Job successfully created in database: {job.id}")
         return job
 
     async def update_job(self, job: JobResponse):
@@ -142,7 +168,19 @@ class JobStore:
         # VALIDATION: Ensure timestamp consistency for completed jobs
         if job.startedAt is not None and job.finishedAt is not None:
             try:
-                if job.startedAt > job.finishedAt:
+                # Convert both timestamps to UTC for comparison
+                started_utc = (
+                    job.startedAt.astimezone(timezone.utc)
+                    if job.startedAt.tzinfo
+                    else job.startedAt.replace(tzinfo=timezone.utc)
+                )
+                finished_utc = (
+                    job.finishedAt.astimezone(timezone.utc)
+                    if job.finishedAt.tzinfo
+                    else job.finishedAt.replace(tzinfo=timezone.utc)
+                )
+
+                if started_utc > finished_utc:
                     raise ValueError(
                         f"Job {job.id} startedAt ({job.startedAt}) cannot be after finishedAt ({job.finishedAt})"
                     )
@@ -169,17 +207,25 @@ class JobStore:
         # Ensure no Path objects anywhere in job data before database save
         safe_outputs = self._ensure_no_paths(job.outputs)
 
+        # Convert timezone-aware timestamps to naive UTC for DuckDB storage
+        def to_naive_utc(dt):
+            if dt is None:
+                return None
+            if dt.tzinfo is not None:
+                return dt.astimezone(timezone.utc).replace(tzinfo=None)
+            return dt
+
         execute_write(
             sql,
             (
                 job.indicator_id,
                 job.status,
-                job.startedAt,
-                job.finishedAt,
+                to_naive_utc(job.startedAt),
+                to_naive_utc(job.finishedAt),
                 job.error,
                 json.dumps(safe_outputs),
                 job.progress,
-                job.modifiedAt,
+                to_naive_utc(job.modifiedAt),
                 job.id,
             ),
             name="jobs",
@@ -229,7 +275,7 @@ class JobStore:
     async def list_jobs(
         self, limit: Optional[int] = None, offset: Optional[int] = None
     ) -> List[JobResponse]:
-        """List jobs with optional pagination.
+        """List jobs with optional pagination, filtered by active project.
 
         Args:
             limit: Maximum number of jobs to return (optional).
@@ -243,11 +289,18 @@ class JobStore:
             raise RuntimeError("Database connection unavailable")
 
         try:
-            sql = f"SELECT * FROM {self.table} ORDER BY created_at DESC"
-            params = ()
+            project_id = get_active_project()
+
+            if project_id:
+                sql = f"SELECT * FROM {self.table} WHERE project_id = ? ORDER BY created_at DESC"
+                params = (project_id,)
+            else:
+                return []
+
             if limit is not None:
                 sql += " LIMIT ? OFFSET ?"
-                params = (limit, offset or 0)
+                params = (project_id, limit, offset or 0)
+
             result = execute(sql, params, name="jobs", fetchdf=True)
             return [self._row_to_job(result.iloc[i]) for i in range(len(result))]
 
@@ -286,10 +339,11 @@ class JobStore:
             # Handle pandas Timestamp
             if hasattr(value, "to_pydatetime"):
                 dt = value.to_pydatetime()
-                # CRITICAL FIX: Always ensure timezone-aware UTC datetimes
+                # CRITICAL FIX: DuckDB stores UTC timestamps as local time
+                # So we need to treat naive datetimes as UTC (since we store them as UTC)
                 if dt is not None:
                     if dt.tzinfo is None:
-                        # If naive, assume it's UTC and make it explicit
+                        # If naive, assume it's UTC (since we store UTC timestamps as naive)
                         dt = dt.replace(tzinfo=timezone.utc)
                     else:
                         # If already timezone-aware, convert to UTC
@@ -302,6 +356,10 @@ class JobStore:
             if isinstance(value, np.integer):
                 return int(value)
 
+            # Handle UUID objects (convert to string)
+            if hasattr(value, "__class__") and value.__class__.__name__ == "UUID":
+                return str(value)
+
             # Return as-is for other types (str, None, etc.)
             return value
 
@@ -311,6 +369,7 @@ class JobStore:
                 indicator_id=row["indicator_id"],
                 param_hash=row["param_hash"],
                 status=row["status"],
+                project_id=convert_value(row.get("project_id")),
                 createdAt=convert_value(row["created_at"]),
                 startedAt=convert_value(row["started_at"]),
                 finishedAt=convert_value(row["finished_at"]),

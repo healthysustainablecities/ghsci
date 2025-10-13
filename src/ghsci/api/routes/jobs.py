@@ -44,6 +44,7 @@ async def cancel_job(job_id: str) -> dict:
         # First, handle log deletion to avoid foreign key constraint violations
         try:
             async with JobLogStore() as log_store:
+                # Get all log entries for this job (there might be multiple)
                 log_entry = await log_store.get_log_by_job_id(job_id)
                 if log_entry and log_entry.log_path:
                     # Check if file exists before trying to remove it
@@ -56,8 +57,27 @@ async def cancel_job(job_id: str) -> dict:
                             )
                             # Continue with deletion even if file removal fails
 
-                    # Delete log entry from database FIRST
+                # Delete ALL log entries for this job from database
+                # Use a more robust deletion approach
+                try:
                     await log_store.delete_log_by_job_id(job_id)
+                except Exception as delete_error:
+                    print(
+                        f"Warning: Error deleting log entries for job {job_id}: {delete_error}"
+                    )
+                    # Try alternative deletion method
+                    try:
+                        from ghsci.spatial.storage.connection_manager import execute
+
+                        execute(
+                            f"DELETE FROM job_logs WHERE job_id = ?",
+                            (job_id,),
+                            name="jobs",
+                        )
+                    except Exception as alt_error:
+                        print(
+                            f"Warning: Alternative log deletion also failed: {alt_error}"
+                        )
         except Exception as log_error:
             print(f"Warning: Error handling log deletion for job {job_id}: {log_error}")
             # Continue with job deletion even if log handling fails
