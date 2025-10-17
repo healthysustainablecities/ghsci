@@ -1,22 +1,26 @@
 import { Box, Button, Container, Stack, Typography } from '@mui/material';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import ConfirmDialog from '../components/common/ConfirmDialog';
 import ErrorMessage from '../components/common/ErrorMessage';
 import LoadingOverlay from '../components/common/LoadingOverlay';
 import NewProjectWizardModal from '../components/projects/NewProjectWizardModal';
 import ProjectGrid from '../components/projects/ProjectGrid';
 import { } from '../generated/api';
+import { useActiveProjectName } from '../hooks/useActiveProjectName';
 import { useProjectsList } from '../hooks/useProjectsList';
+import { useProjectState } from '../hooks/useProjectState';
+import { useProjectTransition } from '../hooks/useProjectTransition';
 import { useToast } from '../hooks/useToast';
 import { formatErrorMessage } from '../utils/errorMessages';
 
 export default function ProjectSelector({ errorMessage }: { errorMessage?: string }) {
-  const navigate = useNavigate();
-  const { projects, isLoading, error: loadError, refetch, handleOpen, handleDelete } = useProjectsList();
+  const { projects, isLoading, error: loadError, refetch, handleDelete } = useProjectsList();
   const [creating] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [selecting, setSelecting] = useState(false);
+  const { withProjectTransition } = useProjectTransition();
+  const { openProject } = useProjectState();
+  const activeProject = useActiveProjectName();
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [projectToDelete, setProjectToDelete] = useState<string | null>(null);
   const { showSuccess, showError } = useToast();
@@ -26,11 +30,9 @@ export default function ProjectSelector({ errorMessage }: { errorMessage?: strin
   const handleSelect = async (name: string) => {
     setSelecting(true);
     try {
-      await handleOpen(name);
-      showSuccess(`Switched to project "${name}"`);
-
-      // Navigate to home page
-      navigate('/');
+      await withProjectTransition('Opening project...', async () => {
+        await openProject(name);
+      });
     } catch (error) {
       showError(formatErrorMessage(error));
     } finally {
@@ -67,7 +69,7 @@ export default function ProjectSelector({ errorMessage }: { errorMessage?: strin
     <>
       <LoadingOverlay
         open={creating || selecting}
-        message={creating ? 'Creating project...' : 'Switching project...'}
+        message={creating ? 'Creating project...' : 'Opening project...'}
       />
 
       <Container maxWidth="lg" sx={{ py: 8 }}>
@@ -119,6 +121,7 @@ export default function ProjectSelector({ errorMessage }: { errorMessage?: strin
               onOpen={handleSelect}
               onDelete={(name) => handleDeleteClick(name)}
               spacing={3}
+              currentProject={activeProject && activeProject.length > 0 ? activeProject : undefined}
             />
           </Box>
         </Stack>

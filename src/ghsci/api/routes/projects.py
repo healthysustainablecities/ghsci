@@ -10,6 +10,11 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, sta
 
 from ghsci.api.exceptions import NotFoundError
 from ghsci.api.models import FilesystemProject, ProjectCreateRequest, SimpleResponse
+from ghsci.settings.example_defaults import (
+    EXAMPLE_PROJECT_NAME,
+    ensure_example_data,
+    is_example_project,
+)
 from ghsci.settings.loader import (
     get_active_project,
     get_projects_root,
@@ -167,7 +172,7 @@ async def delete_project(project_name: str) -> SimpleResponse:
         )
 
     # Safety check: don't delete the example project
-    if project_name == "example":
+    if is_example_project(project_name):
         raise HTTPException(
             status_code=403,
             detail="Cannot delete the example project. This is a system project required for demonstration purposes.",
@@ -209,6 +214,78 @@ async def delete_project(project_name: str) -> SimpleResponse:
             )
 
     return SimpleResponse(message=f"Project '{project_name}' deleted successfully")
+
+
+@router.post(
+    "/projects/{project_name}/duplicate",
+    status_code=status.HTTP_201_CREATED,
+    summary="Duplicate a project",
+    description="Creates a new project by deep-copying an existing one (use case: duplicate example)",
+)
+async def duplicate_project(project_name: str, new_name: str = Form(...)):
+    import shutil
+
+    from ghsci.utils.paths import sanitize_directory_name
+
+    src_root = get_projects_root()
+    src_dir = src_root / project_name
+    if not src_dir.exists() or not src_dir.is_dir():
+        raise HTTPException(
+            status_code=404, detail=f"Project not found: {project_name}"
+        )
+
+    # Enforce immutability for example (only allow duplicate but not modify/delete)
+    if not is_example_project(project_name):
+        # We allow duplication for any project, but the main target is example
+        pass
+
+    safe_name = sanitize_directory_name(new_name)
+    if not safe_name:
+        raise HTTPException(status_code=400, detail="Invalid new_name")
+
+    dst_dir = src_root / safe_name
+    if dst_dir.exists():
+        raise HTTPException(
+            status_code=409, detail=f"Project '{safe_name}' already exists"
+        )
+
+    try:
+        shutil.copytree(src_dir, dst_dir)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to duplicate project: {e}")
+
+    # Create DB row for new project if missing
+    try:
+        from ghsci.api.models import ProjectRegion
+        from ghsci.api.services.projects_service import ProjectsService
+
+        async with ProjectsService() as svc:
+            if await svc.name_exists(safe_name):
+                # Already exists in DB; nothing to do
+                pass
+            else:
+                req = ProjectCreateRequest(
+                    name=safe_name,
+                    description=f"Duplicated from '{project_name}'",
+                    region=ProjectRegion(
+                        name=safe_name, bounds=[0, 0, 1, 1], crs="EPSG:4326"
+                    ),
+                    indicators=[],
+                    createDirectories=False,
+                    writeConfigTemplate=False,
+                )
+                await svc.create_project(req)
+    except Exception as e:
+        # Cleanup filesystem on DB failure
+        try:
+            shutil.rmtree(dst_dir)
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=500, detail=f"Failed to register duplicated project: {e}"
+        )
+
+    return {"name": safe_name, "path": str(dst_dir)}
 
 
 @router.post(
@@ -256,6 +333,17 @@ async def select_active_project(project_name: str) -> SimpleResponse:
             )
             created_project = await svc.create_project(minimal_request)
             project_id = created_project.id  # Use the newly generated ID
+
+    # If selecting the built-in example project, ensure its data files exist (idempotent)
+    if is_example_project(project_name):
+        try:
+            ensure_example_data(project_dir)
+        except Exception as e:
+            # Surface a clear error; better to fail selection than proceed with broken data
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to ensure example project data: {e}",
+            )
 
     # Persist UUID to .meta.json
     set_active_project(project_id)

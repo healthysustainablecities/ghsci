@@ -132,9 +132,25 @@ class ProjectsService:
                 if not cfg_path.exists():
                     if request.initialSettings is not None:
                         template = request.initialSettings
+                        # Normalize missing osm.type to 'overpass' if not provided
+                        try:
+                            if isinstance(template, dict):
+                                osm = template.get("osm")
+                                if osm is None:
+                                    template["osm"] = {"type": "overpass"}
+                                elif isinstance(osm, dict) and not osm.get("type"):
+                                    template["osm"]["type"] = "overpass"
+                        except Exception:
+                            # Best-effort normalization; ignore errors here
+                            pass
                     else:
                         template = {
-                            "region": request.region.model_dump(),
+                            "region": {
+                                "type": "place",
+                                "name": request.region.name,
+                                "bounds": request.region.bounds,
+                                "crs": request.region.crs,
+                            },
                             "network": {},
                             "raster": {},
                             "population": {
@@ -142,8 +158,7 @@ class ProjectsService:
                                 "year": 2025,
                                 "resolution": "3ss",
                             },
-                            "osm": {"type": "file", "file": "extract.pbf"},
-                            "pois": {"type": "file", "file": "osm_pois_definition.csv"},
+                            "osm": {"type": "overpass"},
                         }
                     import yaml
 

@@ -26,7 +26,7 @@ from ghsci.api.models import (
 )
 
 # Import modules instead of symbols so tests can patch e.g. ghsci.api.services.jobs_store.JobStore
-from ghsci.api.services import job_logs_store as job_logs_store_module
+from ghsci.api.services import job_logs
 from ghsci.api.services import jobs_store as jobs_store_module
 from ghsci.api.services.job_runner import job_runner
 from ghsci.settings import settings
@@ -231,20 +231,8 @@ async def run_indicator(
         log_path = rpm.get_job_log_path(job_id, indicator_id)
         log_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # Create the actual log file
-        with open(log_path, "w") as f:
-            f.write(f"Job {job_id} created at {now.isoformat()}\n")
-
-        # Log path entry is best-effort: do not fail the request if the DB is locked/unavailable
-        try:
-            async with job_logs_store_module.JobLogStore() as log_store:
-                await log_store.create_log_entry(job_id, str(log_path))
-        except Exception:
-            logger.warning(
-                "JobLogStore unavailable; skipping log DB entry for job %s",
-                job_id,
-                exc_info=True,
-            )
+        # Create log (file + DB metadata, best-effort)
+        job_logs.create(job_id, indicator_id, region_name, now)
         # Enqueue job to the in-process runner (lifespan-managed)
         job_runner.enqueue(job_id, indicator_id, request.model_dump())
 
@@ -274,11 +262,7 @@ async def run_indicator(
             )
         except Exception:
             # If SSE publish fails, continue; REST remains source of truth
-            logger.warning(
-                "Failed to publish immediate queued events for %s",
-                job_id,
-                exc_info=True,
-            )
+            logger.warning("Failed to publish immediate queued events for %s", job_id)
 
         # Debug logging
         logger.info(f"🚀 Job submitted successfully: {job_id}")
@@ -300,7 +284,7 @@ async def run_indicator(
             logger.warning(f"Project error: {error_msg}")
             raise HTTPException(status_code=400, detail=error_msg)
         else:
-            logger.error(f"Runtime error: {error_msg}", exc_info=True)
+            logger.error(f"Runtime error: {error_msg}")
             raise HTTPException(status_code=500, detail=f"Runtime error: {error_msg}")
     except ValueError as e:
         # Handle validation errors with more specific error messages

@@ -15,6 +15,14 @@ from .loader import get_projects_root
 EXAMPLE_PROJECT_NAME = "example"
 
 
+def is_example_project(name: str) -> bool:
+    """Return True if the given project name is the built-in example project."""
+    try:
+        return (name or "").strip().lower() == EXAMPLE_PROJECT_NAME
+    except Exception:
+        return False
+
+
 def get_example_config() -> Dict[str, Any]:
     """
     Get the default configuration for the example project.
@@ -34,7 +42,7 @@ def get_example_config() -> Dict[str, Any]:
         },
         "population": {
             "type": "file",
-            "file": "data/population/example_las_palmas_population.tif",
+            "file": "data/population/GHS_POP_E2020_GLOBE_R2022A_54009_100_V1_0_R6_C17.tif",
         },
         "pois": {"type": "file", "file": "data/pois/osm_destination_definitions.csv"},
         "network": {
@@ -75,6 +83,92 @@ building,residential
 """
 
 
+def ensure_example_data(example_dir: Path) -> dict:
+    """Ensure example project's data files and folders exist by copying from repo-level data.
+
+    Idempotent: creates missing directories and copies only if destination files are missing.
+
+    Returns a summary dict with copied/existing counts for basic diagnostics.
+    """
+    summary = {"copied": [], "existing": []}
+    # Get the data directory from core config
+    from . import get_settings
+
+    settings = get_settings()
+    data_dir_root = settings.core.data_dir
+
+    # Create project directory structure (idempotent)
+    data_dir = example_dir / "data"
+    (data_dir / "osm").mkdir(parents=True, exist_ok=True)
+    (data_dir / "population").mkdir(parents=True, exist_ok=True)
+    (data_dir / "regions").mkdir(parents=True, exist_ok=True)
+    (data_dir / "pois").mkdir(parents=True, exist_ok=True)
+    (example_dir / "output").mkdir(parents=True, exist_ok=True)
+
+    import shutil
+
+    # OSM extract
+    osm_filename = "example_las_palmas_2023_osm_20230221.pbf"
+    osm_source = data_dir_root / "osm" / osm_filename
+    osm_dest = data_dir / "osm" / osm_filename
+    if osm_source.exists() and not osm_dest.exists():
+        shutil.copy2(osm_source, osm_dest)
+        print(f"ℹ️ example data: copied OSM -> {osm_dest}")
+        summary["copied"].append(str(osm_dest))
+    else:
+        print(f"ℹ️ example data: OSM present -> {osm_dest}")
+        summary["existing"].append(str(osm_dest))
+
+    # Population raster: prefer modern filename, fallback to legacy
+    modern_pop = "GHS_POP_E2020_GLOBE_R2022A_54009_100_V1_0_R6_C17.tif"
+    legacy_pop = "GHS_POP_E2020_GLOBE_R2022A_54009_100_V1_0_R6_C17.tif"
+    pop_source = None
+    if (data_dir_root / "population" / modern_pop).exists():
+        pop_source = data_dir_root / "population" / modern_pop
+        pop_dest = data_dir / "population" / modern_pop
+    else:
+        pop_source = data_dir_root / "population" / legacy_pop
+        pop_dest = data_dir / "population" / legacy_pop
+
+    if pop_source.exists() and not pop_dest.exists():
+        shutil.copy2(pop_source, pop_dest)
+        print(f"ℹ️ example data: copied population -> {pop_dest}")
+        summary["copied"].append(str(pop_dest))
+    else:
+        print(f"ℹ️ example data: population present -> {pop_dest}")
+        summary["existing"].append(str(pop_dest))
+
+    # Region boundary
+    region_filename = "example_las_palmas_region.geojson"
+    region_source = data_dir_root / "regions" / region_filename
+    region_dest = data_dir / "regions" / region_filename
+    if region_source.exists() and not region_dest.exists():
+        shutil.copy2(region_source, region_dest)
+        print(f"ℹ️ example data: copied region -> {region_dest}")
+        summary["copied"].append(str(region_dest))
+    else:
+        print(f"ℹ️ example data: region present -> {region_dest}")
+        summary["existing"].append(str(region_dest))
+
+    # POI definitions (fallback to embedded CSV if source missing)
+    pois_filename = "osm_destination_definitions.csv"
+    pois_source = data_dir_root / "pois" / pois_filename
+    pois_dest = data_dir / "pois" / pois_filename
+    if pois_source.exists() and not pois_dest.exists():
+        shutil.copy2(pois_source, pois_dest)
+        print(f"ℹ️ example data: copied POIs -> {pois_dest}")
+        summary["copied"].append(str(pois_dest))
+    elif not pois_dest.exists():
+        pois_dest.write_text(get_example_pois_csv_content())
+        print(f"ℹ️ example data: wrote fallback POIs -> {pois_dest}")
+        summary["copied"].append(str(pois_dest))
+    else:
+        print(f"ℹ️ example data: POIs present -> {pois_dest}")
+        summary["existing"].append(str(pois_dest))
+
+    return summary
+
+
 def initialize_example_project() -> bool:
     """
     Initialize the example project if it doesn't exist.
@@ -88,54 +182,9 @@ def initialize_example_project() -> bool:
     projects_root = get_projects_root()
     example_dir = projects_root / EXAMPLE_PROJECT_NAME
 
-    # Check if example project already exists
-    if example_dir.exists():
-        return False
-
+    # Create/ensure filesystem structure exists and data files are present
     try:
-        # Get the data directory from core config
-        from . import get_settings
-
-        settings = get_settings()
-        data_dir_root = settings.core.data_dir
-
-        # Create project directory structure
-        data_dir = example_dir / "data"
-        (data_dir / "osm").mkdir(parents=True, exist_ok=True)
-        (data_dir / "population").mkdir(parents=True, exist_ok=True)
-        (data_dir / "regions").mkdir(parents=True, exist_ok=True)
-        (data_dir / "pois").mkdir(parents=True, exist_ok=True)
-        (example_dir / "output").mkdir(parents=True, exist_ok=True)
-
-        # Copy actual data files from data directory
-        import shutil
-
-        # Copy OSM extract
-        osm_source = data_dir_root / "osm" / "example_las_palmas_2023_osm_20230221.pbf"
-        osm_dest = data_dir / "osm" / "example_las_palmas_2023_osm_20230221.pbf"
-        if osm_source.exists():
-            shutil.copy2(osm_source, osm_dest)
-
-        # Copy population raster
-        pop_source = data_dir_root / "population" / "example_las_palmas_population.tif"
-        pop_dest = data_dir / "population" / "example_las_palmas_population.tif"
-        if pop_source.exists():
-            shutil.copy2(pop_source, pop_dest)
-
-        # Copy region boundary
-        region_source = data_dir_root / "regions" / "example_las_palmas_region.geojson"
-        region_dest = data_dir / "regions" / "example_las_palmas_region.geojson"
-        if region_source.exists():
-            shutil.copy2(region_source, region_dest)
-
-        # Copy POI definitions
-        pois_source = data_dir_root / "pois" / "osm_destination_definitions.csv"
-        pois_dest = data_dir / "pois" / "osm_destination_definitions.csv"
-        if pois_source.exists():
-            shutil.copy2(pois_source, pois_dest)
-        else:
-            # Fallback to sample content if source doesn't exist
-            pois_dest.write_text(get_example_pois_csv_content())
+        ensure_example_data(example_dir)
 
         # Write config.yaml
         config_path = example_dir / "config.yaml"
@@ -143,9 +192,10 @@ def initialize_example_project() -> bool:
 
         import yaml
 
-        config_path.write_text(
-            yaml.safe_dump(config_content, sort_keys=False, allow_unicode=True)
-        )
+        if not config_path.exists():
+            config_path.write_text(
+                yaml.safe_dump(config_content, sort_keys=False, allow_unicode=True)
+            )
 
         # Create README.md
         readme_content = """# Example Project - Las Palmas
@@ -162,7 +212,7 @@ This example project comes pre-populated with actual Las Palmas data:
 - **Source**: Pre-loaded for demonstration
 
 ### Population Data
-- **File**: `data/population/example_las_palmas_population.tif`
+- **File**: `data/population/GHS_POP_E2020_GLOBE_R2022A_54009_100_V1_0_R6_C17.tif`
 - **Description**: Population density raster for Las Palmas
 - **Format**: GeoTIFF (.tif)
 
@@ -193,7 +243,7 @@ example/
 │   ├── osm/
 │   │   └── example_las_palmas_2023_osm_20230221.pbf  # OSM extract (pre-loaded)
 │   ├── population/
-│   │   └── example_las_palmas_population.tif  # Population raster (pre-loaded)
+│   │   └── GHS_POP_E2020_GLOBE_R2022A_54009_100_V1_0_R6_C17.tif  # Population raster (pre-loaded)
 │   ├── regions/
 │   │   └── example_las_palmas_region.geojson  # Region boundary (pre-loaded)
 │   └── pois/
@@ -216,52 +266,56 @@ This example project is fully functional and ready for immediate use. No additio
 """
 
         readme_path = example_dir / "README.md"
-        readme_path.write_text(readme_content)
+        if not readme_path.exists():
+            readme_path.write_text(readme_content)
 
-        # Ensure a corresponding DB row exists (idempotent)
+        # Ensure a corresponding DB row exists (idempotent, MUST succeed)
+        from ghsci.spatial.storage.connection_manager import (
+            configure_connection,
+            execute_write,
+        )
+
+        from .core_config import CoreConfig
+        from .loader import (
+            get_active_project,
+            get_project_id_by_name,
+            set_active_project,
+        )
+
+        core = CoreConfig()
+        configure_connection(
+            "projects",
+            db_url=str(core.db_url),
+            max_memory="2GB",
+            threads=2,
+            auto_load_spatial=True,
+        )
+
+        example_id = get_project_id_by_name(EXAMPLE_PROJECT_NAME)
+        if not example_id:
+            example_id = str(uuid.uuid4())
+            execute_write(
+                """
+                INSERT INTO projects (id, name, description, created_at)
+                VALUES (?, ?, ?, now())
+                """,
+                (
+                    example_id,
+                    EXAMPLE_PROJECT_NAME,
+                    "Example project (Las Palmas)",
+                ),
+                name="projects",
+            )
+        # Set active project only if no active project is currently configured
         try:
-            from ghsci.spatial.storage.connection_manager import (
-                configure_connection,
-                execute,
-                execute_write,
-            )
-
-            from .core_config import CoreConfig
-            from .loader import get_project_id_by_name, set_active_project
-
-            core = CoreConfig()
-            configure_connection(
-                "projects",
-                db_url=str(core.db_url),
-                max_memory="2GB",
-                threads=2,
-                auto_load_spatial=True,
-            )
-
-            example_id = get_project_id_by_name(EXAMPLE_PROJECT_NAME)
-            if not example_id:
-                example_id = str(uuid.uuid4())
-                execute_write(
-                    """
-                    INSERT INTO projects (id, name, description, created_at)
-                    VALUES (?, ?, ?, now())
-                    """,
-                    (
-                        example_id,
-                        EXAMPLE_PROJECT_NAME,
-                        "Example project (Las Palmas)",
-                    ),
-                    name="projects",
-                )
+            current_active = get_active_project()
+        except Exception:
+            current_active = None
+        if not current_active:
             set_active_project(example_id)
-        except Exception as e:
-            print(f"WARNING: Failed to create DB entry for example project: {e}")
 
         return True
 
     except Exception as e:
-        # Log error but don't fail the application startup
-        import logging
-
-        logging.getLogger(__name__).error(f"Failed to initialize example project: {e}")
-        return False
+        # Fail hard: surface the error to the caller to block startup
+        raise RuntimeError(f"Failed to initialize example project: {e}") from e

@@ -50,9 +50,21 @@ export function LayerSelector({
   useEffect(() => {
     // Only auto-select if nothing is currently selected and we have results
     if (!selectedIndicatorId && results.length > 0) {
+      // Filter out any results that might be stale (no job_id or invalid paths)
+      const validResults = results.filter(result =>
+        result.job_id &&
+        result.path &&
+        result.path.trim() !== ''
+      );
+
+      if (validResults.length === 0) {
+        console.warn('No valid results found for auto-selection');
+        return;
+      }
+
       const availableIndicators = Array.from(
         new Set(
-          results
+          validResults
             .map(result => getIndicatorIdFromPath(result.path))
             .filter((id): id is string => id !== null)
         )
@@ -63,7 +75,7 @@ export function LayerSelector({
         setSelectedIndicatorId(firstIndicator);
 
         // Find the matching result and trigger layer change
-        const matchingResult = results.find(result => {
+        const matchingResult = validResults.find(result => {
           const resultIndicatorId = getIndicatorIdFromPath(result.path);
           return resultIndicatorId === firstIndicator;
         });
@@ -88,8 +100,15 @@ export function LayerSelector({
         return;
       }
 
+      // Filter valid results first
+      const validResults = results.filter(result =>
+        result.job_id &&
+        result.path &&
+        result.path.trim() !== ''
+      );
+
       // Find the matching result for the selected indicator
-      const matchingResult = results.find(result => {
+      const matchingResult = validResults.find(result => {
         const resultIndicatorId = getIndicatorIdFromPath(result.path);
         return resultIndicatorId === indicatorId;
       });

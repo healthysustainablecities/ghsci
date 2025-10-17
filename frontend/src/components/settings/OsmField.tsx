@@ -21,11 +21,10 @@ interface RjsfFieldProps {
 
 export default function OsmField({ formData, onChange, formContext, schema }: RjsfFieldProps) {
   // Use stable getter from formContext to avoid stale/undefined formData issues in RJSF
-  const osmFromContext = typeof formContext?.getOsmData === 'function' ? formContext.getOsmData() : undefined;
-  const effectiveFormData = formData || osmFromContext;
+  const effectiveFormData = formData;
   const activeProject: string | undefined = formContext?.activeProject || undefined;
 
-  const [type, setType] = useState<'file' | 'overpass'>('file');
+  const [type, setType] = useState<'file' | 'overpass'>(effectiveFormData?.type ?? 'overpass');
   const [osmFile, setOsmFile] = useState<string>('');
   const userInteractedRef = useRef(false);
 
@@ -41,7 +40,7 @@ export default function OsmField({ formData, onChange, formContext, schema }: Rj
       return;
     }
 
-    setType(effectiveFormData.type || 'file');
+    setType(effectiveFormData.type || 'overpass');
 
     // Initialize based on type
     if (effectiveFormData.type === 'file' && typeof effectiveFormData.file === 'string') {

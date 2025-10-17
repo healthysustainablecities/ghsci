@@ -58,21 +58,20 @@ export class SSEClient {
   private isConnecting = false;
 
   constructor(config: Partial<SSEClientConfig> = {}) {
-    // Determine sensible default base URL
-    // Priority: explicit config → env → relative (same origin/proxy) → localhost
+    // Determine default base URL: prefer explicit config, else 8000
     const envBase = (typeof import.meta !== 'undefined' && (import.meta as any).env)
       ? ((import.meta as any).env.VITE_API_BASE_URL || (import.meta as any).env.VITE_API_BASE)
       : undefined;
     const resolvedBase = typeof config.baseUrl === 'string' && config.baseUrl.length > 0
       ? config.baseUrl
-      : (envBase || (typeof window !== 'undefined' ? '' : 'http://localhost:8000'));
+      : (envBase || 'http://localhost:8000');
 
     this.config = {
       baseUrl: resolvedBase,
       reconnectDelay: config.reconnectDelay || 1000, // More reasonable initial retry
       maxReconnectDelay: config.maxReconnectDelay || 10000, // Higher max delay
       maxReconnectAttempts: config.maxReconnectAttempts || 20, // More attempts
-      heartbeatTimeout: config.heartbeatTimeout || 30000, // Shorter heartbeat timeout
+      heartbeatTimeout: config.heartbeatTimeout || 60000, // Allow > server heartbeat
       connectionTimeout: config.connectionTimeout || 15000, // Longer connection timeout
     };
 
@@ -242,10 +241,12 @@ export class SSEClient {
     this.updateConnectionState('connecting');
 
     // Use specific job IDs for targeted events
-    const path = `/api/v1/sse/jobs/stream?job_id=all&last_event_id=0`;
-    const url = this.config.baseUrl
-      ? `${this.config.baseUrl.replace(/\/$/, '')}${path}`
-      : path; // relative URL to leverage same-origin/proxy
+    // Check if baseUrl already contains /api/v1 to avoid duplication
+    const baseUrl = this.config.baseUrl?.replace(/\/$/, '') || 'http://localhost:8000';
+    const path = baseUrl.includes('/api/v1')
+      ? `/sse/jobs/stream?job_id=all&last_event_id=0`
+      : `/api/v1/sse/jobs/stream?job_id=all&last_event_id=0`;
+    const url = `${baseUrl}${path}`;
 
     if (import.meta.env.DEV) {
       console.log('🔌 SSEClient: Connecting to:', url);
@@ -270,11 +271,7 @@ export class SSEClient {
     try {
       await fetchEventSource(url, {
         method: 'GET',
-        headers: {
-          'Accept': 'text/event-stream',
-          'Cache-Control': 'no-cache',
-          'Connection': 'keep-alive',
-        },
+        // Avoid non-simple request headers to prevent CORS preflight
         mode: 'cors',
         signal: currentAbortController.signal,
 
@@ -340,6 +337,16 @@ export class SSEClient {
           if (self.connectionTimeoutTimer) {
             clearTimeout(self.connectionTimeoutTimer);
             self.connectionTimeoutTimer = null;
+          }
+
+          // Treat 503 (server shutting down) as terminal: disconnect and do not reconnect
+          if (response.status === 503) {
+            if (import.meta.env.DEV) {
+              console.warn('🔌 SSEClient: Server shutting down (503). Disconnecting without retry.');
+            }
+            self.isShuttingDown = true;
+            self.disconnect();
+            return; // Stop open handler
           }
 
           if (response.ok) {
@@ -595,9 +602,11 @@ export class SSEClient {
 
 export const sseClient = new SSEClient();
 
-// Clean up on page unload
+// Clean up on page unload and pagehide (covers bfcache on mobile)
 if (typeof window !== 'undefined') {
-  window.addEventListener('beforeunload', () => {
-    sseClient.destroy();
-  });
+  const cleanup = () => {
+    try { sseClient.destroy(); } catch {}
+  };
+  window.addEventListener('beforeunload', cleanup);
+  window.addEventListener('pagehide', cleanup);
 }

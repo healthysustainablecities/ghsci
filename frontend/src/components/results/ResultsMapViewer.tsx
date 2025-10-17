@@ -18,7 +18,8 @@ import {
     Stack,
     Typography,
 } from '@mui/material';
-import React, { useMemo, useRef, useState } from 'react';
+import { useTheme } from '@mui/material/styles';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     getBoundsApiV1TilesBoundsGet,
     getInfoApiV1TilesInfoGet
@@ -35,136 +36,129 @@ import { ColorMapControl } from './controls/ColorMapControl';
 import { LayerSelector } from './controls/LayerSelector';
 import { OpacityControl } from './controls/OpacityControl';
 
+// Map controls
+import { FitToBoundsControl } from '../../spatial/controls/FitToBoundsControl';
+
 // Legend component
 import { MapLegend, type MapLegendLayer } from './MapLegend';
 
 // Hooks and utilities
 import type { ResultItem } from '../../generated/api';
+import { useActiveProjectName } from '../../hooks/useActiveProjectName';
 import { useCurrentRegion } from '../../hooks/useCurrentRegion';
+import { useProjectTransition } from '../../hooks/useProjectTransition';
 import { createAutoStylingConfig } from '../../utils/LayerStylingConfig';
 import type { ColormapName } from '../common/colormaps';
-import { useIndicators, useResultsData, type SelectedLayer } from './hooks';
+import { useIndicators, type SelectedLayer } from './hooks';
+
+/**
+ * Determine if layer is raster based on file extension
+ */
+const isRasterLayer = (path: string): boolean => {
+  const lower = path.toLowerCase();
+  return lower.endsWith('.tif') || lower.endsWith('.tiff') || lower.endsWith('.geotiff');
+};
 
 export interface ResultsMapViewerProps {
   /** Base URL for API requests */
   baseApiUrl: string;
-  /** Available results data - if not provided, will fetch from API */
-  results?: ResultItem[];
-  /** Job ID to filter results by */
+  /** Task ID to filter results by */
   jobId?: string | null;
-  /** Initially selected layer (optional) */
-  initialSelectedLayer?: SelectedLayer;
+  /** Pre-fetched results to render (preferred). If provided, component will not fetch. */
+  results?: ResultItem[];
   /** Show layer controls (default: true) */
   showControls?: boolean;
   /** Show legend (default: true) */
   showLegend?: boolean;
-  /** Legend position */
-  legendPosition?:
-    | 'top-left'
-    | 'top-right'
-    | 'bottom-left'
-    | 'bottom-right'
-    | 'top-center'
-    | 'bottom-center';
-  /** Enable collapsible legend */
-  collapsibleLegend?: boolean;
-  /** Show layer names in legend */
-  showLayerNames?: boolean;
   /** Component height */
   height?: number | string;
 }
 
 export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
   baseApiUrl,
-  results: providedResults,
   jobId,
-  initialSelectedLayer,
+  results: providedResults,
   showControls = true,
   showLegend = true,
-  legendPosition = 'top-right',
-  collapsibleLegend = true,
-  showLayerNames = true,
   height = 600,
 }) => {
+  // Get MUI theme for button styling
+  const theme = useTheme();
+
   // Layer state
-  const [selectedLayer, setSelectedLayer] = useState<SelectedLayer | null>(
-    initialSelectedLayer || null
-  );
-  const [mapRef, setMapRef] = useState<MapContainerRef | null>(null);
+  const [selectedLayer, setSelectedLayer] = useState<SelectedLayer | null>(null);
+  const { isTransitioning } = useProjectTransition();
+  const activeProject = useActiveProjectName();
 
-  // Helper method to fit map to bounds
-  const fitMapToBounds = React.useCallback((bounds: [number, number, number, number]) => {
-    if (!mapRef) {
-      console.warn('Map reference not available for bounds fitting');
-      return;
+  // Cache for bounds by taskId to avoid redundant API calls
+  const boundsCache = useRef<Map<string, [[number, number], [number, number]]>>(new Map());
+
+  // Helper function to fit map to bounds (used by both manual and automatic fitting)
+  const fitMapToBounds = useCallback((bounds: [[number, number], [number, number]]) => {
+    if (!mapRef.current) return;
+    mapRef.current.fitTo({ bounds }, {
+      padding: 24,
+      duration: 1000
+    });
+  }, []);
+
+  // Handler to manually fit to current layer bounds
+  const handleFitToLayer = useCallback(() => {
+    if (!selectedLayer) return;
+    const cachedBounds = boundsCache.current.get(selectedLayer.jobId);
+    if (cachedBounds) {
+      fitMapToBounds(cachedBounds);
     }
+  }, [selectedLayer, fitMapToBounds]);
 
-    const mapBounds: [[number, number], [number, number]] = [
-      [bounds[0], bounds[1]], // [west, south]
-      [bounds[2], bounds[3]], // [east, north]
-    ];
+  // Create MapLibre control for fit-to-bounds button (overlaid on map)
+  const fitToBoundsControl = useMemo(() => {
+    if (!selectedLayer) return [];
 
-    console.log('Fitting map to computed bounds:', mapBounds);
-
-    // Try multiple times with increasing delays to ensure map is ready
-    const tryFitBounds = (attempt = 1) => {
-      try {
-        const map = mapRef.getMap();
-        if (map) {
-          map.fitBounds(mapBounds, {
-            padding: 50,
-            duration: 1000,
-          });
-          console.log('Map bounds fitted successfully on attempt', attempt);
-        } else if (attempt < 5) {
-          console.log(`Map not ready, retrying in ${attempt * 100}ms (attempt ${attempt})`);
-          const timeoutId = setTimeout(() => tryFitBounds(attempt + 1), attempt * 100);
-          // Store timeout ID for potential cleanup (though React will handle it on unmount)
-          return timeoutId;
-        } else {
-          console.error('Map reference is null after 5 attempts');
+    return [{
+      control: new FitToBoundsControl({
+        onFit: handleFitToLayer,
+        theme: {
+          backgroundColor: theme.palette.mode === 'dark'
+            ? 'rgba(30, 30, 30, 0.95)'
+            : 'rgba(255, 255, 255, 0.95)',
+          iconColor: theme.palette.mode === 'dark'
+            ? 'rgba(255, 255, 255, 0.87)'
+            : 'rgba(0, 0, 0, 0.87)',
+          hoverBackgroundColor: theme.palette.mode === 'dark'
+            ? 'rgba(40, 40, 40, 1)'
+            : 'rgba(255, 255, 255, 1)'
         }
-      } catch (error) {
-        console.error('Failed to fit map bounds:', error);
-      }
-      return null;
-    };
+      }),
+      position: 'top-right' as const
+    }];
+  }, [selectedLayer, handleFitToLayer, theme.palette.mode]);
 
-    return tryFitBounds();
-  }, [mapRef]);
   const [isLayerLoading, setIsLayerLoading] = useState(false);
   // UI state: raster opacity (0..1)
   const [rasterOpacity, setRasterOpacity] = useState<number>(1.0);
   // UI state: colormap selection
   const [selectedColormap, setSelectedColormap] = useState<ColormapName>('viridis');
 
-  // Track previous layer path to avoid unnecessary bounds fitting on colormap changes
-  const previousLayerPathRef = useRef<string | null>(null);
+
+  // Map ref for imperative operations
+  const mapRef = useRef<MapContainerRef>(null);
 
   // Get current region from settings
   const { currentRegion } = useCurrentRegion();
 
-  // Data fetching
-  const {
-    results: fetchedResults,
-    isLoading,
-    error,
-  } = useResultsData({
-    region: currentRegion || undefined,
-    jobId,
-    refetchInterval: 60000,  // 60s safety net
-  });
+
+  // Data source: prefer parent-provided results; fall back to undefined which shows loading/empty states controlled here
+  const results = useMemo(() => providedResults, [providedResults]);
   const { indicatorNameById } = useIndicators();
 
-  // Use provided results or fetched results
-  const results = providedResults || fetchedResults || [];
 
 
   // State for deck.gl layers (needed for async layer creation)
   const [deckLayers, setDeckLayers] = useState<Layer[]>([]);
 
   // Create deck.gl layers directly based on the selected layer
-  React.useEffect(() => {
+  useEffect(() => {
     if (!selectedLayer) {
       setDeckLayers([]);
       setIsLayerLoading(false);
@@ -173,14 +167,9 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
 
     // Set loading state when colormap changes
     setIsLayerLoading(true);
-    console.log('🔄 Layer recreation triggered:', { selectedLayer: selectedLayer?.jobId, selectedColormap });
 
     // Determine layer type based on file extension
-    const path = selectedLayer.result.path.toLowerCase();
-    const isRasterFile =
-      path.endsWith('.tif') ||
-      path.endsWith('.tiff') ||
-      path.endsWith('.geotiff');
+    const isRasterFile = isRasterLayer(selectedLayer.result.path);
 
     if (isRasterFile) {
       // Import and use RasterLayerController dynamically
@@ -206,58 +195,51 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
               url: selectedLayer.result.path
             });
 
-            const toNum = (v: any): number | undefined => {
+            const toNum = (v: unknown): number | undefined => {
               const n = typeof v === 'string' ? Number(v) : v;
               return typeof n === 'number' && isFinite(n) ? n : undefined;
             };
 
-            const pickRescale = (
-              obj: any
-            ): { vmin?: number; vmax?: number } => {
+            const pickRescale = (obj: unknown): { vmin?: number; vmax?: number } => {
               if (!obj || typeof obj !== 'object') return {};
-              // Prefer explicit statistics object when present (our backend returns this shape)
-              const statsObj = obj.statistics ?? obj.stats;
+              const objRecord = obj as Record<string, unknown>;
+              const statsObj = objRecord.statistics ?? objRecord.stats;
 
-              const extractFrom = (
-                s: any
-              ): { vmin?: number; vmax?: number } => {
+              const extractFrom = (s: unknown): { vmin?: number; vmax?: number } => {
                 if (!s || typeof s !== 'object') return {};
-                const pAny = s.percentiles ?? s.p ?? {};
-                const pairs: Array<[any, any]> = [
-                  [pAny?.p2, pAny?.p98],
-                  [pAny?.['2'], pAny?.['98']],
-                  [pAny?.[2], pAny?.[98]],
-                  [s?.p2, s?.p98],
+                const sRecord = s as Record<string, unknown>;
+                const pAny = sRecord.percentiles ?? sRecord.p ?? {};
+                const pRecord = pAny as Record<string, unknown>;
+                const pairs: Array<[unknown, unknown]> = [
+                  [pRecord?.p2, pRecord?.p98],
+                  [pRecord?.['2'], pRecord?.['98']],
+                  [pRecord?.[2], pRecord?.[98]],
+                  [sRecord?.p2, sRecord?.p98],
                 ];
                 for (const [lo, hi] of pairs) {
                   const loN = toNum(lo);
                   const hiN = toNum(hi);
-                  if (loN != null && hiN != null)
-                    return { vmin: loN, vmax: hiN };
+                  if (loN != null && hiN != null) return { vmin: loN, vmax: hiN };
                 }
-                const minN = toNum(s?.min);
-                const maxN = toNum(s?.max);
-                if (minN != null && maxN != null)
-                  return { vmin: minN, vmax: maxN };
+                const minN = toNum(sRecord?.min);
+                const maxN = toNum(sRecord?.max);
+                if (minN != null && maxN != null) return { vmin: minN, vmax: maxN };
                 return {};
               };
 
-              // 1) Try info.statistics directly
               const fromStats = extractFrom(statsObj);
-              if (fromStats.vmin != null && fromStats.vmax != null)
-                return fromStats;
+              if (fromStats.vmin != null && fromStats.vmax != null) return fromStats;
 
-              // 2) Try array-like shapes (some backends return statistics[0] or bands[0])
-              const s0 =
-                obj.statistics?.[0] ?? obj.bands?.[0] ?? obj.stats ?? obj;
+              const s0 = (objRecord.statistics as unknown[])?.[0] ??
+                         (objRecord.bands as unknown[])?.[0] ??
+                         objRecord.stats ??
+                         objRecord;
               const fromS0 = extractFrom(s0);
               if (fromS0.vmin != null && fromS0.vmax != null) return fromS0;
 
-              // 3) Finally, try direct fields on the root object
-              const rootMin = toNum(obj?.min);
-              const rootMax = toNum(obj?.max);
-              if (rootMin != null && rootMax != null)
-                return { vmin: rootMin, vmax: rootMax };
+              const rootMin = toNum(objRecord?.min);
+              const rootMax = toNum(objRecord?.max);
+              if (rootMin != null && rootMax != null) return { vmin: rootMin, vmax: rootMax };
 
               return {};
             };
@@ -278,7 +260,7 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
             } else {
               // Using rescale values
             }
-          } catch (err) {
+          } catch {
             // Tiles/info fetch failed; proceeding without fixed rescale
           }
 
@@ -288,7 +270,7 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
               setIsLayerLoading(isLoading);
             },
           });
-          const config: any = {
+          const config = {
             id: `raster-${selectedLayer.jobId}-${selectedColormap}`, // Include colormap in ID to force new layer
             type: 'raster' as const,
             visible: true,
@@ -301,61 +283,45 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
               ? { rescale: { min: vmin, max: vmax } }
               : {}),
           };
-          console.log('🎨 Raster config with colormap:', { colormap: config.colormap, path: config.path });
 
           // For colormap changes, always recreate layers to ensure visual update
           const layers = controller.createDeckLayers(config);
-          console.log('🎨 Created new layers with colormap:', selectedColormap, 'Layer count:', layers.length);
           setDeckLayers(layers);
-          console.log('✅ Raster layers created successfully with colormap:', selectedColormap);
 
-          // Only fit bounds if this is a new layer (not just a colormap change)
-          const isNewLayer = previousLayerPathRef.current !== selectedLayer.result.path;
-          previousLayerPathRef.current = selectedLayer.result.path;
+          // Check cache first
+          const cachedBounds = boundsCache.current.get(selectedLayer.jobId);
 
-          if (isNewLayer) {
-            // Fetch bounds and auto-fit to raster data
+          if (cachedBounds) {
+            // Use cached bounds immediately
+            setIsLayerLoading(false);
+          } else {
+            // Fetch bounds and cache them
             getBoundsApiV1TilesBoundsGet({
               url: selectedLayer.result.path
             })
-              .then((boundsData: any) => {
+              .then((boundsData: unknown) => {
+                const data = boundsData as { west?: number; south?: number; east?: number; north?: number };
                 if (
-                  mapRef &&
-                  boundsData.west !== undefined &&
-                  boundsData.south !== undefined &&
-                  boundsData.east !== undefined &&
-                  boundsData.north !== undefined
+                  data.west !== undefined &&
+                  data.south !== undefined &&
+                  data.east !== undefined &&
+                  data.north !== undefined
                 ) {
                   const bounds: [[number, number], [number, number]] = [
-                    [boundsData.west, boundsData.south],
-                    [boundsData.east, boundsData.north],
+                    [data.west, data.south],
+                    [data.east, data.north],
                   ];
+                  boundsCache.current.set(selectedLayer.jobId, bounds);
 
-                  setTimeout(() => {
-                    try {
-                      const map = mapRef.getMap();
-                      if (map) {
-                        map.fitBounds(bounds, {
-                          padding: 50,
-                          duration: 1000,
-                        });
-                      }
-                    } catch (error) {
-                      console.error('Failed to fit bounds:', error);
-                    }
-                  }, 100);
+                  // Auto-fit to bounds after they're loaded
+                  fitMapToBounds(bounds);
                 }
-                // Reset loading state after successful layer creation
                 setIsLayerLoading(false);
               })
-              .catch(error => {
-                console.error('❌ Failed to fetch bounds:', error);
+              .catch((err: Error) => {
+                console.error('❌ Failed to fetch bounds:', err);
                 setIsLayerLoading(false);
               });
-          } else {
-            // Same layer, just colormap change - reset loading state without fitting bounds
-            console.log('🔄 Same layer, skipping bounds fitting for colormap change');
-            setIsLayerLoading(false);
           }
         })
         .catch(error => {
@@ -405,10 +371,16 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
             onLoadingChange: (isLoading: boolean) => {
               setIsLayerLoading(isLoading);
             },
-            onDataLoad: (_layerId: string, _data: any, _format: string, bounds?: [number, number, number, number]) => {
-              console.log('Vector data loaded with bounds:', bounds);
+            onDataLoad: (_layerId: string, _data: unknown, _format: string, bounds?: [number, number, number, number]) => {
               if (bounds) {
-                fitMapToBounds(bounds);
+                const mapBounds: [[number, number], [number, number]] = [
+                  [bounds[0], bounds[1]], // [west, south]
+                  [bounds[2], bounds[3]], // [east, north]
+                ];
+                boundsCache.current.set(selectedLayer.jobId, mapBounds);
+
+                // Auto-fit to bounds after they're loaded
+                fitMapToBounds(mapBounds);
               }
             },
             onStyleUpdate: () => {
@@ -436,10 +408,45 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
           setIsLayerLoading(false);
         });
     }
-  }, [selectedLayer, selectedColormap]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedLayer, selectedColormap, baseApiUrl]);
+
+  // Reset selection and cached bounds only when the project actually changes
+  const prevProjectRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!activeProject) return;
+    const prev = prevProjectRef.current;
+    if (prev && prev !== activeProject) {
+      setSelectedLayer(null);
+      boundsCache.current.clear();
+    }
+    prevProjectRef.current = activeProject;
+  }, [activeProject]);
+
+  // Clear on transition start (rising edge) only
+  const prevTransitioningRef = useRef<boolean>(false);
+  useEffect(() => {
+    const wasTransitioning = prevTransitioningRef.current;
+    if (!wasTransitioning && isTransitioning) {
+      setSelectedLayer(null);
+      boundsCache.current.clear();
+    }
+    prevTransitioningRef.current = isTransitioning;
+  }, [isTransitioning]);
+
+  // Auto-fit map to layer bounds when layer is selected
+  useEffect(() => {
+    if (!selectedLayer || !mapRef.current) return;
+
+    // Check if bounds are already cached
+    const cachedBounds = boundsCache.current.get(selectedLayer.jobId);
+    if (cachedBounds) {
+      fitMapToBounds(cachedBounds);
+    }
+  }, [selectedLayer, fitMapToBounds]);
 
   // Live-update opacity without recreating the layer when possible
-  React.useEffect(() => {
+  useEffect(() => {
     if (!selectedLayer) return;
 
     // Only update opacity, don't recreate layers
@@ -448,7 +455,7 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
 
       return prev.map(l => {
         if (l.id.includes(selectedLayer.jobId)) {
-          return (l as any).clone({ opacity: rasterOpacity });
+          return l.clone({ opacity: rasterOpacity }) as Layer;
         }
         return l;
       });
@@ -458,11 +465,7 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
   // Legend layers - simplified without layer configurations
   const legendLayers = useMemo((): MapLegendLayer[] => {
     if (!selectedLayer) return [];
-    const path = selectedLayer.result.path.toLowerCase();
-    const isRasterFile =
-      path.endsWith('.tif') ||
-      path.endsWith('.tiff') ||
-      path.endsWith('.geotiff');
+    const isRasterFile = isRasterLayer(selectedLayer.result.path);
 
     return [
       {
@@ -474,28 +477,50 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
     ];
   }, [selectedLayer]);
 
+  if (isTransitioning || !activeProject) {
+    return (
+      <Box
+        sx={{
+          height,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Alert severity="info">Preparing view...</Alert>
+      </Box>
+    );
+  }
+
   // Map component
   const mapComponent = (
     <Box sx={{ flex: 1, position: 'relative', minHeight: 0 }}>
-      <MapContainer
-        ref={setMapRef}
-        height="100%"
-        layers={deckLayers}
-        // Set initial center to exact raster data center
-        center={[-15.46125371533292, 28.10291354528764]}
-        zoom={11}
-        interactions={{
-          dragPan: true,
-          scrollZoom: true,
-          dragRotate: true,
-          keyboard: true,
-          doubleClickZoom: true,
-          touchZoomRotate: true,
-        }}
-        onError={(error: unknown) => {
-          console.error('Map error:', error);
-        }}
-      />
+      <Box sx={{
+        height: '100%',
+        '& *': {
+          transition: 'none !important',
+          animation: 'none !important',
+        }
+      }}>
+        <MapContainer
+          ref={mapRef}
+          height="100%"
+          layers={deckLayers}
+          zoom={11}
+          controls={fitToBoundsControl}
+          interactions={{
+            dragPan: true,
+            scrollZoom: true,
+            dragRotate: true,
+            keyboard: true,
+            doubleClickZoom: true,
+            touchZoomRotate: true,
+          }}
+          onError={(error: unknown) => {
+            console.error('Map error:', error);
+          }}
+        />
+      </Box>
 
       {/* Minimal loading overlay */}
       <Backdrop
@@ -519,9 +544,9 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
       {showLegend && (
         <MapLegend
           layers={legendLayers}
-          position={legendPosition}
-          collapsible={collapsibleLegend}
-          showLayerNames={showLayerNames}
+          position="top-right"
+          collapsible={true}
+          showLayerNames={true}
         />
       )}
     </Box>
@@ -577,10 +602,7 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
                   onChange={setSelectedColormap}
                   size="small"
                   fullWidth
-                  disabled={!(() => {
-                    const path = selectedLayer.result.path.toLowerCase();
-                    return path.endsWith('.tif') || path.endsWith('.tiff') || path.endsWith('.geotiff');
-                  })()}
+                  disabled={!isRasterLayer(selectedLayer.result.path)}
                 />
               </Box>
             )}
@@ -603,24 +625,8 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
     </Paper>
   );
 
-  // Error state
-  if (error) {
-    return (
-      <Box
-        sx={{
-          height,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        <Alert severity="error">Error loading results: {error.message}</Alert>
-      </Box>
-    );
-  }
-
-  // Loading state
-  if (isLoading) {
+  // Loading state (when no results provided yet)
+  if (results === undefined) {
     return (
       <Box
         sx={{
@@ -636,7 +642,7 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
     );
   }
 
-  // No data state
+  // No data state → show helpful message
   if (results.length === 0) {
     return (
       <Box
@@ -645,17 +651,16 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
+          flexDirection: 'column',
+          gap: 2,
         }}
       >
-        <Alert severity="info">
-          <Typography>
-            {jobId
-              ? 'No results available yet for the selected job. Results will appear when the computation completes.'
-              : currentRegion
-                ? `No results available for region "${currentRegion}"`
-                : 'No results available'}
-          </Typography>
-        </Alert>
+        <Typography variant="h6" color="text.secondary">
+          No results available
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          Run some indicators to generate results that can be visualized here.
+        </Typography>
       </Box>
     );
   }
@@ -678,5 +683,3 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
     </Box>
   );
 };
-
-export default ResultsMapViewer;

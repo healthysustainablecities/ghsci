@@ -4,26 +4,26 @@
  * Following modern MUI v7 and UX best practices
  */
 import {
-  Add as AddIcon,
-  Assignment as AssignmentIcon,
-  CloudUpload as CloudUploadIcon,
-  Map as MapIcon,
-  PlayArrow as PlayArrowIcon,
-  Refresh as RefreshIcon,
-  SearchOff as SearchOffIcon,
-  Settings as SettingsIcon,
-  Speed as SpeedIcon,
-  Visibility as VisibilityIcon,
+    Add as AddIcon,
+    Assignment as AssignmentIcon,
+    CloudUpload as CloudUploadIcon,
+    Map as MapIcon,
+    PlayArrow as PlayArrowIcon,
+    Refresh as RefreshIcon,
+    SearchOff as SearchOffIcon,
+    Settings as SettingsIcon,
+    Speed as SpeedIcon,
+    Visibility as VisibilityIcon,
 } from '@mui/icons-material';
 import {
-  Box,
-  Button,
-  Card,
-  CardContent,
-  Container,
-  Paper,
-  Stack,
-  Typography,
+    Box,
+    Button,
+    Card,
+    CardContent,
+    Container,
+    Paper,
+    Stack,
+    Typography,
 } from '@mui/material';
 
 interface EmptyStateProps {
@@ -243,12 +243,12 @@ export function NoJobs({
   return (
     <EmptyState
       icon={<AssignmentIcon />}
-      title="No jobs found"
-      description="You don't have any analysis jobs yet. Create your first job to start analyzing spatial data and indicators."
+      title="No tasks found"
+      description="You don't have any analysis tasks yet. Create your first task to start analyzing spatial data and indicators."
       action={
         canCreate && onCreateJob
           ? {
-              label: 'Create First Job',
+              label: 'Create First Task',
               onClick: onCreateJob,
               startIcon: <AddIcon />,
             }

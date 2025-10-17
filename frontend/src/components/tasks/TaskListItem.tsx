@@ -110,13 +110,14 @@ const TaskListItemComponent: React.FC<TaskListItemProps> = ({
   indicatorName,
 }) => {
   const hasProgress = typeof job.progress === 'number';
+  // Convert progress from 0-1 range to 0-100 range for display
   const progressValue =
-    job.status === 'completed' ? 100 : hasProgress ? job.progress || 0 : 0;
+    job.status === 'completed' ? 100 : hasProgress ? Math.round((job.progress || 0) * 100) : 0;
   const progressLabel =
     job.status === 'completed'
       ? '100%'
       : hasProgress
-        ? `${Math.round(job.progress || 0)}%`
+        ? `${Math.round((job.progress || 0) * 100)}%`
         : '-';
 
   const statusIcon = getStatusIcon(job.status);

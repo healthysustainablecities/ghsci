@@ -2,6 +2,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { cancelJobApiV1JobsJobIdDelete, getListJobsApiV1JobsGetQueryKey, type JobResponse } from '../generated/api';
+import { TaskService } from '../services/TaskService';
 
 export const useJobManagement = () => {
   const queryClient = useQueryClient();
@@ -63,5 +64,7 @@ export const useJobManagement = () => {
 
   return {
     clearJobList,
+    // Temporary compatibility export to allow project switch integration to reset SSE
+    resetOnProjectSwitch: TaskService.onProjectSwitch,
   };
 };

@@ -231,7 +231,7 @@ class UserConfig(BaseSettings):
     # OSM CONFIGURATION
     # ========================================
     osm: OSMConfig = Field(
-        default_factory=OSMFileSource,
+        default_factory=OSMOverpassSource,
         title="OpenStreetMap Data",
         description="OSM data extract files for spatial analysis.",
     )

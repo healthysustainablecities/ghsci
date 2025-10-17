@@ -82,7 +82,7 @@ class JobRunner:
             logger.info(f"Job {job_id} execution was cancelled")
             raise
         except Exception as e:
-            logger.error(f"Job {job_id} failed: {e}", exc_info=True)
+            logger.error(f"Job {job_id} failed: {e}")
 
     async def start(self) -> None:
         async with self._lock:

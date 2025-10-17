@@ -3,7 +3,7 @@
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 from ghsci.api.models import ResultItem
 from ghsci.api.services.jobs_service import JobsService
@@ -99,6 +99,137 @@ class ResultsService:
             pass
 
         return results
+
+    async def list_latest(
+        self,
+        *,
+        limit_per_indicator: int = 1,
+        indicator_id: Optional[str] = None,
+    ) -> List[ResultItem]:
+        """Return the latest successful result(s) per indicator for the active project.
+
+        Args:
+            limit_per_indicator: number of recent results to return per indicator (default 1)
+            indicator_id: optional filter to a single indicator id
+
+        Returns:
+            List[ResultItem] limited to latest per indicator
+        """
+        print(
+            f"🔍 ResultsService.list_latest called with limit_per_indicator={limit_per_indicator}, indicator_id={indicator_id}"
+        )
+
+        # Helper to pick a stable artifact (path, ext, type)
+        def _pick_artifact(outputs: Dict[str, str]) -> Optional[Tuple[str, str, str]]:
+            if not outputs:
+                return None
+            # Prefer common geospatial formats in a fixed priority
+            priority = ["geotiff", "edges_parquet", "parquet", "json"]
+            # Try priority by key name, then fallback to first sorted key
+            for key in priority:
+                for k, v in outputs.items():
+                    if key in k:
+                        p = Path(v)
+                        ext = p.suffix.lstrip(".") or "unknown"
+                        type_name = self._get_file_type(ext)
+                        return str(p), ext, type_name
+            k = sorted(outputs.keys())[0]
+            p = Path(outputs[k])
+            ext = p.suffix.lstrip(".") or "unknown"
+            type_name = self._get_file_type(ext)
+            return str(p), ext, type_name
+
+        try:
+            jobs = await self.jobs_service.list_jobs()
+            print(f"🔍 Found {len(jobs)} total jobs")
+
+            # Filter to completed with outputs
+            jobs = [
+                j
+                for j in jobs
+                if getattr(j, "status", None) == "completed"
+                and getattr(j, "outputs", None)
+                and (
+                    indicator_id is None
+                    or getattr(j, "indicator_id", None) == indicator_id
+                )
+            ]
+            print(f"🔍 Found {len(jobs)} completed jobs with outputs")
+
+            # Group by indicator_id
+            by_indicator: Dict[str, List[Any]] = {}
+            for j in jobs:
+                ind = getattr(j, "indicator_id", None) or "unknown"
+                by_indicator.setdefault(ind, []).append(j)
+            print(f"🔍 Grouped by indicator: {list(by_indicator.keys())}")
+
+            results: List[ResultItem] = []
+
+            # Load indicator names (best-effort)
+            indicator_name_map: Dict[str, str] = {}
+            try:
+                from ghsci.spatial.indicators.registry import get_indicator_schema
+
+                for ind in by_indicator.keys():
+                    try:
+                        schema = get_indicator_schema(ind)
+                        indicator_name_map[ind] = schema.name
+                    except Exception:
+                        indicator_name_map[ind] = ind
+            except Exception:
+                # Fallback: use ids as names
+                indicator_name_map = {ind: ind for ind in by_indicator.keys()}
+
+            for ind, lst in by_indicator.items():
+                print(f"🔍 Processing indicator {ind} with {len(lst)} jobs")
+                # Sort descending by finishedAt to get latest first
+                lst_sorted = sorted(
+                    lst,
+                    key=lambda x: (
+                        getattr(x, "finishedAt", None)
+                        or getattr(x, "modifiedAt", None)
+                        or getattr(x, "createdAt", None)
+                    ),
+                    reverse=True,
+                )
+                take = lst_sorted[: max(1, int(limit_per_indicator))]
+                print(f"🔍 Taking {len(take)} jobs for indicator {ind}")
+                for j in take:
+                    outputs = getattr(j, "outputs", {}) or {}
+                    print(f"🔍 Job {getattr(j, 'id', 'unknown')} outputs: {outputs}")
+                    picked = _pick_artifact(outputs)
+                    if not picked:
+                        print(
+                            f"🔍 No artifact picked for job {getattr(j, 'id', 'unknown')}"
+                        )
+                        continue
+                    path, ext, type_name = picked
+                    print(f"🔍 Picked artifact: {path} (ext: {ext}, type: {type_name})")
+                    # Only include results from the current active project
+                    if not self._is_result_in_current_project(path):
+                        print(f"🔍 Artifact {path} not in current project, skipping")
+                        continue
+                    if not os.path.exists(path):
+                        print(f"🔍 Artifact {path} does not exist, skipping")
+                        continue
+
+                    result = ResultItem(
+                        job_id=getattr(j, "id", "unknown"),
+                        name=indicator_name_map.get(ind, ind),
+                        path=path,
+                        ext=ext,
+                        type=type_name,
+                        metadata=await self.get_result_metadata(path),
+                        modifiedAt=getattr(j, "finishedAt", None)
+                        or getattr(j, "modifiedAt", None),
+                    )
+                    print(f"🔍 Adding result: {result.job_id} - {result.name}")
+                    results.append(result)
+
+            print(f"🔍 Returning {len(results)} results")
+            return results
+        except Exception:
+            return []
 
     async def get_job_results(self, job_id: str) -> List[ResultItem]:
         """Get results for a specific job."""

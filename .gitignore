@@ -75,3 +75,6 @@ legacy
 
 projects/*
 frontend/coverage/*
+
+.meta.json
+frontend/REVIEW.md

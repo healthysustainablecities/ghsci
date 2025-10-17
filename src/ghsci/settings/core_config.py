@@ -120,6 +120,15 @@ class CoreConfig(BaseSettings):
         default=86400, description="Disk cache TTL in seconds (default 24 hours)"
     )
 
+    # Strict spatial processing policy
+    strict_cropping: bool = Field(
+        default=True,
+        description=(
+            "When enabled, cropping that results in empty data fails with an error. "
+            "Applies to vector, raster, and network layers."
+        ),
+    )
+
     @staticmethod
     def _project_root():
         return Path(__file__).resolve().parents[3]

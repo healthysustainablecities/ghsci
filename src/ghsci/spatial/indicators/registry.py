@@ -781,6 +781,32 @@ class LayerLoaderFactory:
         # Get network_type from query (frontend override) or settings (config default)
         network_type = query.get("network_type") or settings.user.network.network_type
 
+        # Diagnostics: report active project and region as read from project config.yaml
+        try:
+            import yaml  # type: ignore
+
+            from ghsci.settings.loader import get_active_project_name, get_projects_root
+
+            active_project = get_active_project_name()
+            if active_project:
+                projects_root = get_projects_root()
+                config_path = projects_root / active_project / "config.yaml"
+                logger.info(
+                    f"[network-service] Active project='{active_project}', config='{config_path}'"
+                )
+                if config_path.exists():
+                    with open(config_path, "r") as f:
+                        _cfg = yaml.safe_load(f) or {}
+                        _region = _cfg.get("region", {})
+                        logger.info(
+                            f"[network-service] Project region (from config): type={_region.get('type')}, "
+                            f"name={_region.get('name') or _region.get('place')}, file={_region.get('file')}, bounds={_region.get('bounds')}"
+                        )
+        except Exception as _diag_err:
+            logger.debug(
+                f"[network-service] Could not read project config for diagnostics: {_diag_err}"
+            )
+
         # Helper to avoid repeating postprocess calls
         def _load_and_postprocess(data: Any) -> Any:
             return self._postprocess(
@@ -795,19 +821,56 @@ class LayerLoaderFactory:
         # Option 1: Explicit boundary parameters in query (highest priority)
         # These come from the frontend or API caller
         if query.get("place"):
+            logger.info(
+                f"[network-service] Using query.place='{query['place']}' with network_type='{network_type}'"
+            )
             data = load_osmnx_graph(place=query["place"], network_type=network_type)
+            # Diagnostics: log node/edge counts immediately after load
+            try:
+                import networkx as nx  # type: ignore
+
+                if isinstance(data, nx.Graph):
+                    logger.info(
+                        f"[network-service] Loaded graph (query.place): nodes={data.number_of_nodes()}, edges={data.number_of_edges()}"
+                    )
+            except Exception:
+                pass
             return _load_and_postprocess(data)
 
         if query.get("geometry"):
+            logger.info(
+                f"[network-service] Using query.geometry with network_type='{network_type}'"
+            )
             data = load_osmnx_graph(
                 geometry=query["geometry"], network_type=network_type
             )
+            try:
+                import networkx as nx  # type: ignore
+
+                if isinstance(data, nx.Graph):
+                    logger.info(
+                        f"[network-service] Loaded graph (query.geometry): nodes={data.number_of_nodes()}, edges={data.number_of_edges()}"
+                    )
+            except Exception:
+                pass
             return _load_and_postprocess(data)
 
         if query.get("bounds") and query.get("crs"):
+            logger.info(
+                f"[network-service] Using query.bounds+crs with network_type='{network_type}'"
+            )
             data = load_osmnx_graph(
                 bounds=query["bounds"], crs=query["crs"], network_type=network_type
             )
+            try:
+                import networkx as nx  # type: ignore
+
+                if isinstance(data, nx.Graph):
+                    logger.info(
+                        f"[network-service] Loaded graph (query.bounds): nodes={data.number_of_nodes()}, edges={data.number_of_edges()}"
+                    )
+            except Exception:
+                pass
             return _load_and_postprocess(data)
 
         # Option 2: Fall back to region from settings
@@ -815,9 +878,21 @@ class LayerLoaderFactory:
         region_config = settings.user.region
 
         if isinstance(region_config, PlaceRegion):
+            logger.info(
+                f"[network-service] Using settings.user.region (place='{region_config.place}') with network_type='{network_type}'"
+            )
             data = load_osmnx_graph(
                 place=region_config.place, network_type=network_type
             )
+            try:
+                import networkx as nx  # type: ignore
+
+                if isinstance(data, nx.Graph):
+                    logger.info(
+                        f"[network-service] Loaded graph (settings.place): nodes={data.number_of_nodes()}, edges={data.number_of_edges()}"
+                    )
+            except Exception:
+                pass
             return _load_and_postprocess(data)
 
         elif isinstance(region_config, FileRegion):
@@ -827,17 +902,41 @@ class LayerLoaderFactory:
                 region_gdf.unary_union
             )  # Combine all geometries into single polygon
             crs = str(region_gdf.crs) if region_gdf.crs else DEFAULT_CRS
+            logger.info(
+                f"[network-service] Using settings.user.region file='{region_config.file}' (crs={crs}) with network_type='{network_type}'"
+            )
             data = load_osmnx_graph(
                 geometry=geometry, crs=crs, network_type=network_type
             )
+            try:
+                import networkx as nx  # type: ignore
+
+                if isinstance(data, nx.Graph):
+                    logger.info(
+                        f"[network-service] Loaded graph (settings.file geometry): nodes={data.number_of_nodes()}, edges={data.number_of_edges()}"
+                    )
+            except Exception:
+                pass
             return _load_and_postprocess(data)
 
         elif isinstance(region_config, BoundsRegion):
+            logger.info(
+                f"[network-service] Using settings.user.region bounds={tuple(region_config.bounds)} (crs={region_config.crs}) with network_type='{network_type}'"
+            )
             data = load_osmnx_graph(
                 bounds=tuple(region_config.bounds),
                 crs=region_config.crs,
                 network_type=network_type,
             )
+            try:
+                import networkx as nx  # type: ignore
+
+                if isinstance(data, nx.Graph):
+                    logger.info(
+                        f"[network-service] Loaded graph (settings.bounds): nodes={data.number_of_nodes()}, edges={data.number_of_edges()}"
+                    )
+            except Exception:
+                pass
             return _load_and_postprocess(data)
 
         raise ValueError(

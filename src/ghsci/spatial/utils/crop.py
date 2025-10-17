@@ -52,6 +52,18 @@ def crop_layer_to_boundary(
     if boundary_geom is None:
         return obj
 
+    # If strict is not explicitly requested by caller, use global default from settings
+    try:
+        if not strict:
+            from ghsci.settings import (
+                settings as _settings,  # lazy import to avoid cycles
+            )
+
+            strict = bool(getattr(_settings.core, "strict_cropping", True))
+    except Exception:
+        # Default to strict if settings are not available
+        strict = strict or True
+
     bbox_tuple = _bounds_of(boundary_geom)
 
     # GeoPandas
@@ -123,16 +135,27 @@ def crop_layer_to_boundary(
         try:
             minx, miny, maxx, maxy = bbox_tuple
             keep_nodes = []
+            missing_xy = 0
             for n, data in obj.nodes(data=True):
                 x = data.get("x")
                 y = data.get("y")
                 if x is None or y is None:
+                    missing_xy += 1
                     continue
                 xf = float(x)
                 yf = float(y)
                 if (minx <= xf <= maxx) and (miny <= yf <= maxy):
                     keep_nodes.append(n)
             sub = obj.subgraph(keep_nodes).copy()
+            if missing_xy > 0:
+                logger.warning(
+                    f"Network crop: {missing_xy} nodes missing x/y coordinates (cannot test bbox containment)"
+                )
+            if strict and sub.number_of_edges() == 0:
+                raise ValueError(
+                    "Network layer is empty after cropping to region boundary. "
+                    "This usually means the network and region do not overlap, or node coordinates are missing."
+                )
             return sub
         except Exception as e:
             logger.warning(f"Network crop failed: {e}")

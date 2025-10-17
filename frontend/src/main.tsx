@@ -5,7 +5,7 @@ import './index.css';
 import axios from 'axios';
 
 
-// Set the base URL for all axios requests
+// Directly target backend on port 8000 (no proxy)
 axios.defaults.baseURL = 'http://localhost:8000';
 axios.defaults.timeout = 300000;
 

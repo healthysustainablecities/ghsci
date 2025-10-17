@@ -9,9 +9,10 @@ export interface ProjectGridProps {
   onDelete?: (projectName: string) => void;
   spacing?: number;
   dense?: boolean;
+  currentProject?: string;
 }
 
-export default function ProjectGrid({ projects, loading, error, onOpen, onDelete, spacing = 3, dense = false }: ProjectGridProps) {
+export default function ProjectGrid({ projects, loading, error, onOpen, onDelete, spacing = 3, dense = false, currentProject }: ProjectGridProps) {
   if (loading) {
     return (
       <Grid container spacing={spacing}>
@@ -44,7 +45,8 @@ export default function ProjectGrid({ projects, loading, error, onOpen, onDelete
     <Grid container spacing={spacing}>
       {projects.map((p) => (
         <Grid size={{ xs: 12, sm: 6, md: 4, lg: 3 }} key={p.name}>
-          <Card sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+          <Card sx={{ display: 'flex', flexDirection: 'column', height: '100%', opacity: p.name === currentProject ? 0.6 : 1 }} aria-disabled={p.name === currentProject}
+          >
             <CardHeader
               titleTypographyProps={{ variant: dense ? 'subtitle1' : 'h6' }}
               title={
@@ -57,6 +59,14 @@ export default function ProjectGrid({ projects, loading, error, onOpen, onDelete
                       label="Example"
                       size="small"
                       color="primary"
+                      variant="outlined"
+                    />
+                  )}
+                  {currentProject && p.name === currentProject && (
+                    <Chip
+                      label="Current"
+                      size="small"
+                      color="default"
                       variant="outlined"
                     />
                   )}
@@ -76,7 +86,12 @@ export default function ProjectGrid({ projects, loading, error, onOpen, onDelete
                 </Tooltip>
               ) : undefined}
             />
-            <CardActionArea onClick={() => onOpen(p.name)} sx={{ flexGrow: 1 }}>
+            <CardActionArea
+              disabled={currentProject === p.name}
+              onClick={currentProject === p.name ? undefined : () => onOpen(p.name)}
+              sx={{ flexGrow: 1, cursor: currentProject === p.name ? 'not-allowed' : 'pointer' }}
+              aria-disabled={currentProject === p.name}
+            >
               <CardContent>
                 <Typography variant="body2" color="text.secondary">
                   {p.name === 'example'

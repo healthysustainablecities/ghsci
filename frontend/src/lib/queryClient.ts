@@ -7,7 +7,7 @@ import { QueryClient } from '@tanstack/react-query';
 export const reactQueryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      // Data considered fresh for 2 minutes
+      // Data considered fresh for 2 minutes (can be tuned; SPA navigation expects cached data)
       staleTime: 2 * 60 * 1000,
 
       // Keep data in memory for 10 minutes
@@ -32,10 +32,10 @@ export const reactQueryClient = new QueryClient({
         return baseDelay + jitter;
       },
 
-      // Smart refetch behavior
-      refetchOnWindowFocus: false, // Avoid unnecessary refetches
-      refetchOnReconnect: true,    // Refetch when network reconnects
-      refetchOnMount: true,        // Refetch when component mounts
+      // Smart refetch behavior to avoid noisy refetches on simple route changes
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+      refetchOnMount: false,
 
       // Network mode for offline handling
       networkMode: 'online',

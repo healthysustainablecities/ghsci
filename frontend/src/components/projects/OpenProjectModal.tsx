@@ -10,9 +10,11 @@ import {
     Typography
 } from '@mui/material';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { } from '../../generated/api';
+import { useActiveProjectName } from '../../hooks/useActiveProjectName';
 import { useProjectsList } from '../../hooks/useProjectsList';
+import { useProjectState } from '../../hooks/useProjectState';
+import { useProjectTransition } from '../../hooks/useProjectTransition';
 import ProjectGrid from './ProjectGrid';
 
 interface OpenProjectModalProps {
@@ -22,16 +24,20 @@ interface OpenProjectModalProps {
 }
 
 export default function OpenProjectModal({ open, onClose }: OpenProjectModalProps) {
-  const navigate = useNavigate();
   const [switching, setSwitching] = useState(false);
-  const { projects, isLoading, error, handleOpen } = useProjectsList();
+  const { projects, isLoading, error } = useProjectsList();
+  const activeProject = useActiveProjectName();
+  const { withProjectTransition } = useProjectTransition();
+  const { openProject } = useProjectState();
 
   const openAndClose = async (projectName: string) => {
     setSwitching(true);
     try {
-      await handleOpen(projectName);
+      // Close the modal first so the global overlay is clearly visible
       onClose();
-      navigate('/');
+      await withProjectTransition('Opening project...', async () => {
+        await openProject(projectName);
+      });
     } finally {
       setSwitching(false);
     }
@@ -68,6 +74,7 @@ export default function OpenProjectModal({ open, onClose }: OpenProjectModalProp
               onOpen={(name) => openAndClose(name)}
               spacing={2}
               dense
+              currentProject={activeProject && activeProject.length > 0 ? activeProject : undefined}
             />
           </Box>
         </Stack>

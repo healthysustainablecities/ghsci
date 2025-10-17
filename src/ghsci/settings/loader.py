@@ -198,10 +198,10 @@ def load_user_config(config_path: Path = None) -> UserConfig:
         if config_path is None:
             config_path = get_config_path()
 
-        # Debug logging to track config path resolution
-        logger.debug(f"Loading user config from: {config_path}")
-        logger.debug(f"Active project: {get_active_project()}")
-        logger.debug(f"Active project name: {get_active_project_name()}")
+        # Promote to info so it appears in runtime logs
+        logger.info(f"Loading user config from: {config_path}")
+        logger.info(f"Active project: {get_active_project()}")
+        logger.info(f"Active project name: {get_active_project_name()}")
 
         if not config_path.exists():
             # Missing file: return defaults for UI-led setup

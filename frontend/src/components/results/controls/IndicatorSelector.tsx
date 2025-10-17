@@ -61,6 +61,13 @@ export function IndicatorSelector({
     );
   }, [availableIndicators, results, disabled]);
 
+  // Auto-select the first available indicator when none is selected
+  useEffect(() => {
+    if (!selectedIndicatorId && availableIndicators.length > 0) {
+      onIndicatorChange(availableIndicators[0] || null);
+    }
+  }, [selectedIndicatorId, availableIndicators, onIndicatorChange]);
+
   return (
     <FormControl size={size} fullWidth={fullWidth} disabled={disabled}>
       <InputLabel id="indicator-select-label">{label}</InputLabel>

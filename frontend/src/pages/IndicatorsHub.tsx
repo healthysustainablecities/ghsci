@@ -1,9 +1,8 @@
-import { Alert, Box, Divider, Paper, Stack, Typography } from '@mui/material';
+import { Box, CircularProgress, Divider, Paper, Stack, Typography } from '@mui/material';
 import { lazy, Suspense, useCallback, useRef, useState } from 'react';
 
 // Lazy load heavy components
 const IndicatorManager = lazy(() => import('../components/indicators').then(m => ({ default: m.IndicatorManager })));
-const ResultsMapViewer = lazy(() => import('../components/results').then(m => ({ default: m.ResultsMapViewer })));
 const TasksManager = lazy(() => import('../components/tasks').then(m => ({ default: m.TasksManager })));
 
 const IndicatorsHub = () => {
@@ -15,8 +14,9 @@ const IndicatorsHub = () => {
     ((indicatorId: string, place: string) => void) | null
   >(null);
 
-  // Lift selected job state to parent
-  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  // Lift selected task state to parent
+  const [setSelectedJobId] = useState<string | null>(null);
+
 
   return (
     <Box>
@@ -28,7 +28,13 @@ const IndicatorsHub = () => {
           </Typography>
         </Stack>
         <Divider sx={{ mb: 2 }} />
-        <Suspense fallback={<Alert severity="info">Loading indicators...</Alert>}>
+
+
+        <Suspense fallback={
+            <Box sx={{ display: 'flex', justifyContent: 'center', p: 3 }}>
+            <CircularProgress size={28} />
+            </Box>
+        }>
           <IndicatorManager
             onAddTask={(indicatorId: string, place: string) => {
               if (addTaskFunction) {
@@ -37,6 +43,7 @@ const IndicatorsHub = () => {
             }}
           />
         </Suspense>
+
       </Paper>
 
       {/* Tasks Section */}
@@ -45,7 +52,11 @@ const IndicatorsHub = () => {
           Tasks
         </Typography>
         <Divider sx={{ mb: 2 }} />
-        <Suspense fallback={<Alert severity="info">Loading tasks...</Alert>}>
+        <Suspense fallback={
+            <Box sx={{ display: 'flex', justifyContent: 'center', p: 3 }}>
+            <CircularProgress size={28} />
+            </Box>
+        }>
           <TasksManager
             onAddTask={useCallback(
               (addTaskFn: (indicatorId: string, place: string) => void) => {
@@ -62,22 +73,6 @@ const IndicatorsHub = () => {
         </Suspense>
       </Paper>
 
-      {/* Results Map Section */}
-      <Paper sx={{ m: 0, mb: 3, p: 3 }}>
-        <Typography variant="h5" component="h2" gutterBottom>
-          Results
-        </Typography>
-        <Divider sx={{ mb: 2 }} />
-        <Suspense fallback={<Alert severity="info">Loading map viewer...</Alert>}>
-          <ResultsMapViewer
-            baseApiUrl="http://localhost:8000/api/v1"
-            jobId={selectedJobId}
-            height={600}
-            showControls={true}
-            showLegend={true}
-          />
-        </Suspense>
-      </Paper>
     </Box>
   );
 };

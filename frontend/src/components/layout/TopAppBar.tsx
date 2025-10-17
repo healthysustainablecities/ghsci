@@ -9,6 +9,7 @@ import {
 } from '@mui/icons-material';
 import {
     AppBar,
+    Badge,
     Box,
     Container,
     Divider,
@@ -25,13 +26,13 @@ import {
 } from '@mui/material';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-
-import {
-    useClearActiveProjectApiV1ProjectsActiveDelete,
-    useReloadSettingsEndpointApiV1SettingsReloadPost
-} from '../../generated/api';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
+import { useReloadSettingsEndpointApiV1SettingsReloadPost } from '../../generated/api';
 import { useActiveProjectName } from '../../hooks/useActiveProjectName';
+import { useIsProjectReady } from '../../hooks/useIsProjectReady';
+import { useProjectState } from '../../hooks/useProjectState';
+import { useProjectTransition } from '../../hooks/useProjectTransition';
+import { useResultsBadges } from '../../hooks/useResultsBadges';
 import { useToast } from '../../hooks/useToast';
 import { formatErrorMessage } from '../../utils/errorMessages';
 import LoadingOverlay from '../common/LoadingOverlay';
@@ -50,16 +51,21 @@ export default function TopAppBar() {
   const [newProjectWizardOpen, setNewProjectWizardOpen] = useState(false);
   const [openProjectModalOpen, setOpenProjectModalOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
-
-  const { mutateAsync: clearActiveProject } = useClearActiveProjectApiV1ProjectsActiveDelete();
+  const { withProjectTransition } = useProjectTransition();
+  const { closeProject } = useProjectState();
   const { mutateAsync: reloadSettings } = useReloadSettingsEndpointApiV1SettingsReloadPost();
   const { showSuccess, showError } = useToast();
 
   const activeProject = useActiveProjectName();
+  const { isTransitioning } = useProjectTransition();
+  const ready = useIsProjectReady();
+  const showProjectLoading = !ready;
+  const hasActiveProject = ready && !!activeProject;
 
   // Check if there are results available
   const { results, isLoading: resultsLoading } = useResultsData();
   const hasResults = results && results.length > 0;
+  const { indicatorCount } = useResultsBadges();
 
 
   const handleMobileDrawerToggle = () => {
@@ -82,19 +88,13 @@ export default function TopAppBar() {
 
   const handleCloseProject = async () => {
     if (switching) return;
-
     handleMobileDrawerClose();
     setSwitching(true);
-
     try {
-      await clearActiveProject();
-      await reloadSettings();
-      await queryClient.refetchQueries({ queryKey: ['/api/v1/settings'] });
-      await queryClient.refetchQueries({ queryKey: ['/api/v1/projects/active'] });
-      showSuccess('Project closed successfully');
-      navigate('/');
+      await closeProject();
     } catch (error) {
       showError(formatErrorMessage(error));
+    } finally {
       setSwitching(false);
     }
   };
@@ -137,12 +137,8 @@ export default function TopAppBar() {
             <Typography
               variant="h6"
               noWrap
-              component="a"
-              href="/"
-              onClick={(e) => {
-                e.preventDefault();
-                navigate('/');
-              }}
+              component={RouterLink}
+              to="/"
               sx={{
                 mr: 2,
                 display: { xs: 'flex', md: 'flex' },
@@ -188,15 +184,41 @@ export default function TopAppBar() {
                 </IconButton>
               </Tooltip>
 
-              {/* Results Button */}
-              <Tooltip title="Results" placement="bottom">
-                <IconButton
-                  size="large"
-                  color="inherit"
-                  onClick={handleResultsClick}
-                >
-                  <MapIcon />
-                </IconButton>
+              {/* Results Button with numeric badge only */}
+              <Tooltip
+                title={hasResults ? `Results${indicatorCount ? ` (${indicatorCount})` : ''}` : "No results available"}
+                placement="bottom"
+              >
+                <span>
+                  <Box sx={{ position: 'relative', display: 'inline-flex' }}>
+                    <IconButton
+                      size="large"
+                      color="inherit"
+                      onClick={handleResultsClick}
+                      disabled={!hasResults}
+                      aria-label={hasResults ? `Open results${indicatorCount ? `, ${indicatorCount} indicators` : ''}` : 'No results available'}
+                    >
+                      {indicatorCount > 0 ? (
+                        <Badge
+                          badgeContent={indicatorCount}
+                          color="primary"
+                          overlap="circular"
+                          sx={{
+                            '& .MuiBadge-badge': {
+                              right: -2,
+                              bottom: -2,
+                              top: 'auto'
+                            }
+                          }}
+                        >
+                          <MapIcon />
+                        </Badge>
+                      ) : (
+                        <MapIcon />
+                      )}
+                    </IconButton>
+                  </Box>
+                </span>
               </Tooltip>
 
               {/* Settings Button */}
@@ -235,18 +257,20 @@ export default function TopAppBar() {
           <Typography variant="overline" sx={{ px: 2, color: 'text.secondary' }}>
             Current Project
           </Typography>
-          <Typography
-            variant="body1"
-            sx={{
-              px: 2,
-              py: 1,
-              mb: 2,
-              fontWeight: 600,
-              color: 'primary.main'
-            }}
-          >
-            {activeProject}
-          </Typography>
+          {showProjectLoading ? null : (
+            <Typography
+              variant="body1"
+              sx={{
+                px: 2,
+                py: 1,
+                mb: 2,
+                fontWeight: 600,
+                color: 'primary.main'
+              }}
+            >
+              {activeProject}
+            </Typography>
+          )}
 
           {/* Project Actions */}
           <List>
@@ -268,7 +292,7 @@ export default function TopAppBar() {
               </ListItemButton>
             </ListItem>
 
-            {activeProject !== 'No Project' && (
+            {hasActiveProject && (
               <ListItem disablePadding>
                 <ListItemButton onClick={handleCloseProject}>
                   <ListItemIcon>
@@ -351,7 +375,7 @@ export default function TopAppBar() {
       <OpenProjectModal
         open={openProjectModalOpen}
         onClose={() => setOpenProjectModalOpen(false)}
-        currentProject={activeProject !== 'No Project' ? activeProject : undefined}
+        currentProject={hasActiveProject ? activeProject : undefined}
       />
     </>
   );

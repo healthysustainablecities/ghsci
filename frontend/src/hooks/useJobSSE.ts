@@ -19,6 +19,7 @@ interface UseJobSSEOptions {
   jobs: JobResponse[];
   onJobUpdate: (updater: (jobs: JobResponse[]) => JobResponse[]) => void;
   enabled?: boolean;
+  onComplete?: (jobId: string, outputs?: Record<string, string>) => void;
 }
 
 /**
@@ -42,17 +43,19 @@ interface UseJobSSEOptions {
  * });
  * ```
  */
-export function useJobSSE({ jobs, onJobUpdate, enabled = true }: UseJobSSEOptions) {
+export function useJobSSE({ jobs, onJobUpdate, enabled = true, onComplete }: UseJobSSEOptions) {
   // Stable references
   const jobsMapRef = useRef<Map<string, JobResponse>>(new Map());
   const isMountedRef = useRef(true);
   const onJobUpdateRef = useRef(onJobUpdate);
+  const onCompleteRef = useRef<UseJobSSEOptions['onComplete']>(onComplete);
 
   // Update refs when props change
   useEffect(() => {
     onJobUpdateRef.current = onJobUpdate;
     jobsMapRef.current = new Map(jobs.map(j => [j.id, j]));
-  }, [jobs, onJobUpdate]);
+    onCompleteRef.current = onComplete;
+  }, [jobs, onJobUpdate, onComplete]);
 
 
   // ==========================================================================
@@ -101,8 +104,8 @@ export function useJobSSE({ jobs, onJobUpdate, enabled = true }: UseJobSSEOption
 
     // Backend now filters events intelligently, so we process all events we receive
 
-    const update: Partial<JobResponse> = {
-      modifiedAt: new Date().toISOString() // Force change detection
+    const update: Partial<JobResponse> & { message?: string } = {
+      modifiedAt: new Date().toISOString()
     };
 
     // Build update based on event type
@@ -144,23 +147,29 @@ export function useJobSSE({ jobs, onJobUpdate, enabled = true }: UseJobSSEOption
             update.status = 'completed';
             update.finishedAt = new Date().toISOString();
             update.progress = 1.0;
-            if (message) update.message = message;
+            if (message) (update as any).message = message;
+            // Fire completion callback as defensive fallback
+            try {
+              onCompleteRef.current?.(event.jobId);
+            } catch (e) {
+              console.warn('onComplete callback failed for status-completed:', e);
+            }
           } else if (step === 'failed') {
             update.status = 'failed';
             update.finishedAt = new Date().toISOString();
             if (event.data.error) update.error = event.data.error as string;
-            if (message) update.message = message;
+            if (message) (update as any).message = message;
           } else if (step === 'queued') {
             update.status = 'queued';
-            if (message) update.message = message;
+            if (message) (update as any).message = message;
           } else if (step === 'pending') {
             update.status = 'pending';
-            if (message) update.message = message;
+            if (message) (update as any).message = message;
           } else {
             // Any other step implies running
             update.status = 'running';
             if (!job?.startedAt) update.startedAt = new Date().toISOString();
-            if (message) update.message = message;
+            if (message) (update as any).message = message;
           }
           break;
         }
@@ -172,16 +181,20 @@ export function useJobSSE({ jobs, onJobUpdate, enabled = true }: UseJobSSEOption
           break;
         }
 
-        case 'log':
-          // Logs handled separately, ignore here
-          return;
+        // removed: case 'log' – logs are no longer streamed to the UI
 
-        case 'complete': {
+        case 'complete' as any: {
           update.status = 'completed';
           update.finishedAt = new Date().toISOString();
           update.progress = 1.0;
-          if (event.data.outputs) {
-            update.outputs = event.data.outputs;
+          if ((event.data as any).outputs) {
+            (update as any).outputs = (event.data as any).outputs;
+          }
+          // Primary completion callback path
+          try {
+            onCompleteRef.current?.(event.jobId, (event.data as any).outputs as any);
+          } catch (e) {
+            console.warn('onComplete callback failed for complete event:', e);
           }
           break;
         }

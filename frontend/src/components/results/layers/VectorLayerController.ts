@@ -387,7 +387,17 @@ export class VectorLayerController extends BaseLayerController<VectorLayerConfig
       });
 
       return response;
-    } catch (error) {
+    } catch (error: any) {
+      // Handle 404 errors specifically (job data no longer exists)
+      if (error?.response?.status === 404) {
+        console.warn('VectorLayerController - Job data no longer exists (404):', {
+          path: config.path,
+          attribute: config.autoStyle.attribute,
+          error: error.message
+        });
+        return null;
+      }
+
       console.error('VectorLayerController - Data analysis fetch failed:', error);
       return null;
     }
@@ -611,5 +621,26 @@ export class VectorLayerController extends BaseLayerController<VectorLayerConfig
 
     // Clamp to min/max bounds
     return Math.max(minLineWidth, Math.min(maxLineWidth, calculatedWidth));
+  }
+
+  /**
+   * Handle errors during layer creation
+   */
+  private handleError(error: Error, config: VectorLayerConfig): void {
+    // Handle 404 errors specifically (job data no longer exists)
+    if (error.message.includes('404') || error.message.includes('Not Found')) {
+      console.warn('VectorLayerController - Job data no longer exists:', {
+        jobId: config.id,
+        path: config.path,
+        error: error.message
+      });
+      return;
+    }
+
+    console.error('VectorLayerController - Layer creation error:', {
+      jobId: config.id,
+      path: config.path,
+      error: error.message
+    });
   }
 }

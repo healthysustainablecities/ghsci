@@ -25,6 +25,10 @@ import type {
 } from '@tanstack/react-query';
 
 import { customInstance } from '../lib/orvalClient';
+export interface BodyDuplicateProjectApiV1ProjectsProjectNameDuplicatePost {
+  new_name: string;
+}
+
 export interface BodyUploadProjectFileApiV1ProjectsProjectNameFilesUploadPost {
   /** File kind: region, osm, pois, population */
   kind: string;
@@ -431,6 +435,15 @@ force_new?: boolean;
 
 export type CancelJobApiV1JobsJobIdDelete200 = { [key: string]: unknown };
 
+export type ListResultsLatestApiV1ResultsLatestGetParams = {
+indicator_id?: string | null;
+/**
+ * @minimum 1
+ * @maximum 10
+ */
+limit_per_indicator?: number;
+};
+
 export type UpdateSettingsApiV1SettingsPutBody = { [key: string]: unknown };
 
 export type GetSettingsRawApiV1SettingsRawGet200 = { [key: string]: unknown };
@@ -442,13 +455,6 @@ export type StreamJobsApiV1SseJobsStreamGetParams = {
  * Job ID filter
  */
 job_id: string;
-/**
- * Last event ID
- */
-last_event_id?: number;
-};
-
-export type StreamJobLogsApiV1SseJobsJobIdLogsStreamGetParams = {
 /**
  * Last event ID
  */
@@ -1429,10 +1435,10 @@ export function useGetJobLogApiV1JobsJobIdLogGet<TData = Awaited<ReturnType<type
 
 
 /**
- * List all results.
- * @summary List Results
+ * DEPRECATED: alias of /results/all (kept temporarily).
+ * @summary List Results Alias
  */
-export const listResultsApiV1ResultsGet = (
+export const listResultsAliasApiV1ResultsGet = (
 
  signal?: AbortSignal
 ) => {
@@ -1445,67 +1451,246 @@ export const listResultsApiV1ResultsGet = (
     }
 
 
-export const getListResultsApiV1ResultsGetQueryKey = () => {
+export const getListResultsAliasApiV1ResultsGetQueryKey = () => {
     return [`/api/v1/results`] as const;
     }
 
 
-export const getListResultsApiV1ResultsGetQueryOptions = <TData = Awaited<ReturnType<typeof listResultsApiV1ResultsGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsApiV1ResultsGet>>, TError, TData>>, }
+export const getListResultsAliasApiV1ResultsGetQueryOptions = <TData = Awaited<ReturnType<typeof listResultsAliasApiV1ResultsGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsAliasApiV1ResultsGet>>, TError, TData>>, }
 ) => {
 
 const {query: queryOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getListResultsApiV1ResultsGetQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getListResultsAliasApiV1ResultsGetQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listResultsApiV1ResultsGet>>> = ({ signal }) => listResultsApiV1ResultsGet(signal);
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listResultsAliasApiV1ResultsGet>>> = ({ signal }) => listResultsAliasApiV1ResultsGet(signal);
 
 
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listResultsApiV1ResultsGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listResultsAliasApiV1ResultsGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
-export type ListResultsApiV1ResultsGetQueryResult = NonNullable<Awaited<ReturnType<typeof listResultsApiV1ResultsGet>>>
-export type ListResultsApiV1ResultsGetQueryError = unknown
+export type ListResultsAliasApiV1ResultsGetQueryResult = NonNullable<Awaited<ReturnType<typeof listResultsAliasApiV1ResultsGet>>>
+export type ListResultsAliasApiV1ResultsGetQueryError = unknown
 
 
-export function useListResultsApiV1ResultsGet<TData = Awaited<ReturnType<typeof listResultsApiV1ResultsGet>>, TError = unknown>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsApiV1ResultsGet>>, TError, TData>> & Pick<
+export function useListResultsAliasApiV1ResultsGet<TData = Awaited<ReturnType<typeof listResultsAliasApiV1ResultsGet>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsAliasApiV1ResultsGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listResultsApiV1ResultsGet>>,
+          Awaited<ReturnType<typeof listResultsAliasApiV1ResultsGet>>,
           TError,
-          Awaited<ReturnType<typeof listResultsApiV1ResultsGet>>
+          Awaited<ReturnType<typeof listResultsAliasApiV1ResultsGet>>
         > , 'initialData'
       >, }
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListResultsApiV1ResultsGet<TData = Awaited<ReturnType<typeof listResultsApiV1ResultsGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsApiV1ResultsGet>>, TError, TData>> & Pick<
+export function useListResultsAliasApiV1ResultsGet<TData = Awaited<ReturnType<typeof listResultsAliasApiV1ResultsGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsAliasApiV1ResultsGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listResultsApiV1ResultsGet>>,
+          Awaited<ReturnType<typeof listResultsAliasApiV1ResultsGet>>,
           TError,
-          Awaited<ReturnType<typeof listResultsApiV1ResultsGet>>
+          Awaited<ReturnType<typeof listResultsAliasApiV1ResultsGet>>
         > , 'initialData'
       >, }
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListResultsApiV1ResultsGet<TData = Awaited<ReturnType<typeof listResultsApiV1ResultsGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsApiV1ResultsGet>>, TError, TData>>, }
+export function useListResultsAliasApiV1ResultsGet<TData = Awaited<ReturnType<typeof listResultsAliasApiV1ResultsGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsAliasApiV1ResultsGet>>, TError, TData>>, }
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary List Results
+ * @summary List Results Alias
  */
 
-export function useListResultsApiV1ResultsGet<TData = Awaited<ReturnType<typeof listResultsApiV1ResultsGet>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsApiV1ResultsGet>>, TError, TData>>, }
+export function useListResultsAliasApiV1ResultsGet<TData = Awaited<ReturnType<typeof listResultsAliasApiV1ResultsGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsAliasApiV1ResultsGet>>, TError, TData>>, }
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getListResultsApiV1ResultsGetQueryOptions(options)
+  const queryOptions = getListResultsAliasApiV1ResultsGetQueryOptions(options)
+
+  const query = useQuery(queryOptions , queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  query.queryKey = queryOptions.queryKey ;
+
+  return query;
+}
+
+
+
+
+/**
+ * List all results (completed jobs only).
+ * @summary List Results All
+ */
+export const listResultsAllApiV1ResultsAllGet = (
+
+ signal?: AbortSignal
+) => {
+
+
+      return customInstance<ResultItem[]>(
+      {url: `/api/v1/results/all`, method: 'GET', signal
+    },
+      );
+    }
+
+
+export const getListResultsAllApiV1ResultsAllGetQueryKey = () => {
+    return [`/api/v1/results/all`] as const;
+    }
+
+
+export const getListResultsAllApiV1ResultsAllGetQueryOptions = <TData = Awaited<ReturnType<typeof listResultsAllApiV1ResultsAllGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsAllApiV1ResultsAllGet>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListResultsAllApiV1ResultsAllGetQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listResultsAllApiV1ResultsAllGet>>> = ({ signal }) => listResultsAllApiV1ResultsAllGet(signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listResultsAllApiV1ResultsAllGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListResultsAllApiV1ResultsAllGetQueryResult = NonNullable<Awaited<ReturnType<typeof listResultsAllApiV1ResultsAllGet>>>
+export type ListResultsAllApiV1ResultsAllGetQueryError = unknown
+
+
+export function useListResultsAllApiV1ResultsAllGet<TData = Awaited<ReturnType<typeof listResultsAllApiV1ResultsAllGet>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsAllApiV1ResultsAllGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listResultsAllApiV1ResultsAllGet>>,
+          TError,
+          Awaited<ReturnType<typeof listResultsAllApiV1ResultsAllGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListResultsAllApiV1ResultsAllGet<TData = Awaited<ReturnType<typeof listResultsAllApiV1ResultsAllGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsAllApiV1ResultsAllGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listResultsAllApiV1ResultsAllGet>>,
+          TError,
+          Awaited<ReturnType<typeof listResultsAllApiV1ResultsAllGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListResultsAllApiV1ResultsAllGet<TData = Awaited<ReturnType<typeof listResultsAllApiV1ResultsAllGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsAllApiV1ResultsAllGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Results All
+ */
+
+export function useListResultsAllApiV1ResultsAllGet<TData = Awaited<ReturnType<typeof listResultsAllApiV1ResultsAllGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsAllApiV1ResultsAllGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListResultsAllApiV1ResultsAllGetQueryOptions(options)
+
+  const query = useQuery(queryOptions , queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  query.queryKey = queryOptions.queryKey ;
+
+  return query;
+}
+
+
+
+
+/**
+ * Latest successful result(s) per indicator for active project.
+ * @summary List Results Latest
+ */
+export const listResultsLatestApiV1ResultsLatestGet = (
+    params?: ListResultsLatestApiV1ResultsLatestGetParams,
+ signal?: AbortSignal
+) => {
+
+
+      return customInstance<ResultItem[]>(
+      {url: `/api/v1/results/latest`, method: 'GET',
+        params, signal
+    },
+      );
+    }
+
+
+export const getListResultsLatestApiV1ResultsLatestGetQueryKey = (params?: ListResultsLatestApiV1ResultsLatestGetParams,) => {
+    return [`/api/v1/results/latest`, ...(params ? [params]: [])] as const;
+    }
+
+
+export const getListResultsLatestApiV1ResultsLatestGetQueryOptions = <TData = Awaited<ReturnType<typeof listResultsLatestApiV1ResultsLatestGet>>, TError = HTTPValidationError>(params?: ListResultsLatestApiV1ResultsLatestGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsLatestApiV1ResultsLatestGet>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListResultsLatestApiV1ResultsLatestGetQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listResultsLatestApiV1ResultsLatestGet>>> = ({ signal }) => listResultsLatestApiV1ResultsLatestGet(params, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listResultsLatestApiV1ResultsLatestGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListResultsLatestApiV1ResultsLatestGetQueryResult = NonNullable<Awaited<ReturnType<typeof listResultsLatestApiV1ResultsLatestGet>>>
+export type ListResultsLatestApiV1ResultsLatestGetQueryError = HTTPValidationError
+
+
+export function useListResultsLatestApiV1ResultsLatestGet<TData = Awaited<ReturnType<typeof listResultsLatestApiV1ResultsLatestGet>>, TError = HTTPValidationError>(
+ params: undefined |  ListResultsLatestApiV1ResultsLatestGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsLatestApiV1ResultsLatestGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listResultsLatestApiV1ResultsLatestGet>>,
+          TError,
+          Awaited<ReturnType<typeof listResultsLatestApiV1ResultsLatestGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListResultsLatestApiV1ResultsLatestGet<TData = Awaited<ReturnType<typeof listResultsLatestApiV1ResultsLatestGet>>, TError = HTTPValidationError>(
+ params?: ListResultsLatestApiV1ResultsLatestGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsLatestApiV1ResultsLatestGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listResultsLatestApiV1ResultsLatestGet>>,
+          TError,
+          Awaited<ReturnType<typeof listResultsLatestApiV1ResultsLatestGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListResultsLatestApiV1ResultsLatestGet<TData = Awaited<ReturnType<typeof listResultsLatestApiV1ResultsLatestGet>>, TError = HTTPValidationError>(
+ params?: ListResultsLatestApiV1ResultsLatestGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsLatestApiV1ResultsLatestGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Results Latest
+ */
+
+export function useListResultsLatestApiV1ResultsLatestGet<TData = Awaited<ReturnType<typeof listResultsLatestApiV1ResultsLatestGet>>, TError = HTTPValidationError>(
+ params?: ListResultsLatestApiV1ResultsLatestGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listResultsLatestApiV1ResultsLatestGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListResultsLatestApiV1ResultsLatestGetQueryOptions(params,options)
 
   const query = useQuery(queryOptions , queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -2064,103 +2249,6 @@ export function useStreamJobsApiV1SseJobsStreamGet<TData = Awaited<ReturnType<ty
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getStreamJobsApiV1SseJobsStreamGetQueryOptions(params,options)
-
-  const query = useQuery(queryOptions , queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  query.queryKey = queryOptions.queryKey ;
-
-  return query;
-}
-
-
-
-
-/**
- * Stream job logs for frontend log viewer
- * @summary Stream Job Logs
- */
-export const streamJobLogsApiV1SseJobsJobIdLogsStreamGet = (
-    jobId: string,
-    params?: StreamJobLogsApiV1SseJobsJobIdLogsStreamGetParams,
- signal?: AbortSignal
-) => {
-
-
-      return customInstance<unknown>(
-      {url: `/api/v1/sse/jobs/${jobId}/logs/stream`, method: 'GET',
-        params, signal
-    },
-      );
-    }
-
-
-export const getStreamJobLogsApiV1SseJobsJobIdLogsStreamGetQueryKey = (jobId?: string,
-    params?: StreamJobLogsApiV1SseJobsJobIdLogsStreamGetParams,) => {
-    return [`/api/v1/sse/jobs/${jobId}/logs/stream`, ...(params ? [params]: [])] as const;
-    }
-
-
-export const getStreamJobLogsApiV1SseJobsJobIdLogsStreamGetQueryOptions = <TData = Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError = HTTPValidationError>(jobId: string,
-    params?: StreamJobLogsApiV1SseJobsJobIdLogsStreamGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError, TData>>, }
-) => {
-
-const {query: queryOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getStreamJobLogsApiV1SseJobsJobIdLogsStreamGetQueryKey(jobId,params);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>> = ({ signal }) => streamJobLogsApiV1SseJobsJobIdLogsStreamGet(jobId,params, signal);
-
-
-
-
-
-   return  { queryKey, queryFn, enabled: !!(jobId), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type StreamJobLogsApiV1SseJobsJobIdLogsStreamGetQueryResult = NonNullable<Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>>
-export type StreamJobLogsApiV1SseJobsJobIdLogsStreamGetQueryError = HTTPValidationError
-
-
-export function useStreamJobLogsApiV1SseJobsJobIdLogsStreamGet<TData = Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError = HTTPValidationError>(
- jobId: string,
-    params: undefined |  StreamJobLogsApiV1SseJobsJobIdLogsStreamGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>,
-          TError,
-          Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>
-        > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useStreamJobLogsApiV1SseJobsJobIdLogsStreamGet<TData = Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError = HTTPValidationError>(
- jobId: string,
-    params?: StreamJobLogsApiV1SseJobsJobIdLogsStreamGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>,
-          TError,
-          Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>
-        > , 'initialData'
-      >, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useStreamJobLogsApiV1SseJobsJobIdLogsStreamGet<TData = Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError = HTTPValidationError>(
- jobId: string,
-    params?: StreamJobLogsApiV1SseJobsJobIdLogsStreamGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError, TData>>, }
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Stream Job Logs
- */
-
-export function useStreamJobLogsApiV1SseJobsJobIdLogsStreamGet<TData = Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError = HTTPValidationError>(
- jobId: string,
-    params?: StreamJobLogsApiV1SseJobsJobIdLogsStreamGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamJobLogsApiV1SseJobsJobIdLogsStreamGet>>, TError, TData>>, }
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getStreamJobLogsApiV1SseJobsJobIdLogsStreamGetQueryOptions(jobId,params,options)
 
   const query = useQuery(queryOptions , queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -2805,6 +2893,75 @@ export const useDeleteProjectApiV1ProjectsProjectNameDelete = <TError = HTTPVali
       > => {
 
       const mutationOptions = getDeleteProjectApiV1ProjectsProjectNameDeleteMutationOptions(options);
+
+      return useMutation(mutationOptions , queryClient);
+    }
+
+/**
+ * Creates a new project by deep-copying an existing one (use case: duplicate example)
+ * @summary Duplicate a project
+ */
+export const duplicateProjectApiV1ProjectsProjectNameDuplicatePost = (
+    projectName: string,
+    bodyDuplicateProjectApiV1ProjectsProjectNameDuplicatePost: BodyDuplicateProjectApiV1ProjectsProjectNameDuplicatePost,
+ signal?: AbortSignal
+) => {
+
+      const formUrlEncoded = new URLSearchParams();
+formUrlEncoded.append(`new_name`, bodyDuplicateProjectApiV1ProjectsProjectNameDuplicatePost.new_name)
+
+      return customInstance<unknown>(
+      {url: `/api/v1/projects/${projectName}/duplicate`, method: 'POST',
+      headers: {'Content-Type': 'application/x-www-form-urlencoded', },
+       data: formUrlEncoded, signal
+    },
+      );
+    }
+
+
+
+export const getDuplicateProjectApiV1ProjectsProjectNameDuplicatePostMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof duplicateProjectApiV1ProjectsProjectNameDuplicatePost>>, TError,{projectName: string;data: BodyDuplicateProjectApiV1ProjectsProjectNameDuplicatePost}, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof duplicateProjectApiV1ProjectsProjectNameDuplicatePost>>, TError,{projectName: string;data: BodyDuplicateProjectApiV1ProjectsProjectNameDuplicatePost}, TContext> => {
+
+const mutationKey = ['duplicateProjectApiV1ProjectsProjectNameDuplicatePost'];
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof duplicateProjectApiV1ProjectsProjectNameDuplicatePost>>, {projectName: string;data: BodyDuplicateProjectApiV1ProjectsProjectNameDuplicatePost}> = (props) => {
+          const {projectName,data} = props ?? {};
+
+          return  duplicateProjectApiV1ProjectsProjectNameDuplicatePost(projectName,data,)
+        }
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DuplicateProjectApiV1ProjectsProjectNameDuplicatePostMutationResult = NonNullable<Awaited<ReturnType<typeof duplicateProjectApiV1ProjectsProjectNameDuplicatePost>>>
+    export type DuplicateProjectApiV1ProjectsProjectNameDuplicatePostMutationBody = BodyDuplicateProjectApiV1ProjectsProjectNameDuplicatePost
+    export type DuplicateProjectApiV1ProjectsProjectNameDuplicatePostMutationError = HTTPValidationError
+
+    /**
+ * @summary Duplicate a project
+ */
+export const useDuplicateProjectApiV1ProjectsProjectNameDuplicatePost = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof duplicateProjectApiV1ProjectsProjectNameDuplicatePost>>, TError,{projectName: string;data: BodyDuplicateProjectApiV1ProjectsProjectNameDuplicatePost}, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof duplicateProjectApiV1ProjectsProjectNameDuplicatePost>>,
+        TError,
+        {projectName: string;data: BodyDuplicateProjectApiV1ProjectsProjectNameDuplicatePost},
+        TContext
+      > => {
+
+      const mutationOptions = getDuplicateProjectApiV1ProjectsProjectNameDuplicatePostMutationOptions(options);
 
       return useMutation(mutationOptions , queryClient);
     }

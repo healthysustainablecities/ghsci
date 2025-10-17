@@ -9,12 +9,13 @@ function extractActiveProjectName(value: unknown): string {
   if (typeof value === 'string') return value;
   if (isRecord(value)) {
     const name = value.name;
-    if (typeof name === 'string') return name as string;
+    if (typeof name === 'string' && name.length > 0) return name as string;
     const message = value.message;
-    if (typeof message === 'string') return message as string;
+    if (typeof message === 'string' && message.length > 0) return message as string;
     if ('data' in value) return extractActiveProjectName((value as Record<string, unknown>).data);
   }
-  return 'No Project';
+  // Return empty string when no project is active or data not ready
+  return '';
 }
 
 export function useActiveProjectName(): string {

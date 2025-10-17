@@ -1,13 +1,12 @@
 import { Box, Button, CircularProgress, Stack, Step, StepLabel, Stepper, TextField, Typography } from '@mui/material';
-import { useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
-import { useCreateProjectApiV1ProjectsPost, useGetSettingsEndpointApiV1SettingsGet, useSelectActiveProjectApiV1ProjectsProjectNameSelectPost } from '../../generated/api';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useGetSettingsEndpointApiV1SettingsGet, type ProjectCreateRequest, type ProjectRegion } from '../../generated/api';
+import { useProjectState } from '../../hooks/useProjectState';
 import { useToast } from '../../hooks/useToast';
 import { formatErrorMessage } from '../../utils/errorMessages';
+import { mapValidationDetailsToFields, parseHttpError } from '../../utils/httpErrors';
 import { validateProjectName } from '../../utils/projectValidation';
-// We intentionally do not use shared uiSchemas here because each wizard step
-// renders a section as the root schema. We provide root-level uiSchemas to
-// hide titles and map fields appropriately per step.
 import { filterSchema, mergeFormData, pickFormData } from '../../utils/settings/SettingsSchemaUtils';
 import { fieldsRegistry } from '../settings/registry';
 import SettingsForm from '../settings/SettingsForm';
@@ -18,6 +17,7 @@ interface NewProjectWizardProps {
 }
 
 export default function NewProjectWizard({ onProjectCreated, onComplete }: NewProjectWizardProps) {
+  const navigate = useNavigate();
   const { data: settingsResponse, isLoading } = useGetSettingsEndpointApiV1SettingsGet();
   const baseSchema = useMemo(() => settingsResponse?.jsonSchema as Record<string, unknown> | null, [settingsResponse]);
 
@@ -53,6 +53,19 @@ export default function NewProjectWizard({ onProjectCreated, onComplete }: NewPr
         population.additionalProperties = true;
       }
 
+      // OSM: flatten union so our custom OsmField controls the UI
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const osm = (copy as any)?.properties?.osm || (copy as any)?.$defs?.UserConfig?.properties?.osm;
+      if (osm && typeof osm === 'object') {
+        delete osm.oneOf;
+        delete osm.anyOf;
+        delete osm.allOf;
+        delete osm.discriminator;
+        osm.type = 'object';
+        osm.properties = osm.properties || {};
+        osm.additionalProperties = true;
+      }
+
       return copy;
     } catch {
       return baseSchema;
@@ -65,20 +78,42 @@ export default function NewProjectWizard({ onProjectCreated, onComplete }: NewPr
   const [name, setName] = useState('');
   const [settingsDraft, setSettingsDraft] = useState<Record<string, unknown>>({});
   const [creating, setCreating] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<{ name?: string; region?: string; osm?: string; population?: string } | null>(null);
   const nameError = validateProjectName(name);
   const isNameValid = !nameError && name.trim().length > 0;
   const { showError, showSuccess } = useToast();
 
-  // Mutations for project creation/selection and settings update
-  const { mutateAsync: createProjectMut } = useCreateProjectApiV1ProjectsPost();
-  const { mutateAsync: selectProjectMut } = useSelectActiveProjectApiV1ProjectsProjectNameSelectPost();
-  const queryClient = useQueryClient();
+  // Unified project lifecycle
+  const { createAndOpen } = useProjectState();
 
   // Compute schemas for steps 1 and 2
   const regionSchema = useMemo(() => (normalizedBaseSchema ? filterSchema(normalizedBaseSchema, ['region']) : null), [normalizedBaseSchema]);
   const osmSchema = useMemo(() => (normalizedBaseSchema ? filterSchema(normalizedBaseSchema, ['osm']) : null), [normalizedBaseSchema]);
   const populationSchema = useMemo(() => (normalizedBaseSchema ? filterSchema(normalizedBaseSchema, ['population']) : null), [normalizedBaseSchema]);
   // otherKeys/otherSchema removed; we use targeted steps instead
+
+  // Seed defaults from backend config so review step isn't empty if user doesn't interact
+  useEffect(() => {
+    const cfg = settingsResponse?.config as Record<string, unknown> | undefined;
+    if (!cfg) return;
+    setSettingsDraft(prev => {
+      if (prev && Object.keys(prev).length > 0) return prev;
+      type RegionCfg = { type: 'place' | 'file' | 'bounds' } & Record<string, unknown>;
+      type OsmCfg = { type: 'overpass' | 'file' } & Record<string, unknown>;
+      type PopulationCfg = { type: 'ghspop' | 'file' } & Record<string, unknown>;
+      const initial = pickFormData(cfg, ['region', 'osm', 'population']) as {
+        region?: RegionCfg;
+        osm?: OsmCfg;
+        population?: PopulationCfg;
+      };
+
+      initial.region = { type: 'place' } as RegionCfg;
+      initial.osm = { type: 'overpass' } as OsmCfg;
+      initial.population = { type: 'ghspop' } as PopulationCfg;
+
+      return initial as Record<string, unknown>;
+    });
+  }, [settingsResponse]);
 
 
   const handleNext = async () => {
@@ -115,44 +150,41 @@ export default function NewProjectWizard({ onProjectCreated, onComplete }: NewPr
         settings: wizardSettings
       });
 
-      // Create project with all settings in one atomic operation
-      const defaultRegion = { name: name, bounds: [7.58, 45.0, 7.75, 45.12], crs: 'EPSG:4326' };
-      await createProjectMut({
-        data: {
-          name,
-          description: '',
-          region: defaultRegion,
-          indicators: [],
-          createDirectories: true,
-          writeConfigTemplate: true,
-          initialSettings: wizardSettings, // Include all wizard settings
-        }
-      });
+      // Build typed payload
+      const defaultRegion: ProjectRegion = { name: name, bounds: [7.58, 45.0, 7.75, 45.12], crs: 'EPSG:4326' };
+      const payload: ProjectCreateRequest = {
+        name,
+        description: '',
+        region: defaultRegion,
+        indicators: [],
+        createDirectories: true,
+        writeConfigTemplate: true,
+        initialSettings: wizardSettings as ProjectCreateRequest['initialSettings'],
+      };
 
-      console.log('[NewProjectWizard] Project created successfully');
-
-      // Activate the project
-      await selectProjectMut({ projectName: name });
-      console.log('[NewProjectWizard] Project activated successfully');
-
-      // Invalidate queries to refresh data
-      await queryClient.invalidateQueries({ queryKey: ['getSettingsEndpointApiV1SettingsGet'] });
-      console.log('[NewProjectWizard] Queries invalidated');
+      // Single-source creation and selection
+      setFieldErrors(null);
+      await createAndOpen(name, payload as ProjectCreateRequest);
 
       // Inform parent about the created project
       try { onProjectCreated?.(name); } catch { /* no-op */ void 0; }
 
       showSuccess('Project created and activated successfully');
 
-      // Navigate to home page
+      // Navigate to home page without full reload
       console.log('[NewProjectWizard] Navigating to home page');
-      window.location.href = '/';
+      navigate('/');
 
       // Close modal without confirmation on success
       console.log('[NewProjectWizard] calling onComplete');
       onComplete?.();
     } catch (e: unknown) {
-      const errorMsg = `Failed to create project: ${formatErrorMessage(e)}`;
+      const parsed = parseHttpError(e);
+      if (parsed.status === 422) {
+        setFieldErrors(mapValidationDetailsToFields(parsed.details));
+      }
+      const specific = parsed.detail ? ` ${parsed.detail}` : '';
+      const errorMsg = `Failed to create project: ${formatErrorMessage(e)}${specific ? ` ${specific}` : ''}`;
 
       console.error('[NewProjectWizard] Project creation failed:', {
         error: e,
@@ -195,8 +227,8 @@ export default function NewProjectWizard({ onProjectCreated, onComplete }: NewPr
             label="Project name"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            error={Boolean(nameError) && name.length > 0}
-            helperText={nameError || 'Use lowercase letters, numbers, and hyphens only'}
+            helperText={fieldErrors?.name || nameError || 'Use lowercase letters, numbers, and hyphens only'}
+            error={Boolean(fieldErrors?.name) || (Boolean(nameError) && name.length > 0)}
             slotProps={{ formHelperText: { sx: { color: 'text.secondary' } } }}
             placeholder="e.g., my-project"
           />
@@ -204,6 +236,7 @@ export default function NewProjectWizard({ onProjectCreated, onComplete }: NewPr
       )}
 
       {activeStep === 1 && regionSchema && (
+        <>
         <SettingsForm
           schema={regionSchema}
           formData={settingsDraft}
@@ -212,20 +245,30 @@ export default function NewProjectWizard({ onProjectCreated, onComplete }: NewPr
           fields={fieldsRegistry as unknown as Record<string, unknown>}
           formContext={{ activeProject: '' }}
         />
+        {fieldErrors?.region && (
+          <Typography variant="caption" color="error" sx={{ mt: 1 }}>{fieldErrors.region}</Typography>
+        )}
+        </>
       )}
 
       {activeStep === 2 && osmSchema && (
+        <>
         <SettingsForm
           schema={osmSchema}
           formData={settingsDraft}
           onChange={(payload) => setSettingsDraft(prev => mergeFormData(prev, pickFormData(payload.formData, ['osm'])))}
-          uiSchema={{ osm: { 'ui:options': { title: false }, extract_file: { 'ui:field': 'FileUploadWidget' } } } as Record<string, unknown>}
+          uiSchema={{ osm: { 'ui:field': 'OsmField', 'ui:options': { title: false } } } as Record<string, unknown>}
           fields={fieldsRegistry as unknown as Record<string, unknown>}
           formContext={{ activeProject: '' }}
         />
+        {fieldErrors?.osm && (
+          <Typography variant="caption" color="error" sx={{ mt: 1 }}>{fieldErrors.osm}</Typography>
+        )}
+        </>
       )}
 
       {activeStep === 3 && populationSchema && (
+        <>
         <SettingsForm
           schema={populationSchema}
           formData={settingsDraft}
@@ -234,6 +277,10 @@ export default function NewProjectWizard({ onProjectCreated, onComplete }: NewPr
           uiSchema={{ population: { 'ui:field': 'PopulationField', 'ui:options': { title: false } } } as Record<string, unknown>}
           formContext={{ activeProject: '' }}
         />
+        {fieldErrors?.population && (
+          <Typography variant="caption" color="error" sx={{ mt: 1 }}>{fieldErrors.population}</Typography>
+        )}
+        </>
       )}
 
       {activeStep === 4 && (

@@ -9,6 +9,7 @@ import type {
     FitBoundsOptions,
     IControl,
     LngLatBoundsLike,
+    Map as MapLibreMap,
     StyleSpecification,
 } from 'maplibre-gl';
 import maplibregl from 'maplibre-gl';
@@ -25,6 +26,10 @@ import React, {
 // ===== Types =====
 export type DeckLayer = Layer;
 
+export type FitTarget =
+  | { geometry: Feature<Geometry> | FeatureCollection | Geometry }
+  | { bounds: [[number, number], [number, number]] };
+
 export type MapContainerRef = {
   /** Access the underlying MapLibre instance */
   getMap: () => MapLibreMap | null;
@@ -35,6 +40,8 @@ export type MapContainerRef = {
     geometry: Feature<Geometry> | FeatureCollection | Geometry,
     options?: FitBoundsOptions
   ) => void;
+  /** Unified fit function for geometry or bounds */
+  fitTo: (target: FitTarget, options?: FitBoundsOptions) => void;
   /** Replace all deck.gl layers */
   setLayers: (layers: DeckLayer[]) => void;
 };
@@ -111,22 +118,36 @@ const LIGHT_STYLE_URL =
 const DEFAULT_CENTER: [number, number] = [7.68, 45.07];
 
 // ===== Utility =====
-function fitToGeometry(
+function fitTo(
   map: MapLibreMap,
-  geometry: Feature<Geometry> | FeatureCollection | Geometry,
+  target: FitTarget,
   options?: FitBoundsOptions
 ) {
   try {
-    const [minX, minY, maxX, maxY] = bbox(geometry);
-    const bounds: LngLatBoundsLike = [
-      [minX, minY],
-      [maxX, maxY],
-    ];
-    map.fitBounds(bounds, options);
+    let bounds: LngLatBoundsLike;
+
+    if ('geometry' in target) {
+      const [minX, minY, maxX, maxY] = bbox(target.geometry);
+      bounds = [
+        [minX, minY],
+        [maxX, maxY],
+      ];
+    } else {
+      bounds = target.bounds;
+    }
+
+    // Ensure no animation by default (duration: 0) unless explicitly overridden
+    const fitOptions = {
+      duration: 0,
+      ...options,
+    };
+
+    map.fitBounds(bounds, fitOptions);
   } catch {
     // swallow errors (e.g. empty geometry)
   }
 }
+
 
 // (Removed) Built-in "center on geometry" control button.
 
@@ -151,7 +172,7 @@ export const MapContainer = forwardRef<MapContainerRef, MapContainerProps>(
       geometryColors = { fill: [66, 135, 245, 80], line: [255, 255, 255, 180] },
       autoFitGeometry = true,
       fitPadding = 24,
-      fitDurationMs = 400,
+      fitDurationMs = 0,
       controls = [],
       onMap,
       onError,
@@ -172,9 +193,6 @@ export const MapContainer = forwardRef<MapContainerRef, MapContainerProps>(
     const mapRef = useRef<MapLibreMap | null>(null);
     const overlayRef = useRef<MapboxOverlay | null>(null);
     const [ready, setReady] = useState(false);
-    const lastStyleRef = useRef<string | StyleSpecification | undefined>(
-      undefined
-    );
 
     // Memo: final deck.gl layers (bundle geometry convenience layer + user layers)
     const deckLayers: DeckLayer[] = useMemo(() => {
@@ -209,10 +227,10 @@ export const MapContainer = forwardRef<MapContainerRef, MapContainerProps>(
           pitch,
           // Reduce label density to prevent glyph warnings
           maxZoom: 18, // Limit max zoom to reduce label density
+          // Disable animations by setting duration to 0 in fitBounds calls
           // interactions will be applied in a separate effect so they can change dynamically
         });
         mapRef.current = map;
-        lastStyleRef.current = resolvedStyleUrl;
 
         // Deck.gl overlay
         const overlay = new MapboxOverlay({ layers: [] });
@@ -220,30 +238,10 @@ export const MapContainer = forwardRef<MapContainerRef, MapContainerProps>(
         map.addControl(overlay);
 
         map.once('load', () => {
-          // Reduce label density by modifying style layers
-          try {
-            const style = map.getStyle();
-            if (style && style.layers) {
-              // Reduce label density for all text layers
-              style.layers.forEach((layer: any) => {
-                if (layer.type === 'symbol' && layer.layout) {
-                  // Increase minimum zoom for labels to reduce density
-                  if (layer.layout['text-field']) {
-                    layer.layout['text-min-zoom'] = 10; // Only show labels at zoom 10+
-                    layer.layout['text-max-zoom'] = 16; // Hide labels at high zoom
-                  }
-                }
-              });
-              map.setStyle(style);
-            }
-          } catch (error) {
-            console.warn('Failed to modify style for label reduction:', error);
-          }
-
           // Apply initial fit to bounds before exposing ready
           if (initialBounds) {
             try {
-              map.fitBounds(initialBounds, {
+              fitTo(map, { bounds: initialBounds }, {
                 padding: initialFitPadding,
                 duration: 0,
               });
@@ -251,16 +249,12 @@ export const MapContainer = forwardRef<MapContainerRef, MapContainerProps>(
               console.warn('Failed to fit initial bounds:', error);
             }
           }
-          setReady(true);
-          onMap?.(map);
-        });
 
-        // Handle style loading for live style updates
-        map.on('styledata', () => {
-          // Style has loaded, now safe to update view
-          if (map.isStyleLoaded()) {
-            map.jumpTo({ center, zoom, bearing, pitch });
-          }
+          // Small delay to ensure map is fully ready for deck.gl layers
+          setTimeout(() => {
+            setReady(true);
+            onMap?.(map);
+          }, 100);
         });
       } catch (e) {
         onError?.(e);
@@ -317,35 +311,28 @@ export const MapContainer = forwardRef<MapContainerRef, MapContainerProps>(
       }
     }, [interactions]);
 
-    // Respond to view / style changes without remounting
+    // Handle style changes
     useEffect(() => {
       const map = mapRef.current;
       if (!map) return;
 
-      // style can be swapped live - but only if map is ready
+      // Only update style if map is loaded
       if (map.isStyleLoaded()) {
-        const nextStyle = resolvedStyleUrl;
-        const prevStyle = lastStyleRef.current;
-        const changed =
-          typeof nextStyle === 'string'
-            ? nextStyle !== (prevStyle as string)
-            : JSON.stringify(nextStyle) !== JSON.stringify(prevStyle);
-        if (changed) {
-          map.setStyle(nextStyle as any);
-          lastStyleRef.current = nextStyle;
-          return; // Don't update view until new style is loaded
-        }
+        map.setStyle(resolvedStyleUrl as StyleSpecification);
       }
+    }, [resolvedStyleUrl]);
 
-      // center / zoom / bearing / pitch - only if style is loaded
-      if (map.isStyleLoaded()) {
-        map.jumpTo({ center, zoom, bearing, pitch });
-      }
-    }, [resolvedStyleUrl, center, zoom, bearing, pitch]);
+    // Handle view updates
+    useEffect(() => {
+      const map = mapRef.current;
+      if (!map || !map.isStyleLoaded()) return;
+      map.jumpTo({ center, zoom, bearing, pitch });
+    }, [center, zoom, bearing, pitch]);
 
     // Keep deck.gl layers in sync (apply only when map is ready)
     useEffect(() => {
-      if (!overlayRef.current || !ready) return;
+      const map = mapRef.current;
+      if (!overlayRef.current || !ready || !map || !map.isStyleLoaded()) return;
       overlayRef.current.setProps({ layers: deckLayers });
     }, [deckLayers, ready]);
 
@@ -370,7 +357,7 @@ export const MapContainer = forwardRef<MapContainerRef, MapContainerProps>(
     useEffect(() => {
       const map = mapRef.current;
       if (!map || !geometry || !autoFitGeometry || !ready) return;
-      fitToGeometry(map, geometry, {
+      fitTo(map, { geometry }, {
         padding: fitPadding as number,
         duration: fitDurationMs,
       });
@@ -384,7 +371,7 @@ export const MapContainer = forwardRef<MapContainerRef, MapContainerProps>(
       const ro = new ResizeObserver(() => map.resize());
       ro.observe(el);
       return () => ro.disconnect();
-    }, [ready]);
+    }, []);
 
     // Expose imperative API
     useImperativeHandle(
@@ -394,7 +381,11 @@ export const MapContainer = forwardRef<MapContainerRef, MapContainerProps>(
         getOverlay: () => overlayRef.current,
         fitToGeometry: (g, options) => {
           const map = mapRef.current;
-          if (map && g) fitToGeometry(map, g, options);
+          if (map && g) fitTo(map, { geometry: g }, options);
+        },
+        fitTo: (target, options) => {
+          const map = mapRef.current;
+          if (map) fitTo(map, target, options);
         },
         setLayers: ls => overlayRef.current?.setProps({ layers: ls }),
       }),

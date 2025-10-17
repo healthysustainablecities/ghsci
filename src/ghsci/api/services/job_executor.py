@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from ghsci.api.models import JobEvent, RunIndicatorRequest
+from ghsci.api.services import job_logs
 from ghsci.api.services.event_bus import event_bus
-from ghsci.api.services.job_logs_store import JobLogStore
 from ghsci.api.services.jobs_store import JobStore
 from ghsci.settings import settings
 from ghsci.spatial.indicators.registry import (
@@ -29,31 +29,7 @@ from ghsci.spatial.indicators.registry import (
     LayerLoaderFactory,
     get_indicator_schema,
 )
-
-
-def sanitize_directory_name(name: str) -> str:
-    """Sanitize a string to be safe for use as a directory name.
-
-    Args:
-        name: String to sanitize
-
-    Returns:
-        Sanitized string safe for directory names (lowercase, underscores for spaces)
-    """
-    import re
-
-    # Convert to lowercase
-    sanitized = name.lower()
-    # Replace spaces and commas with underscores
-    sanitized = re.sub(r"[\s,]+", "_", sanitized)
-    # Remove any other problematic characters
-    sanitized = re.sub(r"[^\w\-_.]", "", sanitized)
-    # Remove multiple consecutive underscores
-    sanitized = re.sub(r"_+", "_", sanitized)
-    # Remove leading/trailing underscores
-    sanitized = sanitized.strip("_")
-    # Ensure it's not empty
-    return sanitized or "default"
+from ghsci.utils.paths import compute_job_output_dir, sanitize_directory_name
 
 
 class ResultPathManager:
@@ -80,15 +56,8 @@ class ResultPathManager:
         return get_project_output_dir()
 
     def get_job_output_dir(self, job_id: str, indicator_id: str) -> Path:
-        base = (
-            self._output_dir
-            / self._base_name
-            / "indicators"
-            / indicator_id
-            / f"job_{job_id}"
-        )
-        base.mkdir(parents=True, exist_ok=True)
-        return base
+        # Delegate to shared path utility for consistency
+        return compute_job_output_dir(self._base_name, indicator_id, job_id)
 
     def make_output_file(self, job_id: str, indicator_id: str, filename: str) -> Path:
         """Create an output file path under the job directory (does not write the file)."""
@@ -177,7 +146,7 @@ class StepManager:
             prev_step = self.steps[self.step_index]
             if prev_step in self.step_start_times:
                 duration = time.time() - self.step_start_times[prev_step]
-                await self.log(f"Step '{prev_step}' completed in {duration:.1f}s")
+                self.log(f"Step '{prev_step}' completed in {duration:.1f}s")
 
         self.step_index = idx
         total = len(self.steps)
@@ -215,7 +184,7 @@ class StepManager:
 
         # Log the step message if provided
         if message:
-            await self.log(message)
+            self.log(message)
 
         # Publish status + progress events
         await event_bus.publish(
@@ -243,37 +212,29 @@ class StepManager:
             )
         )
 
-    async def log(
+    def log(
         self,
         message: str,
         level: str = "info",
         context: Optional[Dict[str, Any]] = None,
     ) -> None:
-        """Emit an informational log line (streams + persists) without affecting progress."""
-        try:
-            # Persist a human-readable log line
-            async with JobLogStore() as logs:
-                await logs.write_log_line(self.job_id, message)
-        except Exception as e:
-            # If logging fails, don't fail the job, just print the error
-            print(f"Failed to write log for job {self.job_id}: {e}")
+        """Append a human-readable log line with level and caller context.
 
-        # Stream a structured log event
+        Format (timestamp added by write_log_line_sync):
+        [LEVEL] module.func (file.py:line): message
+        """
         try:
-            payload = {"level": level, "message": message}
-            if context:
-                payload["context"] = context
-            await event_bus.publish(
-                JobEvent(
-                    type="log",
-                    job_id=self.job_id,
-                    indicator=self.indicator,
-                    data=payload,
-                )
-            )
+            # Derive caller context for helpful triage
+            frame = inspect.currentframe()
+            caller = frame.f_back if frame else None
+            file_name = caller.f_code.co_filename.split("/")[-1] if caller else "?"
+            line_no = caller.f_lineno if caller else 0
+
+            prefix = f"[{level.upper()}] ({file_name}:{line_no}): "
+            job_logs.append(self.job_id, prefix + message)
         except Exception as e:
-            # If event publishing fails, don't fail the job
-            print(f"Failed to publish log event for job {self.job_id}: {e}")
+            # If logging fails, don't fail the job
+            print(f"Failed to write log for job {self.job_id}: {e}")
 
 
 async def with_heartbeat(operation_name: str, coro_or_func, stepper, interval=30):
@@ -437,7 +398,7 @@ async def _execute_indicator_worker_impl(
                 if source is None:
                     raise ValueError(f"Missing layer source for '{lname}'")
 
-                await stepper.log(
+                stepper.log(
                     f"Loading {lname} from {source.source_type}",
                     context={"layer": lname, "source_type": source.source_type},
                 )
@@ -453,14 +414,26 @@ async def _execute_indicator_worker_impl(
                 elapsed = time.time() - start
                 loaded_layers[lname] = layer_obj
 
-                await stepper.log(
+                stepper.log(
                     f"Loaded {lname} in {elapsed:.1f}s",
                     context={"layer": lname, "elapsed": elapsed},
                 )
 
+                # Diagnostics for street-network before postprocess: log node/edge counts
+                try:
+                    if lname == "street-network":
+                        import networkx as nx  # type: ignore
+
+                        if isinstance(layer_obj, nx.Graph):
+                            stepper.log(
+                                f"[diag] street-network pre-postprocess: nodes={layer_obj.number_of_nodes()}, edges={layer_obj.number_of_edges()}"
+                            )
+                except Exception:
+                    pass
+
             except Exception as e:
                 error_msg = f"Failed to load layer '{lname}': {e}"
-                await stepper.log(error_msg, level="error", context={"layer": lname})
+                stepper.log(error_msg, level="error", context={"layer": lname})
                 raise ValueError(error_msg) from e
 
         # Postprocess layers: validate/transform CRS and crop to region
@@ -483,21 +456,34 @@ async def _execute_indicator_worker_impl(
             # Normalize CRS string
             target_crs = _normalize_crs_string(target_crs)
 
-            await stepper.log(f"Target CRS: {target_crs}")
+            stepper.log(f"Target CRS: {target_crs}")
 
             # Postprocess all layers
             loaded_layers = await postprocess_layers(
                 loaded_layers,
                 target_crs,
                 settings.user.region,
-                log_func=lambda msg: stepper.log(msg),
+                log_func=stepper.log,
             )
 
-            await stepper.log("Postprocessing completed successfully")
+            stepper.log("Postprocessing completed successfully")
+
+            # Diagnostics for street-network after postprocess: log node/edge counts
+            try:
+                sn = loaded_layers.get("street-network")
+                if sn is not None:
+                    import networkx as nx  # type: ignore
+
+                    if isinstance(sn, nx.Graph):
+                        stepper.log(
+                            f"[diag] street-network post-postprocess: nodes={sn.number_of_nodes()}, edges={sn.number_of_edges()}"
+                        )
+            except Exception:
+                pass
 
         except Exception as e:
             error_msg = f"Postprocessing failed: {e}"
-            await stepper.log(error_msg, level="error")
+            stepper.log(error_msg, level="error")
             raise ValueError(error_msg) from e
 
         # Compute indicator
@@ -670,14 +656,14 @@ async def _execute_indicator_worker_impl(
                     LineString,
                 )
 
-                await stepper.log(
+                stepper.log(
                     f"Checking if result_obj is NetworkX graph. Type: {type(result_obj)}"
                 )
 
                 if isinstance(
                     result_obj, (nx.MultiGraph, nx.MultiDiGraph)
                 ):  # Narrow to OSMnx-compatible types
-                    await stepper.log(
+                    stepper.log(
                         "✅ Detected NetworkX MultiGraph, attempting to save edges using OSMnx utilities"
                     )
 
@@ -689,7 +675,7 @@ async def _execute_indicator_worker_impl(
                         if edges_gdf.crs is None:
                             edges_gdf.set_crs("EPSG:4326", inplace=True)
 
-                        await stepper.log(
+                        stepper.log(
                             f"OSMnx conversion: Created GeoDataFrame with {len(edges_gdf)} edges"
                         )
 
@@ -711,7 +697,7 @@ async def _execute_indicator_worker_impl(
                         # Validate and drop invalid geometries (optional, but ensures clean Parquet)
                         edges_gdf = edges_gdf[edges_gdf.geometry.is_valid]
                         if len(edges_gdf) == 0:
-                            await stepper.log(
+                            stepper.log(
                                 "No valid edges after geometry validation",
                                 level="warning",
                             )
@@ -722,13 +708,13 @@ async def _execute_indicator_worker_impl(
                             outputs["edges_parquet"] = str(edges_parquet_path)
 
                             saved_any = True
-                            await stepper.log(
+                            stepper.log(
                                 f"NetworkX graph edges saved as GeoParquet with {len(edges_gdf)} valid edges"
                             )
 
                     except ImportError as e:
                         # Fallback if OSMnx not available (use manual NetworkX if needed, but log)
-                        await stepper.log(
+                        stepper.log(
                             f"OSMnx import failed: {e}. Falling back to JSON.",
                             level="warning",
                         )
@@ -736,10 +722,8 @@ async def _execute_indicator_worker_impl(
                         # Catch conversion errors (e.g., missing coordinates in nodes)
                         import traceback
 
-                        await stepper.log(
-                            f"OSMnx graph_to_gdfs failed: {e}", level="error"
-                        )
-                        await stepper.log(
+                        stepper.log(f"OSMnx graph_to_gdfs failed: {e}", level="error")
+                        stepper.log(
                             f"Traceback: {traceback.format_exc()}", level="error"
                         )
                         # Proceed to JSON fallback
@@ -771,12 +755,12 @@ async def _execute_indicator_worker_impl(
                 outputs["json"] = str(json_path)
                 saved_any = True
             except Exception as e:
-                await stepper.log(f"Failed to serialize result: {e}", level="error")
+                stepper.log(f"Failed to serialize result: {e}", level="error")
 
         # CRITICAL FIX: Ensure at least one output format was saved
         if not saved_any:
             error_msg = "Failed to save result in any supported format"
-            await stepper.log(error_msg, level="error")
+            stepper.log(error_msg, level="error")
             raise RuntimeError(error_msg)
 
         # Update job outputs and complete
@@ -790,7 +774,7 @@ async def _execute_indicator_worker_impl(
 
         # ✅ Calculate total execution time (includes layer loading)
         execution_time = time.time() - start_time
-        await stepper.log(
+        stepper.log(
             f"Job completed successfully in {execution_time:.2f} seconds",
             context={"execution_time": execution_time},
         )
@@ -810,8 +794,19 @@ async def _execute_indicator_worker_impl(
         import traceback
 
         err_msg = f"Job failed: {e}"
-        await stepper.log(err_msg, level="error")
-        await stepper.log(traceback.format_exc(), level="error")
+        stepper.log(err_msg, level="error")
+
+        # Write full traceback to a separate .trace file next to the job log
+        try:
+            from ghsci.api.services import job_logs as _job_logs
+
+            log_file = _job_logs.path(job_id)
+            if log_file:
+                trace_file = log_file.with_suffix(".trace")
+                trace_file.write_text(traceback.format_exc())
+        except Exception:
+            # Never fail the job due to trace writing issues
+            pass
 
         # Mark job as failed using next_step to ensure consistent timestamp handling
         await stepper.next_step("failed", message=err_msg)

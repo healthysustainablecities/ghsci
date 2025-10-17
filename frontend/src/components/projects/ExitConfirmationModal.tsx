@@ -31,10 +31,10 @@ export default function ExitConfirmationModal({
       </DialogContent>
       <DialogActions>
         <Button onClick={onCancel} color="primary">
-          Continue Wizard
+          Continue
         </Button>
         <Button onClick={onConfirm} color="error" variant="contained">
-          Exit & Delete Project
+          Exit
         </Button>
       </DialogActions>
     </Dialog>

@@ -4,15 +4,17 @@
 import { useMemo } from 'react';
 import {
     useListIndicatorsApiV1IndicatorsGet,
-    useListResultsApiV1ResultsGet,
-    type ResultItem,
+    useListResultsLatestApiV1ResultsLatestGet,
+    type ResultItem
 } from '../../../generated/api';
+import { useActiveProjectName } from '../../../hooks/useActiveProjectName';
+import { useProjectTransition } from '../../../hooks/useProjectTransition';
 import { getRegionFromResult, sanitizeRegionName } from '../../../utils/regionUtils';
 
 export interface UseResultsDataOptions {
   /** Region to filter results by */
   region?: string;
-  /** Job ID to filter results by */
+  /** Task ID to filter results by */
   jobId?: string | null;
   /** Polling interval in milliseconds (default: 60000) */
   refetchInterval?: number;
@@ -42,45 +44,62 @@ export function useResultsData(
   const {
     region,
     jobId,
-    refetchInterval = 60000,  // ← Changed from 5000 to 60000 (60s safety net)
-    refetchInBackground = true,
+    refetchInterval = 60000,  // 60s safety net
   } = options;
+  const activeProject = useActiveProjectName();
+  const { isTransitioning } = useProjectTransition();
 
-  // Fetch results from API with minimal polling (safety net only)
-  // SSE events trigger refetch when jobs complete
+  // Default selector: latest results per indicator
   const {
-    data: resultsResponse,
-    isLoading,
-    error,
-    refetch,
-  } = useListResultsApiV1ResultsGet({
+    data: latestResults,
+    isLoading: loadingLatest,
+    isFetching: fetchingLatest,
+    error: latestError,
+    refetch: refetchLatest,
+  } = useListResultsLatestApiV1ResultsLatestGet({
     query: {
-      refetchInterval,  // 60s safety net
+      // Safer defaults
+      keepPreviousData: true,
+      staleTime: 30_000,
       refetchOnWindowFocus: false,
-      refetchOnReconnect: false,
-      staleTime: 50000,  // ← Changed from 2000 to 50000
+      refetchOnReconnect: true,
+      refetchInterval,
+      refetchIntervalInBackground: false,
+      retry: 2,
+      enabled: !!activeProject && !isTransitioning,
     },
   });
 
-  const allResults = resultsResponse || [];
+  // Ensure we always have an array
+  const allResults = Array.isArray(latestResults) ? latestResults : [];
 
+  // Optional debug (kept minimal and gated)
+  if (import.meta.env.DEV && false) {
+    // eslint-disable-next-line no-console
+    console.log('[useResultsData]', {
+      allResultsCount: allResults.length,
+      region,
+      jobId,
+    });
+  }
 
-  // Filter results by region and/or jobId
+  // Filter results by region and/or taskId
   const filteredResults = useMemo(() => {
     let filtered = allResults;
 
-    // Filter by jobId if provided
+    // Filter by taskId if provided
     if (jobId) {
       filtered = filtered.filter((result: ResultItem) => result.job_id === jobId);
     }
 
-    // Filter by region if provided
-    if (region) {
+    // Filter by region if provided (disabled for now to show all results)
+    if (region && false) { // Temporarily disabled
       const sanitizedRegion = sanitizeRegionName(region);
       filtered = filtered.filter((result: ResultItem) => {
         const resultRegion = getRegionFromResult(result);
         const sanitizedResultRegion = sanitizeRegionName(resultRegion);
-        return sanitizedResultRegion === sanitizedRegion;
+        const matches = sanitizedResultRegion === sanitizedRegion;
+        return matches;
       });
     }
 
@@ -99,9 +118,10 @@ export function useResultsData(
   return {
     results: sortedResults,
     allResults,
-    isLoading,
-    error: error as Error | null,
-    refetch,
+    // Consider loading only when there is no data yet and the query is in-flight
+    isLoading: !!activeProject && !isTransitioning && (loadingLatest || (fetchingLatest && !latestResults)),
+    error: (latestError as Error | null) || null,
+    refetch: refetchLatest,
   };
 }
 

@@ -1,11 +1,9 @@
-import { useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import {
     useDeleteProjectApiV1ProjectsProjectNameDelete,
-    useListProjectsApiV1ProjectsGet,
-    useReloadSettingsEndpointApiV1SettingsReloadPost,
-    useSelectActiveProjectApiV1ProjectsProjectNameSelectPost,
+    useListProjectsApiV1ProjectsGet
 } from '../generated/api';
+import { useProjectState } from './useProjectState';
 
 export interface ProjectItem {
   name: string;
@@ -13,12 +11,10 @@ export interface ProjectItem {
 }
 
 export function useProjectsList() {
-  const queryClient = useQueryClient();
   const { data, isLoading, error, refetch } = useListProjectsApiV1ProjectsGet();
   const projects: ProjectItem[] = useMemo(() => (Array.isArray(data) ? data : []), [data]);
 
-  const { mutateAsync: selectProject } = useSelectActiveProjectApiV1ProjectsProjectNameSelectPost();
-  const { mutateAsync: reloadSettings } = useReloadSettingsEndpointApiV1SettingsReloadPost();
+  const { openProject } = useProjectState();
   const { mutateAsync: deleteProject, isPending: isDeleting } = useDeleteProjectApiV1ProjectsProjectNameDelete({
     mutation: {
       onSuccess: () => {
@@ -28,9 +24,7 @@ export function useProjectsList() {
   });
 
   const handleOpen = async (projectName: string) => {
-    await selectProject({ projectName });
-    // Full page reload for clean state
-    window.location.href = '/';
+    await openProject(projectName);
   };
 
   const handleDelete = async (projectName: string) => {

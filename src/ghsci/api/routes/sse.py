@@ -3,10 +3,9 @@ import logging
 from typing import AsyncGenerator
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response
 from sse_starlette.sse import EventSourceResponse
 
-from ghsci.api.models import JobEvent
 from ghsci.api.services.event_bus import event_bus
 
 logger = logging.getLogger(__name__)
@@ -39,6 +38,10 @@ async def stream_jobs(
 ):
     """Stream job events with proper frontend support"""
 
+    # If server is shutting down, fail fast so clients disconnect and stop reconnecting
+    if getattr(request.app.state, "is_shutting_down", False):
+        return Response(status_code=503, headers={"Connection": "close"})
+
     async def event_generator() -> AsyncGenerator[dict, None]:
         try:
             async for event_data in event_bus.subscribe(job_id, last_event_id):
@@ -65,55 +68,12 @@ async def stream_jobs(
     return EventSourceResponse(
         event_generator(),
         media_type="text/event-stream",
+        # Send ping comments periodically in addition to event_bus heartbeats to keep intermediaries awake
+        ping=20.0,
         headers={
             "Cache-Control": "no-cache, no-store, must-revalidate",
             "Pragma": "no-cache",
             "Expires": "0",
-            "Connection": "keep-alive",
-            "Access-Control-Allow-Origin": "*",  # Frontend CORS
-            "Access-Control-Allow-Headers": "Cache-Control",
-        },
-    )
-
-
-@router.get("/jobs/{job_id}/logs/stream")
-async def stream_job_logs(
-    request: Request, job_id: str, last_event_id: int = Depends(validate_last_event_id)
-):
-    """Stream job logs for frontend log viewer"""
-
-    async def log_generator() -> AsyncGenerator[dict, None]:
-        try:
-            async for event_data in event_bus.subscribe(job_id, last_event_id):
-                if await request.is_disconnected():
-                    break
-
-                # Only send log events
-                if event_data["type"] == "log":
-                    yield {
-                        "event": "log",
-                        "id": str(event_data["id"]),
-                        "data": json.dumps(event_data["data"]),
-                        "retry": 5000,
-                    }
-
-        except Exception as e:
-            logger.error(f"Error in job log stream: {e}")
-            yield {
-                "event": "error",
-                "data": json.dumps({"error": str(e), "code": "LOG_STREAM_ERROR"}),
-            }
-
-    return EventSourceResponse(
-        log_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-            "Pragma": "no-cache",
-            "Expires": "0",
-            "Connection": "keep-alive",
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Headers": "Cache-Control",
         },
     )
 

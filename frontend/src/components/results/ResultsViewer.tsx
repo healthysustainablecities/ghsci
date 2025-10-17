@@ -12,7 +12,7 @@ interface ResultsViewerProps {
 
 export default function ResultsViewer({
   jobId,
-  baseApiUrl = '/api/v1',
+  baseApiUrl = 'http://localhost:8000/api/v1',
   resultItems,
 }: ResultsViewerProps) {
   const hasMapData = resultItems.some(r =>

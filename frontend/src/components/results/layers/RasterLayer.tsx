@@ -47,7 +47,7 @@ export function RasterLayer({
     { min: number; max: number } | undefined
   >(undefined);
 
-  // Normalize base API URL (supports relative paths like '/api/v1')
+  // Normalize base API URL (use explicit backend port 8000)
   const normalizedBaseApiUrl = useMemo(() => {
     const fallback = 'http://localhost:8000/api/v1';
     try {

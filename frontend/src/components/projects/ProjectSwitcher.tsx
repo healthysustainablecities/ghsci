@@ -10,10 +10,9 @@ import {
     Typography,
 } from '@mui/material';
 import { useState } from 'react';
-import {
-    useClearActiveProjectApiV1ProjectsActiveDelete,
-} from '../../generated/api';
 import { useActiveProjectName } from '../../hooks/useActiveProjectName';
+import { useJobManagement } from '../../hooks/useJobManagement';
+import { useProjectState } from '../../hooks/useProjectState';
 import { useToast } from '../../hooks/useToast';
 import { formatErrorMessage } from '../../utils/errorMessages';
 import LoadingOverlay from '../common/LoadingOverlay';
@@ -28,10 +27,9 @@ export default function ProjectSwitcher() {
   const [openProjectModalOpen, setOpenProjectModalOpen] = useState(false);
 
   const activeProject = useActiveProjectName();
-  const { mutateAsync: clearActiveProject } = useClearActiveProjectApiV1ProjectsActiveDelete();
-  const { showSuccess, showError } = useToast();
-
-  // activeProject provided by hook
+  const { closeProject } = useProjectState();
+  const { showError } = useToast();
+  const { resetOnProjectSwitch } = useJobManagement();
 
 
   const handleMenuClick = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -54,16 +52,15 @@ export default function ProjectSwitcher() {
 
   const handleCloseProject = async () => {
     if (switching) return;
-
     handleClose();
     setSwitching(true);
-
     try {
-      await clearActiveProject();
-      showSuccess('Project closed successfully');
-      window.location.reload();
+      // Ensure SSE is disconnected and task state is reset before switching
+      try { resetOnProjectSwitch(); } catch {}
+      await closeProject();
     } catch (error) {
       showError(formatErrorMessage(error));
+    } finally {
       setSwitching(false);
     }
   };
@@ -146,7 +143,7 @@ export default function ProjectSwitcher() {
           <ListItemText primary="Open Project..." />
         </MenuItem>
 
-        {activeProject !== 'No Project' && [
+            {activeProject && [
           <Divider key="divider" />,
           <MenuItem
             key="close"

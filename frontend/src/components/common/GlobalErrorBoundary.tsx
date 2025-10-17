@@ -3,20 +3,20 @@
  * Handles unexpected errors across the entire application
  */
 import {
-  BugReport as BugReportIcon,
-  Home as HomeIcon,
-  Refresh as RefreshIcon,
+    BugReport as BugReportIcon,
+    Home as HomeIcon,
+    Refresh as RefreshIcon,
 } from '@mui/icons-material';
 import {
-  Alert,
-  Box,
-  Button,
-  Card,
-  CardContent,
-  Chip,
-  Divider,
-  Stack,
-  Typography,
+    Alert,
+    Box,
+    Button,
+    Card,
+    CardContent,
+    Chip,
+    Divider,
+    Stack,
+    Typography,
 } from '@mui/material';
 import type { ReactNode } from 'react';
 import React, { Component } from 'react';
@@ -105,6 +105,7 @@ export class GlobalErrorBoundary extends Component<Props, State> {
       retryCount: this.retryCount,
     });
 
+    // Hard reload only when user explicitly requests full refresh
     window.location.reload();
   };
 
@@ -113,7 +114,23 @@ export class GlobalErrorBoundary extends Component<Props, State> {
       errorId: this.state.errorId,
     });
 
-    window.location.href = '/';
+    // Prefer client-side navigation to preserve SPA state
+    try {
+      // Reset error boundary so children (including Router) can render again
+      this.setState({ hasError: false, error: null, errorInfo: null, errorId: null }, () => {
+        try {
+          // Push new URL and notify Router listeners
+          window.history.pushState({}, '', '/');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        } catch {
+          // Fallback to hard navigation if history API fails
+          window.location.href = '/';
+        }
+      });
+    } catch {
+      // Final fallback
+      window.location.href = '/';
+    }
   };
 
   getErrorSeverity(): 'error' | 'warning' {

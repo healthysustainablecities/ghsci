@@ -1,5 +1,5 @@
 /**
- * Debug component to test SSE connection by creating a test job
+ * Debug component to test SSE connection by creating a test task
  * Only renders in development mode
  */
 
@@ -19,11 +19,11 @@ export function SSETestButton() {
 
     try {
       if (import.meta.env.DEV) {
-        console.log('🧪 SSETestButton: Creating test job...');
-        console.log('🧪 SSETestButton: Watch console for SSE events after job creation');
+        console.log('🧪 SSETestButton: Creating test task...');
+        console.log('🧪 SSETestButton: Watch console for SSE events after task creation');
       }
 
-      // Create a simple test job
+      // Create a simple test task
       const response = await runIndicatorMutation.mutateAsync({
         indicatorId: 'population_per_sqkm',
         data: {
@@ -31,19 +31,19 @@ export function SSETestButton() {
           layers: {
             population: {
               source_type: 'file',
-              path: 'data/population/example_las_palmas_population.tif'
+              path: 'data/population/GHS_POP_E2020_GLOBE_R2022A_54009_100_V1_0_R6_C17.tif'
             }
           }
         }
       });
 
       if (import.meta.env.DEV) {
-        console.log('🧪 SSETestButton: Test job created:', response);
-        console.log('🧪 SSETestButton: Job ID:', response.jobId);
+        console.log('🧪 SSETestButton: Test task created:', response);
+        console.log('🧪 SSETestButton: Task ID:', response.jobId);
         console.log('🧪 SSETestButton: Watch for SSE events in the event logger above');
       }
     } catch (error) {
-      console.error('🧪 SSETestButton: Failed to create test job:', error);
+      console.error('🧪 SSETestButton: Failed to create test task:', error);
     } finally {
       setIsRunning(false);
     }
@@ -56,9 +56,7 @@ export function SSETestButton() {
 
   return (
     <Stack spacing={1}>
-      <Typography variant="caption" color="text.secondary" fontWeight="bold">
-        SSE Test
-      </Typography>
+      <Typography variant="caption" color="text.secondary" fontWeight="bold">SSE Test</Typography>
 
       <Button
         variant="outlined"
@@ -68,7 +66,7 @@ export function SSETestButton() {
         disabled={isRunning}
         sx={{ alignSelf: 'flex-start' }}
       >
-        {isRunning ? 'Creating Test Job...' : 'Create Test Job'}
+        {isRunning ? 'Creating Test Task...' : 'Create Test Task'}
       </Button>
     </Stack>
   );

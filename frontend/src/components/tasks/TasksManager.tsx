@@ -17,16 +17,17 @@ import {
     Tooltip,
     Typography,
 } from '@mui/material';
-import type { JobResponse, RunIndicatorRequest } from '../../generated/api';
+import type { JobResponse, RunIndicatorRequest, SettingsResponse } from '../../generated/api';
 import {
     useCancelJobApiV1JobsJobIdDelete,
     useGetSettingsEndpointApiV1SettingsGet,
     useListIndicatorsApiV1IndicatorsGet,
-    useListJobsApiV1JobsGet,
     useRunIndicatorApiV1IndicatorsIndicatorIdRunPost,
 } from '../../generated/api';
+import { useActiveProjectName } from '../../hooks/useActiveProjectName';
 import { useCommonToasts } from '../../hooks/useCommonToasts';
 import { useJobSSE } from '../../hooks/useJobSSE';
+import { TaskService } from '../../services/TaskService';
 import { TaskListItem } from './TaskListItem';
 
 interface TasksManagerProps {
@@ -37,23 +38,22 @@ interface TasksManagerProps {
 export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerProps) {
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const queryClient = useQueryClient();
-  const MAX_DISPLAY_JOBS = 4; // show only the last X jobs
+  const MAX_DISPLAY_JOBS = 4; // show only the last X tasks
+  // Monitor active project changes to clear stale tasks
+  const activeProject = useActiveProjectName();
 
-  // Use REST API for initial load + safety net (catches missed SSE events)
-  const {
-    data: restData,
-    isLoading: isRestLoading,
-    error: restError,
-    refetch: refetchJobs,
-  } = useListJobsApiV1JobsGet({
-    query: {
-      refetchInterval: 60000,  // ← Changed from 8000 to 60000 (60s safety net)
-      refetchIntervalInBackground: true,
-      refetchOnWindowFocus: false,
-      refetchOnReconnect: false,
-      staleTime: 50000,  // ← Changed from 4000 to 50000
-    },
-  });
+  // Disable historical auto-load per requirement: do not fetch on project open/switch
+  const isRestLoading = false;
+  const isRestFetching = false;
+  const restError = undefined as unknown as Error | undefined;
+  const refetchJobs = useCallback(async () => {
+    try {
+      const jobs = await TaskService.listJobs();
+      setMergedJobs(jobs);
+    } catch (e) {
+      console.warn('Failed to fetch jobs on manual refresh', e);
+    }
+  }, []);
 
   const toasts = useCommonToasts();
   const toastsRef = useRef(toasts);
@@ -71,8 +71,6 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
   // Get settings for active project configuration
   const {
     data: settingsResponse,
-    isLoading: settingsLoading,
-    error: settingsError,
   } = useGetSettingsEndpointApiV1SettingsGet();
 
   // Mutation hooks
@@ -86,7 +84,7 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
 
   // Helper function to get indicator name by ID
   const getIndicatorName = useCallback(
-    (indicatorId: string | null | undefined): string => {
+    (indicatorId: string | null): string => {
       if (!indicatorId) return 'Unknown Indicator';
 
       // If indicators data is still loading, show the indicator_id as a fallback
@@ -106,8 +104,16 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
   const mergedJobsRef = useRef<JobResponse[]>([]);
   const indicatorsRef = useRef(indicators);
   const queryClientRef = useRef(queryClient);
-  const settingsResponseRef = useRef(settingsResponse);
+  const settingsResponseRef = useRef<SettingsResponse | undefined>(settingsResponse as SettingsResponse | undefined);
   const cancelJobMutationRef = useRef(cancelJobMutation);
+  const [forceSseWindow, setForceSseWindow] = useState(false);
+  // removed isPageVisible; SSE gating uses hasActiveJobs/forceSseWindow only
+
+  // Monitor active project changes to clear stale tasks
+  const prevProjectRef = useRef<string | null>(null);
+
+  // Optional developer override to keep SSE always on
+  const alwaysOn = ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_SSE_ALWAYS_ON || '') === 'true';
 
   // Keep refs in sync with state
   useEffect(() => {
@@ -130,15 +136,73 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
     cancelJobMutationRef.current = cancelJobMutation;
   }, [cancelJobMutation]);
 
+  // Clear tasks when active project changes
+  const [ssePaused, setSsePaused] = useState(false);
+  useEffect(() => {
+    if (prevProjectRef.current !== null && prevProjectRef.current !== activeProject) {
+      if (import.meta.env.DEV) {
+        console.log('[TasksManager] Project changed, clearing stale tasks:', {
+          from: prevProjectRef.current,
+          to: activeProject
+        });
+      }
+      setMergedJobs([]);  // Clear stale tasks immediately
+      setSsePaused(true); // Pause SSE until new project's REST hydration completes
+    }
+    prevProjectRef.current = activeProject;
+  }, [activeProject]);
+
+  // Resume SSE once the first REST fetch for the new project completes
+  useEffect(() => {
+    if (!isRestLoading && !isRestFetching && !!activeProject) {
+      setSsePaused(false);
+    }
+  }, [isRestLoading, isRestFetching, activeProject]);
+
   // SSE subscription for real-time updates (primary mechanism)
   const handleJobUpdate = useCallback((updater: (jobs: JobResponse[]) => JobResponse[]) => {
+    if (import.meta.env.DEV) {
+      console.log('🔄 TasksManager: SSE task update received');
+    }
     setMergedJobs(updater);
   }, []);
+
+  // Compute whether there are active tasks
+  const hasActiveJobs = useMemo(() => {
+    return mergedJobs.some(j => j.status === 'queued' || j.status === 'running');
+  }, [mergedJobs]);
+
+  // Track page visibility (optional gating)
+  // visibility gating removed per requirement of explicit SSE activation
+
+  // Derive final enabled flag
+  const sseEnabled = useMemo(() => {
+    if (ssePaused) return false;
+    if (alwaysOn) return true;
+    // Only enable SSE when there are active jobs or in force window
+    return hasActiveJobs || forceSseWindow;
+  }, [ssePaused, alwaysOn, hasActiveJobs, forceSseWindow]);
 
   useJobSSE({
     jobs: mergedJobs,
     onJobUpdate: handleJobUpdate,
-    enabled: true,
+    enabled: sseEnabled,
+    onComplete: (jobId?: string) => {
+      if (import.meta.env.DEV) {
+        console.log('🔍 Task completed, invalidating results cache:', { jobId });
+      }
+      try {
+        // Invalidate all results-related queries to ensure badges and results page update
+        queryClientRef.current.invalidateQueries({ queryKey: ['/api/v1/results/latest'] });
+        queryClientRef.current.invalidateQueries({ queryKey: ['/api/v1/results'] });
+        queryClientRef.current.invalidateQueries({ queryKey: ['/api/v1/results/all'] });
+        if (import.meta.env.DEV) {
+          console.log('🔍 Successfully invalidated all results queries');
+        }
+      } catch (e) {
+        console.warn('Failed to invalidate results query:', e);
+      }
+    },
   });
 
 
@@ -147,12 +211,22 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
     onJobSelect?.(selectedJobId);
   }, [selectedJobId, onJobSelect]);
 
-  // Initialize jobs from REST API
+  // Do not auto-initialize from REST on mount; tasks remain empty until user starts one
+
+  // Refresh jobs when component becomes visible (e.g., navigating back from results)
   useEffect(() => {
-    if (restData) {
-      setMergedJobs(restData);
-    }
-  }, [restData]);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        if (import.meta.env.DEV) {
+          console.log('🔄 TasksManager: Page became visible, refreshing jobs');
+        }
+        refetchJobs();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [refetchJobs]);
 
   const isLoading = isRestLoading;
 
@@ -188,7 +262,7 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
       try {
         if (import.meta.env.DEV) {
           console.log(
-            `🚀 Submitting indicator run for ${indicatorId} with place: ${place}`
+            `Submitting indicator run for ${indicatorId} with place: ${place}`
           );
         }
 
@@ -198,37 +272,38 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
           return;
         }
 
-        const config = settingsResponseRef.current.config || {};
-        const region = config.region || {};
-        const population = config.population || {};
-        const network = config.network || {};
+        const cfgObj = settingsResponseRef.current?.config as unknown as Record<string, unknown> | undefined;
+        const config: Record<string, unknown> = cfgObj || {};
+        const region = (config.region as Record<string, unknown>) || {};
+        const population = (config.population as Record<string, unknown>) || {};
+        const network = (config.network as Record<string, unknown>) || {};
 
         // Determine source types based on configuration
         const populationSourceType = population.type === 'file' ? 'file' : 'service';
         const networkSourceType = 'service'; // Networks are always service-based
 
         if (import.meta.env.DEV) {
-          console.log('📋 Configuration:', { region, population, network });
-          console.log('🔧 Source types:', { populationSourceType, networkSourceType });
-          console.log('📍 Place from config:', region?.place || region?.place_name || region?.name);
-          console.log('📁 Population file:', population?.file);
+          console.log('Configuration:', { region, population, network });
+          console.log('Source types:', { populationSourceType, networkSourceType });
+          console.log('Place from config:', region?.place || region?.place_name || region?.name);
+          console.log('Population file:', population?.file);
         }
 
         // Helper function to build network query from config
-        const buildNetworkQuery = (config: any, fallbackPlace?: string): { network_type: string; place?: string } => {
-          const region = config.region || {};
-          const network = config.network || {};
+        const buildNetworkQuery = (cfg: Record<string, unknown>, fallbackPlace?: string): { network_type: string; place?: string } => {
+          const regionCfg = (cfg.region as { type?: string; place?: string } | undefined) ?? {};
+          const networkCfg = (cfg.network as { network_type?: string } | undefined) ?? {};
 
-          const query: any = {
-            network_type: network.network_type || 'walk',
+          const query: { network_type: string; place?: string } = {
+            network_type: networkCfg.network_type || 'walk',
           };
 
           // Only pass place if region type is 'place' or if no region config is available
           // For 'file' and 'bounds', backend reads from settings
-          if (region.type === 'place' && region.place) {
+          if (regionCfg.type === 'place' && regionCfg.place) {
             // Use place from region config
-            query.place = region.place;
-          } else if (fallbackPlace && (!region.type || (region.type === 'place' && !region.place))) {
+            query.place = regionCfg.place as string;
+          } else if (fallbackPlace && (!regionCfg.type || (regionCfg.type === 'place' && !regionCfg.place))) {
             // Use fallback place only if no region config or if region type is place but no place specified
             query.place = fallbackPlace;
           }
@@ -237,7 +312,7 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
         };
 
         // Prepare the request body based on configuration
-        const layers: RunIndicatorRequest['layers'] =
+          const layers: RunIndicatorRequest['layers'] =
           indicatorId === 'way_length'
             ? {
                 'street-network': {
@@ -249,7 +324,7 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
                 population: {
                   source_type: populationSourceType,
                   ...(populationSourceType === 'file'
-                    ? { path: population.file || 'population.tif' }
+                    ? { path: (population.file as string | undefined) ?? 'population.tif' }
                     : { query: { place } }
                   ),
                 },
@@ -263,6 +338,10 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
           console.log('📋 Request parameters:', { indicatorId, data: requestData });
         }
 
+        // Ensure SSE is enabled immediately to catch queued/progress events
+        setForceSseWindow(true);
+        setTimeout(() => setForceSseWindow(false), 20000);
+
         // Call the API with correct parameter structure
         console.log('🚀 Making API call...');
         const response = await runIndicatorRef.current({
@@ -273,7 +352,8 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
         if (import.meta.env.DEV) {
           console.log('📥 Raw API Response:', response);
           console.log('📥 Response type:', typeof response);
-          console.log('📥 Response keys:', Object.keys(response || {}));
+          const responseObj = (response as unknown as Record<string, unknown>) || {};
+          console.log('📥 Response keys:', Object.keys(responseObj));
           console.log('📥 Job ID extracted:', response?.jobId);
           console.log('📥 Full response JSON:', JSON.stringify(response, null, 2));
         }
@@ -283,7 +363,7 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
           setMergedJobs(prev => {
             const exists = prev.some(j => j.id === response.jobId);
             const now = new Date().toISOString();
-            const optimistic: JobResponse = {
+          const optimistic: JobResponse = {
               id: response.jobId,
               indicator_id: indicatorId,
               status: 'queued',
@@ -294,7 +374,7 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
               finishedAt: null,
               error: null,
               outputs: {},
-            } as any;
+            } as unknown as JobResponse;
 
             // Remove any existing job with the same indicator_id to mimic override
             const filtered = prev.filter(j => j.indicator_id !== indicatorId);
@@ -307,31 +387,23 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
           queryClientRef.current.invalidateQueries({ queryKey: ['/api/v1/jobs'] });
           queryClientRef.current.invalidateQueries({ queryKey: ['/api/v1/results'] });
         } else {
-          console.warn('⚠️ No jobId in response:', response);
+          console.warn('⚠️ No jobId in response:', response as unknown);
           toastsRef.current.showWarning(
             'Task submitted but no job ID returned'
           );
         }
-      } catch (error) {
+      } catch (error: unknown) {
         console.error('❌ Failed to submit indicator run:', error);
-        console.error('❌ Error type:', typeof error);
-        console.error('❌ Error details:', {
-          name: error?.name,
-          message: error?.message,
-          stack: error?.stack,
-          response: error?.response,
-          request: error?.request,
-          config: error?.config
-        });
 
         // No optimistic jobs to remove
 
         // Extract user-friendly error message
         let errorMessage = 'Failed to submit indicator run';
-        if (error && typeof error === 'object' && 'response' in error) {
-          const axiosError = error as any;
-          if (axiosError.response?.status === 500) {
-            const errorDetail = axiosError.response?.data?.detail || '';
+        type AxiosLikeError = { response?: { status?: number; data?: { detail?: string } } } & { message?: string };
+        const maybeAxios = error as AxiosLikeError;
+        if (maybeAxios && typeof maybeAxios === 'object' && maybeAxios.response) {
+          if (maybeAxios.response?.status === 500) {
+            const errorDetail = maybeAxios.response?.data?.detail || '';
             if (errorDetail.includes('Invalid place name') || errorDetail.includes('No location found')) {
               errorMessage = `Invalid location: ${place}. Please select a valid city or region.`;
             } else if (errorDetail.includes('geocoding') || errorDetail.includes('nominatim')) {
@@ -339,11 +411,11 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
             } else {
               errorMessage = `Server error: ${errorDetail}`;
             }
-          } else if (axiosError.response?.status === 400) {
-            errorMessage = `Invalid request: ${axiosError.response?.data?.detail || 'Please check your input'}`;
+          } else if (maybeAxios.response?.status === 400) {
+            errorMessage = `Invalid request: ${maybeAxios.response?.data?.detail || 'Please check your input'}`;
           }
-        } else if (error && typeof error === 'object' && 'message' in error) {
-          errorMessage = (error as Error).message;
+        } else if (maybeAxios && typeof maybeAxios.message === 'string') {
+          errorMessage = maybeAxios.message;
         }
 
         toastsRef.current.showError(errorMessage);
@@ -357,7 +429,7 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
     if (onAddTask) {
       onAddTask(addTask);
     }
-  }, [onAddTask]);
+  }, [onAddTask, addTask]);
 
   const handleJobSelect = useCallback(
     (jobId: string) => {

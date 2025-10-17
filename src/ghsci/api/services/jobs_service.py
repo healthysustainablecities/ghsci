@@ -2,23 +2,24 @@
 
 import hashlib
 import json
+import logging
+import os
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Dict, List
+from typing import List
 
 from ghsci.api.models import JobEvent, JobResponse, RunIndicatorRequest
-from ghsci.api.services.job_logs_store import JobLogStore
+from ghsci.api.services import job_logs
+from ghsci.api.services.event_bus import event_bus
 from ghsci.api.services.job_runner import job_runner
 from ghsci.api.services.jobs_store import JobStore
 from ghsci.settings import settings
 
+logger = logging.getLogger(__name__)
+
 
 class JobsService:
     """Service for managing jobs."""
-
-    def __init__(self):
-        pass
 
     async def list_jobs(self) -> List[JobResponse]:
         """List all jobs."""
@@ -91,8 +92,6 @@ class JobsService:
             progress=0.0,
             modifiedAt=now,
         )
-
-        # CRITICAL FIX: Wrap in transaction-like behavior with rollback
         job_created = False
         log_created = False
 
@@ -102,17 +101,11 @@ class JobsService:
                 job = await store.create_job(job)
                 job_created = True
 
-            # Create log entry
-            from ghsci.settings.loader import get_project_output_dir
+            region_name = settings.user.region.name
 
-            project_output_dir = get_project_output_dir()
-            log_dir = Path(project_output_dir) / settings.user.region.name / "logs"
-            log_dir.mkdir(parents=True, exist_ok=True)
-            log_path = log_dir / f"job_{job_id}.log"
+            job_logs.create(job_id, indicator_id, region_name, now)
 
-            async with JobLogStore() as log_store:
-                await log_store.create_log_entry(job_id, str(log_path))
-                log_created = True
+            log_created = True
 
             # Enqueue job for execution
             try:
@@ -120,8 +113,6 @@ class JobsService:
 
                 # Emit immediate 'queued' status and 0% progress so UI updates instantly
                 try:
-                    from ghsci.api.services.event_bus import event_bus
-
                     await event_bus.publish(
                         JobEvent(
                             type="status",
@@ -148,9 +139,7 @@ class JobsService:
                     )
                 except Exception:
                     # If SSE publish fails, continue; REST remains source of truth
-                    import logging
-
-                    logging.getLogger(__name__).warning(
+                    logger.warning(
                         "Failed to publish immediate queued events for %s",
                         job_id,
                         exc_info=True,
@@ -184,20 +173,24 @@ class JobsService:
                 raise
 
         except Exception as e:
-            # CRITICAL FIX: Rollback on any failure
             if log_created:
                 try:
-                    async with JobLogStore() as log_store:
-                        await log_store.delete_log_by_job_id(job_id)
-                except Exception:
-                    pass  # Log cleanup failure is not critical
+                    p = job_logs.path(job_id)
+                    if p and os.path.exists(p):
+                        os.remove(p)
+                except Exception as cleanup_err:
+                    logger.warning(
+                        "Failed to cleanup log file for job %s: %s", job_id, cleanup_err
+                    )
 
             if job_created:
                 try:
                     async with JobStore() as store:
                         await store.delete_job(job_id)
-                except Exception:
-                    pass  # Job cleanup failure is not critical
+                except Exception as cleanup_err:
+                    logger.warning(
+                        "Failed to rollback job record %s: %s", job_id, cleanup_err
+                    )
 
             raise e
 

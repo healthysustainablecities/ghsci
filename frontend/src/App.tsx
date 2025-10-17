@@ -9,9 +9,12 @@ import ResultsHub from './pages/ResultsHub';
 import Settings from './pages/Settings';
 
 import { GlobalErrorBoundary } from './components/common/GlobalErrorBoundary';
+import LoadingOverlay from './components/common/LoadingOverlay';
 import { ToastProvider } from './components/common/toasts';
 import ProjectGate from './components/projects/ProjectGate';
+import { ProjectTransitionProvider } from './contexts/ProjectTransitionProvider';
 import { useSkipLink } from './hooks/useAccessibility';
+import { useProjectTransition } from './hooks/useProjectTransition';
 import { reactQueryClient } from './lib/queryClient';
 import { appTheme } from './theme/appTheme';
 import { Logger } from './utils/logger';
@@ -49,17 +52,9 @@ function App() {
         <GlobalErrorBoundary onError={handleGlobalError}>
           <QueryClientProvider client={reactQueryClient}>
             <ToastProvider>
-              <Router>
-                <ProjectGate>
-                  <Routes>
-                    <Route path="/" element={<DashboardLayout />}>
-                      <Route index element={<IndicatorsHub />} />
-                      <Route path="results" element={<ResultsHub />} />
-                      <Route path="settings" element={<Settings />} />
-                    </Route>
-                  </Routes>
-                </ProjectGate>
-              </Router>
+              <ProjectTransitionProvider>
+                <AppWithOverlay />
+              </ProjectTransitionProvider>
             </ToastProvider>
           </QueryClientProvider>
         </GlobalErrorBoundary>
@@ -69,3 +64,21 @@ function App() {
 }
 
 export default App;
+
+function AppWithOverlay() {
+  const { isTransitioning, label } = useProjectTransition();
+  return (
+    <Router>
+      <ProjectGate>
+        <Routes>
+          <Route path="/" element={<DashboardLayout />}>
+            <Route index element={<IndicatorsHub />} />
+            <Route path="results" element={<ResultsHub />} />
+            <Route path="settings" element={<Settings />} />
+          </Route>
+        </Routes>
+      </ProjectGate>
+      <LoadingOverlay open={isTransitioning} message={label ?? 'Working...'} />
+    </Router>
+  );
+}
