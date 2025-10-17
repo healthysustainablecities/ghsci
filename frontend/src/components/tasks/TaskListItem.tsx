@@ -127,7 +127,7 @@ const TaskListItemComponent: React.FC<TaskListItemProps> = ({
 
   // Debug logging for status display
   if (import.meta.env.DEV) {
-    console.log('🔍 TaskListItem render:', {
+    console.log('TaskListItem render:', {
       jobId: job.id,
       status: job.status,
       currentStep: (job as any).currentStep,

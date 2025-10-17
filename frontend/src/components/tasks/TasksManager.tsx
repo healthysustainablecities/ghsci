@@ -189,7 +189,7 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
     enabled: sseEnabled,
     onComplete: (jobId?: string) => {
       if (import.meta.env.DEV) {
-        console.log('🔍 Task completed, invalidating results cache:', { jobId });
+        console.log('Task completed, invalidating results cache:', { jobId });
       }
       try {
         // Invalidate all results-related queries to ensure badges and results page update
@@ -197,7 +197,7 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
         queryClientRef.current.invalidateQueries({ queryKey: ['/api/v1/results'] });
         queryClientRef.current.invalidateQueries({ queryKey: ['/api/v1/results/all'] });
         if (import.meta.env.DEV) {
-          console.log('🔍 Successfully invalidated all results queries');
+          console.log('Successfully invalidated all results queries');
         }
       } catch (e) {
         console.warn('Failed to invalidate results query:', e);
@@ -232,7 +232,7 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
 
 
   if (restError) {
-    console.error('🔍 TasksManager: Error fetching jobs:', restError);
+    console.error('TasksManager: Error fetching jobs:', restError);
   }
 
   // Add optimistic task creation and actual API submission

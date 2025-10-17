@@ -115,9 +115,7 @@ class ResultsService:
         Returns:
             List[ResultItem] limited to latest per indicator
         """
-        print(
-            f"🔍 ResultsService.list_latest called with limit_per_indicator={limit_per_indicator}, indicator_id={indicator_id}"
-        )
+        # removed verbose debug print
 
         # Helper to pick a stable artifact (path, ext, type)
         def _pick_artifact(outputs: Dict[str, str]) -> Optional[Tuple[str, str, str]]:
@@ -141,7 +139,7 @@ class ResultsService:
 
         try:
             jobs = await self.jobs_service.list_jobs()
-            print(f"🔍 Found {len(jobs)} total jobs")
+            # removed verbose debug print
 
             # Filter to completed with outputs
             jobs = [
@@ -154,14 +152,14 @@ class ResultsService:
                     or getattr(j, "indicator_id", None) == indicator_id
                 )
             ]
-            print(f"🔍 Found {len(jobs)} completed jobs with outputs")
+            # removed verbose debug print
 
             # Group by indicator_id
             by_indicator: Dict[str, List[Any]] = {}
             for j in jobs:
                 ind = getattr(j, "indicator_id", None) or "unknown"
                 by_indicator.setdefault(ind, []).append(j)
-            print(f"🔍 Grouped by indicator: {list(by_indicator.keys())}")
+            # removed verbose debug print
 
             results: List[ResultItem] = []
 
@@ -181,7 +179,7 @@ class ResultsService:
                 indicator_name_map = {ind: ind for ind in by_indicator.keys()}
 
             for ind, lst in by_indicator.items():
-                print(f"🔍 Processing indicator {ind} with {len(lst)} jobs")
+                # removed verbose debug print
                 # Sort descending by finishedAt to get latest first
                 lst_sorted = sorted(
                     lst,
@@ -193,24 +191,22 @@ class ResultsService:
                     reverse=True,
                 )
                 take = lst_sorted[: max(1, int(limit_per_indicator))]
-                print(f"🔍 Taking {len(take)} jobs for indicator {ind}")
+                # removed verbose debug print
                 for j in take:
                     outputs = getattr(j, "outputs", {}) or {}
-                    print(f"🔍 Job {getattr(j, 'id', 'unknown')} outputs: {outputs}")
+                    # removed verbose debug print
                     picked = _pick_artifact(outputs)
                     if not picked:
-                        print(
-                            f"🔍 No artifact picked for job {getattr(j, 'id', 'unknown')}"
-                        )
+                        # removed verbose debug print
                         continue
                     path, ext, type_name = picked
-                    print(f"🔍 Picked artifact: {path} (ext: {ext}, type: {type_name})")
+                    # removed verbose debug print
                     # Only include results from the current active project
                     if not self._is_result_in_current_project(path):
-                        print(f"🔍 Artifact {path} not in current project, skipping")
+                        # removed verbose debug print
                         continue
                     if not os.path.exists(path):
-                        print(f"🔍 Artifact {path} does not exist, skipping")
+                        # removed verbose debug print
                         continue
 
                     result = ResultItem(
@@ -223,10 +219,10 @@ class ResultsService:
                         modifiedAt=getattr(j, "finishedAt", None)
                         or getattr(j, "modifiedAt", None),
                     )
-                    print(f"🔍 Adding result: {result.job_id} - {result.name}")
+                    # removed verbose debug print
                     results.append(result)
 
-            print(f"🔍 Returning {len(results)} results")
+            # removed verbose debug print
             return results
         except Exception:
             return []

@@ -224,11 +224,13 @@ def load_user_config(config_path: Path = None) -> UserConfig:
 
         # Fix null values in string fields that should be empty strings
         if isinstance(raw, dict):
-            # Fix region place field
+            # Fix region place field - only set default if missing entirely
             region_val = raw.get("region")
             if isinstance(region_val, dict) and region_val.get("type") == "place":
-                if region_val.get("place") is None:
-                    region_val["place"] = ""
+                if "place" not in region_val:
+                    region_val[
+                        "place"
+                    ] = "Turin, Italy"  # Use default instead of empty string
 
         cfg = UserConfig(**(raw or {}))
         # Eagerly validate region by constructing it (will raise on invalid)

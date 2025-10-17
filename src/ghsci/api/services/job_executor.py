@@ -525,7 +525,6 @@ async def _execute_indicator_worker_impl(
                 )
 
                 project_name = get_active_project_name()
-                print(f"🔍 JOB EXECUTION - Active project: '{project_name}'")
                 if project_name:
                     projects_root = get_projects_root()
                     config_path = projects_root / project_name / "config.yaml"

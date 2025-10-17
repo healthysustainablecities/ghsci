@@ -29,15 +29,11 @@ async def list_results_latest(
     limit_per_indicator: int = Query(default=1, ge=1, le=10),
 ) -> List[ResultItem]:
     """Latest successful result(s) per indicator for active project."""
-    print(
-        f"🔍 /results/latest called with indicator_id={indicator_id}, limit_per_indicator={limit_per_indicator}"
-    )
+    # removed verbose debug print
     results = await results_service.list_latest(
         limit_per_indicator=limit_per_indicator, indicator_id=indicator_id
     )
-    print(
-        f"🔍 /results/latest returning {len(results)} results: {[r.job_id for r in results]}"
-    )
+    # removed verbose debug print
     return results
 
 

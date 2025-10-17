@@ -27,7 +27,7 @@ export class Logger {
   static debug(message: string, context?: LogContext | unknown): void {
     if (this.isDevelopment && !this.isTest) {
       console.log(
-        `🔍 [DEBUG] ${message}`,
+        `[DEBUG] ${message}`,
         context && this.formatContext(context)
       );
     }

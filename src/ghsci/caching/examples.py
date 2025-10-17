@@ -96,30 +96,3 @@ def example_different_data_types():
         "vector": type(vector_result).__name__,
         "other": type(other_result).__name__,
     }
-
-
-if __name__ == "__main__":
-    """Run examples."""
-    print("=== GHSCI Caching Examples ===")
-
-    print("\\n1. Basic caching:")
-    result1 = example_basic_caching()
-    print(f"   Result: {result1}")
-
-    print("\\n2. Custom expiry:")
-    result2 = example_with_custom_expiry()
-    print(f"   Result: {result2}")
-
-    print("\\n3. Force refresh:")
-    result3 = example_force_refresh()
-    print(f"   Result: {result3}")
-
-    print("\\n4. Different data types:")
-    result4 = example_different_data_types()
-    print(f"   Result: {result4}")
-
-    # Show cache info
-    from .utils import cache_info
-
-    info = cache_info()
-    print(f"\\nCache now has {info['total_files']} files, {info['total_size_mb']} MB")

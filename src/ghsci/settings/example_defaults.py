@@ -113,10 +113,8 @@ def ensure_example_data(example_dir: Path) -> dict:
     osm_dest = data_dir / "osm" / osm_filename
     if osm_source.exists() and not osm_dest.exists():
         shutil.copy2(osm_source, osm_dest)
-        print(f"ℹ️ example data: copied OSM -> {osm_dest}")
         summary["copied"].append(str(osm_dest))
     else:
-        print(f"ℹ️ example data: OSM present -> {osm_dest}")
         summary["existing"].append(str(osm_dest))
 
     # Population raster: prefer modern filename, fallback to legacy
@@ -132,10 +130,9 @@ def ensure_example_data(example_dir: Path) -> dict:
 
     if pop_source.exists() and not pop_dest.exists():
         shutil.copy2(pop_source, pop_dest)
-        print(f"ℹ️ example data: copied population -> {pop_dest}")
+
         summary["copied"].append(str(pop_dest))
     else:
-        print(f"ℹ️ example data: population present -> {pop_dest}")
         summary["existing"].append(str(pop_dest))
 
     # Region boundary
@@ -144,10 +141,9 @@ def ensure_example_data(example_dir: Path) -> dict:
     region_dest = data_dir / "regions" / region_filename
     if region_source.exists() and not region_dest.exists():
         shutil.copy2(region_source, region_dest)
-        print(f"ℹ️ example data: copied region -> {region_dest}")
+
         summary["copied"].append(str(region_dest))
     else:
-        print(f"ℹ️ example data: region present -> {region_dest}")
         summary["existing"].append(str(region_dest))
 
     # POI definitions (fallback to embedded CSV if source missing)
@@ -156,14 +152,13 @@ def ensure_example_data(example_dir: Path) -> dict:
     pois_dest = data_dir / "pois" / pois_filename
     if pois_source.exists() and not pois_dest.exists():
         shutil.copy2(pois_source, pois_dest)
-        print(f"ℹ️ example data: copied POIs -> {pois_dest}")
+
         summary["copied"].append(str(pois_dest))
     elif not pois_dest.exists():
         pois_dest.write_text(get_example_pois_csv_content())
-        print(f"ℹ️ example data: wrote fallback POIs -> {pois_dest}")
+
         summary["copied"].append(str(pois_dest))
     else:
-        print(f"ℹ️ example data: POIs present -> {pois_dest}")
         summary["existing"].append(str(pois_dest))
 
     return summary
