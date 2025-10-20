@@ -93,7 +93,7 @@ export function validateToastAction(action?: unknown): action is NonNullable<Toa
 export function addToastToQueue(
   queue: Toast[],
   toast: Toast,
-  maxQueueSize: number = 5
+  maxQueueSize = 5
 ): Toast[] {
   const newQueue = [...queue, toast];
 
@@ -115,7 +115,7 @@ export function removeToastFromQueue(
 // ===== Toast Cleanup =====
 export function cleanupExpiredToasts(
   queue: Toast[],
-  maxAge: number = 30000 // 30 seconds
+  maxAge = 30000 // 30 seconds
 ): Toast[] {
   const now = Date.now();
   return queue.filter(toast => now - toast.timestamp < maxAge);

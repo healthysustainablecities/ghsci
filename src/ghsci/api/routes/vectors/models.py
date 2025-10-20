@@ -1,6 +1,6 @@
 """Pydantic models for vector tile API endpoints."""
 
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field, validator
 from shapely.geometry import box
@@ -149,3 +149,27 @@ class StatsResponse(BaseModel):
     # Data characteristics
     is_numeric: bool
     is_categorical: bool
+
+
+class VectorInfo(BaseModel):
+    """Information about vector dataset."""
+
+    feature_count: int
+    geometry_types: List[str]
+    attributes: List[str]
+    crs: Optional[str]
+    statistics: Dict[str, "AttributeStatistics"]
+
+
+class AttributeStatistics(BaseModel):
+    """Basic statistics for a numeric attribute."""
+
+    min: float
+    max: float
+    mean: float
+    p2: float
+    p98: float
+
+
+# Update forward references (if any forward refs remain)
+VectorInfo.model_rebuild()

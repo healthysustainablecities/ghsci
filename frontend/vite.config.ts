@@ -21,17 +21,17 @@ export default defineConfig({
     port: 3000,
     open: true,
     host: true,
-    proxy: {
-      '/api': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
-        secure: false,
-      },
-    },
   },
   build: {
     outDir: 'dist',
     sourcemap: true,
+    minify: 'terser',
+    terserOptions: {
+      compress: {
+        drop_console: true,
+        drop_debugger: true,
+      },
+    },
     // Increase chunk size warning limit
     chunkSizeWarningLimit: 1000,
     rollupOptions: {

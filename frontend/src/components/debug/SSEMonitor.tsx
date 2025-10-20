@@ -5,38 +5,44 @@
  * for debugging geospatial job processing issues.
  */
 
-import { useEffect, useState } from 'react';
 import {
-  CheckCircle as CheckCircleIcon,
-  Error as ErrorIcon,
-  ExpandMore as ExpandMoreIcon,
-  Refresh as RefreshIcon,
-  Schedule as ScheduleIcon,
-  WifiOff as WifiOffIcon,
+    CheckCircle as CheckCircleIcon,
+    Error as ErrorIcon,
+    ExpandMore as ExpandMoreIcon,
+    Refresh as RefreshIcon,
+    Schedule as ScheduleIcon,
+    WifiOff as WifiOffIcon,
 } from '@mui/icons-material';
 import {
-  Accordion,
-  AccordionDetails,
-  AccordionSummary,
-  Box,
-  Card,
-  CardContent,
-  Chip,
-  IconButton,
-  LinearProgress,
-  Paper,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  Typography,
+    Accordion,
+    AccordionDetails,
+    AccordionSummary,
+    Box,
+    Card,
+    CardContent,
+    Chip,
+    IconButton,
+    LinearProgress,
+    Paper,
+    Table,
+    TableBody,
+    TableCell,
+    TableContainer,
+    TableHead,
+    TableRow,
+    Typography,
 } from '@mui/material';
+import { useEffect, useState } from 'react';
+import { FEATURES } from '../../config/features';
 import type { ConnectionState } from '../../lib/sseClient';
 import { sseClient } from '../../lib/sseClient';
 
-export const SSEMonitor: React.FC = () => {
+export function SSEMonitor() {
+  // Only render if SSE monitoring is enabled
+  if (!FEATURES.SSE_MONITOR) {
+    return null;
+  }
+
   const [connectionState, setConnectionState] = useState<ConnectionState>('disconnected');
   const [error, setError] = useState<Error | null>(null);
   const [eventCount, setEventCount] = useState(0);

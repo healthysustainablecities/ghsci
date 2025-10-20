@@ -22,12 +22,12 @@ export function useResultsContext(): ResultsContextValue {
   return ctx;
 }
 
-export function ResultsProvider({ jobId, children }: { jobId?: string | null; children: React.ReactNode }) {
+export function ResultsProvider({ taskId, children }: { taskId?: string | null; children: React.ReactNode }) {
   const projectName = useActiveProjectName();
   const { isTransitioning } = useProjectTransition();
   const queryClient = useQueryClient();
 
-  const { results, allResults, isLoading, error, refetch } = useResultsData({ jobId: jobId ?? undefined, refetchInterval: 60_000 });
+  const { results, allResults, isLoading, error, refetch } = useResultsData({ jobId: taskId ?? undefined, refetchInterval: 60_000 });
 
   // Consider initial loading as: no data yet and loading in-flight
   const isInitialLoading = !!projectName && !isTransitioning && isLoading && allResults.length === 0;

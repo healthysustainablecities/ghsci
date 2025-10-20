@@ -7,9 +7,9 @@ import { BitmapLayer } from '@deck.gl/layers';
 import { GL } from '@luma.gl/constants';
 import type { ColormapName } from '../../common/colormaps';
 import {
-    BaseLayerController,
-    type LayerConfig,
-    type LayerExtensions,
+  BaseLayerController,
+  type LayerConfig,
+  type LayerExtensions,
 } from './types';
 
 export interface RasterLayerConfig extends LayerConfig {
@@ -55,9 +55,20 @@ export class RasterLayerController extends BaseLayerController<RasterLayerConfig
   }
 
   createDeckLayersImpl(config: RasterLayerConfig): Layer[] {
+    console.log(
+      '🗺️ [RasterLayerController] createDeckLayersImpl called with config:',
+      {
+        id: config.id,
+        path: config.path,
+        colormap: config.colormap,
+        rescale: config.rescale,
+      }
+    );
+
     const processedConfig = this.processConfig(config);
 
     const tileUrl = this.buildTileUrl(processedConfig);
+    console.log('🗺️ [RasterLayerController] Built tile URL:', tileUrl);
 
     const layer = new TileLayer({
       id: processedConfig.id,
@@ -82,14 +93,28 @@ export class RasterLayerController extends BaseLayerController<RasterLayerConfig
           .replace('{y}', y.toString())
           .replace('{z}', z.toString());
 
+        console.log('🗺️ [RasterLayerController] Fetching tile:', {
+          x,
+          y,
+          z,
+          url,
+        });
+
         try {
           const response = await fetch(url, {
             headers: {
               // Prefer lossless PNG by default
               Accept: 'image/png,image/*;q=0.8,*/*;q=0.5',
             },
-            cache: 'no-store',
+            // REMOVED: cache: 'no-store' to enable browser caching
           } as RequestInit);
+
+          console.log('🗺️ [RasterLayerController] Tile response:', {
+            status: response.status,
+            statusText: response.statusText,
+            url,
+          });
+
           if (!response.ok) {
             throw new Error(
               `Tile fetch failed: ${response.status} ${response.statusText}`
@@ -97,42 +122,52 @@ export class RasterLayerController extends BaseLayerController<RasterLayerConfig
           }
           // Some servers may return 204 No Content for empty tiles
           if (response.status === 204) {
+            console.log('🗺️ [RasterLayerController] Tile 204 No Content');
             return null;
           }
           const contentType = response.headers.get('content-type') || '';
-          const status = response.status;
           const blob = await response.blob();
+          console.log('🗺️ [RasterLayerController] Blob received:', {
+            size: blob.size,
+            type: blob.type,
+          });
+
           if (!blob || blob.size === 0) {
+            console.log('🗺️ [RasterLayerController] Empty blob');
             return null;
           }
           if (!contentType.startsWith('image/')) {
-            // Try to read short text for diagnostics
-            try {
-              const text = await blob.text();
-              throw new Error(
-                `Unexpected content-type: ${contentType} (status ${status}) for ${url} (baseApiUrl=${this.baseApiUrl}). Body: ${text.slice(
-                  0,
-                  200
-                )}`
-              );
-            } catch {
-              throw new Error(
-                `Unexpected content-type: ${contentType} (status ${status}) for ${url} (baseApiUrl=${this.baseApiUrl})`
-              );
-            }
+            throw new Error(
+              `Unexpected content-type: ${contentType} for ${url}`
+            );
           }
           try {
             const image = await createImageBitmap(blob);
+            console.log('🗺️ [RasterLayerController] ImageBitmap created');
             return image;
           } catch (e) {
+            console.log(
+              '🗺️ [RasterLayerController] ImageBitmap failed, trying HTMLImageElement'
+            );
             // Fallback: decode via HTMLImageElement if ImageBitmap fails
             const objectUrl = URL.createObjectURL(blob);
             try {
               const imageEl = await new Promise<HTMLImageElement>(
                 (resolve, reject) => {
                   const img = new Image();
-                  img.onload = () => resolve(img);
-                  img.onerror = err => reject(err);
+                  img.onload = () => {
+                    console.log(
+                      '🗺️ [RasterLayerController] HTMLImageElement loaded'
+                    );
+                    resolve(img);
+                  };
+                  img.onerror = err => {
+                    console.log(
+                      '🗺️ [RasterLayerController] HTMLImageElement failed:',
+                      err
+                    );
+                    reject(err);
+                  };
                   img.src = objectUrl;
                 }
               );
@@ -144,6 +179,10 @@ export class RasterLayerController extends BaseLayerController<RasterLayerConfig
             }
           }
         } catch (error) {
+          console.error('🗺️ [RasterLayerController] Tile fetch error:', {
+            error,
+            url,
+          });
           // Re-throw to trigger onTileError
           throw error;
         }
@@ -212,12 +251,25 @@ export class RasterLayerController extends BaseLayerController<RasterLayerConfig
       onTileError: this.createDataErrorHandler(processedConfig.id),
     });
 
+    console.log('🗺️ [RasterLayerController] TileLayer created:', {
+      id: layer.id,
+      visible: layer.props.visible,
+      opacity: layer.props.opacity,
+      extent: layer.props.extent,
+    });
+
     this.handleLoad(processedConfig);
+    console.log(
+      '🗺️ [RasterLayerController] Returning layer array with 1 TileLayer'
+    );
     return [layer];
   }
 
   updateDeckLayers(layers: Layer[], config: RasterLayerConfig): Layer[] {
-    console.log('🔄 updateDeckLayers called with config:', { colormap: config.colormap, id: config.id });
+    console.log('🔄 updateDeckLayers called with config:', {
+      colormap: config.colormap,
+      id: config.id,
+    });
 
     const existingLayer = layers.find(
       layer => layer.id === config.id
@@ -260,8 +312,7 @@ export class RasterLayerController extends BaseLayerController<RasterLayerConfig
     const params = new URLSearchParams({
       url: config.path,
       colormap: config.colormap || 'viridis',
-      // Add cache-busting parameter to force fresh tiles when colormap changes
-      t: Date.now().toString(),
+      // REMOVED: timestamp cache-busting to prevent cache bloat
     });
 
     // XYZ indexing is assumed by both client and server; no TMS toggle
@@ -274,7 +325,6 @@ export class RasterLayerController extends BaseLayerController<RasterLayerConfig
     params.set('tilesize', String(tileSize));
 
     const fullUrl = `${baseUrl}?${params.toString()}`;
-    console.log('🎨 Tile URL with colormap:', fullUrl);
 
     if (extensions.urlTransformer) {
       return extensions.urlTransformer(fullUrl, config);
@@ -304,7 +354,8 @@ export class RasterLayerController extends BaseLayerController<RasterLayerConfig
     const newUrlTemplate = this.buildTileUrl(newConfig);
     const urlChanged = newUrlTemplate !== previousUrlTemplate;
     const tileSizeChanged = newConfig.tileSize !== currentProps.tileSize;
-    const boundsChanged = JSON.stringify(newConfig.bounds) !== JSON.stringify(currentProps.extent);
+    const boundsChanged =
+      JSON.stringify(newConfig.bounds) !== JSON.stringify(currentProps.extent);
 
     console.log('🔄 Layer recreation check:', {
       urlChanged,
@@ -314,7 +365,7 @@ export class RasterLayerController extends BaseLayerController<RasterLayerConfig
       newUrl: newUrlTemplate,
       colormap: newConfig.colormap,
       previousTileSize: currentProps.tileSize,
-      newTileSize: newConfig.tileSize
+      newTileSize: newConfig.tileSize,
     });
 
     return urlChanged || tileSizeChanged || boundsChanged;

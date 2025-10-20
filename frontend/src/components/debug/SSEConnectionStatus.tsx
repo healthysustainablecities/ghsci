@@ -5,16 +5,12 @@
  * Only renders in development mode
  */
 
-import {
-    CheckCircle as ConnectedIcon,
-    HourglassEmpty as ConnectingIcon,
-    Cancel as DisconnectedIcon,
-    Error as ErrorIcon,
-} from '@mui/icons-material';
 import { Alert, Chip, Paper, Stack, Typography } from '@mui/material';
 import { useEffect, useState } from 'react';
+import { FEATURES } from '../../config/features';
 import type { ConnectionState } from '../../lib/sseClient';
 import { sseClient } from '../../lib/sseClient';
+import { getStatusColor, getStatusIcon } from '../../utils/statusHelpers';
 
 export function SSEConnectionStatus() {
   const [connectionState, setConnectionState] = useState<ConnectionState>('disconnected');
@@ -61,36 +57,12 @@ export function SSEConnectionStatus() {
     return () => clearInterval(interval);
   }, [connectionStartTime]);
 
-  // Only show in development
-  if (!import.meta.env.DEV) {
+  // Only show if debug monitors are enabled
+  if (!FEATURES.DEBUG_MONITORS) {
     return null;
   }
 
-  const getStatusColor = () => {
-    switch (connectionState) {
-      case 'connected':
-        return 'success';
-      case 'connecting':
-        return 'warning';
-      case 'error':
-        return 'error';
-      default:
-        return 'default';
-    }
-  };
-
-  const getStatusIcon = () => {
-    switch (connectionState) {
-      case 'connected':
-        return <ConnectedIcon fontSize="small" />;
-      case 'connecting':
-        return <ConnectingIcon fontSize="small" />;
-      case 'error':
-        return <ErrorIcon fontSize="small" />;
-      default:
-        return <DisconnectedIcon fontSize="small" />;
-    }
-  };
+  // Status helpers now imported from utilities
 
   return (
     <Paper
@@ -109,9 +81,9 @@ export function SSEConnectionStatus() {
 
         <Stack direction="row" spacing={2} alignItems="center">
           <Chip
-            icon={getStatusIcon()}
+            icon={getStatusIcon(connectionState, 'connection')}
             label={connectionState.toUpperCase()}
-            color={getStatusColor()}
+            color={getStatusColor(connectionState, 'connection')}
             size="small"
           />
 

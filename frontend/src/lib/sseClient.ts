@@ -10,21 +10,20 @@
  */
 
 import { fetchEventSource } from '@microsoft/fetch-event-source';
+import { environment } from '../config/environment';
+import { SSE_CONFIG } from '../constants/app';
+import type { TaskEvent, TaskEventHandler } from '../types/events';
+import { timerManager } from '../utils/timerManager';
 
 // ============================================================================
 // Types
 // ============================================================================
 
-export interface JobEvent {
-  jobId: string;
-  type: 'progress' | 'status' | 'log' | 'heartbeat' | 'error';
-  data: Record<string, unknown>;
-  timestamp: string;
-}
-
+// Re-export event types for backward compatibility
+export type JobEvent = TaskEvent;
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
 
-export type EventHandler = (event: JobEvent) => void;
+export type EventHandler = TaskEventHandler;
 export type ConnectionStateHandler = (state: ConnectionState, error?: Error) => void;
 
 interface SSEClientConfig {
@@ -43,9 +42,6 @@ interface SSEClientConfig {
 export class SSEClient {
   private config: SSEClientConfig;
   private abortController: AbortController | null = null;
-  private reconnectTimer: NodeJS.Timeout | null = null;
-  private heartbeatTimer: NodeJS.Timeout | null = null;
-  private connectionTimeoutTimer: NodeJS.Timeout | null = null;
 
   private connectionState: ConnectionState = 'disconnected';
   private reconnectAttempt = 0;
@@ -57,22 +53,24 @@ export class SSEClient {
   private isShuttingDown = false;
   private isConnecting = false;
 
+  // Timer references
+  private connectionTimeoutTimer: NodeJS.Timeout | null = null;
+  private reconnectTimer: NodeJS.Timeout | null = null;
+  private heartbeatTimer: NodeJS.Timeout | null = null;
+
   constructor(config: Partial<SSEClientConfig> = {}) {
-    // Determine default base URL: prefer explicit config, else 8000
-    const envBase = (typeof import.meta !== 'undefined' && (import.meta as any).env)
-      ? ((import.meta as any).env.VITE_API_BASE_URL || (import.meta as any).env.VITE_API_BASE)
-      : undefined;
+    // Determine default base URL: prefer explicit config, else environment config
     const resolvedBase = typeof config.baseUrl === 'string' && config.baseUrl.length > 0
       ? config.baseUrl
-      : (envBase || 'http://localhost:8000');
+      : environment.API_BASE_URL;
 
     this.config = {
       baseUrl: resolvedBase,
-      reconnectDelay: config.reconnectDelay || 1000, // More reasonable initial retry
-      maxReconnectDelay: config.maxReconnectDelay || 10000, // Higher max delay
-      maxReconnectAttempts: config.maxReconnectAttempts || 20, // More attempts
-      heartbeatTimeout: config.heartbeatTimeout || 60000, // Allow > server heartbeat
-      connectionTimeout: config.connectionTimeout || 15000, // Longer connection timeout
+      reconnectDelay: config.reconnectDelay || SSE_CONFIG.RECONNECT_DELAY,
+      maxReconnectDelay: config.maxReconnectDelay || SSE_CONFIG.MAX_RECONNECT_DELAY,
+      maxReconnectAttempts: config.maxReconnectAttempts || SSE_CONFIG.MAX_RECONNECT_ATTEMPTS,
+      heartbeatTimeout: config.heartbeatTimeout || SSE_CONFIG.HEARTBEAT_TIMEOUT,
+      connectionTimeout: config.connectionTimeout || SSE_CONFIG.CONNECTION_TIMEOUT,
     };
 
     // Listen for online/offline events
@@ -244,8 +242,8 @@ export class SSEClient {
     // Check if baseUrl already contains /api/v1 to avoid duplication
     const baseUrl = this.config.baseUrl?.replace(/\/$/, '') || 'http://localhost:8000';
     const path = baseUrl.includes('/api/v1')
-      ? `/sse/jobs/stream?job_id=all&last_event_id=0`
-      : `/api/v1/sse/jobs/stream?job_id=all&last_event_id=0`;
+      ? '/sse/jobs/stream?job_id=all&last_event_id=0'
+      : '/api/v1/sse/jobs/stream?job_id=all&last_event_id=0';
     const url = `${baseUrl}${path}`;
 
     if (import.meta.env.DEV) {
@@ -381,10 +379,7 @@ export class SSEClient {
       this.isConnecting = false;
 
       // Clear connection timeout
-      if (this.connectionTimeoutTimer) {
-        clearTimeout(this.connectionTimeoutTimer);
-        this.connectionTimeoutTimer = null;
-      }
+      timerManager.clearTimeout('sse-connection-timeout');
 
       if (!this.isShuttingDown && !currentAbortController.signal.aborted) {
         this.handleError(error as Error);
@@ -419,31 +414,31 @@ export class SSEClient {
         return;
       }
 
-      // Create job event - backend sends data in nested structure
-      const jobEvent: JobEvent = {
-        jobId: data.job_id || data.jobId || '', // Backend sends job_id
-        type: eventType as JobEvent['type'],
+      // Create task event - backend sends data in nested structure
+      const taskEvent: TaskEvent = {
+        taskId: data.job_id || data.jobId || data.task_id || '', // Backend sends job_id or task_id
+        type: eventType as TaskEvent['type'],
         data: data.data || {}, // Backend nests the actual data in data.data
         timestamp: data.timestamp || new Date().toISOString(),
-      };
+      } as TaskEvent;
 
-      // Validate job event
-      if (!jobEvent.jobId) {
-        console.warn('🔌 SSEClient: Event missing job_id:', data);
+      // Validate task event
+      if (!taskEvent.taskId) {
+        console.warn('🔌 SSEClient: Event missing task_id:', data);
         return;
       }
 
-      // No client-side filtering - backend sends all events via job_id=all
+      // No client-side filtering - backend sends all events via task_id=all
 
       if (import.meta.env.DEV) {
-        console.log('🔌 SSEClient: Event received:', jobEvent.type, 'for job:', jobEvent.jobId);
+        console.log('🔌 SSEClient: Event received:', taskEvent.type, 'for task:', taskEvent.taskId);
       }
 
       // Notify all handlers (use Array.from to avoid issues with Set mutation during iteration)
       const handlers = Array.from(this.eventHandlers);
       for (const handler of handlers) {
         try {
-          handler(jobEvent);
+          handler(taskEvent);
         } catch (error) {
           console.error('🔌 SSEClient: Handler error:', error);
         }
@@ -546,10 +541,7 @@ export class SSEClient {
   }
 
   private stopHeartbeatMonitor(): void {
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
+    timerManager.clearInterval('sse-heartbeat');
   }
 
   // ==========================================================================
@@ -579,20 +571,9 @@ export class SSEClient {
   // ==========================================================================
 
   private clearAllTimers(): void {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
-
-    if (this.connectionTimeoutTimer) {
-      clearTimeout(this.connectionTimeoutTimer);
-      this.connectionTimeoutTimer = null;
-    }
+    timerManager.clearTimeout('sse-reconnect');
+    timerManager.clearInterval('sse-heartbeat');
+    timerManager.clearTimeout('sse-connection-timeout');
   }
 }
 

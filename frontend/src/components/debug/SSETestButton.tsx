@@ -31,10 +31,10 @@ export function SSETestButton() {
           layers: {
             population: {
               source_type: 'file',
-              path: 'data/population/GHS_POP_E2020_GLOBE_R2022A_54009_100_V1_0_R6_C17.tif'
-            }
-          }
-        }
+              path: 'data/population/GHS_POP_E2020_GLOBE_R2022A_54009_100_V1_0_R6_C17.tif',
+            },
+          },
+        },
       });
 
       if (import.meta.env.DEV) {

@@ -4,26 +4,43 @@ Supports COGs from local filesystem or S3/MinIO via s3:// URLs.
 Server-side colorization with perceptual colormaps (default: viridis).
 """
 
+import asyncio
 import logging
+import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Dict, Literal, Optional, Tuple
 from urllib.parse import urlparse
 
 import numpy as np
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, Header, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
 from matplotlib import cm
 from PIL import Image
 from rio_tiler.io import COGReader, Reader
 
-from ghsci.api.caching import DiskBackend, MemoryBackend, TileCacheManager
+from ghsci.api.caching import CacheManager, DiskBackend, MemoryBackend
+from ghsci.api.models import (
+    BoundsResponse,
+    DatasetMetadata,
+    RasterInfo,
+    StatisticsResponse,
+)
 from ghsci.settings import settings
+
+# Configure GDAL for HTTP range requests
+os.environ.setdefault("GDAL_DISABLE_READDIR_ON_OPEN", "YES")
+os.environ.setdefault("GDAL_HTTP_MULTIPLEX", "YES")
+os.environ.setdefault("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", ".tif,.tiff")
 
 router = APIRouter(prefix="/tiles")
 logger = logging.getLogger(__name__)
 
 # Initialize cache manager
-_tile_cache = TileCacheManager(
+_tile_cache = CacheManager(
     backends=[
         MemoryBackend(
             max_size=settings.core.tile_cache_memory_size,
@@ -33,11 +50,45 @@ _tile_cache = TileCacheManager(
             cache_dir=settings.core.cache_dir,
             max_age_seconds=settings.core.tile_cache_disk_ttl,
         ),  # L2: Disk cache
-    ]
+    ],
+    name="tiles",
 )
 
 # Static mount prefix
 _STATIC_PREFIX = "/api/v1/static/rasters/"
+
+# Metadata cache
+_metadata_cache: Dict[str, Tuple[dict, float]] = {}
+_metadata_cache_lock = threading.Lock()
+
+# Thread pool for tile processing
+_tile_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="tile-worker")
+
+
+@router.post("/_cache_clear")
+async def clear_cache():
+    """Clear tile cache across all backends."""
+    results = _tile_cache.clear()
+    return JSONResponse(
+        content={"message": "Cache cleared", "cleared_entries": results}
+    )
+
+
+@router.get("/_selfcheck")
+async def selfcheck():
+    """Verify rio-tiler/Reader availability for basic COG access."""
+    try:
+        # Attempt to import modules and construct a no-op reader instance
+        _ = COGReader  # reference to ensure import
+        return JSONResponse(content={"ok": True})
+    except Exception as e:
+        return JSONResponse(content={"ok": False, "error": str(e)}, status_code=503)
+
+
+@router.get("/_cache/stats")
+async def get_cache_stats():
+    """Return lightweight cache metrics for monitoring."""
+    return JSONResponse(content=_tile_cache.stats())
 
 
 def _to_local_path_if_static(url: str) -> str:
@@ -143,7 +194,7 @@ def _encode_image(rgba: np.ndarray, ext: Literal["png", "webp"]) -> bytes:
 
 
 @router.get("/{z}/{x}/{y}.{ext}")
-def get_tile(
+async def get_tile(
     z: int,
     x: int,
     y: int,
@@ -154,15 +205,27 @@ def get_tile(
         None, description="min,max for linear rescale (e.g., 0,5000)"
     ),
     tilesize: int = Query(512, ge=64, le=1024),
-    t: Optional[str] = Query(None, description="Cache-busting timestamp parameter"),
+    if_none_match: Optional[str] = Header(None),
 ):
     """Return a colorized raster tile at z/x/y."""
     # Debug logging
-    logger.info(f"Tile request: colormap={colormap}, t={t}, url={url}")
+    logger.info(f"Tile request: colormap={colormap}, url={url}")
+
+    # Generate ETag from request parameters
+    cache_key = f"{url}:{z}:{x}:{y}:{colormap}:{rescale}:{tilesize}:{ext}"
+    import hashlib
+
+    etag = hashlib.sha1(cache_key.encode("utf-8")).hexdigest()
+
+    # Conditional request handling
+    if if_none_match == f'"{etag}"':
+        raise HTTPException(
+            status_code=304, detail="Not Modified", headers={"ETag": f'"{etag}"'}
+        )
 
     # Check cache first
     cached_data = _tile_cache.get_tile(
-        url, z, x, y, colormap, rescale, tilesize, ext, t
+        url, z, x, y, colormap, rescale, tilesize, ext, None
     )
     if cached_data:
         logger.debug(f"Cache HIT for tile {z}/{x}/{y}")
@@ -172,6 +235,7 @@ def get_tile(
             headers={
                 "Cache-Control": "public, max-age=31536000, immutable",
                 "X-Cache": "HIT",
+                "ETag": f'"{etag}"',
             },
         )
 
@@ -204,7 +268,7 @@ def get_tile(
 
                 # Cache the transparent tile to avoid repeated processing
                 _tile_cache.put_tile(
-                    url, z, x, y, colormap, rescale, tilesize, ext, body, t
+                    url, z, x, y, colormap, rescale, tilesize, ext, body, None
                 )
 
                 return Response(
@@ -213,6 +277,7 @@ def get_tile(
                     headers={
                         "Cache-Control": "public, max-age=31536000, immutable",
                         "X-Cache": "MISS",
+                        "ETag": f'"{etag}"',
                     },
                 )
             else:
@@ -240,7 +305,7 @@ def get_tile(
 
             # Cache the transparent tile to avoid repeated processing
             _tile_cache.put_tile(
-                url, z, x, y, colormap, rescale, tilesize, ext, body, t
+                url, z, x, y, colormap, rescale, tilesize, ext, body, None
             )
 
             return Response(
@@ -249,6 +314,7 @@ def get_tile(
                 headers={
                     "Cache-Control": "public, max-age=31536000, immutable",
                     "X-Cache": "MISS",
+                    "ETag": f'"{etag}"',
                 },
             )
         else:
@@ -281,7 +347,7 @@ def get_tile(
     body, media = _encode_image(rgba, ext)
 
     # Cache the generated tile
-    _tile_cache.put_tile(url, z, x, y, colormap, rescale, tilesize, ext, body, t)
+    _tile_cache.put_tile(url, z, x, y, colormap, rescale, tilesize, ext, body, None)
 
     return Response(
         content=body,
@@ -289,6 +355,7 @@ def get_tile(
         headers={
             "Cache-Control": "public, max-age=31536000, immutable",
             "X-Cache": "MISS",
+            "ETag": f'"{etag}"',
         },
     )
 
@@ -371,3 +438,82 @@ def get_info(
         raise HTTPException(
             status_code=400, detail=f"Failed to read info: {exc}"
         ) from exc
+
+
+@router.get("/metadata", response_model=DatasetMetadata)
+async def get_metadata(
+    url: str = Query(..., description="COG URL (file://, http://, https://, or s3://)"),
+    cache_seconds: int = Query(
+        3600, ge=60, le=86400, description="Cache TTL in seconds"
+    ),
+):
+    """Return unified metadata for raster dataset with server-side caching."""
+    cache_key = f"metadata:{url}"
+
+    # Check cache
+    with _metadata_cache_lock:
+        if cache_key in _metadata_cache:
+            data, timestamp = _metadata_cache[cache_key]
+            if time.time() - timestamp < cache_seconds:
+                return JSONResponse(
+                    content=data,
+                    headers={
+                        "X-Cache": "HIT",
+                        "Cache-Control": f"public, max-age={cache_seconds}",
+                    },
+                )
+
+    src = _to_local_path_if_static(url)
+    try:
+        with COGReader(src) as cog:
+            ds = cog.dataset
+            bounds = cog.bounds
+            arr, mask = cog.preview()
+
+            stats_obj: dict[str, StatisticsResponse] | None = None
+            valid = (mask > 0) & np.isfinite(arr[0])
+            if np.any(valid):
+                vals = arr[0][valid]
+                stats_obj = {
+                    "band_1": StatisticsResponse(
+                        min=float(np.nanmin(vals)),
+                        max=float(np.nanmax(vals)),
+                        mean=float(np.nanmean(vals)),
+                        p2=float(np.nanpercentile(vals, 2)),
+                        p98=float(np.nanpercentile(vals, 98)),
+                    ).model_dump()
+                }
+
+            result = DatasetMetadata(
+                bounds=BoundsResponse(
+                    west=float(bounds[0]),
+                    south=float(bounds[1]),
+                    east=float(bounds[2]),
+                    north=float(bounds[3]),
+                ),
+                crs=ds.crs.to_string() if ds.crs else "EPSG:4326",
+                crs_wkt=None,
+                type="raster",
+                raster_info=RasterInfo(
+                    width=int(ds.width),
+                    height=int(ds.height),
+                    band_count=int(ds.count),
+                    dtype=str(ds.dtypes[0]) if ds.dtypes else "unknown",
+                    statistics=stats_obj,
+                ),
+                vector_info=None,
+            ).model_dump()
+
+            # Cache result
+            with _metadata_cache_lock:
+                _metadata_cache[cache_key] = (result, time.time())
+
+            return JSONResponse(
+                content=result,
+                headers={
+                    "X-Cache": "MISS",
+                    "Cache-Control": f"public, max-age={cache_seconds}",
+                },
+            )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -1,21 +1,17 @@
-import { Box, CircularProgress, Divider, Paper, Stack, Typography } from '@mui/material';
-import { lazy, Suspense, useCallback, useRef, useState } from 'react';
+import { Box, Divider, Paper, Stack, Typography } from '@mui/material';
+import { lazy, useRef, useState } from 'react';
+import { LazyComponentWrapper } from '../components/common/LazyComponentWrapper';
 
 // Lazy load heavy components
 const IndicatorManager = lazy(() => import('../components/indicators').then(m => ({ default: m.IndicatorManager })));
 const TasksManager = lazy(() => import('../components/tasks').then(m => ({ default: m.TasksManager })));
 
-const IndicatorsHub = () => {
-  // Function to add tasks to the TasksManager
-  const [addTaskFunction, setAddTaskFunction] = useState<
-    ((indicatorId: string, place: string) => void) | null
-  >(null);
-  const addTaskFnRef = useRef<
-    ((indicatorId: string, place: string) => void) | null
-  >(null);
-
+function IndicatorsHub() {
   // Lift selected task state to parent
-  const [setSelectedJobId] = useState<string | null>(null);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+
+  // Ref to store the task adder function from TasksManager
+  const addTaskRef = useRef<((indicatorId: string, place: string) => void) | null>(null);
 
 
   return (
@@ -30,19 +26,11 @@ const IndicatorsHub = () => {
         <Divider sx={{ mb: 2 }} />
 
 
-        <Suspense fallback={
-            <Box sx={{ display: 'flex', justifyContent: 'center', p: 3 }}>
-            <CircularProgress size={28} />
-            </Box>
-        }>
+        <LazyComponentWrapper>
           <IndicatorManager
-            onAddTask={(indicatorId: string, place: string) => {
-              if (addTaskFunction) {
-                addTaskFunction(indicatorId, place);
-              }
-            }}
+            onAddTask={(id, place) => addTaskRef.current?.(id, place)}
           />
-        </Suspense>
+        </LazyComponentWrapper>
 
       </Paper>
 
@@ -52,25 +40,12 @@ const IndicatorsHub = () => {
           Tasks
         </Typography>
         <Divider sx={{ mb: 2 }} />
-        <Suspense fallback={
-            <Box sx={{ display: 'flex', justifyContent: 'center', p: 3 }}>
-            <CircularProgress size={28} />
-            </Box>
-        }>
+        <LazyComponentWrapper>
           <TasksManager
-            onAddTask={useCallback(
-              (addTaskFn: (indicatorId: string, place: string) => void) => {
-                // Update only if identity changed to avoid extra renders
-                if (addTaskFnRef.current !== addTaskFn) {
-                  addTaskFnRef.current = addTaskFn;
-                  setAddTaskFunction(() => addTaskFn);
-                }
-              },
-              []
-            )}
-            onJobSelect={setSelectedJobId}
+            onAddTask={(fn) => { addTaskRef.current = fn; }}
+            onTaskSelect={setSelectedTaskId}
           />
-        </Suspense>
+        </LazyComponentWrapper>
       </Paper>
 
     </Box>

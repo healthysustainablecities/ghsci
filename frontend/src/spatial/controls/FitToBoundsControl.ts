@@ -25,7 +25,7 @@ export class FitToBoundsControl implements IControl {
     this._theme = options.theme || {
       backgroundColor: 'rgba(255, 255, 255, 0.95)',
       iconColor: 'rgba(0, 0, 0, 0.87)',
-      hoverBackgroundColor: 'rgba(255, 255, 255, 1)'
+      hoverBackgroundColor: 'rgba(255, 255, 255, 1)',
     };
   }
 

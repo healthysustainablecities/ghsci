@@ -140,18 +140,18 @@ export default function NewProjectWizard({ onProjectCreated, onComplete }: NewPr
     const wizardSettings = {
       region: settingsDraft.region,
       osm: settingsDraft.osm,
-      population: settingsDraft.population
+      population: settingsDraft.population,
     };
 
     setCreating(true);
     try {
       console.log('[NewProjectWizard] Creating project with settings:', {
         projectName: name,
-        settings: wizardSettings
+        settings: wizardSettings,
       });
 
       // Build typed payload
-      const defaultRegion: ProjectRegion = { name: name, bounds: [7.58, 45.0, 7.75, 45.12], crs: 'EPSG:4326' };
+      const defaultRegion: ProjectRegion = { name, bounds: [7.58, 45.0, 7.75, 45.12], crs: 'EPSG:4326' };
       const payload: ProjectCreateRequest = {
         name,
         description: '',
@@ -190,7 +190,7 @@ export default function NewProjectWizard({ onProjectCreated, onComplete }: NewPr
         error: e,
         message: errorMsg,
         projectName: name,
-        settings: wizardSettings
+        settings: wizardSettings,
       });
 
       showError(errorMsg);

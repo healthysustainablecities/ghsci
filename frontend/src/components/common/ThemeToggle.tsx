@@ -9,18 +9,18 @@
  * - Tooltip with current mode
  */
 import {
-  Brightness6 as BrightnessIcon,
-  DarkMode as DarkModeIcon,
-  LightMode as LightModeIcon,
+    Brightness6 as BrightnessIcon,
+    DarkMode as DarkModeIcon,
+    LightMode as LightModeIcon,
 } from '@mui/icons-material';
 import {
-  IconButton,
-  ListItemIcon,
-  ListItemText,
-  Menu,
-  MenuItem,
-  Tooltip,
-  useColorScheme,
+    IconButton,
+    ListItemIcon,
+    ListItemText,
+    Menu,
+    MenuItem,
+    Tooltip,
+    useColorScheme,
 } from '@mui/material';
 import React from 'react';
 
@@ -58,11 +58,11 @@ const modeConfigs: ModeConfig[] = [
   },
 ];
 
-export const ThemeToggle: React.FC<ThemeToggleProps> = ({
+export function ThemeToggle({
   size = 'medium',
   tooltipPlacement = 'bottom',
   variant = 'menu',
-}) => {
+}: ThemeToggleProps) {
   const { mode, systemMode, setMode } = useColorScheme();
   const [anchorEl, setAnchorEl] = React.useState<null | HTMLElement>(null);
   const open = Boolean(anchorEl);
@@ -153,6 +153,8 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
           anchorEl={anchorEl}
           open={open}
           onClose={handleClose}
+          disablePortal={false}
+          keepMounted={false}
           anchorOrigin={{
             vertical: 'bottom',
             horizontal: 'right',
@@ -215,9 +217,9 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
 /**
  * Simplified theme toggle for compact layouts
  */
-export const CompactThemeToggle: React.FC<Pick<ThemeToggleProps, 'size'>> = ({
+export function CompactThemeToggle({
   size = 'small',
-}) => {
+}: Pick<ThemeToggleProps, 'size'>) {
   return <ThemeToggle size={size} variant="cycle" tooltipPlacement="left" />;
 };
 

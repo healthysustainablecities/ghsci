@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { TASK_CONFIG } from '../../constants/app';
 
 import {
     DeleteSweep as DeleteSweepIcon,
@@ -26,34 +27,30 @@ import {
 } from '../../generated/api';
 import { useActiveProjectName } from '../../hooks/useActiveProjectName';
 import { useCommonToasts } from '../../hooks/useCommonToasts';
-import { useJobSSE } from '../../hooks/useJobSSE';
-import { TaskService } from '../../services/TaskService';
+import { useTasksQuery } from '../../hooks/useTasksQuery';
+import { useTasksSSE } from '../../hooks/useTasksSSE';
+import { queryKeys } from '../../utils/queryKeys';
 import { TaskListItem } from './TaskListItem';
 
 interface TasksManagerProps {
   onAddTask?: (addTaskFn: (indicatorId: string, place: string) => void) => void;
-  onJobSelect?: (jobId: string | null) => void;
+  onTaskSelect?: (taskId: string | null) => void;
 }
 
-export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerProps) {
-  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+export default function TasksManager({ onAddTask, onTaskSelect }: TasksManagerProps) {
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const queryClient = useQueryClient();
-  const MAX_DISPLAY_JOBS = 4; // show only the last X tasks
-  // Monitor active project changes to clear stale tasks
   const activeProject = useActiveProjectName();
 
-  // Disable historical auto-load per requirement: do not fetch on project open/switch
-  const isRestLoading = false;
-  const isRestFetching = false;
-  const restError = undefined as unknown as Error | undefined;
-  const refetchJobs = useCallback(async () => {
-    try {
-      const jobs = await TaskService.listJobs();
-      setMergedJobs(jobs);
-    } catch (e) {
-      console.warn('Failed to fetch jobs on manual refresh', e);
-    }
-  }, []);
+  // Use the new tasks query hook
+  const {
+    recentTasks,
+    isLoading: isRestLoading,
+    isFetching: isRestFetching,
+    error: restError,
+    refetch: refetchJobs,
+    clearTasks,
+  } = useTasksQuery();
 
   const toasts = useCommonToasts();
   const toastsRef = useRef(toasts);
@@ -100,12 +97,6 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
     [indicators, indicatorsQuery.isLoading]
   );
 
-  const [mergedJobs, setMergedJobs] = useState<JobResponse[]>([]);
-  const mergedJobsRef = useRef<JobResponse[]>([]);
-  const indicatorsRef = useRef(indicators);
-  const queryClientRef = useRef(queryClient);
-  const settingsResponseRef = useRef<SettingsResponse | undefined>(settingsResponse as SettingsResponse | undefined);
-  const cancelJobMutationRef = useRef(cancelJobMutation);
   const [forceSseWindow, setForceSseWindow] = useState(false);
   // removed isPageVisible; SSE gating uses hasActiveJobs/forceSseWindow only
 
@@ -116,9 +107,10 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
   const alwaysOn = ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_SSE_ALWAYS_ON || '') === 'true';
 
   // Keep refs in sync with state
-  useEffect(() => {
-    mergedJobsRef.current = mergedJobs;
-  }, [mergedJobs]);
+  const indicatorsRef = useRef(indicators);
+  const queryClientRef = useRef(queryClient);
+  const settingsResponseRef = useRef<SettingsResponse | undefined>(settingsResponse as SettingsResponse | undefined);
+  const cancelJobMutationRef = useRef(cancelJobMutation);
 
   useEffect(() => {
     indicatorsRef.current = indicators;
@@ -143,10 +135,10 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
       if (import.meta.env.DEV) {
         console.log('[TasksManager] Project changed, clearing stale tasks:', {
           from: prevProjectRef.current,
-          to: activeProject
+          to: activeProject,
         });
       }
-      setMergedJobs([]);  // Clear stale tasks immediately
+      clearTasks(); // Clear stale tasks immediately
       setSsePaused(true); // Pause SSE until new project's REST hydration completes
     }
     prevProjectRef.current = activeProject;
@@ -160,17 +152,18 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
   }, [isRestLoading, isRestFetching, activeProject]);
 
   // SSE subscription for real-time updates (primary mechanism)
-  const handleJobUpdate = useCallback((updater: (jobs: JobResponse[]) => JobResponse[]) => {
+  const handleJobUpdate = useCallback((_updater: (jobs: JobResponse[]) => JobResponse[]) => {
     if (import.meta.env.DEV) {
       console.log('🔄 TasksManager: SSE task update received');
     }
-    setMergedJobs(updater);
-  }, []);
+    // Invalidate tasks query to trigger refetch
+    queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all });
+  }, [queryClient]);
 
   // Compute whether there are active tasks
   const hasActiveJobs = useMemo(() => {
-    return mergedJobs.some(j => j.status === 'queued' || j.status === 'running');
-  }, [mergedJobs]);
+    return recentTasks.some(j => j.status === 'queued' || j.status === 'running');
+  }, [recentTasks]);
 
   // Track page visibility (optional gating)
   // visibility gating removed per requirement of explicit SSE activation
@@ -183,13 +176,13 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
     return hasActiveJobs || forceSseWindow;
   }, [ssePaused, alwaysOn, hasActiveJobs, forceSseWindow]);
 
-  useJobSSE({
-    jobs: mergedJobs,
-    onJobUpdate: handleJobUpdate,
+  useTasksSSE({
+    tasks: recentTasks,
+    onTaskUpdate: handleJobUpdate,
     enabled: sseEnabled,
-    onComplete: (jobId?: string) => {
+    onComplete: (taskId?: string) => {
       if (import.meta.env.DEV) {
-        console.log('Task completed, invalidating results cache:', { jobId });
+        console.log('Task completed, invalidating results cache:', { taskId });
       }
       try {
         // Invalidate all results-related queries to ensure badges and results page update
@@ -208,8 +201,8 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
 
   // Notify parent when job selection changes
   useEffect(() => {
-    onJobSelect?.(selectedJobId);
-  }, [selectedJobId, onJobSelect]);
+    onTaskSelect?.(selectedTaskId);
+  }, [selectedTaskId, onTaskSelect]);
 
   // Do not auto-initialize from REST on mount; tasks remain empty until user starts one
 
@@ -237,7 +230,7 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
 
   // Add optimistic task creation and actual API submission
   const addTask = useCallback(
-    async (indicatorId: string, place: string = 'Alessandria') => {
+    async (indicatorId: string, place = 'Alessandria') => {
       // Validate place name before proceeding
       const invalidPlaces = ['unknown location', 'unknown', 'none', 'null', 'undefined', ''];
       if (invalidPlaces.includes(place.toLowerCase().trim())) {
@@ -246,7 +239,7 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
       }
 
       // Check for existing task with same indicator and cancel it
-      const existingJob = mergedJobsRef.current.find(job => job.indicator_id === indicatorId);
+      const existingJob = recentTasks.find(job => job.indicator_id === indicatorId);
 
       if (existingJob) {
         try {
@@ -354,16 +347,18 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
           console.log('📥 Response type:', typeof response);
           const responseObj = (response as unknown as Record<string, unknown>) || {};
           console.log('📥 Response keys:', Object.keys(responseObj));
-          console.log('📥 Job ID extracted:', response?.jobId);
+          console.log('📥 Task ID extracted:', response?.jobId);
           console.log('📥 Full response JSON:', JSON.stringify(response, null, 2));
         }
 
         // Optimistically insert job and invalidate queries for hydration
         if (response.jobId) {
-          setMergedJobs(prev => {
-            const exists = prev.some(j => j.id === response.jobId);
+          // Optimistically add the new job to the query cache
+          queryClient.setQueryData(queryKeys.tasks.list({}), (oldData: any) => {
+            if (!oldData) return oldData;
+            const exists = oldData.some((j: any) => j.id === response.jobId);
             const now = new Date().toISOString();
-          const optimistic: JobResponse = {
+            const optimistic: JobResponse = {
               id: response.jobId,
               indicator_id: indicatorId,
               status: 'queued',
@@ -377,7 +372,7 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
             } as unknown as JobResponse;
 
             // Remove any existing job with the same indicator_id to mimic override
-            const filtered = prev.filter(j => j.indicator_id !== indicatorId);
+            const filtered = oldData.filter((j: any) => j.indicator_id !== indicatorId);
             if (exists) {
               // If the same jobId somehow already exists, just replace the list with filtered + optimistic
               return [optimistic, ...filtered];
@@ -432,27 +427,27 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
   }, [onAddTask, addTask]);
 
   const handleJobSelect = useCallback(
-    (jobId: string) => {
-      setSelectedJobId(selectedJobId === jobId ? null : jobId);
+    (taskId: string) => {
+      setSelectedTaskId(selectedTaskId === taskId ? null : taskId);
     },
-    [selectedJobId]
+    [selectedTaskId]
   );
 
   const handleClearJobs = useCallback(async () => {
     try {
-      if (mergedJobs.length === 0) {
+      if (recentTasks.length === 0) {
         toasts.showSuccess('No tasks to clear');
         return;
       }
 
       // Delete all jobs one by one using the generated hook
-      const deletePromises = mergedJobs.map(async job => {
+      const deletePromises = recentTasks.map(async job => {
         try {
           await cancelJobMutation.mutateAsync({ jobId: job.id });
-          return { success: true, jobId: job.id };
+          return { success: true, taskId: job.id };
         } catch (error) {
           console.error(`Failed to delete task ${job.id}:`, error);
-          return { success: false, jobId: job.id, error };
+          return { success: false, taskId: job.id, error };
         }
       });
 
@@ -486,7 +481,7 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
         );
       }
 
-      setSelectedJobId(null);
+      setSelectedTaskId(null);
 
       // Refetch to update the list
       refetchJobs();
@@ -494,7 +489,7 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
       console.error('Failed to clear tasks:', error);
       toasts.showError('Failed to clear tasks');
     }
-  }, [mergedJobs, refetchJobs, toasts, cancelJobMutation]);
+  }, [recentTasks, refetchJobs, toasts, cancelJobMutation]);
 
   const handleRefresh = useCallback(() => {
     refetchJobs();
@@ -530,7 +525,7 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
               <span style={{ display: 'inline-flex' }}>
                 <Button
                   onClick={handleClearJobs}
-                  disabled={mergedJobs.length === 0}
+                  disabled={recentTasks.length === 0}
                   aria-label="Clear all"
                   sx={{ minWidth: 0, color: 'text.primary' }}
                 >
@@ -551,13 +546,13 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
         <Box sx={{ p: 2, textAlign: 'center' }}>
           <Typography color="text.secondary">Loading tasks...</Typography>
         </Box>
-      ) : mergedJobs.length === 0 ? (
+      ) : recentTasks.length === 0 ? (
         <Box sx={{ p: 2, textAlign: 'center' }}>
           <Typography color="text.secondary">No tasks found</Typography>
         </Box>
       ) : (
         <List sx={{ width: '100%' }}>
-          {[...mergedJobs]
+          {[...recentTasks]
             .sort((a, b) => {
               const aTime = new Date(
                 a.createdAt ?? a.modifiedAt ?? 0
@@ -567,7 +562,7 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
               ).getTime();
               return bTime - aTime;
             })
-            .slice(0, MAX_DISPLAY_JOBS)
+            .slice(0, TASK_CONFIG.MAX_DISPLAY_TASKS)
             .map((job, index, arr) => {
               const indicatorName = getIndicatorName(job.indicator_id);
 
@@ -575,7 +570,7 @@ export default function TasksManager({ onAddTask, onJobSelect }: TasksManagerPro
                 <Box key={job.id}>
                   <TaskListItem
                     job={job}
-                    selected={selectedJobId === job.id}
+                    selected={selectedTaskId === job.id}
                     showDivider={false}
                     onSelect={handleJobSelect}
                     indicatorName={indicatorName}

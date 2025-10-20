@@ -1,13 +1,14 @@
 import { Alert, Box, CircularProgress, Typography, useTheme } from '@mui/material';
-import { lazy, Suspense, useMemo } from 'react';
+import { lazy, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
+import { LazyComponentWrapper } from '../components/common/LazyComponentWrapper';
 import { ResultsProvider, useResultsContext } from '../contexts/ResultsProvider';
 import { useActiveProjectName } from '../hooks/useActiveProjectName';
 import { useProjectTransition } from '../hooks/useProjectTransition';
 
 const ResultsMapViewer = lazy(() => import('../components/results').then(m => ({ default: m.ResultsMapViewer })));
 
-function ResultsContent({ jobId }: { jobId: string | null }) {
+function ResultsContent({ taskId }: { taskId: string | null }) {
   const { results, isInitialLoading, error } = useResultsContext();
   const theme = useTheme();
   const toolbarHeight = theme.mixins.toolbar.minHeight;
@@ -16,7 +17,9 @@ function ResultsContent({ jobId }: { jobId: string | null }) {
     return (
       <Box sx={{
         height: `calc(100vh - ${toolbarHeight}px)`,
-        display: 'flex', alignItems: 'center', justifyContent: 'center'
+        display: 'flex',
+alignItems: 'center',
+justifyContent: 'center',
       }}>
         <CircularProgress />
         <Typography sx={{ ml: 2 }}>Loading results…</Typography>
@@ -28,7 +31,9 @@ function ResultsContent({ jobId }: { jobId: string | null }) {
     return (
       <Box sx={{
         height: `calc(100vh - ${toolbarHeight}px)`,
-        display: 'flex', alignItems: 'center', justifyContent: 'center'
+        display: 'flex',
+alignItems: 'center',
+justifyContent: 'center',
       }}>
         <Alert severity="error">Error loading results: {error.message}</Alert>
       </Box>
@@ -39,7 +44,7 @@ function ResultsContent({ jobId }: { jobId: string | null }) {
     <ResultsMapViewer
       key={1}
       baseApiUrl="http://localhost:8000/api/v1"
-      jobId={jobId}
+      taskId={taskId}
       results={results}
       height="100%"
       showControls={true}
@@ -52,7 +57,7 @@ export default function ResultsHub() {
   const location = useLocation();
   const { isTransitioning } = useProjectTransition();
   const activeProject = useActiveProjectName();
-  const selectedJobId = useMemo(() => {
+  const selectedTaskId = useMemo(() => {
     try {
       const params = new URLSearchParams(location.search);
       return params.get('taskId');
@@ -80,14 +85,17 @@ export default function ResultsHub() {
         position: 'absolute',
         top: `${toolbarHeight}px`, // Position below AppBar
         left: 0,
-        right: 0
+        right: 0,
       }}
     >
-      <Suspense fallback={<Alert severity="info">Loading map viewer...</Alert>}>
-        <ResultsProvider jobId={selectedJobId}>
-          <ResultsContent jobId={selectedJobId} />
+      <LazyComponentWrapper
+        fallback={<Alert severity="info">Loading map viewer...</Alert>}
+        errorFallback={<Alert severity="error">Failed to load map viewer. Please refresh the page.</Alert>}
+      >
+        <ResultsProvider taskId={selectedTaskId}>
+          <ResultsContent taskId={selectedTaskId} />
         </ResultsProvider>
-      </Suspense>
+      </LazyComponentWrapper>
     </Box>
   );
 }

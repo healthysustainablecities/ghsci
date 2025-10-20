@@ -1,8 +1,8 @@
 import {
     Stack,
-    Typography
+    Typography,
 } from '@mui/material';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import FileUploadInput from '../common/FileUploadInput';
 
 interface PoisFieldProps {
@@ -16,12 +16,12 @@ interface PoisFieldProps {
   };
 }
 
-export const PoisField: React.FC<PoisFieldProps> = ({
+export function PoisField({
   formData,
   onChange,
   formContext,
   schema,
-}) => {
+}: PoisFieldProps) {
   const activeProject = formContext?.activeProject;
 
   // Helper to mark user interaction

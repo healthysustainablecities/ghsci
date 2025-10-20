@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import {
     useDeleteProjectApiV1ProjectsProjectNameDelete,
-    useListProjectsApiV1ProjectsGet
+    useListProjectsApiV1ProjectsGet,
 } from '../generated/api';
 import { useProjectState } from './useProjectState';
 

@@ -10,7 +10,7 @@ export function ProjectTransitionProvider({ children }: { children: React.ReactN
     setProgressState(value);
   }, []);
 
-  const withProjectTransition = useCallback(async <T,>(lbl: string, fn: () => Promise<T>) => {
+  const withProjectTransition = useCallback(async <T, >(lbl: string, fn: () => Promise<T>) => {
     if (isTransitioning) {
       return await fn();
     }

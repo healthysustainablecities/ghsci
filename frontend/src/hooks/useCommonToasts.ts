@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
-import { useToast } from './useToast';
 import type { ToastOptions } from '../components/common/toasts';
+import { messageFactory } from '../utils/messageFactory';
+import { useToast } from './useToast';
 
 /**
  * Custom hook providing common toast actions used across the application
@@ -9,55 +10,92 @@ import type { ToastOptions } from '../components/common/toasts';
 export function useCommonToasts() {
   const { showSuccess, showError, showInfo, showWarning, showToast, clearToasts } = useToast();
 
-  // Common success patterns
-  const showOperationSuccess = useCallback((operation: string, target: string, options?: ToastOptions) => {
-    const message = `${operation} ${target} successfully`;
-    showSuccess(message, options);
-  }, [showSuccess]);
+  // Helper function to convert MessageFactory messages to toast calls
+  const showMessage = useCallback((message: any, severity: 'success' | 'error' | 'warning' | 'info', options?: ToastOptions) => {
+    const toastOptions = {
+      ...options,
+      description: message.description,
+      action: message.action,
+    };
 
-  const showSaveSuccess = useCallback((itemName?: string, options?: ToastOptions) => {
-    const message = itemName ? `${itemName} saved successfully!` : 'Changes saved successfully!';
-    showSuccess(message, options);
-  }, [showSuccess]);
+    switch (severity) {
+      case 'success':
+        showSuccess(message.title, toastOptions);
+        break;
+      case 'error':
+        showError(message.title, toastOptions);
+        break;
+      case 'warning':
+        showWarning(message.title, toastOptions);
+        break;
+      case 'info':
+        showInfo(message.title, toastOptions);
+        break;
+    }
+  }, [showSuccess, showError, showWarning, showInfo]);
 
-  const showDeleteSuccess = useCallback((itemName?: string, options?: ToastOptions) => {
-    const message = itemName ? `${itemName} deleted successfully!` : 'Item deleted successfully!';
-    showSuccess(message, options);
-  }, [showSuccess]);
+  // Common success patterns using MessageFactory
+  const showOperationSuccess = useCallback((operation: string, target: string, options?: ToastOptions & MessageOptions) => {
+    const message = MessageFactory.success.operation({ operation, target, ...options });
+    showMessage(message, 'success', options);
+  }, [showMessage]);
 
-  // Common error patterns
-  const showOperationError = useCallback((operation: string, reason: string, options?: ToastOptions) => {
-    const message = `Failed to ${operation}: ${reason}`;
-    showError(message, options);
-  }, [showError]);
+  const showSaveSuccess = useCallback((itemName?: string, options?: ToastOptions & MessageOptions) => {
+    const message = MessageFactory.success.save({ itemName, ...options });
+    showMessage(message, 'success', options);
+  }, [showMessage]);
 
-  const showNetworkError = useCallback((options?: ToastOptions) => {
-    showError('Network connection failed. Please check your internet connection.', options);
-  }, [showError]);
+  const showDeleteSuccess = useCallback((itemName?: string, options?: ToastOptions & MessageOptions) => {
+    const message = MessageFactory.success.delete({ itemName, ...options });
+    showMessage(message, 'success', options);
+  }, [showMessage]);
 
-  const showValidationError = useCallback((field?: string, options?: ToastOptions) => {
-    const message = field ? `Please check the ${field} field.` : 'Please check your input and try again.';
-    showError(message, options);
-  }, [showError]);
+  // Common error patterns using MessageFactory
+  const showOperationError = useCallback((operation: string, reason: string, options?: ToastOptions & MessageOptions) => {
+    const message = MessageFactory.error.operation({ operation, target: reason, ...options });
+    showMessage(message, 'error', options);
+  }, [showMessage]);
 
-  // Common info patterns
-  const showProcessing = useCallback((target: string, duration: number, options?: ToastOptions) => {
-    const message = `Processing ${target}... (${duration}s)`;
-    showInfo(message, options);
-  }, [showInfo]);
+  const showNetworkError = useCallback((options?: ToastOptions & MessageOptions) => {
+    const message = MessageFactory.error.network({ ...options });
+    showMessage(message, 'error', options);
+  }, [showMessage]);
 
-  const showRedirecting = useCallback((destination: string, options?: ToastOptions) => {
-    showInfo(`Redirecting to ${destination}...`, options);
-  }, [showInfo]);
+  const showValidationError = useCallback((field?: string, options?: ToastOptions & MessageOptions) => {
+    const message = MessageFactory.error.validation({ details: field, ...options });
+    showMessage(message, 'error', options);
+  }, [showMessage]);
 
-  // Common warning patterns
-  const showUnsavedChanges = useCallback((options?: ToastOptions) => {
-    showWarning('You have unsaved changes. Do you want to save before leaving?', options);
-  }, [showWarning]);
+  // Common info patterns using MessageFactory
+  const showProcessing = useCallback((target: string, duration: number, options?: ToastOptions & MessageOptions) => {
+    const message = MessageFactory.info.processing({
+      operation: `Processing ${target}... (${duration}s)`,
+      ...options,
+    });
+    showMessage(message, 'info', options);
+  }, [showMessage]);
 
-  const showConfirmationRequired = useCallback((action: string, options?: ToastOptions) => {
-    showWarning(`Please confirm before ${action}.`, options);
-  }, [showWarning]);
+  const showRedirecting = useCallback((destination: string, options?: ToastOptions & MessageOptions) => {
+    const message = MessageFactory.info.loading({
+      operation: `Redirecting to ${destination}...`,
+      ...options,
+    });
+    showMessage(message, 'info', options);
+  }, [showMessage]);
+
+  // Common warning patterns using MessageFactory
+  const showUnsavedChanges = useCallback((options?: ToastOptions & MessageOptions) => {
+    const message = MessageFactory.warning.unsavedChanges({ ...options });
+    showMessage(message, 'warning', options);
+  }, [showMessage]);
+
+  const showConfirmationRequired = useCallback((action: string, options?: ToastOptions & MessageOptions) => {
+    const message = MessageFactory.warning.dataLoss({
+      details: `Please confirm before ${action}.`,
+      ...options,
+    });
+    showMessage(message, 'warning', options);
+  }, [showMessage]);
 
   // Action toasts with common patterns
   const showSuccessWithAction = useCallback((

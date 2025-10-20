@@ -11,11 +11,11 @@ import {
 } from '@mui/material';
 import { useState } from 'react';
 import { useActiveProjectName } from '../../hooks/useActiveProjectName';
-import { useJobManagement } from '../../hooks/useJobManagement';
 import { useProjectState } from '../../hooks/useProjectState';
 import { useToast } from '../../hooks/useToast';
+import { TaskService } from '../../services/TaskService';
 import { formatErrorMessage } from '../../utils/errorMessages';
-import LoadingOverlay from '../common/LoadingOverlay';
+import { LoadingOverlay } from '../common/loading';
 import NewProjectWizardModal from './NewProjectWizardModal';
 import OpenProjectModal from './OpenProjectModal';
 
@@ -29,7 +29,7 @@ export default function ProjectSwitcher() {
   const activeProject = useActiveProjectName();
   const { closeProject } = useProjectState();
   const { showError } = useToast();
-  const { resetOnProjectSwitch } = useJobManagement();
+  const resetOnProjectSwitch = TaskService.onProjectSwitch;
 
 
   const handleMenuClick = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -111,6 +111,8 @@ export default function ProjectSwitcher() {
         anchorEl={anchorEl}
         open={open}
         onClose={handleClose}
+        disablePortal={false}
+        keepMounted={false}
         anchorOrigin={{
           vertical: 'bottom',
           horizontal: 'left',
@@ -153,7 +155,7 @@ export default function ProjectSwitcher() {
               <Close fontSize="small" />
             </ListItemIcon>
             <ListItemText primary="Close" />
-          </MenuItem>
+          </MenuItem>,
         ]}
       </Menu>
 

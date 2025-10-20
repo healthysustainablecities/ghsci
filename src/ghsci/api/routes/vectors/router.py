@@ -14,9 +14,11 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
+# Legacy cache module removed; using CacheManager instead
+from ghsci.api.caching import CacheManager, MemoryBackend
+from ghsci.api.models import DatasetMetadata
 from ghsci.settings import settings
 
-from .cache import clear_cache
 from .cache_analysis import analysis_cache
 from .data_analysis import data_analyzer
 from .dependencies import MVT_AVAILABLE, get_dependency_info, require_mvt
@@ -40,6 +42,15 @@ from .validation import validate_vector_file
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/vectors")
+_vector_cache = CacheManager(
+    backends=[
+        MemoryBackend(
+            max_size=getattr(settings.core, "vector_tile_cache_size", 1000),
+            max_age_seconds=getattr(settings.core, "vector_tile_cache_age", 300),
+        )
+    ],
+    name="vectors",
+)
 
 
 @router.get("/tiles/_selfcheck")
@@ -83,10 +94,11 @@ async def tiles_selfcheck():
         return JSONResponse(content={"ok": False, "error": str(e)}, status_code=500)
 
 
-@router.post("/tiles/_cache_clear")
-async def tiles_cache_clear():
+@router.post("/_cache_clear")
+async def cache_clear():
     """Clear the tile cache (useful for testing and debugging)."""
-    cleared = clear_cache()
+    # Use consolidated cache manager going forward. clear_cache() may be removed if no longer used.
+    cleared = _vector_cache.clear()
     return JSONResponse(
         content={
             "message": "Cache cleared successfully",
@@ -94,6 +106,12 @@ async def tiles_cache_clear():
             "remaining_entries": 0,
         }
     )
+
+
+@router.get("/_cache/stats")
+async def get_vector_cache_stats():
+    """Return lightweight cache metrics for vector endpoints."""
+    return JSONResponse(content=_vector_cache.stats())
 
 
 @router.get("/tiles/{z}/{x}/{y}.mvt/compare")
@@ -325,8 +343,8 @@ async def get_geojson(
         handle_service_error(e, "read vector data", path=path)
 
 
-@router.get("/bounds")
-async def get_bounds(
+@router.get("/metadata", response_model=DatasetMetadata)
+async def get_vector_metadata(
     request: Request,
     path: str = Query(
         ...,
@@ -337,22 +355,31 @@ async def get_bounds(
         None, description="Deprecated alias for 'crs'", deprecated=True
     ),
 ):
-    """Get bounds of vector dataset."""
+    """
+    Get basic metadata for vector layer (parallel to tiles/metadata).
+
+    Returns:
+    - bounds: {west, south, east, north}
+    - info: {feature_count, geometry_types, attributes, crs, statistics}
+    - crs: string
+
+    Note: For advanced classification (quantiles, breaks), use /vectors/stats
+    """
     try:
         output_crs = resolve_crs_parameter(crs, target_crs)
 
-        bounds_data, headers = await vector_tile_service.get_bounds_async(
+        metadata_data, headers = await vector_tile_service.get_metadata_async(
             path=path,
             crs=output_crs,
             if_none_match=request.headers.get("if-none-match"),
         )
 
-        return JSONResponse(content=bounds_data, headers=headers)
+        return JSONResponse(content=metadata_data, headers=headers)
 
     except HTTPException:
         raise
     except Exception as e:
-        handle_service_error(e, "read bounds", path=path)
+        handle_service_error(e, "read metadata", path=path)
 
 
 @router.get("/validate")

@@ -1,76 +1,41 @@
-import { PlayCircleOutline as PlayCircleOutlineIcon } from '@mui/icons-material';
-import { Box, IconButton, Stack, Tooltip, Typography } from '@mui/material';
-import React, { useCallback, useState } from 'react';
+import { Box, Typography } from '@mui/material';
+import { useCallback, useEffect, useState } from 'react';
 
 import type { IndicatorSchema } from '../../generated/api';
-import { useGetSettingsEndpointApiV1SettingsGet, useListIndicatorsApiV1IndicatorsGet } from '../../generated/api';
-import IndicatorList from './IndicatorList';
-import SettingsDialog from './SettingsDialog';
-
-interface IndicatorManagerProps {
-  onAddTask?: ((indicatorId: string, place: string) => void) | null;
-}
+import { useIndicatorData } from './hooks/useIndicatorData';
+import { useIndicatorSelection } from './hooks/useIndicatorSelection';
+import { IndicatorManagerView } from './IndicatorManagerView';
+import type { IndicatorManagerProps } from './types';
 
 export default function IndicatorManager({
   onAddTask,
 }: IndicatorManagerProps) {
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // Use custom hooks
+  const { indicators, region, placeName, isLoading, error } = useIndicatorData();
+  const { selectedIds, toggleSelection, selectAll, selectNone } = useIndicatorSelection();
+
+  // Settings dialog state
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
-  const [settingsIndicator, setSettingsIndicator] =
-    useState<IndicatorSchema | null>(null);
+  const [settingsIndicator, setSettingsIndicator] = useState<IndicatorSchema | null>(null);
 
-  const {
-    data: indicatorsResponse,
-    isLoading: isLoadingIndicators,
-    error: indicatorsError,
-  } = useListIndicatorsApiV1IndicatorsGet();
-
-  const {
-    data: settingsResponse,
-    isLoading: isLoadingSettings,
-    error: settingsError,
-  } = useGetSettingsEndpointApiV1SettingsGet();
-
-  // Extract indicators from AxiosResponse
-  const indicators = indicatorsResponse || [];
-
-  // Extract region and place name from settings
-  const region = (settingsResponse?.config?.region as any) || null;
-  const placeName = region?.place || region?.place_name || 'Turin, Italy'; // Use the actual configured place
-
-  // Set all indicators selected by default when they load (once)
-  React.useEffect(() => {
-    if (indicators.length === 0) return;
-    if (selectedIds.length > 0) return;
-
-    const next = indicators.map(ind => ind.id);
-    // Avoid setting if already equal (defensive against identity changes)
-    const same =
-      selectedIds.length === next.length &&
-      selectedIds.every((id, i) => id === next[i]);
-    if (!same) {
-      setSelectedIds(next);
+  // Auto-select all indicators when they first load (only once)
+  useEffect(() => {
+    if (indicators && indicators.length > 0 && selectedIds.length === 0) {
+      selectAll(indicators);
     }
-  }, [indicators, selectedIds.length]);
+  }, [indicators, selectedIds.length, selectAll]);
 
-  const handleSelectionChange = useCallback(
-    (indicatorId: string, selected: boolean) => {
-      setSelectedIds(prev =>
-        selected
-          ? [...prev, indicatorId]
-          : prev.filter(id => id !== indicatorId)
-      );
-    },
-    []
-  );
-
+  // Event handlers
   const handleSelectAll = useCallback(() => {
-    setSelectedIds(indicators.map(ind => ind.id));
-  }, [indicators]);
+    selectAll(indicators);
+  }, [indicators, selectAll]);
 
-  const handleSelectNone = useCallback(() => {
-    setSelectedIds([]);
-  }, []);
+  const handleRunSelected = useCallback(() => {
+    if (!region || selectedIds.length === 0) return;
+    selectedIds.forEach(indicatorId => {
+      onAddTask?.(indicatorId, placeName);
+    });
+  }, [region, placeName, selectedIds, onAddTask]);
 
   const handleSettings = useCallback((indicator: IndicatorSchema) => {
     setSettingsIndicator(indicator);
@@ -85,7 +50,7 @@ export default function IndicatorManager({
   const handleSaveSettings = useCallback(
     (parameters: Record<string, unknown>) => {
       // TODO: Implement parameter saving
-      console.log('Saving parameters:', parameters);
+      console.warn('Saving parameters:', parameters);
       handleCloseSettings();
     },
     [handleCloseSettings]
@@ -103,18 +68,8 @@ export default function IndicatorManager({
     [region, placeName, onAddTask]
   );
 
-  const handleRunSelected = useCallback(async () => {
-    if (!region || selectedIds.length === 0) return;
-
-    // Just call the callback for all selected indicators - let the parent handle the API calls
-    if (onAddTask) {
-      selectedIds.forEach(indicatorId => {
-        onAddTask(indicatorId, placeName);
-      });
-    }
-  }, [region, placeName, selectedIds, onAddTask]);
-
-  if (isLoadingIndicators || isLoadingSettings) {
+  // Early returns for loading/error states
+  if (isLoading) {
     return (
       <Box sx={{ p: 2, textAlign: 'center' }}>
         <Typography>Loading indicators...</Typography>
@@ -122,11 +77,11 @@ export default function IndicatorManager({
     );
   }
 
-  if (indicatorsError || settingsError) {
+  if (error) {
     return (
       <Box sx={{ p: 2, textAlign: 'center' }}>
         <Typography color="error">
-          Error loading data: {(indicatorsError as any)?.message || (settingsError as any)?.message}
+          Error loading data: {(error as Error)?.message || 'Unknown error'}
         </Typography>
       </Box>
     );
@@ -150,51 +105,22 @@ export default function IndicatorManager({
     );
   }
 
+  // Render presentational component
   return (
-    <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-      {/* Local actions header: Compute selected indicators */}
-      <Stack direction="row" alignItems="center" mb={1} mr={1}>
-        <Box sx={{ flex: 1 }} />
-        <Tooltip
-          title={
-            !region
-              ? 'Please configure a region in Settings first'
-              : selectedIds.length === 0
-                ? 'Select at least one indicator'
-                : 'Compute selected indicators'
-          }
-          placement="top"
-        >
-          <span>
-            <IconButton
-              onClick={handleRunSelected}
-              disabled={!region || selectedIds.length === 0}
-              size="large"
-            >
-              <PlayCircleOutlineIcon />
-            </IconButton>
-          </span>
-        </Tooltip>
-      </Stack>
-
-      <IndicatorList
-        indicators={indicators}
-        selectedIds={selectedIds}
-        onSelectionChange={handleSelectionChange}
-        onSelectAll={handleSelectAll}
-        onSelectNone={handleSelectNone}
-        onSettings={handleSettings}
-        onRun={handleRunIndicator}
-        disabled={!region}
-      />
-
-      {/* Settings Dialog */}
-      <SettingsDialog
-        open={settingsDialogOpen}
-        onClose={handleCloseSettings}
-        indicator={settingsIndicator}
-        onSave={handleSaveSettings}
-      />
-    </Box>
+    <IndicatorManagerView
+      indicators={indicators}
+      selectedIds={selectedIds}
+      region={region}
+      onSelectionChange={toggleSelection}
+      onSelectAll={handleSelectAll}
+      onSelectNone={selectNone}
+      onSettings={handleSettings}
+      onRun={handleRunIndicator}
+      onRunSelected={handleRunSelected}
+      settingsDialogOpen={settingsDialogOpen}
+      settingsIndicator={settingsIndicator}
+      onCloseSettings={handleCloseSettings}
+      onSaveSettings={handleSaveSettings}
+    />
   );
 }

@@ -64,7 +64,7 @@ export function validateYamlConfig(
   } catch (error) {
     return {
       valid: false,
-      errors: [`Validation error: ${error instanceof Error ? error.message : 'Unknown error'}`]
+      errors: [`Validation error: ${error instanceof Error ? error.message : 'Unknown error'}`],
     };
   }
 }

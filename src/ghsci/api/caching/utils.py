@@ -11,18 +11,22 @@ def generate_tile_key(
     rescale: Optional[str],
     tilesize: int,
     ext: str,
-    t: Optional[str] = None,
+    version: Optional[str] = None,
 ) -> str:
-    """Generate unique cache key from tile parameters."""
+    """Generate unique cache key from tile parameters.
+
+    Note: Timestamp parameter removed to prevent cache bloat.
+    Use 'version' parameter for explicit cache invalidation only.
+    """
     # Normalize rescale
     rescale_str = rescale or "auto"
 
-    # Include timestamp in cache key for cache-busting
-    timestamp_str = t or "none"
+    # Use semantic version instead of timestamp
+    version_str = version or "v1"
 
-    # Create deterministic key
+    # Create deterministic key (no timestamp)
     params = (
-        f"{url}|{z}|{x}|{y}|{colormap}|{rescale_str}|{tilesize}|{ext}|{timestamp_str}"
+        f"{url}|{z}|{x}|{y}|{colormap}|{rescale_str}|{tilesize}|{ext}|{version_str}"
     )
 
     # Use MD5 for compact key (collision risk negligible for tiles)

@@ -17,7 +17,7 @@ export default function FileUploadWidget({
   onChange,
   schema,
   uiSchema: _uiSchema,
-  formContext
+  formContext,
 }: FileUploadWidgetProps) {
   const activeProject = formContext?.activeProject || '';
   const currentValue: string = (value ?? (typeof formData === 'string' ? formData : '')) || '';

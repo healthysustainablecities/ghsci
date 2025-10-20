@@ -7,7 +7,7 @@ import {
     DialogContent,
     DialogTitle,
     Stack,
-    Typography
+    Typography,
 } from '@mui/material';
 import { useState } from 'react';
 import { } from '../../generated/api';

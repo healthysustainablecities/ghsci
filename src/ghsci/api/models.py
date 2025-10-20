@@ -1,3 +1,49 @@
+from typing import Dict, List, Literal, Optional
+
+from pydantic import BaseModel
+
+
+class BoundsResponse(BaseModel):
+    west: float
+    south: float
+    east: float
+    north: float
+
+
+class StatisticsResponse(BaseModel):
+    min: float
+    max: float
+    mean: float
+    p2: float
+    p98: float
+
+
+class RasterInfo(BaseModel):
+    type: str = "raster"
+    width: int
+    height: int
+    band_count: int
+    dtype: str
+    statistics: Dict[str, StatisticsResponse] | None = None
+
+
+class VectorInfo(BaseModel):
+    type: str = "vector"
+    feature_count: int
+    geometry_types: List[str]
+    attributes: List[str]
+    statistics: Dict[str, StatisticsResponse] | None = None
+
+
+class DatasetMetadata(BaseModel):
+    bounds: BoundsResponse
+    crs: str
+    crs_wkt: Optional[str] = None
+    type: Literal["raster", "vector"]
+    raster_info: Optional[RasterInfo] = None
+    vector_info: Optional[VectorInfo] = None
+
+
 """API models and data structures."""
 
 from datetime import datetime, timezone

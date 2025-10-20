@@ -4,9 +4,9 @@
 import type { Layer } from '@deck.gl/core';
 import { useEffect, useMemo, useRef } from 'react';
 import {
-  VectorLayerController,
-  type VectorLayerConfig,
-  type VectorLayerExtensions,
+    VectorLayerController,
+    type VectorLayerConfig,
+    type VectorLayerExtensions,
 } from './VectorLayerController';
 import type { LayerComponentProps } from './types';
 
@@ -87,11 +87,11 @@ export function VectorLayer({
     const fetchBounds = async () => {
       try {
         const response = await fetch(
-          `${baseApiUrl || 'http://localhost:8000/api/v1'}/vectors/bounds?` +
+          `${baseApiUrl || 'http://localhost:8000/api/v1'}/vectors/bounds?${
             new URLSearchParams({
               path: config.path,
               crs: config.crs || 'EPSG:4326',
-            })
+            })}`
         );
 
         if (!response.ok)

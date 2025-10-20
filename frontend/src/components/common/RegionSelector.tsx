@@ -78,7 +78,7 @@ const createBboxFeatureCollection = (bounds: Bounds): FeatureCollection => ({
 // Bounds field configuration
 // Bounds fields now defined in BoundsEditor
 
-const RegionSelector = memo(function RegionSelector({
+const RegionSelector = memo(({
   initialMode = 'place',
   initialBounds,
   initialPolygon,
@@ -86,7 +86,7 @@ const RegionSelector = memo(function RegionSelector({
   textFieldSize = 'small',
   buttonSize = 'medium',
   spacing = 3,
-}: RegionSelectorProps) {
+}: RegionSelectorProps) => {
   // State
   const [mode, setMode] = useState<Mode>(initialMode);
   const [placeQuery, setPlaceQuery] = useState('');

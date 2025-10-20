@@ -113,7 +113,7 @@ export abstract class BaseLayerController<
   }
 
   // Loading state management methods
-  protected startLoading(token: string = 'default'): void {
+  protected startLoading(token = 'default'): void {
     this.loadingTokens.add(token);
     this.updateLoadingState();
   }

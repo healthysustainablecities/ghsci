@@ -94,7 +94,7 @@ export function parseError(error: unknown): ErrorDetails {
  */
 export function formatErrorMessage(error: unknown): string {
   const details = parseError(error);
-  let message = details.message;
+  let { message } = details;
   if (details.suggestion) {
     message += ` ${details.suggestion}`;
   }

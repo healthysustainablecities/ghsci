@@ -159,11 +159,11 @@ export default function RegionSelector({ formData, onChange, formContext, schema
   const shouldSearchPlaces = type === 'place' && placeQuery.trim().length >= 4;
   const {
     data: searchResponse,
-    isLoading: searchLoading
+    isLoading: searchLoading,
   } = useSearchPlaces({
     q: placeQuery,
     limit: 5,
-    enabled: shouldSearchPlaces
+    enabled: shouldSearchPlaces,
   });
 
   // Convert search results to ProcessedPlace format
@@ -203,7 +203,7 @@ export default function RegionSelector({ formData, onChange, formContext, schema
       const updatedPlaceResult = {
         ...placeResult,
         feature: placeDetails.feature,
-        hasPolygon: (placeDetails.feature as any)?.geometry?.type === 'Polygon' || (placeDetails.feature as any)?.geometry?.type === 'MultiPolygon'
+        hasPolygon: (placeDetails.feature as any)?.geometry?.type === 'Polygon' || (placeDetails.feature as any)?.geometry?.type === 'MultiPolygon',
       };
       setPlaceResult(updatedPlaceResult);
 

@@ -36,16 +36,17 @@
  * ```
  */
 
+import type { Feature, MultiPolygon, Point, Polygon } from 'geojson';
 import {
     useGetPlaceDetailsApiV1GeocodingDetailsOsmIdGet,
     useSearchPlacesApiV1GeocodingSearchGet,
     type PlaceSearchResponse,
-    type PlaceSearchResult
+    type PlaceSearchResult,
 } from '../generated/api';
 
 export interface ProcessedPlace {
   /** Original Nominatim feature */
-  feature: any;
+  feature: Feature<Point | Polygon | MultiPolygon>;
 
   /** Best display name (local name with English in parentheses if different) */
   displayName: string;
@@ -101,7 +102,7 @@ export function useSearchPlaces(options: GeocodingSearchOptions & { enabled?: bo
         networkMode: 'online',
         // Add refetch interval to prevent rapid refetches
         refetchInterval: false,
-      }
+      },
     }
   );
 }
@@ -109,7 +110,7 @@ export function useSearchPlaces(options: GeocodingSearchOptions & { enabled?: bo
 /**
  * Hook for getting place details with optimized caching
  */
-export function usePlaceDetails(osmId: string | undefined, enabled: boolean = true) {
+export function usePlaceDetails(osmId: string | undefined, enabled = true) {
   return useGetPlaceDetailsApiV1GeocodingDetailsOsmIdGet(
     osmId || '',
     {
@@ -130,7 +131,7 @@ export function usePlaceDetails(osmId: string | undefined, enabled: boolean = tr
         enabled: enabled && !!osmId,
         // Retry once for place details
         retry: 1,
-      }
+      },
     }
   );
 }
@@ -145,13 +146,13 @@ export function convertToProcessedPlace(place: PlaceSearchResult): ProcessedPlac
       type: 'Feature',
       geometry: {
         type: 'Point',
-        coordinates: [place.lon || 0, place.lat || 0]
+        coordinates: [place.lon || 0, place.lat || 0],
       },
       properties: {
         display_name: place.display_name,
         osm_id: place.osm_id,
-        place_type: place.place_type
-      }
+        place_type: place.place_type,
+      },
     },
     displayName: place.display_name,
     localName: place.display_name,
@@ -159,7 +160,7 @@ export function convertToProcessedPlace(place: PlaceSearchResult): ProcessedPlac
     rawDisplayName: place.display_name,
     osmId: place.osm_id || undefined,
     hasPolygon: (() => {
-      const geomType = (place.feature as any)?.geometry?.type;
+      const geomType = place.feature?.geometry?.type;
       return geomType === 'Polygon' || geomType === 'MultiPolygon';
     })(),
   };
@@ -175,10 +176,10 @@ export function convertToProcessedPlaces(response: PlaceSearchResponse): Process
 /**
  * Convert a place to GeoJSON feature format
  */
-export function toGeoJsonFeature(place: ProcessedPlace): any {
+export function toGeoJsonFeature(place: ProcessedPlace): Feature<Point | Polygon | MultiPolygon> {
   if (place.feature) {
-    const feature = place.feature as any;
-    const geom = feature?.geometry;
+    const { feature } = place;
+    const geom = feature.geometry;
 
     // Handle both Polygon and MultiPolygon geometries
     if (geom && (geom.type === 'Polygon' || geom.type === 'MultiPolygon')) {
@@ -188,8 +189,8 @@ export function toGeoJsonFeature(place: ProcessedPlace): any {
           ...feature,
           geometry: {
             type: 'Polygon',
-            coordinates: geom.coordinates[0]
-          }
+            coordinates: geom.coordinates[0],
+          },
         };
       }
 
@@ -215,16 +216,17 @@ export function toGeoJsonFeature(place: ProcessedPlace): any {
 
   // Create a simple point feature if no polygon is available
   // This should not happen if convertToProcessedPlace is working correctly
-  return {
+  const fallbackFeature: Feature<Point> = {
     type: 'Feature',
     geometry: {
       type: 'Point',
-      coordinates: [0, 0] // Default coordinates since ProcessedPlace doesn't have lat/lon
+      coordinates: [0, 0], // Default coordinates since ProcessedPlace doesn't have lat/lon
     },
     properties: {
       display_name: place.displayName,
       osm_id: place.osmId,
-      place_type: 'unknown'
-    }
+      place_type: 'unknown',
+    },
   };
+  return fallbackFeature;
 }

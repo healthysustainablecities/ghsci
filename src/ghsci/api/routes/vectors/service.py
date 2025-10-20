@@ -21,9 +21,15 @@ from fastapi import HTTPException
 from shapely.geometry import box
 from shapely.geometry.base import BaseGeometry
 
+from ghsci.api.caching import CacheManager, MemoryBackend
+from ghsci.api.models import (
+    BoundsResponse,
+    DatasetMetadata,
+    StatisticsResponse,
+    VectorInfo,
+)
 from ghsci.settings import settings
 
-from .cache import cache_tile, get_cached_tile
 from .features import encode_mapbox_vector_tile_layer, process_features_for_vector_tile
 from .helpers import (
     create_bounds_headers,
@@ -52,6 +58,18 @@ class VectorTileService:
 
     def __init__(self):
         self.executor = get_configured_thread_pool_executor()
+        # Consolidated vector cache manager
+        self.cache = CacheManager(
+            backends=[
+                MemoryBackend(
+                    max_size=getattr(settings.core, "vector_tile_cache_size", 1000),
+                    max_age_seconds=getattr(
+                        settings.core, "vector_tile_cache_age", 300
+                    ),
+                )
+            ],
+            name="vectors",
+        )
 
     async def get_mapbox_vector_tile_async(
         self,
@@ -89,7 +107,7 @@ class VectorTileService:
             )
             raise HTTPException(status_code=304, headers={"ETag": f'"{etag}"'})
 
-        cached_tile = get_cached_tile(cache_key)
+        cached_tile = self.cache.get_bytes(cache_key)
         if cached_tile is not None:
             headers = create_tile_headers(etag)
             headers["X-Cache"] = "HIT"
@@ -115,7 +133,7 @@ class VectorTileService:
             attributes_to_keep,
         )
 
-        cache_tile(cache_key, tile_data)
+        self.cache.put_bytes(cache_key, tile_data)
         logger.debug(
             f"Tile cache miss - generated new tile for zoom={zoom}, tile_x={tile_x}, tile_y={tile_y}"
         )
@@ -326,6 +344,93 @@ class VectorTileService:
 
         headers = create_bounds_headers(etag)
         return response_data, headers
+
+    async def get_metadata_async(
+        self, path: str, crs: str = "EPSG:4326", if_none_match: Optional[str] = None
+    ) -> Tuple[Dict[str, Any], Dict[str, str]]:
+        """Get vector metadata asynchronously."""
+        resolved_path = resolve_and_validate_path(path)
+
+        cache_key = generate_cache_key(resolved_path, crs, "metadata")
+        etag = generate_etag(cache_key)
+
+        if etag_matches(if_none_match, etag):
+            raise HTTPException(status_code=304, headers={"ETag": f'"{etag}"'})
+
+        loop = asyncio.get_event_loop()
+        metadata = await loop.run_in_executor(
+            self.executor, _get_vector_metadata, str(resolved_path), crs
+        )
+
+        headers = create_bounds_headers(etag)  # Reuse bounds headers for now
+        return metadata, headers
+
+
+def _get_vector_metadata(path: str, crs: str = "EPSG:4326") -> Dict[str, Any]:
+    """Get comprehensive metadata for vector dataset (DatasetMetadata shape)."""
+    import pandas as pd
+
+    # Read vector file
+    if path.endswith(".parquet"):
+        gdf = gpd.read_parquet(path)
+    else:
+        gdf = gpd.read_file(path)
+
+    # Reproject if needed
+    if gdf.crs and gdf.crs.to_string() != crs:
+        gdf = gdf.to_crs(crs)
+
+    # Compute bounds
+    total_bounds = gdf.total_bounds  # [minx, miny, maxx, maxy]
+
+    # Get geometry types
+    geometry_types = gdf.geometry.geom_type.unique().tolist()
+
+    # Get attributes (exclude geometry column)
+    attributes = [col for col in gdf.columns if col != "geometry"]
+
+    # Compute basic statistics for numeric attributes
+    statistics: Dict[str, Dict[str, float]] = {}
+    for attr in attributes:
+        # Try to convert to numeric if it's not already numeric
+        try:
+            if not pd.api.types.is_numeric_dtype(gdf[attr]):
+                # Try to convert string values to numeric
+                numeric_series = pd.to_numeric(gdf[attr], errors="coerce")
+                if numeric_series.notna().any():  # If conversion was successful
+                    gdf[attr] = numeric_series
+
+            if pd.api.types.is_numeric_dtype(gdf[attr]):
+                stats = gdf[attr].describe(percentiles=[0.02, 0.98])
+                statistics[attr] = StatisticsResponse(
+                    min=float(stats["min"]),
+                    max=float(stats["max"]),
+                    mean=float(stats["mean"]),
+                    p2=float(stats["2%"]),
+                    p98=float(stats["98%"]),
+                ).model_dump()
+        except Exception:
+            pass  # Skip attributes that can't be computed
+
+    md = DatasetMetadata(
+        bounds=BoundsResponse(
+            west=float(total_bounds[0]),
+            south=float(total_bounds[1]),
+            east=float(total_bounds[2]),
+            north=float(total_bounds[3]),
+        ),
+        crs=gdf.crs.to_string() if gdf.crs else "EPSG:4326",
+        crs_wkt=None,
+        type="vector",
+        raster_info=None,
+        vector_info=VectorInfo(
+            feature_count=len(gdf),
+            geometry_types=geometry_types,
+            attributes=attributes,
+            statistics=statistics if statistics else None,
+        ),
+    )
+    return md.model_dump()
 
 
 # Global service instance

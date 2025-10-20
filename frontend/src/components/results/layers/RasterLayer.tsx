@@ -3,6 +3,7 @@
  */
 import type { Layer } from '@deck.gl/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTileStatistics } from '../../../hooks/useTileMetadata';
 import {
     RasterLayerController,
     type RasterLayerConfig,
@@ -47,6 +48,12 @@ export function RasterLayer({
     { min: number; max: number } | undefined
   >(undefined);
 
+  // Use React Query for metadata
+  const { rescale, bounds, error: metadataError } = useTileStatistics(
+    config.path || '',
+    normalizedBaseApiUrl
+  );
+
   // Normalize base API URL (use explicit backend port 8000)
   const normalizedBaseApiUrl = useMemo(() => {
     const fallback = 'http://localhost:8000/api/v1';
@@ -87,8 +94,28 @@ export function RasterLayer({
     }
   }, [normalizedBaseApiUrl]);
 
-  // Create and update layers
-  // Merge resolved rescale into the effective config for rendering
+  // Update resolved rescale when React Query data arrives
+  useEffect(() => {
+    if (rescale?.min != null && rescale?.max != null) {
+      setResolvedRescale(rescale);
+    }
+  }, [rescale]);
+
+  // Notify bounds when available
+  useEffect(() => {
+    if (bounds) {
+      onBoundsChange?.(bounds);
+    }
+  }, [bounds, onBoundsChange]);
+
+  // Handle metadata errors
+  useEffect(() => {
+    if (metadataError) {
+      onError?.(metadataError instanceof Error ? metadataError : new Error(String(metadataError)));
+    }
+  }, [metadataError, onError]);
+
+  // Create and update layers - ALWAYS render, use best-available rescale
   const effectiveConfig = useMemo(() => {
     return {
       ...config,
@@ -99,22 +126,7 @@ export function RasterLayer({
   const layers = useMemo(() => {
     if (!controllerRef.current) return [];
 
-    // Ensure we have a stable rescale before rendering to avoid zoom-time color shifts
-    const rescaleToUse = (resolvedRescale ?? config.rescale) as
-      | { min?: number; max?: number }
-      | undefined;
-    const hasStableRescale =
-      !!rescaleToUse &&
-      rescaleToUse.min != null &&
-      rescaleToUse.max != null &&
-      !Number.isNaN(rescaleToUse.min) &&
-      !Number.isNaN(rescaleToUse.max);
-
-    if (!hasStableRescale) {
-      // Skip rendering until rescale is resolved
-      return [];
-    }
-
+    // ALWAYS create layers (don't gate on hasStableRescale)
     try {
       const newLayers = controllerRef.current.updateDeckLayers(
         previousLayersRef.current,
@@ -133,105 +145,7 @@ export function RasterLayer({
     onLayersChange?.(layers);
   }, [layers, onLayersChange]);
 
-  // Fetch bounds when path changes
-  useEffect(() => {
-    if (!config.path) return;
-
-    const fetchBounds = async () => {
-      try {
-        const url =
-          `${normalizedBaseApiUrl}/tiles/bounds?` +
-          new URLSearchParams({ url: config.path }).toString();
-        const response = await fetch(url);
-
-        if (!response.ok)
-          throw new Error(
-            `Failed to fetch bounds: ${response.status} ${response.statusText}`
-          );
-
-        const data = await response.json();
-        // Expecting object with {west,south,east,north}
-        if (
-          typeof data.west === 'number' &&
-          typeof data.south === 'number' &&
-          typeof data.east === 'number' &&
-          typeof data.north === 'number'
-        ) {
-          onBoundsChange?.([data.west, data.south, data.east, data.north] as [
-            number,
-            number,
-            number,
-            number,
-          ]);
-        }
-      } catch (error) {
-        // Silently handle bounds fetch errors
-      }
-    };
-
-    fetchBounds();
-  }, [config.path, normalizedBaseApiUrl, onBoundsChange]);
-
-  // Fetch statistics when path or rescale changes
-  useEffect(() => {
-    if (!config.path) return;
-
-    const fetchInfo = async () => {
-      try {
-        const params = new URLSearchParams({ url: config.path });
-        const response = await fetch(
-          `${normalizedBaseApiUrl}/tiles/info?${params}`
-        );
-
-        if (!response.ok)
-          throw new Error(
-            `Failed to fetch info: ${response.status} ${response.statusText}`
-          );
-
-        const info = await response.json();
-
-        // Derive stable rescale using p2/p98 like the notebook
-        let vmin: number | undefined;
-        let vmax: number | undefined;
-        try {
-          const stats0 = info?.statistics?.[0] ?? info?.bands?.[0] ?? {};
-          const p = stats0.percentiles || stats0.p || {};
-          if (typeof p.p2 === 'number' && typeof p.p98 === 'number') {
-            vmin = p.p2;
-            vmax = p.p98;
-          } else if (
-            typeof stats0.p2 === 'number' &&
-            typeof stats0.p98 === 'number'
-          ) {
-            vmin = stats0.p2;
-            vmax = stats0.p98;
-          } else if (
-            typeof stats0.min === 'number' &&
-            typeof stats0.max === 'number'
-          ) {
-            vmin = stats0.min;
-            vmax = stats0.max;
-          }
-        } catch {
-          // ignore parsing errors
-        }
-
-        if (vmin != null && vmax != null) {
-          setResolvedRescale({ min: vmin, max: vmax });
-        } else {
-          setResolvedRescale(undefined);
-        }
-
-        const processedStats =
-          extensionsRef.current.statsProcessor?.(info) || info;
-        onStatsChange?.(processedStats);
-      } catch (error) {
-        // Silently handle info/stats fetch errors
-      }
-    };
-
-    fetchInfo();
-  }, [config.path, normalizedBaseApiUrl, extensionsRef, onStatsChange]);
+  // REMOVED: Manual fetch useEffects - now handled by React Query hooks
 
   // Cleanup on unmount
   useEffect(() => {

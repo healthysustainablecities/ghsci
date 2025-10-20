@@ -1,10 +1,9 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import type { Task } from '../adapters/tasks';
-import { mapJobToTask } from '../adapters/tasks';
+import type { JobResponse } from '../generated/api';
 import { TaskService } from '../services/TaskService';
 
 export function useTasksManagement(projectId: string | null) {
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const [tasks, setTasks] = useState<JobResponse[]>([]);
   const startingRef = useRef(false);
 
   const startTask = useCallback(async (indicatorId: string, payload: any) => {
@@ -14,7 +13,19 @@ export function useTasksManagement(projectId: string | null) {
       const res = await TaskService.startTask(indicatorId, payload);
       if (res?.jobId) {
         const now = new Date().toISOString();
-        setTasks(prev => [{ id: res.jobId!, status: 'queued', createdAt: now, modifiedAt: now } as Task, ...prev]);
+        const newTask: JobResponse = {
+          id: res.jobId!,
+          indicator_id: indicatorId,
+          status: 'queued',
+          progress: 0,
+          createdAt: now,
+          modifiedAt: now,
+          startedAt: null,
+          finishedAt: null,
+          error: undefined,
+          outputs: {},
+        } as JobResponse;
+        setTasks(prev => [newTask, ...prev]);
       }
     } finally {
       startingRef.current = false;
@@ -28,8 +39,8 @@ export function useTasksManagement(projectId: string | null) {
   const refreshTasks = useCallback(async () => {
     // Per requirements, do not auto-load on project switch; only when explicitly called
     if (!projectId) return;
-    const jobs = await TaskService.listJobs();
-    setTasks(jobs.map(mapJobToTask));
+    const tasks = await TaskService.listTasks();
+    setTasks(tasks);
   }, [projectId]);
 
   const resetOnProjectSwitch = useCallback(() => {

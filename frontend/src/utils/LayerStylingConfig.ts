@@ -138,7 +138,7 @@ export const COLOR_SCHEMES_BY_TYPE = {
   economic: ['greens', 'oranges', 'reds', 'viridis'],
   accessibility: ['reds', 'oranges', 'purples', 'inferno'],
   environmental: ['greens', 'blues', 'viridis', 'plasma'],
-  default: ['viridis', 'plasma', 'inferno', 'magma', 'blues', 'reds', 'greens', 'oranges', 'purples']
+  default: ['viridis', 'plasma', 'inferno', 'magma', 'blues', 'reds', 'greens', 'oranges', 'purples'],
 } as const;
 
 /**
@@ -150,5 +150,5 @@ export const ATTRIBUTES_BY_TYPE = {
   economic: ['income', 'wealth', 'value', 'price'],
   accessibility: ['accessibility', 'distance', 'time', 'score'],
   environmental: ['co2', 'emissions', 'quality', 'index'],
-  default: ['value', 'count', 'score', 'index']
+  default: ['value', 'count', 'score', 'index'],
 } as const;

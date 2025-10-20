@@ -5,7 +5,7 @@ import {
     FolderOpen as FolderOpenIcon,
     Map as MapIcon,
     Menu as MenuIcon,
-    Settings as SettingsIcon
+    Settings as SettingsIcon,
 } from '@mui/icons-material';
 import {
     AppBar,
@@ -22,7 +22,7 @@ import {
     ListItemText,
     Toolbar,
     Tooltip,
-    Typography
+    Typography,
 } from '@mui/material';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -35,7 +35,7 @@ import { useProjectTransition } from '../../hooks/useProjectTransition';
 import { useResultsBadges } from '../../hooks/useResultsBadges';
 import { useToast } from '../../hooks/useToast';
 import { formatErrorMessage } from '../../utils/errorMessages';
-import LoadingOverlay from '../common/LoadingOverlay';
+import { LoadingOverlay } from '../common/loading';
 import { ThemeToggle } from '../common/ThemeToggle';
 import NewProjectWizardModal from '../projects/NewProjectWizardModal';
 import OpenProjectModal from '../projects/OpenProjectModal';
@@ -169,7 +169,7 @@ export default function TopAppBar() {
                   height: '32px',
                   borderColor: 'rgba(255, 255, 255, 0.23)',
                   mx: 1,
-                  alignSelf: 'center'
+                  alignSelf: 'center',
                 }}
               />
 
@@ -186,7 +186,7 @@ export default function TopAppBar() {
 
               {/* Results Button with numeric badge only */}
               <Tooltip
-                title={hasResults ? `Results${indicatorCount ? ` (${indicatorCount})` : ''}` : "No results available"}
+                title={hasResults ? `Results${indicatorCount ? ` (${indicatorCount})` : ''}` : 'No results available'}
                 placement="bottom"
               >
                 <span>
@@ -207,8 +207,8 @@ export default function TopAppBar() {
                             '& .MuiBadge-badge': {
                               right: -2,
                               bottom: -2,
-                              top: 'auto'
-                            }
+                              top: 'auto',
+                            },
                           }}
                         >
                           <MapIcon />
@@ -265,7 +265,7 @@ export default function TopAppBar() {
                 py: 1,
                 mb: 2,
                 fontWeight: 600,
-                color: 'primary.main'
+                color: 'primary.main',
               }}
             >
               {activeProject}
@@ -319,7 +319,7 @@ export default function TopAppBar() {
 
             <ListItem disablePadding>
               <Tooltip
-                title={hasResults ? "View results" : "No results available"}
+                title={hasResults ? 'View results' : 'No results available'}
                 placement="right"
               >
                 <span>

@@ -5,7 +5,7 @@ import type { Layer } from '@deck.gl/core';
 import { GeoJsonLayer } from '@deck.gl/layers';
 import {
     type StatsResponse,
-    getVectorStatsApiV1VectorsStatsGet
+    getVectorStatsApiV1VectorsStatsGet,
 } from '../../../generated/api';
 import { StyleBuilder, type StyleConfig, type StyleResult } from '../../../utils/StyleBuilder';
 import {
@@ -309,7 +309,7 @@ export class VectorLayerController extends BaseLayerController<VectorLayerConfig
         numClasses: config.autoStyle.numClasses || 5,
         opacity: config.autoStyle.opacity || 200,
         strokeWidth: config.autoStyle.strokeWidth || 1,
-        strokeColor: config.autoStyle.strokeColor || '#000000'
+        strokeColor: config.autoStyle.strokeColor || '#000000',
       };
 
       this.styleBuilder = new StyleBuilder(styleConfig);
@@ -383,7 +383,7 @@ export class VectorLayerController extends BaseLayerController<VectorLayerConfig
         path: relativePath,
         attribute: config.autoStyle.attribute,
         method: config.autoStyle.breakMethod || 'quantiles',
-        sample_size: '10000'
+        sample_size: '10000',
       });
 
       return response;
@@ -393,7 +393,7 @@ export class VectorLayerController extends BaseLayerController<VectorLayerConfig
         console.warn('VectorLayerController - Job data no longer exists (404):', {
           path: config.path,
           attribute: config.autoStyle.attribute,
-          error: error.message
+          error: error.message,
         });
         return null;
       }
@@ -612,7 +612,7 @@ export class VectorLayerController extends BaseLayerController<VectorLayerConfig
       baseLineWidth = 3,
       minLineWidth = 0.5,
       maxLineWidth = 10,
-      zoomScale = 1.2
+      zoomScale = 1.2,
     } = config.zoomDependent;
 
     // Calculate zoom factor: zoom level 10 = 1.0, each level up doubles the width
@@ -632,7 +632,7 @@ export class VectorLayerController extends BaseLayerController<VectorLayerConfig
       console.warn('VectorLayerController - Job data no longer exists:', {
         jobId: config.id,
         path: config.path,
-        error: error.message
+        error: error.message,
       });
       return;
     }
@@ -640,7 +640,7 @@ export class VectorLayerController extends BaseLayerController<VectorLayerConfig
     console.error('VectorLayerController - Layer creation error:', {
       jobId: config.id,
       path: config.path,
-      error: error.message
+      error: error.message,
     });
   }
 }

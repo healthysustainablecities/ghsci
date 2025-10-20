@@ -38,6 +38,13 @@ export interface BodyUploadProjectFileApiV1ProjectsProjectNameFilesUploadPost {
   filename?: string;
 }
 
+export interface BoundsResponse {
+  west: number;
+  south: number;
+  east: number;
+  north: number;
+}
+
 export type DataType = typeof DataType[keyof typeof DataType];
 
 
@@ -48,6 +55,30 @@ export const DataType = {
   network: 'network',
   table: 'table',
 } as const;
+
+export type DatasetMetadataCrsWkt = string | null;
+
+export type DatasetMetadataType = typeof DatasetMetadataType[keyof typeof DatasetMetadataType];
+
+
+// eslint-disable-next-line @typescript-eslint/no-redeclare
+export const DatasetMetadataType = {
+  raster: 'raster',
+  vector: 'vector',
+} as const;
+
+export type DatasetMetadataRasterInfo = RasterInfo | null;
+
+export type DatasetMetadataVectorInfo = VectorInfo | null;
+
+export interface DatasetMetadata {
+  bounds: BoundsResponse;
+  crs: string;
+  crs_wkt?: DatasetMetadataCrsWkt;
+  type: DatasetMetadataType;
+  raster_info?: DatasetMetadataRasterInfo;
+  vector_info?: DatasetMetadataVectorInfo;
+}
 
 export interface FilesystemProject {
   id: string;
@@ -314,6 +345,19 @@ export interface ProjectRegion {
   name: string;
 }
 
+export type RasterInfoStatisticsAnyOf = {[key: string]: StatisticsResponse};
+
+export type RasterInfoStatistics = RasterInfoStatisticsAnyOf | null;
+
+export interface RasterInfo {
+  type?: string;
+  width: number;
+  height: number;
+  band_count: number;
+  dtype: string;
+  statistics?: RasterInfoStatistics;
+}
+
 export type ResultItemMetadata = { [key: string]: unknown };
 
 export type ResultItemSizeBytes = number | null;
@@ -390,6 +434,14 @@ export interface SimpleResponse {
   message: string;
 }
 
+export interface StatisticsResponse {
+  min: number;
+  max: number;
+  mean: number;
+  p2: number;
+  p98: number;
+}
+
 /**
  * Response model for data analysis.
  */
@@ -427,6 +479,18 @@ export interface ValidationError {
   loc: ValidationErrorLocItem[];
   msg: string;
   type: string;
+}
+
+export type VectorInfoStatisticsAnyOf = {[key: string]: StatisticsResponse};
+
+export type VectorInfoStatistics = VectorInfoStatisticsAnyOf | null;
+
+export interface VectorInfo {
+  type?: string;
+  feature_count: number;
+  geometry_types: string[];
+  attributes: string[];
+  statistics?: VectorInfoStatistics;
 }
 
 export type RunIndicatorApiV1IndicatorsIndicatorIdRunPostParams = {
@@ -492,10 +556,6 @@ rescale?: string | null;
  * @maximum 1024
  */
 tilesize?: number;
-/**
- * Cache-busting timestamp parameter
- */
-t?: string | null;
 };
 
 export type GetBoundsApiV1TilesBoundsGetParams = {
@@ -510,6 +570,19 @@ export type GetInfoApiV1TilesInfoGetParams = {
  * COG URL (file://, http://, https://, or s3://)
  */
 url: string;
+};
+
+export type GetMetadataApiV1TilesMetadataGetParams = {
+/**
+ * COG URL (file://, http://, https://, or s3://)
+ */
+url: string;
+/**
+ * Cache TTL in seconds
+ * @minimum 60
+ * @maximum 86400
+ */
+cache_seconds?: number;
 };
 
 export type SearchPlacesApiV1GeocodingSearchGetParams = {
@@ -662,7 +735,7 @@ limit?: number | null;
 keep?: string | null;
 };
 
-export type GetBoundsApiV1VectorsBoundsGetParams = {
+export type GetVectorMetadataApiV1VectorsMetadataGetParams = {
 /**
  * Absolute or project-relative file path to a vector dataset (GPKG/GeoJSON/Parquet)
  */
@@ -3370,6 +3443,256 @@ export const useUploadProjectFileApiV1ProjectsProjectNameFilesUploadPost = <TErr
     }
 
 /**
+ * Clear tile cache across all backends.
+ * @summary Clear Cache
+ */
+export const clearCacheApiV1TilesCacheClearPost = (
+
+ signal?: AbortSignal
+) => {
+
+
+      return customInstance<unknown>(
+      {url: `/api/v1/tiles/_cache_clear`, method: 'POST', signal
+    },
+      );
+    }
+
+
+
+export const getClearCacheApiV1TilesCacheClearPostMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearCacheApiV1TilesCacheClearPost>>, TError,void, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof clearCacheApiV1TilesCacheClearPost>>, TError,void, TContext> => {
+
+const mutationKey = ['clearCacheApiV1TilesCacheClearPost'];
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof clearCacheApiV1TilesCacheClearPost>>, void> = () => {
+
+
+          return  clearCacheApiV1TilesCacheClearPost()
+        }
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ClearCacheApiV1TilesCacheClearPostMutationResult = NonNullable<Awaited<ReturnType<typeof clearCacheApiV1TilesCacheClearPost>>>
+
+    export type ClearCacheApiV1TilesCacheClearPostMutationError = unknown
+
+    /**
+ * @summary Clear Cache
+ */
+export const useClearCacheApiV1TilesCacheClearPost = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearCacheApiV1TilesCacheClearPost>>, TError,void, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof clearCacheApiV1TilesCacheClearPost>>,
+        TError,
+        void,
+        TContext
+      > => {
+
+      const mutationOptions = getClearCacheApiV1TilesCacheClearPostMutationOptions(options);
+
+      return useMutation(mutationOptions, queryClient);
+    }
+
+/**
+ * Verify rio-tiler/Reader availability for basic COG access.
+ * @summary Selfcheck
+ */
+export const selfcheckApiV1TilesSelfcheckGet = (
+
+ signal?: AbortSignal
+) => {
+
+
+      return customInstance<unknown>(
+      {url: `/api/v1/tiles/_selfcheck`, method: 'GET', signal
+    },
+      );
+    }
+
+
+
+
+export const getSelfcheckApiV1TilesSelfcheckGetQueryKey = () => {
+    return [
+    `/api/v1/tiles/_selfcheck`
+    ] as const;
+    }
+
+
+export const getSelfcheckApiV1TilesSelfcheckGetQueryOptions = <TData = Awaited<ReturnType<typeof selfcheckApiV1TilesSelfcheckGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof selfcheckApiV1TilesSelfcheckGet>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getSelfcheckApiV1TilesSelfcheckGetQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof selfcheckApiV1TilesSelfcheckGet>>> = ({ signal }) => selfcheckApiV1TilesSelfcheckGet(signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof selfcheckApiV1TilesSelfcheckGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type SelfcheckApiV1TilesSelfcheckGetQueryResult = NonNullable<Awaited<ReturnType<typeof selfcheckApiV1TilesSelfcheckGet>>>
+export type SelfcheckApiV1TilesSelfcheckGetQueryError = unknown
+
+
+export function useSelfcheckApiV1TilesSelfcheckGet<TData = Awaited<ReturnType<typeof selfcheckApiV1TilesSelfcheckGet>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof selfcheckApiV1TilesSelfcheckGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof selfcheckApiV1TilesSelfcheckGet>>,
+          TError,
+          Awaited<ReturnType<typeof selfcheckApiV1TilesSelfcheckGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSelfcheckApiV1TilesSelfcheckGet<TData = Awaited<ReturnType<typeof selfcheckApiV1TilesSelfcheckGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof selfcheckApiV1TilesSelfcheckGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof selfcheckApiV1TilesSelfcheckGet>>,
+          TError,
+          Awaited<ReturnType<typeof selfcheckApiV1TilesSelfcheckGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSelfcheckApiV1TilesSelfcheckGet<TData = Awaited<ReturnType<typeof selfcheckApiV1TilesSelfcheckGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof selfcheckApiV1TilesSelfcheckGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Selfcheck
+ */
+
+export function useSelfcheckApiV1TilesSelfcheckGet<TData = Awaited<ReturnType<typeof selfcheckApiV1TilesSelfcheckGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof selfcheckApiV1TilesSelfcheckGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getSelfcheckApiV1TilesSelfcheckGetQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  query.queryKey = queryOptions.queryKey ;
+
+  return query;
+}
+
+
+
+
+/**
+ * Return lightweight cache metrics for monitoring.
+ * @summary Get Cache Stats
+ */
+export const getCacheStatsApiV1TilesCacheStatsGet = (
+
+ signal?: AbortSignal
+) => {
+
+
+      return customInstance<unknown>(
+      {url: `/api/v1/tiles/_cache/stats`, method: 'GET', signal
+    },
+      );
+    }
+
+
+
+
+export const getGetCacheStatsApiV1TilesCacheStatsGetQueryKey = () => {
+    return [
+    `/api/v1/tiles/_cache/stats`
+    ] as const;
+    }
+
+
+export const getGetCacheStatsApiV1TilesCacheStatsGetQueryOptions = <TData = Awaited<ReturnType<typeof getCacheStatsApiV1TilesCacheStatsGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCacheStatsApiV1TilesCacheStatsGet>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetCacheStatsApiV1TilesCacheStatsGetQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getCacheStatsApiV1TilesCacheStatsGet>>> = ({ signal }) => getCacheStatsApiV1TilesCacheStatsGet(signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getCacheStatsApiV1TilesCacheStatsGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetCacheStatsApiV1TilesCacheStatsGetQueryResult = NonNullable<Awaited<ReturnType<typeof getCacheStatsApiV1TilesCacheStatsGet>>>
+export type GetCacheStatsApiV1TilesCacheStatsGetQueryError = unknown
+
+
+export function useGetCacheStatsApiV1TilesCacheStatsGet<TData = Awaited<ReturnType<typeof getCacheStatsApiV1TilesCacheStatsGet>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCacheStatsApiV1TilesCacheStatsGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getCacheStatsApiV1TilesCacheStatsGet>>,
+          TError,
+          Awaited<ReturnType<typeof getCacheStatsApiV1TilesCacheStatsGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetCacheStatsApiV1TilesCacheStatsGet<TData = Awaited<ReturnType<typeof getCacheStatsApiV1TilesCacheStatsGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCacheStatsApiV1TilesCacheStatsGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getCacheStatsApiV1TilesCacheStatsGet>>,
+          TError,
+          Awaited<ReturnType<typeof getCacheStatsApiV1TilesCacheStatsGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetCacheStatsApiV1TilesCacheStatsGet<TData = Awaited<ReturnType<typeof getCacheStatsApiV1TilesCacheStatsGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCacheStatsApiV1TilesCacheStatsGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Cache Stats
+ */
+
+export function useGetCacheStatsApiV1TilesCacheStatsGet<TData = Awaited<ReturnType<typeof getCacheStatsApiV1TilesCacheStatsGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCacheStatsApiV1TilesCacheStatsGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetCacheStatsApiV1TilesCacheStatsGetQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  query.queryKey = queryOptions.queryKey ;
+
+  return query;
+}
+
+
+
+
+/**
  * Return a colorized raster tile at z/x/y.
  * @summary Get Tile
  */
@@ -3668,6 +3991,100 @@ export function useGetInfoApiV1TilesInfoGet<TData = Awaited<ReturnType<typeof ge
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetInfoApiV1TilesInfoGetQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  query.queryKey = queryOptions.queryKey ;
+
+  return query;
+}
+
+
+
+
+/**
+ * Return unified metadata for raster dataset with server-side caching.
+ * @summary Get Metadata
+ */
+export const getMetadataApiV1TilesMetadataGet = (
+    params: GetMetadataApiV1TilesMetadataGetParams,
+ signal?: AbortSignal
+) => {
+
+
+      return customInstance<DatasetMetadata>(
+      {url: `/api/v1/tiles/metadata`, method: 'GET',
+        params, signal
+    },
+      );
+    }
+
+
+
+
+export const getGetMetadataApiV1TilesMetadataGetQueryKey = (params?: GetMetadataApiV1TilesMetadataGetParams,) => {
+    return [
+    `/api/v1/tiles/metadata`, ...(params ? [params]: [])
+    ] as const;
+    }
+
+
+export const getGetMetadataApiV1TilesMetadataGetQueryOptions = <TData = Awaited<ReturnType<typeof getMetadataApiV1TilesMetadataGet>>, TError = HTTPValidationError>(params: GetMetadataApiV1TilesMetadataGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMetadataApiV1TilesMetadataGet>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetMetadataApiV1TilesMetadataGetQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getMetadataApiV1TilesMetadataGet>>> = ({ signal }) => getMetadataApiV1TilesMetadataGet(params, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getMetadataApiV1TilesMetadataGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetMetadataApiV1TilesMetadataGetQueryResult = NonNullable<Awaited<ReturnType<typeof getMetadataApiV1TilesMetadataGet>>>
+export type GetMetadataApiV1TilesMetadataGetQueryError = HTTPValidationError
+
+
+export function useGetMetadataApiV1TilesMetadataGet<TData = Awaited<ReturnType<typeof getMetadataApiV1TilesMetadataGet>>, TError = HTTPValidationError>(
+ params: GetMetadataApiV1TilesMetadataGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMetadataApiV1TilesMetadataGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getMetadataApiV1TilesMetadataGet>>,
+          TError,
+          Awaited<ReturnType<typeof getMetadataApiV1TilesMetadataGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetMetadataApiV1TilesMetadataGet<TData = Awaited<ReturnType<typeof getMetadataApiV1TilesMetadataGet>>, TError = HTTPValidationError>(
+ params: GetMetadataApiV1TilesMetadataGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMetadataApiV1TilesMetadataGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getMetadataApiV1TilesMetadataGet>>,
+          TError,
+          Awaited<ReturnType<typeof getMetadataApiV1TilesMetadataGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetMetadataApiV1TilesMetadataGet<TData = Awaited<ReturnType<typeof getMetadataApiV1TilesMetadataGet>>, TError = HTTPValidationError>(
+ params: GetMetadataApiV1TilesMetadataGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMetadataApiV1TilesMetadataGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Metadata
+ */
+
+export function useGetMetadataApiV1TilesMetadataGet<TData = Awaited<ReturnType<typeof getMetadataApiV1TilesMetadataGet>>, TError = HTTPValidationError>(
+ params: GetMetadataApiV1TilesMetadataGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMetadataApiV1TilesMetadataGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetMetadataApiV1TilesMetadataGetQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -4063,27 +4480,27 @@ export function useTilesSelfcheckApiV1VectorsTilesSelfcheckGet<TData = Awaited<R
 
 /**
  * Clear the tile cache (useful for testing and debugging).
- * @summary Tiles Cache Clear
+ * @summary Cache Clear
  */
-export const tilesCacheClearApiV1VectorsTilesCacheClearPost = (
+export const cacheClearApiV1VectorsCacheClearPost = (
 
  signal?: AbortSignal
 ) => {
 
 
       return customInstance<unknown>(
-      {url: `/api/v1/vectors/tiles/_cache_clear`, method: 'POST', signal
+      {url: `/api/v1/vectors/_cache_clear`, method: 'POST', signal
     },
       );
     }
 
 
 
-export const getTilesCacheClearApiV1VectorsTilesCacheClearPostMutationOptions = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof tilesCacheClearApiV1VectorsTilesCacheClearPost>>, TError,void, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof tilesCacheClearApiV1VectorsTilesCacheClearPost>>, TError,void, TContext> => {
+export const getCacheClearApiV1VectorsCacheClearPostMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cacheClearApiV1VectorsCacheClearPost>>, TError,void, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof cacheClearApiV1VectorsCacheClearPost>>, TError,void, TContext> => {
 
-const mutationKey = ['tilesCacheClearApiV1VectorsTilesCacheClearPost'];
+const mutationKey = ['cacheClearApiV1VectorsCacheClearPost'];
 const {mutation: mutationOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
@@ -4093,10 +4510,10 @@ const {mutation: mutationOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof tilesCacheClearApiV1VectorsTilesCacheClearPost>>, void> = () => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof cacheClearApiV1VectorsCacheClearPost>>, void> = () => {
 
 
-          return  tilesCacheClearApiV1VectorsTilesCacheClearPost()
+          return  cacheClearApiV1VectorsCacheClearPost()
         }
 
 
@@ -4104,26 +4521,119 @@ const {mutation: mutationOptions} = options ?
 
   return  { mutationFn, ...mutationOptions }}
 
-    export type TilesCacheClearApiV1VectorsTilesCacheClearPostMutationResult = NonNullable<Awaited<ReturnType<typeof tilesCacheClearApiV1VectorsTilesCacheClearPost>>>
+    export type CacheClearApiV1VectorsCacheClearPostMutationResult = NonNullable<Awaited<ReturnType<typeof cacheClearApiV1VectorsCacheClearPost>>>
 
-    export type TilesCacheClearApiV1VectorsTilesCacheClearPostMutationError = unknown
+    export type CacheClearApiV1VectorsCacheClearPostMutationError = unknown
 
     /**
- * @summary Tiles Cache Clear
+ * @summary Cache Clear
  */
-export const useTilesCacheClearApiV1VectorsTilesCacheClearPost = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof tilesCacheClearApiV1VectorsTilesCacheClearPost>>, TError,void, TContext>, }
+export const useCacheClearApiV1VectorsCacheClearPost = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cacheClearApiV1VectorsCacheClearPost>>, TError,void, TContext>, }
  , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof tilesCacheClearApiV1VectorsTilesCacheClearPost>>,
+        Awaited<ReturnType<typeof cacheClearApiV1VectorsCacheClearPost>>,
         TError,
         void,
         TContext
       > => {
 
-      const mutationOptions = getTilesCacheClearApiV1VectorsTilesCacheClearPostMutationOptions(options);
+      const mutationOptions = getCacheClearApiV1VectorsCacheClearPostMutationOptions(options);
 
       return useMutation(mutationOptions, queryClient);
     }
+
+/**
+ * Return lightweight cache metrics for vector endpoints.
+ * @summary Get Vector Cache Stats
+ */
+export const getVectorCacheStatsApiV1VectorsCacheStatsGet = (
+
+ signal?: AbortSignal
+) => {
+
+
+      return customInstance<unknown>(
+      {url: `/api/v1/vectors/_cache/stats`, method: 'GET', signal
+    },
+      );
+    }
+
+
+
+
+export const getGetVectorCacheStatsApiV1VectorsCacheStatsGetQueryKey = () => {
+    return [
+    `/api/v1/vectors/_cache/stats`
+    ] as const;
+    }
+
+
+export const getGetVectorCacheStatsApiV1VectorsCacheStatsGetQueryOptions = <TData = Awaited<ReturnType<typeof getVectorCacheStatsApiV1VectorsCacheStatsGet>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getVectorCacheStatsApiV1VectorsCacheStatsGet>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetVectorCacheStatsApiV1VectorsCacheStatsGetQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getVectorCacheStatsApiV1VectorsCacheStatsGet>>> = ({ signal }) => getVectorCacheStatsApiV1VectorsCacheStatsGet(signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getVectorCacheStatsApiV1VectorsCacheStatsGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetVectorCacheStatsApiV1VectorsCacheStatsGetQueryResult = NonNullable<Awaited<ReturnType<typeof getVectorCacheStatsApiV1VectorsCacheStatsGet>>>
+export type GetVectorCacheStatsApiV1VectorsCacheStatsGetQueryError = unknown
+
+
+export function useGetVectorCacheStatsApiV1VectorsCacheStatsGet<TData = Awaited<ReturnType<typeof getVectorCacheStatsApiV1VectorsCacheStatsGet>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getVectorCacheStatsApiV1VectorsCacheStatsGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getVectorCacheStatsApiV1VectorsCacheStatsGet>>,
+          TError,
+          Awaited<ReturnType<typeof getVectorCacheStatsApiV1VectorsCacheStatsGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetVectorCacheStatsApiV1VectorsCacheStatsGet<TData = Awaited<ReturnType<typeof getVectorCacheStatsApiV1VectorsCacheStatsGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getVectorCacheStatsApiV1VectorsCacheStatsGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getVectorCacheStatsApiV1VectorsCacheStatsGet>>,
+          TError,
+          Awaited<ReturnType<typeof getVectorCacheStatsApiV1VectorsCacheStatsGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetVectorCacheStatsApiV1VectorsCacheStatsGet<TData = Awaited<ReturnType<typeof getVectorCacheStatsApiV1VectorsCacheStatsGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getVectorCacheStatsApiV1VectorsCacheStatsGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Vector Cache Stats
+ */
+
+export function useGetVectorCacheStatsApiV1VectorsCacheStatsGet<TData = Awaited<ReturnType<typeof getVectorCacheStatsApiV1VectorsCacheStatsGet>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getVectorCacheStatsApiV1VectorsCacheStatsGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetVectorCacheStatsApiV1VectorsCacheStatsGetQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  query.queryKey = queryOptions.queryKey ;
+
+  return query;
+}
+
+
+
 
 /**
  * Compare tile sizes with and without column filtering.
@@ -4565,17 +5075,24 @@ export function useGetGeojsonApiV1VectorsGeojsonGet<TData = Awaited<ReturnType<t
 
 
 /**
- * Get bounds of vector dataset.
- * @summary Get Bounds
+ * Get basic metadata for vector layer (parallel to tiles/metadata).
+
+Returns:
+- bounds: {west, south, east, north}
+- info: {feature_count, geometry_types, attributes, crs, statistics}
+- crs: string
+
+Note: For advanced classification (quantiles, breaks), use /vectors/stats
+ * @summary Get Vector Metadata
  */
-export const getBoundsApiV1VectorsBoundsGet = (
-    params: GetBoundsApiV1VectorsBoundsGetParams,
+export const getVectorMetadataApiV1VectorsMetadataGet = (
+    params: GetVectorMetadataApiV1VectorsMetadataGetParams,
  signal?: AbortSignal
 ) => {
 
 
-      return customInstance<unknown>(
-      {url: `/api/v1/vectors/bounds`, method: 'GET',
+      return customInstance<DatasetMetadata>(
+      {url: `/api/v1/vectors/metadata`, method: 'GET',
         params, signal
     },
       );
@@ -4584,69 +5101,69 @@ export const getBoundsApiV1VectorsBoundsGet = (
 
 
 
-export const getGetBoundsApiV1VectorsBoundsGetQueryKey = (params?: GetBoundsApiV1VectorsBoundsGetParams,) => {
+export const getGetVectorMetadataApiV1VectorsMetadataGetQueryKey = (params?: GetVectorMetadataApiV1VectorsMetadataGetParams,) => {
     return [
-    `/api/v1/vectors/bounds`, ...(params ? [params]: [])
+    `/api/v1/vectors/metadata`, ...(params ? [params]: [])
     ] as const;
     }
 
 
-export const getGetBoundsApiV1VectorsBoundsGetQueryOptions = <TData = Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError = HTTPValidationError>(params: GetBoundsApiV1VectorsBoundsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError, TData>>, }
+export const getGetVectorMetadataApiV1VectorsMetadataGetQueryOptions = <TData = Awaited<ReturnType<typeof getVectorMetadataApiV1VectorsMetadataGet>>, TError = HTTPValidationError>(params: GetVectorMetadataApiV1VectorsMetadataGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getVectorMetadataApiV1VectorsMetadataGet>>, TError, TData>>, }
 ) => {
 
 const {query: queryOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetBoundsApiV1VectorsBoundsGetQueryKey(params);
+  const queryKey =  queryOptions?.queryKey ?? getGetVectorMetadataApiV1VectorsMetadataGetQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>> = ({ signal }) => getBoundsApiV1VectorsBoundsGet(params, signal);
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getVectorMetadataApiV1VectorsMetadataGet>>> = ({ signal }) => getVectorMetadataApiV1VectorsMetadataGet(params, signal);
 
 
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getVectorMetadataApiV1VectorsMetadataGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
-export type GetBoundsApiV1VectorsBoundsGetQueryResult = NonNullable<Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>>
-export type GetBoundsApiV1VectorsBoundsGetQueryError = HTTPValidationError
+export type GetVectorMetadataApiV1VectorsMetadataGetQueryResult = NonNullable<Awaited<ReturnType<typeof getVectorMetadataApiV1VectorsMetadataGet>>>
+export type GetVectorMetadataApiV1VectorsMetadataGetQueryError = HTTPValidationError
 
 
-export function useGetBoundsApiV1VectorsBoundsGet<TData = Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError = HTTPValidationError>(
- params: GetBoundsApiV1VectorsBoundsGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError, TData>> & Pick<
+export function useGetVectorMetadataApiV1VectorsMetadataGet<TData = Awaited<ReturnType<typeof getVectorMetadataApiV1VectorsMetadataGet>>, TError = HTTPValidationError>(
+ params: GetVectorMetadataApiV1VectorsMetadataGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getVectorMetadataApiV1VectorsMetadataGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>,
+          Awaited<ReturnType<typeof getVectorMetadataApiV1VectorsMetadataGet>>,
           TError,
-          Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>
+          Awaited<ReturnType<typeof getVectorMetadataApiV1VectorsMetadataGet>>
         > , 'initialData'
       >, }
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetBoundsApiV1VectorsBoundsGet<TData = Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError = HTTPValidationError>(
- params: GetBoundsApiV1VectorsBoundsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError, TData>> & Pick<
+export function useGetVectorMetadataApiV1VectorsMetadataGet<TData = Awaited<ReturnType<typeof getVectorMetadataApiV1VectorsMetadataGet>>, TError = HTTPValidationError>(
+ params: GetVectorMetadataApiV1VectorsMetadataGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getVectorMetadataApiV1VectorsMetadataGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>,
+          Awaited<ReturnType<typeof getVectorMetadataApiV1VectorsMetadataGet>>,
           TError,
-          Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>
+          Awaited<ReturnType<typeof getVectorMetadataApiV1VectorsMetadataGet>>
         > , 'initialData'
       >, }
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetBoundsApiV1VectorsBoundsGet<TData = Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError = HTTPValidationError>(
- params: GetBoundsApiV1VectorsBoundsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError, TData>>, }
+export function useGetVectorMetadataApiV1VectorsMetadataGet<TData = Awaited<ReturnType<typeof getVectorMetadataApiV1VectorsMetadataGet>>, TError = HTTPValidationError>(
+ params: GetVectorMetadataApiV1VectorsMetadataGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getVectorMetadataApiV1VectorsMetadataGet>>, TError, TData>>, }
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary Get Bounds
+ * @summary Get Vector Metadata
  */
 
-export function useGetBoundsApiV1VectorsBoundsGet<TData = Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError = HTTPValidationError>(
- params: GetBoundsApiV1VectorsBoundsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBoundsApiV1VectorsBoundsGet>>, TError, TData>>, }
+export function useGetVectorMetadataApiV1VectorsMetadataGet<TData = Awaited<ReturnType<typeof getVectorMetadataApiV1VectorsMetadataGet>>, TError = HTTPValidationError>(
+ params: GetVectorMetadataApiV1VectorsMetadataGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getVectorMetadataApiV1VectorsMetadataGet>>, TError, TData>>, }
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGetBoundsApiV1VectorsBoundsGetQueryOptions(params,options)
+  const queryOptions = getGetVectorMetadataApiV1VectorsMetadataGetQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

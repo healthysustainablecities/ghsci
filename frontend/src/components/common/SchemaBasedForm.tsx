@@ -42,7 +42,7 @@ export default function SchemaBasedForm({
     const fieldError = validateField(value, schema[fieldName]);
     setErrors(prev => ({
       ...prev,
-      [fieldName]: fieldError
+      [fieldName]: fieldError,
     }));
 
     // Call onChange with the new values

@@ -7,7 +7,7 @@
 
 // Main orchestrator component - MODULAR VERSION
 export {
-    ResultsMapViewer, ResultsMapViewer as default
+    ResultsMapViewer, ResultsMapViewer as default,
 } from './ResultsMapViewer';
 
 // Layer components for direct use
@@ -21,7 +21,7 @@ export type {
     LayerController,
     LayerExtensions,
     RasterLayerConfig,
-    VectorLayerConfig
+    VectorLayerConfig,
 } from './layers';
 
 // Control components
@@ -42,7 +42,7 @@ export {
     type UseLayerTypeOptions,
     type UseLayerTypeReturn,
     type UseResultsDataOptions,
-    type UseResultsDataReturn
+    type UseResultsDataReturn,
 } from './hooks';
 
 // Results viewer component

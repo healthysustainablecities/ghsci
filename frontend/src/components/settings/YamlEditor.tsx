@@ -3,7 +3,6 @@ import { oneDark } from '@codemirror/theme-one-dark';
 import { Box, Paper } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import CodeMirror from '@uiw/react-codemirror';
-import React from 'react';
 
 interface YamlEditorProps {
   value: string;
@@ -12,12 +11,12 @@ interface YamlEditorProps {
   height?: string;
 }
 
-const YamlEditor: React.FC<YamlEditorProps> = ({
+function YamlEditor({
   value,
   onChange,
   readOnly = false,
-  height = '500px'
-}) => {
+  height = '500px',
+}: YamlEditorProps) {
   const theme = useTheme();
 
   return (
@@ -27,7 +26,7 @@ const YamlEditor: React.FC<YamlEditorProps> = ({
         sx={{
           overflow: 'hidden',
           border: `1px solid ${theme.palette.divider}`,
-          borderRadius: 1
+          borderRadius: 1,
         }}
       >
         <CodeMirror

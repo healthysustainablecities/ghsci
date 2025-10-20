@@ -119,8 +119,8 @@ export default function PolygonPreviewLoader({ onPolygonChange, buttonSize = 'me
             onChange={(e) => setGeojsonText(e.target.value)}
             slotProps={{
               input: {
-                style: { fontFamily: 'monospace', fontSize: '14px' }
-              }
+                style: { fontFamily: 'monospace', fontSize: '14px' },
+              },
             }}
           />
         </DialogContent>

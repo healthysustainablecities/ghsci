@@ -70,10 +70,10 @@ export function useResultsBadges(): ResultsBadges {
           indicatorId: (r as any)?.indicatorId,
           indicator: (r as any)?.indicator,
           path: (r as any)?.path,
-          extractedId: getIndicatorIdFromPath((r as any)?.path || '')
+          extractedId: getIndicatorIdFromPath((r as any)?.path || ''),
         })),
         indicators: Array.from(indicators),
-        count
+        count,
       });
     }
 

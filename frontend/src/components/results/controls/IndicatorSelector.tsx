@@ -2,7 +2,7 @@
  * Indicator selection component for choosing which indicator to display
  */
 import { FormControl, InputLabel, MenuItem, Select } from '@mui/material';
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import type { ResultItem } from '../../../generated/api';
 import { getIndicatorIdFromPath } from '../hooks/useResultsData';
 
@@ -48,25 +48,6 @@ export function IndicatorSelector({
       )
     ).sort();
   }, [results]);
-
-  // Debug logging only when values actually change
-  useEffect(() => {
-    console.log(
-      'IndicatorSelector - Available indicators:',
-      availableIndicators,
-      'from results:',
-      results,
-      'disabled:',
-      disabled
-    );
-  }, [availableIndicators, results, disabled]);
-
-  // Auto-select the first available indicator when none is selected
-  useEffect(() => {
-    if (!selectedIndicatorId && availableIndicators.length > 0) {
-      onIndicatorChange(availableIndicators[0] || null);
-    }
-  }, [selectedIndicatorId, availableIndicators, onIndicatorChange]);
 
   return (
     <FormControl size={size} fullWidth={fullWidth} disabled={disabled}>

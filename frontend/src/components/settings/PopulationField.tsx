@@ -136,7 +136,7 @@ export default function PopulationField({ formData, onChange, formContext, schem
           }}
           kind="population"
           accept=".tif,.tiff"
-          allowedExtensions={[".tif", ".tiff"]}
+          allowedExtensions={['.tif', '.tiff']}
           label="Population Raster File"
           projectName={activeProject || ''}
           helperText="Upload a custom population density raster (GeoTIFF format)"

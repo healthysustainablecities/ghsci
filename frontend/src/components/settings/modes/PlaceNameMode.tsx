@@ -1,5 +1,5 @@
 import { toGeoJsonFeature, type ProcessedPlace } from '@/services/geocoding';
-import LoadingState from '../../common/LoadingState';
+import { LoadingSpinner } from '../../common/loading';
 import PlaceNameInput from '../../common/region/PlaceNameInput';
 import RegionPreviewMap from '../../common/region/RegionPreviewMap';
 
@@ -34,7 +34,7 @@ export default function PlaceNameMode({
         textFieldSize="small"
       />
 
-      {detailsLoading && <LoadingState message="Loading place details..." />}
+      {detailsLoading && <LoadingSpinner message="Loading place details..." />}
 
       {placeResult && placeResult.feature && !detailsLoading && (
         <RegionPreviewMap

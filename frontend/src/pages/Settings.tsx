@@ -31,6 +31,32 @@ import { getYamlSyntaxError, isValidYaml, stringifyYaml, validateYamlConfig } fr
 // Define a more specific type for form data
 type FormData = Record<string, unknown>;
 
+// Define proper types for configuration data
+interface ConfigData {
+  _core_paths?: string[];
+  [key: string]: unknown;
+}
+
+// Type for stripped configuration (without meta fields)
+type CleanConfigData = Omit<ConfigData, '_core_paths'>;
+
+// Types for form data sections
+interface RegionData {
+  [key: string]: unknown;
+}
+
+interface OsmData {
+  [key: string]: unknown;
+}
+
+interface PoisData {
+  [key: string]: unknown;
+}
+
+interface PopulationData {
+  [key: string]: unknown;
+}
+
 const Settings = () => {
   const queryClient = useQueryClient();
   const toasts = useCommonToasts();
@@ -64,7 +90,7 @@ const Settings = () => {
       refetchOnReconnect: true,
       // Disable caching completely for settings
       gcTime: 0,
-    }
+    },
   });
 
   // Settings update mutation using generated hook
@@ -84,14 +110,13 @@ const Settings = () => {
   // Initialize form data when settings load
   useEffect(() => {
     if (settingsResponse?.config) {
-      const config = settingsResponse.config;
+      const { config } = settingsResponse;
 
       // Strip meta fields to avoid false positives
-      const strip = (v: any) => {
-        if (!v) return v;
-        const copy = { ...v };
-        delete (copy as any)._core_paths;
-        return copy;
+      const strip = (v: ConfigData | null): CleanConfigData | null => {
+        if (!v) return null;
+        const { _core_paths, ...rest } = v;
+        return rest;
       };
       const cleanConfig = strip(config);
       setFormData(cleanConfig);
@@ -106,7 +131,7 @@ const Settings = () => {
   useEffect(() => {
     if (editorMode !== 'yaml') return;
     // Force a refetch from backend, then load into editor
-    rawYamlQuery.refetch?.().then((res: any) => {
+    rawYamlQuery.refetch?.().then((res: { data?: { content?: string } }) => {
       const payload = res?.data ?? rawYamlQuery.data;
       const raw = (payload as { content?: string } | undefined)?.content;
       if (typeof raw === 'string' && raw.length > 0) {
@@ -148,11 +173,10 @@ const Settings = () => {
 
       try {
         // Strip meta fields to avoid false positives
-        const strip = (v: any) => {
-          if (!v) return v;
-          const copy = { ...v };
-          delete (copy as any)._core_paths;
-          return copy;
+        const strip = (v: FormData | null): CleanConfigData | null => {
+          if (!v) return null;
+          const { _core_paths, ...rest } = v as ConfigData;
+          return rest;
         };
 
         const cleanData = strip(data.formData);
@@ -263,11 +287,11 @@ const Settings = () => {
   }, [editorMode, yamlContent, schema, formData, handleFormSubmit, toasts, rawSaveMutation]);
 
   // Stable region data via ref to avoid RJSF re-render issues
-  const regionDataRef = useRef<any>(null);
+  const regionDataRef = useRef<RegionData | null>(null);
   const [regionVersion, setRegionVersion] = useState<number>(0);
   useEffect(() => {
     const prev = regionDataRef.current;
-    const next = (formData as any)?.region;
+    const next = (formData as { region?: RegionData })?.region;
     regionDataRef.current = next;
     // Bump version when region value changes (shallow compare JSON)
     const prevKey = prev ? JSON.stringify(prev) : '';
@@ -278,11 +302,11 @@ const Settings = () => {
   }, [formData]);
 
   // Stable OSM data via ref to avoid RJSF re-render issues
-  const osmDataRef = useRef<any>(null);
+  const osmDataRef = useRef<OsmData | null>(null);
   const [osmVersion, setOsmVersion] = useState<number>(0);
   useEffect(() => {
     const prev = osmDataRef.current;
-    const next = (formData as any)?.osm;
+    const next = (formData as { osm?: OsmData })?.osm;
     osmDataRef.current = next;
     // Bump version when OSM value changes (shallow compare JSON)
     const prevKey = prev ? JSON.stringify(prev) : '';
@@ -293,11 +317,11 @@ const Settings = () => {
   }, [formData]);
 
   // Stable POIS data via ref to avoid RJSF re-render issues
-  const poisDataRef = useRef<any>(null);
+  const poisDataRef = useRef<PoisData | null>(null);
   const [poisVersion, setPoisVersion] = useState<number>(0);
   useEffect(() => {
     const prev = poisDataRef.current;
-    const next = (formData as any)?.pois;
+    const next = (formData as { pois?: PoisData })?.pois;
     poisDataRef.current = next;
     // Bump version when POIS value changes (shallow compare JSON)
     const prevKey = prev ? JSON.stringify(prev) : '';
@@ -308,11 +332,11 @@ const Settings = () => {
   }, [formData]);
 
   // Stable Population data via ref to avoid RJSF re-render issues
-  const populationDataRef = useRef<any>(null);
+  const populationDataRef = useRef<PopulationData | null>(null);
   const [populationVersion, setPopulationVersion] = useState<number>(0);
   useEffect(() => {
     const prev = populationDataRef.current;
-    const next = (formData as any)?.population;
+    const next = (formData as { population?: PopulationData })?.population;
     populationDataRef.current = next;
     // Bump version when Population value changes (shallow compare JSON)
     const prevKey = prev ? JSON.stringify(prev) : '';
@@ -423,7 +447,7 @@ const Settings = () => {
     getPoisData: () => poisDataRef.current,
     poisVersion,
     getPopulationData: () => populationDataRef.current,
-    populationVersion
+    populationVersion,
   }), [effectiveProject, regionVersion, osmVersion, poisVersion, populationVersion]);
 
   // Loading state
@@ -521,7 +545,6 @@ const Settings = () => {
         <Divider sx={{ mb: 3 }} />
 
 
-
         {/* Unmount Form while in YAML mode to prevent hidden update loops */}
         {editorMode === 'form' && (
           <Form
@@ -541,11 +564,11 @@ const Settings = () => {
               ...uiSchema,
             }}
             fields={{
-              RegionSelector: RegionSelector,
-              OsmField: OsmField,
-              FileUploadWidget: FileUploadWidget,
-              PopulationField: PopulationField,
-              PoisField: PoisField
+              RegionSelector,
+              OsmField,
+              FileUploadWidget,
+              PopulationField,
+              PoisField,
             }}
             formContext={formContextValue}
           />

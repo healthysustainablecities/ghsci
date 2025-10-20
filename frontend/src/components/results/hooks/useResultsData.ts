@@ -5,7 +5,7 @@ import { useMemo } from 'react';
 import {
     useListIndicatorsApiV1IndicatorsGet,
     useListResultsLatestApiV1ResultsLatestGet,
-    type ResultItem
+    type ResultItem,
 } from '../../../generated/api';
 import { useActiveProjectName } from '../../../hooks/useActiveProjectName';
 import { useProjectTransition } from '../../../hooks/useProjectTransition';
@@ -44,7 +44,7 @@ export function useResultsData(
   const {
     region,
     jobId,
-    refetchInterval = 60000,  // 60s safety net
+    refetchInterval = 60000, // 60s safety net
   } = options;
   const activeProject = useActiveProjectName();
   const { isTransitioning } = useProjectTransition();

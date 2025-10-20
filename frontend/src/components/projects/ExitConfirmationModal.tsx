@@ -11,7 +11,7 @@ export default function ExitConfirmationModal({
   open,
   onConfirm,
   onCancel,
-  projectName
+  projectName,
 }: ExitConfirmationModalProps) {
   return (
     <Dialog

@@ -47,7 +47,7 @@ const COLOR_SCHEMES: Record<ColorScheme, [number, number, number, number][]> = {
     [59, 82, 139, 255],
     [33, 144, 140, 255],
     [92, 200, 99, 255],
-    [253, 231, 37, 255]
+    [253, 231, 37, 255],
   ],
   plasma: [
     [13, 8, 135, 255],
@@ -57,7 +57,7 @@ const COLOR_SCHEMES: Record<ColorScheme, [number, number, number, number][]> = {
     [203, 75, 119, 255],
     [229, 125, 93, 255],
     [248, 181, 70, 255],
-    [253, 231, 37, 255]
+    [253, 231, 37, 255],
   ],
   inferno: [
     [0, 0, 4, 255],
@@ -68,7 +68,7 @@ const COLOR_SCHEMES: Record<ColorScheme, [number, number, number, number][]> = {
     [220, 93, 75, 255],
     [244, 140, 70, 255],
     [252, 196, 79, 255],
-    [252, 255, 164, 255]
+    [252, 255, 164, 255],
   ],
   magma: [
     [0, 0, 4, 255],
@@ -79,7 +79,7 @@ const COLOR_SCHEMES: Record<ColorScheme, [number, number, number, number][]> = {
     [229, 80, 103, 255],
     [251, 135, 97, 255],
     [254, 194, 135, 255],
-    [255, 255, 255, 255]
+    [255, 255, 255, 255],
   ],
   blues: [
     [8, 48, 107, 255],
@@ -90,7 +90,7 @@ const COLOR_SCHEMES: Record<ColorScheme, [number, number, number, number][]> = {
     [158, 202, 225, 255],
     [198, 219, 239, 255],
     [222, 235, 247, 255],
-    [247, 251, 255, 255]
+    [247, 251, 255, 255],
   ],
   reds: [
     [103, 0, 13, 255],
@@ -101,7 +101,7 @@ const COLOR_SCHEMES: Record<ColorScheme, [number, number, number, number][]> = {
     [252, 146, 114, 255],
     [252, 187, 161, 255],
     [254, 224, 210, 255],
-    [255, 245, 240, 255]
+    [255, 245, 240, 255],
   ],
   greens: [
     [0, 68, 27, 255],
@@ -112,7 +112,7 @@ const COLOR_SCHEMES: Record<ColorScheme, [number, number, number, number][]> = {
     [161, 217, 155, 255],
     [199, 233, 192, 255],
     [229, 245, 224, 255],
-    [247, 252, 245, 255]
+    [247, 252, 245, 255],
   ],
   oranges: [
     [127, 39, 4, 255],
@@ -123,7 +123,7 @@ const COLOR_SCHEMES: Record<ColorScheme, [number, number, number, number][]> = {
     [254, 196, 79, 255],
     [254, 217, 118, 255],
     [254, 237, 177, 255],
-    [255, 247, 220, 255]
+    [255, 247, 220, 255],
   ],
   purples: [
     [45, 0, 75, 255],
@@ -134,8 +134,8 @@ const COLOR_SCHEMES: Record<ColorScheme, [number, number, number, number][]> = {
     [158, 154, 200, 255],
     [188, 189, 220, 255],
     [218, 218, 235, 255],
-    [242, 242, 247, 255]
-  ]
+    [242, 242, 247, 255],
+  ],
 };
 
 /**
@@ -149,7 +149,7 @@ export class StyleBuilder {
       opacity: 255,
       strokeWidth: 1,
       strokeColor: '#000000',
-      ...config
+      ...config,
     };
   }
 
@@ -171,7 +171,7 @@ export class StyleBuilder {
       getLineWidth: this.createLineWidthFunction(),
       breaks,
       colors,
-      colorStops
+      colorStops,
     };
   }
 
@@ -300,7 +300,7 @@ export class StyleBuilder {
   ): ColorStop[] {
     return breaks.map((value, index) => ({
       value,
-      color: colors[index]
+      color: colors[index],
     }));
   }
 
@@ -389,7 +389,7 @@ export function createDefaultStyleBuilder(attribute: string): StyleBuilder {
     numClasses: 5,
     opacity: 200,
     strokeWidth: 1,
-    strokeColor: '#000000'
+    strokeColor: '#000000',
   });
 }
 

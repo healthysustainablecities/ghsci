@@ -2,7 +2,7 @@ import { Alert } from '@mui/material';
 import { useGetGeojsonApiV1VectorsGeojsonGet, useValidateVectorApiV1VectorsValidateGet } from '../../../generated/api';
 import { formatFileError } from '../../../utils/apiErrorMessages';
 import FileUploadInput from '../../common/FileUploadInput';
-import LoadingState from '../../common/LoadingState';
+import { LoadingSpinner } from '../../common/loading';
 import RegionPreviewMap from '../../common/region/RegionPreviewMap';
 
 interface PolygonFileModeProps {
@@ -40,13 +40,13 @@ export default function PolygonFileMode({
         onChange={onPathChange}
         kind="region"
         accept=".geojson,.gpkg,.parquet,.json"
-        allowedExtensions={[".geojson", ".gpkg", ".parquet", ".json"]}
+        allowedExtensions={['.geojson', '.gpkg', '.parquet', '.json']}
         label="Region Boundary File"
         projectName={activeProject || ''}
         helperText="Choose a vector file for the analysis region boundary"
       />
 
-      {polygonLoading && <LoadingState message="Loading polygon file..." />}
+      {polygonLoading && <LoadingSpinner message="Loading polygon file..." />}
 
       {polygonErrorMessage && (
         <Alert severity="error" sx={{ mt: 1 }}>
@@ -56,7 +56,7 @@ export default function PolygonFileMode({
 
       {polygonMeta && polygonMeta.ok && !polygonLoading && !polygonErrorMessage && (
         <>
-          {polygonGeojsonLoading && <LoadingState message="Loading geometry..." />}
+          {polygonGeojsonLoading && <LoadingSpinner message="Loading geometry..." />}
 
           {polygonGeojsonErrorMessage && (
             <Alert severity="error" sx={{ mt: 1 }}>

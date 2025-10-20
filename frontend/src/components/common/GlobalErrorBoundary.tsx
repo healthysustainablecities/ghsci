@@ -20,12 +20,14 @@ import {
 } from '@mui/material';
 import type { ReactNode } from 'react';
 import React, { Component } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Logger } from '../../utils/logger';
 
 interface Props {
   children: ReactNode;
   fallback?: ReactNode;
   onError?: (error: Error, errorInfo: React.ErrorInfo) => void;
+  onNavigateHome?: () => void;
 }
 
 interface State {
@@ -114,23 +116,23 @@ export class GlobalErrorBoundary extends Component<Props, State> {
       errorId: this.state.errorId,
     });
 
-    // Prefer client-side navigation to preserve SPA state
-    try {
-      // Reset error boundary so children (including Router) can render again
-      this.setState({ hasError: false, error: null, errorInfo: null, errorId: null }, () => {
-        try {
-          // Push new URL and notify Router listeners
-          window.history.pushState({}, '', '/');
-          window.dispatchEvent(new PopStateEvent('popstate'));
-        } catch {
-          // Fallback to hard navigation if history API fails
+    this.setState(
+      {
+        hasError: false,
+        error: null,
+        errorInfo: null,
+        errorId: null,
+      },
+      () => {
+        // Use the callback if provided (from wrapper)
+        if (this.props.onNavigateHome) {
+          this.props.onNavigateHome();
+        } else {
+          // Fallback to location for non-wrapped usage
           window.location.href = '/';
         }
-      });
-    } catch {
-      // Final fallback
-      window.location.href = '/';
-    }
+      }
+    );
   };
 
   getErrorSeverity(): 'error' | 'warning' {
@@ -340,4 +342,18 @@ export class GlobalErrorBoundary extends Component<Props, State> {
   }
 }
 
-export default GlobalErrorBoundary;
+/**
+ * Functional wrapper component that provides React Router navigation
+ * to the class-based GlobalErrorBoundary
+ */
+function GlobalErrorBoundaryWrapper({ children }: { children: ReactNode }) {
+  const navigate = useNavigate();
+
+  return (
+    <GlobalErrorBoundary onNavigateHome={() => navigate('/')}>
+      {children}
+    </GlobalErrorBoundary>
+  );
+}
+
+export default GlobalErrorBoundaryWrapper;

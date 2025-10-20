@@ -5,7 +5,7 @@ import {
     Radio,
     RadioGroup,
     Stack,
-    Typography
+    Typography,
 } from '@mui/material';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import FileUploadInput from '../common/FileUploadInput';

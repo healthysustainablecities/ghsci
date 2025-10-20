@@ -1,6 +1,6 @@
 import {
     listProjectFilesApiV1ProjectsProjectNameFilesGet,
-    uploadProjectFileApiV1ProjectsProjectNameFilesUploadPost
+    uploadProjectFileApiV1ProjectsProjectNameFilesUploadPost,
 } from '@/generated/api';
 import { Close, CloudUpload } from '@mui/icons-material';
 import {
@@ -21,7 +21,7 @@ import {
     ListItemText,
     Stack,
     TextField,
-    Typography
+    Typography,
 } from '@mui/material';
 import { useCallback, useState } from 'react';
 import { useDropzone } from 'react-dropzone';
@@ -53,6 +53,11 @@ interface UploadResponse {
 
 interface FileListResponse {
   files: FileItem[];
+}
+
+// Type for the actual API response structure
+interface ApiFileListResponse {
+  files?: FileItem[];
 }
 
 
@@ -92,7 +97,8 @@ export default function FileUploadInput({
     setError(null);
     try {
       const response = await listProjectFilesApiV1ProjectsProjectNameFilesGet(projectName, { kind });
-      setFileList((response as FileListResponse).files || []);
+      const apiResponse = response as ApiFileListResponse;
+      setFileList(apiResponse.files || []);
     } catch (err) {
       setError(`Failed to load files: ${err instanceof Error ? err.message : 'Unknown error'}`);
       setFileList([]);
@@ -160,7 +166,7 @@ export default function FileUploadInput({
     if (!projectName) {
       setError('No active project selected. Create or select a project first.');
       try {
-        // eslint-disable-next-line no-console
+
         console.warn('[FileUploadInput] drop ignored: no active project');
       } catch {}
       return;
@@ -192,22 +198,25 @@ export default function FileUploadInput({
         {
           kind,
           file,
-          filename: file.name
+          filename: file.name,
         }
       );
 
       clearInterval(progressInterval);
       setUploadProgress(100);
 
+      // Type the result properly
+      const uploadResult = result as UploadResponse;
+
       // Update the form value with the returned path
-      onChange((result as UploadResponse).path);
+      onChange(uploadResult.path);
 
       try {
         // eslint-disable-next-line no-console
-        console.debug('[FileUploadInput] upload success', { returnedPath: (result as UploadResponse).path });
+        console.debug('[FileUploadInput] upload success', { returnedPath: uploadResult.path });
       } catch {}
 
-      onUploadSuccess?.((result as UploadResponse).path);
+      onUploadSuccess?.(uploadResult.path);
 
       // Close browse dialog if open
       setBrowseOpen(false);
@@ -217,7 +226,7 @@ export default function FileUploadInput({
       setError(message);
       onUploadError?.(message);
       try {
-        // eslint-disable-next-line no-console
+
         console.error('[FileUploadInput] upload error', err);
       } catch {}
     } finally {
@@ -296,7 +305,7 @@ export default function FileUploadInput({
                   <Close fontSize="small" />
                 </IconButton>
               </InputAdornment>
-            )
+            ),
           }}
           helperText={helperText}
           disabled={disabled}

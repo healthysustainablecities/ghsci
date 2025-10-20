@@ -14,16 +14,17 @@ import {
     Box,
     CircularProgress,
     Container,
+    LinearProgress,
     Paper,
     Stack,
     Typography,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-    getBoundsApiV1TilesBoundsGet,
-    getInfoApiV1TilesInfoGet
-} from '../../generated/api';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTileStatistics } from '../../hooks/useTileMetadata';
+import { useToast } from '../../hooks/useToast';
+import { queryKeys } from '../../utils/queryKeys';
 
 // Map components
 import {
@@ -56,7 +57,11 @@ import { useIndicators, type SelectedLayer } from './hooks';
  */
 const isRasterLayer = (path: string): boolean => {
   const lower = path.toLowerCase();
-  return lower.endsWith('.tif') || lower.endsWith('.tiff') || lower.endsWith('.geotiff');
+  return (
+    lower.endsWith('.tif') ||
+    lower.endsWith('.tiff') ||
+    lower.endsWith('.geotiff')
+  );
 };
 
 export interface ResultsMapViewerProps {
@@ -74,72 +79,95 @@ export interface ResultsMapViewerProps {
   height?: number | string;
 }
 
-export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
+export function ResultsMapViewer({
   baseApiUrl,
   jobId,
   results: providedResults,
   showControls = true,
   showLegend = true,
   height = 600,
-}) => {
+}: ResultsMapViewerProps) {
   // Get MUI theme for button styling
   const theme = useTheme();
 
   // Layer state
-  const [selectedLayer, setSelectedLayer] = useState<SelectedLayer | null>(null);
+  const [selectedLayer, setSelectedLayer] = useState<SelectedLayer | null>(
+    null
+  );
+
+  // ADD THIS:
+  const [mapBounds, setMapBounds] = useState<[[number, number], [number, number]] | null>(null);
+
   const { isTransitioning } = useProjectTransition();
   const activeProject = useActiveProjectName();
 
   // Cache for bounds by taskId to avoid redundant API calls
-  const boundsCache = useRef<Map<string, [[number, number], [number, number]]>>(new Map());
+  const boundsCache = useRef<Map<string, [[number, number], [number, number]]>>(
+    new Map()
+  );
 
-  // Helper function to fit map to bounds (used by both manual and automatic fitting)
-  const fitMapToBounds = useCallback((bounds: [[number, number], [number, number]]) => {
-    if (!mapRef.current) return;
-    mapRef.current.fitTo({ bounds }, {
-      padding: 24,
-      duration: 1000
-    });
-  }, []);
 
   // Handler to manually fit to current layer bounds
   const handleFitToLayer = useCallback(() => {
     if (!selectedLayer) return;
     const cachedBounds = boundsCache.current.get(selectedLayer.jobId);
     if (cachedBounds) {
-      fitMapToBounds(cachedBounds);
+      setMapBounds(cachedBounds);
     }
-  }, [selectedLayer, fitMapToBounds]);
+  }, [selectedLayer]);
 
   // Create MapLibre control for fit-to-bounds button (overlaid on map)
   const fitToBoundsControl = useMemo(() => {
     if (!selectedLayer) return [];
 
-    return [{
-      control: new FitToBoundsControl({
-        onFit: handleFitToLayer,
-        theme: {
-          backgroundColor: theme.palette.mode === 'dark'
-            ? 'rgba(30, 30, 30, 0.95)'
-            : 'rgba(255, 255, 255, 0.95)',
-          iconColor: theme.palette.mode === 'dark'
-            ? 'rgba(255, 255, 255, 0.87)'
-            : 'rgba(0, 0, 0, 0.87)',
-          hoverBackgroundColor: theme.palette.mode === 'dark'
-            ? 'rgba(40, 40, 40, 1)'
-            : 'rgba(255, 255, 255, 1)'
-        }
-      }),
-      position: 'top-right' as const
-    }];
+    return [
+      {
+        control: new FitToBoundsControl({
+          onFit: handleFitToLayer,
+          theme: {
+            backgroundColor:
+              theme.palette.mode === 'dark'
+                ? 'rgba(30, 30, 30, 0.95)'
+                : 'rgba(255, 255, 255, 0.95)',
+            iconColor:
+              theme.palette.mode === 'dark'
+                ? 'rgba(255, 255, 255, 0.87)'
+                : 'rgba(0, 0, 0, 0.87)',
+            hoverBackgroundColor:
+              theme.palette.mode === 'dark'
+                ? 'rgba(40, 40, 40, 1)'
+                : 'rgba(255, 255, 255, 1)',
+          },
+        }),
+        position: 'top-right' as const,
+      },
+    ];
   }, [selectedLayer, handleFitToLayer, theme.palette.mode]);
+
+  // Memoize map interactions to prevent unnecessary effect re-runs
+  const mapInteractions = useMemo(
+    () => ({
+      dragPan: true,
+      scrollZoom: true,
+      dragRotate: true,
+      keyboard: true,
+      doubleClickZoom: true,
+      touchZoomRotate: true,
+    }),
+    []
+  );
+
+  // Memoize error handler
+  const handleMapError = useCallback((error: unknown) => {
+    console.error('Map error:', error);
+  }, []);
 
   const [isLayerLoading, setIsLayerLoading] = useState(false);
   // UI state: raster opacity (0..1)
   const [rasterOpacity, setRasterOpacity] = useState<number>(1.0);
   // UI state: colormap selection
-  const [selectedColormap, setSelectedColormap] = useState<ColormapName>('viridis');
-
+  const [selectedColormap, setSelectedColormap] =
+    useState<ColormapName>('viridis');
 
   // Map ref for imperative operations
   const mapRef = useRef<MapContainerRef>(null);
@@ -147,34 +175,107 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
   // Get current region from settings
   const { currentRegion } = useCurrentRegion();
 
-
-  // Data source: prefer parent-provided results; fall back to undefined which shows loading/empty states controlled here
-  const results = useMemo(() => providedResults, [providedResults]);
+  // Data source: prefer parent-provided results; fall back to empty array for predictable behavior
+  const results = useMemo(() => providedResults ?? [], [providedResults]);
   const { indicatorNameById } = useIndicators();
 
+  // Use React Query for tile metadata
+  const {
+    rescale: tileRescale,
+    bounds: tileBounds,
+    error: metadataError,
+  } = useTileStatistics(selectedLayer?.result.path || '', baseApiUrl);
 
+  // Toast notifications
+  const { showError } = useToast();
+  const queryClient = useQueryClient();
+
+  // Show error notification for metadata failures
+  useEffect(() => {
+    if (metadataError) {
+      showError('Failed to load tile metadata', {
+        action: {
+          label: 'Retry',
+          onClick: () => {
+            if (selectedLayer?.result.path) {
+              queryClient.invalidateQueries({
+                queryKey: queryKeys.tiles.metadata(selectedLayer.result.path),
+              });
+            }
+          },
+        },
+      });
+    }
+  }, [metadataError, showError, queryClient, selectedLayer]);
 
   // State for deck.gl layers (needed for async layer creation)
-  const [deckLayers, setDeckLayers] = useState<Layer[]>([]);
+  const [deckLayersState, setDeckLayersState] = useState<Layer[]>([]);
 
-  // Create deck.gl layers directly based on the selected layer
+  // Debug: Log layer changes
   useEffect(() => {
+    console.log('🗺️ [ResultsMapViewer] Deck layers state changed:', {
+      count: deckLayersState.length,
+      layers: deckLayersState.map(l => ({
+        id: l.id,
+        type: l.constructor.name,
+        visible: l.props.visible,
+        opacity: l.props.opacity,
+        extent: l.props.extent
+      }))
+    });
+  }, [deckLayersState]);
+
+  // Create deck layers when dependencies change
+  useEffect(() => {
+    console.log('🗺️ [Layer Creation] Effect triggered:', {
+      hasSelectedLayer: !!selectedLayer,
+      selectedColormap,
+      hasTileBounds: !!tileBounds,
+      hasTileRescale: !!tileRescale,
+      rasterOpacity
+    });
+
     if (!selectedLayer) {
-      setDeckLayers([]);
+      console.log('🗺️ [Layer Creation] No selectedLayer, clearing layers');
+      setDeckLayersState([]);
       setIsLayerLoading(false);
       return;
     }
+
+    console.log('🗺️ [Layer Creation] Creating layers for:', {
+      jobId: selectedLayer.jobId,
+      path: selectedLayer.result.path,
+      colormap: selectedColormap,
+    });
 
     // Set loading state when colormap changes
     setIsLayerLoading(true);
 
     // Determine layer type based on file extension
     const isRasterFile = isRasterLayer(selectedLayer.result.path);
+    console.log(
+      '🗺️ [Layer Creation] Layer type:',
+      isRasterFile ? 'raster' : 'vector'
+    );
 
     if (isRasterFile) {
+      // For raster files, wait for bounds to be available
+      if (!tileBounds || !Array.isArray(tileBounds) || tileBounds.length !== 2) {
+        console.log('🗺️ [Layer Creation] Raster layer waiting for bounds:', {
+          hasTileBounds: !!tileBounds,
+          tileBoundsType: typeof tileBounds,
+          isArray: Array.isArray(tileBounds),
+          length: tileBounds?.length
+        });
+        return;
+      }
+
       // Import and use RasterLayerController dynamically
       import('./layers/RasterLayerController')
         .then(async ({ RasterLayerController }) => {
+          console.log(
+            '🗺️ [Layer Creation] RasterLayerController imported successfully'
+          );
           // Normalize baseApiUrl to absolute (supports '/api/v1' too)
           const normalizeBase = (u: string) => {
             try {
@@ -186,87 +287,18 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
             }
           };
           const normalizedBase = normalizeBase(baseApiUrl);
+          console.log(
+            '🗺️ [Layer Creation] Normalized base URL:',
+            normalizedBase
+          );
 
-          // First fetch /tiles/info to obtain a stable rescale (avoid initial unscaled render)
-          let vmin: number | undefined;
-          let vmax: number | undefined;
-          try {
-            const info = await getInfoApiV1TilesInfoGet({
-              url: selectedLayer.result.path
-            });
-
-            const toNum = (v: unknown): number | undefined => {
-              const n = typeof v === 'string' ? Number(v) : v;
-              return typeof n === 'number' && isFinite(n) ? n : undefined;
-            };
-
-            const pickRescale = (obj: unknown): { vmin?: number; vmax?: number } => {
-              if (!obj || typeof obj !== 'object') return {};
-              const objRecord = obj as Record<string, unknown>;
-              const statsObj = objRecord.statistics ?? objRecord.stats;
-
-              const extractFrom = (s: unknown): { vmin?: number; vmax?: number } => {
-                if (!s || typeof s !== 'object') return {};
-                const sRecord = s as Record<string, unknown>;
-                const pAny = sRecord.percentiles ?? sRecord.p ?? {};
-                const pRecord = pAny as Record<string, unknown>;
-                const pairs: Array<[unknown, unknown]> = [
-                  [pRecord?.p2, pRecord?.p98],
-                  [pRecord?.['2'], pRecord?.['98']],
-                  [pRecord?.[2], pRecord?.[98]],
-                  [sRecord?.p2, sRecord?.p98],
-                ];
-                for (const [lo, hi] of pairs) {
-                  const loN = toNum(lo);
-                  const hiN = toNum(hi);
-                  if (loN != null && hiN != null) return { vmin: loN, vmax: hiN };
-                }
-                const minN = toNum(sRecord?.min);
-                const maxN = toNum(sRecord?.max);
-                if (minN != null && maxN != null) return { vmin: minN, vmax: maxN };
-                return {};
-              };
-
-              const fromStats = extractFrom(statsObj);
-              if (fromStats.vmin != null && fromStats.vmax != null) return fromStats;
-
-              const s0 = (objRecord.statistics as unknown[])?.[0] ??
-                         (objRecord.bands as unknown[])?.[0] ??
-                         objRecord.stats ??
-                         objRecord;
-              const fromS0 = extractFrom(s0);
-              if (fromS0.vmin != null && fromS0.vmax != null) return fromS0;
-
-              const rootMin = toNum(objRecord?.min);
-              const rootMax = toNum(objRecord?.max);
-              if (rootMin != null && rootMax != null) return { vmin: rootMin, vmax: rootMax };
-
-              return {};
-            };
-
-            const picked = pickRescale(info);
-            vmin = picked.vmin;
-            vmax = picked.vmax;
-            if (
-              vmin == null ||
-              vmax == null ||
-              !isFinite(vmin) ||
-              !isFinite(vmax) ||
-              vmax <= vmin
-            ) {
-              vmin = undefined;
-              vmax = undefined;
-              // Invalid rescale from /tiles/info; rendering without rescale
-            } else {
-              // Using rescale values
-            }
-          } catch {
-            // Tiles/info fetch failed; proceeding without fixed rescale
-          }
-
-          // Now create the raster layer with a stable rescale if available
+          // Now create the raster layer with React Query rescale
           const controller = new RasterLayerController(normalizedBase, {
             onLoadingChange: (isLoading: boolean) => {
+              console.log(
+                '🗺️ [Layer Creation] Loading state changed:',
+                isLoading
+              );
               setIsLayerLoading(isLoading);
             },
           });
@@ -278,63 +310,50 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
             path: selectedLayer.result.path,
             colormap: selectedColormap,
             format: 'png' as const,
-            // Only include rescale if valid, else let server default
-            ...(vmin != null && vmax != null
-              ? { rescale: { min: vmin, max: vmax } }
-              : {}),
+            // Use React Query rescale if available
+            ...(tileRescale ? { rescale: tileRescale } : {}),
+            // Add bounds if available (convert from [[west,south],[east,north]] to [west,south,east,north])
+            ...(tileBounds && Array.isArray(tileBounds) && tileBounds.length === 2 ? {
+              bounds: [tileBounds[0][0], tileBounds[0][1], tileBounds[1][0], tileBounds[1][1]] as [number, number, number, number]
+            } : {}),
           };
+
+          console.log('🗺️ [Layer Creation] Config created:', {
+            ...config,
+            bounds: config.bounds ? `[${config.bounds[0]}, ${config.bounds[1]}, ${config.bounds[2]}, ${config.bounds[3]}]` : 'undefined'
+          });
 
           // For colormap changes, always recreate layers to ensure visual update
           const layers = controller.createDeckLayers(config);
-          setDeckLayers(layers);
-
-          // Check cache first
-          const cachedBounds = boundsCache.current.get(selectedLayer.jobId);
-
-          if (cachedBounds) {
-            // Use cached bounds immediately
-            setIsLayerLoading(false);
-          } else {
-            // Fetch bounds and cache them
-            getBoundsApiV1TilesBoundsGet({
-              url: selectedLayer.result.path
-            })
-              .then((boundsData: unknown) => {
-                const data = boundsData as { west?: number; south?: number; east?: number; north?: number };
-                if (
-                  data.west !== undefined &&
-                  data.south !== undefined &&
-                  data.east !== undefined &&
-                  data.north !== undefined
-                ) {
-                  const bounds: [[number, number], [number, number]] = [
-                    [data.west, data.south],
-                    [data.east, data.north],
-                  ];
-                  boundsCache.current.set(selectedLayer.jobId, bounds);
-
-                  // Auto-fit to bounds after they're loaded
-                  fitMapToBounds(bounds);
-                }
-                setIsLayerLoading(false);
-              })
-              .catch((err: Error) => {
-                console.error('❌ Failed to fetch bounds:', err);
-                setIsLayerLoading(false);
-              });
-          }
+          console.log('🗺️ [Layer Creation] Layers created:', {
+            count: layers.length,
+            layers: layers.map(l => ({
+              id: l.id,
+              type: l.constructor.name,
+              visible: l.props.visible,
+              opacity: l.props.opacity,
+              extent: l.props.extent
+            })),
+          });
+          setDeckLayersState(layers);
+          setIsLayerLoading(false);
         })
         .catch(error => {
           console.error('❌ Failed to create raster layers:', error);
-          setDeckLayers([]);
+          setDeckLayersState([]);
           setIsLayerLoading(false);
         });
     } else {
       // Assume vector layer for other formats
       import('./layers/VectorLayerController')
         .then(({ VectorLayerController }) => {
+          console.log(
+            '🗺️ [Layer Creation] VectorLayerController imported successfully'
+          );
           // Create auto-styling configuration based on layer name
-          const autoStyleConfig = createAutoStylingConfig(selectedLayer.result.name || '');
+          const autoStyleConfig = createAutoStylingConfig(
+            selectedLayer.result.name || ''
+          );
 
           const config = {
             id: `vector-${selectedLayer.jobId}`,
@@ -367,11 +386,26 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
             },
           };
 
+          console.log('🗺️ [Layer Creation] Vector config created:', config);
+
           const controller = new VectorLayerController(baseApiUrl, {
             onLoadingChange: (isLoading: boolean) => {
+              console.log(
+                '🗺️ [Layer Creation] Vector loading state changed:',
+                isLoading
+              );
               setIsLayerLoading(isLoading);
             },
-            onDataLoad: (_layerId: string, _data: unknown, _format: string, bounds?: [number, number, number, number]) => {
+            onDataLoad: (
+              _layerId: string,
+              _data: unknown,
+              _format: string,
+              bounds?: [number, number, number, number]
+            ) => {
+              console.log(
+                '🗺️ [Layer Creation] Vector data loaded, bounds:',
+                bounds
+              );
               if (bounds) {
                 const mapBounds: [[number, number], [number, number]] = [
                   [bounds[0], bounds[1]], // [west, south]
@@ -379,37 +413,37 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
                 ];
                 boundsCache.current.set(selectedLayer.jobId, mapBounds);
 
-                // Auto-fit to bounds after they're loaded
-                fitMapToBounds(mapBounds);
+                // Set reactive bounds - MapContainer will handle timing
+                setMapBounds(mapBounds);
               }
             },
             onStyleUpdate: () => {
-              try {
-                const refreshed = controller.createDeckLayers(config);
-                setDeckLayers(refreshed);
-              } catch (err) {
-                console.error('Failed to refresh vector layers after style update:', err);
-              }
-            }
+              console.log('🗺️ [Layer Creation] Style updated');
+              // This will be handled by the useEffect dependency
+            },
           });
 
           try {
             const layers = controller.createDeckLayers(config);
-            setDeckLayers(layers);
+            console.log('🗺️ [Layer Creation] Vector layers created:', {
+              count: layers.length,
+              layers: layers.map(l => ({ id: l.id, type: l.constructor.name })),
+            });
+            setDeckLayersState(layers);
+            setIsLayerLoading(false);
           } catch (error) {
-            console.error('Failed to create vector layers:', error);
-            setDeckLayers([]);
+            console.error('❌ Failed to create vector layers:', error);
+            setDeckLayersState([]);
             setIsLayerLoading(false);
           }
         })
         .catch(error => {
-          console.error('Failed to create vector layers:', error);
-          setDeckLayers([]);
+          console.error('❌ Failed to import vector layers:', error);
+          setDeckLayersState([]);
           setIsLayerLoading(false);
         });
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedLayer, selectedColormap, baseApiUrl]);
+  }, [selectedLayer, selectedColormap, baseApiUrl, rasterOpacity, tileBounds, tileRescale]);
 
   // Reset selection and cached bounds only when the project actually changes
   const prevProjectRef = useRef<string | null>(null);
@@ -434,23 +468,46 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
     prevTransitioningRef.current = isTransitioning;
   }, [isTransitioning]);
 
-  // Auto-fit map to layer bounds when layer is selected
+  // Update map bounds when tile bounds become available
   useEffect(() => {
-    if (!selectedLayer || !mapRef.current) return;
+    console.log('🗺️ [ResultsMapViewer] Bounds effect triggered:', {
+      hasSelectedLayer: !!selectedLayer,
+      tileBounds,
+      tileBoundsType: typeof tileBounds,
+      isArray: Array.isArray(tileBounds),
+      length: tileBounds?.length
+    });
 
-    // Check if bounds are already cached
-    const cachedBounds = boundsCache.current.get(selectedLayer.jobId);
-    if (cachedBounds) {
-      fitMapToBounds(cachedBounds);
+    if (selectedLayer && tileBounds && Array.isArray(tileBounds) && tileBounds.length === 2) {
+      // tileBounds is already in the correct format: [[west, south], [east, north]]
+      const boundsArray: [[number, number], [number, number]] = tileBounds;
+
+      console.log('🗺️ [ResultsMapViewer] Setting map bounds:', boundsArray);
+
+      // Cache for manual fit button
+      boundsCache.current.set(selectedLayer.jobId, boundsArray);
+
+      // Set reactive bounds - MapContainer will handle timing
+      setMapBounds(boundsArray);
+    } else if (!selectedLayer) {
+      console.log('🗺️ [ResultsMapViewer] No selected layer, clearing bounds');
+      setMapBounds(null);
+    } else {
+      console.log('🗺️ [ResultsMapViewer] Bounds not ready:', {
+        hasSelectedLayer: !!selectedLayer,
+        hasTileBounds: !!tileBounds,
+        boundsLength: tileBounds?.length,
+        tileBounds: tileBounds
+      });
     }
-  }, [selectedLayer, fitMapToBounds]);
+  }, [selectedLayer, tileBounds]);
 
   // Live-update opacity without recreating the layer when possible
   useEffect(() => {
     if (!selectedLayer) return;
 
     // Only update opacity, don't recreate layers
-    setDeckLayers(prev => {
+    setDeckLayersState(prev => {
       if (prev.length === 0) return prev;
 
       return prev.map(l => {
@@ -495,32 +552,62 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
   // Map component
   const mapComponent = (
     <Box sx={{ flex: 1, position: 'relative', minHeight: 0 }}>
-      <Box sx={{
-        height: '100%',
-        '& *': {
-          transition: 'none !important',
-          animation: 'none !important',
-        }
-      }}>
+      <Box
+        sx={{
+          height: '100%',
+          '& *': {
+            transition: 'none !important',
+            animation: 'none !important',
+          },
+        }}
+      >
         <MapContainer
           ref={mapRef}
           height="100%"
-          layers={deckLayers}
+          layers={deckLayersState}
           zoom={11}
+
+          // ADD THESE:
+          bounds={mapBounds}
+          autoFitBounds={true}
+          fitDurationMs={1000}
+
           controls={fitToBoundsControl}
-          interactions={{
-            dragPan: true,
-            scrollZoom: true,
-            dragRotate: true,
-            keyboard: true,
-            doubleClickZoom: true,
-            touchZoomRotate: true,
-          }}
-          onError={(error: unknown) => {
-            console.error('Map error:', error);
+          interactions={mapInteractions}
+          onError={handleMapError}
+          onReady={() => {
+            console.log('🗺️ [ResultsMapViewer] Map is ready for layers');
+            // Debug: Log map viewport and layers
+            if (mapRef.current) {
+              const map = mapRef.current.getMap();
+              if (map) {
+                const bounds = map.getBounds();
+                console.log('🗺️ [ResultsMapViewer] Map viewport bounds:', {
+                  west: bounds.getWest(),
+                  south: bounds.getSouth(),
+                  east: bounds.getEast(),
+                  north: bounds.getNorth()
+                });
+                console.log('🗺️ [ResultsMapViewer] Map zoom:', map.getZoom());
+                console.log('🗺️ [ResultsMapViewer] Map center:', map.getCenter());
+              }
+            }
           }}
         />
       </Box>
+
+      {/* Tile loading progress indicator */}
+      {isLayerLoading && (
+        <LinearProgress
+          sx={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            zIndex: 1001,
+          }}
+        />
+      )}
 
       {/* Minimal loading overlay */}
       <Backdrop
@@ -567,19 +654,21 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
       }}
     >
       <Container maxWidth="xl" disableGutters>
-        <Box sx={{
-          px: { xs: 2, sm: 3 },  // Responsive horizontal padding
-          py: { xs: 1.5, sm: 2 }, // Compact vertical padding
-        }}>
+        <Box
+          sx={{
+            px: { xs: 2, sm: 3 }, // Responsive horizontal padding
+            py: { xs: 1.5, sm: 2 }, // Compact vertical padding
+          }}
+        >
           <Stack
-            direction={{ xs: 'column', md: 'row' }}  // Stack on mobile, row on desktop
+            direction={{ xs: 'column', md: 'row' }} // Stack on mobile, row on desktop
             spacing={{ xs: 2, md: 2 }}
-            alignItems={{ xs: 'stretch', md: 'center' }}  // Center align on desktop
+            alignItems={{ xs: 'stretch', md: 'center' }} // Center align on desktop
             sx={{
               '& > *': {
-                flex: { xs: '0 0 auto', md: '1 1 0' },  // Equal width on desktop
-                minWidth: { xs: '100%', md: 0 }
-              }
+                flex: { xs: '0 0 auto', md: '1 1 0' }, // Equal width on desktop
+                minWidth: { xs: '100%', md: 0 },
+              },
             }}
           >
             {/* Indicator Selector - Always visible */}
@@ -615,7 +704,7 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
                   onChange={setRasterOpacity}
                   step={0.05}
                   size="small"
-                  maxWidth={undefined}  // Let it flex with container
+                  maxWidth={undefined} // Let it flex with container
                 />
               </Box>
             )}
@@ -682,4 +771,4 @@ export const ResultsMapViewer: React.FC<ResultsMapViewerProps> = ({
       {mapComponent}
     </Box>
   );
-};
+}

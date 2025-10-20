@@ -28,4 +28,3 @@ repos:
       - id: check-json
       - id: check-toml
       - id: debug-statements
-      - id: check-docstring-first

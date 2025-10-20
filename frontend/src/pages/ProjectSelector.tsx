@@ -2,7 +2,7 @@ import { Box, Button, Container, Stack, Typography } from '@mui/material';
 import { useState } from 'react';
 import ConfirmDialog from '../components/common/ConfirmDialog';
 import ErrorMessage from '../components/common/ErrorMessage';
-import LoadingOverlay from '../components/common/LoadingOverlay';
+import { LoadingOverlay } from '../components/common/loading';
 import NewProjectWizardModal from '../components/projects/NewProjectWizardModal';
 import ProjectGrid from '../components/projects/ProjectGrid';
 import { } from '../generated/api';

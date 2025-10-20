@@ -5,14 +5,13 @@ import {
     Stack,
     Typography,
 } from '@mui/material';
-import React from 'react';
 import type { JobResponse } from '../../generated/api';
 
 export interface FailedJobDetailsProps {
   job: JobResponse;
 }
 
-export const FailedJobDetails: React.FC<FailedJobDetailsProps> = ({ job }) => {
+export function FailedJobDetails({ job }: FailedJobDetailsProps) {
   if (!job.error) {
     return (
       <Alert severity="info">

@@ -8,8 +8,9 @@ import IndicatorsHub from './pages/IndicatorsHub';
 import ResultsHub from './pages/ResultsHub';
 import Settings from './pages/Settings';
 
+import { FeatureErrorBoundary } from './components/common/FeatureErrorBoundary';
 import { GlobalErrorBoundary } from './components/common/GlobalErrorBoundary';
-import LoadingOverlay from './components/common/LoadingOverlay';
+import { LoadingOverlay } from './components/common/loading';
 import { ToastProvider } from './components/common/toasts';
 import ProjectGate from './components/projects/ProjectGate';
 import { ProjectTransitionProvider } from './contexts/ProjectTransitionProvider';
@@ -72,9 +73,30 @@ function AppWithOverlay() {
       <ProjectGate>
         <Routes>
           <Route path="/" element={<DashboardLayout />}>
-            <Route index element={<IndicatorsHub />} />
-            <Route path="results" element={<ResultsHub />} />
-            <Route path="settings" element={<Settings />} />
+            <Route
+              index
+              element={
+                <FeatureErrorBoundary feature="Indicators">
+                  <IndicatorsHub />
+                </FeatureErrorBoundary>
+              }
+            />
+            <Route
+              path="results"
+              element={
+                <FeatureErrorBoundary feature="Results">
+                  <ResultsHub />
+                </FeatureErrorBoundary>
+              }
+            />
+            <Route
+              path="settings"
+              element={
+                <FeatureErrorBoundary feature="Settings">
+                  <Settings />
+                </FeatureErrorBoundary>
+              }
+            />
           </Route>
         </Routes>
       </ProjectGate>
