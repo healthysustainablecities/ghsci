@@ -70,9 +70,11 @@ docs/_build/
 docs/build/
 
 api/cache/*
-cache
 legacy
 
+
+src/cache/*
+src/ghsci/api/cache/*
 projects/*
 frontend/coverage/*
 
