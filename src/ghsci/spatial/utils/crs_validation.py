@@ -246,6 +246,31 @@ def _normalize_crs_string(crs: Union[str, int, CRS]) -> str:
         return DEFAULT_CRS
 
 
+def get_processing_crs_from_params(
+    parameters: Optional[Dict[str, Any]], *, default_crs: Optional[str] = None
+) -> Optional[str]:
+    """
+    Select a processing CRS from request parameters with a fallback.
+
+    This is intentionally separate from the layer-based CRS inference in
+    `validate_and_normalize_crs(...)`:
+    - Here we pick a CRS from user-requested parameters (e.g. `processing_crs`)
+      or a caller-provided fallback (e.g. project/user default CRS).
+    - We normalize via the existing `_normalize_crs_string(...)` utility.
+
+    Args:
+        parameters: Request/Task parameters dict (may contain `processing_crs`).
+        default_crs: Fallback CRS string if not provided in parameters.
+
+    Returns:
+        Normalized CRS string, or None if neither parameters nor fallback specify a CRS.
+    """
+    processing_crs = (parameters or {}).get("processing_crs") or default_crs
+    if not processing_crs:
+        return None
+    return _normalize_crs_string(processing_crs)
+
+
 def _normalize_layer_crs(layer: Any, target_crs: str, layer_name: str) -> Any:
     """Normalize a single layer to target CRS."""
     try:
@@ -389,6 +414,47 @@ def get_crs_info(crs: Union[str, int, CRS]) -> Dict[str, Any]:
 
     except Exception as e:
         return {"valid": False, "error": str(e), "crs_string": str(crs)}
+
+
+def get_table_crs_from_schema(
+    connection: Any, schema: str, table: str
+) -> Optional[str]:
+    """
+    Get CRS string for a table from the crs_schema metadata table.
+
+    This is a reusable utility function that queries the crs_schema table
+    to retrieve the CRS information for a given schema.table combination.
+    Follows the same pattern as DuckDBBackend._get_crs_info() but as a
+    standalone utility function for use across the codebase.
+
+    Args:
+        connection: DuckDB connection object (or any object with execute() method)
+        schema: Schema name
+        table: Table name
+
+    Returns:
+        CRS string if found, None if not found or on error
+
+    Example:
+        >>> conn = duckdb.connect("database.duckdb")
+        >>> crs = get_table_crs_from_schema(conn, "public", "my_table")
+        >>> if crs:
+        ...     print(f"Table CRS: {crs}")
+    """
+    try:
+        sql = """
+        SELECT crs
+        FROM crs_schema
+        WHERE table_name = ? AND schema_name = ?
+        """
+        row = connection.execute(sql, (table, schema)).fetchone()
+        if row and row[0]:
+            return str(row[0])
+    except (ValueError, TypeError) as e:
+        logger.debug(f"Invalid CRS data format for {schema}.{table}: {e}")
+    except Exception as e:
+        logger.debug(f"Could not get CRS from crs_schema for {schema}.{table}: {e}")
+    return None
 
 
 def log_crs_summary(layers: Dict[str, Any]) -> None:

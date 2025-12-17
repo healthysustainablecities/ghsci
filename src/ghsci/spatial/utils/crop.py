@@ -136,21 +136,51 @@ def crop_layer_to_boundary(
             minx, miny, maxx, maxy = bbox_tuple
             keep_nodes = []
             missing_xy = 0
+            using_latlon = False
+
+            # Check if we should use lat/lon (when boundary is in EPSG:4326)
+            # Normalize CRS string for comparison
+            crs_normalized = boundary_crs.upper().replace("EPSG:", "").strip()
+            is_geographic_crs = (
+                crs_normalized in ("4326", "WGS84") or "4326" in crs_normalized
+            )
+
             for n, data in obj.nodes(data=True):
+                # Try x/y first (projected coordinates)
                 x = data.get("x")
                 y = data.get("y")
+
+                # Fall back to lon/lat if x/y missing and boundary is in geographic CRS
                 if x is None or y is None:
-                    missing_xy += 1
-                    continue
+                    if is_geographic_crs:
+                        # Use lon/lat for geographic CRS (note: lon=x, lat=y)
+                        lon = data.get("lon")
+                        lat = data.get("lat")
+                        if lon is not None and lat is not None:
+                            x = lon
+                            y = lat
+                            using_latlon = True
+
+                    if x is None or y is None:
+                        missing_xy += 1
+                        continue
+
                 xf = float(x)
                 yf = float(y)
                 if (minx <= xf <= maxx) and (miny <= yf <= maxy):
                     keep_nodes.append(n)
+
             sub = obj.subgraph(keep_nodes).copy()
+
             if missing_xy > 0:
                 logger.warning(
-                    f"Network crop: {missing_xy} nodes missing x/y coordinates (cannot test bbox containment)"
+                    f"Network crop: {missing_xy} nodes missing x/y/lat/lon coordinates (cannot test bbox containment)"
                 )
+            if using_latlon:
+                logger.debug(
+                    f"Network crop: Using lat/lon coordinates (boundary CRS is geographic: {boundary_crs})"
+                )
+
             if strict and sub.number_of_edges() == 0:
                 raise ValueError(
                     "Network layer is empty after cropping to region boundary. "

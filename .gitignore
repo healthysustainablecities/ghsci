@@ -78,3 +78,6 @@ frontend/coverage/*
 
 .meta.json
 frontend/REVIEW.md
+
+*.plan.md
+*.wal

@@ -102,37 +102,26 @@ class GeoDataFrameHandler(TypeHandler):
 
     @classmethod
     def prepare_for_storage(cls, data: Any) -> Dict[str, Any]:
-        """Prepare GeoDataFrame for storage with spatial metadata."""
-        # Make a copy to avoid modifying the original
-        df_copy = data.copy()
-        geometry_column = df_copy.geometry.name
+        """Prepare GeoDataFrame for storage with spatial metadata.
 
-        # Convert geometry to WKB for storage
-        geometry_wkb = df_copy[geometry_column].apply(
-            lambda x: x.wkb if x is not None and hasattr(x, "wkb") else None
-        )
-
-        # Replace geometry column with WKB
-        df_copy = df_copy.drop(columns=[geometry_column])
-        df_copy[f"{geometry_column}_wkb"] = geometry_wkb
-
-        # Reset index if it has a name
-        if df_copy.index.name is not None:
-            df_copy = df_copy.reset_index()
-
-        # Extract spatial metadata
+        This is now GeoArrow-first: we keep the GeoDataFrame intact and let
+        the DuckDB backend push it through the GeoArrow pipeline. No WKB
+        conversion is performed here.
+        """
+        # Extract spatial metadata from the original GeoDataFrame
         spatial_metadata = cls._extract_spatial_metadata(data)
 
         return {
-            "data": df_copy,
+            # The backend will decide how to register this (GeoArrow-aware for DuckDB).
+            "data": data,
             "spatial_metadata": {
-                "geometry_column": geometry_column,
+                "geometry_column": data.geometry.name,
                 "original_crs": str(data.crs) if data.crs else None,
                 "geometry_type": spatial_metadata.get("geometry_type"),
                 "has_z_dimension": spatial_metadata.get("has_z_dimension", False),
                 "bbox": spatial_metadata.get("bbox"),
                 "total_features": len(data),
-                "null_geometries": data[geometry_column].isnull().sum(),
+                "null_geometries": data[data.geometry.name].isnull().sum(),
                 "valid_geometries": spatial_metadata.get("valid_geometries", 0),
             },
         }
@@ -201,6 +190,16 @@ class GeoDataFrameHandler(TypeHandler):
     def restore_from_storage(cls, data: Any, metadata: Dict[str, Any]) -> Any:
         """Restore GeoDataFrame from storage with enhanced spatial support."""
         from shapely.wkb import loads as from_wkb
+
+        # If we received an Arrow table (GeoArrow-first retrieval), convert to pandas first.
+        try:
+            import pyarrow as pa  # type: ignore
+
+            if isinstance(data, pa.Table):
+                data = data.to_pandas()
+        except Exception:
+            # PyArrow not available or conversion failed; assume `data` is already pandas-like.
+            pass
 
         # Get geometry column name from metadata
         geometry_column = metadata.get("geometry_column", "geometry")

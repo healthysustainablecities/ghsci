@@ -32,10 +32,12 @@ def test_ensure_example_data_copies_missing(tmp_path, monkeypatch):
 
     # Patch get_settings to point to our temp repo data
     from ghsci.settings import example_defaults
+    from ghsci.settings.state import get_settings as _get_settings
 
-    monkeypatch.setattr(
-        example_defaults, "get_settings", lambda: make_fake_settings(src_data)
-    )
+    def _patched_get_settings():
+        return make_fake_settings(src_data)
+
+    monkeypatch.setattr("ghsci.settings.state.get_settings", _patched_get_settings)
 
     # Act
     summary = example_defaults.ensure_example_data(project_dir)
@@ -80,9 +82,10 @@ def test_ensure_example_data_no_overwrite_and_legacy_population(tmp_path, monkey
 
     from ghsci.settings import example_defaults
 
-    monkeypatch.setattr(
-        example_defaults, "get_settings", lambda: make_fake_settings(src_data)
-    )
+    def _patched_get_settings():
+        return make_fake_settings(src_data)
+
+    monkeypatch.setattr("ghsci.settings.state.get_settings", _patched_get_settings)
 
     # Act
     summary = example_defaults.ensure_example_data(project_dir)

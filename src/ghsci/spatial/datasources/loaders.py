@@ -99,13 +99,19 @@ def _get_osmnx():
     try:
         import osmnx as ox
 
+        # Stable cache directory (do not depend on process CWD).
+        from ghsci.settings.core_config import CoreConfig
+
+        cache_dir = CoreConfig().cache.disk.dir / "osmnx"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+
         ox.settings.use_cache = True
         ox.settings.log_console = False
-        ox.settings.cache_folder = CACHE_DIR
-        ox.settings.data_folder = CACHE_DIR
-        ox.settings.downloads_folder = CACHE_DIR
-        ox.settings.imgs_folder = CACHE_DIR
-        ox.settings.logs_folder = CACHE_DIR
+        ox.settings.cache_folder = str(cache_dir)
+        ox.settings.data_folder = str(cache_dir)
+        ox.settings.downloads_folder = str(cache_dir)
+        ox.settings.imgs_folder = str(cache_dir)
+        ox.settings.logs_folder = str(cache_dir)
 
         return ox
     except ImportError:
@@ -127,7 +133,6 @@ class LoaderProtocol(Protocol):
 
 
 # Constants
-CACHE_DIR = "./cache"
 CACHE_ENABLED = True
 CACHE_EXPIRY_DAYS = 30
 CACHE_COMPRESSION = False
@@ -143,129 +148,7 @@ logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
 
 
-# Cache Manager Class
-class CacheManager:
-    """Manages caching operations for loaders."""
-
-    def __init__(self, cache_dir: str = CACHE_DIR):
-        self.cache_dir = Path(cache_dir)
-        self.cache_dir.mkdir(exist_ok=True)
-
-    def get_cache_path(self, key: str, format: str) -> Path:
-        """Generate cache file path."""
-        return self.cache_dir / f"{key}.{format}"
-
-    def is_valid(self, path: Path, max_age_days: Optional[int] = None) -> bool:
-        """Check if cache file exists and is valid."""
-        if not path.exists():
-            return False
-
-        if max_age_days is None:
-            max_age_days = CACHE_EXPIRY_DAYS
-
-        if max_age_days <= 0:
-            return True  # No expiry
-
-        file_age = time.time() - path.stat().st_mtime
-        max_age_seconds = max_age_days * 24 * 60 * 60
-
-        return file_age < max_age_seconds
-
-    def load(self, path: Path, format: str) -> Any:
-        """Load data from cache file."""
-        try:
-            if format == "pickle":
-                import gzip
-
-                with gzip.open(path, "rb") as f:
-                    return pickle.load(f)
-            elif format == "graphml":
-                # Legacy support for existing GraphML cache files
-                ox = _get_osmnx()
-                return ox.load_graphml(str(path))
-            elif format == "geojson":
-                return gpd.read_file(str(path))
-            else:
-                raise ValueError(f"Unsupported cache file type: {format}")
-        except Exception as e:
-            logger.warning(f"Failed to load from cache file {path}: {e}")
-            raise
-
-    def save(self, data: Any, path: Path, format: str) -> bool:
-        """Save data to cache file."""
-        try:
-            if format == "pickle":
-                import gzip
-
-                with gzip.open(path, "wb") as f:
-                    pickle.dump(data, f)
-            elif format == "graphml":
-                # Legacy support - prefer pickle for new graphs
-                ox = _get_osmnx()
-                ox.save_graphml(data, str(path))
-            elif format == "geojson":
-                data.to_file(str(path), driver="GeoJSON")
-            else:
-                raise ValueError(f"Unsupported cache file type: {format}")
-
-            logger.debug(f"Saved data to cache: {path}")
-            return True
-        except Exception as e:
-            logger.warning(f"Failed to save to cache file {path}: {e}")
-            return False
-
-    def clear(
-        self, place: Optional[str] = None, network_type: Optional[str] = None
-    ) -> None:
-        """Clear cache entries."""
-        if place and network_type:
-            # Clear specific place and network type
-            cache_key = _generate_cache_key(place, network_type)
-            graph_cache = self.get_cache_path(cache_key, "graphml")
-            feature_cache = self.get_cache_path(cache_key, "geojson")
-
-            for cache_file in [graph_cache, feature_cache]:
-                if cache_file.exists():
-                    cache_file.unlink()
-                    logger.info(f"Cleared cache file: {cache_file}")
-        elif place:
-            # Clear all cache files for a specific place
-            for file in self.cache_dir.iterdir():
-                if place.lower() in file.name.lower():
-                    file.unlink()
-                    logger.info(f"Cleared cache file: {file}")
-        else:
-            # Clear entire cache directory
-            if self.cache_dir.exists():
-                shutil.rmtree(self.cache_dir)
-                self.cache_dir.mkdir(exist_ok=True)
-                logger.info("Cleared entire cache")
-
-    def get_info(self) -> Dict[str, Any]:
-        """Get cache statistics and file information."""
-        if not self.cache_dir.exists():
-            return {
-                "cache_dir": str(self.cache_dir),
-                "total_files": 0,
-                "total_size_mb": 0,
-                "cache_types": {},
-            }
-
-        files = list(self.cache_dir.iterdir())
-        total_size = sum(f.stat().st_size for f in files)
-
-        # Count by file type
-        cache_types = {}
-        for file in files:
-            ext = file.suffix[1:] if file.suffix else "unknown"
-            cache_types[ext] = cache_types.get(ext, 0) + 1
-
-        return {
-            "cache_dir": str(self.cache_dir),
-            "total_files": len(files),
-            "total_size_mb": round(total_size / (1024 * 1024), 2),
-            "cache_types": cache_types,
-        }
+# Cache functionality moved to ghsci.cache module
 
 
 # Enhanced Loader Registry
@@ -290,9 +173,9 @@ class LoaderRegistry:
         self._metadata[name] = {
             "spatial": spatial,
             "file_extensions": file_extensions or [],
-            "supports_bounds": supports_bounds
-            if supports_bounds is not None
-            else spatial,
+            "supports_bounds": (
+                supports_bounds if supports_bounds is not None else spatial
+            ),
             "supports_crs": supports_crs if supports_crs is not None else spatial,
         }
 
@@ -326,7 +209,6 @@ class LoaderRegistry:
 
 
 # Global instances
-cache_manager = CacheManager()
 loader_registry = LoaderRegistry()
 
 
@@ -340,9 +222,10 @@ def _resolve_data_path(path: str) -> Path:
 
     # Import here to avoid circular imports
     try:
-        from ghsci.settings import settings
+        from ghsci.settings.core_config import CoreConfig
 
-        return settings.core.data_dir / path_obj
+        # IMPORTANT: avoid get_settings() (loads config.yaml). Loader should be usable in job execution.
+        return CoreConfig().data_dir / path_obj
     except Exception as e:
         logger.error(f"Failed to resolve data path '{path}': {e}")
         raise
@@ -521,28 +404,121 @@ def load_pbf(
 ) -> gpd.GeoDataFrame:
     """Load OSM data from PBF file using QuackOSM.
 
+    Args:
+        path: Path to PBF file (resolved relative to data directory)
+        tags: Optional dict of OSM tags to filter. Keys are tag names (e.g., 'amenity'),
+            values can be:
+            - True: retrieve all objects with the tag
+            - str: retrieve single tag-value pair (e.g., 'restaurant')
+            - list[str]: retrieve all values in the list (e.g., ['bakery', 'bicycle'])
+            Example: {'amenity': 'restaurant', 'leisure': True, 'shop': ['bakery', 'bicycle']}
+        bounds: Optional bounding box (minx, miny, maxx, maxy) for spatial filtering.
+            If provided, filtering happens during PBF parsing (efficient).
+        crs: Optional target CRS for transformation (e.g., 'EPSG:4326').
+            Applied after loading if bounds filtering was used, or during post-processing.
+        quackosm_kwargs: Optional dict of additional PbfFileReader parameters.
+            Can include: working_directory, compression, verbosity_mode, etc.
+            See QuackOSM PbfFileReader documentation for full list.
+
+    Returns:
+        GeoDataFrame with OSM features. Empty GeoDataFrame if no features found.
+
+    Raises:
+        FileNotFoundError: If PBF file doesn't exist
+        ValueError: If path is not a PBF file, or if bounds/CRS are invalid
+        TypeError: If tags structure is invalid
+        ImportError: If QuackOSM is not installed
+        RuntimeError: If PBF loading fails or returns unexpected type
+
     Note:
         Returns empty GeoDataFrame if no features found.
+        Bounds filtering (if provided) happens during PBF parsing for efficiency.
+
+    Example:
+        >>> # Load all restaurants
+        >>> gdf = load_pbf("data.osm.pbf", tags={"amenity": "restaurant"})
+
+        >>> # Load with spatial bounds
+        >>> gdf = load_pbf("data.osm.pbf", bounds=(0, 0, 1, 1), crs="EPSG:3857")
+
+        >>> # Load with custom QuackOSM parameters
+        >>> gdf = load_pbf("data.osm.pbf", quackosm_kwargs={"verbosity_mode": "silent"})
     """
     qosm = _get_quackosm()
     _validate_spatial_params(bounds, crs)
 
-    try:
-        # Configure QuackOSM
-        qosm_kwargs = quackosm_kwargs or {}
-        if tags:
-            qosm_kwargs["tags_filter"] = tags
+    # Validate path exists and is a PBF file
+    path_obj = Path(path)
+    if not path_obj.exists():
+        raise FileNotFoundError(f"PBF file not found: {path}")
 
-        # Load data
-        gdf = qosm.convert_pbf_to_geodataframe(path, **qosm_kwargs)
+    if not path.lower().endswith(".pbf"):
+        raise ValueError(f"Expected PBF file, got: {path}")
+
+    # Validate tags structure
+    if tags is not None:
+        if not isinstance(tags, dict):
+            raise TypeError(f"tags must be a dict, got {type(tags)}")
+        for key, value in tags.items():
+            if not isinstance(key, str):
+                raise TypeError(f"Tag keys must be strings, got {type(key)}")
+            # QuackOSM accepts: True, string, or list of strings
+            if not isinstance(value, (bool, str, list)):
+                raise TypeError(
+                    f"Tag values must be bool, str, or list, got {type(value)}"
+                )
+            if isinstance(value, list):
+                if not all(isinstance(v, str) for v in value):
+                    raise TypeError("Tag value lists must contain only strings")
+
+    try:
+        from shapely.geometry import box
+
+        # Build PbfFileReader initialization parameters
+        reader_kwargs = {}
+
+        # Add tags_filter if provided
+        if tags:
+            reader_kwargs["tags_filter"] = tags
+
+        # Convert bounds tuple to shapely box geometry for geometry_filter
+        if bounds:
+            minx, miny, maxx, maxy = bounds
+            reader_kwargs["geometry_filter"] = box(minx, miny, maxx, maxy)
+
+        # Merge with user-provided quackosm_kwargs (for other PbfFileReader params)
+        if quackosm_kwargs:
+            reader_kwargs.update(quackosm_kwargs)
+
+        # Create PbfFileReader instance and convert
+        reader = qosm.PbfFileReader(**reader_kwargs)
+        gdf = reader.convert_pbf_to_geodataframe(path)
+
+        # Validate result type
+        if not isinstance(gdf, gpd.GeoDataFrame):
+            raise RuntimeError(f"QuackOSM returned {type(gdf)}, expected GeoDataFrame")
+
+        # Log success
+        logger.info(f"Loaded {len(gdf)} features from {path}")
 
         # Warn if no features found
         if len(gdf) == 0:
-            logger.warning(f"No features found for tags {tags} in {path}")
+            if tags:
+                logger.warning(f"No features found for tags {tags} in {path}")
+            else:
+                logger.warning(f"No features found in {path}")
 
-        return _apply_spatial_postprocessing(gdf, bounds, crs)
+        # Apply CRS transformation if needed (bounds filtering already done by QuackOSM)
+        # Note: bounds filtering was done during parsing, so we only need CRS transformation
+        if crs:
+            current_crs = getattr(gdf, "crs", None)
+            if current_crs is not None and str(current_crs) != str(crs):
+                gdf = gdf.to_crs(crs)
+
+        return gdf
     except Exception as e:
         _handle_loader_error("load PBF", path, e)
+        raise  # Explicit re-raise for clarity
 
 
 @resolve_data_path
@@ -586,6 +562,32 @@ def load_raster(
         return da
     except Exception as e:
         _handle_loader_error("load raster", path, e)
+
+
+@resolve_data_path
+def load_graphml(path: str, **kwargs: Any) -> Any:
+    """Load NetworkX graph from GraphML file.
+
+    Returns a NetworkX graph object. GraphML is the native format for OSMnx
+    and NetworkX graphs.
+
+    Args:
+        path: Path to GraphML file
+        **kwargs: Additional arguments passed to networkx.read_graphml()
+
+    Returns:
+        NetworkX graph (MultiDiGraph, DiGraph, MultiGraph, or Graph depending on file)
+
+    Raises:
+        FileNotFoundError: If file doesn't exist
+        networkx.NetworkXError: If file is invalid GraphML
+    """
+    import networkx as nx
+
+    try:
+        return nx.read_graphml(path, **kwargs)
+    except Exception as e:
+        _handle_loader_error("load GraphML", path, e)
 
 
 @resolve_data_path
@@ -703,6 +705,7 @@ def load_json(
 
 
 from .osmnx_loaders import load_osmnx_features, load_osmnx_graph
+from .overpass_loaders import load_overpass_features
 
 # Register all loaders with metadata
 loader_registry.register("pbf", load_pbf, spatial=True, file_extensions=[".pbf"])
@@ -720,6 +723,9 @@ loader_registry.register(
 )
 loader_registry.register(
     "raster", load_raster, spatial=True, file_extensions=[".tif", ".tiff"]
+)
+loader_registry.register(
+    "graphml", load_graphml, spatial=True, file_extensions=[".graphml"]
 )
 loader_registry.register("csv", load_csv, spatial=False, file_extensions=[".csv"])
 loader_registry.register(
@@ -752,36 +758,13 @@ loader_registry.register(
     supports_bounds=True,
     supports_crs=True,
 )
+loader_registry.register(
+    "overpass_features",
+    load_overpass_features,
+    spatial=True,
+    supports_bounds=True,
+    supports_crs=True,
+)
 
 # Backward compatibility: Keep the old LOADERS dictionary
 LOADERS = loader_registry.get_all()
-
-
-# Convenience functions for cache management
-def check_network_cache_status(
-    place: Optional[str] = None,
-    network_type: Optional[str] = None,
-    tags: Optional[Dict] = None,
-    bounds: Optional[Tuple] = None,
-    **kwargs,
-) -> bool:
-    """Check if network data exists in cache for given parameters."""
-    cache_key = _generate_cache_key(place, network_type, tags, bounds, **kwargs)
-
-    # Check for both graph and feature cache files
-    graph_cache = cache_manager.get_cache_path(cache_key, "graphml")
-    feature_cache = cache_manager.get_cache_path(cache_key, "geojson")
-
-    return cache_manager.is_valid(graph_cache) or cache_manager.is_valid(feature_cache)
-
-
-def clear_osmnx_cache(
-    place: Optional[str] = None, network_type: Optional[str] = None
-) -> None:
-    """Clear OSMnx cache entries by place, network type, or all."""
-    cache_manager.clear(place, network_type)
-
-
-def get_cache_info() -> Dict[str, Any]:
-    """Get cache statistics and file information."""
-    return cache_manager.get_info()

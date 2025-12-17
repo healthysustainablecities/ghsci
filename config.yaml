@@ -10,6 +10,8 @@ region:
 # NETWORK PARAMETERS
 # ========================================
 network:
+  type: service
+  service_url: osmnx
   network_type: walk
   walk_speed_kmh: 5.0
   max_travel_time_min: 15
@@ -26,20 +28,21 @@ raster:
 # POPULATION PROCESSING PARAMETERS
 # ========================================
 population:
-  type: ghspop
-  year: 2025
+  type: service
+  service_url: ghspop
+  year: 2020
   resolution: 3ss
 
 # ========================================
 # OSM CONFIGURATION
 # ========================================
 osm:
-  type: file
-  file: extract.pbf
+  type: service
+  service_url: overpass
 
 # ========================================
 # POI CONFIGURATION
 # ========================================
 pois:
-  type: file
-  file: osm_pois_definition.csv
+  type: service
+  service_url: default

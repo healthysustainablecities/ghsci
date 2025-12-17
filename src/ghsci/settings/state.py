@@ -1,7 +1,5 @@
-from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Iterator
 
 from .config import UserConfig
 from .core_config import CoreConfig
@@ -24,26 +22,10 @@ def get_settings() -> SettingsState:
 
 
 def reload_settings() -> SettingsState:
+    """Reload settings and clear all caches."""
     get_settings.cache_clear()  # type: ignore[attr-defined]
+    # Also clear project name cache to force re-resolution
+    from .loader import _project_name_cache
+
+    _project_name_cache.clear()
     return get_settings()
-
-
-@contextmanager
-def override_settings(**overrides) -> Iterator[SettingsState]:
-    """Temporarily override user settings within a context."""
-    current = get_settings()
-    new_user = current.user.model_copy(update=overrides)
-    # Swap cache
-    get_settings.cache_clear()  # type: ignore[attr-defined]
-    try:
-        # Monkey-patch by caching overridden instance
-        @lru_cache(maxsize=1)
-        def _patched_get_settings() -> SettingsState:
-            return SettingsState(user=new_user, core=current.core)
-
-        globals()["get_settings"] = _patched_get_settings
-        yield _patched_get_settings()
-    finally:
-        # Restore
-        globals()["get_settings"] = get_settings  # type: ignore[assignment]
-        get_settings.cache_clear()  # type: ignore[attr-defined]

@@ -4,6 +4,8 @@ from typing import List
 from pydantic import Field
 from pydantic_settings import BaseSettings
 
+from ghsci.cache.config import CacheConfig
+
 
 class CoreConfig(BaseSettings):
     """
@@ -11,7 +13,7 @@ class CoreConfig(BaseSettings):
     System-managed paths and internal settings not exposed to end users.
     """
 
-    PROJECT_ROOT: Path = Field(default_factory=lambda: CoreConfig._project_root())
+    project_root: Path = Field(default_factory=lambda: CoreConfig._project_root())
     working_dir: Path = Field(
         default_factory=lambda: CoreConfig._project_root() / "working"
     )
@@ -19,12 +21,14 @@ class CoreConfig(BaseSettings):
     migrations_dir: Path = Field(
         default_factory=lambda: CoreConfig._project_root() / "migrations"
     )
+    # Global orchestration database (runs/tasks/artifacts/jobs/projects metadata).
+    # NOTE: Project-scoped spatial/tabular data lives in per-project DB files under projects_root.
     db_url: Path = Field(
-        default_factory=lambda: CoreConfig._project_root() / "db" / "datastore.duckdb"
+        default_factory=lambda: CoreConfig._project_root()
+        / "db"
+        / "orchestrator.duckdb"
     )
-    db_jobs_url: Path = Field(
-        default_factory=lambda: CoreConfig._project_root() / "db" / "jobs.duckdb"
-    )
+
     logs_dir: Path = Field(default_factory=lambda: CoreConfig._project_root() / "logs")
     cache_dir: Path = Field(
         default_factory=lambda: CoreConfig._project_root() / "cache"
@@ -41,10 +45,6 @@ class CoreConfig(BaseSettings):
     data_dir: Path = Field(
         default_factory=lambda: CoreConfig._project_root() / "data",
         description="Input data storage directory.",
-    )
-    output_dir: Path = Field(
-        default_factory=lambda: CoreConfig._output_dir(),
-        description="Analysis output storage directory.",
     )
     osm_dir: Path = Field(
         default_factory=lambda: CoreConfig._data_dir() / "osm",
@@ -74,9 +74,6 @@ class CoreConfig(BaseSettings):
     log_buffer_max_size: int = Field(
         default=10, description="Maximum log buffer size before flush"
     )
-    event_bus_timeout: float = Field(
-        default=1.0, description="Event bus timeout in seconds"
-    )
     job_executor_timeout: int = Field(
         default=1800, description="Job executor timeout in seconds (30 minutes)"
     )
@@ -86,6 +83,8 @@ class CoreConfig(BaseSettings):
         default=[
             "http://localhost:3000",
             "http://localhost:3001",
+            "http://localhost:3004",
+            "http://localhost:3006",
             "http://localhost:5173",
             "null",  # Allow file:// protocol for testing
         ],
@@ -100,14 +99,14 @@ class CoreConfig(BaseSettings):
 
     # Vector tiles configuration (dynamic MVT endpoint)
     vector_tile_ttl_seconds: int = Field(
-        default=300, description="Cache TTL for dynamic vector tiles (seconds)"
+        default=1800, description="Cache TTL for dynamic vector tiles (seconds)"
     )
     vector_tile_max_features: int = Field(
         default=50000,
         description="Soft cap for features per tile before increasing simplification",
     )
     vector_tile_minzoom: int = Field(default=0, description="Minimum zoom supported")
-    vector_tile_maxzoom: int = Field(default=16, description="Maximum zoom supported")
+    vector_tile_maxzoom: int = Field(default=18, description="Maximum zoom supported")
 
     # Tile cache configuration
     tile_cache_memory_size: int = Field(
@@ -129,47 +128,33 @@ class CoreConfig(BaseSettings):
         ),
     )
 
+    # Cache configuration
+    cache: CacheConfig = Field(
+        default_factory=CacheConfig,
+        description="Cache system configuration",
+    )
+
     @staticmethod
     def _project_root():
         return Path(__file__).resolve().parents[3]
 
     @staticmethod
     def _data_dir():
-        """Get data directory based on active project or fallback to global."""
-        try:
-            from ghsci.settings.loader import (
-                get_active_project,
-                get_active_project_name,
-                get_projects_root,
-            )
+        """Get default data directory (static, no database queries).
 
-            project_id = get_active_project()
-            if project_id:
-                project_name = get_active_project_name()
-                if project_name:
-                    projects_root = get_projects_root()
-                    return projects_root / project_name / "data"
-        except Exception:
-            pass
+        Returns the global data directory. Project-specific data directories
+        are resolved at runtime via loader functions, not during config init.
+        """
         return CoreConfig._project_root() / "data"
-
-    @staticmethod
-    def _output_dir():
-        """Get output directory based on active project."""
-        # During CoreConfig instantiation, return a placeholder to avoid recursion
-        # The actual project-specific path will be resolved when needed via get_project_output_dir()
-        return Path("/PLACEHOLDER_OUTPUT_DIR_NOT_USED")
 
     def model_post_init(self, __context):
         for field in [
             "working_dir",
             "db_dir",
             "migrations_dir",
-            "PROJECT_ROOT",
+            "project_root",
             "db_url",
-            "db_jobs_url",
             "logs_dir",
-            "output_dir",
             "cache_dir",
             "data_dir",
             "osm_dir",
@@ -178,8 +163,23 @@ class CoreConfig(BaseSettings):
         ]:
             path = getattr(self, field)
             if not path.is_absolute():
-                setattr(self, field, self.PROJECT_ROOT / path)
+                setattr(self, field, self.project_root / path)
 
         # Ensure projects_root exists (bootstrap-friendly)
         if not self.projects_root.exists():
             self.projects_root.mkdir(parents=True, exist_ok=True)
+
+        # Resolve cache.disk.dir if it's relative (to avoid circular import in cache/config.py)
+        if hasattr(self.cache, "disk") and hasattr(self.cache.disk, "dir"):
+            cache_disk_dir = self.cache.disk.dir
+            if not cache_disk_dir.is_absolute():
+                self.cache.disk.dir = self.project_root / cache_disk_dir
+
+
+def get_db_url() -> str:
+    """Get the orchestration database URL from a minimal CoreConfig instance.
+
+    This function avoids full settings initialization to prevent circular imports.
+    It creates a temporary CoreConfig object just to resolve the db_url.
+    """
+    return str(CoreConfig().db_url)

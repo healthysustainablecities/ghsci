@@ -1,14 +1,49 @@
 """Results service layer."""
 
 import json
+import logging
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from ghsci.api.models import ResultItem
+from ghsci.api.models import DataType, OutputArtifact, ResultItem
 from ghsci.api.services.jobs_service import JobsService
-from ghsci.settings import settings
+from ghsci.api.services.jobs_store import JobStore
 from ghsci.settings.loader import get_active_project, get_projects_root
+
+logger = logging.getLogger(__name__)
+
+
+# =============================
+# Domain Exceptions (Typed)
+# =============================
+
+
+class ResultsServiceError(Exception):
+    def __init__(self, message: str, *, diagnostics: Optional[Dict[str, Any]] = None):
+        super().__init__(message)
+        self.diagnostics = diagnostics or {}
+
+
+class InvalidJobId(ResultsServiceError):
+    pass
+
+
+class JobNotFound(ResultsServiceError):
+    pass
+
+
+class NoOutputs(ResultsServiceError):
+    pass
+
+
+class ResultFilesMissing(ResultsServiceError):
+    pass
+
+
+class DatabaseUnavailable(ResultsServiceError):
+    pass
 
 
 class ResultsService:
@@ -30,32 +65,76 @@ class ResultsService:
         }
         return type_mapping.get(file_ext.lower(), file_ext)
 
-    def _is_result_in_current_project(self, result_path: str) -> bool:
-        """Check if a result belongs to the current active project."""
+    def _detect_layer_type(
+        self, ext: str, type_name: str, indicator_id: Optional[str] = None
+    ) -> str:
+        """Detect layer type (vector or raster) from indicator schema or file extension.
+
+        Args:
+            ext: File extension (e.g., "tif", "parquet")
+            type_name: File type name (e.g., "geotiff", "parquet")
+            indicator_id: Optional indicator ID to look up schema
+
+        Returns:
+            "vector" or "raster" (always returns one of these, never None)
+        """
+        # First try to get from indicator schema
+        if indicator_id:
+            try:
+                from ghsci.spatial.indicators.registry import get_indicator_schema
+
+                schema = get_indicator_schema(indicator_id)
+                if schema.output_type:
+                    # DataType enum values: "vector", "raster", "network", "table"
+                    output_type_value = (
+                        schema.output_type.value
+                        if hasattr(schema.output_type, "value")
+                        else str(schema.output_type)
+                    )
+                    # Map network and table to vector for layer_type
+                    if output_type_value in ("vector", "network", "table"):
+                        return "vector"
+                    elif output_type_value == "raster":
+                        return "raster"
+            except Exception:
+                # Fallback to file extension detection
+                pass
+
+        # Fallback: detect from file extension
+        ext_lower = ext.lower()
+        raster_exts = ["tif", "tiff", "geotiff", "cog"]
+        vector_exts = ["gpkg", "geojson", "parquet", "shp", "json"]
+
+        if ext_lower in raster_exts or type_name.lower() in ["geotiff", "cog"]:
+            return "raster"
+        if ext_lower in vector_exts or type_name.lower() in [
+            "parquet",
+            "geopackage",
+            "shapefile",
+            "json",
+        ]:
+            return "vector"
+
+        # Default fallback: assume vector for unknown types
+        return "vector"
+
+    def _layer_type_from_kind(self, kind: DataType) -> str:
+        """Map OutputArtifact.kind to ResultItem.layer_type ('raster' or 'vector')."""
         try:
-            from ghsci.settings.loader import (
-                get_active_project,
-                get_active_project_name,
-            )
-
-            project_id = get_active_project()
-            if not project_id:
-                return True
-
-            # Get project name to construct path
-            project_name = get_active_project_name()
-            if not project_name:
-                return True
-
-            projects_root = get_projects_root()
-            current_project_dir = projects_root / project_name
-
-            result_path_obj = Path(result_path).resolve()
-            current_project_dir_obj = current_project_dir.resolve()
-
-            return result_path_obj.is_relative_to(current_project_dir_obj)
+            k = kind.value if hasattr(kind, "value") else str(kind)
         except Exception:
+            k = str(kind)
+        return "raster" if str(k) == "raster" else "vector"
+
+    def _is_result_under_projects_root(self, result_path: str) -> bool:
+        """Safety check: ensure a path is under the projects root."""
+        try:
+            root = Path(get_projects_root()).resolve()
+            p = Path(result_path).resolve()
+            p.relative_to(root)
             return True
+        except Exception:
+            return False
 
     async def list_results(self) -> List[ResultItem]:
         """List all results from completed jobs."""
@@ -71,27 +150,42 @@ class ResultsService:
             ]
 
             for job in completed_jobs:
-                job_outputs = getattr(job, "outputs", {}) or {}
-                for output_type, output_path in job_outputs.items():
-                    if os.path.exists(output_path):
-                        # Only include results from the current active project
-                        if not self._is_result_in_current_project(output_path):
-                            continue
+                artifacts: List[OutputArtifact] = getattr(job, "outputs", []) or []
+                for a in artifacts:
+                    output_path = str(getattr(a, "path", "") or "")
+                    if output_path and os.path.exists(output_path):
+                        file_ext = str(getattr(a, "ext", "") or "").strip() or (
+                            Path(output_path).suffix.lstrip(".") or "unknown"
+                        )
+                        type_name = str(
+                            getattr(a, "format", "") or ""
+                        ).strip() or self._get_file_type(file_ext)
+                        indicator_id = getattr(job, "indicator_id", "unknown")
 
-                        # Extract file extension
-                        file_ext = Path(output_path).suffix.lstrip(".") or "unknown"
+                        # Get file metadata and stats
+                        path_obj = Path(output_path)
+                        metadata = await self.get_result_metadata(output_path)
+                        try:
+                            file_stat = path_obj.stat()
+                            size_bytes = file_stat.st_size
+                            modified_at = datetime.fromtimestamp(
+                                file_stat.st_mtime, tz=timezone.utc
+                            )
+                        except (OSError, IOError):
+                            size_bytes = metadata.get("file_size", 0) or None
+                            modified_at = None
 
                         results.append(
                             ResultItem(
                                 job_id=getattr(job, "id", "unknown"),
-                                name=f"{getattr(job, 'indicator_id', 'unknown')}_result_{output_type}",
+                                indicator_id=indicator_id,
                                 path=output_path,
                                 ext=file_ext,
-                                type=self._get_file_type(
-                                    file_ext
-                                ),  # Use file extension as type
-                                metadata=await self.get_result_metadata(output_path),
-                                modifiedAt=getattr(job, "createdAt", None),
+                                type=type_name,
+                                layer_type=self._layer_type_from_kind(a.kind),
+                                metadata=metadata,
+                                sizeBytes=size_bytes,
+                                modifiedAt=modified_at,
                             )
                         )
         except Exception:
@@ -118,24 +212,17 @@ class ResultsService:
         # removed verbose debug print
 
         # Helper to pick a stable artifact (path, ext, type)
-        def _pick_artifact(outputs: Dict[str, str]) -> Optional[Tuple[str, str, str]]:
-            if not outputs:
+        def _pick_artifact(artifacts: List[OutputArtifact]) -> Optional[OutputArtifact]:
+            if not artifacts:
                 return None
             # Prefer common geospatial formats in a fixed priority
             priority = ["geotiff", "edges_parquet", "parquet", "json"]
-            # Try priority by key name, then fallback to first sorted key
-            for key in priority:
-                for k, v in outputs.items():
-                    if key in k:
-                        p = Path(v)
-                        ext = p.suffix.lstrip(".") or "unknown"
-                        type_name = self._get_file_type(ext)
-                        return str(p), ext, type_name
-            k = sorted(outputs.keys())[0]
-            p = Path(outputs[k])
-            ext = p.suffix.lstrip(".") or "unknown"
-            type_name = self._get_file_type(ext)
-            return str(p), ext, type_name
+            for pref in priority:
+                for a in artifacts:
+                    fmt = str(getattr(a, "format", "") or "")
+                    if pref in fmt:
+                        return a
+            return artifacts[0]
 
         try:
             jobs = await self.jobs_service.list_jobs()
@@ -184,40 +271,55 @@ class ResultsService:
                 lst_sorted = sorted(
                     lst,
                     key=lambda x: (
-                        getattr(x, "finishedAt", None)
-                        or getattr(x, "modifiedAt", None)
-                        or getattr(x, "createdAt", None)
+                        getattr(x, "finishedAt", None) or getattr(x, "createdAt", None)
                     ),
                     reverse=True,
                 )
                 take = lst_sorted[: max(1, int(limit_per_indicator))]
                 # removed verbose debug print
                 for j in take:
-                    outputs = getattr(j, "outputs", {}) or {}
-                    # removed verbose debug print
-                    picked = _pick_artifact(outputs)
-                    if not picked:
+                    artifacts: List[OutputArtifact] = getattr(j, "outputs", []) or []
+                    picked = _pick_artifact(artifacts)
+                    if not picked or not getattr(picked, "path", None):
                         # removed verbose debug print
                         continue
-                    path, ext, type_name = picked
+                    path = str(picked.path)
+                    ext = str(getattr(picked, "ext", "") or "").strip() or (
+                        Path(path).suffix.lstrip(".") or "unknown"
+                    )
+                    type_name = str(
+                        getattr(picked, "format", "") or ""
+                    ).strip() or self._get_file_type(ext)
                     # removed verbose debug print
-                    # Only include results from the current active project
-                    if not self._is_result_in_current_project(path):
-                        # removed verbose debug print
-                        continue
                     if not os.path.exists(path):
                         # removed verbose debug print
                         continue
 
+                    # Use the path directly
+                    path_obj = Path(path)
+
+                    # Get file metadata and stats
+                    metadata = await self.get_result_metadata(path)
+                    try:
+                        file_stat = path_obj.stat()
+                        size_bytes = file_stat.st_size
+                        modified_at = datetime.fromtimestamp(
+                            file_stat.st_mtime, tz=timezone.utc
+                        )
+                    except (OSError, IOError):
+                        size_bytes = metadata.get("file_size", 0) or None
+                        modified_at = None
+
                     result = ResultItem(
                         job_id=getattr(j, "id", "unknown"),
-                        name=indicator_name_map.get(ind, ind),
+                        indicator_id=ind,
                         path=path,
                         ext=ext,
                         type=type_name,
-                        metadata=await self.get_result_metadata(path),
-                        modifiedAt=getattr(j, "finishedAt", None)
-                        or getattr(j, "modifiedAt", None),
+                        layer_type=self._layer_type_from_kind(picked.kind),
+                        metadata=metadata,
+                        sizeBytes=size_bytes,
+                        modifiedAt=modified_at,
                     )
                     # removed verbose debug print
                     results.append(result)
@@ -228,65 +330,219 @@ class ResultsService:
             return []
 
     async def get_job_results(self, job_id: str) -> List[ResultItem]:
-        """Get results for a specific job."""
-        results = []
+        """Get results for a specific job.
+
+        Raises typed exceptions with diagnostics so the route can map
+        to precise HTTP errors instead of masking as 404.
+        """
+        diagnostics: Dict[str, Any] = {
+            "job_id": job_id,
+            "job_row_exists": False,
+            "outputs_count": 0,
+            "expected_paths": [],
+            "missing_paths": [],
+            "project_root": str(get_projects_root()),
+            "active_project": str(get_active_project() or ""),
+        }
+
+        # Basic UUID sanity check (avoid 500s on malformed ids)
+        try:
+            import uuid as _uuid
+
+            _uuid.UUID(job_id)
+        except Exception:
+            raise InvalidJobId("Invalid job id format", diagnostics=diagnostics)
+
         try:
             job = await self.jobs_service.get_job(job_id)
-            if getattr(job, "status", None) == "completed" and getattr(
-                job, "outputs", None
-            ):
-                job_outputs = getattr(job, "outputs", {}) or {}
-                for output_type, output_path in job_outputs.items():
-                    if os.path.exists(output_path):
-                        # Only include results from the current active project
-                        if not self._is_result_in_current_project(output_path):
-                            continue
+            diagnostics["job_row_exists"] = True
+        except ValueError as e:
+            # jobs_service raises ValueError when not found
+            logger.warning(f"Job {job_id} not found: {e}")
+            raise JobNotFound(str(e), diagnostics=diagnostics)
+        except RuntimeError as e:
+            # Bubble up DB availability issues distinctly
+            if "Database connection unavailable" in str(e):
+                raise DatabaseUnavailable(str(e), diagnostics=diagnostics)
+            raise
 
-                        # Extract file extension
-                        file_ext = Path(output_path).suffix.lstrip(".") or "unknown"
+        results: List[ResultItem] = []
 
-                        results.append(
-                            ResultItem(
-                                job_id=getattr(job, "id", "unknown"),
-                                name=f"{getattr(job, 'indicator_id', 'unknown')}_result_{output_type}",
-                                path=output_path,
-                                ext=file_ext,
-                                type=self._get_file_type(
-                                    file_ext
-                                ),  # Use file extension as type
-                                metadata=await self.get_result_metadata(output_path),
-                                modifiedAt=getattr(job, "createdAt", None),
-                            )
-                        )
-        except Exception:
-            # Return empty list on any error
-            pass
+        # Extract outputs
+        artifacts: List[OutputArtifact] = getattr(job, "outputs", []) or []
+        diagnostics["outputs_count"] = len(artifacts)
 
-        return results
+        if getattr(job, "status", None) == "completed":
+            if not artifacts:
+                raise NoOutputs(
+                    "Job completed but recorded no outputs",
+                    diagnostics=diagnostics,
+                )
+
+            # Validate paths
+            for a in artifacts:
+                output_path = str(getattr(a, "path", "") or "")
+                diagnostics["expected_paths"].append(output_path)
+
+                if not os.path.exists(output_path):
+                    diagnostics["missing_paths"].append(output_path)
+                    logger.warning(
+                        f"Job {job_id} output {getattr(a, 'format', 'output')}: file does not exist at {output_path}"
+                    )
+                    continue
+
+                # Extract file extension
+                file_ext = str(getattr(a, "ext", "") or "").strip() or (
+                    Path(output_path).suffix.lstrip(".") or "unknown"
+                )
+                type_name = str(
+                    getattr(a, "format", "") or ""
+                ).strip() or self._get_file_type(file_ext)
+                indicator_id = getattr(job, "indicator_id", "unknown")
+
+                # Get file metadata and stats
+                path_obj = Path(output_path)
+                metadata = await self.get_result_metadata(output_path)
+                try:
+                    file_stat = path_obj.stat()
+                    size_bytes = file_stat.st_size
+                    modified_at = datetime.fromtimestamp(
+                        file_stat.st_mtime, tz=timezone.utc
+                    )
+                except (OSError, IOError):
+                    size_bytes = metadata.get("file_size", 0) or None
+                    modified_at = None
+
+                result_item = ResultItem(
+                    job_id=getattr(job, "id", "unknown"),
+                    indicator_id=indicator_id,
+                    path=output_path,
+                    ext=file_ext,
+                    type=type_name,
+                    layer_type=self._layer_type_from_kind(a.kind),
+                    metadata=metadata,
+                    sizeBytes=size_bytes,
+                    modifiedAt=modified_at,
+                )
+                results.append(result_item)
+
+            # If no files materialized but outputs exist, raise missing
+            if not results and diagnostics["expected_paths"]:
+                raise ResultFilesMissing(
+                    "Recorded outputs but files are missing",
+                    diagnostics=diagnostics,
+                )
+
+            return results
+
+        # Non-completed statuses: surface clearly instead of empty list
+        raise NoOutputs(
+            f"Job status is '{getattr(job, 'status', 'unknown')}', results available only for completed jobs",
+            diagnostics=diagnostics,
+        )
 
     async def get_result_metadata(self, result_path: str) -> Dict[str, Any]:
         """Get metadata for a specific result."""
-        metadata = {"file_size": 0, "format": "unknown", "created": None}
+        metadata = {"file_size": 0}
 
         try:
             path = Path(result_path)
             if path.exists():
                 stat = path.stat()
                 metadata["file_size"] = stat.st_size
-                metadata["format"] = path.suffix.lstrip(".")
-                metadata["created"] = stat.st_ctime
-
-                # Try to read additional metadata from specific formats
-                if path.suffix == ".json":
-                    try:
-                        with open(path, "r") as f:
-                            data = json.load(f)
-                            if isinstance(data, dict):
-                                metadata.update(data.get("metadata", {}))
-                    except (json.JSONDecodeError, IOError):
-                        pass
 
         except (OSError, IOError):
             pass
 
         return metadata
+
+    async def delete_result(self, job_id: str) -> Dict[str, Any]:
+        """Delete result files for a job and optionally clear outputs from job record.
+
+        Args:
+            job_id: The job ID whose results should be deleted
+
+        Returns:
+            Dict with 'deleted_files' (list of deleted file paths) and 'cleared_outputs' (bool)
+
+        Raises:
+            ValueError: If job not found
+        """
+        deleted_files = []
+        cleared_outputs = False
+
+        try:
+            # Get the job to find output files
+            job = await self.jobs_service.get_job(job_id)
+
+            if not job:
+                raise ValueError(f"Job {job_id} not found")
+
+            # Delete files from filesystem
+            artifacts: List[OutputArtifact] = getattr(job, "outputs", []) or []
+            for a in artifacts:
+                try:
+                    output_path = str(getattr(a, "path", "") or "")
+                    path_obj = Path(output_path)
+
+                    # Verify path is within project (safety check)
+                    if not self._is_result_under_projects_root(str(path_obj)):
+                        logger.warning(
+                            f"Skipping deletion of {output_path} - not under projects root"
+                        )
+                        continue
+
+                    if path_obj.exists() and path_obj.is_file():
+                        path_obj.unlink()
+                        deleted_files.append(str(path_obj))
+                        logger.info(f"Deleted result file: {output_path}")
+
+                        # Try to remove parent directory if empty (job output dir)
+                        try:
+                            parent_dir = path_obj.parent
+                            if parent_dir.exists() and parent_dir.is_dir():
+                                # Check if directory is empty (except maybe log file)
+                                remaining_files = [
+                                    f
+                                    for f in parent_dir.iterdir()
+                                    if f.is_file() and not f.name.endswith(".log")
+                                ]
+                                if not remaining_files:
+                                    # Directory only has log file, safe to remove it too
+                                    log_files = list(parent_dir.glob("*.log"))
+                                    for log_file in log_files:
+                                        log_file.unlink()
+                                    parent_dir.rmdir()
+                                    logger.info(
+                                        f"Removed empty job directory: {parent_dir}"
+                                    )
+                        except OSError:
+                            # Directory not empty or permission error - that's ok
+                            logger.debug(
+                                f"Could not remove directory {path_obj.parent}: directory not empty"
+                            )
+
+                except OSError as e:
+                    logger.warning(f"Failed to delete file {output_path}: {e}")
+
+            # Clear outputs from job record
+            if deleted_files:
+                async with JobStore() as store:
+                    updated_job = await store.get_job(job_id)
+                    if updated_job:
+                        updated_job.outputs = []
+                        await store.update_job(updated_job)
+                        cleared_outputs = True
+                        logger.info(f"Cleared outputs from job {job_id} record")
+
+            return {
+                "deleted_files": deleted_files,
+                "cleared_outputs": cleared_outputs,
+                "job_id": job_id,
+            }
+
+        except ValueError:
+            raise
+        except Exception as e:
+            logger.error(f"Error deleting results for job {job_id}: {e}", exc_info=True)
+            raise RuntimeError(f"Failed to delete results: {str(e)}") from e

@@ -1,93 +1,46 @@
-import json
+import asyncio
 import logging
-from typing import AsyncGenerator
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import Response
-from sse_starlette.sse import EventSourceResponse
+from fastapi_sse import sse_response
 
-from ghsci.api.services.event_bus import event_bus
+from ghsci.api.models import JobUpdateEvent
+from ghsci.api.services.job_stream import job_stream
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-async def validate_job_filter(job_id: str = Query(..., description="Job ID filter")):
-    """Validate job filter parameter"""
-    if job_id not in ["all"] and not job_id.strip():
-        raise HTTPException(status_code=400, detail="Invalid job_id parameter")
-    return job_id
-
-
-async def validate_last_event_id(
-    last_event_id: int = Query(0, description="Last event ID")
-):
-    """Validate last event ID parameter"""
-    if last_event_id < 0:
-        raise HTTPException(
-            status_code=400, detail="last_event_id must be non-negative"
-        )
-    return last_event_id
-
-
 @router.get("/jobs/stream")
 async def stream_jobs(
     request: Request,
-    job_id: str = Depends(validate_job_filter),
-    last_event_id: int = Depends(validate_last_event_id),
+    job_id: str = Query(
+        "all",
+        description="Limit stream to a specific job ID (defaults to all jobs)",
+        min_length=1,
+    ),
 ):
-    """Stream job events with proper frontend support"""
+    """Stream unified job updates for dashboards via SSE."""
 
-    # If server is shutting down, fail fast so clients disconnect and stop reconnecting
     if getattr(request.app.state, "is_shutting_down", False):
         return Response(status_code=503, headers={"Connection": "close"})
 
-    async def event_generator() -> AsyncGenerator[dict, None]:
+    async def event_generator():
         try:
-            async for event_data in event_bus.subscribe(job_id, last_event_id):
-                # Check client disconnect
+            async for update in job_stream.subscribe(job_id):
+                if getattr(request.app.state, "is_shutting_down", False):
+                    logger.info("Server shutting down, closing SSE stream")
+                    break
+
                 if await request.is_disconnected():
                     logger.info("Client disconnected from job stream")
                     break
 
-                # Format for frontend consumption
-                yield {
-                    "event": event_data["type"],
-                    "id": str(event_data["id"]),
-                    "data": json.dumps(event_data["data"]),
-                    "retry": 5000,  # 5 second retry
-                }
+                yield JobUpdateEvent.model_validate(update)
+        except asyncio.CancelledError:
+            logger.info("SSE stream cancelled")
+        except Exception as exc:
+            logger.exception("Error in job stream: %s", exc)
 
-        except Exception as e:
-            logger.error(f"Error in job event stream: {e}")
-            yield {
-                "event": "error",
-                "data": json.dumps({"error": str(e), "code": "STREAM_ERROR"}),
-            }
-
-    return EventSourceResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        # Send ping comments periodically in addition to event_bus heartbeats to keep intermediaries awake
-        ping=20.0,
-        headers={
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-            "Pragma": "no-cache",
-            "Expires": "0",
-        },
-    )
-
-
-@router.get("/events/stats")
-async def get_event_bus_stats():
-    """Get event bus statistics for frontend monitoring"""
-    return {"status": "healthy", "data": event_bus.get_stats()}
-
-
-@router.get("/events/health")
-async def health_check():
-    """Health check endpoint for load balancers"""
-    stats = event_bus.get_stats()
-    is_healthy = not stats["shutdown_requested"] and stats["active_subscriptions"] >= 0
-
-    return {"status": "healthy" if is_healthy else "unhealthy", "details": stats}
+    return sse_response(event_generator())

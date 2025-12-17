@@ -7,18 +7,26 @@ import yaml
 from pydantic import ValidationError as PydanticValidationError
 
 from ghsci.spatial.region.RegionFactory import RegionFactory
+from ghsci.utils.yaml_formatter import format_config_yaml
 
 from .config import UserConfig
 from .core_config import CoreConfig
 
 logger = logging.getLogger(__name__)
 
-# Allow override via environment variables and active project selection
-_core = CoreConfig()
+_core: CoreConfig | None = None
+
+
+def _get_core() -> CoreConfig:
+    """Lazy CoreConfig initialization (avoid import-time side effects)."""
+    global _core
+    if _core is None:
+        _core = CoreConfig()
+    return _core
 
 
 def _meta_path() -> Path:
-    return _core.projects_root / ".meta.json"
+    return _get_core().projects_root / ".meta.json"
 
 
 def get_active_project() -> str | None:
@@ -65,11 +73,18 @@ def set_active_project(project_id: str | None) -> None:
 
 
 def get_projects_root() -> Path:
-    return _core.projects_root
+    return _get_core().projects_root
+
+
+# Cache to prevent repeated database queries during module initialization
+_project_name_cache: dict[str, str | None] = {}
 
 
 def get_active_project_name() -> str | None:
     """Get the name of the active project by looking up its UUID.
+
+    WARNING: API/UI-only helper. This depends on global active-project selection.
+    Do not use during job execution; execution must rely on runs.context snapshots.
 
     Returns:
         Name string of active project, or None if no active project or not found
@@ -78,33 +93,32 @@ def get_active_project_name() -> str | None:
     if not project_id:
         return None
 
-    try:
-        from ghsci.spatial.storage.connection_manager import (
-            configure_connection,
-            execute,
-        )
+    # Check cache first to prevent repeated queries during initialization
+    if project_id in _project_name_cache:
+        return _project_name_cache[project_id]
 
-        # Configure the projects connection
-        configure_connection(
-            "projects",
-            db_url=str(_core.db_url),
-            max_memory="2GB",
-            threads=2,
-            auto_load_spatial=True,
-        )
+    try:
+        from ghsci.db.conn import execute_read
+
+        # Local import to break cycle
+        from ghsci.settings.loader import get_project_id_by_name
 
         sql = "SELECT name FROM projects WHERE id = ?"
-        result = execute(sql, (project_id,), name="projects", fetchdf=True)
+        result = execute_read(sql, (project_id,))
 
         if result.empty:
             logger.warning(
                 f"Active project UUID '{project_id}' not found in projects table"
             )
+            _project_name_cache[project_id] = None
             return None
 
-        return str(result.iloc[0]["name"])
+        name = str(result.iloc[0]["name"])
+        _project_name_cache[project_id] = name
+        return name
     except Exception as e:
         logger.error(f"Failed to get project name for UUID '{project_id}': {e}")
+        # Don't cache errors - allow retry on next call
         return None
 
 
@@ -118,22 +132,10 @@ def get_project_id_by_name(project_name: str) -> str | None:
         UUID string of project, or None if not found
     """
     try:
-        from ghsci.spatial.storage.connection_manager import (
-            configure_connection,
-            execute,
-        )
-
-        # Configure the projects connection
-        configure_connection(
-            "projects",
-            db_url=str(_core.db_url),
-            max_memory="2GB",
-            threads=2,
-            auto_load_spatial=True,
-        )
+        from ghsci.db.conn import execute_read
 
         sql = "SELECT id FROM projects WHERE name = ?"
-        result = execute(sql, (project_name,), name="projects", fetchdf=True)
+        result = execute_read(sql, (project_name,))
 
         if result.empty:
             logger.warning(f"Project '{project_name}' not found in projects table")
@@ -153,14 +155,14 @@ def _resolve_config_path() -> Path:
 
     active_project_id = get_active_project()
     if not active_project_id:
-        return _core.projects_root / "NO_ACTIVE_PROJECT" / "config.yaml"
+        return _get_core().projects_root / "NO_ACTIVE_PROJECT" / "config.yaml"
 
     # Look up project name from UUID
     active_project_name = get_active_project_name()
     if not active_project_name:
-        return _core.projects_root / "PROJECT_NOT_FOUND" / "config.yaml"
+        return _get_core().projects_root / "PROJECT_NOT_FOUND" / "config.yaml"
 
-    return _core.projects_root / active_project_name / "config.yaml"
+    return _get_core().projects_root / active_project_name / "config.yaml"
 
 
 def get_config_path() -> Path:
@@ -168,25 +170,142 @@ def get_config_path() -> Path:
     return _resolve_config_path()
 
 
-def get_project_output_dir() -> Path:
-    """Get the project-specific output directory for the active project."""
+def _migrate_config_to_unified_pattern(raw: dict) -> None:
+    """Migrate old config format to unified pattern: type: "file" | "service" with service_url.
+
+    Migrates:
+    - OSM: type "overpass" → type "service" with service_url "overpass"
+    - Population: type "ghspop" → type "service" with service_url "ghspop"
+    - Network: missing type → type "service" with service_url "osmnx" (preserve all existing params)
+
+    Args:
+        raw: Raw config dictionary (modified in-place)
+    """
+    # Migrate OSM section
+    osm = raw.get("osm")
+    if isinstance(osm, dict):
+        osm_type = osm.get("type")
+        if osm_type == "overpass":
+            logger.info(
+                "Migrating OSM config: type 'overpass' → type 'service' with service_url 'overpass'"
+            )
+            osm["type"] = "service"
+            osm["service_url"] = "overpass"
+        elif osm_type == "service" and "service_url" not in osm:
+            # Already migrated type but missing service_url, add default
+            logger.info("Migrating OSM config: adding default service_url 'overpass'")
+            osm["service_url"] = "overpass"
+
+    # Migrate Population section
+    population = raw.get("population")
+    if isinstance(population, dict):
+        pop_type = population.get("type")
+        if pop_type == "ghspop":
+            logger.info(
+                "Migrating Population config: type 'ghspop' → type 'service' with service_url 'ghspop'"
+            )
+            population["type"] = "service"
+            population["service_url"] = "ghspop"
+        elif pop_type == "service" and "service_url" not in population:
+            # Already migrated type but missing service_url, add default
+            logger.info(
+                "Migrating Population config: adding default service_url 'ghspop'"
+            )
+            population["service_url"] = "ghspop"
+
+    # Migrate Network section
+    network = raw.get("network")
+    if isinstance(network, dict):
+        network_type = network.get("type")
+        if network_type is None:
+            # No type field - this is the old format, migrate to service
+            logger.info(
+                "Migrating Network config: adding type 'service' with service_url 'osmnx'"
+            )
+            network["type"] = "service"
+            network["service_url"] = "osmnx"
+            # Preserve all existing network parameters (network_type, walk_speed_kmh, etc.)
+        elif network_type == "service" and "service_url" not in network:
+            # Already migrated type but missing service_url, add default
+            logger.info("Migrating Network config: adding default service_url 'osmnx'")
+            network["service_url"] = "osmnx"
+
+    # Migrate POIs section
+    pois = raw.get("pois")
+    if isinstance(pois, dict):
+        pois_type = pois.get("type")
+        if pois_type is None:
+            # No type field - this is the old format
+            if "file" in pois and pois.get("file"):
+                # If file exists, preserve as file type
+                logger.info(
+                    "Migrating POIs config: adding type 'file' (file field exists)"
+                )
+                pois["type"] = "file"
+            else:
+                # No file, migrate to custom tags (no remote service for POIs in current schema)
+                logger.info("Migrating POIs config: adding type 'custom' (inline tags)")
+                pois["type"] = "custom"
+                # If legacy configs stored service_url, drop it (schema does not support it).
+                pois.pop("service_url", None)
+        elif pois_type == "service":
+            # Legacy invalid value: migrate to supported union type.
+            logger.info(
+                "Migrating POIs config: type 'service' → type 'custom' (dropping service_url)"
+            )
+            pois["type"] = "custom"
+            pois.pop("service_url", None)
+        elif pois_type == "custom":
+            # Ensure we don't carry legacy keys that aren't part of the schema.
+            pois.pop("service_url", None)
+        elif pois_type == "file":
+            # Ensure we don't carry legacy keys that aren't part of the schema.
+            pois.pop("service_url", None)
+        # No other POIs migration rules: schema only supports type in {"file","custom"}.
+
+
+def get_project_dir() -> Path | None:
+    """Get the project directory for the active project.
+
+    WARNING: API/UI-only helper. This depends on global active-project selection.
+    Do not use during job execution; execution must rely on runs.context snapshots.
+
+    Returns:
+        Path to project directory, or None if no active project
+    """
     try:
         project_id = get_active_project()
         if project_id:
             project_name = get_active_project_name()
             if project_name:
-                projects_root = get_projects_root()
-                return projects_root / project_name / "output"
-    except Exception:
-        pass
+                return get_projects_root() / project_name
+    except Exception as e:
+        logger.error(f"Failed to get project directory for active project: {e}")
+    return None
+
+
+def get_output_dir() -> Path:
+    """Get the project-specific output directory for the active project.
+
+    WARNING: API/UI-only helper. This depends on global active-project selection.
+    Do not use during job execution; execution must rely on runs.context snapshots.
+    """
+    project_dir = get_project_dir()
+    if project_dir:
+        return project_dir / "output"
     raise RuntimeError("No active project selected. Cannot determine output directory.")
 
 
-# Keep CONFIG_PATH for backward compatibility, but it's now a function call
-CONFIG_PATH = get_config_path()
-SCHEMA_PATH = Path(
-    os.environ.get("CONFIG_SCHEMA_PATH", _core.PROJECT_ROOT / "config_schema.json")
-)
+def get_project_region_name() -> str:
+    """Compatibility helper: return active project's region.name.
+
+    WARNING: API/UI-only helper. Depends on active project selection and reads config.yaml.
+    Do not use during job execution; execution must rely on runs.context snapshots.
+    """
+    cfg = load_user_config()
+    region = getattr(cfg, "region", None)
+    name = getattr(region, "name", None) if region is not None else None
+    return str(name or "").strip() or "default"
 
 
 def load_user_config(config_path: Path = None) -> UserConfig:
@@ -232,23 +351,58 @@ def load_user_config(config_path: Path = None) -> UserConfig:
                         "place"
                     ] = "Turin, Italy"  # Use default instead of empty string
 
+        # Migrate old config format to unified pattern (type: "file" | "service" with service_url)
+        if isinstance(raw, dict):
+            _migrate_config_to_unified_pattern(raw)
+
         cfg = UserConfig(**(raw or {}))
         # Eagerly validate region by constructing it (will raise on invalid)
         try:
             region_dict = cfg.region.model_dump()
-            # If file type, resolve path relative to project directory
-            if region_dict.get("type") == "file" and region_dict.get("file"):
-                file_path = Path(region_dict["file"])
-                if not file_path.is_absolute():
-                    # Resolve relative to project directory (where config.yaml lives)
-                    project_dir = config_path.parent
-                    resolved_path = project_dir / file_path
-                    region_dict["file"] = str(resolved_path)
-
-            RegionFactory.from_settings(region_dict)
+            # Resolve relative region.file paths relative to the config directory (project directory).
+            RegionFactory.from_settings(region_dict, base_dir=config_path.parent)
         except Exception as e:
             logger.error(f"Invalid region configuration: {e}")
             raise
+
+        # Validate + normalize sample_points (if present).
+        # IMPORTANT: resolve paths at config-load time so jobs snapshot absolute paths and do not
+        # need any active-project/path-resolution logic during execution.
+        if (
+            cfg.sample_points is not None
+            and getattr(cfg.sample_points, "type", None) == "file"
+        ):
+            project_dir = config_path.parent
+            sampling_dir = (project_dir / "data" / "sampling").resolve()
+
+            file_val = getattr(cfg.sample_points, "file", None)
+            if not isinstance(file_val, str) or not file_val.strip():
+                raise RuntimeError(
+                    "sample_points.type=file requires a non-empty 'file' path"
+                )
+
+            candidate = Path(file_val)
+            resolved = (
+                candidate if candidate.is_absolute() else (project_dir / candidate)
+            )
+            resolved = resolved.resolve()
+
+            # Enforce convention: sample points must live under <project>/data/sampling/
+            try:
+                _ = resolved.relative_to(sampling_dir)
+            except Exception as e:
+                raise RuntimeError(
+                    "sample_points.file must be located under data/sampling/ "
+                    f"(got: {resolved}, expected under: {sampling_dir})"
+                ) from e
+
+            if not resolved.exists():
+                raise RuntimeError(f"sample_points.file does not exist: {resolved}")
+
+            # Store the resolved absolute path back into the config model so the run snapshot
+            # contains an absolute path.
+            cfg.sample_points.file = str(resolved)
+
         return cfg
     except PydanticValidationError as e:
         logger.error(f"Config validation error in {config_path}:\n{e}")
@@ -288,7 +442,7 @@ def materialize_indicator_defaults(
             data = {}
 
         # Import lazily to avoid heavy imports during normal config loads
-        from ghsci.spatial.indicators.registry import get_indicator, list_indicators
+        from ghsci.spatial.indicators.registry import list_indicators
 
         # Ensure shared namespaces exist with sensible defaults, without overwriting
         shared_defaults = {
@@ -302,7 +456,7 @@ def materialize_indicator_defaults(
                 "cell_size_m": 100,
             },
             "population": {
-                "year": 2025,
+                "year": 2020,
             },
         }
 
@@ -318,15 +472,27 @@ def materialize_indicator_defaults(
 
         indicators_section = data.get("indicators") or {}
 
-        for meta in list_indicators():
-            spec = get_indicator(meta["id"])  # type: ignore[index]
-            if overwrite or spec.id not in indicators_section:
-                indicators_section[spec.id] = spec.params_model().model_dump()
+        for indicator_id, schema in list_indicators().items():
+            if overwrite or indicator_id not in indicators_section:
+                # Use schema.parameters directly (dict of ParameterSchema objects)
+                # Convert ParameterSchema to dict for YAML serialization
+                params_dict = {}
+                if schema.parameters:
+                    for param_name, param_schema in schema.parameters.items():
+                        # Extract default value if available
+                        if (
+                            hasattr(param_schema, "default")
+                            and param_schema.default is not None
+                        ):
+                            params_dict[param_name] = param_schema.default
+                        elif (
+                            isinstance(param_schema, dict) and "default" in param_schema
+                        ):
+                            params_dict[param_name] = param_schema["default"]
+                indicators_section[indicator_id] = params_dict
 
         data["indicators"] = indicators_section
-        config_path.write_text(
-            yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
-        )
+        config_path.write_text(format_config_yaml(data, add_blank_lines=True))
         return config_path
     except Exception as e:
         logger.error(

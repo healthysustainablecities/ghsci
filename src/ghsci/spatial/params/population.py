@@ -6,10 +6,10 @@ from pydantic import BaseModel, Field, conint
 
 
 class PopulationOptions(BaseModel):
-    year: conint(ge=1970, le=2100) = Field(
-        default=2025, description="Population raster year."
+    year: conint(ge=1970, le=2020) = Field(
+        default=2020, description="Population raster year."
     )
-    resolution: Literal["3ss", "9ss"] = Field(
+    resolution: Literal["3ss", "30ss"] = Field(
         default="3ss", description="GHS-POP arc-second resolution."
     )
     dataset: Literal["GHS-POP"] = Field(

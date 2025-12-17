@@ -1,19 +1,13 @@
 """Utility functions for vector tile processing."""
 
-import hashlib
-import math
 from pathlib import Path
-from typing import List, Optional, Tuple, cast
+from typing import Optional
 
 import geopandas as gpd
 import numpy as np
 from fastapi import HTTPException
-from pyproj import Transformer
-from shapely.geometry import box
-from shapely.geometry.base import BaseGeometry
-from shapely.ops import transform as shp_transform
 
-from ghsci.settings import settings
+import ghsci.settings as settings_mod
 from ghsci.settings.loader import get_active_project, get_projects_root
 
 
@@ -23,41 +17,47 @@ def resolve_and_validate_path(path: str) -> Path:
     Uses secure path validation with Path.is_relative_to() to prevent
     path traversal attacks while maintaining allowlist functionality.
     """
-    from ghsci.settings.loader import get_project_output_dir
+    from ghsci.settings.loader import get_output_dir
 
+    project_output_dir: Optional[Path] = None
     try:
-        project_output_dir = get_project_output_dir()
+        project_output_dir = get_output_dir()
     except RuntimeError:
-        # No active project - raise error instead of using fallback
-        raise HTTPException(
-            status_code=400,
-            detail="No active project selected. Please select a project before accessing vector data.",
-        )
+        # No active project: still allow core dirs (working/data) for local workflows/tests.
+        project_output_dir = None
 
     allowlist = [
-        project_output_dir.resolve(),
-        settings.core.data_dir.resolve(),
-        settings.core.working_dir.resolve(),
+        settings_mod.get_settings().core.data_dir.resolve(),
+        settings_mod.get_settings().core.working_dir.resolve(),
     ]
+    if project_output_dir is not None:
+        allowlist.insert(0, project_output_dir.resolve())
 
     # Include active project's root (and common subdirs) in resolution/allowlist
     try:
         from ghsci.settings.loader import get_active_project_name
 
+        # Always include the projects root to allow reading outputs from any project
+        try:
+            projects_root = get_projects_root()
+            allowlist.append(projects_root.resolve())
+        except Exception:
+            pass
+
+        # Prefer active project subdirectories (stricter, but keep root as a broader allowlist)
         active = get_active_project()
         if active:
             project_name = get_active_project_name()
             if project_name:
-                projects_root = get_projects_root()
                 project_root = (projects_root / project_name).resolve()
-            allowlist.extend(
-                [
-                    project_root,
-                    (project_root / "data").resolve(),
-                    (project_root / "output").resolve(),
-                    (project_root / "working").resolve(),
-                ]
-            )
+                allowlist.extend(
+                    [
+                        project_root,
+                        (project_root / "data").resolve(),
+                        (project_root / "output").resolve(),
+                        (project_root / "working").resolve(),
+                    ]
+                )
     except Exception:
         # If project metadata is unavailable, proceed with core dirs only
         pass
@@ -83,7 +83,9 @@ def resolve_and_validate_path(path: str) -> Path:
                 break
         # Fallback: project root relative (useful during dev)
         if resolved is None:
-            trial = (settings.core.PROJECT_ROOT / candidate).resolve()
+            trial = (
+                settings_mod.get_settings().core.project_root / candidate
+            ).resolve()
             if trial.exists():
                 resolved = trial
 
@@ -129,20 +131,53 @@ def etag_matches(if_none_match: Optional[str], etag: str) -> bool:
     return etag in normalized
 
 
-def tile_coordinates_to_lonlat_bounds(
-    zoom: int, tile_x: int, tile_y: int
-) -> Tuple[float, float, float, float]:
-    """Return the WGS84 lon/lat bounds for an XYZ tile."""
-    tiles_per_side = 2**zoom
-    longitude_left = tile_x / tiles_per_side * 360.0 - 180.0
-    longitude_right = (tile_x + 1) / tiles_per_side * 360.0 - 180.0
-    latitude_top = math.degrees(
-        math.atan(math.sinh(math.pi * (1 - 2 * tile_y / tiles_per_side)))
-    )
-    latitude_bottom = math.degrees(
-        math.atan(math.sinh(math.pi * (1 - 2 * (tile_y + 1) / tiles_per_side)))
-    )
-    return (longitude_left, latitude_bottom, longitude_right, latitude_top)
+from .dependencies import require_mvt
+
+
+def create_empty_mvt_tile(
+    zoom: int, tile_x: int, tile_y: int, layer_name: str = "layer"
+) -> bytes:
+    """Create an empty MVT tile for the given tile coordinates.
+
+    MapLibre GL JS expects a valid MVT tile. According to mapbox-vector-tile
+    library documentation, empty tiles should use the dictionary format where
+    keys are layer names.
+
+    Args:
+        zoom: Zoom level
+        tile_x: Tile X coordinate
+        tile_y: Tile Y coordinate
+        layer_name: Name of the layer in the MVT (default: "layer")
+
+    Returns:
+        bytes: Valid empty MVT tile bytes
+    """
+    mvt = require_mvt()
+    import mercantile
+
+    # Get tile bounds for quantize_bounds option
+    west, south, east, north = mercantile.bounds(tile_x, tile_y, zoom)
+
+    # Use the dictionary format expected by mapbox-vector-tile
+    # Key is layer name, value is layer specification
+    tile_specification = {
+        layer_name: {"name": layer_name, "features": []}  # Empty features list
+    }
+
+    # Encode with proper options
+    default_options = {
+        "quantize_bounds": (west, south, east, north),
+        "extents": 4096,
+    }
+
+    try:
+        invalid_handler = getattr(mvt, "encoder").on_invalid_geometry_make_valid
+        if invalid_handler:
+            default_options["on_invalid_geometry"] = invalid_handler
+    except Exception:
+        pass
+
+    return mvt.encode(tile_specification, default_options=default_options)
 
 
 def clean_geodataframe_data(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
@@ -164,55 +199,3 @@ def clean_geodataframe_data(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     except Exception:
         # Fallback to original GeoDataFrame if cleaning fails
         return gdf
-
-
-def select_attributes(
-    gdf: gpd.GeoDataFrame, attributes_to_keep: Optional[List[str]]
-) -> gpd.GeoDataFrame:
-    """Keep only geometry and optionally id plus a whitelist of attributes."""
-    geometry_column = str(gdf.geometry.name)
-    if not attributes_to_keep:
-        cols = []
-        if "id" in gdf.columns:
-            cols.append("id")
-        cols.append(geometry_column)
-        return gdf[cols]
-    cols = [c for c in attributes_to_keep if c in gdf.columns]
-    if "id" in gdf.columns and "id" not in cols:
-        cols.insert(0, "id")
-    if geometry_column not in cols:
-        cols.append(geometry_column)
-    return gdf[cols]
-
-
-def simplify_by_zoom(gdf: gpd.GeoDataFrame, zoom: int) -> gpd.GeoDataFrame:
-    """Simplify geometry more at low zooms to keep tiles light."""
-    # Tunable: at z=0 a coarse tolerance, tapering down as zoom grows
-    base_tolerance = 0.5  # degrees at z=0; adjust with data scale
-    tolerance = base_tolerance / (2 ** max(0, zoom - 2))
-    try:
-        gdf["geometry"] = gdf.geometry.simplify(tolerance, preserve_topology=True)
-        gdf = gdf[~gdf.geometry.is_empty & gdf.geometry.is_valid]
-    except Exception:
-        pass
-    return gdf
-
-
-def transform_bounding_box_to_crs(
-    bounding_box: Tuple[float, float, float, float], from_crs: str, to_crs: str
-) -> Tuple[float, float, float, float]:
-    """Transform bounding box from one CRS to another."""
-    west, south, east, north = bounding_box
-    bounding_box_geometry = box(west, south, east, north)
-    transformer = Transformer.from_crs(from_crs, to_crs, always_xy=True)
-    transformed = shp_transform(transformer.transform, bounding_box_geometry)
-    return transformed.bounds
-
-
-def validate_zoom_level(z: int) -> None:
-    """Validate zoom level against configured limits."""
-    if z < settings.core.vector_tile_minzoom or z > settings.core.vector_tile_maxzoom:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Zoom level {z} out of range [{settings.core.vector_tile_minzoom}, {settings.core.vector_tile_maxzoom}]",
-        )

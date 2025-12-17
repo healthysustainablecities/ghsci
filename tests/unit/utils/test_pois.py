@@ -34,10 +34,8 @@ class TestTagResolution:
         result = _resolve_tags(tags=tags)
         assert result == tags
 
-    @patch("ghsci.spatial.utils.pois.load_config")
-    def test_resolve_tags_none_input(self, mock_config):
+    def test_resolve_tags_none_input(self):
         """Test None input raises error."""
-        mock_config.return_value.osm.pois_file = None
         with pytest.raises(ValueError, match="No tags provided"):
             _resolve_tags()
 
@@ -46,13 +44,11 @@ class TestTagResolution:
         with pytest.raises(AttributeError):  # _validate_tag_dictionary will raise this
             _resolve_tags(tags=123)
 
-    @patch("ghsci.spatial.utils.pois.load_config")
-    def test_resolve_tags_config_default(self, mock_config):
-        """Test config default loading."""
-        mock_config.return_value.osm.pois_file = "test.csv"
+    def test_resolve_tags_config_default(self):
+        """Test config default loading via tags_file."""
         with patch("ghsci.spatial.utils.pois.load_tags_from_csv") as mock_load:
             mock_load.return_value = {"amenity": "restaurant"}
-            result = _resolve_tags()
+            result = _resolve_tags(tags_file="test.csv")
             assert result == {"amenity": "restaurant"}
 
 
@@ -372,7 +368,7 @@ class TestExtractPOIsFromDuckDB:
 class TestExtractPOIsFromOverpass:
     """Test extract_pois_from_overpass function."""
 
-    @patch("ghsci.spatial.utils.pois.load_osmnx_features")
+    @patch("ghsci.spatial.datasources.osmnx_loaders.load_osmnx_features")
     def test_extract_pois_from_overpass_place(self, mock_load_features):
         """Test Overpass extraction with place name."""
         mock_load_features.return_value = gpd.GeoDataFrame(
@@ -386,7 +382,7 @@ class TestExtractPOIsFromOverpass:
         assert len(result) == 1
         mock_load_features.assert_called_once()
 
-    @patch("ghsci.spatial.utils.pois.load_osmnx_features")
+    @patch("ghsci.spatial.datasources.osmnx_loaders.load_osmnx_features")
     def test_extract_pois_from_overpass_bbox(self, mock_load_features):
         """Test Overpass extraction with bounding box."""
         mock_load_features.return_value = gpd.GeoDataFrame(
@@ -415,7 +411,7 @@ class TestExtractPOIsFromOverpass:
 class TestExtractPOIsFromPBF:
     """Test extract_pois_from_pbf function."""
 
-    @patch("ghsci.spatial.utils.pois.load")
+    @patch("ghsci.spatial.datasources.core.load")
     @patch("ghsci.spatial.utils.pois.create_backend")
     def test_extract_pois_from_pbf_basic(self, mock_create_backend, mock_load):
         """Test PBF extraction."""

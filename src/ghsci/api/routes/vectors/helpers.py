@@ -7,21 +7,13 @@ to reduce code duplication and improve maintainability.
 import hashlib
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional
 
-from fastapi import HTTPException
-from fastapi.responses import JSONResponse
+from fastapi import HTTPException, Request
 
-from ghsci.settings import settings
+import ghsci.settings as settings_mod
 
 logger = logging.getLogger(__name__)
-
-
-def parse_keep_parameter(keep: Optional[str]) -> Optional[List[str]]:
-    """Parse comma-separated keep parameter into list of strings."""
-    if not keep:
-        return None
-    return [attr.strip() for attr in keep.split(",") if attr.strip()]
 
 
 def resolve_crs_parameter(crs: str, target_crs: Optional[str]) -> str:
@@ -45,7 +37,9 @@ def generate_etag(cache_key: str) -> str:
 def create_cache_headers(etag: str, cache_ttl: Optional[int] = None) -> Dict[str, str]:
     """Create standard cache headers."""
     if cache_ttl is None:
-        cache_ttl = getattr(settings.core, "vector_tile_ttl_seconds", 300)
+        cache_ttl = getattr(
+            settings_mod.get_settings().core, "vector_tile_ttl_seconds", 300
+        )
 
     return {
         "ETag": f'"{etag}"',
@@ -57,6 +51,8 @@ def create_tile_headers(etag: str, cache_ttl: Optional[int] = None) -> Dict[str,
     """Create headers for tile responses."""
     headers = create_cache_headers(etag, cache_ttl)
     headers["Content-Type"] = "application/vnd.mapbox-vector-tile"
+    # Help shared caches choose the right compressed variant
+    headers["Vary"] = "Accept-Encoding"
     return headers
 
 
@@ -77,23 +73,6 @@ def handle_service_error(error: Exception, operation: str, **context: Any) -> No
     raise HTTPException(status_code=400, detail=f"Failed to {operation}: {error}")
 
 
-def create_error_response(message: str, status_code: int = 500) -> JSONResponse:
-    """Create standardized error response."""
-    return JSONResponse(content={"error": message}, status_code=status_code)
-
-
-def validate_bounding_box_parameters(
-    west: Optional[float],
-    south: Optional[float],
-    east: Optional[float],
-    north: Optional[float],
-) -> bool:
-    """Validate that all bbox parameters are provided together."""
-    bbox_params = [west, south, east, north]
-    provided = [p for p in bbox_params if p is not None]
-    return len(provided) == 0 or len(provided) == 4
-
-
 def get_configured_thread_pool_executor():
     """Get configured thread pool executor for async operations.
 
@@ -104,9 +83,50 @@ def get_configured_thread_pool_executor():
 
     # Use a singleton pattern to share the executor across all instances
     if not hasattr(get_configured_thread_pool_executor, "_executor"):
-        max_workers = getattr(settings.core, "vector_tile_max_workers", 4)
+        max_workers = getattr(
+            settings_mod.get_settings().core, "vector_tile_max_workers", 4
+        )
         get_configured_thread_pool_executor._executor = ThreadPoolExecutor(
             max_workers=max_workers, thread_name_prefix="vector-tile"
         )
 
     return get_configured_thread_pool_executor._executor
+
+
+def should_bypass_cache(request: Request, no_cache: bool = False) -> bool:
+    """Determine if cache should be bypassed based on request headers and parameter.
+
+    Checks for cache bypass indicators in:
+    - Query parameter: no_cache
+    - Cache-Control header: no-cache, no-store, max-age=0
+    - Pragma header: no-cache
+    - Custom headers: X-No-Cache, X-Bypass-Cache
+
+    Args:
+        request: FastAPI Request object
+        no_cache: Query parameter value for no_cache
+
+    Returns:
+        True if cache should be bypassed, False otherwise
+    """
+    if no_cache:
+        return True
+
+    # Check Cache-Control header
+    cc = (request.headers.get("cache-control") or "").lower()
+    if any(s in cc for s in ("no-cache", "no-store", "max-age=0")):
+        return True
+
+    # Check Pragma header
+    pragma = (request.headers.get("pragma") or "").lower()
+    if "no-cache" in pragma:
+        return True
+
+    # Check custom bypass headers
+    bypass_header = (
+        request.headers.get("x-no-cache") or request.headers.get("x-bypass-cache") or ""
+    ).lower()
+    if bypass_header in ("1", "true", "yes"):
+        return True
+
+    return False

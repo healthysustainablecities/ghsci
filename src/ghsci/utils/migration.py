@@ -1,9 +1,10 @@
 import logging
 from pathlib import Path
 
-import duckdb
-
 logger = logging.getLogger(__name__)
+
+
+from ghsci.db.conn import db_manager
 
 
 def run_migrations(db_path: Path, migrations_dir: Path):
@@ -11,7 +12,11 @@ def run_migrations(db_path: Path, migrations_dir: Path):
     Apply all .sql files in migrations_dir to the DuckDB database at db_path.
     Track applied migrations in the schema_migrations table.
     """
-    conn = duckdb.connect(str(db_path))
+    if not db_manager.is_initialized:
+        logger.info("Initializing database for migration...")
+        db_manager.initialize()
+
+    conn = db_manager.get_connection()
     try:
         # Ensure schema_migrations table exists
         conn.execute(
@@ -42,4 +47,5 @@ def run_migrations(db_path: Path, migrations_dir: Path):
             )
             logger.info(f"Migration {version} applied.")
     finally:
-        conn.close()
+        # Do not close shared connection; manager handles lifecycle
+        pass

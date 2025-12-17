@@ -193,6 +193,8 @@ async def _crop(
     try:
         # Load region using RegionFactory
         region_dict = region_config.model_dump()
+        # NOTE: pass base_dir if relative region.file paths must be supported here.
+        # In deterministic job execution, prefer absolute paths or use run_context to resolve.
         region = RegionFactory.from_settings(region_dict)
 
         log_func(f"Loaded region boundary: {region.name} (CRS: {region.crs})", "info")

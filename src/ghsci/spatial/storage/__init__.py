@@ -19,16 +19,6 @@ from .backends import (
     StorageBackend,
     StorageError,
 )
-from .connection_manager import (
-    ConnectionPool,
-    close_all_connections,
-    close_connection,
-    configure_connection,
-    connection_context,
-    execute_read,
-    execute_write,
-    get_connection,
-)
 from .registry import BackendRegistry
 from .registry import create_backend as create
 from .registry import get_backend
@@ -109,12 +99,4 @@ __all__ = [
     "create",
     "list",
     "store_place_network",
-    "ConnectionPool",
-    "configure_connection",
-    "get_connection",
-    "close_connection",
-    "close_all_connections",
-    "execute_write",
-    "execute_read",
-    "connection_context",
 ]

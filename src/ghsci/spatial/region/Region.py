@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Optional, Tuple, Union
+from typing import Any, Dict, Optional, Tuple, Union
 
 import geopandas as gpd
 import numpy as np
@@ -241,6 +241,31 @@ class Region:
         """Bounding box as dictionary with CRS."""
         minx, miny, maxx, maxy = self._gdf.total_bounds
         return {"minx": minx, "miny": miny, "maxx": maxx, "maxy": maxy, "crs": self.crs}
+
+    def to_serializable_dict(self, *, precision: int = 7) -> Dict[str, Any]:
+        """
+        Produce a deterministic, JSON-serializable snapshot of the region.
+
+        Args:
+            precision: Number of decimal places to use for numeric values.
+
+        Returns:
+            Dictionary containing stable region attributes suitable for hashing.
+        """
+        bounds = [round(float(coord), precision) for coord in self.bounds]
+        centroid = self.centroid
+        centroid_coords = [
+            round(float(centroid.x), precision),
+            round(float(centroid.y), precision),
+        ]
+
+        return {
+            "name": self.name,
+            "crs": self.crs,
+            "bounds": bounds,
+            "centroid": centroid_coords,
+            "area_sq_m": round(float(self.area), max(0, precision - 1)),
+        }
 
     def __repr__(self) -> str:
         """String representation."""

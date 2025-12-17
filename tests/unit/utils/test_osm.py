@@ -16,7 +16,7 @@ from ghsci.spatial.utils.osm import store_pbf, store_place
 class TestOSMUtils:
     """Test OSM utilities functionality."""
 
-    @patch("ghsci.spatial.utils.osm.load")
+    @patch("ghsci.spatial.datasources.core.load")
     def test_store_pbf_single(self, mock_load):
         """Test storing PBF to DuckDB with single table strategy."""
         # Create a proper GeoDataFrame mock that can be stored in DuckDB
@@ -42,7 +42,7 @@ class TestOSMUtils:
         assert result["rows"] == 2
         assert "osm_features" in result["summary"]["tables"]
 
-    @patch("ghsci.spatial.utils.osm.load")
+    @patch("ghsci.spatial.datasources.core.load")
     def test_store_pbf_split_by_type(self, mock_load):
         """Test storing PBF to DuckDB with split by type strategy."""
         # Create a GeoDataFrame with multiple geometry types
@@ -75,7 +75,7 @@ class TestOSMUtils:
         with pytest.raises(FileNotFoundError, match="PBF file not found"):
             store_pbf(pbf_path="nonexistent.osm.pbf")
 
-    @patch("ghsci.spatial.utils.osm.load")
+    @patch("ghsci.spatial.datasources.core.load")
     def test_store_pbf_empty_data(self, mock_load):
         """Test handling of empty OSM data."""
         # Mock empty data
@@ -93,7 +93,7 @@ class TestOSMUtils:
         assert result["tables"] == {}
         assert result["rows"] == 0
 
-    @patch("ghsci.spatial.utils.osm.load")
+    @patch("ghsci.spatial.datasources.core.load")
     def test_store_place_single(self, mock_load):
         """Test storing place data to DuckDB with single table strategy."""
         # Create a proper GeoDataFrame mock
@@ -116,7 +116,7 @@ class TestOSMUtils:
         assert result["tables"]["osm_features"] == 2
         assert result["rows"] == 2
 
-    @patch("ghsci.spatial.utils.osm.load")
+    @patch("ghsci.spatial.datasources.core.load")
     def test_store_place_dict_input(self, mock_load):
         """Test storing place data when load returns a dict of GeoDataFrames."""
         # Create multiple GeoDataFrames for different feature types
@@ -153,7 +153,7 @@ class TestOSMUtils:
         assert result["rows"] == 2
 
     @patch("pathlib.Path.exists", return_value=True)
-    @patch("ghsci.spatial.utils.osm.load")
+    @patch("ghsci.spatial.datasources.core.load")
     def test_store_pbf_invalid_strategy(self, mock_load, mock_exists):
         """Test that invalid strategy raises ValueError."""
         # Mock a valid GeoDataFrame
@@ -169,7 +169,7 @@ class TestOSMUtils:
         with pytest.raises(ValueError, match="Unknown strategy"):
             store_pbf(pbf_path="test.osm.pbf", strategy="invalid_strategy")
 
-    @patch("ghsci.spatial.utils.osm.load")
+    @patch("ghsci.spatial.datasources.core.load")
     def test_store_place_invalid_strategy(self, mock_load):
         """Test that invalid strategy raises ValueError."""
         # Mock a valid GeoDataFrame

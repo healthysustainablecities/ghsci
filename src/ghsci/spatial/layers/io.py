@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import geopandas as gpd  # type: ignore
+
+from ghsci.api.models import DataType, OutputArtifact
 
 from .core import Layer
 from .factory import as_layer
@@ -147,6 +149,207 @@ def save_layer(
     raise ValueError(
         f"Unsupported format or data type for save_layer: fmt={fmt}, type={type(data)}"
     )
+
+
+def save_any(
+    data: Any,
+    out_dir: str | Path,
+    *,
+    basename: str = "result",
+    overwrite: bool = True,
+    prefer_cog: bool = True,
+) -> Dict[str, str]:
+    """
+    Save a raw indicator result object to disk and return an outputs mapping.
+
+    This is a lightweight, reuse-friendly writer intended for job outputs.
+
+
+    Supported (best-effort):
+    - GeoDataFrame -> parquet
+    - xarray DataArray with rioxarray -> GeoTIFF (optionally COG best-effort)
+    - NetworkX graph -> edges parquet (best-effort), else JSON fallback
+    - JSON-serializable -> JSON fallback
+    """
+    out_path = Path(out_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+
+    outputs: Dict[str, str] = {}
+
+    # 1) Vector (GeoDataFrame)
+    try:
+        if isinstance(data, gpd.GeoDataFrame):
+            pq_path = out_path / f"{basename}.parquet"
+            if pq_path.exists() and overwrite:
+                pq_path.unlink()
+
+            print(f"Saving GeoDataFrame to parquet: {pq_path}, data: {data}")
+            data.to_parquet(pq_path)
+            outputs["parquet"] = str(pq_path)
+            return outputs
+    except Exception as e:
+        logger.warning("save_any: failed to write GeoDataFrame parquet: %s", e)
+
+    # 2) Raster (xarray DataArray with rioxarray)
+    try:
+        import xarray as xr  # type: ignore
+
+        if isinstance(data, xr.DataArray) and hasattr(data, "rio"):
+            tif_path = out_path / f"{basename}.tif"
+            tmp_path = out_path / f"{basename}.tmp.tif"
+            if overwrite:
+                try:
+                    tif_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
+
+            # Write a baseline GeoTIFF first
+            data.rio.to_raster(str(tmp_path))
+
+            # Best-effort: convert to COG if requested and deps available
+            if prefer_cog:
+                try:
+                    from rio_cogeo.cogeo import cog_translate  # type: ignore
+                    from rio_cogeo.profiles import cog_profiles  # type: ignore
+
+                    profile = cog_profiles.get("deflate")
+                    profile.update({"blocksize": 512})
+                    cog_translate(
+                        str(tmp_path),
+                        str(tif_path),
+                        dst_kwargs=profile,
+                        overview_resampling="average",
+                        in_memory=False,
+                        quiet=True,
+                    )
+                    try:
+                        tmp_path.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                except Exception:
+                    # Fall back to the baseline GeoTIFF
+                    try:
+                        tmp_path.replace(tif_path)
+                    except Exception:
+                        pass
+            else:
+                try:
+                    tmp_path.replace(tif_path)
+                except Exception:
+                    pass
+
+            if tif_path.exists():
+                outputs["geotiff"] = str(tif_path)
+                return outputs
+    except Exception as e:
+        logger.warning("save_any: failed to write raster output: %s", e)
+
+    # 3) NetworkX graph -> edges parquet (best-effort), else JSON fallback
+    try:
+        import networkx as nx  # type: ignore
+
+        if isinstance(data, (nx.MultiGraph, nx.MultiDiGraph, nx.Graph, nx.DiGraph)):
+            try:
+                import osmnx as ox  # type: ignore
+
+                edges_gdf = ox.graph_to_gdfs(data, nodes=False, edges=True)  # type: ignore[union-attr]
+                if edges_gdf.crs is None:
+                    edges_gdf.set_crs("EPSG:4326", inplace=True)
+
+                # Ensure parquet-friendly scalars
+                non_geom_cols = [c for c in edges_gdf.columns if c != "geometry"]
+
+                def _stringify(val: Any):
+                    if isinstance(val, (list, tuple)):
+                        return ",".join(str(v) for v in val)
+                    return str(val) if val is not None else None
+
+                for col in non_geom_cols:
+                    edges_gdf[col] = edges_gdf[col].apply(_stringify)
+
+                edges_gdf = edges_gdf[edges_gdf.geometry.is_valid]
+                edges_path = out_path / f"{basename}_edges.parquet"
+                if edges_path.exists() and overwrite:
+                    edges_path.unlink()
+                edges_gdf.to_parquet(edges_path)
+                if edges_path.exists():
+                    outputs["edges_parquet"] = str(edges_path)
+                    return outputs
+            except Exception as e:
+                logger.warning(
+                    "save_any: failed to write edges parquet for graph: %s", e
+                )
+
+            # JSON fallback for graphs
+            try:
+                from networkx.readwrite import json_graph  # type: ignore
+
+                payload = json_graph.node_link_data(data)
+            except Exception:
+                payload = {"error": "graph_serialization_failed"}
+
+            json_path = out_path / f"{basename}.json"
+            if json_path.exists() and overwrite:
+                json_path.unlink()
+            json_path.write_text(json.dumps(payload, default=str))
+            outputs["json"] = str(json_path)
+            return outputs
+    except Exception:
+        # networkx not available; fall through to generic JSON
+        pass
+
+    # 4) Generic JSON fallback
+    try:
+        json_path = out_path / f"{basename}.json"
+        if json_path.exists() and overwrite:
+            json_path.unlink()
+        json_path.write_text(json.dumps(data, default=str))
+        outputs["json"] = str(json_path)
+        return outputs
+    except Exception as e:
+        raise RuntimeError(f"save_any: failed to save result object: {e}") from e
+
+
+def write_job_outputs(
+    *,
+    data: Any,
+    dest_dir: str | Path,
+    basename: str,
+    kind: DataType,
+    overwrite: bool = True,
+    prefer_cog: bool = True,
+) -> List[OutputArtifact]:
+    """Industry-standard job output writer.
+
+    - Takes a final destination directory (no path derivation here).
+    - Returns explicit OutputArtifact objects (kind/format/ext/path).
+    """
+    out_dir = Path(dest_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    outputs = save_any(
+        data, out_dir, basename=basename, overwrite=overwrite, prefer_cog=prefer_cog
+    )
+    artifacts: List[OutputArtifact] = []
+    for fmt, p in (outputs or {}).items():
+        if not p:
+            continue
+        ext = Path(p).suffix.lstrip(".") or "unknown"
+        artifacts.append(
+            OutputArtifact(
+                kind=kind,
+                format=str(fmt),
+                ext=ext,
+                path=str(p),
+                mime=None,
+                metadata={},
+            )
+        )
+    return artifacts
 
 
 def load_layer(

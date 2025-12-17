@@ -9,9 +9,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ghsci.api.routes import indicators, jobs, projects, results
@@ -19,7 +18,7 @@ from ghsci.api.routes import settings as settings_router
 from ghsci.api.routes import sse, status, tiles
 from ghsci.api.routes.geocoding import router as geocoding_router
 from ghsci.api.services.job_runner import job_runner
-from ghsci.settings import settings
+from ghsci.api.services.task_scheduler import TaskScheduler
 from ghsci.settings.example_defaults import initialize_example_project
 from ghsci.utils.migration import run_migrations
 
@@ -49,9 +48,26 @@ async def _await_with_timeout(coro, label: str, timeout: float = 5.0) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    settings.user.ensure_directories()
-    run_migrations(settings.core.db_url, settings.core.migrations_dir)
-    run_migrations(settings.core.db_jobs_url, settings.core.migrations_dir)
+    logger = logging.getLogger(__name__)
+
+    # Import settings inside lifespan to avoid circular imports during module initialization
+    import ghsci.settings as settings_mod
+
+    state = settings_mod.get_settings()
+    state.user.ensure_directories()
+
+    # Verify database connections are working (lazy initialization via get_connection)
+    logger.info("Verifying database connections...")
+    from ghsci.db.conn import execute_read
+
+    try:
+        execute_read("SELECT 1 AS health_check")
+        logger.info("Database connections verified successfully")
+    except Exception as e:
+        logger.error(f"Database connection health check failed: {e}")
+        raise
+
+    run_migrations(state.core.db_url, state.core.migrations_dir)
 
     # Initialize example project on first launch (guarded by env)
     if os.getenv("GHSCI_INIT_EXAMPLE", "true").lower() in ("1", "true", "yes"):
@@ -60,8 +76,26 @@ async def lifespan(app: FastAPI):
     # Explicitly mark server as not shutting down on startup
     app.state.is_shutting_down = False
 
+    # Initialize shared GeocodingService (fail fast if misconfigured)
+    try:
+        from ghsci.services.geocoding.nominatim_client import GeocodingService
+
+        app.state.geocoding_service = GeocodingService()
+    except Exception:
+        logger = logging.getLogger(__name__)
+        logger.exception("Failed to initialize GeocodingService")
+        raise
+
     # Start job runner before serving requests
     await job_runner.start()
+
+    # Start global task scheduler (Stage 1 DAG)
+    try:
+        app.state.task_scheduler = TaskScheduler()
+        await app.state.task_scheduler.start()
+    except Exception:
+        logger.exception("Failed to start TaskScheduler")
+        raise
 
     yield
 
@@ -70,74 +104,28 @@ async def lifespan(app: FastAPI):
 
     # Stop job runner (time-bounded)
     try:
+        # Stop scheduler first to prevent new enqueues during shutdown
+        try:
+            sched = getattr(app.state, "task_scheduler", None)
+            if sched is not None:
+                await _await_with_timeout(
+                    sched.stop(), "task-scheduler.stop", timeout=5.0
+                )
+        except Exception:
+            logging.getLogger(__name__).exception("shutdown: task-scheduler.stop error")
+
         await _await_with_timeout(job_runner.stop(), "job-runner.stop", timeout=5.0)
     except Exception:
         # Best-effort: do not fail shutdown
         logging.getLogger(__name__).exception("shutdown: job-runner.stop fatal error")
 
-    # Shutdown event bus/SSE (time-bounded) to clean up streaming subscribers
-    try:
-        from ghsci.api.services.event_bus import event_bus
-
-        await _await_with_timeout(
-            event_bus.shutdown(), "event-bus.shutdown", timeout=5.0
-        )
-    except Exception:
-        logging.getLogger(__name__).exception(
-            "shutdown: event-bus.shutdown fatal error"
-        )
-
-    # Shutdown executors (cancel futures, do not wait)
-    try:
-        try:
-            from ghsci.api.services.job_executor import get_executor  # type: ignore
-        except ImportError:
-            # Accessor not provided; treat as no executor in use
-            get_executor = lambda: None  # type: ignore
-
-        exec_ = get_executor()  # type: ignore
-        if exec_ is not None:
-            start_ts = _log_shutdown_step_start("executor.shutdown")
-            exec_.shutdown(wait=False, cancel_futures=True)
-            _log_shutdown_step_end("executor.shutdown", start_ts)
-    except Exception:
-        logging.getLogger(__name__).exception("shutdown: executor.shutdown error")
-
     # Close DB connections/pools
     try:
-        # Optional diagnostics before/after close
-        stats_before = None
-        try:
-            from ghsci.spatial.storage.connection_manager import (
-                get_stats,  # type: ignore
-            )
-
-            stats_before = get_stats()
-            logging.getLogger(__name__).info(
-                f"shutdown: db.stats before close: {stats_before}"
-            )
-        except Exception:
-            # get_stats may not exist; continue
-            pass
-
-        from ghsci.spatial.storage.connection_manager import close_all_connections
+        from ghsci.db.conn import db_manager
 
         start_ts = _log_shutdown_step_start("db.close_all")
-        close_all_connections()
+        db_manager.close()
         _log_shutdown_step_end("db.close_all", start_ts)
-
-        try:
-            if stats_before is not None and "open" in stats_before:
-                from ghsci.spatial.storage.connection_manager import (
-                    get_stats,  # type: ignore
-                )
-
-                stats_after = get_stats()
-                logging.getLogger(__name__).info(
-                    f"shutdown: db.stats after close: {stats_after}"
-                )
-        except Exception:
-            pass
     except Exception:
         logging.getLogger(__name__).exception("shutdown: db.close_all error")
 
@@ -162,27 +150,75 @@ async def lifespan(app: FastAPI):
     except Exception:
         pass
 
+    # Close shared GeocodingService
+    try:
+        svc = getattr(app.state, "geocoding_service", None)
+        if svc is not None:
+            await _await_with_timeout(svc.aclose(), "geocoding.close", timeout=5.0)
+    except Exception:
+        logging.getLogger(__name__).exception("shutdown: geocoding.close error")
 
+
+# Create app with minimal config to avoid circular imports during module initialization
 app = FastAPI(
     title="GHSCI API",
     description="Geospatial Health and Sustainability City Indicators API",
-    version=settings.core.api_version,
+    version="0.1.0",  # Will be overridden by settings during startup if needed
     lifespan=lifespan,
     docs_url="/docs",  # Swagger UI (default)
     redoc_url="/redoc",  # Redoc UI
 )
 
-# CORS middleware
+# CORS middleware - use permissive defaults during initialization
+# Actual settings will be applied during lifespan startup
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.core.cors_origins,
+    allow_origins=[
+        "http://localhost:3000",
+        "http://localhost:3001",
+        "http://localhost:3004",
+        "http://localhost:3006",
+        "http://localhost:5173",
+        "null",
+    ],
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
-# Enable gzip for compressible responses (e.g., JSON like /tiles/info). Images are skipped automatically by clients.
-app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+class StripBodyHeadersForBodylessStatusMiddleware:
+    """Ensure 304/204 responses never carry Content-Length/Encoding or body."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        status_holder = {"status": None}
+
+        async def send_wrapper(message):
+            if message.get("type") == "http.response.start":
+                status = message.get("status", 200)
+                status_holder["status"] = status
+                if status in (304, 204):
+                    headers = message.get("headers") or []
+                    headers = [
+                        (k, v)
+                        for (k, v) in headers
+                        if k.lower() not in (b"content-length", b"content-encoding")
+                    ]
+                    message["headers"] = headers
+            elif message.get("type") == "http.response.body":
+                if status_holder["status"] in (304, 204):
+                    message["body"] = b""
+                    message["more_body"] = False
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
 
 
 class ConnectionCloseOnShutdownMiddleware:
@@ -260,6 +296,8 @@ class ShutdownGateASGIMiddleware:
 app.add_middleware(ConnectionCloseOnShutdownMiddleware)
 # Add SSE shutdown gate as outermost
 app.add_middleware(ShutdownGateASGIMiddleware)
+# Ensure bodyless responses remain bodyless and without entity headers
+app.add_middleware(StripBodyHeadersForBodylessStatusMiddleware)
 
 # Include routers
 app.include_router(status, prefix="/api/v1", tags=["status"])
@@ -269,56 +307,109 @@ app.include_router(results, prefix="/api/v1", tags=["results"])
 app.include_router(settings_router, prefix="/api/v1", tags=["settings"])
 app.include_router(sse, prefix="/api/v1/sse", tags=["sse"])
 app.include_router(projects, prefix="/api/v1", tags=["projects"])
+try:
+    from ghsci.api.routes.projects import admin as admin_projects
+
+    app.include_router(admin_projects, prefix="/api/v1")
+except Exception:
+    pass
 app.include_router(tiles, prefix="/api/v1", tags=["tiles"])
 app.include_router(geocoding_router, tags=["geocoding"])
+from ghsci.api.routes.mvt import router as mvt_router
 from ghsci.api.routes.vectors import router as vectors_router
 
 app.include_router(vectors_router, prefix="/api/v1", tags=["vectors"])
+app.include_router(mvt_router, prefix="/api/v1", tags=["mvt"])
 
-# Unified exception handler for consistent error responses
-from ghsci.api.models import ErrorResponse
+# Unified exception handlers for consistent error responses
+from ghsci.api.models import HTTP_STATUS_TO_ERROR_CODE
 
 
 @app.exception_handler(HTTPException)
-async def http_exception_handler(request, exc: HTTPException):
+async def http_exception_handler(request: Request, exc: HTTPException):
+    """Handle HTTPException with ErrorResponse format."""
+    # For statuses that must not include a response body, return empty body
+    if exc.status_code in (304, 204, 205):
+        # Preserve any headers provided on the exception (e.g., ETag, Cache-Control)
+        headers = exc.headers or {}
+        # Remove any content-type if present since there's no body
+        headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
+        return Response(status_code=exc.status_code, content=b"", headers=headers)
+
+    code = HTTP_STATUS_TO_ERROR_CODE.get(exc.status_code, "ERROR")
+
+    # Preserve detail string as-is
+    detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+
+    error_response = {
+        "code": code,
+        "message": detail,
+    }
+    # Preserve any headers supplied with the HTTPException (e.g., WWW-Authenticate, Retry-After)
     return JSONResponse(
-        status_code=exc.status_code,
-        content=ErrorResponse(detail=exc.detail).model_dump(),
+        status_code=exc.status_code, content=error_response, headers=exc.headers
     )
 
 
 @app.exception_handler(RequestValidationError)
-async def validation_exception_handler(request, exc: RequestValidationError):
-    return JSONResponse(
-        status_code=422,
-        content=ErrorResponse(
-            detail="Validation error", code="VALIDATION"
-        ).model_dump(),
-    )
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """Handle Pydantic validation errors with structured error format."""
+    errors = []
+    try:
+        for err in exc.errors():
+            # Extract field name from location tuple
+            loc_parts = [
+                str(p) for p in err.get("loc", []) if p not in ("body", "root")
+            ]
+            field = ".".join(loc_parts) if loc_parts else "unknown"
+            msg = err.get("msg", "Invalid value")
+            errors.append({"field": field, "message": msg})
+    except Exception:
+        # If error parsing fails, provide generic response
+        errors = []
+
+    error_response = {
+        "code": "VALIDATION_ERROR",
+        "message": "Request validation failed",
+    }
+    if errors:
+        error_response["errors"] = errors
+
+    return JSONResponse(status_code=422, content=error_response)
+
+
+@app.exception_handler(Exception)
+async def general_exception_handler(request: Request, exc: Exception):
+    """Global exception handler for unhandled exceptions."""
+    log = logging.getLogger(__name__)
+    log.error(f"Unhandled exception: {type(exc).__name__}")
+    log.error(f"Exception message: {str(exc)}")
+    import traceback
+
+    log.error(f"Traceback: {traceback.format_exc()}")
+
+    error_response = {
+        "code": "INTERNAL_ERROR",
+        "message": "Internal server error - check logs for details",
+    }
+    return JSONResponse(status_code=500, content=error_response)
 
 
 # Serve output directory as static rasters (HTTP range requests supported by Starlette)
-# Note: This will serve from the active project's output directory
-from ghsci.settings.loader import get_project_output_dir
+# Note: Mount a placeholder during module initialization to avoid circular imports
+# The actual output directory will be resolved during request handling
+from pathlib import Path
 
-try:
-    project_output_dir = get_project_output_dir()
-    app.mount(
-        "/api/v1/static/rasters",
-        StaticFiles(directory=project_output_dir, html=False),
-        name="rasters",
-    )
-except RuntimeError:
-    # No active project - mount a placeholder directory
-    from pathlib import Path
+placeholder_dir = Path("/tmp/ghsci_placeholder_rasters")
+placeholder_dir.mkdir(exist_ok=True)
+app.mount(
+    "/api/v1/static/rasters",
+    StaticFiles(directory=placeholder_dir, html=False),
+    name="rasters",
+)
 
-    placeholder_dir = Path("/tmp/ghsci_no_project")
-    placeholder_dir.mkdir(exist_ok=True)
-    app.mount(
-        "/api/v1/static/rasters",
-        StaticFiles(directory=placeholder_dir, html=False),
-        name="rasters",
-    )
+# TODO: Consider remounting with actual project output directory during lifespan startup
+# if dynamic project-based static file serving is required
 
 
 class StaticRasterCacheMiddleware:

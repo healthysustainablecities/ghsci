@@ -1,101 +1,144 @@
 """Projects API endpoints."""
 
-import hashlib
+import logging
 import os
+import shutil
 import uuid
 from pathlib import Path
 from typing import List
+from urllib.parse import quote
 
+import yaml
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.responses import Response
 
-from ghsci.api.exceptions import NotFoundError
-from ghsci.api.models import FilesystemProject, ProjectCreateRequest, SimpleResponse
-from ghsci.settings.example_defaults import (
-    EXAMPLE_PROJECT_NAME,
-    ensure_example_data,
-    is_example_project,
+from ghsci.api.models import (
+    BoundsProjectRegionInput,
+    BoundsResponse,
+    ProjectCreateInput,
+    ProjectCreateRequest,
+    ProjectResponse,
+    ProjectSummary,
+    SimpleResponse,
 )
+from ghsci.api.services.projects_service import ProjectsService
+from ghsci.api.utils.names import is_safe_child, safe_path_component
+from ghsci.settings.example_defaults import ensure_example_data, is_example_project
 from ghsci.settings.loader import (
-    get_active_project,
+    get_active_project_name,
     get_projects_root,
     set_active_project,
 )
+from ghsci.utils.paths import project_relative
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
+admin = APIRouter(prefix="/admin", tags=["admin"])
 
 
 @router.get(
     "/projects",
-    response_model=List[FilesystemProject],
-    summary="List filesystem projects",
-    description="Lists projects found under projects_root that contain a config.yaml.",
+    response_model=List[ProjectSummary],
+    summary="List projects (DB source of truth)",
+    description="Lists projects from the database.",
 )
-async def list_projects() -> List[FilesystemProject]:
-    import duckdb
-
-    from ghsci.settings.core_config import CoreConfig
-
-    root = get_projects_root()
-    items = []
+async def list_projects() -> List[ProjectSummary]:
     try:
-        if not root.exists():
-            raise HTTPException(
-                status_code=500, detail=f"Projects root not found: {root}"
-            )
-
-        # Get project IDs from database using direct connection
-        from ghsci.settings import get_settings
-
-        settings = get_settings()
-        db_path = str(settings.core.db_url)
-        conn = duckdb.connect(db_path)
-        projects_db = conn.execute("SELECT id, name FROM projects").fetchall()
-        conn.close()
-
-        project_map = {}
-        for row in projects_db:
-            project_map[row[1]] = str(row[0])  # Map name to ID
-
-        for child in sorted(root.iterdir()):
-            if child.is_dir():
-                cfg = child / "config.yaml"
-                if cfg.exists():
-                    project_id = project_map.get(child.name, "unknown")
-                    items.append(
-                        {"id": project_id, "name": child.name, "configPath": str(cfg)}
-                    )
+        async with ProjectsService() as svc:
+            rows = await svc.list_projects_db()
+            return [ProjectSummary(**row) for row in rows]
     except Exception as e:
-        raise HTTPException(
-            status_code=500, detail=f"Failed to list filesystem projects: {e}"
-        )
-    return [FilesystemProject(**item) for item in items]
+        raise HTTPException(status_code=500, detail=f"Failed to list projects: {e}")
 
 
 @router.post(
     "/projects",
     status_code=status.HTTP_201_CREATED,
+    response_model=ProjectResponse,
     summary="Create a new filesystem project",
     description="Creates a new project directory and optionally a config.yaml template.",
 )
-async def create_project(request: ProjectCreateRequest):
+async def create_project(
+    request: ProjectCreateInput, response: Response
+) -> ProjectResponse:
+    logger.info("Creating project '%s'", request.name)
+
     try:
-        # Check for duplicate name in database first
-        from ghsci.api.services.projects_service import ProjectsService
+        # Validate config and region
+        if not request.config or "region" not in request.config:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Config must contain a region configuration",
+            )
+
+        # Build internal request model expected by service
+        internal_req = ProjectCreateRequest(
+            name=request.name,
+            description=request.description,
+            indicators=request.indicators,
+            tags=request.tags,
+            metadata=request.metadata,
+            parameters=request.parameters,
+            config=request.config,
+        )
 
         async with ProjectsService() as svc:
             if await svc.name_exists(request.name):
                 raise HTTPException(
-                    status_code=400,
-                    detail=f"Project '{request.name}' already exists. Please choose a different name.",
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Project '{request.name}' already exists.",
                 )
-            # Create the project (this handles both DB and filesystem)
-            created_project = await svc.create_project(request)
-
-        return {"name": request.name, "path": str(get_projects_root() / request.name)}
+            created_project = await svc.create_project(internal_req)
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to create project: {e}")
+    except PermissionError as exc:
+        logger.error(
+            "Permission error while creating project '%s': %s",
+            request.name,
+            exc,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Permission denied while creating project directory.",
+        ) from exc
+    except ValueError as exc:
+        message = str(exc)
+        status_code = (
+            status.HTTP_409_CONFLICT
+            if "already exists" in message.lower()
+            else status.HTTP_400_BAD_REQUEST
+        )
+        logger.warning(
+            "Project creation validation error for '%s': %s",
+            request.name,
+            message,
+        )
+        raise HTTPException(status_code=status_code, detail=message) from exc
+    except RuntimeError as exc:
+        logger.error(
+            "Project initialization failed for '%s': %s",
+            request.name,
+            exc,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(exc),
+        ) from exc
+    except Exception as exc:
+        logger.exception("Unexpected error creating project '%s'", request.name)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to create project.",
+        ) from exc
+
+    safe_name = quote(created_project.name, safe="")
+    response.headers["Location"] = f"/api/v1/projects/{safe_name}"
+    logger.info(
+        "Project '%s' created with id %s",
+        created_project.name,
+        created_project.id,
+    )
+    return created_project
 
 
 ## Specific routes MUST come before generic routes with path parameters
@@ -117,19 +160,27 @@ async def get_active_project_endpoint() -> SimpleResponse:
 
 @router.delete(
     "/projects/active",
-    response_model=SimpleResponse,
     summary="Clear active project",
     description="Clears the active project and redirects to project selector.",
+    status_code=status.HTTP_204_NO_CONTENT,
 )
-async def clear_active_project() -> SimpleResponse:
+async def clear_active_project() -> Response:
     """Clear the active project and reload settings."""
     from ghsci.settings import reload_settings
 
     # Clear active project
-    set_active_project(None)
+    try:
+        set_active_project(None)
+        logger.info("Active project cleared successfully")
+    except Exception as e:
+        logger.error(f"Failed to clear active project: {e}")
+        raise HTTPException(
+            status_code=500, detail=f"Failed to clear active project metadata: {str(e)}"
+        )
+
     reload_settings()
 
-    return SimpleResponse(message="Active project cleared")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 ## Generic routes with path parameters come AFTER specific routes
@@ -145,156 +196,167 @@ async def get_filesystem_project(project_name: str):
     project_dir = root / project_name
     cfg = project_dir / "config.yaml"
     exists = project_dir.exists() and project_dir.is_dir() and cfg.exists()
-    return {"name": project_name, "configPath": str(cfg), "exists": exists}
+    return {
+        "name": project_name,
+        "config": project_relative(cfg) if cfg.exists() else str(cfg),
+        "exists": exists,
+    }
+
+
+@router.get(
+    "/projects/{project_name}/region/bounds",
+    response_model=BoundsResponse,
+    summary="Resolve region bounds",
+    description="Resolves and returns the bounding box for a project's region. "
+    "For 'place' and 'file' types, this resolves the actual bounds. "
+    "For 'bounds' type, returns the configured bounds directly.",
+)
+async def get_project_region_bounds(project_name: str) -> BoundsResponse:
+    """Resolve region bounds from project config."""
+    from ghsci.spatial.region.RegionFactory import RegionFactory
+
+    projects_root = get_projects_root()
+    project_dir = projects_root / project_name
+    config_path = project_dir / "config.yaml"
+
+    if not config_path.exists():
+        raise HTTPException(
+            status_code=404, detail=f"Project '{project_name}' config.yaml not found"
+        )
+
+    try:
+        with open(config_path, "r") as f:
+            config = yaml.safe_load(f)
+
+        region_cfg = config.get("region", {})
+        if not region_cfg:
+            raise HTTPException(
+                status_code=400, detail="Project config has no region defined"
+            )
+
+        # Resolve region using RegionFactory (resolve relative region.file paths relative to project dir)
+        projects_root = get_projects_root()
+        project_dir = projects_root / project_name
+        region_obj = RegionFactory.from_settings(region_cfg, base_dir=project_dir)
+        minx, miny, maxx, maxy = region_obj.bounds
+
+        return BoundsResponse(west=minx, south=miny, east=maxx, north=maxy)
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=404, detail=f"Project '{project_name}' not found"
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Failed to resolve region bounds for project '{project_name}': {e}"
+        )
+        raise HTTPException(
+            status_code=500, detail=f"Failed to resolve region bounds: {str(e)}"
+        )
 
 
 @router.delete(
     "/projects/{project_name}",
-    response_model=SimpleResponse,
     summary="Delete a project",
     description="Deletes a project directory and all its contents. Cannot delete the active project.",
+    status_code=status.HTTP_204_NO_CONTENT,
 )
-async def delete_project(project_name: str) -> SimpleResponse:
+async def delete_project(project_name: str) -> Response:
     """Delete a project directory and all its contents."""
-    import shutil
-
     root = get_projects_root()
     project_dir = root / project_name
 
     # Safety check: don't delete if it's the active project
-    from ghsci.settings.loader import get_active_project_name
-
     active_name = get_active_project_name()
     if active_name == project_name:
         raise HTTPException(
-            status_code=400,
+            status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot delete the active project '{project_name}'. Please switch to another project first or clear the active project.",
         )
 
     # Safety check: don't delete the example project
     if is_example_project(project_name):
         raise HTTPException(
-            status_code=403,
+            status_code=status.HTTP_403_FORBIDDEN,
             detail="Cannot delete the example project. This is a system project required for demonstration purposes.",
         )
 
-    # Delete from database first
+    # Check if project exists in database (before any deletion)
     try:
-        from ghsci.api.services.projects_service import ProjectsService
-
         async with ProjectsService() as svc:
-            # Check if project exists in database
             if not await svc.name_exists(project_name):
                 raise HTTPException(
-                    status_code=404,
+                    status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"Project '{project_name}' not found in database",
                 )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(
+            "Failed to check project existence in database for '%s': %s",
+            project_name,
+            exc,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to check project existence: {str(exc)}",
+        ) from exc
+
+    # Delete filesystem directory first
+    if project_dir.exists() and project_dir.is_dir():
+        logger.info("Deleting filesystem for project '%s'", project_name)
+        try:
+            shutil.rmtree(project_dir)
+            logger.info("Filesystem deleted for project '%s'", project_name)
+        except PermissionError as exc:
+            logger.error(
+                "Permission denied while deleting filesystem for project '%s': %s",
+                project_name,
+                exc,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Permission denied: Cannot delete project directory '{project_name}'. {str(exc)}",
+            ) from exc
+        except Exception as exc:
+            logger.error(
+                "Failed to delete filesystem for project '%s': %s",
+                project_name,
+                exc,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Failed to delete project directory: {str(exc)}",
+            ) from exc
+
+    # Delete from database (only if FS deletion succeeded or no FS existed)
+    try:
+        async with ProjectsService() as svc:
             await svc.delete_project(project_name)
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to delete project from database: {str(e)}",
+    except Exception as exc:
+        logger.warning(
+            "Filesystem deleted for project '%s' but database delete failed. Orphaned DB row may exist.",
+            project_name,
         )
-
-    # Delete the project directory if it exists
-    if project_dir.exists() and project_dir.is_dir():
-        try:
-            shutil.rmtree(project_dir)
-        except PermissionError as e:
-            raise HTTPException(
-                status_code=403,
-                detail=f"Permission denied: Cannot delete project directory '{project_name}'. {str(e)}",
-            )
-        except Exception as e:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Failed to delete project directory: {str(e)}",
-            )
-
-    return SimpleResponse(message=f"Project '{project_name}' deleted successfully")
-
-
-@router.post(
-    "/projects/{project_name}/duplicate",
-    status_code=status.HTTP_201_CREATED,
-    summary="Duplicate a project",
-    description="Creates a new project by deep-copying an existing one (use case: duplicate example)",
-)
-async def duplicate_project(project_name: str, new_name: str = Form(...)):
-    import shutil
-
-    from ghsci.utils.paths import sanitize_directory_name
-
-    src_root = get_projects_root()
-    src_dir = src_root / project_name
-    if not src_dir.exists() or not src_dir.is_dir():
         raise HTTPException(
-            status_code=404, detail=f"Project not found: {project_name}"
-        )
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to delete project from database. Filesystem was deleted but database operation failed: {str(exc)}",
+        ) from exc
 
-    # Enforce immutability for example (only allow duplicate but not modify/delete)
-    if not is_example_project(project_name):
-        # We allow duplication for any project, but the main target is example
-        pass
-
-    safe_name = sanitize_directory_name(new_name)
-    if not safe_name:
-        raise HTTPException(status_code=400, detail="Invalid new_name")
-
-    dst_dir = src_root / safe_name
-    if dst_dir.exists():
-        raise HTTPException(
-            status_code=409, detail=f"Project '{safe_name}' already exists"
-        )
-
-    try:
-        shutil.copytree(src_dir, dst_dir)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to duplicate project: {e}")
-
-    # Create DB row for new project if missing
-    try:
-        from ghsci.api.models import ProjectRegion
-        from ghsci.api.services.projects_service import ProjectsService
-
-        async with ProjectsService() as svc:
-            if await svc.name_exists(safe_name):
-                # Already exists in DB; nothing to do
-                pass
-            else:
-                req = ProjectCreateRequest(
-                    name=safe_name,
-                    description=f"Duplicated from '{project_name}'",
-                    region=ProjectRegion(
-                        name=safe_name, bounds=[0, 0, 1, 1], crs="EPSG:4326"
-                    ),
-                    indicators=[],
-                    createDirectories=False,
-                    writeConfigTemplate=False,
-                )
-                await svc.create_project(req)
-    except Exception as e:
-        # Cleanup filesystem on DB failure
-        try:
-            shutil.rmtree(dst_dir)
-        except Exception:
-            pass
-        raise HTTPException(
-            status_code=500, detail=f"Failed to register duplicated project: {e}"
-        )
-
-    return {"name": safe_name, "path": str(dst_dir)}
+    logger.info("Project '%s' deleted successfully", project_name)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(
     "/projects/{project_name}/select",
-    response_model=SimpleResponse,
     summary="Select active project",
     description="Sets the active project and persists it to metadata.",
+    status_code=status.HTTP_204_NO_CONTENT,
 )
-async def select_active_project(project_name: str) -> SimpleResponse:
+async def select_active_project(project_name: str) -> Response:
     # Validate existence of project directory and config.yaml
     projects_root = get_projects_root()
     project_dir = projects_root / project_name
@@ -302,12 +364,12 @@ async def select_active_project(project_name: str) -> SimpleResponse:
 
     if not project_dir.exists() or not project_dir.is_dir():
         raise HTTPException(
-            status_code=400, detail=f"Project directory does not exist: {project_dir}"
+            status_code=404, detail=f"Project '{project_name}' does not exist"
         )
     if not config_path.exists():
         raise HTTPException(
             status_code=400,
-            detail=f"Missing config.yaml for project '{project_name}': {config_path}",
+            detail=f"Project '{project_name}' is missing config.yaml",
         )
 
     # Look up project UUID from name
@@ -315,24 +377,33 @@ async def select_active_project(project_name: str) -> SimpleResponse:
 
     project_id = get_project_id_by_name(project_name)
     if not project_id:
-        # If project exists on filesystem but not in DB, create a minimal entry
-        from ghsci.api.models import ProjectRegion
-        from ghsci.api.services.projects_service import ProjectsService
+        # If project exists on filesystem but not in DB, create a minimal DB entry only.
+        # IMPORTANT: do not call ProjectsService.create_project() here because it creates
+        # filesystem layout and would fail when the directory already exists.
+        import uuid
 
-        async with ProjectsService() as svc:
-            # Create a minimal ProjectCreateRequest for DB insertion
-            minimal_request = ProjectCreateRequest(
-                name=project_name,
-                description=f"Auto-created entry for existing filesystem project '{project_name}'",
-                region=ProjectRegion(
-                    name=project_name, bounds=[0.0, 0.0, 1.0, 1.0], crs="EPSG:4326"
-                ),  # Placeholder
-                indicators=[],
-                createDirectories=False,
-                writeConfigTemplate=False,
+        from ghsci.db.conn import execute_write
+
+        new_id = str(uuid.uuid4())
+        try:
+            execute_write(
+                """
+                INSERT INTO projects (id, name, description, created_at)
+                VALUES (?, ?, ?, now())
+                ON CONFLICT (name) DO NOTHING
+                """,
+                (
+                    new_id,
+                    project_name,
+                    f"Auto-created entry for existing filesystem project '{project_name}'",
+                ),
             )
-            created_project = await svc.create_project(minimal_request)
-            project_id = created_project.id  # Use the newly generated ID
+        except Exception:
+            # Non-fatal: if the table/schema differs in tests or DB state, we'll fall back to a lookup below.
+            pass
+
+        # Retrieve the actual id (if conflict occurred, use the existing row)
+        project_id = get_project_id_by_name(project_name) or new_id
 
     # If selecting the built-in example project, ensure its data files exist (idempotent)
     if is_example_project(project_name):
@@ -346,7 +417,15 @@ async def select_active_project(project_name: str) -> SimpleResponse:
             )
 
     # Persist UUID to .meta.json
-    set_active_project(project_id)
+    try:
+        set_active_project(project_id)
+        logger.info(f"Active project set to '{project_name}' (ID: {project_id})")
+    except Exception as e:
+        logger.error(f"Failed to set active project to '{project_name}': {e}")
+        raise HTTPException(
+            status_code=500, detail=f"Failed to save active project metadata: {str(e)}"
+        )
+
     from ghsci.settings import reload_settings
 
     # Clear all caches and reload settings to ensure fresh config path
@@ -358,23 +437,21 @@ async def select_active_project(project_name: str) -> SimpleResponse:
     new_config_path = get_config_path()
 
     # Debug logging
-    print(f"🔄 PROJECT SWITCHED: '{project_name}' (ID: {project_id})")
-    print(f"📁 Project directory: {project_dir}")
-    print(f"📄 Old config path: {config_path}")
-    print(f"📄 New config path: {new_config_path}")
-    print(f"✅ Config path updated: {config_path != new_config_path}")
+    logger.info(f"Project switched: '{project_name}' (ID: {project_id})")
+    logger.debug(f"Project directory: {project_dir}")
+    logger.debug(f"Old config path: {config_path}")
+    logger.debug(f"New config path: {new_config_path}")
+    logger.debug(f"Config path updated: {config_path != new_config_path}")
 
-    return SimpleResponse(
-        message=f"Active project set to '{project_name}' (ID: {project_id})"
-    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.get(
-    "/projects/fs",
-    summary="List filesystem projects",
-    description="Lists projects found under projects_root that contain a config.yaml.",
+@admin.get(
+    "/projects/filesystem",
+    summary="Filesystem scan diagnostics",
+    description="Lists project directories under projects_root that contain a config.yaml (non-authoritative).",
 )
-async def list_filesystem_projects():
+async def admin_list_filesystem_projects():
     root = get_projects_root()
     items = []
     try:
@@ -386,12 +463,28 @@ async def list_filesystem_projects():
             if child.is_dir():
                 cfg = child / "config.yaml"
                 if cfg.exists():
-                    items.append({"name": child.name, "configPath": str(cfg)})
+                    items.append({"name": child.name, "config": project_relative(cfg)})
     except Exception as e:
         raise HTTPException(
             status_code=500, detail=f"Failed to list filesystem projects: {e}"
         )
     return items
+
+
+@admin.post(
+    "/projects/reconcile/prune",
+    summary="Prune orphaned DB project rows (no matching filesystem)",
+    description="Deletes DB rows where the corresponding project directory/config is missing. Supports dry_run.",
+)
+async def admin_prune_orphaned(dry_run: bool = False):
+    try:
+        async with ProjectsService() as svc:
+            result = await svc.prune_orphaned_db_rows(dry_run=dry_run)
+            return result
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Failed to prune orphaned rows: {e}"
+        )
 
 
 @router.get(
@@ -474,7 +567,9 @@ async def list_project_files(
 )
 async def upload_project_file(
     project_name: str,
-    kind: str = Form(..., description="File kind: region, osm, pois, population"),
+    kind: str = Form(
+        ..., description="File kind: region, osm, pois, population, sample_points"
+    ),
     file: UploadFile = File(..., description="File to upload"),
     filename: str = Form(None, description="Optional filename override"),
 ):
@@ -510,6 +605,11 @@ async def upload_project_file(
             "target_dir": "data/population",
             "max_size": 500 * 1024 * 1024,  # 500MB
         },
+        "sample_points": {
+            "extensions": {".gpkg", ".geojson", ".json", ".parquet"},
+            "target_dir": "data/sampling",
+            "max_size": 100 * 1024 * 1024,  # 100MB
+        },
     }
 
     if kind not in kind_config:
@@ -534,28 +634,22 @@ async def upload_project_file(
 
     # Use provided filename or generate from original
     if filename:
-        # Sanitize filename
-        safe_filename = "".join(c for c in filename if c.isalnum() or c in "._-")
-        if not safe_filename:
-            safe_filename = f"upload_{uuid.uuid4().hex[:8]}{file_ext}"
+        safe_filename = (
+            safe_path_component(filename) or f"upload_{uuid.uuid4().hex[:8]}{file_ext}"
+        )
     else:
         # Use original filename or generate one
         original_name = file.filename or f"upload_{uuid.uuid4().hex[:8]}"
-        safe_filename = "".join(c for c in original_name if c.isalnum() or c in "._-")
-        if not safe_filename:
-            safe_filename = f"upload_{uuid.uuid4().hex[:8]}{file_ext}"
+        safe_filename = (
+            safe_path_component(original_name)
+            or f"upload_{uuid.uuid4().hex[:8]}{file_ext}"
+        )
 
-    # Ensure unique filename
+    # Resolve destination path (overwrite if exists)
     target_path = target_dir / safe_filename
-    counter = 1
-    while target_path.exists():
-        name_parts = safe_filename.rsplit(".", 1)
-        if len(name_parts) == 2:
-            safe_filename = f"{name_parts[0]}_{counter}.{name_parts[1]}"
-        else:
-            safe_filename = f"{safe_filename}_{counter}"
-        target_path = target_dir / safe_filename
-        counter += 1
+    # Ensure no path traversal
+    if not is_safe_child(project_dir, target_path):
+        raise HTTPException(status_code=400, detail="Invalid target path")
 
     # Read and validate file size
     content = await file.read()
@@ -565,10 +659,17 @@ async def upload_project_file(
             detail=f"File too large. Maximum size for {kind} files: {config['max_size']} bytes",
         )
 
-    # Write file
+    # Write file atomically: write to tmp then replace
     try:
-        target_path.write_bytes(content)
+        tmp_path = target_path.with_suffix(target_path.suffix + ".tmp")
+        tmp_path.write_bytes(content)
+        os.replace(tmp_path, target_path)
     except Exception as e:
+        try:
+            if "tmp_path" in locals() and tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
         raise HTTPException(status_code=500, detail=f"Failed to save file: {str(e)}")
 
     # Return project-relative path

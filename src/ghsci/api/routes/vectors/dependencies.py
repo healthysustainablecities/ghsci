@@ -33,20 +33,6 @@ except ImportError as e:
     logger.debug(f"pyogrio not available: {e}")
 
 
-def get_mvt_module() -> Optional[Any]:
-    """Get the mapbox_vector_tile module if available.
-
-    Returns:
-        The mvt module if available, None otherwise
-
-    Raises:
-        RuntimeError: If MVT functionality is required but not available
-    """
-    if not MVT_AVAILABLE:
-        return None
-    return mvt
-
-
 def require_mvt() -> Any:
     """Require mapbox_vector_tile module, raising error if not available.
 
@@ -75,51 +61,8 @@ def get_pyogrio_module() -> Optional[Any]:
     return pyogrio
 
 
-def get_dependency_info() -> dict:
-    """Get information about available dependencies.
-
-    Returns:
-        Dictionary with dependency availability status
-    """
-    info = {
-        "mapbox_vector_tile": {
-            "available": MVT_AVAILABLE,
-            "module": mvt.__name__ if MVT_AVAILABLE and mvt else None,
-        },
-        "pyogrio": {
-            "available": PYOGRIO_AVAILABLE,
-            "module": pyogrio.__name__ if PYOGRIO_AVAILABLE and pyogrio else None,
-        },
-    }
-
-    # Add version information if available
-    if MVT_AVAILABLE:
-        try:
-            from importlib.metadata import version
-
-            info["mapbox_vector_tile"]["version"] = version("mapbox-vector-tile")
-        except Exception:
-            info["mapbox_vector_tile"]["version"] = "unknown"
-
-    if PYOGRIO_AVAILABLE:
-        try:
-            from importlib.metadata import version
-
-            info["pyogrio"]["version"] = version("pyogrio")
-        except Exception:
-            info["pyogrio"]["version"] = "unknown"
-
-    return info
-
-
-# Convenience exports for backward compatibility
+# Convenience exports
 __all__ = [
-    "mvt",
-    "pyogrio",
-    "MVT_AVAILABLE",
-    "PYOGRIO_AVAILABLE",
-    "get_mvt_module",
     "require_mvt",
     "get_pyogrio_module",
-    "get_dependency_info",
 ]

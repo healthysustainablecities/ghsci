@@ -390,3 +390,58 @@ def _normalize_crs(crs: Optional[Union[str, CRS]]) -> str:
         return str(crs)
     except Exception:
         raise ValueError(f"Invalid CRS format: {crs}")
+
+
+def flip_coordinates_for_maplibre(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Flip coordinates in GeoDataFrame from lat/lon (y/x) to lon/lat (x/y) for MapLibre compatibility.
+
+    OSM data typically comes in lat/lon order, but MapLibre expects lon/lat order.
+    This function swaps x and y coordinates for geometries in EPSG:4326 CRS.
+
+    Args:
+        gdf: GeoPandas GeoDataFrame
+
+    Returns:
+        GeoDataFrame with flipped coordinates (if CRS is EPSG:4326)
+    """
+    import logging
+
+    logger = logging.getLogger(__name__)
+
+    try:
+        from shapely import ops
+
+        # Only flip if CRS is EPSG:4326 (WGS84) - typical for OSM data
+        if gdf.crs is None:
+            # Assume WGS84 if no CRS is set (common for OSM data)
+            crs_str = "EPSG:4326"
+        else:
+            crs_str = str(gdf.crs).upper()
+
+        # Check if it's WGS84
+        is_wgs84 = "EPSG:4326" in crs_str or "WGS84" in crs_str or "WGS 84" in crs_str
+
+        if not is_wgs84:
+            # Not WGS84, no need to flip
+            return gdf
+
+        # Flip coordinates: swap x and y
+        def swap_xy(x, y, z=None):
+            if z is not None:
+                return (y, x, z)
+            return (y, x)
+
+        # Apply coordinate swap to all geometries
+        gdf_flipped = gdf.copy()
+        gdf_flipped.geometry = gdf_flipped.geometry.apply(
+            lambda geom: ops.transform(swap_xy, geom) if geom is not None else geom
+        )
+
+        logger.debug(f"Flipped coordinates for MapLibre compatibility (EPSG:4326)")
+        return gdf_flipped
+
+    except Exception as e:
+        logger.warning(
+            f"Failed to flip coordinates: {e}. Returning original GeoDataFrame."
+        )
+        return gdf

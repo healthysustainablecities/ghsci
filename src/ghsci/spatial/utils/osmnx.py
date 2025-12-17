@@ -19,8 +19,6 @@ import numpy as np
 import pandas as pd
 import rustworkx as rx
 
-from ghsci.settings import settings
-from ghsci.spatial.datasources import load
 from ghsci.spatial.storage.backends import DuckDBBackend, StorageBackend
 
 logger = logging.getLogger(__name__)

@@ -1,10 +1,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
 from typing import Any, Dict, Optional
-
-from ghsci.settings import settings
 
 from .core import Layer
 from .metadata import get_layer_metadata
@@ -33,18 +30,6 @@ def as_layer(
     - Validate (optionally) against resolved schema.
     """
     resolved_kind = kind or detect_kind(obj)
-
-    # Pull global defaults from settings if available
-    try:
-        defaults = getattr(settings.user, "layers_options", {}) or {}
-        if hasattr(defaults, "model_dump"):
-            defaults = defaults.model_dump()
-        if validation_mode == "lax":
-            validation_mode = defaults.get("validation_mode", validation_mode)
-        if fallback_from_raw is True:
-            fallback_from_raw = defaults.get("fallback_from_raw", fallback_from_raw)
-    except Exception:
-        pass
 
     raw_meta: Dict[str, Any] = {}
     if fallback_from_raw or merge_raw:
@@ -78,12 +63,7 @@ def as_layer(
     # Normalize CRS before wrapping if a target CRS is defined
     try:
         if target_crs is None:
-            try:
-                from ghsci.settings import settings as _settings
-
-                target_crs = _settings.user.crs
-            except Exception:
-                target_crs = "EPSG:4326"
+            target_crs = "EPSG:4326"
 
         if target_crs:
             from ghsci.spatial.utils.crs_validation import _extract_crs_info as _eci

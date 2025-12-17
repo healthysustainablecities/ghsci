@@ -11,8 +11,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     finished_at TIMESTAMP,
     error VARCHAR,
     outputs VARCHAR,                  -- JSON-encoded dict
-    progress FLOAT,
-    modified_at TIMESTAMP
+    progress FLOAT
 );
 
 -- Create index for faster filtering by project

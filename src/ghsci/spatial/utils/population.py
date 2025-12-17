@@ -1,6 +1,7 @@
 """Population raster data loading for GHS-POP datasets."""
 
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,10 +12,19 @@ import shapely
 import xarray as xr
 from pyproj import CRS
 
+# Configure GDAL for HTTP/VSI access (required for vsicurl protocol)
+os.environ.setdefault("GDAL_DISABLE_READDIR_ON_OPEN", "YES")
+os.environ.setdefault("GDAL_HTTP_MULTIPLEX", "YES")
+os.environ.setdefault("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", ".tif,.tiff,.zip")
+
 if TYPE_CHECKING:
     from ghsci.spatial.region import Region
 
-from ghsci.caching import cache, cache_key
+from ghsci.cache import build_key
+from ghsci.cache.artifacts import load_raster_from_cog, save_raster_to_cog
+from ghsci.cache.codecs import RasterCogCodec
+from ghsci.cache.unified import get_namespace_cache
+from ghsci.settings.core_config import CoreConfig
 from ghsci.spatial.datasources.loaders import load_raster
 from ghsci.spatial.layers.metadata import attach_layer_metadata
 from ghsci.spatial.utils.geometry import normalize_geometry_input
@@ -25,7 +35,7 @@ logger = logging.getLogger(__name__)
 __all__ = ["fetch_ghs_pop", "load_population_density"]
 
 # GHS-POP configuration constants
-VALID_YEARS = [1975, 1980, 1985, 1990, 1995, 2000, 2005, 2010, 2015, 2020, 2025, 2030]
+VALID_YEARS = [1975, 1980, 1985, 1990, 1995, 2000, 2005, 2010, 2015, 2020]
 VALID_RESOLUTIONS = ["3ss", "30ss"]
 GHS_BASE_URL = (
     "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_POP_GLOBE_R2023A"
@@ -74,7 +84,7 @@ def fetch_ghs_pop(
     place: Optional[str] = None,
     crs: Optional[Union[str, CRS]] = None,
     *,
-    year: int = 2025,
+    year: int = 2020,
     resolution: str = "3ss",
     use_cache: bool = True,
     cache_expiry_days: Optional[int] = None,
@@ -115,16 +125,30 @@ def fetch_ghs_pop(
         return _load_population_data(geom, geom_crs, year, resolution)
 
     logger.debug("Checking cache for existing data")
-    key = cache_key(
-        geometry_wkt=geom.wkt, crs=str(geom_crs), year=year, resolution=resolution
-    )
-    logger.debug(f"Cache key generated: {key[:30]}...")
+    params = {
+        "geometry_wkt": geom.wkt,
+        "crs": str(geom_crs),
+        "year": year,
+        "resolution": resolution,
+    }
+    cache_key = build_key(domain="population", params=params, version="1")
+    logger.debug(f"Cache key generated: {cache_key[:50]}...")
 
-    return cache.get(
-        key,
-        lambda: _load_population_data(geom, geom_crs, year, resolution),
-        max_age_days=cache_expiry_days,
-        force_refresh=force_refresh,
+    cache = get_namespace_cache("population")
+    codec = RasterCogCodec(filename="data.cog.tif", compression="lzw")
+
+    def _load() -> xr.DataArray:
+        return _load_population_data(geom, geom_crs, year, resolution)
+
+    return cache.get_or_set(
+        cache_key,
+        _load,
+        codec=codec,
+        mem=False,  # avoid caching potentially large rasters in-process
+        disk=True,
+        ttl=None,
+        lock_timeout=300.0,
+        force=force_refresh,
     )
 
 
@@ -257,14 +281,35 @@ def _download_tiles_parallel(
                     logger.warning(f"Tile {tile} returned None data")
             except (RuntimeError, OSError, ValueError) as e:
                 failed_tiles.append(str(tile))
-                logger.warning(f"Failed to load tile {tile}: {e}")
+                error_details = f"{type(e).__name__}: {str(e)}"
+                if e.__cause__:
+                    error_details += f" (caused by: {type(e.__cause__).__name__}: {str(e.__cause__)})"
+                logger.error(f"Failed to load tile {tile}: {error_details}")
+                logger.error(f"Tile error details: {type(e).__name__}: {str(e)}")
+                # Store exception details for inclusion in final error message
+                if not hasattr(_download_tiles_parallel, "_tile_errors"):
+                    _download_tiles_parallel._tile_errors = {}
+                _download_tiles_parallel._tile_errors[str(tile)] = error_details
 
     logger.info(f"Successfully downloaded {len(tile_data)}/{len(tiles)} tiles")
 
     if not tile_data:
-        error_msg = "Failed to load any tiles"
+        error_msg = f"Failed to load any tiles (year={year}, resolution={resolution})"
         if failed_tiles:
             error_msg += f". Failed tiles: {', '.join(failed_tiles)}"
+            # Include actual exception details if available
+            if hasattr(_download_tiles_parallel, "_tile_errors"):
+                error_details = []
+                for tile_name in failed_tiles:
+                    if tile_name in _download_tiles_parallel._tile_errors:
+                        error_details.append(
+                            f"{tile_name}: {_download_tiles_parallel._tile_errors[tile_name]}"
+                        )
+                if error_details:
+                    error_msg += f". Error details: {'; '.join(error_details)}"
+                # Clean up
+                delattr(_download_tiles_parallel, "_tile_errors")
+        logger.error(error_msg)
         raise TileDownloadError(error_msg)
 
     if failed_tiles:
@@ -432,20 +477,20 @@ def _load_tile(
     row: int, col: int, year: int, resolution: str
 ) -> Optional[xr.DataArray]:
     """Load single tile using VSI protocol."""
-    logger.debug(f"Loading tile R{row}_C{col} for year {year}, resolution {resolution}")
+    logger.info(f"Loading tile R{row}_C{col} for year {year}, resolution {resolution}")
 
     filename = f"GHS_POP_E{year}_GLOBE_R2023A_4326_{resolution}_V1_0_R{row}_C{col}"
     zip_url = f"{GHS_BASE_URL}/GHS_POP_E{year}_GLOBE_R2023A_4326_{resolution}/V1-0/tiles/{filename}.zip"
     vsi_path = f"/vsizip/vsicurl/{zip_url}/{filename}.tif"
 
-    logger.debug(f"Tile URL: {zip_url}")
+    logger.info(f"Tile URL: {zip_url}")
 
     try:
         import rioxarray
 
-        logger.debug(f"Opening tile with rioxarray: {vsi_path}")
+        logger.info(f"Opening tile with rioxarray: {vsi_path}")
         data = rioxarray.open_rasterio(vsi_path).load()
-        logger.debug(f"Tile loaded successfully: shape={data.shape}")
+        logger.info(f"Tile loaded successfully: shape={data.shape}")
 
         # Remove band dimension if single band
         if "band" in data.dims and data.sizes["band"] == 1:
@@ -493,26 +538,16 @@ def load_population_density(
         >>> data = load_population_density("italy_pop.tif")  # Load specific file
         >>> data = load_population_density("italy_pop.tif", bounds=(12.4, 41.8, 12.6, 42.0))
     """
-    try:
-        from ghsci.settings import settings
-    except ImportError as e:
-        raise ImportError(
-            "Configuration system not available. Cannot access population_dir."
-        ) from e
-
-    # Use default filename if none provided; handle flattened union
+    # Use default filename if none provided.
+    # IMPORTANT: avoid reading user config here; execution should be driven by explicit inputs.
     if filename is None:
-        pop = settings.user.population
-        filename = getattr(pop, "file", None)
-        if filename is None:
-            # Provider-based sources don't have a file; use default name
-            filename = "population.tif"
-        logger.info(f"Using default population density file: {filename}")
+        filename = "population.tif"
+        logger.info(f"Using default population density file name: {filename}")
     else:
         logger.info(f"Loading population density file: {filename}")
 
-    # Construct full path relative to population_dir
-    population_dir = settings.user.population_dir
+    # Construct full path relative to core population_dir
+    population_dir = CoreConfig().population_dir
     file_path = population_dir / filename
 
     if not file_path.exists():

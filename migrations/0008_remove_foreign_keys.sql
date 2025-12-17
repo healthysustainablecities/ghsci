@@ -11,21 +11,24 @@ DROP TABLE IF EXISTS jobs;
 -- Recreate jobs table without foreign key constraint
 CREATE TABLE jobs (
     id VARCHAR PRIMARY KEY,           -- UUID string
-    indicator_id VARCHAR,             -- ID of the indicator being computed
-    param_hash VARCHAR UNIQUE,        -- Hash of indicator_id + parameters + layers
-    status VARCHAR,
-    project_id UUID,                  -- UUID of project (no foreign key constraint)
-    created_at TIMESTAMP,
+    indicator_id VARCHAR NOT NULL,     -- ID of the indicator being computed
+    param_hash VARCHAR NOT NULL UNIQUE, -- Hash of indicator_id + parameters + layers
+    status VARCHAR NOT NULL CHECK (status IN ('queued', 'running', 'completed', 'failed', 'cancelled')),
+    project_id UUID NOT NULL,         -- UUID of project (no foreign key constraint)
+    created_at TIMESTAMP NOT NULL,
     started_at TIMESTAMP,
     finished_at TIMESTAMP,
     error VARCHAR,
     outputs VARCHAR,                  -- JSON-encoded dict
     progress FLOAT,
-    modified_at TIMESTAMP
+    modified_at TIMESTAMP NOT NULL,
+    CHECK (finished_at IS NULL OR started_at IS NULL OR finished_at >= started_at)
 );
 
--- Recreate the index for project_id
+-- Create indexes for faster queries
 CREATE INDEX IF NOT EXISTS idx_jobs_project_id ON jobs(project_id);
+CREATE INDEX IF NOT EXISTS idx_jobs_param_hash ON jobs(param_hash);
+CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
 
 -- Recreate job_logs table without foreign key constraint
 CREATE TABLE job_logs (

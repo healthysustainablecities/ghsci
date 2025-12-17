@@ -15,16 +15,7 @@ import geopandas as gpd
 import pandas as pd
 from shapely.wkb import loads as _wkb_loads
 
-from ...settings import settings
-from ..datasources import load
-from ..datasources.loaders import load_osmnx_features
 from ..storage import create as create_backend
-
-
-# Backward-compatibility shim for tests that patch load_config
-def load_config():
-    return settings.user
-
 
 logger = logging.getLogger(__name__)
 
@@ -81,16 +72,7 @@ def _resolve_tags(
         _validate_tag_dictionary(tags_dict)
         return tags_dict
 
-    # Priority 3: Config default CSV
-    config = load_config()
-    if hasattr(config, "osm") and hasattr(config.pois, "file") and config.pois.file:
-        tags_dict = load_tags_from_csv(str(config.pois.file))
-        _validate_tag_dictionary(tags_dict)
-        return tags_dict
-
-    raise ValueError(
-        "No tags provided. Use tags=dict or tags_file=path or configure default in config.pois.file"
-    )
+    raise ValueError("No tags provided. Use tags=dict or tags_file=path.")
 
 
 @lru_cache(maxsize=32)
@@ -426,6 +408,9 @@ def extract_pois_from_overpass(
             raise ValueError("Place name cannot be empty")
 
     try:
+        # Import here to avoid circular import
+        from ..datasources.osmnx_loaders import load_osmnx_features
+
         # Delegate to loaders with unified boundary
         data = load_osmnx_features(
             tags=resolved_tags,
@@ -490,6 +475,9 @@ def extract_pois(
         loader_kwargs["retries"] = retries
 
     try:
+        # Import here to avoid circular import
+        from ..datasources.osmnx_loaders import load_osmnx_features
+
         gdf = load_osmnx_features(
             geometry=geometry,
             place=place,
@@ -561,6 +549,9 @@ def extract_pois_from_pbf(
     resolved_tags = _resolve_tags(tags, tags_file)
 
     try:
+        # Import here to avoid circular import
+        from ..datasources import load
+
         # Load PBF data using existing loader
         data = load(pbf_file_path, format="pbf", **kwargs)
 

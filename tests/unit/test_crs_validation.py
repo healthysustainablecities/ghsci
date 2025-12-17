@@ -95,7 +95,7 @@ class TestCRSValidation:
         """Test validation with GeoPandas layers without CRS."""
         gdf1 = gpd.GeoDataFrame(
             {"id": [1, 2]},
-            geometry=[Point(0, 0), Point(1, 1)]
+            geometry=[Point(0, 0), Point(1, 1)],
             # No CRS specified
         )
         gdf2 = gpd.GeoDataFrame(

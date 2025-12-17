@@ -46,6 +46,7 @@ def detect_format(path: str) -> str:
         ".pkl": "pickle",
         ".pickle": "pickle",
         ".joblib": "joblib",
+        ".graphml": "graphml",
     }
     return mapping.get(suffix, "unknown")
 
@@ -61,7 +62,7 @@ def validate_params(path: str, fmt: str) -> None:
         raise ValueError(
             f"Unsupported format '{fmt}'. Options: {', '.join(LOADERS.keys())}"
         )
-    if fmt not in ("osmnx_graph", "osmnx_features"):
+    if fmt not in ("osmnx_graph", "osmnx_features", "graphml"):
         if not Path(path).exists():
             raise FileNotFoundError(f"File not found: {path}")
 
@@ -116,8 +117,8 @@ def load(
             data = LOADERS[fmt](path, **loader_kwargs)
         logger.info(f"Loaded '{path}' as {fmt}")
 
-        # Apply query filters when requested (not for binary formats)
-        if query and fmt not in ("pbf", "geoparquet", "raster"):
+        # Apply query filters when requested (not for binary formats or network graphs)
+        if query and fmt not in ("pbf", "geoparquet", "raster", "graphml"):
             data = apply_all_filters(data, {"query": query})
 
         # Ensure CRS transform if needed (only if not already handled by loader)

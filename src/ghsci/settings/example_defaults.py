@@ -1,16 +1,18 @@
-"""
-Example project configuration and initialization.
+"""Example project configuration and initialization.
 
 This module provides default configuration for the example project that users can
 explore to understand the application's capabilities.
 """
 
+import logging
 import os
 import uuid
 from pathlib import Path
 from typing import Any, Dict
 
 from .loader import get_projects_root
+
+logger = logging.getLogger(__name__)
 
 EXAMPLE_PROJECT_NAME = "example"
 
@@ -46,6 +48,8 @@ def get_example_config() -> Dict[str, Any]:
         },
         "pois": {"type": "file", "file": "data/pois/osm_destination_definitions.csv"},
         "network": {
+            "type": "service",
+            "service_url": "osmnx",
             "network_type": "walk",
             "walk_speed_kmh": 5.0,
             "max_travel_time_min": 15,
@@ -185,12 +189,10 @@ def initialize_example_project() -> bool:
         config_path = example_dir / "config.yaml"
         config_content = get_example_config()
 
-        import yaml
+        from ghsci.utils.yaml_formatter import write_config_yaml
 
         if not config_path.exists():
-            config_path.write_text(
-                yaml.safe_dump(config_content, sort_keys=False, allow_unicode=True)
-            )
+            write_config_yaml(config_path, config_content, add_blank_lines=True)
 
         # Create README.md
         readme_content = """# Example Project - Las Palmas
@@ -264,53 +266,71 @@ This example project is fully functional and ready for immediate use. No additio
         if not readme_path.exists():
             readme_path.write_text(readme_content)
 
-        # Ensure a corresponding DB row exists (idempotent, MUST succeed)
-        from ghsci.spatial.storage.connection_manager import (
-            configure_connection,
-            execute_write,
-        )
+        # Ensure a corresponding DB row exists (idempotent)
+        from ghsci.db.conn import execute_write
 
-        from .core_config import CoreConfig
         from .loader import (
             get_active_project,
             get_project_id_by_name,
             set_active_project,
         )
 
-        core = CoreConfig()
-        configure_connection(
-            "projects",
-            db_url=str(core.db_url),
-            max_memory="2GB",
-            threads=2,
-            auto_load_spatial=True,
-        )
+        # Try to get existing project ID
+        example_id = None
+        try:
+            example_id = get_project_id_by_name(EXAMPLE_PROJECT_NAME)
+            if example_id:
+                logger.info(f"Example project already exists with ID: {example_id}")
+        except Exception as e:
+            logger.warning(
+                f"Could not query existing project (will attempt UPSERT): {e}"
+            )
 
-        example_id = get_project_id_by_name(EXAMPLE_PROJECT_NAME)
+        # Use UPSERT to handle both new creation and existing project
         if not example_id:
             example_id = str(uuid.uuid4())
-            execute_write(
-                """
-                INSERT INTO projects (id, name, description, created_at)
-                VALUES (?, ?, ?, now())
-                """,
-                (
-                    example_id,
-                    EXAMPLE_PROJECT_NAME,
-                    "Example project (Las Palmas)",
-                ),
-                name="projects",
-            )
+            try:
+                execute_write(
+                    """
+                    INSERT INTO projects (id, name, description, created_at)
+                    VALUES (?, ?, ?, now())
+                    ON CONFLICT (name) DO NOTHING
+                    """,
+                    (
+                        example_id,
+                        EXAMPLE_PROJECT_NAME,
+                        "Example project (Las Palmas)",
+                    ),
+                )
+                logger.info(f"Example project created with ID: {example_id}")
+            except Exception as e:
+                logger.warning(
+                    f"UPSERT failed, attempting to retrieve existing project: {e}"
+                )
+
+            # Retrieve the actual ID after UPSERT (in case conflict occurred)
+            try:
+                example_id = get_project_id_by_name(EXAMPLE_PROJECT_NAME)
+                if not example_id:
+                    logger.error("Failed to retrieve example project ID after UPSERT")
+            except Exception as e:
+                logger.error(f"Failed to retrieve example project ID: {e}")
+
         # Set active project only if no active project is currently configured
-        try:
-            current_active = get_active_project()
-        except Exception:
-            current_active = None
-        if not current_active:
-            set_active_project(example_id)
+        if example_id:
+            try:
+                current_active = get_active_project()
+                if not current_active:
+                    set_active_project(example_id)
+                    logger.info(f"Set example project as active: {example_id}")
+                else:
+                    logger.info(f"Active project already set: {current_active}")
+            except Exception as e:
+                logger.warning(f"Could not set active project (non-fatal): {e}")
 
         return True
 
     except Exception as e:
         # Fail hard: surface the error to the caller to block startup
+        logger.error(f"Failed to initialize example project: {e}")
         raise RuntimeError(f"Failed to initialize example project: {e}") from e

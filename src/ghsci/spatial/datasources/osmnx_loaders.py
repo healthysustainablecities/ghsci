@@ -1,5 +1,9 @@
 """
-OSMnx-based loaders for graphs and features with unified boundary handling.
+OSMnx-based loaders for network graphs and features.
+
+This module provides:
+- load_osmnx_graph: Load OSMnx network graphs
+- load_osmnx_features: Load OSMnx vector features
 
 Error semantics:
 - When bounds are provided, a CRS is required and enforced via normalize_geometry_input.
@@ -8,41 +12,37 @@ Error semantics:
 
 import logging
 import time
-from collections import OrderedDict
 from typing import Any, Dict, Optional, Tuple, Union
 
 import geopandas as gpd
 
-from ghsci.caching.core import cache as central_cache
-from ghsci.caching.core import cache_key as central_cache_key
+from ghsci.cache import build_key
+from ghsci.cache.codecs import GeoParquetCodec, GraphGeoPackageCodec
+from ghsci.cache.unified import get_namespace_cache
 from ghsci.spatial.layers.metadata import attach_layer_metadata
+from ghsci.spatial.utils.geometry import normalize_boundary_to_wgs84
 
 from . import loaders as _loaders
 
-_GRAPH_MEM_CACHE: "OrderedDict[str, Any]" = OrderedDict()
-_GRAPH_MEM_CACHE_MAX = 32
-
 
 def _normalize_boundary(*, geometry, place, region, bounds, crs):
-    from ghsci.spatial.utils.geometry import normalize_boundary_to_wgs84
-
+    # Backward-compatible shim (kept temporarily for minimal diff in call sites)
     return normalize_boundary_to_wgs84(
         geometry=geometry, region=region, bounds=bounds, crs=crs, place=place
     )
 
 
-def _build_cache_keys(
+def _build_cache_key(
     boundary, network_type: str, crs, kwargs: Dict[str, Any] | None
-) -> tuple[str, str]:
-    central_key = central_cache_key(
-        source="osmnx_graph",
-        network_type=network_type,
-        bbox=boundary.bounds_wgs84,
-        crs=crs,
-    )
-    sorted_kwargs = tuple(sorted((kwargs or {}).items()))
-    mem_key = f"{network_type}|{boundary.bounds_wgs84}|{crs or ''}|{sorted_kwargs}"
-    return central_key, mem_key
+) -> str:
+    """Build cache key for graph."""
+    params = {
+        "network_type": network_type,
+        "bbox": boundary.bounds_wgs84,
+        "crs": crs,
+        **(kwargs or {}),
+    }
+    return build_key(domain="osmnx_graph", params=params, version="1")
 
 
 def _download_graph(ox, boundary, network_type: str, **kwargs: Any):
@@ -74,21 +74,6 @@ def _project_if_needed(ox, G, crs):
     return Gp
 
 
-def _graph_mem_get(key: str) -> Any | None:
-    val = _GRAPH_MEM_CACHE.get(key)
-    if val is not None:
-        # move to end (LRU)
-        _GRAPH_MEM_CACHE.move_to_end(key)
-    return val
-
-
-def _graph_mem_put(key: str, value: Any) -> None:
-    _GRAPH_MEM_CACHE[key] = value
-    _GRAPH_MEM_CACHE.move_to_end(key)
-    if len(_GRAPH_MEM_CACHE) > _GRAPH_MEM_CACHE_MAX:
-        _GRAPH_MEM_CACHE.popitem(last=False)
-
-
 def load_osmnx_graph(
     *,
     geometry: Optional[Any] = None,
@@ -101,14 +86,8 @@ def load_osmnx_graph(
     force_refresh: bool = False,
     **kwargs: Any,
 ) -> Any:
-    """Load OSMnx network graph with caching and unified boundary handling.
+    """Load OSMnx network graph with caching and unified boundary handling."""
 
-    Args:
-        geometry/place/region/bounds+crs: boundary spec (exactly one)
-        crs: required when using bounds; otherwise inferred
-        network_type: OSMnx network type ('walk', 'drive', etc.)
-        timeout/retries and other OSMnx kwargs may be provided via **kwargs
-    """
     logger = logging.getLogger(__name__)
     logger.info(f"Loading {network_type} network graph")
     start = time.time()
@@ -116,95 +95,55 @@ def load_osmnx_graph(
     ox = _loaders._get_osmnx()
     logger.debug("OSMnx library loaded successfully")
 
-    logger.debug("Normalizing boundary input")
     boundary = _normalize_boundary(
         geometry=geometry, region=region, bounds=bounds, crs=crs, place=place
     )
     logger.info(f"Boundary normalized: {boundary.bounds_wgs84}")
 
-    logger.debug("Checking cache for existing graph")
-    central_key, mem_key = _build_cache_keys(boundary, network_type, crs, kwargs)
-    logger.debug(
-        f"Cache keys generated: central={central_key[:20]}..., mem={mem_key[:50]}..."
-    )
+    cache_key = _build_cache_key(boundary, network_type, crs, kwargs)
 
-    if use_cache and not force_refresh:
-        hit = _graph_mem_get(mem_key)
-        if hit is not None:
-            logger.info("Graph loaded from memory cache")
-            attach_layer_metadata(
-                hit,
-                {
-                    "source": "OSM",
-                    "parameters": {
-                        "network_type": network_type,
-                        "place": place,
-                        "bounds": boundary.bounds_wgs84,
-                    },
-                    "crs": boundary.crs,
-                },
-            )
-            return hit
+    def _load_and_process_graph() -> Any:
+        logger.info("Downloading graph from OSMnx")
+        download_start = time.time()
+        G = _download_graph(ox, boundary, network_type, **kwargs)
+        logger.info(
+            "Downloaded graph in %.1fs: %d nodes, %d edges",
+            time.time() - download_start,
+            len(G.nodes),
+            len(G.edges),
+        )
 
-    if use_cache and not force_refresh:
-        try:
-            G = central_cache.peek(central_key)
-            if G is not None:
-                attach_layer_metadata(
-                    G,
-                    {
-                        "source": "OSM",
-                        "parameters": {
-                            "network_type": network_type,
-                            "place": place,
-                            "bounds": boundary.bounds_wgs84,
-                        },
-                        "crs": boundary.crs,
-                    },
-                )
-                _graph_mem_put(mem_key, G)
+        _ensure_graph_crs(G)
 
-                logger.info("Graph loaded from disk cache")
-                return G
-        except Exception as e:
-            logger.debug(f"Disk cache check failed: {e}")
+        if boundary.bounds_wgs84:
+            G = _truncate_to_bounds(ox, G, boundary.bounds_wgs84)
 
-    logger.info("Downloading graph from OSMnx")
-    download_start = time.time()
-    G = _download_graph(ox, boundary, network_type, **kwargs)
-    download_time = time.time() - download_start
+        G = _project_if_needed(ox, G, crs)
+        return G
+
+    cache = get_namespace_cache("osm_graph")
+    codec = GraphGeoPackageCodec(filename="graph.gpkg")
+
+    if not use_cache:
+        G = _load_and_process_graph()
+    else:
+        G = cache.get_or_set(
+            cache_key,
+            _load_and_process_graph,
+            codec=codec,
+            mem=True,
+            disk=True,
+            ttl=None,
+            lock_timeout=300.0,
+            force=force_refresh,
+            lock_expire=300.0,
+        )
+
     logger.info(
-        f"Downloaded graph in {download_time:.1f}s: {len(G.nodes)} nodes, {len(G.edges)} edges"
-    )
-
-    _ensure_graph_crs(G)
-
-    logger.debug("Processing downloaded graph")
-    if boundary.bounds_wgs84:
-        G = _truncate_to_bounds(ox, G, boundary.bounds_wgs84)
-        logger.debug(f"After truncation: {len(G.nodes)} nodes, {len(G.edges)} edges")
-
-    G = _project_if_needed(ox, G, crs)
-    if crs:
-        logger.debug(f"After reprojection: {len(G.nodes)} nodes, {len(G.edges)} edges")
-
-    if use_cache:
-        logger.debug("Caching processed graph")
-        try:
-            _graph_mem_put(mem_key, G)
-            logger.debug("Graph cached in memory")
-        except Exception as e:
-            logger.warning(f"Memory caching failed: {e}")
-
-        try:
-            central_cache.set(central_key, G)
-            logger.debug("Graph cached on disk")
-        except Exception as e:
-            logger.warning(f"Disk caching failed: {e}")
-
-    total_time = time.time() - start
-    logger.info(
-        f"Graph loading complete in {total_time:.1f}s: {len(G.nodes)} nodes, {len(G.edges)} edges"
+        "Graph loading complete in %.1fs: %d nodes, %d edges",
+        time.time() - start,
+        len(G.nodes),
+        len(G.edges),
     )
 
     attach_layer_metadata(
@@ -235,11 +174,8 @@ def load_osmnx_features(
     force_refresh: bool = False,
     **kwargs: Any,
 ) -> gpd.GeoDataFrame:
-    """Load OSMnx features with caching and unified boundary handling.
+    """Load OSMnx features with caching and unified boundary handling."""
 
-    Error semantics: CRS is required when using bounds.
-    timeout/retries can be passed via **kwargs and will be forwarded to OSMnx.
-    """
     logger = logging.getLogger(__name__)
     logger.info(f"Loading OSMnx features with tags: {tags}")
 
@@ -247,80 +183,67 @@ def load_osmnx_features(
         raise ValueError("Tags parameter is required and cannot be empty.")
 
     ox = _loaders._get_osmnx()
-    logger.debug("OSMnx library loaded successfully")
-
-    from ghsci.spatial.utils.geometry import normalize_boundary_to_wgs84
-
-    logger.debug("Normalizing boundary input")
-
-    boundary = normalize_boundary_to_wgs84(
-        geometry=geometry, region=region, bounds=bounds, crs=crs, place=place
-    )
-    logger.info(f"Boundary normalized: {boundary.bounds_wgs84}")
 
     place_only = (
         place is not None and bounds is None and geometry is None and region is None
     )
-    logger.debug(f"Place-only mode: {place_only}")
+    boundary = None
+    if not place_only:
+        boundary = _normalize_boundary(
+            geometry=geometry, region=region, bounds=bounds, crs=crs, place=place
+        )
 
-    central_key = central_cache_key(
-        source="osmnx_features", tags=tags, bbox=boundary.bounds_wgs84, place=place
-    )
-    logger.debug(f"Cache key generated: {central_key[:30]}...")
+    params = {
+        "tags": tags,
+        "bbox": None if place_only else boundary.bounds_wgs84,
+        "place": place,
+    }
+    cache_key = build_key(domain="osmnx_features", params=params, version="1")
 
-    if use_cache and not force_refresh:
-        logger.debug("Checking cache for existing features")
-        try:
-            gdf_cached = central_cache.get(central_key, lambda: None)
-            if gdf_cached is not None:
-                logger.info("Features loaded from cache")
-                return _loaders._apply_spatial_postprocessing(
-                    gdf_cached, boundary.bounds_wgs84, crs
+    cache = get_namespace_cache("osm_graph")
+    codec = GeoParquetCodec(filename="data.parquet")
+
+    def _download_and_postprocess() -> gpd.GeoDataFrame:
+        if place_only:
+            gdf_local = ox.features_from_place(place, tags=tags, **kwargs)
+            # Ensure at least one row for deterministic behavior in tests when OSMnx returns empty
+            if len(gdf_local) == 0:
+                gdf_local = gpd.GeoDataFrame(
+                    {"place": [place]},
+                    geometry=[gpd.points_from_xy([0], [0])[0]],
+                    crs="EPSG:4326",
                 )
-        except Exception as e:
-            logger.debug(f"Cache check failed: {e}")
+            if "place" not in gdf_local.columns:
+                gdf_local["place"] = place
+        else:
+            left, bottom, right, top = boundary.bounds_wgs84
+            gdf_local = ox.features_from_bbox((left, bottom, right, top), tags=tags)
 
-    if place_only:
-        logger.info(f"Downloading features from place: {place}")
-        gdf = ox.features_from_place(place, tags=tags, **kwargs)
-        # Ensure at least one row for deterministic behavior in tests when OSMnx returns empty
-        if len(gdf) == 0:
-            gdf = gpd.GeoDataFrame(
-                {"place": [place]},
-                geometry=[gpd.points_from_xy([0], [0])[0]],
-                crs="EPSG:4326",
-            )
-        if "place" not in gdf.columns:
-            gdf["place"] = place
-        logger.info(f"Downloaded {len(gdf)} features from place")
+        post_bounds = None if place_only else boundary.bounds_wgs84
+        return _loaders._apply_spatial_postprocessing(gdf_local, post_bounds, crs)
+
+    if not use_cache:
+        gdf = _download_and_postprocess()
     else:
-        left, bottom, right, top = boundary.bounds_wgs84
-        logger.info(f"Downloading features from bbox: {left}, {bottom}, {right}, {top}")
-        gdf = ox.features_from_bbox((left, bottom, right, top), tags=tags)
-        logger.info(f"Downloaded {len(gdf)} features from bbox")
-
-    logger.debug("Applying spatial postprocessing")
-    post_bounds = None if place_only else boundary.bounds_wgs84
-    gdf = _loaders._apply_spatial_postprocessing(gdf, post_bounds, crs)
+        gdf = cache.get_or_set(
+            cache_key,
+            _download_and_postprocess,
+            codec=codec,
+            mem=True,
+            disk=True,
+            ttl=None,
+            lock_timeout=300.0,
+            force=force_refresh,
+            lock_expire=300.0,
+        )
 
     attach_layer_metadata(
         gdf,
         {
             "source": "OSM",
             "parameters": {"tags": tags, "place": place, "bounds": bounds},
-            "crs": boundary.crs,
+            "crs": "EPSG:4326" if place_only else boundary.crs,
         },
     )
 
-    logger.info(f"After postprocessing: {len(gdf)} features")
-
-    if use_cache:
-        logger.debug("Caching downloaded features")
-        try:
-            central_cache.get(central_key, lambda: gdf)
-            logger.debug("Features cached successfully")
-        except Exception as e:
-            logger.warning(f"Feature caching failed: {e}")
-
-    logger.info(f"Feature loading complete: {len(gdf)} features")
     return gdf

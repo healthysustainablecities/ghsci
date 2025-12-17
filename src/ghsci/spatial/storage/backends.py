@@ -23,22 +23,37 @@ import time
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 
+import duckdb
 import geopandas as gpd
 import pandas as pd
-from shapely.wkb import loads as from_wkb
 
-from ghsci.settings.core_config import CoreConfig
+from ghsci.db.conn import configure_duckdb_connection
+from ghsci.settings.loader import get_active_project_name, get_projects_root
 
-from .connection_manager import (
-    configure_connection,
-    execute_read,
-    execute_write,
-    get_connection,
-)
 from .schema_registry import ensure_schema
 from .type_registry import _global_registry as TypeRegistry
 
 logger = logging.getLogger(__name__)
+
+
+def register_geodataframe_arrow(
+    conn: duckdb.DuckDBPyConnection, view_name: str, gdf: gpd.GeoDataFrame
+) -> None:
+    """
+    Expose a GeoPandas GeoDataFrame to DuckDB as a view using GeoArrow.
+
+    Requirements:
+        - DuckDB 'spatial' extension is loaded on `conn`.
+        - `CALL register_geoarrow_extensions()` has been run on `conn`.
+        - GeoPandas supports `.to_arrow()` and PyArrow is installed.
+
+    This helper is generic and works for any GeoDataFrame schema. The resulting
+    view will have a GEOMETRY column understood by DuckDB Spatial, so spatial
+    functions like ST_Distance, ST_AsText, etc. can be used directly in SQL.
+    """
+    arrow_table = gdf.to_arrow()
+    rel = conn.from_arrow(arrow_table)
+    conn.register(view_name, rel)
 
 
 class StorageError(Exception):
@@ -184,57 +199,50 @@ class DuckDBBackend(StorageBackend):
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
         super().__init__(config)
-        self._init_database_config(config or {})
+        # Determine schema from explicit config only (avoid reading user config here).
+        # If not provided, default to "public".
+        self.schema = (
+            (config or {}).get("schema") or (config or {}).get("region") or "public"
+        )
+
+        # Project data DB path (NOT the orchestration DB).
+        self.db_url = self._resolve_project_db_url(config or {})
+
+        # Dedicated connection per backend instance (not shared across threads).
+        self._conn: duckdb.DuckDBPyConnection = duckdb.connect(
+            database=str(self.db_url), read_only=False
+        )
+        # Project data DB needs spatial + GeoArrow extensions.
+        configure_duckdb_connection(self._conn, spatial=True, enable_geoarrow=True)
         self._initialize_schemas()
-
-    def _init_database_config(self, config: Dict[str, Any]) -> None:
-        """Initialize database configuration with simplified logic."""
-        # Set database URL and schema with defaults from settings
-        try:
-            from ghsci.settings import settings
-
-            default_db_url = str(settings.core.db_url)
-            default_schema = (
-                settings.user.region.name
-                if hasattr(settings.user, "region")
-                else "public"
-            )
-        except Exception:
-            default_db_url = ":memory:"
-            default_schema = "public"
-
-        self.db_url = config.get("db_url", default_db_url)
-        self.schema = config.get("schema") or config.get("region") or default_schema
-
-        # Generate unique connection name
-        self.connection_name = config.get("connection_name", f"duckdb_{id(self)}")
-
-        # Extract connection parameters with defaults
-        conn_params = {
-            param: config[param]
-            for param in [
-                "max_memory",
-                "threads",
-                "auto_load_spatial",
-                "auto_load_geoarrow",
-            ]
-            if param in config
-        }
-
-        # Configure the connection for this backend
-        configure_connection(self.connection_name, db_url=self.db_url, **conn_params)
 
     @property
     def connection(self):
-        """Get the connection for this backend."""
-        return get_connection(self.connection_name)
+        """Get the writer connection for operations that require a handle (register/unregister)."""
+        return self._conn
+
+    def _resolve_project_db_url(self, cfg: Dict[str, Any]):
+        """Resolve project DB file path (defaults to active project if not provided)."""
+        # Explicit override
+        db_url = cfg.get("db_url")
+        if db_url:
+            return db_url
+
+        # Best-effort default for interactive/API usage: active project name
+        project_name = cfg.get("project_name") or get_active_project_name()
+        if not project_name:
+            # Fall back to a local project data DB under projects_root/NO_ACTIVE_PROJECT
+            project_name = "NO_ACTIVE_PROJECT"
+        root = get_projects_root()
+        db_path = root / str(project_name) / "db" / "project.duckdb"
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        return db_path
 
     def _initialize_schemas(self):
         """Initialize required database schemas."""
         # Create schema for user data if it doesn't exist
-        execute_write(
-            f'CREATE SCHEMA IF NOT EXISTS "{self._normalize_identifier(self.schema)}"',
-            name=self.connection_name,
+        self.connection.execute(
+            f'CREATE SCHEMA IF NOT EXISTS "{self._normalize_identifier(self.schema)}"'
         )
 
         # Ensure all required schemas exist using schema registry
@@ -284,10 +292,8 @@ class DuckDBBackend(StorageBackend):
         """
 
         try:
-            execute_write(
-                upsert_sql,
-                (table_name, schema_name, data_type, json.dumps(metadata)),
-                name=self.connection_name,
+            self.connection.execute(
+                upsert_sql, (table_name, schema_name, data_type, json.dumps(metadata))
             )
         except (ValueError, TypeError) as e:
             logger.warning(
@@ -309,10 +315,9 @@ class DuckDBBackend(StorageBackend):
         """
 
         try:
-            result = execute_read(
-                query_sql, (table_name, schema_name), name=self.connection_name
-            )
-            row = result.fetchone()
+            row = self.connection.execute(
+                query_sql, (table_name, schema_name)
+            ).fetchone()
             if row:
                 return {"data_type": row[0], "metadata": json.loads(row[1])}
         except (ValueError, TypeError) as e:
@@ -357,7 +362,7 @@ class DuckDBBackend(StorageBackend):
             for col in kwargs["columns"]:
                 safe_col = self._normalize_identifier(col)
                 if geometry_column and col == geometry_column:
-                    # Convert GEOMETRY to WKB for pandas compatibility
+                    # Convert GEOMETRY to WKB for downstream GeoPandas/Shapely compatibility
                     safe_columns.append(f'ST_AsWKB("{safe_col}") as "{safe_col}"')
                 else:
                     safe_columns.append(f'"{safe_col}"')
@@ -472,10 +477,7 @@ class DuckDBBackend(StorageBackend):
         start_time = time.time()
         try:
             # Create schema if needed
-            execute_write(
-                f'CREATE SCHEMA IF NOT EXISTS "{safe_schema}"',
-                name=self.connection_name,
-            )
+            self.connection.execute(f'CREATE SCHEMA IF NOT EXISTS "{safe_schema}"')
 
             if data_type == "geodataframe":
                 # Enhanced spatial storage path
@@ -571,7 +573,7 @@ class DuckDBBackend(StorageBackend):
                         }
                     )
 
-            # Build and execute query with spatial considerations
+            # Build query, using spatial-aware SELECT for GeoDataFrames when CRS info is present
             if data_type == "geodataframe" and crs_info:
                 sql = self._build_spatial_retrieve_query(
                     safe_schema, safe_table, crs_info, **kwargs
@@ -579,27 +581,27 @@ class DuckDBBackend(StorageBackend):
             else:
                 sql = self._build_retrieve_query(safe_schema, safe_table, **kwargs)
 
-            # Execute query and get data in optimal format for the data type
-            if data_type == "pyarrow_table":
-                # Use DuckDB's native PyArrow export for zero-copy retrieval
+            # Execute query and get data in optimal format for the data type.
+            # Prefer Arrow for spatial/Arrow types, with a safe pandas fallback.
+            if data_type in ("geodataframe", "pyarrow_table"):
                 try:
-                    result = execute_read(sql, name=self.connection_name)
-                    raw_data = result.fetch_arrow_table()  # Direct PyArrow export!
-
-                    if raw_data.num_rows == 0:
-                        return raw_data  # Return empty PyArrow table
-
+                    raw_data = self.connection.execute(sql).fetch_arrow_table()
+                    # Arrow tables don't have `.empty`; rely on num_rows
+                    if getattr(raw_data, "num_rows", 0) == 0:
+                        return raw_data
                 except Exception as e:
                     logger.warning(
-                        f"Failed to fetch as PyArrow table: {e}, falling back to DataFrame"
+                        f"Failed to fetch as PyArrow table for {data_type}: {e}, "
+                        "falling back to pandas DataFrame"
                     )
-                    raw_data = execute_read(sql, name=self.connection_name).fetchdf()
+                    raw_data = self.connection.execute(sql).fetchdf()
+                    if hasattr(raw_data, "empty") and raw_data.empty:
+                        return raw_data
             else:
-                # Standard pandas DataFrame path
-                raw_data = execute_read(sql, name=self.connection_name).fetchdf()
-
+                # Standard pandas DataFrame path for non-spatial/tabular data
+                raw_data = self.connection.execute(sql).fetchdf()
                 if hasattr(raw_data, "empty") and raw_data.empty:
-                    return raw_data  # Return empty DataFrame
+                    return raw_data
 
             # Get appropriate handler for stored type
             handler = TypeRegistry.get_handler(data_type)
@@ -631,10 +633,7 @@ class DuckDBBackend(StorageBackend):
             WHERE table_name = ? AND schema_name = ?
             """
 
-            result = execute_read(
-                sql, (table_name, schema_name), name=self.connection_name
-            )
-            row = result.fetchone()
+            row = self.connection.execute(sql, (table_name, schema_name)).fetchone()
 
             if row:
                 return {
@@ -672,9 +671,9 @@ class DuckDBBackend(StorageBackend):
         params = kwargs.get("params")
         try:
             if params is not None:
-                result = execute_read(sql, params, name=self.connection_name)
+                result = self.connection.execute(sql, params)
             else:
-                result = execute_read(sql, name=self.connection_name)
+                result = self.connection.execute(sql)
             return result.fetchdf()
         except Exception as e:
             raise QueryError(f"Query failed: {str(e)}")
@@ -691,10 +690,7 @@ class DuckDBBackend(StorageBackend):
             WHERE table_schema = ? AND table_name = ?
         """
         try:
-            result = execute_read(
-                sql, (safe_schema, safe_table), name=self.connection_name
-            )
-            count = result.fetchone()
+            count = self.connection.execute(sql, (safe_schema, safe_table)).fetchone()
             return count[0] > 0 if count else False
         except Exception:
             return False
@@ -707,18 +703,14 @@ class DuckDBBackend(StorageBackend):
 
         try:
             # Get row count
-            result = execute_read(
-                f'SELECT COUNT(*) FROM "{safe_schema}"."{safe_table}"',
-                name=self.connection_name,
+            result = self.connection.execute(
+                f'SELECT COUNT(*) FROM "{safe_schema}"."{safe_table}"'
             ).fetchone()
             count = result[0] if result is not None else 0
 
             # Get column info
             columns = (
-                execute_read(
-                    f'DESCRIBE "{safe_schema}"."{safe_table}"',
-                    name=self.connection_name,
-                )
+                self.connection.execute(f'DESCRIBE "{safe_schema}"."{safe_table}"')
                 .fetchdf()
                 .to_dict("records")
             )
@@ -746,7 +738,8 @@ class DuckDBBackend(StorageBackend):
         safe_schema = self._normalize_identifier(schema_name)
 
         sql = f'CREATE TABLE IF NOT EXISTS "{safe_schema}"."{safe_table}" ({schema_definition})'
-        return execute_write(sql, name=self.connection_name)
+        self.connection.execute(sql)
+        return None
 
     def drop_table(self, table_name: str, schema: Optional[str] = None) -> Any:
         """Drop a table if it exists."""
@@ -755,7 +748,8 @@ class DuckDBBackend(StorageBackend):
         safe_schema = self._normalize_identifier(schema_name)
 
         sql = f'DROP TABLE IF EXISTS "{safe_schema}"."{safe_table}"'
-        return execute_write(sql, name=self.connection_name)
+        self.connection.execute(sql)
+        return None
 
     def table_exists(self, table_name: str, schema: Optional[str] = None) -> bool:
         """Check if a table exists."""
@@ -768,8 +762,7 @@ class DuckDBBackend(StorageBackend):
             FROM information_schema.tables
             WHERE table_schema = ? AND table_name = ?
         """
-        result = execute_read(sql, (safe_schema, safe_table), name=self.connection_name)
-        count = result.fetchone()
+        count = self.connection.execute(sql, (safe_schema, safe_table)).fetchone()
         return count[0] > 0 if count else False
 
     def list_tables(self, schema: Optional[str] = None) -> List[str]:
@@ -778,8 +771,7 @@ class DuckDBBackend(StorageBackend):
         safe_schema = self._normalize_identifier(schema_name)
 
         sql = "SELECT table_name FROM information_schema.tables WHERE table_schema = ?"
-        result = execute_read(sql, (safe_schema,), name=self.connection_name)
-        df = result.fetchdf()
+        df = self.connection.execute(sql, (safe_schema,)).fetchdf()
         return df["table_name"].tolist() if not df.empty else []
 
     def _store_regular_data(
@@ -792,10 +784,7 @@ class DuckDBBackend(StorageBackend):
     ) -> None:
         """Store regular (non-spatial) data."""
         # Remove existing table if it exists
-        execute_write(
-            f'DROP TABLE IF EXISTS "{schema_name}"."{table_name}"',
-            name=self.connection_name,
-        )
+        self.connection.execute(f'DROP TABLE IF EXISTS "{schema_name}"."{table_name}"')
 
         # Store the data
         self.connection.register("temp_data", prepared_data)
@@ -817,15 +806,26 @@ class DuckDBBackend(StorageBackend):
         create_spatial_index: bool,
         **kwargs,
     ) -> None:
-        """Store spatial data with DuckDB GEOMETRY type and enhanced features."""
+        """Store spatial data with DuckDB GEOMETRY type using GeoArrow where possible."""
         geometry_column = spatial_metadata["geometry_column"]
 
         try:
-            # 1. Register temporary data
-            self.connection.register("temp_spatial_data", prepared_data)
+            # 1. Register temporary relation using GeoArrow-aware helper when given a GeoDataFrame.
+            view_name = f"tmp_{schema_name}_{table_name}_view"
+            if isinstance(prepared_data, gpd.GeoDataFrame):
+                # Use GeoArrow pipeline: GeoDataFrame -> Arrow -> DuckDB relation
+                register_geodataframe_arrow(self.connection, view_name, prepared_data)
+            else:
+                # Fallback for already-arrow/tabular inputs (rare for geodataframe handler)
+                self.connection.register(view_name, prepared_data)
 
-            # 2. Create table with GEOMETRY conversion
-            self._create_spatial_table(schema_name, table_name, geometry_column)
+            # 2. Replace target table with a simple CREATE TABLE AS SELECT from the temp view.
+            self.connection.execute(
+                f'DROP TABLE IF EXISTS "{schema_name}"."{table_name}"'
+            )
+            self.connection.execute(
+                f'CREATE TABLE "{schema_name}"."{table_name}" AS SELECT * FROM {view_name}'
+            )
 
             # 3. Update CRS schema
             self._update_crs_schema(table_name, schema_name, spatial_metadata)
@@ -853,38 +853,9 @@ class DuckDBBackend(StorageBackend):
 
         finally:
             try:
-                self.connection.unregister("temp_spatial_data")
+                self.connection.unregister(view_name)
             except Exception:
                 pass
-
-    def _create_spatial_table(
-        self, schema: str, table: str, geometry_column: str
-    ) -> None:
-        """Create table with native GEOMETRY type."""
-        # Remove existing table if it exists
-        execute_write(
-            f'DROP TABLE IF EXISTS "{schema}"."{table}"', name=self.connection_name
-        )
-
-        create_sql = f"""
-        CREATE TABLE "{schema}"."{table}" AS
-        SELECT
-            *,
-            ST_GeomFromWKB({geometry_column}_wkb) AS {geometry_column}
-        FROM temp_spatial_data
-        WHERE {geometry_column}_wkb IS NOT NULL
-        """
-
-        execute_write(create_sql, name=self.connection_name)
-
-        # Clean up temporary WKB column
-        try:
-            execute_write(
-                f'ALTER TABLE "{schema}"."{table}" DROP COLUMN {geometry_column}_wkb',
-                name=self.connection_name,
-            )
-        except Exception as e:
-            logger.warning(f"Could not drop temporary WKB column: {e}")
 
     def _update_crs_schema(
         self, table_name: str, schema_name: str, spatial_metadata: Dict[str, Any]
@@ -913,10 +884,9 @@ class DuckDBBackend(StorageBackend):
                 updated_at = NOW()
             """
 
-            execute_write(
+            self.connection.execute(
                 upsert_sql,
                 (table_name, schema_name, crs_string, geometry_column, spatial_type),
-                name=self.connection_name,
             )
 
         except (ValueError, TypeError) as e:
@@ -939,7 +909,7 @@ class DuckDBBackend(StorageBackend):
             USING rtree({geometry_column})
             """
 
-            execute_write(index_sql, name=self.connection_name)
+            self.connection.execute(index_sql)
             logger.info(f"Created spatial index {index_name}")
 
             # Verify index was created successfully
@@ -956,16 +926,16 @@ class DuckDBBackend(StorageBackend):
     ) -> bool:
         """Verify that spatial index was created and is functional."""
         try:
-            # Check if index exists in system tables
+            # DuckDB-native check using duckdb_indexes() relation.
             check_sql = """
-            SELECT COUNT(*) FROM sqlite_master
-            WHERE type='index' AND tbl_name = ? AND name LIKE '%spatial%'
+            SELECT COUNT(*)
+            FROM duckdb_indexes()
+            WHERE table_schema = ? AND table_name = ? AND index_type = 'rtree'
             """
-
-            result = execute_read(check_sql, (table_name,), name=self.connection_name)
-            count = result.fetchone()
-
-            return count[0] > 0 if count else False
+            count = self.connection.execute(
+                check_sql, (schema_name, table_name)
+            ).fetchone()
+            return bool(count and count[0] > 0)
 
         except Exception as e:
             logger.debug(f"Failed to verify spatial index: {e}")
@@ -995,7 +965,7 @@ class DuckDBBackend(StorageBackend):
             FROM "{schema_name}"."{table_name}"
             """
 
-            result = execute_read(validation_sql, name=self.connection_name).fetchone()
+            result = self.connection.execute(validation_sql).fetchone()
 
             return {
                 "total_rows": result[0] if result else 0,
@@ -1003,9 +973,9 @@ class DuckDBBackend(StorageBackend):
                 "null_geometries": result[2] if result else 0,
                 "valid_geometries": result[3] if result else 0,
                 "invalid_geometries": result[4] if result else 0,
-                "data_quality_score": (result[3] / result[1])
-                if result and result[1] > 0
-                else 0,
+                "data_quality_score": (
+                    (result[3] / result[1]) if result and result[1] > 0 else 0
+                ),
             }
 
         except Exception as e:

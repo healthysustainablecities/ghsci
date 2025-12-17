@@ -2,14 +2,16 @@
 
 import logging
 from math import cos, radians
-from typing import Optional, Tuple, Union
+from typing import Optional, Tuple
 
 import geopandas as gpd
 import numpy as np
 import xarray as xr
 from shapely.geometry import box as shapely_box
 
+from ..utils.grid import _is_geographic
 from ..utils.spatial_projections import get_crs
+from .constants import DEFAULT_CRS
 
 # Optional imports
 try:
@@ -23,7 +25,7 @@ logger = logging.getLogger(__name__)
 def create_vector_units(
     polygons: gpd.GeoDataFrame,
     unit_id_column: str = "unit_id",
-    crs: str = "EPSG:4326",
+    crs: str = DEFAULT_CRS,
 ) -> gpd.GeoDataFrame:
     """Create vector units from polygons."""
     if len(polygons) == 0:
@@ -49,13 +51,13 @@ def create_vector_units(
 def create_raster_units(
     bounds: Tuple[float, float, float, float],
     resolution: float,
-    crs: str = "EPSG:4326",
+    crs: str = DEFAULT_CRS,
     fill_value: float = 0.0,
     origin: str = "corner",  # "corner" or "center"
 ) -> xr.DataArray:
     """Create raster units.
 
-    - If CRS is geographic (EPSG:4326), use latitude-adjusted meters→degrees conversion
+    - If CRS is geographic (e.g., EPSG:4326, EPSG:4269), use latitude-adjusted meters→degrees conversion
       so x/y steps differ by cos(latitude). This avoids a single 111km approximation.
     - Coordinates represent cell origins when origin="corner" (default), or centers when
       origin="center". Metadata about origin and step sizes is stored in attrs.
@@ -72,9 +74,8 @@ def create_raster_units(
 
     # Determine step sizes in CRS units
     # Geographic CRS (degrees) vs projected (meters)
-    is_geographic = False
-    if str(crs).upper().startswith("EPSG:4326") or "4326" in str(crs):
-        is_geographic = True
+    # Use existing utility function for proper CRS detection (handles all geographic CRS, not just EPSG:4326)
+    is_geographic = _is_geographic(crs)
 
     if is_geographic:
         # Latitude-adjusted conversion (degrees per meter)
@@ -157,7 +158,7 @@ def raster_from_layer(
         raise ValueError("Layer is empty")
 
     bounds = layer.total_bounds
-    crs = get_crs(layer) or "EPSG:4326"
+    crs = get_crs(layer) or DEFAULT_CRS
 
     return create_raster_units(bounds, resolution, crs, fill_value, origin=origin)
 
@@ -169,7 +170,7 @@ def raster_to_vector_units(
     if raster.size == 0:
         raise ValueError("Raster is empty")
 
-    crs = raster.attrs.get("crs", "EPSG:4326")
+    crs = raster.attrs.get("crs", DEFAULT_CRS)
 
     # Get raster dimensions and coordinate steps
     rows, cols = raster.shape
@@ -228,7 +229,7 @@ def raster_to_vector_units(
 def create_h3_units(
     bounds: Tuple[float, float, float, float],
     resolution: int = 9,
-    crs: str = "EPSG:4326",
+    crs: str = DEFAULT_CRS,
 ) -> gpd.GeoDataFrame:
     """Create H3 hexagonal units."""
     if h3 is None:
@@ -265,13 +266,13 @@ def create_h3_units(
         )
         cells.append({"h3_id": hex_id, "geometry": polygon})
 
-    result = gpd.GeoDataFrame(cells, crs="EPSG:4326")
+    result = gpd.GeoDataFrame(cells, crs=DEFAULT_CRS)
     logger.info(f"Created {len(result)} H3 units")
     return result
 
 
 def create_grid_units(
-    bounds: Tuple[float, float, float, float], resolution: float, crs: str = "EPSG:4326"
+    bounds: Tuple[float, float, float, float], resolution: float, crs: str = DEFAULT_CRS
 ) -> gpd.GeoDataFrame:
     """Create regular grid units."""
     if len(bounds) != 4:

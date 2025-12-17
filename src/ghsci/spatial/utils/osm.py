@@ -5,18 +5,18 @@ Simple, direct functions for PBF and OSMnx data loading/storage.
 """
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import geopandas as gpd
 import pandas as pd
 
-from ..datasources import load
-from ..storage.backends import DuckDBBackend, StorageBackend
+if TYPE_CHECKING:
+    from ..storage.backends import StorageBackend
 
 
 def store_pbf(
     pbf_path: str = None,
-    backend: StorageBackend = None,
+    backend: "StorageBackend" = None,
     strategy: str = "single_table",
     table_name: Optional[str] = None,
     table_prefix: Optional[str] = None,
@@ -41,11 +41,17 @@ def store_pbf(
     Returns:
         Dict with storage results and summary
     """
+    # Import here to avoid DuckDB initialization on module import
+    from ..storage.backends import DuckDBBackend
+
     if pbf_path is None:
         raise ValueError("pbf_path is required")
 
     if not Path(pbf_path).exists():
         raise FileNotFoundError(f"PBF file not found: {pbf_path}")
+
+    # Import here to avoid circular import
+    from ..datasources import load
 
     gdf = load(pbf_path, format="pbf", tags=tags, bounds=bounds, crs=crs, **kwargs)
 
@@ -97,7 +103,7 @@ def store_pbf(
 
 def store_place(
     place: str,
-    backend: StorageBackend = None,
+    backend: "StorageBackend" = None,
     strategy: str = "split_by_type",
     table_name: Optional[str] = None,
     table_prefix: Optional[str] = None,
@@ -123,6 +129,11 @@ def store_place(
     Returns:
         Dict with storage results and summary
     """
+    # Import here to avoid DuckDB initialization on module import
+    # Import here to avoid circular import
+    from ..datasources import load
+    from ..storage.backends import DuckDBBackend
+
     gdfs = load(
         place, format="osmnx_features", tags=tags, bounds=bounds, crs=crs, **kwargs
     )

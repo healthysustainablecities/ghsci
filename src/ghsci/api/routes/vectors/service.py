@@ -9,28 +9,37 @@ This module provides the core business logic for:
 """
 
 import asyncio
-import hashlib
 import json
 import logging
+import multiprocessing
+import os
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-import geopandas as gpd
+import mercantile
 from fastapi import HTTPException
-from shapely.geometry import box
-from shapely.geometry.base import BaseGeometry
 
-from ghsci.api.caching import CacheManager, MemoryBackend
+from .utils import create_empty_mvt_tile
+
+_DUCKDB_AVAILABLE = False
+with suppress(Exception):
+    import duckdb  # type: ignore
+
+    _DUCKDB_AVAILABLE = True
+
+import ghsci.settings as settings_mod
 from ghsci.api.models import (
     BoundsResponse,
     DatasetMetadata,
     StatisticsResponse,
     VectorInfo,
 )
-from ghsci.settings import settings
+from ghsci.cache.unified import get_namespace_cache
 
-from .features import encode_mapbox_vector_tile_layer, process_features_for_vector_tile
 from .helpers import (
     create_bounds_headers,
     create_geojson_headers,
@@ -39,16 +48,8 @@ from .helpers import (
     generate_etag,
     get_configured_thread_pool_executor,
 )
-from .readers import get_vector_bounds, read_vector_with_bbox
-from .utils import (
-    clean_geodataframe_data,
-    etag_matches,
-    resolve_and_validate_path,
-    select_attributes,
-    simplify_by_zoom,
-    tile_coordinates_to_lonlat_bounds,
-    validate_zoom_level,
-)
+from .readers import get_parquet_geo_info, get_vector_bounds, read_vector_with_bbox
+from .utils import clean_geodataframe_data, etag_matches, resolve_and_validate_path
 
 logger = logging.getLogger(__name__)
 
@@ -56,20 +57,13 @@ logger = logging.getLogger(__name__)
 class VectorTileService:
     """Service for handling vector tile operations."""
 
+    # Thread-local storage for DuckDB connections (one per worker thread)
+    _thread_local = threading.local()
+
     def __init__(self):
         self.executor = get_configured_thread_pool_executor()
-        # Consolidated vector cache manager
-        self.cache = CacheManager(
-            backends=[
-                MemoryBackend(
-                    max_size=getattr(settings.core, "vector_tile_cache_size", 1000),
-                    max_age_seconds=getattr(
-                        settings.core, "vector_tile_cache_age", 300
-                    ),
-                )
-            ],
-            name="vectors",
-        )
+        # Consolidated vector cache (memory only for tiles)
+        self.cache = get_namespace_cache("tile_vector")
 
     async def get_mapbox_vector_tile_async(
         self,
@@ -79,154 +73,279 @@ class VectorTileService:
         path: str,
         layer: Optional[str] = None,
         crs: str = "EPSG:4326",
-        attributes_to_keep: Optional[List[str]] = None,
         if_none_match: Optional[str] = None,
+        no_cache: bool = False,
     ) -> Tuple[bytes, Dict[str, str]]:
-        """Get MVT tile asynchronously."""
-        validate_zoom_level(zoom)
-
-        resolved_path = resolve_and_validate_path(path)
-        west, south, east, north = tile_coordinates_to_lonlat_bounds(
-            zoom, tile_x, tile_y
-        )
-
-        cache_key = generate_cache_key(
-            resolved_path,
-            zoom,
-            tile_x,
-            tile_y,
-            layer or "",
-            crs,
-            attributes_to_keep or "",
-        )
-        etag = generate_etag(cache_key)
-
-        if etag_matches(if_none_match, etag):
-            logger.debug(
-                f"Tile request not modified - zoom={zoom}, tile_x={tile_x}, tile_y={tile_y}, path={resolved_path.name}"
+        """Get MVT tile asynchronously using DuckDB."""
+        try:
+            resolved_path = resolve_and_validate_path(path)
+        except HTTPException:
+            # Re-raise HTTP exceptions (validation errors, 404, 403, etc.)
+            raise
+        except Exception as e:
+            # For other exceptions during validation, return empty tile
+            logger.error(
+                f"Path/zoom validation failed z={zoom} path={path}: {e}", exc_info=True
             )
-            raise HTTPException(status_code=304, headers={"ETag": f'"{etag}"'})
+            return create_empty_mvt_tile(zoom, tile_x, tile_y, layer or "layer"), {
+                "Content-Type": "application/vnd.mapbox-vector-tile",
+                "X-Cache": "BYPASS",
+                "X-Empty-Tile": "true",
+                "X-Error": type(e).__name__,
+            }
 
-        cached_tile = self.cache.get_bytes(cache_key)
-        if cached_tile is not None:
+        try:
+            cache_key = generate_cache_key(
+                resolved_path, zoom, tile_x, tile_y, layer or "", crs
+            )
+            etag = generate_etag(cache_key)
+
+            # Check ETag
+            if not no_cache and etag_matches(if_none_match, etag):
+                raise HTTPException(status_code=304, headers={"ETag": f'"{etag}"'})
+
+            # Check cache
+            cached_tile = None if no_cache else self.cache.peek_memory(cache_key)
+            if cached_tile:
+                return cached_tile, {**create_tile_headers(etag), "X-Cache": "HIT"}
+
+            # Generate tile
+            loop = asyncio.get_event_loop()
+            tile_data, engine = await loop.run_in_executor(
+                self.executor,
+                self._generate_mvt_tile,
+                resolved_path,
+                zoom,
+                tile_x,
+                tile_y,
+                layer,
+            )
+
             headers = create_tile_headers(etag)
-            headers["X-Cache"] = "HIT"
-            logger.info(
-                f"Tile served from cache - zoom={zoom}, tile_x={tile_x}, tile_y={tile_y}, size_kb={round(len(cached_tile) / 1024, 2)}"
+            headers["X-Engine"] = engine
+
+            if no_cache:
+                headers["X-Cache"] = "BYPASS"
+                headers["Cache-Control"] = "no-store"
+            else:
+                self.cache.set_memory(cache_key, tile_data)
+                headers["X-Cache"] = "MISS"
+
+            return tile_data, headers
+
+        except HTTPException:
+            # Re-raise HTTP exceptions (304, etc.)
+            raise
+        except Exception as e:
+            logger.error(
+                f"Tile generation failed z={zoom} x={tile_x} y={tile_y}: {e}",
+                exc_info=True,
             )
-            return cached_tile, headers
 
-        loop = asyncio.get_event_loop()
-        tile_data = await loop.run_in_executor(
-            self.executor,
-            self._generate_mapbox_vector_tile,
-            resolved_path,
-            zoom,
-            tile_x,
-            tile_y,
-            west,
-            south,
-            east,
-            north,
-            layer,
-            crs,
-            attributes_to_keep,
-        )
+            # Return empty tile without caching
+            try:
+                etag = generate_etag(
+                    generate_cache_key(
+                        resolved_path, zoom, tile_x, tile_y, layer or "", crs
+                    )
+                )
+                headers = {
+                    **create_tile_headers(etag),
+                    "X-Cache": "BYPASS",
+                    "X-Empty-Tile": "true",
+                    "X-Error": type(e).__name__,
+                }
+            except Exception:
+                headers = {
+                    "Content-Type": "application/vnd.mapbox-vector-tile",
+                    "X-Cache": "BYPASS",
+                    "X-Empty-Tile": "true",
+                    "X-Error": type(e).__name__,
+                }
 
-        self.cache.put_bytes(cache_key, tile_data)
-        logger.debug(
-            f"Tile cache miss - generated new tile for zoom={zoom}, tile_x={tile_x}, tile_y={tile_y}"
-        )
+            return (
+                create_empty_mvt_tile(zoom, tile_x, tile_y, layer or "layer"),
+                headers,
+            )
 
-        headers = create_tile_headers(etag)
-        headers["X-Cache"] = "MISS"
-        return tile_data, headers
+    def _get_thread_local_conn(self):
+        """Get or create thread-local DuckDB connection.
 
-    def _generate_mapbox_vector_tile(
+        Each worker thread gets its own persistent connection, eliminating
+        per-request connection overhead. This follows DuckDB's official
+        recommendation for concurrent thread access.
+        """
+        if not _DUCKDB_AVAILABLE:
+            raise RuntimeError("DuckDB is not available")
+
+        if not hasattr(self._thread_local, "conn"):
+            conn = duckdb.connect()
+            conn.execute("LOAD spatial;")
+
+            # Configure threads once per connection
+            try:
+                threads = int(
+                    getattr(settings_mod.get_settings().core, "duckdb_threads", 0)
+                    or os.environ.get("DUCKDB_THREADS", 0)
+                )
+            except Exception:
+                threads = 0
+            if not threads or threads <= 0:
+                with suppress(Exception):
+                    threads = multiprocessing.cpu_count()
+            with suppress(Exception):
+                conn.execute(f"PRAGMA threads={max(1, int(threads))};")
+
+            self._thread_local.conn = conn
+            logger.debug(
+                f"Created thread-local DuckDB connection for thread {threading.current_thread().name}"
+            )
+
+        return self._thread_local.conn
+
+    def _generate_mvt_tile(
         self,
         resolved_path: Path,
         zoom: int,
         tile_x: int,
         tile_y: int,
-        west: float,
-        south: float,
-        east: float,
-        north: float,
         layer: Optional[str],
-        crs: str,
-        attributes_to_keep: Optional[List[str]],
-    ) -> bytes:
-        """Generate MVT tile data (runs in thread pool)."""
-        # Read data with bbox filtering and column selection
-        gdf = read_vector_with_bbox(
-            str(resolved_path), (west, south, east, north), crs, attributes_to_keep
-        )
+    ) -> Tuple[bytes, str]:
+        """Generate MVT tile data using DuckDB (runs in thread pool).
 
-        if gdf.empty:
-            # Return empty tile
-            empty_features = []
-            return encode_mapbox_vector_tile_layer(
-                empty_features, layer or "layer", (west, south, east, north)
-            )
-
-        # Ensure CRS is WGS84 for MVT
-        if str(gdf.crs) != "EPSG:4326":
-            gdf = gdf.to_crs("EPSG:4326")
-
-        # Apply spatial filtering with bbox
-        bbox_geom = box(west, south, east, north)
-        gdf = gdf[gdf.intersects(bbox_geom)]
-
-        if gdf.empty:
-            empty_features = []
-            return encode_mapbox_vector_tile_layer(
-                empty_features, layer or "layer", (west, south, east, north)
-            )
-
-        # Clean and process data
-        gdf = clean_geodataframe_data(gdf)
-
-        # Calculate simplification based on feature count
-        max_features = getattr(settings.core, "vector_tile_max_features", 50000)
-        target_zoom = zoom
-        if len(gdf) > max_features:
-            target_zoom = max(
-                getattr(settings.core, "vector_tile_minzoom", 0), zoom - 1
-            )
-
-        # Apply simplification
-        gdf = simplify_by_zoom(gdf, target_zoom)
-
-        # Cap features
-        if len(gdf) > max_features:
-            gdf = gdf.head(max_features)
-
-        # Process features
-        features = process_features_for_vector_tile(
-            gdf, (west, south, east, north), zoom, attributes_to_keep, max_features
-        )
-
-        # Debug logging for column filtering verification
-        if attributes_to_keep and len(features) > 0:
-            sample_feature = features[0]
-            available_props = set(sample_feature.get("properties", {}).keys())
-            requested_props = set(attributes_to_keep)
+        Wrapper that validates inputs, coordinates tile generation, and handles errors.
+        Returns a tuple of (tile_bytes, engine_name) where engine_name is 'duckdb'.
+        """
+        try:
             logger.info(
-                f"MVT Tile z={zoom} x={tile_x} y={tile_y}: requested {len(requested_props)} cols {sorted(requested_props)}, got {len(available_props)} cols {sorted(available_props)}"
+                f"Starting tile generation: z={zoom}, x={tile_x}, y={tile_y}, path={resolved_path.name}"
             )
 
-        # Encode as MVT
-        tile_data = encode_mapbox_vector_tile_layer(
-            features, layer or "layer", (west, south, east, north)
+            # DuckDB Spatial MVT generation - required, no fallback
+            if not _DUCKDB_AVAILABLE:
+                raise RuntimeError(
+                    "DuckDB is required for tile generation but is not available"
+                )
+
+            # Only support Parquet files for now
+            if resolved_path.suffix.lower() != ".parquet":
+                raise ValueError(
+                    f"Unsupported file format: {resolved_path.suffix}. Only .parquet files are supported for tile generation."
+                )
+
+            mvt = self._generate_mvt_duckdb(
+                resolved_path=resolved_path,
+                zoom=zoom,
+                x=tile_x,
+                y=tile_y,
+                layer_name=layer or "layer",
+            )
+
+            logger.info(
+                "MVT: using DuckDB Spatial for parquet '%s' (z=%d x=%d y=%d)",
+                resolved_path.name,
+                zoom,
+                tile_x,
+                tile_y,
+            )
+            return mvt, "duckdb"
+
+        except Exception as e:
+            logger.error(
+                f"Error generating vector tile z={zoom} x={tile_x} y={tile_y}: {str(e)}"
+            )
+            logger.error(f"Error type: {type(e).__name__}")
+            import traceback
+
+            logger.error(f"Traceback: {traceback.format_exc()}")
+
+            # Return empty tile instead of crashing
+            logger.warning(f"Returning empty tile due to error: {str(e)}")
+            return (
+                create_empty_mvt_tile(zoom, tile_x, tile_y, layer or "layer"),
+                "duckdb",
+            )
+
+    def _generate_mvt_duckdb(
+        self, resolved_path: Path, zoom: int, x: int, y: int, layer_name: str
+    ) -> bytes:
+        """Generate MVT tile using DuckDB Spatial.
+
+        Core implementation that executes DuckDB SQL to generate Mapbox Vector Tiles.
+        Uses thread-local DuckDB connection for optimal performance in ThreadPoolExecutor.
+        Based on the fast-geoparquet-features reference implementation.
+
+        Returns bytes (empty tile on error) - never None.
+        """
+
+        logger.info("--------------------------------")
+        logger.info(
+            f"Generating MVT tile with DuckDB for z={zoom}, x={x}, y={y}, layer={layer_name}, resolved_path={resolved_path}"
+        )
+        logger.info(
+            "--------------------------------------------------------------------------------------------------------------------------------"
         )
 
-        # Log tile size for performance monitoring
-        tile_size_kb = len(tile_data) / 1024
-        logger.debug(
-            f"MVT Tile z={zoom} x={tile_x} y={tile_y}: {len(features)} features, {tile_size_kb:.1f} KB"
-        )
+        SQL_MVT_DUCKDB = """
+            WITH env3857 AS (
+            SELECT ST_TileEnvelope(?, ?, ?) AS e3857
+            ),
+            env4326 AS (
+            -- transform the tile bbox to your data CRS (4326)
+            SELECT ST_FlipCoordinates(ST_Transform(e3857, 'EPSG:3857','EPSG:4326')) AS e4326 FROM env3857
+            ),
+            src AS (
+            SELECT geometry
+            FROM read_parquet(?)
+            WHERE ST_IsValid(geometry)
+                AND ST_Intersects(geometry, (SELECT e4326 FROM env4326))
+            ),
+            vtgeom AS (
+            -- 4) Move features to 3857, then map them into tile pixel space
+            SELECT
+                ST_AsMVTGeom(
+                ST_Transform(ST_FlipCoordinates(geometry), 'EPSG:4326','EPSG:3857'), -- geom in 3857
+                (SELECT ST_Extent(e3857) FROM env3857)
+                ) AS geom
+            FROM src
+            -- Drop geometries that end up empty after clipping
+            WHERE geom IS NOT NULL
+            )
+            SELECT ST_AsMVT(vtgeom, ?) AS mvt
+            FROM vtgeom;
+        """
 
-        return tile_data
+        conn = self._get_thread_local_conn()
+        row = conn.execute(
+            SQL_MVT_DUCKDB, [zoom, x, y, str(resolved_path), layer_name]
+        ).fetchone()
+
+        # Handle empty result or None
+        if not row or len(row) == 0 or row[0] is None:
+            # Return empty tile for tiles with no features
+            logger.info(
+                f"Empty result for z={zoom}, x={x}, y={y}, layer={layer_name}, resolved_path={resolved_path}"
+            )
+            return create_empty_mvt_tile(zoom, x, y, layer_name)
+        try:
+            logger.debug(f"Row: {row}")
+
+            mvt_blob = row[0]
+            blob_bytes = bytes(mvt_blob)
+
+            if len(blob_bytes) == 0:
+                logger.info(
+                    f"Empty MVT blob for z={zoom}, x={x}, y={y}, layer={layer_name}, resolved_path={resolved_path}"
+                )
+                return create_empty_mvt_tile(zoom, x, y, layer_name)
+
+            return blob_bytes
+        except Exception as e:
+            logger.info(f"DuckDB returned unsupported MVT type: {type(mvt_blob)}: {e}")
+            logger.info(
+                f"Empty result for z={zoom}, x={x}, y={y}, layer={layer_name}, resolved_path={resolved_path}"
+            )
+            return create_empty_mvt_tile(zoom, x, y, layer_name)
 
     async def get_geojson_async(
         self,
@@ -237,25 +356,18 @@ class VectorTileService:
         north: Optional[float] = None,
         crs: str = "EPSG:4326",
         limit: Optional[int] = None,
-        attributes_to_keep: Optional[List[str]] = None,
         if_none_match: Optional[str] = None,
+        no_cache: bool = False,
     ) -> Tuple[Dict[str, Any], Dict[str, str]]:
         """Get GeoJSON data asynchronously."""
         resolved_path = resolve_and_validate_path(path)
 
         cache_key = generate_cache_key(
-            resolved_path,
-            west,
-            south,
-            east,
-            north,
-            crs,
-            limit or "",
-            attributes_to_keep or "",
+            resolved_path, west, south, east, north, crs, limit or ""
         )
         etag = generate_etag(cache_key)
 
-        if etag_matches(if_none_match, etag):
+        if (not no_cache) and etag_matches(if_none_match, etag):
             raise HTTPException(status_code=304, headers={"ETag": f'"{etag}"'})
 
         loop = asyncio.get_event_loop()
@@ -269,10 +381,14 @@ class VectorTileService:
             north,
             crs,
             limit,
-            attributes_to_keep,
         )
 
         headers = create_geojson_headers(etag)
+        if no_cache:
+            headers["X-Cache"] = "BYPASS"
+            headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+            headers["Pragma"] = "no-cache"
+            headers["Expires"] = "0"
         return geojson_data, headers
 
     def _generate_geojson(
@@ -284,7 +400,6 @@ class VectorTileService:
         north: Optional[float],
         crs: str,
         limit: Optional[int],
-        attributes_to_keep: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """Generate GeoJSON data (runs in thread pool)."""
         # Read data with bbox filtering and column selection if provided
@@ -297,12 +412,12 @@ class VectorTileService:
                 and north is not None
             )
             gdf = read_vector_with_bbox(
-                str(resolved_path), (west, south, east, north), crs, attributes_to_keep
+                str(resolved_path), (west, south, east, north), crs
             )
         else:
             from .readers import read_vector
 
-            gdf = read_vector(str(resolved_path), attributes_to_keep)
+            gdf = read_vector(str(resolved_path))
 
         if gdf.empty:
             return {"type": "FeatureCollection", "features": []}
@@ -323,7 +438,11 @@ class VectorTileService:
         return json.loads(geojson_str)
 
     async def get_bounds_async(
-        self, path: str, crs: str = "EPSG:4326", if_none_match: Optional[str] = None
+        self,
+        path: str,
+        crs: str = "EPSG:4326",
+        if_none_match: Optional[str] = None,
+        no_cache: bool = False,
     ) -> Tuple[Dict[str, Any], Dict[str, str]]:
         """Get bounds asynchronously."""
         resolved_path = resolve_and_validate_path(path)
@@ -331,7 +450,7 @@ class VectorTileService:
         cache_key = generate_cache_key(resolved_path, crs)
         etag = generate_etag(cache_key)
 
-        if etag_matches(if_none_match, etag):
+        if (not no_cache) and etag_matches(if_none_match, etag):
             raise HTTPException(status_code=304, headers={"ETag": f'"{etag}"'})
 
         loop = asyncio.get_event_loop()
@@ -343,94 +462,224 @@ class VectorTileService:
         response_data = {"west": west, "south": south, "east": east, "north": north}
 
         headers = create_bounds_headers(etag)
+        if no_cache:
+            headers["X-Cache"] = "BYPASS"
+            headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+            headers["Pragma"] = "no-cache"
+            headers["Expires"] = "0"
         return response_data, headers
 
-    async def get_metadata_async(
-        self, path: str, crs: str = "EPSG:4326", if_none_match: Optional[str] = None
-    ) -> Tuple[Dict[str, Any], Dict[str, str]]:
-        """Get vector metadata asynchronously."""
+    def _normalize_crs_to_string(self, crs: Optional[Any]) -> str:
+        """Normalize CRS to string format (handles dict/PROJ JSON, string, or None)."""
+        if crs is None:
+            return "EPSG:4326"
+
+        if isinstance(crs, str):
+            return crs
+
+        # Handle dict/PROJ JSON format
+        if isinstance(crs, dict):
+            try:
+                # Try to extract EPSG code from PROJ JSON
+                if "id" in crs and isinstance(crs["id"], dict):
+                    auth = crs["id"].get("authority", "")
+                    code = crs["id"].get("code")
+                    if auth.upper() == "EPSG" and code:
+                        return f"EPSG:{code}"
+
+                # Fallback: use pyproj to convert
+                from pyproj import CRS
+
+                crs_obj = CRS.from_user_input(crs)
+                epsg_code = crs_obj.to_epsg()
+                if epsg_code:
+                    return f"EPSG:{epsg_code}"
+                return str(crs_obj)
+            except Exception:
+                logger.warning(f"Failed to normalize CRS dict {crs}, using default")
+                return "EPSG:4326"
+
+        # Try to convert to string
+        try:
+            return str(crs)
+        except Exception:
+            logger.warning(f"Failed to convert CRS {crs} to string, using default")
+            return "EPSG:4326"
+
+    def _extract_metadata_duckdb(self, resolved_path: Path) -> Dict[str, Any]:
+        """Extract metadata from Parquet file using DuckDB.
+
+        Uses DuckDB SQL queries to extract:
+        - Feature count
+        - Bounds (in source CRS)
+        - Geometry types
+        - Attributes list
+        - Statistics for numeric attributes
+
+        Args:
+            resolved_path: Path to parquet file
+
+        Returns:
+            DatasetMetadata dict (via .model_dump())
+        """
+        if not _DUCKDB_AVAILABLE:
+            raise RuntimeError(
+                "DuckDB is required for metadata extraction but is not available"
+            )
+
+        # Only support Parquet files
+        if resolved_path.suffix.lower() != ".parquet":
+            raise ValueError(
+                f"Unsupported file format: {resolved_path.suffix}. Only .parquet files are supported for metadata extraction."
+            )
+
+        # Hardcode geometry column name (standard GeoParquet convention)
+        geom_col = "geometry"
+        geom_col_quoted = f'"{geom_col}"'
+
+        conn = self._get_thread_local_conn()
+        parquet_path = str(resolved_path)
+
+        # Get column names from parquet metadata (reliable)
+        try:
+            _, _, all_cols = get_parquet_geo_info(resolved_path)
+        except Exception:
+            # Fallback: empty list if metadata extraction fails
+            all_cols = []
+
+        # Get attributes (exclude geometry column)
+        attributes = [col for col in all_cols if col != geom_col]
+
+        # 1. Feature count
+        count_row = conn.execute(
+            "SELECT COUNT(*) FROM read_parquet(?)", [parquet_path]
+        ).fetchone()
+        feature_count = int(count_row[0]) if count_row else 0
+
+        # 2. Bounds - use get_vector_bounds from readers.py which correctly reads GeoParquet bounds
+        # This uses geopandas to read the file and get total_bounds, which is the correct bounds
+        # Get bounds in source CRS (will be transformed to source CRS by get_vector_bounds)
+        # First get source CRS
+        try:
+            _, src_crs, _ = get_parquet_geo_info(resolved_path)
+            src_crs_str = (
+                self._normalize_crs_to_string(src_crs) if src_crs else "EPSG:4326"
+            )
+        except Exception:
+            src_crs_str = "EPSG:4326"
+
+        # Get bounds in source CRS
+        bounds_result = get_vector_bounds(str(resolved_path), crs=src_crs_str)
+        if bounds_result and all(v is not None for v in bounds_result):
+            west, south, east, north = bounds_result
+            print(
+                f"[DEBUG] Bounds from get_vector_bounds for {resolved_path}: west={west}, south={south}, east={east}, north={north}, crs={src_crs_str}"
+            )
+        else:
+            # Fallback: empty bounds
+            west = south = east = north = 0.0
+            print(
+                f"[DEBUG] Empty bounds for {resolved_path}: west={west}, south={south}, east={east}, north={north}"
+            )
+
+        # 3. Geometry types
+        geom_types_query = f"""
+            SELECT DISTINCT ST_GeometryType({geom_col_quoted}) AS geom_type
+            FROM read_parquet(?)
+            WHERE {geom_col_quoted} IS NOT NULL
+        """
+        geom_types_rows = conn.execute(geom_types_query, [parquet_path]).fetchall()
+        geometry_types = [row[0] for row in geom_types_rows if row[0]]
+
+        # 4. Statistics for numeric attributes
+        statistics: Dict[str, Dict[str, float]] = {}
+        for attr in attributes:
+            try:
+                # Use identifier quoting for column names
+                attr_quoted = f'"{attr}"'
+                # Check if column is numeric by trying to compute statistics
+                stats_query = f"""
+                    SELECT
+                        MIN(CAST({attr_quoted} AS DOUBLE)) AS min_val,
+                        MAX(CAST({attr_quoted} AS DOUBLE)) AS max_val,
+                        AVG(CAST({attr_quoted} AS DOUBLE)) AS mean_val,
+                        PERCENTILE_CONT(0.02) WITHIN GROUP (ORDER BY CAST({attr_quoted} AS DOUBLE)) AS p2_val,
+                        PERCENTILE_CONT(0.98) WITHIN GROUP (ORDER BY CAST({attr_quoted} AS DOUBLE)) AS p98_val
+                    FROM read_parquet(?)
+                    WHERE {attr_quoted} IS NOT NULL
+                """
+                stats_row = conn.execute(stats_query, [parquet_path]).fetchone()
+
+                if stats_row and stats_row[0] is not None:
+                    min_val, max_val, mean_val, p2_val, p98_val = stats_row
+                    statistics[attr] = StatisticsResponse(
+                        min=float(min_val),
+                        max=float(max_val),
+                        mean=float(mean_val),
+                        p2=float(p2_val),
+                        p98=float(p98_val),
+                    ).model_dump()
+            except Exception:
+                # Skip attributes that can't be computed (non-numeric, etc.)
+                pass
+
+        # Get CRS from parquet metadata (optional, defaults to EPSG:4326)
+        try:
+            _, src_crs, _ = get_parquet_geo_info(resolved_path)
+            output_crs = self._normalize_crs_to_string(src_crs)
+        except Exception:
+            # Default to EPSG:4326 if CRS extraction fails
+            output_crs = "EPSG:4326"
+
+        md = DatasetMetadata(
+            bounds=BoundsResponse(
+                west=float(west),
+                south=float(south),
+                east=float(east),
+                north=float(north),
+            ),
+            crs=output_crs,
+            crs_wkt=None,
+            type="vector",
+            raster_info=None,
+            vector_info=VectorInfo(
+                feature_count=feature_count,
+                geometry_types=geometry_types,
+                attributes=attributes,
+                statistics=statistics if statistics else None,
+            ),
+        )
+        # Exclude None values from response (removes crs_wkt and raster_info for vector data)
+        return md.model_dump(exclude_none=True)
+
+    async def get_metadata(self, path: str) -> Dict[str, Any]:
+        """Get vector metadata using DuckDB.
+
+        Only supports Parquet files. Returns comprehensive metadata including:
+        - Bounds (west, south, east, north) in the source CRS from the GeoParquet file
+        - Feature count
+        - Geometry types
+        - Attributes list
+        - Statistics for numeric attributes
+        - CRS (from the GeoParquet file metadata, defaults to EPSG:4326 if not found)
+
+        Args:
+            path: Path to parquet file
+
+        Returns:
+            DatasetMetadata dict (via .model_dump()) with bounds in source CRS
+        """
         resolved_path = resolve_and_validate_path(path)
 
-        cache_key = generate_cache_key(resolved_path, crs, "metadata")
-        etag = generate_etag(cache_key)
-
-        if etag_matches(if_none_match, etag):
-            raise HTTPException(status_code=304, headers={"ETag": f'"{etag}"'})
-
+        # Run metadata extraction in executor (DuckDB operations are blocking)
+        # This extracts bounds in the source CRS and uses the CRS from the GeoParquet file
         loop = asyncio.get_event_loop()
         metadata = await loop.run_in_executor(
-            self.executor, _get_vector_metadata, str(resolved_path), crs
+            self.executor, self._extract_metadata_duckdb, resolved_path
         )
 
-        headers = create_bounds_headers(etag)  # Reuse bounds headers for now
-        return metadata, headers
-
-
-def _get_vector_metadata(path: str, crs: str = "EPSG:4326") -> Dict[str, Any]:
-    """Get comprehensive metadata for vector dataset (DatasetMetadata shape)."""
-    import pandas as pd
-
-    # Read vector file
-    if path.endswith(".parquet"):
-        gdf = gpd.read_parquet(path)
-    else:
-        gdf = gpd.read_file(path)
-
-    # Reproject if needed
-    if gdf.crs and gdf.crs.to_string() != crs:
-        gdf = gdf.to_crs(crs)
-
-    # Compute bounds
-    total_bounds = gdf.total_bounds  # [minx, miny, maxx, maxy]
-
-    # Get geometry types
-    geometry_types = gdf.geometry.geom_type.unique().tolist()
-
-    # Get attributes (exclude geometry column)
-    attributes = [col for col in gdf.columns if col != "geometry"]
-
-    # Compute basic statistics for numeric attributes
-    statistics: Dict[str, Dict[str, float]] = {}
-    for attr in attributes:
-        # Try to convert to numeric if it's not already numeric
-        try:
-            if not pd.api.types.is_numeric_dtype(gdf[attr]):
-                # Try to convert string values to numeric
-                numeric_series = pd.to_numeric(gdf[attr], errors="coerce")
-                if numeric_series.notna().any():  # If conversion was successful
-                    gdf[attr] = numeric_series
-
-            if pd.api.types.is_numeric_dtype(gdf[attr]):
-                stats = gdf[attr].describe(percentiles=[0.02, 0.98])
-                statistics[attr] = StatisticsResponse(
-                    min=float(stats["min"]),
-                    max=float(stats["max"]),
-                    mean=float(stats["mean"]),
-                    p2=float(stats["2%"]),
-                    p98=float(stats["98%"]),
-                ).model_dump()
-        except Exception:
-            pass  # Skip attributes that can't be computed
-
-    md = DatasetMetadata(
-        bounds=BoundsResponse(
-            west=float(total_bounds[0]),
-            south=float(total_bounds[1]),
-            east=float(total_bounds[2]),
-            north=float(total_bounds[3]),
-        ),
-        crs=gdf.crs.to_string() if gdf.crs else "EPSG:4326",
-        crs_wkt=None,
-        type="vector",
-        raster_info=None,
-        vector_info=VectorInfo(
-            feature_count=len(gdf),
-            geometry_types=geometry_types,
-            attributes=attributes,
-            statistics=statistics if statistics else None,
-        ),
-    )
-    return md.model_dump()
+        # Return metadata as-is (bounds are already in source CRS, no transformation needed)
+        return metadata
 
 
 # Global service instance

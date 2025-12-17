@@ -1,93 +1,150 @@
 """Indicators API endpoints."""
 
 import logging
-
-logger = logging.getLogger(__name__)
-
-import asyncio
-import hashlib
-import json
-import os
-import time
-import traceback
 import uuid
 from datetime import datetime, timezone
 from typing import List
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, HTTPException, status
 
-from ghsci.api.exceptions import ValidationError
+from ghsci.api.exceptions import APIException, IndicatorNotFoundError, JobEnqueueError
 from ghsci.api.models import (
     IndicatorSchema,
-    JobEvent,
-    JobResponse,
+    LayerSourceType,
     RunIndicatorRequest,
     RunIndicatorResponse,
 )
 
 # Import modules instead of symbols so tests can patch e.g. ghsci.api.services.jobs_store.JobStore
-from ghsci.api.services import job_logs
 from ghsci.api.services import jobs_store as jobs_store_module
-from ghsci.api.services.job_runner import job_runner
-from ghsci.settings import settings
-from ghsci.spatial.indicators.registry import (
-    _INDICATORS,
-    LayerLoaderFactory,
-    get_indicator_schema,
-)
+from ghsci.api.services.indicator_job_orchestrator import IndicatorJobOrchestrator
+from ghsci.api.services.indicators_service import IndicatorsService
+from ghsci.api.services.jobs_service import JobsService
+from ghsci.api.services.parameter_validator import ParameterValidator
+from ghsci.api.utils.serialization import stable_json_sha256
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-
-def compute_param_hash(indicator_id, parameters, layers):
-    # 🔄 TEMPORARILY MODIFIED: Add timestamp to make each job unique
-    # TODO: Revert to original hash generation when duplicate prevention is re-enabled
-    param_blob = json.dumps(
-        {
-            "indicator_id": indicator_id,
-            "parameters": parameters,
-            "layers": layers,
-            "timestamp": time.time(),  # Add current timestamp to make each job unique
-        },
-        sort_keys=True,
-        default=str,
-    )
-    return hashlib.sha1(param_blob.encode()).hexdigest()
+# Legacy deterministic job id generation is no longer used at route level
 
 
-@router.get("/indicators", response_model=List[IndicatorSchema])
+@router.get(
+    "/indicators",
+    response_model=List[IndicatorSchema],
+    response_model_exclude_none=True,
+    tags=["indicators"],
+    summary="List all available indicators",
+)
 async def list_indicators() -> List[IndicatorSchema]:
-    ids = [schema_func[0].id for schema_func in _INDICATORS.values()]
-    return [schema_func[0] for schema_func in _INDICATORS.values()]
+    """List all available indicators.
+
+    Returns complete indicator schemas with all fields (input_layers, parameters,
+    output_type, output_format). Uses the same schema format as
+    /indicators/{indicator_id}/schema, just for all indicators.
+    """
+    logger.debug("Listing all available indicators")
+    indicators_service = IndicatorsService()
+    return await indicators_service.list_indicators()
 
 
-@router.get("/indicators/{indicator_id}/schema", response_model=IndicatorSchema)
-async def get_indicator_schema_endpoint(indicator_id: str) -> IndicatorSchema:
+@router.get(
+    "/indicators/{indicator_id}/schema",
+    response_model=IndicatorSchema,
+    response_model_exclude_none=True,
+    tags=["indicators"],
+    summary="Get full indicator schema",
+)
+async def get_indicator_schema_endpoint(
+    indicator_id: str, include_dependencies: bool = False
+) -> IndicatorSchema:
+    """Get full indicator schema including all detailed fields.
+
+    Returns complete metadata: input_layers, parameters, output_type, output_format.
+    """
+    logger.debug(f"Fetching schema for indicator: {indicator_id}")
     try:
-        schema = get_indicator_schema(indicator_id)
-        return schema
+        indicators_service = IndicatorsService()
+        return await indicators_service.get_indicator_schema(
+            indicator_id, include_dependencies=include_dependencies
+        )
+    except ValueError:
+        raise IndicatorNotFoundError(indicator_id)
     except Exception as e:
-        raise HTTPException(status_code=404, detail="Indicator schema not found")
+        logger.error(f"Failed to get indicator schema: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=500, detail="Internal error retrieving indicator schema"
+        )
 
 
-@router.post("/indicators/{indicator_id}/run", response_model=RunIndicatorResponse)
+def _validate_layer_source(
+    layer_name: str, layer_source, source_type: LayerSourceType
+) -> None:
+    """Validate layer source based on its type.
+
+    Args:
+        layer_name: Name of the layer for error messages.
+        layer_source: The LayerSource object to validate.
+        source_type: The type of source (file, database, service).
+
+    Raises:
+        HTTPException: If validation fails.
+    """
+    if source_type == LayerSourceType.FILE:
+        if not layer_source.path:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Layer '{layer_name}' (file source) requires 'path' field",
+            )
+    elif source_type == LayerSourceType.DATABASE:
+        if not layer_source.connection:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Layer '{layer_name}' (database source) requires 'connection' field",
+            )
+    elif source_type == LayerSourceType.SERVICE:
+        if not layer_source.service_url:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Layer '{layer_name}' (service source) requires 'service_url' field",
+            )
+
+
+@router.post(
+    "/indicators/{indicator_id}/run",
+    response_model=RunIndicatorResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["indicators"],
+    summary="Run an indicator with specified parameters",
+    description="""
+    Execute an indicator computation with custom parameters and layers.
+
+    **Async Operation**: Returns 202 Accepted immediately, job executes in background.
+
+    **Deduplication**:
+    - `allow_duplicate=False` (default): Returns existing job if identical parameters were used
+    - `allow_duplicate=True`: Forces new computation even if parameters match
+
+    **Request Validation**:
+    - All required input layers must be provided
+    - Parameters must match the indicator's schema
+    - Layer sources must include required fields (path for files, connection for databases, etc.)
+    """,
+)
 async def run_indicator(
     indicator_id: str,
     request: RunIndicatorRequest,
-    background_tasks: BackgroundTasks,
-    force_new: bool = False,
 ) -> RunIndicatorResponse:
-    # Debug logging
-    logger.info(f"🎯 Received indicator run request for: {indicator_id}")
-    logger.info(f"📋 Request parameters: {request.parameters}")
-    logger.info(f"🗂️ Request layers: {request.layers}")
-    logger.info(f"🔄 Force new: {force_new}")
-    """Run an indicator with optional force new job creation.
+    """Run an indicator with explicit deduplication control.
+
+    The `allow_duplicate` parameter lets clients balance:
+    - Efficiency (reuse results) via allow_duplicate=False
+    - Freshness (recompute) via allow_duplicate=True for volatile data
 
     Args:
         indicator_id: The ID of the indicator to run.
         request: The request containing parameters and layers.
-        force_new: If True, creates a new job even if duplicate parameters exist (default False).
 
     Returns:
         RunIndicatorResponse with job ID and status.
@@ -95,216 +152,163 @@ async def run_indicator(
     Raises:
         HTTPException: 400 for validation errors, 500 for internal errors.
     """
+    logger.debug(
+        f"Indicator run request: {indicator_id}, allow_duplicate={request.allow_duplicate}"
+    )
+
+    # Validate indicator exists and get schema
     try:
-        schema = get_indicator_schema(indicator_id)
+        indicators_service = IndicatorsService()
+        schema = await indicators_service.get_indicator_schema(indicator_id)
+    except ValueError:
+        raise IndicatorNotFoundError(indicator_id)
+    except Exception as e:
+        logger.error(f"Failed to retrieve indicator schema: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to retrieve indicator schema",
+        )
 
-        # Lenient validation: Set defaults for missing required parameters
-        for key, param_schema in schema.parameters.items():
-            if key not in request.parameters:
-                if param_schema.required and param_schema.default is not None:
-                    request.parameters[key] = param_schema.default
-                elif param_schema.required:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Missing required parameter '{key}' with no default",
-                    )
-                else:
-                    request.parameters[key] = (
-                        param_schema.default
-                        if param_schema.default is not None
-                        else None
-                    )
-
-        # Basic LayerSource validation
-        for lname, layer_source in request.layers.items():
-            if lname not in schema.input_layers:
-                raise HTTPException(status_code=400, detail=f"Unknown layer '{lname}'")
-            if layer_source.source_type == "file" and not layer_source.path:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Layer '{lname}' requires path for file source",
-                )
-            # Add more validations as needed for other source_types
-
-        # Validate that all required layers are provided
-        for lname, spec in schema.input_layers.items():
-            if lname not in request.layers:
-                raise HTTPException(
-                    status_code=400, detail=f"Missing layer source for '{lname}'"
-                )
-    except HTTPException:
-        # Re-raise HTTPExceptions as-is (validation errors)
+    # Validate parameters against schema
+    try:
+        if schema.parameters:
+            validated_parameters = ParameterValidator.validate_and_fill(
+                request.parameters,
+                schema.parameters,
+            )
+        else:
+            validated_parameters = request.parameters
+        request.parameters = validated_parameters
+    except APIException:
         raise
     except Exception as e:
-        # Handle other exceptions (like indicator not found)
-        logger.error(f"Indicator validation failed: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Indicator validation failed: {e}")
+        logger.warning(f"Parameter validation failed: {e}")
+        raise HTTPException(
+            status_code=400, detail=f"Parameter validation failed: {str(e)}"
+        )
 
+    # Validate layers against schema
     try:
-        # Check if active project exists before proceeding
-        from ghsci.settings.loader import get_active_project, get_active_project_name
+        if schema.input_layers:
+            # Check for unknown layers
+            for lname in request.layers:
+                if lname not in schema.input_layers:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Unknown layer '{lname}' - expected one of: {', '.join(schema.input_layers.keys())}",
+                    )
+
+            # Validate each layer source has required fields
+            for lname, layer_source in request.layers.items():
+                _validate_layer_source(lname, layer_source, layer_source.source_type)
+
+            # Check that all required layers are provided
+            for lname in schema.input_layers:
+                if lname not in request.layers:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Missing required layer source: '{lname}'",
+                    )
+        elif request.layers:
+            # Schema defines no input layers but request provides some
+            raise HTTPException(
+                status_code=400,
+                detail=f"Indicator '{indicator_id}' accepts no input layers",
+            )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning(f"Layer validation failed: {e}")
+        raise HTTPException(
+            status_code=400, detail=f"Layer validation failed: {str(e)}"
+        )
+
+    # Validate active project exists
+    try:
+        from ghsci.settings.loader import get_active_project
 
         project_id = get_active_project()
         if not project_id:
             raise HTTPException(
                 status_code=400,
-                detail="No active project selected. Please select or create a project before running indicators.",
+                detail="No active project. Select or create a project before running indicators.",
             )
-
-        param_hash = compute_param_hash(
-            indicator_id,
-            request.parameters,
-            {
-                k: (v.model_dump() if hasattr(v, "model_dump") else v)
-                for k, v in request.layers.items()
-            },
-        )
-
-        # Generate deterministic job_id based on request parameters (without timestamp)
-        deterministic_seed = f"{indicator_id}-{param_hash}"
-        job_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, deterministic_seed))
-
-        async with jobs_store_module.JobStore() as job_store:
-            # TODO: Implement full dedup with caching strategy (e.g., Redis for distributed) when scaling needed
-            if not force_new:
-                existing = await job_store.get_job_by_param_hash(param_hash)
-                if existing:
-                    return RunIndicatorResponse(
-                        jobId=existing.id,
-                        indicator_id=indicator_id,
-                        status=existing.status,
-                        message="Using existing job",
-                    )
-            now = datetime.now(timezone.utc)
-
-            # Get active project ID
-            from ghsci.settings.loader import get_active_project
-
-            project_id = get_active_project()
-            if not project_id:
-                raise HTTPException(
-                    status_code=400,
-                    detail="No active project selected. Please select a project first.",
-                )
-
-            job = JobResponse(
-                id=job_id,
-                indicator_id=indicator_id,
-                param_hash=param_hash,
-                status="queued",
-                project_id=project_id,
-                createdAt=now,
-                startedAt=None,
-                finishedAt=None,
-                error=None,
-                outputs={},
-                progress=0.0,
-                modifiedAt=now,
-            )
-            await job_store.create_job(job)
-        # Create log file in job output directory instead of separate logs directory
-        import yaml
-
-        from ghsci.api.services.job_executor import ResultPathManager
-
-        # Read the project's config.yaml directly as the source of truth
-        from ghsci.settings.loader import get_active_project_name, get_projects_root
-
-        project_name = get_active_project_name()
-        projects_root = get_projects_root()
-        config_path = projects_root / project_name / "config.yaml"
-
-        region_name = "default"
-        if config_path.exists():
-            with open(config_path, "r") as f:
-                config = yaml.safe_load(f)
-                region_config = config.get("region", {})
-                # Try different region name fields in order of preference
-                region_name = (
-                    region_config.get("name")
-                    or region_config.get("place")
-                    or region_config.get("file")
-                    or "default"
-                )
-
-        rpm = ResultPathManager(region=region_name)
-        log_path = rpm.get_job_log_path(job_id, indicator_id)
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-
-        # Create log (file + DB metadata, best-effort)
-        job_logs.create(job_id, indicator_id, region_name, now)
-        # Enqueue job to the in-process runner (lifespan-managed)
-        job_runner.enqueue(job_id, indicator_id, request.model_dump())
-
-        # Emit immediate 'queued' status and 0% progress over SSE so UI updates instantly
-        try:
-            from ghsci.api.services.event_bus import event_bus
-
-            await event_bus.publish(
-                JobEvent(
-                    type="status",
-                    job_id=job_id,
-                    indicator=indicator_id,
-                    data={
-                        "step": "queued",
-                        "message": "Job queued",
-                        "indicator": indicator_id,
-                    },
-                )
-            )
-            await event_bus.publish(
-                JobEvent(
-                    type="progress",
-                    job_id=job_id,
-                    indicator=indicator_id,
-                    data={"step": "queued", "progress": 0.0, "indicator": indicator_id},
-                )
-            )
-        except Exception:
-            # If SSE publish fails, continue; REST remains source of truth
-            logger.warning("Failed to publish immediate queued events for %s", job_id)
-
-        # Debug logging
-        logger.info(f"🚀 Job submitted successfully: {job_id}")
-        logger.info(f"📊 Job details - indicator_id: {indicator_id}, status: queued")
-
-        response = RunIndicatorResponse(
-            jobId=job_id,
-            indicator_id=indicator_id,
-            status="queued",
-            message="Job submitted",
-        )
-
-        logger.info(f"📤 Returning response: {response.model_dump()}")
-        return response
-    except RuntimeError as e:
-        # Handle RuntimeError about no active project
-        error_msg = str(e)
-        if "No active project" in error_msg:
-            logger.warning(f"Project error: {error_msg}")
-            raise HTTPException(status_code=400, detail=error_msg)
-        else:
-            logger.error(f"Runtime error: {error_msg}")
-            raise HTTPException(status_code=500, detail=f"Runtime error: {error_msg}")
-    except ValueError as e:
-        # Handle validation errors with more specific error messages
-        error_msg = str(e)
-        if "Invalid place name" in error_msg or "No location found" in error_msg:
-            logger.warning(f"Geocoding error: {error_msg}")
-            raise HTTPException(status_code=400, detail=error_msg)
-        else:
-            logger.error(f"Validation error: {error_msg}", exc_info=True)
-            raise HTTPException(status_code=400, detail=error_msg)
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Indicator execution failed: {e}", exc_info=True)
-        # Provide more user-friendly error messages for common issues
-        error_msg = str(e)
-        if "geocoding" in error_msg.lower() or "nominatim" in error_msg.lower():
+        logger.error(f"Failed to get active project: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal error retrieving project")
+
+    # Load config.yaml once at submission time and snapshot full UserConfig for the run.
+    # Execution must not read config.yaml or depend on global active-project settings.
+    try:
+        from ghsci.settings import reload_settings
+        from ghsci.settings.loader import get_active_project_name
+
+        state = reload_settings()
+        user_config = state.user.model_dump(mode="json")
+        region_name = ((user_config.get("region") or {}).get("name") or "").strip()
+        if not region_name:
             raise HTTPException(
                 status_code=400,
-                detail=f"Unable to find the specified location. Please check the spelling and try a more specific location.",
+                detail="Invalid project configuration: region.name is required.",
             )
-        else:
+        project_name = get_active_project_name()
+        if not project_name:
             raise HTTPException(
-                status_code=500, detail=f"Indicator execution failed: {error_msg}"
+                status_code=500,
+                detail="Active project name could not be resolved.",
             )
+        config_hash = stable_json_sha256(user_config)
+        config_loaded_at = datetime.now(timezone.utc).isoformat()
+        run_context = {
+            "project_id": project_id,
+            "project_name": project_name,
+            "user_config": user_config,
+            "config_hash": config_hash,
+            "config_loaded_at": config_loaded_at,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to load/snapshot project config: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=500, detail="Failed to load project configuration"
+        )
+
+    # Create run + per-indicator jobs (no enqueue here; scheduler owns enqueue)
+    try:
+        orchestrator = IndicatorJobOrchestrator()
+        submitted = await orchestrator.submit_run(
+            indicator_id=indicator_id,
+            request=request,
+            project_id=project_id,
+            run_context=run_context,
+            allow_duplicate=bool(request.allow_duplicate),
+        )
+        logger.info(
+            f"Run submitted successfully: run_id={submitted.run_id} target_job_id={submitted.target_job_id} indicator={indicator_id}"
+        )
+    except JobEnqueueError:
+        # JobEnqueueError already has proper status/message
+        raise
+    except ValueError as e:
+        logger.warning(f"Run submission validation error: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Failed to submit run: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to submit run")
+
+    # Return response with actual job status (reused or newly created)
+    actual_status = "queued"
+
+    response = RunIndicatorResponse(
+        run_id=submitted.run_id,
+        target_job_id=submitted.target_job_id,
+        jobs=submitted.jobs,
+        indicator_id=indicator_id,
+        status=actual_status,
+        message="Job submitted",
+    )
+    logger.debug(f"Returning job response: {response.model_dump()}")
+    return response

@@ -59,7 +59,7 @@ class TestPlaceNameHandling:
             mock_import.return_value = mock_osmnx
 
             with pytest.raises(
-                ValueError, match="No geometry found for place: Turin, Italy"
+                ValueError, match="No location found for 'Turin, Italy'"
             ):
                 _handle_place_name("Turin, Italy")
 
@@ -93,7 +93,7 @@ class TestPlaceNameHandling:
 
             with pytest.raises(
                 ValueError,
-                match="Failed to geocode place 'Turin, Italy': Geocoding failed",
+                match="Failed to process location 'Turin, Italy'",
             ):
                 _handle_place_name("Turin, Italy")
 

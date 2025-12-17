@@ -1,25 +1,26 @@
 """Spatial indicators package entrypoint.
 
-Exports base classes, utilities, and auto-registers builtin indicators via the
-registry. New indicators should register themselves when their module is
+Exports registry functions and optional utilities. Auto-registers builtin indicators
+via the registry. New indicators should register themselves when their module is
 imported.
+
+The registry pattern is the primary approach for indicator computation.
+Utilities (caching, validation) are optional and can be used independently.
 """
 
 import logging
-from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional
 
-import geopandas as gpd
-import xarray as xr
+logger = logging.getLogger(__name__)
+
+
+from ghsci.api.models import DataType, LayerSpec
 
 # Import builtins to trigger registration (keep minimal)
 from . import builtins  # noqa: F401
-from .registry import (
-    DataType,
-    LayerLoaderFactory,
-    LayerSpec,
-    get_indicator_schema,
-    indicator,
-)
+from .loaders import LayerLoaderFactory
+from .registry import get_indicator_schema, indicator, list_indicators
+from .utils import validate_result
 
 
 # Convenience functions
@@ -27,35 +28,15 @@ def compute_multiple_indicators(
     indicator_ids: List[str],
     layers: Dict[str, Any],
     overrides: Optional[Dict[str, Mapping[str, object]]] = None,
-) -> Dict[str, Union[gpd.GeoDataFrame, xr.DataArray]]:
-    """Compute multiple indicators with shared layers.
+) -> Dict[str, Any]:
+    """Compute multiple indicators honoring declared prerequisites."""
+    from .registry import compute_indicators_with_dependencies
 
-    Args:
-        indicator_ids: List of indicator IDs to compute
-        layers: Shared input layers
-        overrides: Per-indicator parameter overrides
-
-    Returns:
-        Dictionary mapping indicator IDs to their results
-    """
-    results = {}
-    overrides = overrides or {}
-
-    for indicator_id in indicator_ids:
-        try:
-            indicator_overrides = overrides.get(indicator_id, {})
-            # The original code had a compute_indicator call here.
-            # Since compute_indicator is no longer imported, this will cause an error.
-            # Assuming the intent was to call a new indicator's compute method if available,
-            # or raise an error if the indicator is not found.
-            # For now, we'll just set results[indicator_id] = None as a placeholder.
-            # A proper implementation would involve instantiating the indicator and calling its compute method.
-            results[indicator_id] = None  # Placeholder for new indicator computation
-        except Exception as e:
-            logger.error(f"Failed to compute indicator {indicator_id}: {e}")
-            results[indicator_id] = None
-
-    return results
+    try:
+        return compute_indicators_with_dependencies(indicator_ids, layers, overrides)
+    except Exception as e:
+        logger.error(f"Failed to compute indicators {indicator_ids}: {e}")
+        raise
 
 
 def get_indicators_by_layer(layer_name: str) -> List[str]:
@@ -67,23 +48,24 @@ def get_indicators_by_layer(layer_name: str) -> List[str]:
     Returns:
         List of indicator IDs that require or use the layer
     """
-    from .registry import _INDICATORS
-
-    matching_indicators = []
-
-    for indicator in _INDICATORS.values():
-        if layer_name in indicator.metadata.layers:
-            matching_indicators.append(indicator.metadata.id)
-
-    return matching_indicators
+    matching: List[str] = []
+    for indicator_id, schema in list_indicators().items():
+        input_layers = schema.input_layers or {}
+        if layer_name in input_layers:
+            matching.append(indicator_id)
+    return matching
 
 
 __all__ = [
+    # Registry (core)
     "indicator",
     "LayerSpec",
     "DataType",
     "LayerLoaderFactory",
     "get_indicator_schema",
+    # Convenience functions
     "compute_multiple_indicators",
     "get_indicators_by_layer",
+    # Optional utilities
+    "validate_result",
 ]

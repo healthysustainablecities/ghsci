@@ -6,6 +6,8 @@ from typing import Dict, Optional
 
 import yaml
 
+from ghsci.utils.yaml_formatter import format_config_yaml
+
 from .core import Layer
 from .io import load_layer, save_layer
 
@@ -86,7 +88,9 @@ def save_manifest(
             logger.warning(f"Failed to save layer '{name}' to {out}: {e}")
     p = Path(manifest_path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(yaml.safe_dump(obj, sort_keys=False))
+    p.write_text(
+        format_config_yaml(obj, add_blank_lines=False)
+    )  # No blank lines for manifests
     return p
 
 

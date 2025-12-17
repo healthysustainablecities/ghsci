@@ -1,13 +1,16 @@
 from __future__ import annotations
 
-from typing import Mapping, Tuple
+from pathlib import Path
+from typing import Mapping, Optional, Tuple
 
 from .Region import Region
 
 
 class RegionFactory:
     @staticmethod
-    def from_settings(cfg: Mapping[str, object]) -> Region:
+    def from_settings(
+        cfg: Mapping[str, object], *, base_dir: Optional[Path] = None
+    ) -> Region:
         """
         Build a Region instance from settings mapping (snake_case).
 
@@ -22,7 +25,13 @@ class RegionFactory:
           "place"?: str,
           # common
           "name"?: str,
+          "buffer"?: float,  # Buffer distance in meters (default: 0.0)
         }
+
+        Args:
+            cfg: Region mapping (typically from config.yaml / settings schema).
+            base_dir: If provided, relative file paths (region.type == \"file\") are resolved
+                relative to this directory. This avoids reliance on global active-project state.
         """
         t = str(cfg.get("type"))
         name = cfg.get("name")
@@ -45,6 +54,11 @@ class RegionFactory:
             path = cfg.get("file")
             if not isinstance(path, str) or not path:
                 raise ValueError("region.file must be a non-empty string path")
+
+            path_obj = Path(path)
+            if not path_obj.is_absolute() and base_dir is not None:
+                path = str((base_dir / path_obj).resolve())
+
             return Region.from_file(path, name_str)
 
         if t == "place":

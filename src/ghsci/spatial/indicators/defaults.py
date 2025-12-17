@@ -9,14 +9,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict
 
-import yaml
+from ghsci.utils.yaml_formatter import format_config_yaml
 
-from .registry import (
-    export_catalog_schema,
-    get_indicator,
-    get_indicator_schema,
-    list_indicators,
-)
+from .registry import get_indicator_schema, list_indicators
 
 
 def get_indicator_defaults() -> Dict[str, Dict[str, Any]]:
@@ -25,10 +20,9 @@ def get_indicator_defaults() -> Dict[str, Dict[str, Any]]:
     Defaults come from each indicator's Pydantic params model.
     """
     defaults: Dict[str, Dict[str, Any]] = {}
-    for meta in list_indicators():
-        spec = get_indicator(meta["id"])  # type: ignore[index]
-        # Registry now stores defaults in metadata.parameters (dict)
-        defaults[spec.metadata.id] = dict(spec.metadata.parameters)
+    for indicator_id, schema in list_indicators().items():
+        # Registry stores defaults in schema.parameters (dict, may be None)
+        defaults[indicator_id] = dict(schema.parameters) if schema.parameters else {}
     return defaults
 
 
@@ -41,9 +35,19 @@ def render_indicator_defaults_yaml(include_metadata: bool = True) -> str:
         "indicators": {iid: defaults[iid] for iid in defaults},
     }
     if include_metadata:
-        # Prefer using export_catalog_schema to avoid duplication
-        data["indicators_catalog"] = export_catalog_schema()["indicators"]
-    return yaml.safe_dump(data, sort_keys=True, allow_unicode=True)
+        # Include schema information from catalog
+        data["indicators_catalog"] = {
+            indicator_id: {
+                "id": schema.id,
+                "name": schema.name,
+                "description": schema.description,
+                "version": schema.version,
+                "output_type": schema.output_type,
+                "output_format": schema.output_format,
+            }
+            for indicator_id, schema in catalog.items()
+        }
+    return format_config_yaml(data, add_blank_lines=True)
 
 
 def write_indicator_defaults_yaml(
@@ -63,9 +67,9 @@ def get_consolidated_schema() -> Dict[str, Any]:
 
     Uses the public registry API to fetch each indicator's schema.
     """
-    ids = [meta["id"] for meta in list_indicators()]
+    indicator_ids = list(list_indicators().keys())
     return {
         "title": "ghsci indicators",
         "type": "object",
-        "properties": {iid: get_indicator_schema(iid) for iid in ids},
+        "properties": {iid: get_indicator_schema(iid) for iid in indicator_ids},
     }
