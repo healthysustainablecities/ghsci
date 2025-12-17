@@ -26,6 +26,6 @@ repos:
         args: ["--maxkb=4000"]
       - id: check-merge-conflict
       - id: check-json
-        exclude: ^svelte/tsconfig\.json$  # TypeScript config supports comments (JSONC)
+        exclude: ^svelte/tsconfig\.json$ # TypeScript config supports comments (JSONC)
       - id: check-toml
       - id: debug-statements
