@@ -398,9 +398,10 @@ async def general_exception_handler(request: Request, exc: Exception):
 # Serve output directory as static rasters (HTTP range requests supported by Starlette)
 # Note: Mount a placeholder during module initialization to avoid circular imports
 # The actual output directory will be resolved during request handling
+import tempfile
 from pathlib import Path
 
-placeholder_dir = Path("/tmp/ghsci_placeholder_rasters")
+placeholder_dir = Path(tempfile.gettempdir()) / "ghsci_placeholder_rasters"
 placeholder_dir.mkdir(exist_ok=True)
 app.mount(
     "/api/v1/static/rasters",
