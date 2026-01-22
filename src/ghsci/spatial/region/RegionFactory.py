@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Mapping, Optional, Tuple
+from typing import Mapping
 
 from .Region import Region
 
@@ -9,7 +9,7 @@ from .Region import Region
 class RegionFactory:
     @staticmethod
     def from_settings(
-        cfg: Mapping[str, object], *, base_dir: Optional[Path] = None
+        cfg: Mapping[str, object], *, base_dir: Path | None = None
     ) -> Region:
         """
         Build a Region instance from settings mapping (snake_case).

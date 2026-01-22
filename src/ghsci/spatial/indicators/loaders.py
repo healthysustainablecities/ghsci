@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable
 
 from ghsci.api.models import DataType, LayerSource, LayerSourceType, LayerSpec
 from ghsci.settings.config import BoundsRegion, FileRegion, PlaceRegion
@@ -31,14 +31,14 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 
 # Layer loader registry for custom loader functions
-LAYER_LOADER_REGISTRY: Dict[tuple, Callable] = {}
+LAYER_LOADER_REGISTRY: dict[tuple, Callable] = {}
 
 
 def register_layer_loader(
     layer_name: str,
     source_type: LayerSourceType,
     loader_func: Callable,
-    service_url: Optional[str] = None,
+    service_url: str | None = None,
 ) -> None:
     """Register a custom loader function for a specific layer.
 
@@ -65,8 +65,8 @@ def register_layer_loader(
 def get_layer_loader(
     layer_name: str,
     source_type: LayerSourceType,
-    service_url: Optional[str] = None,
-) -> Optional[Callable]:
+    service_url: str | None = None,
+) -> Callable | None:
     """Retrieve a registered layer loader function.
 
     Args:
@@ -83,7 +83,7 @@ def get_layer_loader(
 def unregister_layer_loader(
     layer_name: str,
     source_type: LayerSourceType,
-    service_url: Optional[str] = None,
+    service_url: str | None = None,
 ) -> None:
     """Unregister a layer loader function.
 
@@ -102,7 +102,7 @@ def unregister_layer_loader(
     logger.info(f"Unregistered layer loader: {key}")
 
 
-def list_layer_loaders() -> Dict[tuple, Callable]:
+def list_layer_loaders() -> dict[tuple, Callable]:
     """Get all registered layer loaders.
 
     Returns:
@@ -130,7 +130,7 @@ class LayerLoaderFactory:
     Centralized factory for loading indicator input layers from various sources.
     """
 
-    def __init__(self, *, run_context: Optional[Dict[str, Any]] = None):
+    def __init__(self, *, run_context: dict[str, Any] | None = None):
         # Optional job/run context for resolving project-scoped database connections
         self._run_context = dict(run_context or {})
         # Use singleton connection pool (shared across all factory instances)
@@ -240,7 +240,7 @@ class LayerLoaderFactory:
             raise LayerLoadError("DATABASE LayerSource requires 'connection'")
 
         conn_str = str(source.connection)
-        db_path: Optional[str] = None
+        db_path: str | None = None
         default_schema = DEFAULT_SCHEMA
 
         if conn_str.startswith("duckdb://project"):

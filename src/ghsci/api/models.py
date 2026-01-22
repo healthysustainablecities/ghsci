@@ -168,6 +168,8 @@ class RunIndicatorRequest(BaseModel):
     )
     # Optional per-prerequisite specs (explicit inputs for prerequisite indicators)
     prerequisites: Optional[Dict[str, "RunIndicatorRequest"]] = None
+    # Optional sample_points configuration (overrides config.yaml if provided)
+    sample_points: Optional[Dict[str, Any]] = None
 
 
 # Rebuild forward references

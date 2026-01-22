@@ -5,8 +5,10 @@ to ensure all layers in indicator computations are in the same coordinate
 reference system, with proper fallback to EPSG:4326 (WGS84) as default.
 """
 
+from __future__ import annotations
+
 import logging
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any
 
 import geopandas as gpd
 import networkx as nx
@@ -45,11 +47,11 @@ class CRSInconsistencyError(Exception):
 
 
 def validate_and_normalize_crs(
-    layers: Dict[str, Any],
-    target_crs: Optional[str] = None,
+    layers: dict[str, Any],
+    target_crs: str | None = None,
     default_crs: str = DEFAULT_CRS,
     strict: bool = True,
-) -> Tuple[Dict[str, Any], str]:
+) -> tuple[dict[str, Any], str]:
     """
     Validate and normalize CRS for all layers in indicator computation.
 
@@ -96,7 +98,7 @@ def validate_and_normalize_crs(
     return normalized_layers, target_crs
 
 
-def _extract_crs_info(layer: Any, layer_name: str) -> Dict[str, Any]:
+def _extract_crs_info(layer: Any, layer_name: str) -> dict[str, Any]:
     """Extract CRS information from a layer object."""
     crs_info = {
         "name": layer_name,
@@ -159,7 +161,7 @@ def _extract_crs_info(layer: Any, layer_name: str) -> Dict[str, Any]:
 
 
 def _determine_target_crs(
-    layer_crs_info: Dict[str, Dict[str, Any]], default_crs: str
+    layer_crs_info: dict[str, dict[str, Any]], default_crs: str
 ) -> str:
     """Determine the target CRS based on layer CRS information."""
     # Count CRS occurrences
@@ -184,7 +186,7 @@ def _determine_target_crs(
 
 
 def _validate_crs_consistency(
-    layer_crs_info: Dict[str, Dict[str, Any]], target_crs: str
+    layer_crs_info: dict[str, dict[str, Any]], target_crs: str
 ) -> None:
     """Validate that all layers have consistent CRS."""
     inconsistent_layers = []
@@ -206,7 +208,7 @@ def _validate_crs_consistency(
         raise CRSInconsistencyError(error_msg)
 
 
-def _normalize_crs_string(crs: Union[str, int, CRS]) -> str:
+def _normalize_crs_string(crs: str | int | CRS) -> str:
     """Normalize CRS string to standard format."""
     if crs is None:
         return DEFAULT_CRS
@@ -247,8 +249,8 @@ def _normalize_crs_string(crs: Union[str, int, CRS]) -> str:
 
 
 def get_processing_crs_from_params(
-    parameters: Optional[Dict[str, Any]], *, default_crs: Optional[str] = None
-) -> Optional[str]:
+    parameters: dict[str, Any] | None, *, default_crs: str | None = None
+) -> str | None:
     """
     Select a processing CRS from request parameters with a fallback.
 
@@ -349,7 +351,7 @@ def _normalize_layer_crs(layer: Any, target_crs: str, layer_name: str) -> Any:
         )
 
 
-def validate_crs_string(crs: Union[str, int, CRS]) -> bool:
+def validate_crs_string(crs: str | int | CRS) -> bool:
     """
     Validate if a CRS string is valid.
 
@@ -368,7 +370,7 @@ def validate_crs_string(crs: Union[str, int, CRS]) -> bool:
         return False
 
 
-def get_crs_info(crs: Union[str, int, CRS]) -> Dict[str, Any]:
+def get_crs_info(crs: str | int | CRS) -> dict[str, Any]:
     """
     Get detailed information about a CRS.
 
@@ -416,9 +418,7 @@ def get_crs_info(crs: Union[str, int, CRS]) -> Dict[str, Any]:
         return {"valid": False, "error": str(e), "crs_string": str(crs)}
 
 
-def get_table_crs_from_schema(
-    connection: Any, schema: str, table: str
-) -> Optional[str]:
+def get_table_crs_from_schema(connection: Any, schema: str, table: str) -> str | None:
     """
     Get CRS string for a table from the crs_schema metadata table.
 
@@ -457,7 +457,7 @@ def get_table_crs_from_schema(
     return None
 
 
-def log_crs_summary(layers: Dict[str, Any]) -> None:
+def log_crs_summary(layers: dict[str, Any]) -> None:
     """Log a summary of CRS information for all layers."""
     logger.info("=== CRS Summary ===")
 

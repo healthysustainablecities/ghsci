@@ -1,5 +1,6 @@
+from __future__ import annotations
+
 import logging
-from typing import Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +43,7 @@ def ensure_schema(connection, schema_name: str) -> bool:
         return False
 
 
-def initialize_all_schemas(connection) -> List[str]:
+def initialize_all_schemas(connection) -> list[str]:
     """Initialize all registered schemas."""
     success = []
     for name in _SCHEMA_DEFINITIONS:

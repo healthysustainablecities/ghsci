@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any
 
 from ghsci.api.models import DataType, LayerSpec, ParameterSchema
 from ghsci.spatial.indicators.registry import indicator
@@ -25,8 +25,8 @@ from ghsci.spatial.indicators.registry import indicator
     tags=["example", "duckdb"],
 )
 def example_duckdb_pois_count(
-    layers: Dict[str, Any], ctx: Any, **kwargs
-) -> Dict[str, Any]:
+    layers: dict[str, Any], ctx: Any, **kwargs
+) -> dict[str, Any]:
     # DuckDB-first: do aggregation in SQL
     sess = ctx.duckdb.job
     rel = layers["pois"].as_duckdb_relation(sess)
@@ -61,7 +61,7 @@ def example_duckdb_pois_count(
     tags=["example", "duckdb", "geopandas"],
 )
 def example_hybrid_duckdb_to_geopandas(
-    layers: Dict[str, Any], ctx: Any, limit: float = 1000, **kwargs
+    layers: dict[str, Any], ctx: Any, limit: float = 1000, **kwargs
 ):
     # Prefilter in DuckDB, then convert a reduced set to GeoPandas.
     sess = ctx.duckdb.job

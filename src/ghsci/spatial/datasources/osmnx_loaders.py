@@ -10,9 +10,11 @@ Error semantics:
   Calls with bounds and missing CRS raise ValueError("CRS parameter is required when using bounds").
 """
 
+from __future__ import annotations
+
 import logging
 import time
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any
 
 import geopandas as gpd
 
@@ -24,16 +26,11 @@ from ghsci.spatial.utils.geometry import normalize_boundary_to_wgs84
 
 from . import loaders as _loaders
 
-
-def _normalize_boundary(*, geometry, place, region, bounds, crs):
-    # Backward-compatible shim (kept temporarily for minimal diff in call sites)
-    return normalize_boundary_to_wgs84(
-        geometry=geometry, region=region, bounds=bounds, crs=crs, place=place
-    )
+logger = logging.getLogger(__name__)
 
 
 def _build_cache_key(
-    boundary, network_type: str, crs, kwargs: Dict[str, Any] | None
+    boundary, network_type: str, crs, kwargs: dict[str, Any] | None
 ) -> str:
     """Build cache key for graph."""
     params = {
@@ -76,26 +73,24 @@ def _project_if_needed(ox, G, crs):
 
 def load_osmnx_graph(
     *,
-    geometry: Optional[Any] = None,
-    place: Optional[str] = None,
-    region: Optional[Any] = None,
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    crs: Optional[Union[str, int]] = None,
+    geometry: Any | None = None,
+    place: str | None = None,
+    region: Any | None = None,
+    bounds: tuple[float, float, float, float] | None = None,
+    crs: str | int | None = None,
     network_type: str = "walk",
     use_cache: bool = True,
     force_refresh: bool = False,
     **kwargs: Any,
 ) -> Any:
     """Load OSMnx network graph with caching and unified boundary handling."""
-
-    logger = logging.getLogger(__name__)
     logger.info(f"Loading {network_type} network graph")
     start = time.time()
 
     ox = _loaders._get_osmnx()
     logger.debug("OSMnx library loaded successfully")
 
-    boundary = _normalize_boundary(
+    boundary = normalize_boundary_to_wgs84(
         geometry=geometry, region=region, bounds=bounds, crs=crs, place=place
     )
     logger.info(f"Boundary normalized: {boundary.bounds_wgs84}")
@@ -164,19 +159,17 @@ def load_osmnx_graph(
 
 def load_osmnx_features(
     *,
-    geometry: Optional[Any] = None,
-    place: Optional[str] = None,
-    region: Optional[Any] = None,
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    crs: Optional[Union[str, int]] = None,
-    tags: Dict[str, Union[str, bool]] = None,
+    geometry: Any | None = None,
+    place: str | None = None,
+    region: Any | None = None,
+    bounds: tuple[float, float, float, float] | None = None,
+    crs: str | int | None = None,
+    tags: dict[str, str | bool] | None = None,
     use_cache: bool = True,
     force_refresh: bool = False,
     **kwargs: Any,
 ) -> gpd.GeoDataFrame:
     """Load OSMnx features with caching and unified boundary handling."""
-
-    logger = logging.getLogger(__name__)
     logger.info(f"Loading OSMnx features with tags: {tags}")
 
     if not tags:
@@ -207,7 +200,7 @@ def load_osmnx_features(
         if place_only:
             gdf_local = ox.features_from_place(place, tags=tags, **kwargs)
             # Ensure at least one row for deterministic behavior in tests when OSMnx returns empty
-            if len(gdf_local) == 0:
+            if gdf_local.empty:
                 gdf_local = gpd.GeoDataFrame(
                     {"place": [place]},
                     geometry=[gpd.points_from_xy([0], [0])[0]],

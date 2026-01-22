@@ -28,6 +28,8 @@ Usage:
 """
 
 # Standard library imports
+from __future__ import annotations
+
 import bz2
 import functools
 import gzip
@@ -40,7 +42,7 @@ import pickle
 import shutil
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple, Union
+from typing import Any, Callable, Protocol
 
 import geopandas as gpd
 import pandas as pd
@@ -156,17 +158,17 @@ class LoaderRegistry:
     """Registry for loader functions with metadata."""
 
     def __init__(self):
-        self._loaders: Dict[str, LoaderProtocol] = {}
-        self._metadata: Dict[str, Dict[str, Any]] = {}
+        self._loaders: dict[str, LoaderProtocol] = {}
+        self._metadata: dict[str, dict[str, Any]] = {}
 
     def register(
         self,
         name: str,
         loader: LoaderProtocol,
         spatial: bool = False,
-        file_extensions: Optional[List[str]] = None,
-        supports_bounds: Optional[bool] = None,
-        supports_crs: Optional[bool] = None,
+        file_extensions: list[str] | None = None,
+        supports_bounds: bool | None = None,
+        supports_crs: bool | None = None,
     ) -> None:
         """Register a loader function with metadata."""
         self._loaders[name] = loader
@@ -179,19 +181,19 @@ class LoaderRegistry:
             "supports_crs": supports_crs if supports_crs is not None else spatial,
         }
 
-    def get(self, name: str) -> Optional[LoaderProtocol]:
+    def get(self, name: str) -> LoaderProtocol | None:
         """Get a loader function by name."""
         return self._loaders.get(name)
 
-    def get_metadata(self, name: str) -> Optional[Dict[str, Any]]:
+    def get_metadata(self, name: str) -> dict[str, Any] | None:
         """Get metadata for a loader."""
         return self._metadata.get(name)
 
-    def list_spatial(self) -> List[str]:
+    def list_spatial(self) -> list[str]:
         """List all spatial loaders."""
         return [name for name, meta in self._metadata.items() if meta["spatial"]]
 
-    def list_non_spatial(self) -> List[str]:
+    def list_non_spatial(self) -> list[str]:
         """List all non-spatial loaders."""
         return [name for name, meta in self._metadata.items() if not meta["spatial"]]
 
@@ -199,11 +201,11 @@ class LoaderRegistry:
         """Check if a loader supports a file extension."""
         return extension in self._metadata.get(name, {}).get("file_extensions", [])
 
-    def get_all(self) -> Dict[str, LoaderProtocol]:
+    def get_all(self) -> dict[str, LoaderProtocol]:
         """Get all registered loaders."""
         return self._loaders.copy()
 
-    def get_all_metadata(self) -> Dict[str, Dict[str, Any]]:
+    def get_all_metadata(self) -> dict[str, dict[str, Any]]:
         """Get all loader metadata."""
         return self._metadata.copy()
 
@@ -243,10 +245,10 @@ def resolve_data_path(func: Callable) -> Callable:
 
 
 def _generate_cache_key(
-    place: Optional[str] = None,
-    network_type: Optional[str] = None,
-    tags: Optional[Dict] = None,
-    bounds: Optional[Tuple] = None,
+    place: str | None = None,
+    network_type: str | None = None,
+    tags: dict | None = None,
+    bounds: tuple | None = None,
     **kwargs,
 ) -> str:
     """Generate cache key from parameters."""
@@ -269,8 +271,8 @@ def _generate_cache_key(
 
 def _apply_spatial_postprocessing(
     data: Any,
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    crs: Optional[Union[str, int]] = None,
+    bounds: tuple[float, float, float, float] | None = None,
+    crs: str | int | None = None,
 ) -> Any:
     """Apply bounds filtering and CRS transformation to spatial data."""
     if hasattr(data, "cx") and bounds:
@@ -295,8 +297,8 @@ def _handle_loader_error(operation: str, path: str, error: Exception) -> None:
 
 
 def _validate_spatial_params(
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    crs: Optional[Union[str, int]] = None,
+    bounds: tuple[float, float, float, float] | None = None,
+    crs: str | int | None = None,
 ) -> None:
     """Validate spatial parameters."""
     if bounds is not None:
@@ -317,8 +319,8 @@ def _load_geopandas_format(
     path: str,
     reader: Any,
     *,
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    crs: Optional[Union[str, int]] = None,
+    bounds: tuple[float, float, float, float] | None = None,
+    crs: str | int | None = None,
     **reader_kwargs: Any,
 ) -> gpd.GeoDataFrame:
     """Load geospatial data using GeoPandas readers with post-processing."""
@@ -336,9 +338,9 @@ def _load_geopandas_format(
 def load_geojson(
     path: str,
     *,
-    layer: Optional[str] = None,
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    crs: Optional[Union[str, int]] = None,
+    layer: str | None = None,
+    bounds: tuple[float, float, float, float] | None = None,
+    crs: str | int | None = None,
     **kwargs: Any,
 ) -> gpd.GeoDataFrame:
     """Load GeoJSON file."""
@@ -352,8 +354,8 @@ def load_geojson(
 def load_shapefile(
     path: str,
     *,
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    crs: Optional[Union[str, int]] = None,
+    bounds: tuple[float, float, float, float] | None = None,
+    crs: str | int | None = None,
     **kwargs: Any,
 ) -> gpd.GeoDataFrame:
     """Load Shapefile."""
@@ -365,9 +367,9 @@ def load_shapefile(
 def load_geopackage(
     path: str,
     *,
-    layer: Optional[str] = None,
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    crs: Optional[Union[str, int]] = None,
+    layer: str | None = None,
+    bounds: tuple[float, float, float, float] | None = None,
+    crs: str | int | None = None,
     **kwargs: Any,
 ) -> gpd.GeoDataFrame:
     """Load GeoPackage file."""
@@ -381,9 +383,9 @@ def load_geopackage(
 def load_geoparquet(
     path: str,
     *,
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    crs: Optional[Union[str, int]] = None,
-    engine: Optional[str] = None,
+    bounds: tuple[float, float, float, float] | None = None,
+    crs: str | int | None = None,
+    engine: str | None = None,
     **kwargs: Any,
 ) -> gpd.GeoDataFrame:
     """Load GeoParquet file."""
@@ -397,10 +399,10 @@ def load_geoparquet(
 def load_pbf(
     path: str,
     *,
-    tags: Optional[Dict[str, Union[str, List[str]]]] = None,
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    crs: Optional[Union[str, int]] = None,
-    quackosm_kwargs: Optional[Dict[str, Any]] = None,
+    tags: dict[str, str | list[str]] | None = None,
+    bounds: tuple[float, float, float, float] | None = None,
+    crs: str | int | None = None,
+    quackosm_kwargs: dict[str, Any] | None = None,
 ) -> gpd.GeoDataFrame:
     """Load OSM data from PBF file using QuackOSM.
 
@@ -502,7 +504,7 @@ def load_pbf(
         logger.info(f"Loaded {len(gdf)} features from {path}")
 
         # Warn if no features found
-        if len(gdf) == 0:
+        if gdf.empty:
             if tags:
                 logger.warning(f"No features found for tags {tags} in {path}")
             else:
@@ -525,11 +527,11 @@ def load_pbf(
 def load_raster(
     path: str,
     *,
-    bands: Optional[List[int]] = None,
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    crs: Optional[Union[str, int]] = None,
+    bands: list[int] | None = None,
+    bounds: tuple[float, float, float, float] | None = None,
+    crs: str | int | None = None,
     use_dask: bool = False,
-    chunks: Optional[Dict[str, int]] = None,
+    chunks: dict[str, int] | None = None,
     **kwargs: Any,
 ) -> Any:  # Return type will be xr.DataArray but we need to import it lazily
     """Load raster file using rioxarray (optionally chunked via Dask)."""
@@ -623,9 +625,9 @@ def load_parquet(path: str, **kwargs: Any) -> pd.DataFrame:
 def load_pickle(
     path: str,
     *,
-    compression: Optional[str] = None,
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    crs: Optional[Union[str, int]] = None,
+    compression: str | None = None,
+    bounds: tuple[float, float, float, float] | None = None,
+    crs: str | int | None = None,
     **kwargs: Any,
 ) -> Any:
     """Load data from pickle file with automatic compression detection."""
@@ -667,8 +669,8 @@ def load_pickle(
 def load_joblib(
     path: str,
     *,
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    crs: Optional[Union[str, int]] = None,
+    bounds: tuple[float, float, float, float] | None = None,
+    crs: str | int | None = None,
     **kwargs: Any,
 ) -> Any:
     """Load data from joblib file with spatial post-processing."""
@@ -692,7 +694,7 @@ def load_json(
     *,
     normalize: bool = False,
     **kwargs: Any,
-) -> Union[pd.DataFrame, Any]:
+) -> pd.DataFrame | Any:
     """Load JSON file with optional normalization."""
     try:
         with open(path, "r", encoding="utf-8") as f:

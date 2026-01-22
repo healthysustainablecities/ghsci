@@ -7,19 +7,19 @@ optionally write them to a YAML file for reference or bootstrapping config.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 from ghsci.utils.yaml_formatter import format_config_yaml
 
 from .registry import get_indicator_schema, list_indicators
 
 
-def get_indicator_defaults() -> Dict[str, Dict[str, Any]]:
+def get_indicator_defaults() -> dict[str, dict[str, Any]]:
     """Return a mapping of indicator_id -> default parameters.
 
     Defaults come from each indicator's Pydantic params model.
     """
-    defaults: Dict[str, Dict[str, Any]] = {}
+    defaults: dict[str, dict[str, Any]] = {}
     for indicator_id, schema in list_indicators().items():
         # Registry stores defaults in schema.parameters (dict, may be None)
         defaults[indicator_id] = dict(schema.parameters) if schema.parameters else {}
@@ -31,7 +31,7 @@ def render_indicator_defaults_yaml(include_metadata: bool = True) -> str:
     catalog = list_indicators()
     defaults = get_indicator_defaults()
 
-    data: Dict[str, Any] = {
+    data: dict[str, Any] = {
         "indicators": {iid: defaults[iid] for iid in defaults},
     }
     if include_metadata:
@@ -62,7 +62,7 @@ def write_indicator_defaults_yaml(
     return output_path
 
 
-def get_consolidated_schema() -> Dict[str, Any]:
+def get_consolidated_schema() -> dict[str, Any]:
     """Return a consolidated JSON Schema that merges all indicators' schemas.
 
     Uses the public registry API to fetch each indicator's schema.

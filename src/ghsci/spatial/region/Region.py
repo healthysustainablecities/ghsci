@@ -1,14 +1,15 @@
+from __future__ import annotations
+
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any
 
 import geopandas as gpd
-import numpy as np
 import shapely
 
 
 class Region:
     """
-    Study region boundary with automatic area calculation and spatial operations.
+    Study region boundary with spatial operations.
 
     Internal storage uses GeoDataFrame for full GeoPandas functionality.
 
@@ -21,7 +22,7 @@ class Region:
 
     """
 
-    def __init__(self, geometry: shapely.Polygon, crs: str, name: Optional[str] = None):
+    def __init__(self, geometry: shapely.Polygon, crs: str, name: str | None = None):
         """Initialize from Shapely Polygon."""
         if not isinstance(geometry, shapely.geometry.Polygon):
             raise TypeError(
@@ -41,7 +42,7 @@ class Region:
 
     @classmethod
     def _from_geodataframe(
-        cls, gdf: gpd.GeoDataFrame, name: Optional[str] = None
+        cls, gdf: gpd.GeoDataFrame, name: str | None = None
     ) -> "Region":
         """Private constructor from GeoDataFrame."""
         if gdf.empty:
@@ -53,7 +54,7 @@ class Region:
         if isinstance(union_geom, shapely.geometry.Polygon):
             geometry = union_geom
         elif isinstance(union_geom, shapely.geometry.MultiPolygon):
-            geometry = max(union_geom.geoms, key=lambda p: p.area)
+            geometry = union_geom.geoms[0]
         else:
             raise ValueError(f"Geometry must be polygon, got: {type(union_geom)}")
 
@@ -69,7 +70,7 @@ class Region:
         return cls(geometry, str(gdf.crs), name)
 
     @classmethod
-    def from_file(cls, path: Union[str, Path], name: Optional[str] = None) -> "Region":
+    def from_file(cls, path: str | Path, name: str | None = None) -> "Region":
         """Load from vector file (GeoJSON, Shapefile, etc.)."""
         path = Path(path)
         if not path.exists():
@@ -79,7 +80,7 @@ class Region:
         return cls._from_geodataframe(gdf, name)
 
     @classmethod
-    def from_dict(cls, geojson_dict: dict, name: Optional[str] = None) -> "Region":
+    def from_dict(cls, geojson_dict: dict, name: str | None = None) -> "Region":
         """Create from GeoJSON dictionary."""
         from shapely.geometry import shape
 
@@ -96,7 +97,7 @@ class Region:
 
     @classmethod
     def from_geodataframe(
-        cls, gdf: gpd.GeoDataFrame, name: Optional[str] = None
+        cls, gdf: gpd.GeoDataFrame, name: str | None = None
     ) -> "Region":
         """Create from GeoDataFrame."""
         return cls._from_geodataframe(gdf, name)
@@ -104,9 +105,9 @@ class Region:
     @classmethod
     def from_bounds(
         cls,
-        bounds: Tuple[float, float, float, float],
+        bounds: tuple[float, float, float, float],
         crs: str,
-        name: Optional[str] = None,
+        name: str | None = None,
     ) -> "Region":
         """Create from bounding box (minx, miny, maxx, maxy)."""
         from shapely.geometry import box
@@ -116,7 +117,7 @@ class Region:
         return cls(geometry, crs, name)
 
     @classmethod
-    def from_place(cls, place_name: str, name: Optional[str] = None) -> "Region":
+    def from_place(cls, place_name: str, name: str | None = None) -> "Region":
         """Create from place name using OSMnx."""
         try:
             import osmnx as ox
@@ -139,44 +140,9 @@ class Region:
         return str(self._gdf.crs)
 
     @property
-    def bounds(self) -> Tuple[float, float, float, float]:
+    def bounds(self) -> tuple[float, float, float, float]:
         """Bounding box (minx, miny, maxx, maxy) for data clipping."""
         return self._gdf.total_bounds
-
-    @property
-    def area(self) -> float:
-        """Area in square meters (automatic CRS conversion for geographic)."""
-        # If already in projected CRS, use native area
-        if not str(self._gdf.crs).startswith("EPSG:4326"):
-            return self._gdf.area.iloc[0]
-
-        # For geographic CRS, convert to projected CRS for accurate area
-        try:
-            # Use GeoPandas' estimate_utm_crs for optimal projection
-            utm_crs = self._gdf.estimate_utm_crs()
-            projected_gdf = self._gdf.to_crs(utm_crs)
-            return projected_gdf.area.iloc[0]
-        except Exception as e:
-            # Fallback: use a default UTM projection
-            import warnings
-
-            warnings.warn(
-                f"Could not estimate UTM CRS for area calculation: {e}. Using default UTM 32N."
-            )
-
-            # Use UTM 32N as fallback (covers most of Europe)
-            projected_gdf = self._gdf.to_crs("EPSG:32632")
-            return projected_gdf.area.iloc[0]
-
-    @property
-    def area_sq_km(self) -> float:
-        """Area in square kilometers."""
-        return self.area / 1_000_000
-
-    @property
-    def area_sq_miles(self) -> float:
-        """Area in square miles."""
-        return self.area / 2_589_988.11  # 1 sq mile = 2,589,988.11 sq meters
 
     @property
     def centroid(self) -> shapely.Point:
@@ -191,7 +157,7 @@ class Region:
     @name.setter
     def name(self, value: str):
         """Set region name."""
-        self._gdf.iloc[0, self._gdf.columns.get_loc("name")] = value
+        self._gdf.at[self._gdf.index[0], "name"] = value
 
     def to_crs(self, crs: str) -> "Region":
         """Transform to different CRS."""
@@ -204,16 +170,16 @@ class Region:
         new_region = Region.__new__(Region)
         new_region._gdf = self._gdf.copy()
         new_region._gdf.geometry = new_region._gdf.geometry.buffer(distance)
-        new_region._gdf.iloc[
-            0, new_region._gdf.columns.get_loc("name")
+        new_region._gdf.at[
+            new_region._gdf.index[0], "name"
         ] = f"{self.name}_buffered_{distance}m"
         return new_region
 
-    def contains(self, geometry) -> bool:
+    def contains(self, geometry: shapely.Geometry) -> bool:
         """Check if region contains geometry."""
         return self._gdf.geometry.iloc[0].contains(geometry)
 
-    def intersects(self, geometry) -> bool:
+    def intersects(self, geometry: shapely.Geometry) -> bool:
         """Check if region intersects geometry."""
         return self._gdf.geometry.iloc[0].intersects(geometry)
 
@@ -242,7 +208,7 @@ class Region:
         minx, miny, maxx, maxy = self._gdf.total_bounds
         return {"minx": minx, "miny": miny, "maxx": maxx, "maxy": maxy, "crs": self.crs}
 
-    def to_serializable_dict(self, *, precision: int = 7) -> Dict[str, Any]:
+    def to_serializable_dict(self, *, precision: int = 7) -> dict[str, Any]:
         """
         Produce a deterministic, JSON-serializable snapshot of the region.
 
@@ -264,12 +230,11 @@ class Region:
             "crs": self.crs,
             "bounds": bounds,
             "centroid": centroid_coords,
-            "area_sq_m": round(float(self.area), max(0, precision - 1)),
         }
 
     def __repr__(self) -> str:
         """String representation."""
-        return f"Region(name='{self.name}', crs='{self.crs}', area={self.area:.2f})"
+        return f"Region(name='{self.name}', crs='{self.crs}')"
 
     def __str__(self) -> str:
         """String representation."""

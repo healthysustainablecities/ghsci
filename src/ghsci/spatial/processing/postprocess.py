@@ -9,10 +9,12 @@ the event loop in async contexts. Logging callbacks are synchronous for
 simplicity and predictability.
 """
 
+from __future__ import annotations
+
 import asyncio
 import logging
 import traceback
-from typing import Any, Callable, Dict, Literal, Optional
+from typing import Any, Callable, Literal
 
 from pyproj import CRS
 
@@ -51,14 +53,14 @@ def _default_log(msg: str, level: LogLevel = "info") -> None:
 
 
 async def postprocess_layers(
-    layers: Dict[str, Any],
+    layers: dict[str, Any],
     target_crs: str,
     region_config: Any,
-    log_func: Optional[LogFn] = None,
+    log_func: LogFn | None = None,
     *,
     fail_on_any_crop_error: bool = True,
     fail_on_transform_error: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Postprocess layers: validate/transform CRS and crop to region.
 
@@ -122,12 +124,12 @@ def _transform(layer: Any, target_crs: str, layer_name: str) -> Any:
 
 
 async def _validate(
-    layers: Dict[str, Any],
+    layers: dict[str, Any],
     target_crs: str,
     log_func: LogFn,
     *,
     fail_on_transform_error: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Validate and transform all layers to target CRS.
 
@@ -168,13 +170,13 @@ async def _validate(
 
 
 async def _crop(
-    layers: Dict[str, Any],
+    layers: dict[str, Any],
     region_config: Any,
     target_crs: str,
     log_func: LogFn,
     *,
     fail_on_any_crop_error: bool = True,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Crop all layers to region boundary.
 

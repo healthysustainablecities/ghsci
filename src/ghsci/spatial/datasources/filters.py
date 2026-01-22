@@ -4,15 +4,17 @@ Modular filtering system for spatial data.
 Provides composable filter functions for spatial, attribute, and OSM-specific filtering.
 """
 
+from __future__ import annotations
+
 import logging
-from typing import Any, Dict, List, Tuple, Union
+from typing import Any
 
 import pandas as pd
 
 logger = logging.getLogger(__name__)
 
 
-def apply_all_filters(data: Any, config: Dict[str, Any]) -> Any:
+def apply_all_filters(data: Any, config: dict[str, Any]) -> Any:
     """Apply all configured filters in sequence."""
     # Check if data is empty using pandas methods
     if hasattr(data, "empty") and data.empty:
@@ -35,7 +37,7 @@ def apply_all_filters(data: Any, config: Dict[str, Any]) -> Any:
     return data
 
 
-def spatial_filter(data: Any, bounds: List[float]) -> Any:
+def spatial_filter(data: Any, bounds: list[float]) -> Any:
     """
     Filter spatial data by bounding box.
 
@@ -95,7 +97,7 @@ def attribute_filter(data: Any, query: str) -> Any:
         return data
 
 
-def osm_tag_filter(data: Any, tags: Dict[str, Any]) -> Any:
+def osm_tag_filter(data: Any, tags: dict[str, Any]) -> Any:
     """
     Filter OSM data by tags.
 

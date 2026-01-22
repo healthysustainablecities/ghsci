@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any
 
 from .core import Layer
 from .metadata import get_layer_metadata
@@ -14,11 +14,11 @@ logger = logging.getLogger(__name__)
 def as_layer(
     obj: Any,
     *,
-    metadata: Optional[Dict[str, Any]] = None,
-    kind: Optional[str] = None,
-    schema: Optional[str] = None,
-    name: Optional[str] = None,
-    target_crs: Optional[str] = None,
+    metadata: dict[str, Any] | None = None,
+    kind: str | None = None,
+    schema: str | None = None,
+    name: str | None = None,
+    target_crs: str | None = None,
     fallback_from_raw: bool = True,
     merge_raw: bool = False,
     validation_mode: str = "lax",
@@ -31,7 +31,7 @@ def as_layer(
     """
     resolved_kind = kind or detect_kind(obj)
 
-    raw_meta: Dict[str, Any] = {}
+    raw_meta: dict[str, Any] = {}
     if fallback_from_raw or merge_raw:
         try:
             raw_meta = get_layer_metadata(obj) or {}

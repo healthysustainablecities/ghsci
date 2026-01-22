@@ -13,7 +13,7 @@ Uses projected CRS for accurate distance calculations. Scores combine proximity
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Tuple
+from typing import Any
 
 import geopandas as gpd
 import numpy as np
@@ -65,7 +65,7 @@ def _transform_to_projected_crs(
     pois_gdf: gpd.GeoDataFrame,
     eval_points: gpd.GeoDataFrame,
     original_crs: str,
-) -> Tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, str]:
+) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, str]:
     """Transform to projected CRS for accurate distance calculations in meters.
 
     Geographic CRS (EPSG:4326) uses degrees, not meters. We transform to UTM
@@ -94,8 +94,8 @@ def _transform_to_projected_crs(
 
 
 def _extract_and_prepare_pois(
-    region_cfg: Dict[str, Any],
-    pois_config: Dict[str, Any],
+    region_cfg: dict[str, Any],
+    pois_config: dict[str, Any],
 ) -> gpd.GeoDataFrame:
     """Extract POIs from configuration and prepare them for analysis.
 
@@ -369,7 +369,7 @@ def _create_empty_result(crs: str) -> gpd.GeoDataFrame:
     output_format="parquet",
 )
 def compute_accessibility_to_essential_services(
-    layers: Dict[str, Any],
+    layers: dict[str, Any],
     ctx: IndicatorContext,
     max_walk_distance: float = DEFAULT_MAX_WALK_DISTANCE,
     **kwargs,

@@ -90,14 +90,49 @@ def load_graph_from_geopackage(pointer: Dict[str, Any]) -> Any:
     """
     if ox is None:
         raise ImportError("osmnx is required for graph loading")
+    if gpd is None:
+        raise ImportError("geopandas is required for graph loading")
 
     gpkg_path = Path(pointer["path"])
     if not gpkg_path.exists():
         raise FileNotFoundError(f"GeoPackage file not found: {gpkg_path}")
 
-    # Load using OSMnx (preserves all attributes)
-    graph = ox.load_graph_geopackage(str(gpkg_path))
-    return graph
+    # Load using geopandas + graph_from_gdfs (compatible with all osmnx versions)
+    # OSMnx saves graphs as 'nodes' and 'edges' layers in GeoPackage
+    try:
+        # Try the newer osmnx method first (if available)
+        if hasattr(ox, "load_graph_geopackage"):
+            graph = ox.load_graph_geopackage(str(gpkg_path))
+            return graph
+    except AttributeError:
+        pass
+
+    # Fallback: read GeoPackage layers and convert to graph
+    try:
+        # Read nodes and edges layers from GeoPackage
+        gdf_nodes = gpd.read_file(str(gpkg_path), layer="nodes")
+        gdf_edges = gpd.read_file(str(gpkg_path), layer="edges")
+
+        # Set proper indexes (OSMnx format)
+        if "osmid" in gdf_nodes.columns:
+            gdf_nodes = gdf_nodes.set_index("osmid")
+
+        # Edges should have MultiIndex (u, v, key)
+        edge_index_cols = ["u", "v", "key"]
+        if all(col in gdf_edges.columns for col in edge_index_cols):
+            gdf_edges = gdf_edges.set_index(edge_index_cols)
+        elif all(col in gdf_edges.columns for col in ["u", "v"]):
+            # If no 'key' column, add default key=0
+            gdf_edges["key"] = 0
+            gdf_edges = gdf_edges.set_index(edge_index_cols)
+
+        # Convert GeoDataFrames back to graph
+        graph = ox.graph_from_gdfs(gdf_nodes, gdf_edges)
+        return graph
+    except Exception as e:
+        raise RuntimeError(
+            f"Failed to load graph from GeoPackage {gpkg_path}: {e}"
+        ) from e
 
 
 def save_geodataframe_to_geoparquet(gdf: Any, output_path: Path) -> Dict[str, Any]:

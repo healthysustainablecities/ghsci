@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Generic, Optional, TypeVar
+from typing import Any, Generic, TypeVar
 
 T = TypeVar("T")
 
@@ -21,9 +21,9 @@ class Layer(Generic[T]):
     """
 
     data: T
-    metadata: Dict[str, Any]
+    metadata: dict[str, Any]
     kind: str
-    name: Optional[str] = None
+    name: str | None = None
 
 
 __all__ = ["Layer"]

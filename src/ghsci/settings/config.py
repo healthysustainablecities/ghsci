@@ -52,10 +52,21 @@ class SamplePointsCustomSource(BaseModel):
         title="Number of points",
         description="Target number of sample points to generate (used only for type=custom).",
     )
-    method: Literal["uniform_in_region"] = Field(
+    method: Literal["uniform_in_region", "along_network"] = Field(
         default="uniform_in_region",
         title="Generation method",
-        description="Generation method identifier (placeholder for now).",
+        description=(
+            "Generation method identifier. "
+            "'uniform_in_region': uniform random points in region (placeholder). "
+            "'along_network': sample points along walking network edges."
+        ),
+    )
+    sampling_interval: int = Field(
+        default=100,
+        ge=1,
+        title="Sampling interval",
+        description="Distance in meters between sample points along network edges.",
+        required=False,
     )
 
 

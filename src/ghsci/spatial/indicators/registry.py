@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from graphlib import CycleError, TopologicalSorter
-from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Set, Tuple
+from typing import Any, Callable, Mapping, Protocol
 
 from ghsci.api.models import DataType, IndicatorSchema, LayerSpec
 from ghsci.spatial.indicators.exceptions import IndicatorNotFoundError
@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 # INDICATOR REGISTRATION SYSTEM
 # ============================================================================
 
-_INDICATORS: Dict[str, Tuple[IndicatorSchema, Callable]] = {}
+_INDICATORS: dict[str, tuple[IndicatorSchema, Callable]] = {}
 
 
 class IndicatorFunction(Protocol):
@@ -33,7 +33,7 @@ class IndicatorFunction(Protocol):
     against the indicator's schema.
     """
 
-    def __call__(self, layers: Dict[str, Any], **kwargs: Any) -> Any:
+    def __call__(self, layers: dict[str, Any], **kwargs: Any) -> Any:
         ...
 
 
@@ -42,14 +42,14 @@ def indicator(
     id: str,
     name: str,
     description: str,
-    input_layers: Dict[str, "LayerSpec"],
-    parameters: Dict[str, Any],
+    input_layers: dict[str, "LayerSpec"],
+    parameters: dict[str, Any],
     output_type: "DataType",
     output_format: str,
     version: str = "1.0.0",
-    category: Optional[str] = None,
-    tags: Optional[List[str]] = None,
-    prerequisites: Optional[List[str]] = None,
+    category: str | None = None,
+    tags: list[str] | None = None,
+    prerequisites: list[str] | None = None,
 ) -> Callable:
     """Decorator to register an indicator function with its schema.
 
@@ -124,7 +124,7 @@ def get_indicator_schema(indicator_id: str) -> "IndicatorSchema":
     return entry[0]
 
 
-def list_indicators() -> Dict[str, "IndicatorSchema"]:
+def list_indicators() -> dict[str, "IndicatorSchema"]:
     """Get all registered indicators.
 
     Returns:
@@ -169,12 +169,12 @@ def unregister_indicator(indicator_id: str) -> None:
     logger.info(f"Unregistered indicator: {indicator_id}")
 
 
-def get_all_indicators() -> Dict[str, Tuple[IndicatorSchema, Callable]]:
+def get_all_indicators() -> dict[str, tuple[IndicatorSchema, Callable]]:
     """Return a shallow copy of all registered indicators."""
     return _INDICATORS.copy()
 
 
-def _get_indicator_entry(indicator_id: str) -> Tuple[IndicatorSchema, Callable]:
+def _get_indicator_entry(indicator_id: str) -> tuple[IndicatorSchema, Callable]:
     """Internal helper to fetch an indicator entry or raise a consistent error."""
     if indicator_id not in _INDICATORS:
         available = ", ".join(_INDICATORS.keys())
@@ -196,10 +196,10 @@ def clear_indicators() -> None:
 
 def validate_indicator_parameters(
     indicator_id: str,
-    parameters: Optional[Mapping[str, Any]],
+    parameters: Mapping[str, Any] | None,
     *,
-    schema: Optional[IndicatorSchema] = None,
-) -> Dict[str, Any]:
+    schema: IndicatorSchema | None = None,
+) -> dict[str, Any]:
     """Validate and normalize indicator parameters against the registered schema.
 
     This keeps the indicator function interface flexible (`**kwargs`) while ensuring:
@@ -211,7 +211,7 @@ def validate_indicator_parameters(
     if schema is None:
         schema = get_indicator_schema(indicator_id)
 
-    params_in: Dict[str, Any] = dict(parameters or {})
+    params_in: dict[str, Any] = dict(parameters or {})
     schema_params = schema.parameters or {}
 
     if not schema_params:
@@ -229,7 +229,7 @@ def validate_indicator_parameters(
             f"Received: {sorted(params_in.keys())}."
         )
 
-    validated: Dict[str, Any] = {}
+    validated: dict[str, Any] = {}
 
     for name, ps in schema_params.items():
         required = bool(getattr(ps, "required", False))
@@ -282,13 +282,13 @@ def validate_indicator_parameters(
     return validated
 
 
-def resolve_indicator_order(indicator_ids: List[str]) -> List[str]:
+def resolve_indicator_order(indicator_ids: list[str]) -> list[str]:
     """Topologically sort requested indicators plus their prerequisites.
 
     Uses Python standard library `graphlib.TopologicalSorter` (Python 3.9+).
     """
     sorter: TopologicalSorter[str] = TopologicalSorter()
-    visited: Set[str] = set()
+    visited: set[str] = set()
 
     def add_with_deps(iid: str) -> None:
         if iid in visited:
@@ -320,14 +320,14 @@ def resolve_indicator_order(indicator_ids: List[str]) -> List[str]:
 
 
 def compute_indicators_with_dependencies(
-    indicator_ids: List[str],
-    base_layers: Dict[str, Any],
-    overrides: Optional[Dict[str, Mapping[str, object]]] = None,
-) -> Dict[str, Any]:
+    indicator_ids: list[str],
+    base_layers: dict[str, Any],
+    overrides: dict[str, Mapping[str, object]] | None = None,
+) -> dict[str, Any]:
     """Compute indicators honoring prerequisites; shared prerequisites run once."""
     overrides = overrides or {}
     order = resolve_indicator_order(indicator_ids)
-    computed: Dict[str, Any] = {}
+    computed: dict[str, Any] = {}
 
     if "_computed" in base_layers:
         raise ValueError(

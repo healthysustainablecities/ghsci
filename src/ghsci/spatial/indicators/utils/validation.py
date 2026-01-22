@@ -4,9 +4,11 @@ Common validation functions to reduce code duplication and ensure
 consistent validation across the codebase.
 """
 
+from __future__ import annotations
+
 import math
 import re
-from typing import Any, List, Tuple, Union
+from typing import Any
 
 from ..exceptions import QueryCompilationError
 
@@ -41,9 +43,7 @@ def validate_identifier(identifier: str, name: str = "identifier") -> None:
         )
 
 
-def validate_bbox(
-    bbox: Union[List[float], Tuple[float, ...]], name: str = "bbox"
-) -> None:
+def validate_bbox(bbox: list[float] | tuple[float, ...], name: str = "bbox") -> None:
     """
     Validate bounding box coordinates.
 

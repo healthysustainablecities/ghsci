@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 from math import cos, radians
-from typing import Optional, Tuple
 
 import geopandas as gpd
 import numpy as np
@@ -36,7 +35,7 @@ def create_vector_units(
     unit_id_column: str = "unit_id",
     crs: str = "EPSG:4326",
 ) -> gpd.GeoDataFrame:
-    if len(polygons) == 0:
+    if polygons.empty:
         raise ValueError("Polygons GeoDataFrame is empty")
     if "geometry" not in polygons.columns:
         raise ValueError("Polygons must have 'geometry' column")
@@ -51,7 +50,7 @@ def create_vector_units(
 
 
 def create_raster_units(
-    bounds: Tuple[float, float, float, float],
+    bounds: tuple[float, float, float, float],
     resolution: float,
     crs: str = "EPSG:4326",
     fill_value: float = 0.0,
@@ -138,7 +137,7 @@ def raster_from_layer(
     fill_value: float = 0.0,
     origin: str = "corner",
 ) -> xr.DataArray:
-    if len(layer) == 0:
+    if layer.empty:
         raise ValueError("Layer is empty")
     bounds = layer.total_bounds
     layer_crs = layer.crs or "EPSG:4326"
@@ -178,7 +177,7 @@ def raster_to_vector_units(raster: xr.DataArray) -> gpd.GeoDataFrame:
 
 
 def create_grid_units(
-    bounds: Tuple[float, float, float, float],
+    bounds: tuple[float, float, float, float],
     resolution: float,
     crs: str = "EPSG:4326",
 ) -> gpd.GeoDataFrame:
@@ -264,11 +263,11 @@ def benchmark_grid_functions():
     vector_units = raster_to_vector_units(raster)
     raster_to_vector_time = time.time() - start_time
 
-    print(
+    logger.info(
         f"Grid units creation time: {grid_time:.4f} seconds ({len(grid_units)} units)"
     )
-    print(f"Raster creation time: {raster_creation_time:.4f} seconds")
-    print(
+    logger.info(f"Raster creation time: {raster_creation_time:.4f} seconds")
+    logger.info(
         f"Raster to vector conversion time: {raster_to_vector_time:.4f} seconds ({len(vector_units)} units)"
     )
 

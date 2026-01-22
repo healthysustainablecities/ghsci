@@ -8,8 +8,10 @@ The registry pattern is the primary approach for indicator computation.
 Utilities (caching, validation) are optional and can be used independently.
 """
 
+from __future__ import annotations
+
 import logging
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Mapping
 
 logger = logging.getLogger(__name__)
 
@@ -25,10 +27,10 @@ from .utils import validate_result
 
 # Convenience functions
 def compute_multiple_indicators(
-    indicator_ids: List[str],
-    layers: Dict[str, Any],
-    overrides: Optional[Dict[str, Mapping[str, object]]] = None,
-) -> Dict[str, Any]:
+    indicator_ids: list[str],
+    layers: dict[str, Any],
+    overrides: dict[str, Mapping[str, object]] | None = None,
+) -> dict[str, Any]:
     """Compute multiple indicators honoring declared prerequisites."""
     from .registry import compute_indicators_with_dependencies
 
@@ -39,7 +41,7 @@ def compute_multiple_indicators(
         raise
 
 
-def get_indicators_by_layer(layer_name: str) -> List[str]:
+def get_indicators_by_layer(layer_name: str) -> list[str]:
     """Get all indicators that use a specific layer.
 
     Args:
@@ -48,7 +50,7 @@ def get_indicators_by_layer(layer_name: str) -> List[str]:
     Returns:
         List of indicator IDs that require or use the layer
     """
-    matching: List[str] = []
+    matching: list[str] = []
     for indicator_id, schema in list_indicators().items():
         input_layers = schema.input_layers or {}
         if layer_name in input_layers:

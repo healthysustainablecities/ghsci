@@ -1,12 +1,12 @@
 """Exceptions for the indicator system."""
 
-from typing import Optional
+from __future__ import annotations
 
 
 class IndicatorNotFoundError(Exception):
     """Raised when requested indicator is not found."""
 
-    def __init__(self, message: str, indicator_id: Optional[str] = None):
+    def __init__(self, message: str, indicator_id: str | None = None):
         super().__init__(message)
         self.indicator_id = indicator_id
 

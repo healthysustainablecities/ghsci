@@ -1,8 +1,9 @@
 """Spatial units creation utilities."""
 
+from __future__ import annotations
+
 import logging
 from math import cos, radians
-from typing import Optional, Tuple
 
 import geopandas as gpd
 import numpy as np
@@ -28,7 +29,7 @@ def create_vector_units(
     crs: str = DEFAULT_CRS,
 ) -> gpd.GeoDataFrame:
     """Create vector units from polygons."""
-    if len(polygons) == 0:
+    if polygons.empty:
         raise ValueError("Polygons GeoDataFrame is empty")
 
     if "geometry" not in polygons.columns:
@@ -49,7 +50,7 @@ def create_vector_units(
 
 
 def create_raster_units(
-    bounds: Tuple[float, float, float, float],
+    bounds: tuple[float, float, float, float],
     resolution: float,
     crs: str = DEFAULT_CRS,
     fill_value: float = 0.0,
@@ -154,7 +155,7 @@ def raster_from_layer(
     origin: str = "corner",
 ) -> xr.DataArray:
     """Create raster units matching a layer's bounds and CRS."""
-    if len(layer) == 0:
+    if layer.empty:
         raise ValueError("Layer is empty")
 
     bounds = layer.total_bounds
@@ -227,7 +228,7 @@ def raster_to_vector_units(
 
 
 def create_h3_units(
-    bounds: Tuple[float, float, float, float],
+    bounds: tuple[float, float, float, float],
     resolution: int = 9,
     crs: str = DEFAULT_CRS,
 ) -> gpd.GeoDataFrame:
@@ -272,7 +273,7 @@ def create_h3_units(
 
 
 def create_grid_units(
-    bounds: Tuple[float, float, float, float], resolution: float, crs: str = DEFAULT_CRS
+    bounds: tuple[float, float, float, float], resolution: float, crs: str = DEFAULT_CRS
 ) -> gpd.GeoDataFrame:
     """Create regular grid units."""
     if len(bounds) != 4:

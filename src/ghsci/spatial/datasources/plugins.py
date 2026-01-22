@@ -4,13 +4,15 @@ Simple plugin system for datasources.
 Allows users to register custom loaders for new file formats.
 """
 
+from __future__ import annotations
+
 import logging
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
 # Global registry for custom loaders
-_CUSTOM_LOADERS: Dict[str, Callable] = {}
+_CUSTOM_LOADERS: dict[str, Callable] = {}
 
 
 def register_loader(name: str, loader_func: Callable) -> None:
@@ -47,7 +49,7 @@ def register_loader(name: str, loader_func: Callable) -> None:
     logger.info(f"Registered custom loader: {name}")
 
 
-def get_loader(name: str) -> Optional[Callable]:
+def get_loader(name: str) -> Callable | None:
     """
     Get a loader function by name.
 
@@ -67,7 +69,7 @@ def get_loader(name: str) -> Optional[Callable]:
     return LOADERS.get(name)
 
 
-def list_loaders() -> Dict[str, Callable]:
+def list_loaders() -> dict[str, Callable]:
     """
     List all available loaders (built-in + custom).
 

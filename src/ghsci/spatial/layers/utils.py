@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Mapping
 
 from .core import Layer
 
@@ -45,7 +45,7 @@ def detect_kind(obj: Any) -> str:
     return "generic"
 
 
-def get_crs(layer: Layer) -> Optional[str]:
+def get_crs(layer: Layer) -> str | None:
     """Extract CRS string from a Layer's native payload when available."""
     data = layer.data
     try:
@@ -74,7 +74,7 @@ def get_crs(layer: Layer) -> Optional[str]:
     return layer.metadata.get("crs")
 
 
-def get_bounds(layer: Layer) -> Optional[Tuple[float, float, float, float]]:
+def get_bounds(layer: Layer) -> tuple[float, float, float, float] | None:
     """Extract (minx, miny, maxx, maxy) from a Layer when available."""
     data = layer.data
     try:
@@ -124,7 +124,7 @@ def get_bounds(layer: Layer) -> Optional[Tuple[float, float, float, float]]:
 
 def derive_extent(
     layers: Mapping[str, Layer], strategy: str = "union"
-) -> Tuple[Tuple[float, float, float, float], str]:
+) -> tuple[tuple[float, float, float, float], str]:
     """Derive a common extent (bbox, crs) from multiple layers.
 
     - strategy: "union" or "intersect"
@@ -133,7 +133,7 @@ def derive_extent(
     if strategy not in ("union", "intersect"):
         raise ValueError("extent_strategy must be 'union' or 'intersect'")
 
-    candidates: list[Tuple[Tuple[float, float, float, float], str]] = []
+    candidates: list[tuple[tuple[float, float, float, float], str]] = []
     for obj in layers.values():
         b = get_bounds(obj)
         c = get_crs(obj)
@@ -177,9 +177,9 @@ __all__ = [
 ]
 
 
-def describe(layer: Layer) -> Dict[str, Any]:
+def describe(layer: Layer) -> dict[str, Any]:
     """Return a concise summary for logging/trace."""
-    summary: Dict[str, Any] = {
+    summary: dict[str, Any] = {
         "kind": layer.kind,
         "name": layer.name,
     }

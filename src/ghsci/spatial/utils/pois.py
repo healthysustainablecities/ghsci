@@ -3,13 +3,24 @@ POI (Points of Interest) extraction utilities.
 
 Provides source-specific functions to extract POIs from different data sources
 (DuckDB, Overpass API, PBF files, GeoDataFrames) with flexible tag filtering.
+
+Architecture Note:
+    This module uses late imports for datasources to avoid circular dependencies.
+    The dependency graph is:
+        datasources/osmnx_loaders.py → utils/geometry.py (boundary normalization)
+        utils/pois.py → datasources (load functions)
+
+    Late imports inside functions (not at module level) break this cycle.
+    Do NOT move these imports to module level without restructuring the architecture.
 """
+
+from __future__ import annotations
 
 import logging
 import os
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any
 
 import geopandas as gpd
 import pandas as pd
@@ -30,8 +41,8 @@ __all__ = [
 
 
 def _resolve_tags(
-    tags: Optional[Dict[str, Any]] = None, tags_file: Optional[str] = None
-) -> Dict[str, Any]:
+    tags: dict[str, Any] | None = None, tags_file: str | None = None
+) -> dict[str, Any]:
     """
     Resolve tags from multiple sources with clear precedence:
     1. Direct tags dict (highest priority)
@@ -76,7 +87,7 @@ def _resolve_tags(
 
 
 @lru_cache(maxsize=32)
-def load_tags_from_csv(file_path: str) -> Dict[str, Any]:
+def load_tags_from_csv(file_path: str) -> dict[str, Any]:
     """
     Load OSM tags from CSV file with caching.
 
@@ -124,7 +135,7 @@ def load_tags_from_csv(file_path: str) -> Dict[str, Any]:
                 f"CSV file must have 'key' and 'value' columns. Found: {list(df.columns)}"
             )
 
-        if len(df) == 0:
+        if df.empty:
             raise ValueError("CSV file is empty")
 
         # Convert to dictionary with smart value parsing
@@ -198,7 +209,7 @@ def _parse_csv_value(value):
         return value
 
 
-def _validate_tag_dictionary(tags: Dict[str, Any]) -> None:
+def _validate_tag_dictionary(tags: dict[str, Any]) -> None:
     """Validate OSM tag dictionary format."""
     for key, value in tags.items():
         if not isinstance(key, str) or not key.strip():
@@ -211,10 +222,10 @@ def _validate_tag_dictionary(tags: Dict[str, Any]) -> None:
 
 def extract_pois_from_duckdb(
     table_name: str = "osm_features",
-    schema: Optional[str] = None,
-    db_url: Optional[str] = None,
-    tags: Optional[Dict[str, Any]] = None,
-    tags_file: Optional[str] = None,
+    schema: str | None = None,
+    db_url: str | None = None,
+    tags: dict[str, Any] | None = None,
+    tags_file: str | None = None,
     as_points: bool = True,
     **kwargs,
 ) -> gpd.GeoDataFrame:
@@ -279,7 +290,7 @@ def extract_pois_from_duckdb(
         # Execute query using backend's query method
         filtered_data = backend.query(table_name, query=query, schema=schema, **kwargs)
 
-        if len(filtered_data) == 0:
+        if filtered_data.empty:
             logger.warning(
                 f"No POIs found in DuckDB table '{table_name}' with tags: {resolved_tags}"
             )
@@ -307,19 +318,25 @@ def extract_pois_from_duckdb(
                         if hasattr(val, "tobytes"):
                             try:
                                 return _wkb_loads(bytes(val))
-                            except Exception:
+                            except Exception as e:
+                                logger.debug(f"Failed to parse memoryview as WKB: {e}")
                                 return None
                         if isinstance(val, (bytes, bytearray)):
                             try:
                                 return _wkb_loads(val)
-                            except Exception:
+                            except Exception as e:
+                                logger.debug(f"Failed to parse bytes as WKB: {e}")
                                 return None
                         # HEX WKB string as fallback
                         if isinstance(val, str):
                             try:
                                 return _wkb_loads(bytes.fromhex(val))
-                            except Exception:
+                            except Exception as e:
+                                logger.debug(f"Failed to parse hex string as WKB: {e}")
                                 return None
+                        logger.debug(
+                            f"Unrecognized geometry value type: {type(val).__name__}"
+                        )
                         return None
 
                     geoms = df[geometry_column].apply(_to_geom)
@@ -352,9 +369,9 @@ def extract_pois_from_duckdb(
 
 
 def extract_pois_from_overpass(
-    place_or_bbox: Union[str, Tuple[float, float, float, float]],
-    tags: Optional[Dict[str, Any]] = None,
-    tags_file: Optional[str] = None,
+    place_or_bbox: str | tuple[float, float, float, float],
+    tags: dict[str, Any] | None = None,
+    tags_file: str | None = None,
     as_points: bool = True,
     **kwargs,
 ) -> gpd.GeoDataFrame:
@@ -421,7 +438,7 @@ def extract_pois_from_overpass(
             crs=kwargs.get("crs"),
         )
 
-        if len(data) == 0:
+        if data.empty:
             logger.warning("No POIs found in Overpass API for boundary with given tags")
             return gpd.GeoDataFrame(columns=["geometry"])
 
@@ -450,16 +467,16 @@ def extract_pois_from_overpass(
 
 def extract_pois(
     *,
-    geometry: Optional[Union[str, Path, gpd.GeoDataFrame]] = None,
-    place: Optional[str] = None,
-    region: Optional[object] = None,
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    crs: Optional[Union[str, int]] = None,
-    tags: Optional[Dict[str, Any]] = None,
-    tags_file: Optional[str] = None,
+    geometry: str | Path | gpd.GeoDataFrame | None = None,
+    place: str | None = None,
+    region: object | None = None,
+    bounds: tuple[float, float, float, float] | None = None,
+    crs: str | int | None = None,
+    tags: dict[str, Any] | None = None,
+    tags_file: str | None = None,
     as_points: bool = True,
-    timeout: Optional[int] = None,
-    retries: Optional[int] = None,
+    timeout: int | None = None,
+    retries: int | None = None,
     **kwargs: Any,
 ) -> gpd.GeoDataFrame:
     """Unified-boundary POI extraction via normalized boundary/OSMnx features.
@@ -468,7 +485,7 @@ def extract_pois(
     resolved_tags = _resolve_tags(tags, tags_file)
 
     # Pass timeout/retries to loaders via kwargs if provided
-    loader_kwargs: Dict[str, Any] = dict(kwargs)
+    loader_kwargs: dict[str, Any] = dict(kwargs)
     if timeout is not None:
         loader_kwargs["timeout"] = timeout
     if retries is not None:
@@ -488,7 +505,7 @@ def extract_pois(
             **loader_kwargs,
         )
 
-        if len(gdf) == 0:
+        if gdf.empty:
             return gpd.GeoDataFrame(columns=["geometry"])
 
         return _convert_to_points(gdf) if as_points else gdf
@@ -501,8 +518,8 @@ def extract_pois(
 
 def extract_pois_from_pbf(
     pbf_file_path: str,
-    tags: Optional[Dict[str, Any]] = None,
-    tags_file: Optional[str] = None,
+    tags: dict[str, Any] | None = None,
+    tags_file: str | None = None,
     as_points: bool = True,
     **kwargs,
 ) -> gpd.GeoDataFrame:
@@ -555,7 +572,7 @@ def extract_pois_from_pbf(
         # Load PBF data using existing loader
         data = load(pbf_file_path, format="pbf", **kwargs)
 
-        if len(data) == 0:
+        if data.empty:
             logger.warning(f"No data found in PBF file: {pbf_file_path}")
             return gpd.GeoDataFrame(columns=["geometry"])
 
@@ -563,7 +580,7 @@ def extract_pois_from_pbf(
         backend = create_backend("memory")
         filtered_data = backend.filter_by_tags(data, resolved_tags, logic="OR")
 
-        if len(filtered_data) == 0:
+        if filtered_data.empty:
             logger.warning(
                 f"No POIs found in PBF file '{pbf_file_path}' with tags: {resolved_tags}"
             )
@@ -581,8 +598,8 @@ def extract_pois_from_pbf(
 
 def extract_pois_from_geodataframe(
     gdf: gpd.GeoDataFrame,
-    tags: Optional[Dict[str, Any]] = None,
-    tags_file: Optional[str] = None,
+    tags: dict[str, Any] | None = None,
+    tags_file: str | None = None,
     as_points: bool = True,
     **kwargs,
 ) -> gpd.GeoDataFrame:
@@ -621,7 +638,7 @@ def extract_pois_from_geodataframe(
     if not isinstance(gdf, gpd.GeoDataFrame):
         raise ValueError(f"Expected GeoDataFrame, got: {type(gdf)}")
 
-    if len(gdf) == 0:
+    if gdf.empty:
         return gpd.GeoDataFrame(columns=["geometry"], crs=gdf.crs)
 
     resolved_tags = _resolve_tags(tags, tags_file)
@@ -630,7 +647,7 @@ def extract_pois_from_geodataframe(
         # Filter data directly using pandas operations
         filtered_data = _filter_by_tags(gdf, resolved_tags)
 
-        if len(filtered_data) == 0:
+        if filtered_data.empty:
             logger.warning(f"No POIs found in GeoDataFrame with tags: {resolved_tags}")
             return gpd.GeoDataFrame(columns=["geometry"], crs=gdf.crs)
 
@@ -644,7 +661,7 @@ def extract_pois_from_geodataframe(
 
 def _convert_to_points(data: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     """Convert geometries to points (centroids for polygons)."""
-    if len(data) == 0:
+    if data.empty:
         return data
 
     # Create centroids for polygon geometries
@@ -660,7 +677,7 @@ def _convert_to_points(data: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
 
 
 def _build_duckdb_query(
-    table_name: str, tags: Dict[str, Any], schema: Optional[str] = None, **kwargs
+    table_name: str, tags: dict[str, Any], schema: str | None = None, **kwargs
 ) -> str:
     """
     Build SQL query for DuckDB with tag filtering.
@@ -727,7 +744,7 @@ def _build_duckdb_query(
     return " ".join(query_parts)
 
 
-def _filter_by_tags(gdf: gpd.GeoDataFrame, tags: Dict[str, Any]) -> gpd.GeoDataFrame:
+def _filter_by_tags(gdf: gpd.GeoDataFrame, tags: dict[str, Any]) -> gpd.GeoDataFrame:
     """
     Filter GeoDataFrame by OSM tags using OR logic.
 
@@ -738,7 +755,7 @@ def _filter_by_tags(gdf: gpd.GeoDataFrame, tags: Dict[str, Any]) -> gpd.GeoDataF
     Returns:
         Filtered GeoDataFrame
     """
-    if len(gdf) == 0 or not tags:
+    if gdf.empty or not tags:
         return gdf
 
     # Build filter conditions for each tag
@@ -774,7 +791,7 @@ def _filter_by_tags(gdf: gpd.GeoDataFrame, tags: Dict[str, Any]) -> gpd.GeoDataF
     return gdf[combined_condition]
 
 
-def _validate_bbox(bounds: Tuple[float, float, float, float]) -> None:
+def _validate_bbox(bounds: tuple[float, float, float, float]) -> None:
     """
     Validate bounding box coordinates.
 

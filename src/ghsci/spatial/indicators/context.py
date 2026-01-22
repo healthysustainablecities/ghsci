@@ -5,7 +5,7 @@ import logging
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Optional
+from typing import Any, Callable, Mapping
 
 import duckdb
 
@@ -44,7 +44,7 @@ class DuckDBSession:
 
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self._conn = conn
-        self._registered: Dict[str, str] = {}  # fingerprint -> relation_name
+        self._registered: dict[str, str] = {}  # fingerprint -> relation_name
 
     @property
     def raw(self) -> duckdb.DuckDBPyConnection:
@@ -56,7 +56,7 @@ class DuckDBSession:
         except Exception:
             pass
 
-    def execute(self, sql: str, params: Optional[object] = None):
+    def execute(self, sql: str, params: object | None = None):
         return self._conn.execute(sql, params)
 
     def ensure_layer_relation(self, layer: Any) -> str:
@@ -245,10 +245,10 @@ class CacheManager:
             return str(value)
 
     def _intermediate_key(
-        self, *, name: str, inputs: Dict[str, Any], params: Dict[str, Any]
+        self, *, name: str, inputs: dict[str, Any], params: dict[str, Any]
     ) -> str:
         # Deterministic key scoped to this indicator + inputs + params
-        inputs_fp: Dict[str, str] = {}
+        inputs_fp: dict[str, str] = {}
         for k, v in (inputs or {}).items():
             inputs_fp[k] = self._normalize_input_value_for_cache(v)
         payload = {
@@ -266,8 +266,8 @@ class CacheManager:
         self,
         *,
         name: str,
-        inputs: Dict[str, Any],
-        params: Optional[Dict[str, Any]] = None,
+        inputs: dict[str, Any],
+        params: dict[str, Any] | None = None,
         compute: Callable[[], Any],
         materialize_as: str = "geoparquet",
     ) -> LayerHandle:
@@ -335,15 +335,15 @@ class IndicatorContext:
     job_id: str
     indicator_id: str
     cache_key: str
-    run_context: Dict[str, Any]
+    run_context: dict[str, Any]
     artifacts_dir: Path
     work_dir: Path
 
     duckdb: DuckDBRuntime
-    prereqs: Dict[str, Any]
+    prereqs: dict[str, Any]
     sample_points: Any = None
-    temp: Optional[TempManager] = None
-    cache: Optional[CacheManager] = None
+    temp: TempManager | None = None
+    cache: CacheManager | None = None
 
     def close(self) -> None:
         # Best-effort resource cleanup
@@ -366,10 +366,10 @@ def build_indicator_context(
     job_id: str,
     indicator_id: str,
     cache_key: str,
-    run_context: Dict[str, Any],
+    run_context: dict[str, Any],
     artifacts_dir: Path,
     work_dir: Path,
-    prereqs: Optional[Dict[str, Any]] = None,
+    prereqs: dict[str, Any] | None = None,
     sample_points: Any = None,
 ) -> IndicatorContext:
     """Factory for IndicatorContext.

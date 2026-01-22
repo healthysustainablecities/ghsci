@@ -4,8 +4,9 @@ Sample Points Generation - Efficient Implementation.
 Generate sample points along network edges for accessibility analysis.
 """
 
+from __future__ import annotations
+
 import logging
-from typing import Optional
 
 import geopandas as gpd
 import numpy as np
@@ -22,7 +23,7 @@ MAX_POINTS_PER_EDGE = 1000  # Safety limit
 def generate_sample_points(
     edges: gpd.GeoDataFrame,
     sampling_interval: int = DEFAULT_SAMPLING_INTERVAL,
-    max_points_per_edge: Optional[int] = None,
+    max_points_per_edge: int | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Generate sample points along network edges with efficient vectorized operations.

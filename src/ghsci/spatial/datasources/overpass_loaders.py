@@ -9,9 +9,11 @@ Error semantics:
   Calls with bounds and missing CRS raise ValueError("CRS parameter is required when using bounds").
 """
 
+from __future__ import annotations
+
 import logging
 import time
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any
 
 import geopandas as gpd
 
@@ -50,7 +52,7 @@ def _escape_overpass_string(s: str) -> str:
 
 def _build_overpass_query(
     boundary: Any,
-    tags: Dict[str, Union[str, bool]],
+    tags: dict[str, str | bool],
     element_type: str = "nwr",
     timeout: int = 180,
 ) -> str:
@@ -97,7 +99,7 @@ out geom;
 
 
 def _build_multipolygon_from_relation(
-    relation: Any, way_lookup: Dict[int, Any], logger: logging.Logger
+    relation: Any, way_lookup: dict[int, Any], logger: logging.Logger
 ) -> Any:
     """Build MultiPolygon geometry from an OSM relation.
 
@@ -224,7 +226,7 @@ def _build_multipolygon_from_relation(
 
 def _overpass_result_to_geodataframe(
     result: Any,
-    tags: Dict[str, Union[str, bool]],
+    tags: dict[str, str | bool],
 ) -> gpd.GeoDataFrame:
     """Convert Overpass API result to GeoDataFrame.
 
@@ -345,16 +347,16 @@ def _overpass_result_to_geodataframe(
 
 def load_overpass_features(
     *,
-    geometry: Optional[Any] = None,
-    place: Optional[str] = None,
-    region: Optional[Any] = None,
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    crs: Optional[Union[str, int]] = None,
-    tags: Dict[str, Union[str, bool]] = None,
+    geometry: Any | None = None,
+    place: str | None = None,
+    region: Any | None = None,
+    bounds: tuple[float, float, float, float] | None = None,
+    crs: str | int | None = None,
+    tags: dict[str, str | bool] = None,
     element_type: str = "nwr",
     use_cache: bool = True,
     force_refresh: bool = False,
-    overpass_url: Optional[str] = None,
+    overpass_url: str | None = None,
     timeout: int = 180,
     **kwargs: Any,
 ) -> gpd.GeoDataFrame:

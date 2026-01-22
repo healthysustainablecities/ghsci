@@ -1,11 +1,13 @@
 """Population raster data loading for GHS-POP datasets."""
 
+from __future__ import annotations
+
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING
 
 import geopandas as gpd
 import shapely
@@ -21,7 +23,6 @@ if TYPE_CHECKING:
     from ghsci.spatial.region import Region
 
 from ghsci.cache import build_key
-from ghsci.cache.artifacts import load_raster_from_cog, save_raster_to_cog
 from ghsci.cache.codecs import RasterCogCodec
 from ghsci.cache.unified import get_namespace_cache
 from ghsci.settings.core_config import CoreConfig
@@ -78,16 +79,16 @@ class TileCoordinate:
 
 
 def fetch_ghs_pop(
-    geometry: Optional[Union[str, Path, shapely.Geometry, gpd.GeoDataFrame]] = None,
-    region: Optional["Region"] = None,
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    place: Optional[str] = None,
-    crs: Optional[Union[str, CRS]] = None,
+    geometry: str | Path | shapely.Geometry | gpd.GeoDataFrame | None = None,
+    region: Region | None = None,
+    bounds: tuple[float, float, float, float] | None = None,
+    place: str | None = None,
+    crs: str | CRS | None = None,
     *,
     year: int = 2020,
     resolution: str = "3ss",
     use_cache: bool = True,
-    cache_expiry_days: Optional[int] = None,
+    cache_expiry_days: int | None = None,
     force_refresh: bool = False,
 ) -> xr.DataArray:
     """Load GHS-POP data for specified geometry.
@@ -120,10 +121,6 @@ def fetch_ghs_pop(
     )
     logger.debug(f"Input geometry normalized to CRS: {geom_crs}")
 
-    if not use_cache:
-        logger.info("Cache disabled, loading data directly")
-        return _load_population_data(geom, geom_crs, year, resolution)
-
     logger.debug("Checking cache for existing data")
     params = {
         "geometry_wkt": geom.wkt,
@@ -140,6 +137,10 @@ def fetch_ghs_pop(
     def _load() -> xr.DataArray:
         return _load_population_data(geom, geom_crs, year, resolution)
 
+    if not use_cache:
+        logger.info("Cache disabled, loading data directly")
+        return _load()
+
     return cache.get_or_set(
         cache_key,
         _load,
@@ -149,11 +150,12 @@ def fetch_ghs_pop(
         ttl=None,
         lock_timeout=300.0,
         force=force_refresh,
+        lock_expire=300.0,
     )
 
 
 def _load_population_data(
-    geometry: shapely.Geometry, crs: Union[str, CRS], year: int, resolution: str
+    geometry: shapely.Geometry, crs: str | CRS, year: int, resolution: str
 ) -> xr.DataArray:
     """Load population data without caching (internal function)."""
     logger.debug(f"Loading population data: year={year}, resolution={resolution}")
@@ -228,7 +230,7 @@ def _validate_inputs(year: int, resolution: str) -> None:
         )
 
 
-def _validate_bounds(bounds: Tuple[float, float, float, float]) -> None:
+def _validate_bounds(bounds: tuple[float, float, float, float]) -> None:
     """Validate WGS84 bounds."""
     minx, miny, maxx, maxy = bounds
     minx_valid, miny_valid, maxx_valid, maxy_valid = WGS84_BOUNDS
@@ -243,14 +245,15 @@ def _validate_bounds(bounds: Tuple[float, float, float, float]) -> None:
 
 
 def _download_tiles_parallel(
-    tiles: List[TileCoordinate], year: int, resolution: str
-) -> List[xr.DataArray]:
+    tiles: list[TileCoordinate], year: int, resolution: str
+) -> list[xr.DataArray]:
     """Download tiles in parallel using ThreadPoolExecutor."""
     logger.info(
         f"Downloading {len(tiles)} tiles in parallel (max {MAX_WORKERS} workers)"
     )
     tile_data = []
     failed_tiles = []
+    tile_errors = {}  # Track error details by tile name
 
     max_workers = min(MAX_WORKERS, len(tiles)) if tiles else 1
     logger.debug(f"Using {max_workers} worker threads")
@@ -286,10 +289,7 @@ def _download_tiles_parallel(
                     error_details += f" (caused by: {type(e.__cause__).__name__}: {str(e.__cause__)})"
                 logger.error(f"Failed to load tile {tile}: {error_details}")
                 logger.error(f"Tile error details: {type(e).__name__}: {str(e)}")
-                # Store exception details for inclusion in final error message
-                if not hasattr(_download_tiles_parallel, "_tile_errors"):
-                    _download_tiles_parallel._tile_errors = {}
-                _download_tiles_parallel._tile_errors[str(tile)] = error_details
+                tile_errors[str(tile)] = error_details
 
     logger.info(f"Successfully downloaded {len(tile_data)}/{len(tiles)} tiles")
 
@@ -298,17 +298,14 @@ def _download_tiles_parallel(
         if failed_tiles:
             error_msg += f". Failed tiles: {', '.join(failed_tiles)}"
             # Include actual exception details if available
-            if hasattr(_download_tiles_parallel, "_tile_errors"):
-                error_details = []
-                for tile_name in failed_tiles:
-                    if tile_name in _download_tiles_parallel._tile_errors:
-                        error_details.append(
-                            f"{tile_name}: {_download_tiles_parallel._tile_errors[tile_name]}"
-                        )
-                if error_details:
-                    error_msg += f". Error details: {'; '.join(error_details)}"
-                # Clean up
-                delattr(_download_tiles_parallel, "_tile_errors")
+            if tile_errors:
+                error_details_list = [
+                    f"{tile_name}: {tile_errors[tile_name]}"
+                    for tile_name in failed_tiles
+                    if tile_name in tile_errors
+                ]
+                if error_details_list:
+                    error_msg += f". Error details: {'; '.join(error_details_list)}"
         logger.error(error_msg)
         raise TileDownloadError(error_msg)
 
@@ -318,7 +315,7 @@ def _download_tiles_parallel(
     return tile_data
 
 
-def _merge_tiles(tile_data: List[xr.DataArray]) -> xr.DataArray:
+def _merge_tiles(tile_data: list[xr.DataArray]) -> xr.DataArray:
     """Merge multiple tiles into a single dataset."""
     logger.debug(f"Merging {len(tile_data)} tiles")
 
@@ -340,7 +337,7 @@ def _merge_tiles(tile_data: List[xr.DataArray]) -> xr.DataArray:
         return merged
 
 
-def _reproject_data(data: xr.DataArray, target_crs: Union[str, CRS]) -> xr.DataArray:
+def _reproject_data(data: xr.DataArray, target_crs: str | CRS) -> xr.DataArray:
     """Reproject data to target CRS."""
     logger.debug(f"Reprojecting data from {data.rio.crs} to {target_crs}")
     try:
@@ -355,7 +352,7 @@ def _reproject_data(data: xr.DataArray, target_crs: Union[str, CRS]) -> xr.DataA
 
 
 def _add_metadata(
-    data: xr.DataArray, year: int, resolution: str, crs: Union[str, CRS]
+    data: xr.DataArray, year: int, resolution: str, crs: str | CRS
 ) -> None:
     """Add metadata attributes to the dataset."""
     logger.debug(
@@ -379,7 +376,7 @@ def _add_metadata(
         pass
 
 
-def _is_wgs84(crs: Union[str, CRS]) -> bool:
+def _is_wgs84(crs: str | CRS) -> bool:
     """Check if CRS is WGS84 using pyproj CRS comparison."""
     try:
         input_crs_obj = CRS.from_user_input(crs)
@@ -393,8 +390,8 @@ def _is_wgs84(crs: Union[str, CRS]) -> bool:
 
 
 def _get_wgs84_bounds(
-    shapely_geom: shapely.Geometry, input_crs: Union[str, CRS]
-) -> Tuple[float, float, float, float]:
+    shapely_geom: shapely.Geometry, input_crs: str | CRS
+) -> tuple[float, float, float, float]:
     """Get WGS84 bounds from geometry - transform only if needed."""
     logger.debug(f"Getting WGS84 bounds for geometry with CRS: {input_crs}")
 
@@ -418,7 +415,7 @@ def _get_wgs84_bounds(
 
 
 def _clip_to_geometry(
-    data_array: xr.DataArray, shapely_geom: shapely.Geometry, input_crs: Union[str, CRS]
+    data_array: xr.DataArray, shapely_geom: shapely.Geometry, input_crs: str | CRS
 ) -> xr.DataArray:
     """Clip raster data to geometry."""
     logger.debug(f"Clipping data to geometry with CRS: {input_crs}")
@@ -449,7 +446,7 @@ def _clip_to_geometry(
     return clipped
 
 
-def _calculate_tiles(bounds: Tuple[float, float, float, float]) -> List[TileCoordinate]:
+def _calculate_tiles(bounds: tuple[float, float, float, float]) -> list[TileCoordinate]:
     """Calculate required tiles for bounds."""
     logger.debug(f"Calculating tiles for bounds: {bounds}")
     minx, miny, maxx, maxy = bounds
@@ -473,9 +470,7 @@ def _calculate_tiles(bounds: Tuple[float, float, float, float]) -> List[TileCoor
     return tiles
 
 
-def _load_tile(
-    row: int, col: int, year: int, resolution: str
-) -> Optional[xr.DataArray]:
+def _load_tile(row: int, col: int, year: int, resolution: str) -> xr.DataArray | None:
     """Load single tile using VSI protocol."""
     logger.info(f"Loading tile R{row}_C{col} for year {year}, resolution {resolution}")
 
@@ -513,11 +508,11 @@ def _load_tile(
 
 
 def load_population_density(
-    filename: Optional[str] = None,
+    filename: str | None = None,
     *,
-    bands: Optional[List[int]] = None,
-    bounds: Optional[Tuple[float, float, float, float]] = None,
-    crs: Optional[Union[str, int]] = None,
+    bands: list[int] | None = None,
+    bounds: tuple[float, float, float, float] | None = None,
+    crs: str | int | None = None,
     **kwargs,
 ) -> xr.DataArray:
     """Load population density data from a raster file.

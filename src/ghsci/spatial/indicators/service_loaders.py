@@ -7,7 +7,7 @@ like OSMnx (networks and features) and GHS-POP (population data).
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable
 
 from ghsci.api.models import LayerSource, LayerSpec
 
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 
 # Service loader registry for service-based loaders
-SERVICE_LOADER_REGISTRY: Dict[str, Callable] = {}
+SERVICE_LOADER_REGISTRY: dict[str, Callable] = {}
 
 
 def register_service_loader(service_url: str, loader_func: Callable) -> None:
@@ -41,7 +41,7 @@ def register_service_loader(service_url: str, loader_func: Callable) -> None:
     logger.info(f"Registered service loader: {service_url}")
 
 
-def get_service_loader(service_url: Optional[str]) -> Optional[Callable]:
+def get_service_loader(service_url: str | None) -> Callable | None:
     """Retrieve a registered service loader function.
 
     Args:
@@ -55,7 +55,7 @@ def get_service_loader(service_url: Optional[str]) -> Optional[Callable]:
     return SERVICE_LOADER_REGISTRY.get(service_url)
 
 
-def list_service_loaders() -> Dict[str, Callable]:
+def list_service_loaders() -> dict[str, Callable]:
     """Get all registered service loaders.
 
     Returns:
@@ -71,16 +71,25 @@ def list_service_loaders() -> Dict[str, Callable]:
 
 def _dispatch_by_query_params(
     *,
-    query: Dict[str, Any],
+    query: dict[str, Any],
     load_func: Callable[..., Any],
     service_name: str,
-    extra_kwargs: Optional[Dict[str, Any]] = None,
+    extra_kwargs: dict[str, Any] | None = None,
 ) -> Any:
     """Dispatch to a loader function using a standard boundary priority.
 
     Priority: place > geometry > bounds+crs > region
+
+    All other query parameters (besides boundary parameters) are passed through as kwargs.
     """
     extra_kwargs = dict(extra_kwargs or {})
+
+    # Boundary parameters that should NOT be passed as kwargs
+    boundary_params = {"place", "geometry", "bounds", "crs", "region"}
+
+    # Extract all non-boundary parameters from query and merge with extra_kwargs
+    additional_kwargs = {k: v for k, v in query.items() if k not in boundary_params}
+    extra_kwargs.update(additional_kwargs)
 
     if query.get("place"):
         logger.info(f"[service:{service_name}] Loading using place boundary")

@@ -2,10 +2,21 @@
 Core OSM utilities for loading and storing OSM data in DuckDB.
 
 Simple, direct functions for PBF and OSMnx data loading/storage.
+
+Architecture Note:
+    This module uses late imports for datasources to avoid circular dependencies.
+    The dependency graph is:
+        datasources/osmnx_loaders.py → utils/geometry.py (boundary normalization)
+        utils/osm.py → datasources (load functions)
+
+    Late imports inside functions (not at module level) break this cycle.
+    Do NOT move these imports to module level without restructuring the architecture.
 """
 
+from __future__ import annotations
+
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any
 
 import geopandas as gpd
 import pandas as pd
@@ -16,15 +27,15 @@ if TYPE_CHECKING:
 
 def store_pbf(
     pbf_path: str = None,
-    backend: "StorageBackend" = None,
+    backend: StorageBackend = None,
     strategy: str = "single_table",
-    table_name: Optional[str] = None,
-    table_prefix: Optional[str] = None,
-    tags: Optional[Dict[str, Any]] = None,
-    bounds: Optional[List[float]] = None,
-    crs: Optional[str] = None,
+    table_name: str | None = None,
+    table_prefix: str | None = None,
+    tags: dict[str, Any] | None = None,
+    bounds: list[float] | None = None,
+    crs: str | None = None,
     **kwargs,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Load PBF file and store in DuckDB.
 
     Args:
@@ -103,16 +114,16 @@ def store_pbf(
 
 def store_place(
     place: str,
-    backend: "StorageBackend" = None,
+    backend: StorageBackend = None,
     strategy: str = "split_by_type",
-    table_name: Optional[str] = None,
-    table_prefix: Optional[str] = None,
+    table_name: str | None = None,
+    table_prefix: str | None = None,
     *,
-    tags: Optional[Dict[str, Any]] = None,
-    bounds: Optional[List[float]] = None,
-    crs: Optional[str] = None,
+    tags: dict[str, Any] | None = None,
+    bounds: list[float] | None = None,
+    crs: str | None = None,
     **kwargs,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Load OSM data from Overpass API and store in DuckDB.
 
     Args:

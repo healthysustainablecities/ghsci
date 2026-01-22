@@ -247,6 +247,9 @@ async def run_indicator(
 
         state = reload_settings()
         user_config = state.user.model_dump(mode="json")
+        # Merge sample_points from request if provided (overrides config.yaml)
+        if request.sample_points is not None:
+            user_config["sample_points"] = request.sample_points
         region_name = ((user_config.get("region") or {}).get("name") or "").strip()
         if not region_name:
             raise HTTPException(
