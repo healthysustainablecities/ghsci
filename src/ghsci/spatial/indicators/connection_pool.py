@@ -18,7 +18,6 @@ import multiprocessing
 import os
 import threading
 from pathlib import Path
-from typing import Dict, Optional
 
 import duckdb
 
@@ -51,7 +50,7 @@ class DuckDBConnectionPool:
         # Connection automatically reused on next call in same thread
     """
 
-    _instance: Optional[DuckDBConnectionPool] = None
+    _instance: DuckDBConnectionPool | None = None
     _lock = threading.Lock()
 
     def __new__(cls):
@@ -60,8 +59,8 @@ class DuckDBConnectionPool:
             with cls._lock:
                 if cls._instance is None:
                     cls._instance = super().__new__(cls)
-                    cls._instance._pools: Dict[str, threading.local] = {}
-                    cls._instance._pool_locks: Dict[str, threading.Lock] = {}
+                    cls._instance._pools: dict[str, threading.local] = {}
+                    cls._instance._pool_locks: dict[str, threading.Lock] = {}
         return cls._instance
 
     def _get_thread_local_storage(self, db_path: str) -> threading.local:

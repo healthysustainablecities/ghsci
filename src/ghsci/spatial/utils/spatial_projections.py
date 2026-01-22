@@ -12,10 +12,12 @@ Key concepts:
 - Handles all data types (GeoDataFrame, NetworkX, Arrow)
 """
 
+from __future__ import annotations
+
 import logging
 from contextlib import contextmanager
 from functools import wraps
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +37,7 @@ class SpatialProjectionManager:
     """
 
     def __init__(self):
-        self._utm_cache: Dict[Tuple[float, float], str] = {}
+        self._utm_cache: dict[tuple[float, float], str] = {}
 
     def get_optimal_crs(self, data: Any, operation_type: str = "distance") -> str:
         """
@@ -100,7 +102,7 @@ class SpatialProjectionManager:
             # Clean up temporary data
             del projected_data
 
-    def _get_current_crs(self, data: Any) -> Optional[str]:
+    def _get_current_crs(self, data: Any) -> str | None:
         """Get current CRS from spatial data."""
         try:
             if hasattr(data, "crs"):
@@ -111,14 +113,14 @@ class SpatialProjectionManager:
         except Exception:
             return None
 
-    def _get_centroid(self, data: Any) -> Optional[Any]:
+    def _get_centroid(self, data: Any) -> Any | None:
         """Get centroid of spatial data for UTM calculation."""
         try:
             import geopandas as gpd
 
             if hasattr(data, "geometry"):
                 # GeoDataFrame
-                if len(data) == 0:
+                if data.empty:
                     return None
                 return data.geometry.union_all().centroid
             elif hasattr(data, "nodes"):
@@ -126,7 +128,7 @@ class SpatialProjectionManager:
                 import osmnx as ox
 
                 nodes_gdf, _ = ox.graph_to_gdfs(data)
-                if len(nodes_gdf) == 0:
+                if nodes_gdf.empty:
                     return None
                 return nodes_gdf.geometry.union_all().centroid
             return None
@@ -233,7 +235,7 @@ class SpatialProjectionManager:
         else:
             return "unknown"
 
-    def get_crs(self, data: Any) -> Optional[str]:
+    def get_crs(self, data: Any) -> str | None:
         """Get the CRS of input data."""
         try:
             if hasattr(data, "crs"):
@@ -292,7 +294,7 @@ def get_optimal_crs(data: Any, operation_type: str = "distance") -> str:
     return _projection_manager.get_optimal_crs(data, operation_type)
 
 
-def get_crs(data: Any) -> Optional[str]:
+def get_crs(data: Any) -> str | None:
     """Public interface for CRS detection."""
     return _projection_manager.get_crs(data)
 

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Optional, Tuple
+from typing import Any
 
 import numpy as np
 import xarray as xr
@@ -9,7 +9,7 @@ from shapely import get_coordinates
 
 def _normalize_points_to_xy(
     points: Any, *, geometry_column: str = "geometry"
-) -> Tuple[np.ndarray, np.ndarray, Optional[Any]]:
+) -> tuple[np.ndarray, np.ndarray, Any | None]:
     if isinstance(points, (tuple, list)) and len(points) == 2:
         return np.asarray(points[0]), np.asarray(points[1]), None
     if isinstance(points, np.ndarray):
@@ -38,7 +38,7 @@ def rasterize_points_to_counts(
     da: xr.DataArray,
     points: Any,
     *,
-    crs: Optional[Any] = None,
+    crs: Any | None = None,
     geometry_column: str = "geometry",
     mask_nodata: bool = False,
     nodata_fill: int | float | None = 0,

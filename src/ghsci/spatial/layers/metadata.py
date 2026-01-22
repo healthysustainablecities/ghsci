@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Mapping
 
 STANDARD_KEYS = {
     "source",
@@ -109,12 +109,12 @@ def attach_layer_metadata(layer: Any, metadata: Mapping[str, Any]) -> Any:
     return layer
 
 
-def get_layer_metadata(layer: Any) -> Dict[str, Any]:
+def get_layer_metadata(layer: Any) -> dict[str, Any]:
     """Extract standardized metadata from a layer if available.
 
     Returns a filtered dict including only STANDARD_KEYS when present.
     """
-    payload: Dict[str, Any] = {}
+    payload: dict[str, Any] = {}
 
     # xarray
     try:

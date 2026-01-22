@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from .constants import DEFAULT_CRS, DEFAULT_GEOMETRY_COLUMN, DEFAULT_SCHEMA
 from .exceptions import QueryCompilationError
@@ -23,15 +23,15 @@ def _qident(name: str) -> str:
 @dataclass(frozen=True)
 class CompiledQuery:
     sql: str
-    params: List[Any]
-    geometry_column: Optional[str] = None
+    params: list[Any]
+    geometry_column: str | None = None
 
 
 def compile_structured_select(
-    query: Dict[str, Any],
+    query: dict[str, Any],
     *,
     default_schema: str = DEFAULT_SCHEMA,
-    connection: Optional[Any] = None,
+    connection: Any | None = None,
 ) -> CompiledQuery:
     """Compile a structured DATABASE LayerSource.query into parameterized SQL.
 
@@ -77,7 +77,7 @@ def compile_structured_select(
         for col in cols:
             validate_identifier(str(col), "column")
 
-    select_cols: List[str] = []
+    select_cols: list[str] = []
     if cols:
         for c in cols:
             c = str(c)
@@ -93,8 +93,8 @@ def compile_structured_select(
 
     from_sql = f"FROM {_qident(schema)}.{_qident(table)}"
 
-    where_parts: List[str] = []
-    params: List[Any] = []
+    where_parts: list[str] = []
+    params: list[Any] = []
 
     filters = q.get("filters") or {}
     if filters is not None and not isinstance(filters, dict):

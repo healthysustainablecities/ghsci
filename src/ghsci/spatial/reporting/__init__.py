@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-from typing import Dict
-
 import geopandas as gpd
 import numpy as np
 
 
 def aggregate(
-    results: Dict[str, gpd.GeoDataFrame], *, on: str = "unit_id", method: str = "mean"
+    results: dict[str, gpd.GeoDataFrame], *, on: str = "unit_id", method: str = "mean"
 ) -> gpd.GeoDataFrame:
     if not results:
         raise ValueError("No results provided")
@@ -51,7 +49,7 @@ def aggregate(
     return gpd.GeoDataFrame(out, crs=crs)
 
 
-def summary(payload: gpd.GeoDataFrame) -> Dict[str, float]:
+def summary(payload: gpd.GeoDataFrame) -> dict[str, float]:
     numeric = payload.select_dtypes(include=[np.number])
     if numeric.empty:
         return {}

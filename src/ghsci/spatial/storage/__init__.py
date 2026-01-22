@@ -6,8 +6,10 @@ Provides pluggable storage backends for different data processing needs:
 - DuckDB: Efficient processing for large datasets with spatial indexing
 """
 
+from __future__ import annotations
+
 from pathlib import Path
-from typing import Any, Dict, Optional, Type
+from typing import Any
 
 # Import core schemas to register them
 from . import core_schemas
@@ -29,8 +31,8 @@ from .registry import register_backend
 def store_place_network(
     path: str,
     backend_name: str = "memory",
-    key: Optional[str] = None,
-    backend_instance: Optional[StorageBackend] = None,
+    key: str | None = None,
+    backend_instance: StorageBackend | None = None,
     **kwargs,
 ) -> Any:
     """

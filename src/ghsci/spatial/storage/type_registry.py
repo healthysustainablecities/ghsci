@@ -4,8 +4,10 @@ Type registry for data storage backends.
 Provides a registry of data type handlers for storage backends.
 """
 
+from __future__ import annotations
+
 import logging
-from typing import Any, Callable, Dict, List, Optional, Type
+from typing import Any
 
 import geopandas as gpd
 import pandas as pd
@@ -30,7 +32,7 @@ class TypeHandler:
         return False
 
     @classmethod
-    def extract_metadata(cls, data: Any) -> Dict[str, Any]:
+    def extract_metadata(cls, data: Any) -> dict[str, Any]:
         """Extract metadata from data."""
         return {}
 
@@ -40,7 +42,7 @@ class TypeHandler:
         return data
 
     @classmethod
-    def restore_from_storage(cls, data: Any, metadata: Dict[str, Any]) -> Any:
+    def restore_from_storage(cls, data: Any, metadata: dict[str, Any]) -> Any:
         """Restore data from storage."""
         return data
 
@@ -54,7 +56,7 @@ class DataFrameHandler(TypeHandler):
         return isinstance(data, pd.DataFrame) and not isinstance(data, gpd.GeoDataFrame)
 
     @classmethod
-    def extract_metadata(cls, data: Any) -> Dict[str, Any]:
+    def extract_metadata(cls, data: Any) -> dict[str, Any]:
         """Extract metadata from DataFrame."""
         return {
             "dtypes": {col: str(dtype) for col, dtype in data.dtypes.items()},
@@ -70,7 +72,7 @@ class DataFrameHandler(TypeHandler):
         return data
 
     @classmethod
-    def restore_from_storage(cls, data: Any, metadata: Dict[str, Any]) -> Any:
+    def restore_from_storage(cls, data: Any, metadata: dict[str, Any]) -> Any:
         """Restore DataFrame from storage."""
         # Set index if it was stored as a column
         index_name = metadata.get("index_name")
@@ -88,7 +90,7 @@ class GeoDataFrameHandler(TypeHandler):
         return isinstance(data, gpd.GeoDataFrame)
 
     @classmethod
-    def extract_metadata(cls, data: Any) -> Dict[str, Any]:
+    def extract_metadata(cls, data: Any) -> dict[str, Any]:
         """Extract comprehensive metadata from GeoDataFrame."""
         spatial_metadata = cls._extract_spatial_metadata(data)
 
@@ -101,7 +103,7 @@ class GeoDataFrameHandler(TypeHandler):
         }
 
     @classmethod
-    def prepare_for_storage(cls, data: Any) -> Dict[str, Any]:
+    def prepare_for_storage(cls, data: Any) -> dict[str, Any]:
         """Prepare GeoDataFrame for storage with spatial metadata.
 
         This is now GeoArrow-first: we keep the GeoDataFrame intact and let
@@ -127,12 +129,12 @@ class GeoDataFrameHandler(TypeHandler):
         }
 
     @classmethod
-    def _extract_spatial_metadata(cls, data: Any) -> Dict[str, Any]:
+    def _extract_spatial_metadata(cls, data: Any) -> dict[str, Any]:
         """Extract detailed spatial metadata from GeoDataFrame."""
         geometry_column = data.geometry.name
         non_null_geoms = data[geometry_column].dropna()
 
-        if len(non_null_geoms) == 0:
+        if non_null_geoms.empty:
             return {
                 "geometry_type": "EMPTY",
                 "has_z_dimension": False,
@@ -187,7 +189,7 @@ class GeoDataFrameHandler(TypeHandler):
         }
 
     @classmethod
-    def restore_from_storage(cls, data: Any, metadata: Dict[str, Any]) -> Any:
+    def restore_from_storage(cls, data: Any, metadata: dict[str, Any]) -> Any:
         """Restore GeoDataFrame from storage with enhanced spatial support."""
         from shapely.wkb import loads as from_wkb
 
@@ -277,7 +279,7 @@ class PyArrowTableHandler(TypeHandler):
         return isinstance(data, pa.Table)
 
     @classmethod
-    def extract_metadata(cls, data: Any) -> Dict[str, Any]:
+    def extract_metadata(cls, data: Any) -> dict[str, Any]:
         """Extract metadata from PyArrow Table."""
         if not PYARROW_AVAILABLE:
             raise RuntimeError("PyArrow is not available")
@@ -310,7 +312,7 @@ class PyArrowTableHandler(TypeHandler):
         return data
 
     @classmethod
-    def restore_from_storage(cls, data: Any, metadata: Dict[str, Any]) -> Any:
+    def restore_from_storage(cls, data: Any, metadata: dict[str, Any]) -> Any:
         """Restore PyArrow Table from storage with schema preservation."""
         if not PYARROW_AVAILABLE:
             logger.warning("PyArrow not available, returning as DataFrame")
@@ -388,7 +390,7 @@ class PyArrowTableHandler(TypeHandler):
 
     @classmethod
     def _schemas_differ(
-        cls, current_schema: pa.Schema, original_schema: Dict[str, Any]
+        cls, current_schema: pa.Schema, original_schema: dict[str, Any]
     ) -> bool:
         """Check if the current schema differs significantly from the original."""
         # Simple check: compare field names and types
@@ -404,7 +406,7 @@ class PyArrowTableHandler(TypeHandler):
 
     @classmethod
     def _apply_schema_corrections(
-        cls, table: pa.Table, original_schema: Dict[str, Any]
+        cls, table: pa.Table, original_schema: dict[str, Any]
     ) -> pa.Table:
         """Apply schema corrections to a PyArrow table."""
         # For now, return the table as-is
@@ -444,15 +446,15 @@ class TypeHandlerRegistry:
 
     def __init__(self):
         """Initialize the registry with built-in handlers."""
-        self._handlers: Dict[str, Type[TypeHandler]] = {
+        self._handlers: dict[str, type[TypeHandler]] = {
             "dataframe": DataFrameHandler,
             "geodataframe": GeoDataFrameHandler,
             "pyarrow_table": PyArrowTableHandler,
         }
-        self._detectors: List[Tuple[str, Type[TypeHandler]]] = []
+        self._detectors: list[tuple[str, type[TypeHandler]]] = []
         self._update_detectors()
 
-    def register_handler(self, type_name: str, handler: Type[TypeHandler]) -> None:
+    def register_handler(self, type_name: str, handler: type[TypeHandler]) -> None:
         """Register a type handler."""
         if not issubclass(handler, TypeHandler):
             raise TypeError(f"Handler must be a subclass of TypeHandler")
@@ -465,7 +467,7 @@ class TypeHandlerRegistry:
             del self._handlers[type_name]
             self._update_detectors()
 
-    def get_handler(self, type_name: str) -> Optional[Type[TypeHandler]]:
+    def get_handler(self, type_name: str) -> type[TypeHandler] | None:
         """Get handler for a type."""
         return self._handlers.get(type_name)
 
@@ -485,11 +487,11 @@ class TypeHandlerRegistry:
 
         return "unknown"
 
-    def get_supported_types(self) -> List[str]:
+    def get_supported_types(self) -> list[str]:
         """Get list of supported types."""
         return list(self._handlers.keys())
 
-    def list_handlers(self) -> Dict[str, Type[TypeHandler]]:
+    def list_handlers(self) -> dict[str, type[TypeHandler]]:
         """Get all registered handlers."""
         return dict(self._handlers)
 
@@ -503,7 +505,7 @@ _global_registry = TypeHandlerRegistry()
 
 
 # Convenience functions for direct registry access
-def register_type_handler(type_name: str, handler: Type[TypeHandler]) -> None:
+def register_type_handler(type_name: str, handler: type[TypeHandler]) -> None:
     """Register a type handler."""
     _global_registry.register_handler(type_name, handler)
 
@@ -513,7 +515,7 @@ def unregister_type_handler(type_name: str) -> None:
     _global_registry.unregister_handler(type_name)
 
 
-def list_type_handlers() -> Dict[str, Type[TypeHandler]]:
+def list_type_handlers() -> dict[str, type[TypeHandler]]:
     """List all registered type handlers."""
     return _global_registry.list_handlers()
 
@@ -523,12 +525,12 @@ class TypeRegistry:
     """Simplified TypeRegistry for direct access to global registry."""
 
     @classmethod
-    def register_handler(cls, type_name: str, handler: Type[TypeHandler]) -> None:
+    def register_handler(cls, type_name: str, handler: type[TypeHandler]) -> None:
         """Register a type handler."""
         return _global_registry.register_handler(type_name, handler)
 
     @classmethod
-    def get_handler(cls, type_name: str) -> Optional[Type[TypeHandler]]:
+    def get_handler(cls, type_name: str) -> type[TypeHandler] | None:
         """Get handler for a type."""
         return _global_registry.get_handler(type_name)
 
@@ -538,11 +540,11 @@ class TypeRegistry:
         return _global_registry.detect_type(data)
 
     @classmethod
-    def get_supported_types(cls) -> List[str]:
+    def get_supported_types(cls) -> list[str]:
         """Get list of supported types."""
         return _global_registry.get_supported_types()
 
     @classmethod
-    def list_handlers(cls) -> Dict[str, Type[TypeHandler]]:
+    def list_handlers(cls) -> dict[str, type[TypeHandler]]:
         """Get all registered handlers."""
         return _global_registry.list_handlers()

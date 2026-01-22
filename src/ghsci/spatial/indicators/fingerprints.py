@@ -4,7 +4,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping
 
 
 def stable_json(obj: Any) -> str:
@@ -42,7 +42,7 @@ def fingerprint_file(path: str | Path) -> LayerFingerprint:
 
 
 def fingerprint_service(
-    *, service_url: str, query: Optional[Mapping[str, Any]]
+    *, service_url: str, query: Mapping[str, Any] | None
 ) -> LayerFingerprint:
     payload = {
         "type": "service",
@@ -53,7 +53,7 @@ def fingerprint_service(
 
 
 def fingerprint_database(
-    *, connection: str, query: Optional[Mapping[str, Any]]
+    *, connection: str, query: Mapping[str, Any] | None
 ) -> LayerFingerprint:
     payload = {
         "type": "database",

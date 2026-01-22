@@ -16,12 +16,14 @@ Storage backends do NOT handle:
 - Network data acquisition (use datasources package)
 """
 
+from __future__ import annotations
+
 import json
 import logging
 import re
 import time
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import duckdb
 import geopandas as gpd
@@ -77,7 +79,7 @@ class QueryError(StorageError):
 class StorageBackend(ABC):
     """Abstract base class for storage backends."""
 
-    def __init__(self, config: Optional[Dict[str, Any]] = None):
+    def __init__(self, config: dict[str, Any] | None = None):
         """Initialize storage backend with configuration."""
         self.config = config or {}
 
@@ -92,7 +94,7 @@ class StorageBackend(ABC):
         pass
 
     @abstractmethod
-    def query(self, key: str, query: Optional[str] = None, **kwargs) -> Any:
+    def query(self, key: str, query: str | None = None, **kwargs) -> Any:
         """Query data from storage by key and optional query."""
         pass
 
@@ -105,9 +107,9 @@ class StorageBackend(ABC):
 class MemoryBackend(StorageBackend):
     """In-memory storage backend."""
 
-    def __init__(self, config: Optional[Dict[str, Any]] = None):
+    def __init__(self, config: dict[str, Any] | None = None):
         super().__init__(config)
-        self._cache: Dict[str, Any] = {}
+        self._cache: dict[str, Any] = {}
 
     def retrieve(self, key: str, **kwargs) -> Any:
         """Retrieve data from memory cache by key."""
@@ -128,7 +130,7 @@ class MemoryBackend(StorageBackend):
 
         self._cache[key] = data
 
-    def query(self, key: str, query: Optional[str] = None, **kwargs) -> Any:
+    def query(self, key: str, query: str | None = None, **kwargs) -> Any:
         """Query data from memory cache by key and optional query."""
         if key not in self._cache:
             raise DataNotFoundError(f"Data not found: {key}")
@@ -141,7 +143,7 @@ class MemoryBackend(StorageBackend):
                 raise QueryError(f"Query failed: {str(e)}")
         return data
 
-    def filter_by_tags(self, data: Any, tags: Dict[str, Any], logic: str = "OR") -> Any:
+    def filter_by_tags(self, data: Any, tags: dict[str, Any], logic: str = "OR") -> Any:
         """Filter a DataFrame/GeoDataFrame by OSM-like tag dictionary.
 
         Supports single values, list of values, and booleans (True: key exists and not empty;
@@ -159,7 +161,7 @@ class MemoryBackend(StorageBackend):
             return data
         if not isinstance(data, (pd.DataFrame, gpd.GeoDataFrame)):
             return data
-        if len(data) == 0 or not tags:
+        if data.empty or not tags:
             return data
         if logic.upper() != "OR":
             # For now we only implement OR to match utilities behavior
@@ -197,7 +199,7 @@ class DuckDBBackend(StorageBackend):
 
     METADATA_TABLE_NAME = "table_metadata"
 
-    def __init__(self, config: Optional[Dict[str, Any]] = None):
+    def __init__(self, config: dict[str, Any] | None = None):
         super().__init__(config)
         # Determine schema from explicit config only (avoid reading user config here).
         # If not provided, default to "public".
@@ -221,7 +223,7 @@ class DuckDBBackend(StorageBackend):
         """Get the writer connection for operations that require a handle (register/unregister)."""
         return self._conn
 
-    def _resolve_project_db_url(self, cfg: Dict[str, Any]):
+    def _resolve_project_db_url(self, cfg: dict[str, Any]):
         """Resolve project DB file path (defaults to active project if not provided)."""
         # Explicit override
         db_url = cfg.get("db_url")
@@ -277,7 +279,7 @@ class DuckDBBackend(StorageBackend):
         table_name: str,
         schema_name: str,
         data_type: str,
-        metadata: Dict[str, Any],
+        metadata: dict[str, Any],
     ) -> None:
         """Store metadata for a table."""
         # Store metadata
@@ -305,9 +307,7 @@ class DuckDBBackend(StorageBackend):
             )
             raise
 
-    def _get_metadata(
-        self, table_name: str, schema_name: str
-    ) -> Optional[Dict[str, Any]]:
+    def _get_metadata(self, table_name: str, schema_name: str) -> dict[str, Any] | None:
         """Get metadata for a table."""
         query_sql = f"""
         SELECT data_type, metadata FROM {self.METADATA_TABLE_NAME}
@@ -434,8 +434,8 @@ class DuckDBBackend(StorageBackend):
         self,
         data: Any,
         key: str,
-        schema: Optional[str] = None,
-        data_type: Optional[str] = None,
+        schema: str | None = None,
+        data_type: str | None = None,
         create_spatial_index: bool = True,
         **kwargs,
     ) -> None:
@@ -510,8 +510,8 @@ class DuckDBBackend(StorageBackend):
     def retrieve(
         self,
         key: str,
-        output_format: Optional[str] = None,
-        schema: Optional[str] = None,
+        output_format: str | None = None,
+        schema: str | None = None,
         **kwargs,
     ) -> Any:
         """
@@ -622,9 +622,7 @@ class DuckDBBackend(StorageBackend):
         except Exception as e:
             raise StorageError(f"Failed to retrieve data: {str(e)}")
 
-    def _get_crs_info(
-        self, table_name: str, schema_name: str
-    ) -> Optional[Dict[str, Any]]:
+    def _get_crs_info(self, table_name: str, schema_name: str) -> dict[str, Any] | None:
         """Get CRS information from crs_schema table."""
         try:
             sql = """
@@ -649,13 +647,13 @@ class DuckDBBackend(StorageBackend):
         return None
 
     def _build_spatial_retrieve_query(
-        self, schema: str, table: str, crs_info: Dict[str, Any], **kwargs
+        self, schema: str, table: str, crs_info: dict[str, Any], **kwargs
     ) -> str:
         """Build SQL query for spatial data retrieval with GEOMETRY handling."""
         geometry_column = crs_info.get("geometry_column", "geometry")
         return self._build_query_with_columns(schema, table, geometry_column, **kwargs)
 
-    def query(self, key: str, query: Optional[str] = None, **kwargs) -> Any:
+    def query(self, key: str, query: str | None = None, **kwargs) -> Any:
         """Query data from storage by key and optional query."""
         schema_name = kwargs.get("schema", self.schema)
         safe_schema = self._normalize_identifier(schema_name)
@@ -678,7 +676,7 @@ class DuckDBBackend(StorageBackend):
         except Exception as e:
             raise QueryError(f"Query failed: {str(e)}")
 
-    def exists(self, key: str, schema: Optional[str] = None) -> bool:
+    def exists(self, key: str, schema: str | None = None) -> bool:
         """Check if data exists in storage."""
         schema_name = schema or self.schema
         safe_schema = self._normalize_identifier(schema_name)
@@ -695,7 +693,7 @@ class DuckDBBackend(StorageBackend):
         except Exception:
             return False
 
-    def get_info(self, key: str, schema: Optional[str] = None) -> Dict[str, Any]:
+    def get_info(self, key: str, schema: str | None = None) -> dict[str, Any]:
         """Get information about stored data."""
         schema_name = schema or self.schema
         safe_schema = self._normalize_identifier(schema_name)
@@ -730,7 +728,7 @@ class DuckDBBackend(StorageBackend):
 
     # Table management methods
     def create_table(
-        self, table_name: str, schema_definition: str, schema: Optional[str] = None
+        self, table_name: str, schema_definition: str, schema: str | None = None
     ) -> Any:
         """Create a table if it doesn't exist."""
         schema_name = schema or self.schema
@@ -741,7 +739,7 @@ class DuckDBBackend(StorageBackend):
         self.connection.execute(sql)
         return None
 
-    def drop_table(self, table_name: str, schema: Optional[str] = None) -> Any:
+    def drop_table(self, table_name: str, schema: str | None = None) -> Any:
         """Drop a table if it exists."""
         schema_name = schema or self.schema
         safe_table = self._normalize_identifier(table_name)
@@ -751,7 +749,7 @@ class DuckDBBackend(StorageBackend):
         self.connection.execute(sql)
         return None
 
-    def table_exists(self, table_name: str, schema: Optional[str] = None) -> bool:
+    def table_exists(self, table_name: str, schema: str | None = None) -> bool:
         """Check if a table exists."""
         schema_name = schema or self.schema
         safe_table = self._normalize_identifier(table_name)
@@ -765,7 +763,7 @@ class DuckDBBackend(StorageBackend):
         count = self.connection.execute(sql, (safe_schema, safe_table)).fetchone()
         return count[0] > 0 if count else False
 
-    def list_tables(self, schema: Optional[str] = None) -> List[str]:
+    def list_tables(self, schema: str | None = None) -> list[str]:
         """List all tables in a schema."""
         schema_name = schema or self.schema
         safe_schema = self._normalize_identifier(schema_name)
@@ -780,7 +778,7 @@ class DuckDBBackend(StorageBackend):
         table_name: str,
         schema_name: str,
         data_type: str,
-        metadata: Dict[str, Any],
+        metadata: dict[str, Any],
     ) -> None:
         """Store regular (non-spatial) data."""
         # Remove existing table if it exists
@@ -799,7 +797,7 @@ class DuckDBBackend(StorageBackend):
     def _store_spatial_data(
         self,
         prepared_data: Any,
-        spatial_metadata: Dict[str, Any],
+        spatial_metadata: dict[str, Any],
         table_name: str,
         schema_name: str,
         data_type: str,
@@ -858,7 +856,7 @@ class DuckDBBackend(StorageBackend):
                 pass
 
     def _update_crs_schema(
-        self, table_name: str, schema_name: str, spatial_metadata: Dict[str, Any]
+        self, table_name: str, schema_name: str, spatial_metadata: dict[str, Any]
     ) -> None:
         """Update CRS schema with spatial metadata."""
         try:
@@ -943,7 +941,7 @@ class DuckDBBackend(StorageBackend):
 
     def _validate_query_data(
         self, table_name: str, schema_name: str, geometry_column: str
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Validate spatial data quality and provide diagnostics."""
         # Enhanced parameter validation
         if not table_name or not table_name.strip():
@@ -990,8 +988,8 @@ class DuckDBBackend(StorageBackend):
             }
 
     def _serialize_spatial_metadata(
-        self, spatial_metadata: Dict[str, Any], depth: int = 0
-    ) -> Dict[str, Any]:
+        self, spatial_metadata: dict[str, Any], depth: int = 0
+    ) -> dict[str, Any]:
         """
         Serialize spatial metadata for JSON storage, handling numpy types.
 

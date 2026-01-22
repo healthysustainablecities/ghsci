@@ -1,0 +1,5 @@
+{
+	"devDependencies": {
+		"@types/maplibre-gl": "^1.14.0"
+	}
+}

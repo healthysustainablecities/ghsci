@@ -1,6 +1,8 @@
+from __future__ import annotations
+
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 
 from .filters import apply_all_filters
 from .loaders import LOADERS
@@ -68,13 +70,13 @@ def validate_params(path: str, fmt: str) -> None:
 
 
 def load(
-    path: Union[str, Dict[str, Any]],
-    format: Optional[str] = None,
-    output_format: Optional[str] = None,
-    crs: Optional[str] = None,
-    bounds: Optional[List[float]] = None,
-    tags: Optional[Dict[str, Any]] = None,
-    query: Optional[str] = None,
+    path: str | dict[str, Any],
+    format: str | None = None,
+    output_format: str | None = None,
+    crs: str | None = None,
+    bounds: list[float] | None = None,
+    tags: dict[str, Any] | None = None,
+    query: str | None = None,
     **kwargs: Any,
 ) -> Any:
     """
@@ -98,7 +100,7 @@ def load(
     validate_params(path, fmt)
 
     # Build loader keyword arguments
-    loader_kwargs: Dict[str, Any] = {}
+    loader_kwargs: dict[str, Any] = {}
     if output_format is not None:
         loader_kwargs["output_format"] = output_format
     if tags is not None:

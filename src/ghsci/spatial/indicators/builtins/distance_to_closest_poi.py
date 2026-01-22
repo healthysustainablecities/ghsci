@@ -2,10 +2,16 @@ from __future__ import annotations
 
 from typing import Any
 
-import numpy as np
-
-from ghsci.api.models import DataType, LayerSpec, ParameterSchema
+from ghsci.api.models import (
+    DataType,
+    LayerSource,
+    LayerSourceType,
+    LayerSpec,
+    ParameterSchema,
+)
 from ghsci.spatial.indicators.registry import indicator
+from ghsci.spatial.region.RegionFactory import RegionFactory
+from ghsci.spatial.utils.pois import extract_pois
 
 
 @indicator(
@@ -19,12 +25,17 @@ from ghsci.spatial.indicators.registry import indicator
             crs="EPSG:4326",
             description="OSM pedestrian network",
         ),
-        "sample_points": LayerSpec(
-            name="sample_points",
+        "population": LayerSpec(
+            name="population",
             data_type=DataType.VECTOR,
             crs="EPSG:4326",
-            description="Sample points used for analysis",
-        )
+            description="Population data",
+        ),
+        # "pois": LayerSpec(
+        #     name="pois",
+        #     data_type=DataType.VECTOR,
+        #     crs="EPSG:4326",
+        # ),
     },
     parameters={
         "cutoff_threshold": ParameterSchema(
@@ -48,11 +59,33 @@ from ghsci.spatial.indicators.registry import indicator
             format="dictionary",
             required=True,
             default={
-                'shop': ['supermarket', 'grocery', 'bakery', 'pastry', 'butcher', 'seafood', 'fishmonger', 'greengrocer', 'fruit', 'fruits', 'vegetables', 'deli', 'cheese', 'marketplace', 'market'],
-                'supermarket': [None],  # if not null then is a supermarket
-                'amenity': ['supermarket', 'marketplace', 'market', 'market_place', 'public_market'],
-                'building': ['supermarket'],
-                'name': ['Tortillería']
+                "shop": [
+                    "supermarket",
+                    "grocery",
+                    "bakery",
+                    "pastry",
+                    "butcher",
+                    "seafood",
+                    "fishmonger",
+                    "greengrocer",
+                    "fruit",
+                    "fruits",
+                    "vegetables",
+                    "deli",
+                    "cheese",
+                    "marketplace",
+                    "market",
+                ],
+                "supermarket": [None],
+                "amenity": [
+                    "supermarket",
+                    "marketplace",
+                    "market",
+                    "market_place",
+                    "public_market",
+                ],
+                "building": ["supermarket"],
+                "name": ["Tortillería"],
             },
         ),
     },
@@ -61,14 +94,43 @@ from ghsci.spatial.indicators.registry import indicator
     output_type=DataType.VECTOR,
     output_format="geojson",
 )
-def compute_distance_to_closest_poi_for_sample_points(layers: dict, ctx: Any, **kwargs):
-    """Compute distance to closest point of interest (POI) for sample points, within an optionally specified cut-off threshold distance (else, within 1000 meters).
+def compute_distance_to_closest_poi_for_sample_points(
+    layers: dict[str, Any],
+    ctx: Any,
+    **kwargs: Any,
+) -> Any:
+    """Compute distance to closest point of interest (POI) for sample points.
+
+    Within an optionally specified cut-off threshold distance (else, within 1000 meters).
 
     Parameters (via **kwargs, validated by registry before invocation):
         cutoff_threshold (number, default=1000): Cutoff threshold (meters) to evaluate distances to nearest POI.
         poi_name (string): Name of the point of interest to analyse.
         poi_definition (dict): Definition of points of interest to analysed.
-    """
-    access_within_distance = {}
-    return access_within_distance
 
+    Note:
+        This indicator is a work-in-progress. Currently returns the population layer
+        as a placeholder. Network-based distance computation to be implemented.
+    """
+    sample_points = ctx.sample_points
+
+    if sample_points is None or sample_points.empty:
+        raise ValueError("No sample points available in the region")
+
+    user_config = ctx.run_context.get("user_config", {})
+    region_obj = RegionFactory.from_settings(
+        user_config.get("region", {}), base_dir=None
+    )
+
+    poi_definition = kwargs.get("poi_definition", {})
+    pois_gdf = extract_pois(region=region_obj, tags=poi_definition, as_points=True)
+    if pois_gdf.empty:
+        raise ValueError("No POIs available in the region")
+
+    population_layer = layers.get("population", {}).as_object()
+    network_layer = layers.get("network_pedestrian", {}).as_object()  # noqa: F841
+
+    # TODO: Implement network-based distance computation from sample_points to pois_gdf
+    # using network_layer for routing
+
+    return population_layer

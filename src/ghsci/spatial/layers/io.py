@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import geopandas as gpd  # type: ignore
 
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 def _inject_parquet_schema_metadata(
-    parquet_path: Path, payload: Dict[str, Any]
+    parquet_path: Path, payload: dict[str, Any]
 ) -> None:
     """Append custom kv metadata to an existing Parquet file schema.
 
@@ -45,7 +45,7 @@ def _inject_parquet_schema_metadata(
 
 
 def _write_sidecar(
-    base_path: Path, metadata: Dict[str, Any], *, sidecar_name: Optional[str] = None
+    base_path: Path, metadata: dict[str, Any], *, sidecar_name: str | None = None
 ) -> None:
     """Write metadata to a sidecar JSON file next to the data file.
 
@@ -58,7 +58,7 @@ def _write_sidecar(
         logger.warning(f"Failed to write sidecar {path}: {e}")
 
 
-def _read_sidecar(base_path: Path) -> Dict[str, Any]:
+def _read_sidecar(base_path: Path) -> dict[str, Any]:
     """Read sidecar JSON if present; return {} on absence or parse failure.
 
     Logs in debug level on read/parse errors.
@@ -77,10 +77,10 @@ def save_layer(
     layer: Layer[Any],
     path: str | Path,
     *,
-    format: Optional[str] = None,
+    format: str | None = None,
     embed_policy: str = "standard",
     write_sidecar: bool = False,
-    sidecar_name: Optional[str] = None,
+    sidecar_name: str | None = None,
 ) -> Path:
     """Save a Layer to disk, embedding metadata for interop and writing schema kv where possible.
 
@@ -158,7 +158,7 @@ def save_any(
     basename: str = "result",
     overwrite: bool = True,
     prefer_cog: bool = True,
-) -> Dict[str, str]:
+) -> dict[str, str]:
     """
     Save a raw indicator result object to disk and return an outputs mapping.
 
@@ -174,7 +174,7 @@ def save_any(
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
 
-    outputs: Dict[str, str] = {}
+    outputs: dict[str, str] = {}
 
     # 1) Vector (GeoDataFrame)
     try:
@@ -183,7 +183,7 @@ def save_any(
             if pq_path.exists() and overwrite:
                 pq_path.unlink()
 
-            print(f"Saving GeoDataFrame to parquet: {pq_path}, data: {data}")
+            logger.debug(f"Saving GeoDataFrame to parquet: {pq_path}")
             data.to_parquet(pq_path)
             outputs["parquet"] = str(pq_path)
             return outputs
@@ -322,7 +322,7 @@ def write_job_outputs(
     kind: DataType,
     overwrite: bool = True,
     prefer_cog: bool = True,
-) -> List[OutputArtifact]:
+) -> list[OutputArtifact]:
     """Industry-standard job output writer.
 
     - Takes a final destination directory (no path derivation here).
@@ -334,7 +334,7 @@ def write_job_outputs(
     outputs = save_any(
         data, out_dir, basename=basename, overwrite=overwrite, prefer_cog=prefer_cog
     )
-    artifacts: List[OutputArtifact] = []
+    artifacts: list[OutputArtifact] = []
     for fmt, p in (outputs or {}).items():
         if not p:
             continue
@@ -355,9 +355,9 @@ def write_job_outputs(
 def load_layer(
     path: str | Path,
     *,
-    kind: Optional[str] = None,
-    schema: Optional[str] = None,
-    name: Optional[str] = None,
+    kind: str | None = None,
+    schema: str | None = None,
+    name: str | None = None,
 ) -> Layer[Any]:
     """Load a dataset from disk and return a Layer.
 
@@ -370,7 +370,7 @@ def load_layer(
     # Vector GeoParquet
     if ext == ".parquet":
         # Try to extract our schema kv then load via geopandas
-        meta: Dict[str, Any] = {}
+        meta: dict[str, Any] = {}
 
         import pyarrow.parquet as pq  # type: ignore
 

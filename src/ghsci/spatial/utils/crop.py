@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Literal, Tuple
+from typing import Any, Literal
 
 try:
     import geopandas as gpd  # type: ignore
@@ -29,7 +29,7 @@ from shapely.geometry.base import BaseGeometry
 logger = logging.getLogger(__name__)
 
 
-def _bounds_of(geom: BaseGeometry) -> Tuple[float, float, float, float]:
+def _bounds_of(geom: BaseGeometry) -> tuple[float, float, float, float]:
     minx, miny, maxx, maxy = geom.bounds
     return float(minx), float(miny), float(maxx), float(maxy)
 
@@ -75,11 +75,11 @@ def crop_layer_to_boundary(
                 idx = list(obj.sindex.intersection(envelope.bounds))  # type: ignore[attr-defined]
                 obj = obj.iloc[idx] if idx else obj.iloc[0:0]
             # Exact clip
-            if len(obj) > 0:
+            if not obj.empty:
                 obj = gpd.clip(obj, boundary_geom)
         except Exception as e:
             logger.warning(f"Vector crop failed: {e}")
-        if strict and len(obj) == 0:
+        if strict and obj.empty:
             raise ValueError(
                 f"Vector layer is empty after cropping to region boundary. "
                 f"This usually means the data covers a different geographic area than the region. "

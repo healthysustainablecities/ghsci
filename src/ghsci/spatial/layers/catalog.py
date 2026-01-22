@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Dict, Optional
 
 import yaml
 
@@ -14,18 +13,18 @@ from .io import load_layer, save_layer
 logger = logging.getLogger(__name__)
 
 
-_CATALOG: Dict[str, Layer] = {}
+_CATALOG: dict[str, Layer] = {}
 
 
 def register_layer(name: str, layer: Layer) -> None:
     _CATALOG[name] = layer
 
 
-def get_layer(name: str) -> Optional[Layer]:
+def get_layer(name: str) -> Layer | None:
     return _CATALOG.get(name)
 
 
-def list_layers() -> Dict[str, str]:
+def list_layers() -> dict[str, str]:
     return {name: layer.kind for name, layer in _CATALOG.items()}
 
 
@@ -61,7 +60,7 @@ def load_manifest(manifest_path: str | Path) -> int:
 
 
 def save_manifest(
-    manifest_path: str | Path, *, base_dir: str | Path, formats: Dict[str, str]
+    manifest_path: str | Path, *, base_dir: str | Path, formats: dict[str, str]
 ) -> Path:
     """Save current in-memory catalog to a YAML manifest and write files.
 

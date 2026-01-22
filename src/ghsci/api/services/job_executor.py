@@ -384,7 +384,7 @@ async def _execute_single_task_job(
         if isinstance(sample_points_spec, dict) and sample_points_spec:
             from ghsci.spatial.indicators.io import load_sample_points
 
-            sample_points = load_sample_points(sample_points_spec)
+            sample_points = load_sample_points(sample_points_spec, run_context=run_ctx)
 
         # Build runtime context (DuckDB connections, prereqs, scratch dirs).
         artifact_dir = CoreConfig().cache.disk.dir / "indicators" / task.cache_key

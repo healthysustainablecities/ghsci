@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 
 try:
     import yaml  # type: ignore
@@ -19,16 +19,14 @@ except Exception:  # pragma: no cover - validation can be optional
 logger = logging.getLogger(__name__)
 
 
-_SCHEMAS: Dict[str, Dict[str, Any]] = {}
+_SCHEMAS: dict[str, dict[str, Any]] = {}
 
 
-def register_schema(name: str, schema: Dict[str, Any]) -> None:
+def register_schema(name: str, schema: dict[str, Any]) -> None:
     _SCHEMAS[name] = schema
 
 
-def get_schema(
-    name: Optional[str], *, kind: Optional[str] = None
-) -> Optional[Dict[str, Any]]:
+def get_schema(name: str | None, *, kind: str | None = None) -> dict[str, Any] | None:
     if name is not None and name in _SCHEMAS:
         return _SCHEMAS[name]
     # fall back to kind defaults if provided, e.g. vector.base
@@ -68,12 +66,12 @@ def load_schemas_from_dir(path: str | Path) -> int:
 
 
 def validate_metadata(
-    metadata: Dict[str, Any],
+    metadata: dict[str, Any],
     *,
-    schema_name: Optional[str],
-    kind: Optional[str],
+    schema_name: str | None,
+    kind: str | None,
     mode: str = "lax",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Validate metadata against the resolved schema.
 
     Modes:
