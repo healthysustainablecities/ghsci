@@ -144,13 +144,20 @@
 ## Services (`src/ghsci/api/services/`)
 
 #### `job_executor.py`
-**Purpose**: Core indicator execution engine.
+**Purpose**: Core indicator execution engine with step-based progress tracking.
 
 **Key Functions:**
-- `execute_indicator_worker()`: Background worker that executes indicator job end-to-end
+- `execute_indicator_worker()`: Background worker that executes indicator job end-to-end (with timeout protection)
 - `_execute_indicator_job()`: Internal indicator execution logic
+- `_execute_single_task_job()`: Execute single task with StepManager
 - `_load_prerequisite_computed_objects()`: Load prerequisite artifacts
 - `_record_artifact_for_task()`: Record artifact outputs for task
+
+**Key Features:**
+- Uses StepManager for progress tracking throughout execution
+- Timeout protection via CoreConfig
+- Cache checking (fast path for cache hits)
+- Layer loading with progress updates
 
 #### `job_runner.py`
 **Purpose**: Background worker pool manager for job execution.
@@ -193,11 +200,17 @@
 - Topological sorting of dependencies
 
 #### `indicator_layer_loading.py`
-**Purpose**: Loads spatial data layers for indicator execution.
+**Purpose**: Loads spatial data layers for indicator execution with progress tracking.
 
 **Key Functions:**
-- `load_indicator_layers_with_progress()`: Load layers with progress tracking
-- Layer loading from various sources
+- `load_indicator_layers_with_progress()`: Load layers with StepManager progress updates
+- Layer loading from various sources (file, database, service)
+- Progress updates via StepManager during loading
+
+**Key Features:**
+- Integrates with StepManager for real-time progress
+- Heartbeat mechanism for long-running loads
+- Error handling with progress updates
 
 #### `jobs_service.py`
 **Purpose**: High-level job service for business logic.
@@ -275,11 +288,16 @@
 - Project CRUD operations
 
 #### `job_status.py`
-**Purpose**: Job status update management.
+**Purpose**: Job status update management and SSE event publishing.
 
 **Key Functions:**
-- `update_job_record()`: Update job record in database
-- `emit_job_update()`: Emit job update via SSE stream
+- `update_job_record()`: Update job record in database (status, progress, step, error)
+- `emit_job_update()`: Emit job update via SSE stream with full job state
+
+**Key Features:**
+- Updates job status, progress, step, and error fields
+- Publishes SSE events with complete job state
+- Used by StepManager for consistent status updates
 
 #### `job_stream.py`
 **Purpose**: Server-Sent Events stream management.
@@ -292,13 +310,25 @@
 - `subscribe()`: Subscribe to job updates
 
 #### `step_manager.py`
-**Purpose**: Step-based progress tracking.
+**Purpose**: Step-based progress tracking and status updates for job execution.
 
 **Key Classes:**
-- `StepManager`: Manages execution steps and progress
+- `StepManager`: Manages execution steps, progress, and SSE event emission
 
 **Key Methods:**
-- Step tracking and progress updates
+- `next_step()`: Advance to next execution phase, update status/progress, emit SSE event
+- `update_progress()`: Update progress percentage without changing step
+- `log()`: Append log message with caller context
+- `with_heartbeat()`: Context manager for long-running operations with periodic updates
+
+**Key Features:**
+- Forward-only step progression (prevents regression)
+- Automatic progress calculation: (step_index + 1) / total_steps
+- Status mapping: initializing→running, completed→completed, failed→failed
+- SSE events emitted on each step transition
+- Step duration logging for performance monitoring
+- Single coroutine ownership (not thread-safe across tasks)
+- Integration with job_status.py for database updates
 
 #### `job_logs.py`
 **Purpose**: Job log management.

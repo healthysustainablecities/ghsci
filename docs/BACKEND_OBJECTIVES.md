@@ -28,13 +28,14 @@ Core objectives and functionalities of the GHSCI backend system.
 
 ### 2. Job Execution Orchestration
 
-**Objective:** Execute indicator computations asynchronously with dependency resolution.
+**Objective:** Execute indicator computations asynchronously with dependency resolution and progress tracking.
 
 **How it works:**
 - Client submits indicator request → receives job_id immediately (202 Accepted)
 - Orchestrator resolves prerequisites using topological sort (DAG)
 - Scheduler polls for ready tasks (dependencies satisfied)
 - Worker pool executes tasks in background threads
+- StepManager tracks execution phases and progress
 - SSE streams real-time status updates to clients
 
 **Execution flow:**
@@ -42,15 +43,19 @@ Core objectives and functionalities of the GHSCI backend system.
 2. DAG built from indicator prerequisites
 3. Tasks created in DuckDB with dependency tracking
 4. Scheduler dequeues ready tasks every 1 second
-5. Worker executes: load layers → compute → save outputs
-6. Status updated → SSE event emitted
+5. Worker executes with step-based progress:
+   - Initialize → Load layers → Compute indicator → Save outputs → Complete
+6. StepManager updates status/progress at each phase
+7. SSE events emitted for real-time client updates
 
 **Key design decisions:**
 - Async execution allows long-running computations without blocking
 - Config snapshot ensures reproducibility (no mid-execution changes)
 - DAG ordering ensures prerequisites complete before dependents
+- Step-based progress provides granular visibility into execution phases
+- Timeout protection prevents runaway jobs
 
-**Files:** `api/services/job_executor.py`, `api/services/task_scheduler.py`, `api/services/indicator_job_orchestrator.py`
+**Files:** `api/services/job_executor.py`, `api/services/task_scheduler.py`, `api/services/indicator_job_orchestrator.py`, `api/services/step_manager.py`
 
 ---
 
@@ -168,7 +173,8 @@ Core objectives and functionalities of the GHSCI backend system.
 **Data model:**
 - Project → has many Runs
 - Run → has many Tasks (one per indicator in DAG)
-- Task → tracks status, dependencies, cache key
+- Task → tracks status, dependencies, cache key, job_id
+- Job → tracks execution status, progress, outputs, error messages
 - Artifact → stores output metadata and file paths
 
 **Key design decisions:**
@@ -196,6 +202,33 @@ Core objectives and functionalities of the GHSCI backend system.
 - Type safety through generics
 
 **Files:** `spatial/layers/core.py`, `spatial/layers/io.py`, `spatial/layers/factory.py`
+
+---
+
+### 9. Step-Based Progress Tracking
+
+**Objective:** Provide granular visibility into job execution phases with consistent status updates.
+
+**How it works:**
+- StepManager tracks logical execution steps for each job
+- Steps defined upfront: initialize → load layers → compute → save → complete
+- Each step transition updates job status, progress percentage, and emits SSE event
+- Progress calculated as (current_step_index + 1) / total_steps
+- Step durations logged for performance monitoring
+
+**Benefits:**
+- Clients see real-time progress (0-100%) during execution
+- Consistent status updates across all jobs
+- Step-level timing helps identify bottlenecks
+- Structured logging captures execution timeline
+
+**Key design decisions:**
+- Single coroutine ownership (not thread-safe across tasks)
+- Forward-only step progression (prevents regression)
+- Automatic status mapping (initializing→running, completed→completed)
+- Heartbeat mechanism for long-running operations
+
+**Files:** `api/services/step_manager.py`, `api/services/job_executor.py`
 
 ---
 
@@ -229,10 +262,14 @@ Core objectives and functionalities of the GHSCI backend system.
 
 **Problem:** Unhandled exceptions can leave jobs stuck in 'running' state.
 
+**Status:** Partially implemented - StepManager handles failures, but could be more robust.
+
 **Tasks:**
-- [ ] Always update job status to 'failed' on exception
-- [ ] Store exception message and traceback in job.error field
-- [ ] Emit SSE failure event
+- [x] Always update job status to 'failed' on exception (via StepManager)
+- [x] Store exception message in job.error field
+- [x] Emit SSE failure event
+- [ ] Store full traceback for debugging
+- [ ] Add retry logic for transient failures
 
 ---
 
@@ -282,11 +319,16 @@ Core objectives and functionalities of the GHSCI backend system.
 
 #### Indicator Execution Metrics
 
-**Problem:** No visibility into indicator performance.
+**Problem:** Limited visibility into indicator performance.
+
+**Status:** StepManager tracks step durations, but metrics collection could be enhanced.
 
 **Tasks:**
-- [ ] Log execution time for each phase
+- [x] Log execution time for each phase (StepManager tracks step durations)
+- [ ] Aggregate metrics per indicator type
 - [ ] Warn on slow jobs (>5 minutes)
+- [ ] Track memory usage per job
+- [ ] Export metrics to monitoring system
 
 ---
 
@@ -294,7 +336,9 @@ Core objectives and functionalities of the GHSCI backend system.
 
 - Memory limits per job
 - Parallel indicator execution (independent DAG branches)
-- Job cancellation
+- Job cancellation (stop in-progress jobs)
 - Structured logging (JSON format)
 - Batch job submission
 - Additional export formats (GeoJSON, CSV)
+- Job result expiration/cleanup policies
+- Performance profiling per indicator

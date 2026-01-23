@@ -1,127 +1,205 @@
+# API Objectives
 
-## P0 - Security & Configuration
-
-### 1. Security Headers and CORS
-- **Objective**: The API security system should provide secure endpoints with environment-based CORS configuration and basic security headers.
-- **Files**: `src/ghsci/api/server.py`, `src/ghsci/settings/core_config.py`
-- **Tasks**:
-  - Implement environment-based CORS configuration (load allowed origins from config)
-  - Remove hardcoded CORS origins
-  - Add basic security headers (X-Frame-Options, X-Content-Type-Options)
-  - Ensure production disallows `"null"` origin
-
-### 2. Request Validation and Size Limits
-- **Objective**: The request validation system should prevent DoS attacks by enforcing request size limits and preventing path traversal.
-- **Files**: `src/ghsci/api/server.py`, `src/ghsci/api/routes/indicators.py`, `src/ghsci/api/routes/projects.py`
-- **Tasks**:
-  - Add global request body size limit
-  - Implement path traversal protection (validate file paths)
-  - Validate file uploads (check file size)
+Core objectives and functionalities of the GHSCI API layer.
 
 ---
 
-## P0 - Observability & Monitoring
+## Core Objectives
 
-### 3. Health Check Endpoints
-- **Objective**: The health check system should provide Kubernetes-compatible health checks: liveness, readiness, and startup probes that check critical components (database, cache, job runner).
-- **Files**: `src/ghsci/api/routes/status.py`, `src/ghsci/cache/health.py`, `src/ghsci/db/conn.py`
-- **Tasks**:
-  - Implement liveness probe endpoint (`/health/live`)
-  - Implement readiness probe endpoint (`/health/ready`)
-  - Implement startup probe endpoint (`/health/startup`)
-  - Check database, cache, and job runner health
-  - Return structured status (JSON with component status)
+### 1. Request Handling and Validation
 
-### 4. Structured Logging
-- **Objective**: The logging system should provide structured logs with correlation IDs, request context (endpoint, method), and response summaries (status, duration). Errors should include full context (stack traces).
-- **Files**: `src/ghsci/api/server.py`, `src/ghsci/utils/logging.py`
-- **Tasks**:
-  - Generate correlation IDs for all requests
-  - Add correlation ID middleware (propagate through async context)
-  - Add request context to logs (endpoint, HTTP method)
-  - Add response summaries to logs (status code, duration)
-  - Include full error context (stack traces)
+**Objective:** Process incoming requests with proper validation and error handling.
 
-### 5. Distributed Tracing *(Optional)*
-- **Objective**: The distributed tracing system should enable basic request tracing across the system (OpenTelemetry) for HTTP requests and indicator execution.
-- **Files**: `src/ghsci/api/server.py`, new `src/ghsci/utils/tracing.py`
-- **Tasks**:
-  - Integrate OpenTelemetry SDK
-  - Add HTTP request tracing
-  - Add indicator execution tracing
-  - Configure trace export (OTLP endpoint)
+**How it works:**
+- All requests validated via Pydantic models
+- Type conversion and schema validation automatic
+- Invalid requests return structured error responses
+- Request context (correlation ID) propagated through execution
+
+**Key design decisions:**
+- Pydantic for all request/response validation
+- Fail fast on invalid input
+- Consistent error response format
+
+**Files:** `api/models.py`, `api/exceptions.py`, `api/services/parameter_validator.py`
 
 ---
 
-## P1 - Error Handling & Resilience
+### 2. Job Submission and Orchestration
 
-### 6. Error Response Standardization
-- **Objective**: The error handling system should provide consistent error responses with a standardized format including error codes, messages, and correlation IDs.
-- **Files**: `src/ghsci/api/server.py`, `src/ghsci/api/exceptions.py`
-- **Tasks**:
-  - Define standard error response format (error code, message, request ID)
-  - Map exceptions to HTTP status codes correctly
-  - Include correlation IDs in error responses
-  - Add error response middleware (catch all exceptions, format consistently)
+**Objective:** Accept indicator execution requests and orchestrate their execution.
 
-### 7. Request Timeout Handling
-- **Objective**: The request timeout system should prevent long-running requests from hanging by enforcing configurable timeouts with sensible defaults.
-- **Files**: `src/ghsci/api/server.py`
-- **Tasks**:
-  - Add global timeout configuration with sensible defaults
-  - Implement timeout middleware (wrap requests with timeout)
-  - Return 504 Gateway Timeout with proper error format on timeout
+**How it works:**
+- Client submits indicator request with parameters and layer sources
+- Request validated, config snapshot taken
+- Orchestrator resolves prerequisites (DAG)
+- Tasks created in database with dependency tracking
+- 202 Accepted returned immediately with job_id
 
----
+**Submission flow:**
+1. Validate indicator exists and parameters match schema
+2. Snapshot current config (isolation)
+3. Plan execution order (topological sort of prerequisites)
+4. Create run and task records in DuckDB
+5. Create job records for each task
+6. Enqueue tasks to scheduler
+7. Return job_id(s) to client
 
-## P1 - API Functionality & Validation
+**Key design decisions:**
+- Async submission (202 pattern) for long-running computations
+- Config snapshot ensures reproducibility
+- DAG-based prerequisite resolution
 
-### 8. API Versioning
-- **Objective**: The API versioning system should prepare for future API changes by versioning all routes with `/api/v1/` prefix.
-- **Files**: `src/ghsci/api/server.py`, all route files
-- **Tasks**:
-  - Add `/api/v1/` prefix to all existing routes
-  - Update route registration to use versioned paths
-
-### 9. Enhanced Request Validation
-- **Objective**: The request validation system should validate spatial data inputs properly by checking CRS strings (valid EPSG codes), geometry bounds, and parameter ranges.
-- **Files**: `src/ghsci/api/routes/indicators.py`, `src/ghsci/api/services/parameter_validator.py`
-- **Tasks**:
-  - Validate CRS strings (check valid EPSG codes)
-  - Validate geometry bounds (check coordinates within valid ranges)
-  - Validate parameter ranges (distance > 0, positive values where required)
-  - Add field-level validation error messages
-
-### 10. Pagination
-- **Objective**: The pagination system should handle large result sets efficiently by supporting `limit` and `offset` parameters on all list endpoints with default limits.
-- **Files**: `src/ghsci/api/routes/jobs.py`, `src/ghsci/api/routes/projects.py`, `src/ghsci/api/routes/indicators.py`
-- **Tasks**:
-  - Add `limit` and `offset` query parameters to all list endpoints
-  - Add default limit configuration
-  - Return pagination metadata (total count, has_more)
-
-### 11. Response Caching
-- **Objective**: The response caching system should improve API performance with proper caching headers. GET endpoints should have appropriate `Cache-Control` headers (long TTL for static data, no-cache for dynamic data).
-- **Files**: All GET endpoints
-- **Tasks**:
-  - Add `Cache-Control` headers to static endpoints (schemas, indicators list - long TTL)
-  - Add `Cache-Control: no-cache` to dynamic endpoints (job status, results)
+**Files:** `api/services/indicator_job_orchestrator.py`, `api/services/indicator_run_planner.py`, `api/services/task_scheduler.py`
 
 ---
 
-## P2 - API Documentation & Testing
+### 3. Background Job Execution
 
-### 12. API Documentation
-- **Objective**: The API documentation system should improve API discoverability by providing OpenAPI/Swagger documentation with descriptions and example requests/responses.
-- **Files**: `src/ghsci/api/server.py`, all route files
-- **Tasks**:
-  - Add descriptions to all endpoints
-  - Add example requests and responses
-  - Document error codes
+**Objective:** Execute indicator jobs asynchronously in background workers with step-based progress tracking.
 
-### 13. API Contract Testing
-- **Objective**: The API contract testing system should ensure API contract stability by validating responses against the OpenAPI schema.
-- **Files**: New `tests/api/contract/`
-- **Tasks**:
-  - Validate all API responses against OpenAPI schema
-  - Detect breaking changes (removed fields, changed types)
+**How it works:**
+- Worker pool picks up tasks from scheduler queue
+- Each worker executes one task at a time
+- StepManager tracks execution phases and progress
+- Execution: initialize → check cache → load layers → compute → save outputs
+- Status and progress updates emitted via SSE throughout execution
+- Timeout protection prevents runaway jobs
+- Graceful shutdown waits for running jobs
+
+**Execution phases:**
+1. Initialize StepManager (define execution steps)
+2. Check artifact cache (fast path if hit)
+3. Load prerequisite outputs
+4. Load input layers from sources (with progress updates)
+5. Build execution context (region, CRS)
+6. Call indicator function
+7. Save outputs to filesystem
+8. Register artifact in cache
+9. StepManager updates status/progress at each phase
+
+**Key design decisions:**
+- Worker pool with configurable concurrency
+- Job queue with max size to prevent overload
+- Step-based progress provides granular visibility
+- Timeout protection (configurable via CoreConfig)
+- Graceful shutdown handling
+
+**Files:** `api/services/job_executor.py`, `api/services/job_runner.py`, `api/services/step_manager.py`
+
+---
+
+### 4. Real-time Status Updates
+
+**Objective:** Provide real-time job status updates to clients via Server-Sent Events with step-based progress.
+
+**How it works:**
+- Client subscribes to SSE stream for job updates
+- StepManager publishes status changes during execution phases
+- Events: step transitions, progress updates, completion, failure
+- Multiple subscribers supported per job
+- Progress calculated from step progression (0-100%)
+
+**Event types:**
+- `status`: Job state changed (queued → running → completed/failed)
+- `step`: Current execution phase (initializing, loading_layers, computing, saving, completed)
+- `progress`: Progress percentage update (0.0-1.0)
+- `message`: Human-readable status message
+- `error`: Error occurred (with error message)
+- `complete`: Job finished with outputs
+
+**Key design decisions:**
+- SSE over WebSocket (simpler, HTTP-based)
+- Publish/subscribe pattern for multiple clients
+- Events include full job state (status, step, progress, outputs)
+- Step-based progress provides granular visibility
+- StepManager is single source of truth for status updates
+
+**Files:** `api/services/job_stream.py`, `api/services/job_status.py`, `api/services/step_manager.py`, `api/routes/sse.py`
+
+---
+
+### 5. Result Delivery
+
+**Objective:** Provide access to completed job outputs.
+
+**How it works:**
+- Client requests results by job_id
+- Service loads output artifacts from database
+- Files served from filesystem or materialized on demand
+- Multiple output formats supported (GeoParquet, GeoPackage, GeoTIFF)
+
+**Output formats:**
+- Vectors → GeoParquet
+- Networks → GeoPackage
+- Rasters → Cloud-Optimized GeoTIFF
+
+**Key design decisions:**
+- Outputs stored on filesystem, metadata in database
+- Lazy materialization where possible
+- Direct file serving for efficiency
+
+**Files:** `api/services/results_service.py`, `api/services/artifact_loader.py`, `api/routes/results.py`
+
+---
+
+### 6. Project Management
+
+**Objective:** Manage projects with their configurations.
+
+**How it works:**
+- Projects contain configuration (region, data paths, parameters)
+- CRUD operations via API
+- Project config used as context for indicator execution
+- Config snapshot taken at job submission time
+
+**Key design decisions:**
+- Projects are isolated containers for work
+- Config changes don't affect running jobs
+- Soft delete with recovery option (future)
+
+**Files:** `api/services/projects_service.py`, `api/routes/projects.py`
+
+---
+
+## Improvements Needed
+
+### P0 - Critical
+
+#### Request Validation and Security
+- [ ] Add request body size limits
+- [ ] Implement path traversal protection
+- [ ] Add basic security headers
+
+#### Health Check Endpoints
+- [ ] Implement liveness probe (`/health/live`)
+- [ ] Implement readiness probe (`/health/ready`)
+- [ ] Check database and job runner health
+
+---
+
+### P1 - Important
+
+#### Error Response Standardization
+- [ ] Define standard error format (code, message, request_id)
+- [ ] Map exceptions to HTTP status codes consistently
+- [ ] Include correlation IDs in errors
+
+#### Structured Logging
+- [ ] Generate correlation IDs for requests
+- [ ] Add request context to logs
+- [ ] Include response summaries (status, duration)
+
+#### Request Timeout Handling
+- [x] Add configurable request timeouts (job execution timeouts via CoreConfig)
+- [ ] Add configurable HTTP request timeouts
+- [ ] Return 504 on timeout with proper format
+
+---
+
+### P2 - Nice to Have
+
+- Pagination for list endpoints
+- Response caching headers
+- Enhanced API documentation
+- API contract testing

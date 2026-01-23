@@ -26,6 +26,13 @@ The GHSCI backend is a **job execution system** for computing geospatial indicat
 │  │ LayerLoader  │───▶│ Indicator    │───▶│ Artifact     │          │
 │  │ Factory      │    │ Registry     │    │ Cache        │          │
 │  └──────────────┘    └──────────────┘    └──────────────┘          │
+│         │                    │                    │                  │
+│         └────────────────────┴────────────────────┘                 │
+│                              │                                       │
+│                    ┌─────────▼──────────┐                           │
+│                    │  StepManager      │                           │
+│                    │  (progress/SSE)   │                           │
+│                    └───────────────────┘                           │
 └─────────────────────────────────────────────────────────────────────┘
                                    │
                                    ▼
@@ -78,18 +85,20 @@ src/ghsci/
    └── Enqueue ready tasks to JobRunner
 
 4. Job Execution (job_executor.py)
+   ├── Initialize StepManager (track progress through phases)
    ├── Check artifact cache by cache_key
    │   ├── HIT: Materialize outputs → done (fast path)
    │   └── MISS: Continue...
    ├── Load prerequisite artifacts
-   ├── Load input layers (file/db/service)
+   ├── Load input layers (file/db/service) [with progress updates]
    ├── Build context (region, CRS, sample_points)
    ├── Execute indicator function
    ├── Save outputs (Parquet/GeoPackage/COG)
-   └── Register artifact in cache
+   ├── Register artifact in cache
+   └── StepManager updates: status, progress, SSE events
 
 5. Result Available
-   └── Outputs can be retrieved
+   └── Outputs can be retrieved via job_id
 ```
 
 ## Core Concepts
@@ -176,6 +185,34 @@ region.buffer(1000)  # meters
 region.bounds        # (minx, miny, maxx, maxy)
 ```
 
+### StepManager
+
+Tracks logical execution phases and provides progress updates.
+
+```python
+stepper = StepManager(
+    job_id="job-123",
+    steps=["initializing", "loading_layers", "computing", "saving", "completed"],
+    indicator="population_density"
+)
+
+await stepper.next_step("initializing", message="Starting job")
+await stepper.next_step("loading_layers", message="Loading input data")
+# Progress: 2/5 = 40%, status: "running"
+# SSE event emitted automatically
+
+await stepper.next_step("completed", message="Job finished")
+# Progress: 100%, status: "completed"
+```
+
+**Key points:**
+- Forward-only progression (prevents regression)
+- Automatic progress calculation: (step_index + 1) / total_steps
+- Status mapping: initializing→running, completed→completed, failed→failed
+- SSE events emitted on each step transition
+- Step durations logged for performance monitoring
+- Single coroutine ownership (not thread-safe)
+
 ## Configuration Isolation
 
 **Problem:** Config changes during execution break dependent indicators.
@@ -203,8 +240,8 @@ projects (id, name, description, config, created_at)
 
 -- Execution tracking
 runs (run_id, project_id, indicator_id, status, context, created_at)
-tasks (task_id, run_id, indicator_id, cache_key, depends_on[], status)
-jobs (id, indicator_id, status, outputs, progress, error, timestamps)
+tasks (task_id, run_id, indicator_id, cache_key, depends_on[], status, job_id)
+jobs (id, indicator_id, status, outputs, progress, error, step, timestamps)
 
 -- Caching
 artifacts (artifact_id, cache_key UNIQUE, indicator_id, outputs, pointer)
@@ -255,3 +292,16 @@ cache_key = SHA256(
 - Config frozen at request time
 - Execution isolated from config changes
 - Reproducible results
+
+### 6. Step-Based Progress Tracking
+- StepManager tracks logical execution phases
+- Progress calculated as (current_step + 1) / total_steps
+- Each step transition emits SSE event with status/progress
+- Step durations logged for performance monitoring
+- Provides granular visibility without blocking execution
+
+### 7. Timeout Protection
+- Job execution wrapped in configurable timeout (default from CoreConfig)
+- Prevents runaway jobs from blocking worker pool indefinitely
+- Timeout failures marked as 'failed' with clear error message
+- Timeout duration configurable per environment

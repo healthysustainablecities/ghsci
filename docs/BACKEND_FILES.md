@@ -22,6 +22,7 @@ Quick reference for the most important backend files. Organized by core objectiv
 | `api/services/task_scheduler.py` | DAG scheduling loop - dequeues ready tasks every 1s |
 | `api/services/job_runner.py` | Worker pool management |
 | `api/services/indicator_job_orchestrator.py` | Creates runs/tasks, resolves prerequisites (topological sort) |
+| `api/services/step_manager.py` | Step-based progress tracking, status updates, SSE event emission |
 
 ---
 
@@ -83,6 +84,16 @@ Quick reference for the most important backend files. Organized by core objectiv
 
 ---
 
+## 9. Step-Based Progress Tracking
+
+| File | Purpose |
+|------|---------|
+| `api/services/step_manager.py` | `StepManager` - tracks execution phases, updates progress, emits SSE events |
+| `api/services/job_status.py` | Job status updates and SSE event publishing |
+| `api/services/job_executor.py` | Uses StepManager throughout execution lifecycle |
+
+---
+
 ## Utilities
 
 | File | Purpose |
@@ -101,14 +112,16 @@ Quick reference for the most important backend files. Organized by core objectiv
 
 ```python
 # api/services/job_executor.py
-def execute_indicator_worker(task_id):
-    # 1. Check artifact cache
-    # 2. Load prerequisites
-    # 3. Load input layers
-    # 4. Build context
-    # 5. Call indicator function
-    # 6. Save outputs
-    # 7. Register artifact
+async def execute_indicator_worker(job_id, indicator_id):
+    # 1. Initialize StepManager (track progress)
+    # 2. Check artifact cache
+    # 3. Load prerequisites
+    # 4. Load input layers (with progress updates)
+    # 5. Build context
+    # 6. Call indicator function
+    # 7. Save outputs
+    # 8. Register artifact
+    # StepManager updates status/progress at each phase
 ```
 
 ### Registering an indicator
@@ -132,4 +145,18 @@ def compute_my_indicator(layers, ctx, **kwargs):
 gdf = load("path/to/file.geojson")  # Auto-detects format
 gdf = load("path/to/file.pbf", tags={"amenity": "restaurant"})
 graph = load("Turin, Italy", format="osmnx_graph", network_type="walk")
+```
+
+### Tracking job progress
+
+```python
+# api/services/step_manager.py
+stepper = StepManager(
+    job_id=job_id,
+    steps=["initializing", "loading_layers", "computing", "saving", "completed"],
+    indicator=indicator_id
+)
+await stepper.next_step("initializing", message="Starting execution")
+await stepper.next_step("loading_layers", message="Loading input data")
+# Progress automatically calculated and SSE events emitted
 ```
