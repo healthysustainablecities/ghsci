@@ -1,388 +1,311 @@
 # Backend Objectives
 
-## Implemented - Core Features
-
-### Async Job Execution System
-
-The backend uses an asynchronous job execution model with 202 Accepted responses.
-
-- [x] POST endpoints return 202 with job_id for async processing
-- [x] Background worker pool executes jobs
-- [x] Job status tracking (queued, running, completed, failed)
-- [x] SSE (Server-Sent Events) for real-time job updates
-- [x] Job timeout with configurable duration via CoreConfig
-
-**Files:** `api/services/job_executor.py`, `api/services/job_runner.py`
+Core objectives and functionalities of the GHSCI backend system.
 
 ---
 
-### DAG-Based Prerequisite Resolution
+## Core Objectives
 
-Indicators can declare dependencies on other indicators, executed in topological order.
+### 1. Indicator Computation Model
 
-- [x] `prerequisites` field in indicator decorator
-- [x] Topological sort for execution order
-- [x] Task dependency tracking in DuckDB
-- [x] Scheduler loop processes ready tasks
+**Objective:** Provide a declarative, reproducible system for computing geospatial indicators.
 
-**Files:** `api/services/indicator_job_orchestrator.py`, `api/services/task_scheduler.py`
+**How it works:**
+- Indicators are pure functions: same inputs → same outputs
+- Each indicator declares its input layers, parameters, and output type
+- The `@indicator` decorator registers indicators with schema validation
+- Indicators receive a context object with region, CRS, and configuration
+- Computation is isolated from I/O - indicators work on in-memory data
 
----
+**Key design decisions:**
+- Declarative over imperative: indicators describe WHAT they need, not HOW to get it
+- Schema validation catches errors before execution
+- Output types are explicit (vector, raster, network, table)
 
-### Indicator Registry System
-
-Declarative indicator registration with schema validation.
-
-- [x] `@indicator` decorator for registration
-- [x] Input layer specifications (LayerSpec)
-- [x] Parameter schemas with validation
-- [x] Output type declarations
-
-**Files:** `spatial/indicators/registry.py`, `api/models.py`
+**Files:** `spatial/indicators/registry.py`, `spatial/indicators/context.py`, `spatial/indicators/builtins/`
 
 ---
 
-### Multi-Format Layer Loading
+### 2. Job Execution Orchestration
 
-Unified data loading for multiple geospatial formats.
+**Objective:** Execute indicator computations asynchronously with dependency resolution.
 
-- [x] Auto-detection of file format
-- [x] GeoJSON, Shapefile, GeoPackage, GeoParquet support
-- [x] PBF (OSM) format with tag filtering
-- [x] Raster formats (GeoTIFF)
-- [x] OSMnx network graph loading
+**How it works:**
+- Client submits indicator request → receives job_id immediately (202 Accepted)
+- Orchestrator resolves prerequisites using topological sort (DAG)
+- Scheduler polls for ready tasks (dependencies satisfied)
+- Worker pool executes tasks in background threads
+- SSE streams real-time status updates to clients
+
+**Execution flow:**
+1. Request received → config snapshot taken (isolation)
+2. DAG built from indicator prerequisites
+3. Tasks created in DuckDB with dependency tracking
+4. Scheduler dequeues ready tasks every 1 second
+5. Worker executes: load layers → compute → save outputs
+6. Status updated → SSE event emitted
+
+**Key design decisions:**
+- Async execution allows long-running computations without blocking
+- Config snapshot ensures reproducibility (no mid-execution changes)
+- DAG ordering ensures prerequisites complete before dependents
+
+**Files:** `api/services/job_executor.py`, `api/services/task_scheduler.py`, `api/services/indicator_job_orchestrator.py`
+
+---
+
+### 3. Data Source Loading
+
+**Objective:** Unified interface for loading geospatial data from multiple formats and sources.
+
+**How it works:**
+- Single `load()` function handles all formats
+- Format auto-detection from file extension or explicit format parameter
+- Supports: GeoJSON, Shapefile, GeoPackage, GeoParquet, PBF (OSM), GeoTIFF
+- Network graphs loaded via OSMnx from place names, bounds, or polygons
+- Layers wrapped in `Layer[T]` generic with metadata (CRS, bounds, feature count)
+
+**Loading pipeline:**
+1. Detect format from path/extension
+2. Select appropriate loader (file, database, or service)
+3. Load data into native type (GeoDataFrame, DataArray, Graph)
+4. Wrap in Layer with metadata
+5. Optionally reproject to target CRS
+
+**Key design decisions:**
+- Format abstraction: callers don't need to know file format
+- Lazy loading where possible (especially for large files)
+- CRS handling is automatic and consistent
 
 **Files:** `spatial/datasources/core.py`, `spatial/datasources/loaders.py`, `spatial/datasources/osmnx_loaders.py`
 
 ---
 
-### Artifact Caching System
+### 4. Artifact Caching
 
-Deterministic caching of indicator results to avoid recomputation.
+**Objective:** Avoid recomputation by caching indicator results deterministically.
 
-- [x] SHA256-based cache keys (indicator + params + layer fingerprints)
-- [x] GeoParquet storage for vectors
-- [x] GeoPackage storage for networks
-- [x] Fast cache hit path (materialize without recomputation)
+**How it works:**
+- Cache key = SHA256(indicator_id + parameters + layer fingerprints + config_hash)
+- Same inputs always produce same cache key
+- Before execution: check if artifact exists for cache key
+- Cache hit: materialize outputs from stored files (fast path)
+- Cache miss: compute indicator, save outputs, register artifact
+
+**Storage formats:**
+- Vectors → GeoParquet (columnar, efficient)
+- Networks → GeoPackage (preserves graph structure)
+- Rasters → Cloud-Optimized GeoTIFF (COG)
+
+**Key design decisions:**
+- Deterministic keys ensure reproducibility
+- No cache invalidation needed - new inputs = new key
+- Persistent cache survives server restarts
 
 **Files:** `cache/artifacts.py`, `api/services/run_store.py`
 
 ---
 
-### Configuration Management
+### 5. Configuration Management
 
-Project-based configuration with runtime isolation.
+**Objective:** Project-based configuration with runtime isolation.
 
-- [x] YAML-based configuration (config.yaml)
-- [x] Pydantic schema validation (UserConfig)
-- [x] Configuration snapshot at request time
-- [x] Environment-driven core config (CoreConfig)
+**How it works:**
+- Each project has a `config.yaml` with region, data paths, parameters
+- Configuration validated against Pydantic schema at load time
+- At request time: config is snapshotted into run context
+- During execution: only snapshot is used (never re-read config.yaml)
+- Environment variables configure core settings (paths, timeouts)
+
+**Isolation principle:**
+- Config changes during execution don't affect running jobs
+- Each run has its own frozen configuration
+- Enables reproducible results
+
+**Key design decisions:**
+- Snapshot at request time, not at execution time
+- Two-level config: user (project) and core (environment)
+- Validation catches errors early
 
 **Files:** `settings/config.py`, `settings/loader.py`, `settings/core_config.py`
 
 ---
 
-### Region Abstraction
+### 6. Region Abstraction
 
-Study area boundary with multiple creation methods and spatial operations.
+**Objective:** Unified representation of study areas with multiple creation methods.
 
-- [x] Create from place name (geocoding)
-- [x] Create from bounding box
-- [x] Create from file (GeoJSON, Shapefile)
-- [x] CRS transformation and buffering
+**How it works:**
+- Region represents the geographic boundary of analysis
+- Creation methods: place name (geocoding), bounding box, file, GeoDataFrame
+- Spatial operations: buffer, clip, transform CRS
+- Used to constrain data loading and indicator computation
+
+**Usage patterns:**
+- Load only data within region bounds (efficiency)
+- Clip outputs to region boundary
+- Provide region context to indicators
+
+**Key design decisions:**
+- Multiple creation methods for flexibility
+- Immutable after creation (thread-safe)
+- CRS-aware operations
 
 **Files:** `spatial/region/Region.py`, `spatial/region/RegionFactory.py`
 
 ---
 
-### Database Backend
+### 7. Database Persistence
 
-DuckDB-based persistence for orchestration metadata.
+**Objective:** Reliable storage for orchestration metadata and job state.
 
-- [x] Thread-local connections (DuckDB thread safety)
-- [x] Writer lock for serialized writes
-- [x] Projects, runs, tasks, jobs, artifacts tables
+**How it works:**
+- DuckDB stores: projects, runs, tasks, jobs, artifacts
+- Thread-local connections (DuckDB is not thread-safe)
+- Writer lock serializes all writes (prevents corruption)
+- Reads are concurrent (no lock needed)
+
+**Data model:**
+- Project → has many Runs
+- Run → has many Tasks (one per indicator in DAG)
+- Task → tracks status, dependencies, cache key
+- Artifact → stores output metadata and file paths
+
+**Key design decisions:**
+- Single file database (simple deployment)
+- Writer lock over connection pool (correctness over throughput)
+- Metadata only in DB, artifacts on filesystem
 
 **Files:** `db/conn.py`, `spatial/storage/backends.py`
 
 ---
 
-### Built-in Indicators
+### 8. Layer Abstraction
 
-Core indicators for urban health and sustainability metrics.
+**Objective:** Unified interface for working with different spatial data types.
 
-- [x] Network statistics (connectivity metrics)
-- [x] Population density
-- [x] Distance to closest POI (WIP)
+**How it works:**
+- `Layer[T]` wraps native types with consistent interface
+- Supported types: GeoDataFrame (vector), DataArray (raster), Graph (network), Table
+- Metadata includes: CRS, bounds, feature count, schema
+- `as_object()` returns the native type for computation
 
-**Files:** `spatial/indicators/builtins/`
+**Benefits:**
+- Indicators work with abstract layers, not specific formats
+- Metadata always available without loading full data
+- Type safety through generics
+
+**Files:** `spatial/layers/core.py`, `spatial/layers/io.py`, `spatial/layers/factory.py`
 
 ---
 
-## P0 - Critical (Blocks Production Use)
+## Improvements Needed
 
-### 1. External Data Source Resilience
+### P0 - Critical (Blocks Production)
 
-**Problem:** OSM/Overpass API calls can fail, timeout, or rate-limit. Currently no retry logic.
+#### External Data Source Resilience
 
-**Files:** `spatial/datasources/overpass_loaders.py`, `spatial/datasources/osmnx_loaders.py`
+**Problem:** OSM/Overpass API calls can fail, timeout, or rate-limit.
 
 **Tasks:**
 - [ ] Add retry with exponential backoff (3 retries, 1s/2s/4s delays)
 - [ ] Add configurable timeout per datasource (default 60s)
-- [ ] Log retry attempts and final failures
 - [ ] Handle rate limiting (429 responses) gracefully
 
-**Acceptance:** External API failures don't crash jobs; they retry and eventually fail gracefully with clear error message.
-
 ---
 
-### 2. Layer Loading Validation
+#### Layer Loading Validation
 
-**Problem:** Invalid layers (wrong CRS, corrupt geometry, missing columns) cause cryptic errors deep in indicator code.
-
-**Files:** `spatial/indicators/loaders.py`, `spatial/layers/io.py`
+**Problem:** Invalid layers cause cryptic errors deep in indicator code.
 
 **Tasks:**
-- [ ] Validate CRS is parseable (valid EPSG or WKT)
+- [ ] Validate CRS is parseable
 - [ ] Check geometry column exists and has valid geometries
 - [ ] Validate required columns exist for indicator input_layers spec
-- [ ] Return clear error: "Layer 'population' missing required column 'value'"
-- [ ] Validate geometry types match expected (point vs polygon)
-
-**Acceptance:** Invalid layers fail fast at load time with actionable error messages.
 
 ---
 
-### 3. Job Execution Error Handling
+#### Job Error Handling
 
-**Problem:** Unhandled exceptions in indicators can leave jobs stuck in 'running' state.
-
-**Files:** `api/services/job_executor.py`
+**Problem:** Unhandled exceptions can leave jobs stuck in 'running' state.
 
 **Tasks:**
-- [x] Wrap indicator execution in try/except (partial)
-- [x] Job timeout enforcement (implemented)
 - [ ] Always update job status to 'failed' on exception
 - [ ] Store exception message and traceback in job.error field
 - [ ] Emit SSE failure event
-- [ ] Include indicator ID and parameters in error context
-
-**Acceptance:** No jobs stuck in 'running' state; all failures are recorded and visible.
 
 ---
 
-### 4. Graceful Shutdown
+#### Graceful Shutdown
 
-**Problem:** Server shutdown during job execution can corrupt state or lose work.
-
-**Files:** `api/server.py`, `api/services/job_runner.py`
+**Problem:** Server shutdown during job execution can corrupt state.
 
 **Tasks:**
 - [ ] On shutdown signal, stop accepting new jobs
 - [ ] Wait for in-progress jobs to complete (with timeout)
-- [ ] Mark incomplete jobs as 'cancelled' not 'running'
-- [ ] Clean up temporary files on shutdown
-
-**Acceptance:** Server can be restarted without orphaned jobs or corrupt state.
+- [ ] Mark incomplete jobs as 'cancelled'
 
 ---
 
-## P1 - Important (Production Quality)
+### P1 - Important (Production Quality)
 
-### 5. Query Timeout Enforcement
+#### Query Timeout Enforcement
 
-**Problem:** Runaway DuckDB queries can block the writer lock indefinitely.
-
-**Files:** `db/conn.py`, `spatial/storage/backends.py`
+**Problem:** Runaway queries can block the writer lock indefinitely.
 
 **Tasks:**
 - [ ] Add query timeout configuration (default 300s)
-- [ ] Enforce timeout on all DuckDB queries
 - [ ] Log slow queries (>10s) for debugging
-- [ ] Cancel queries that exceed timeout
-
-**Acceptance:** No single query can block the system indefinitely.
 
 ---
 
-### 6. Artifact TTL and Cleanup
+#### Artifact TTL and Cleanup
 
-**Problem:** Artifacts accumulate on disk forever, eventually exhausting storage.
-
-**Files:** `cache/artifacts.py`, `api/services/run_store.py`
+**Problem:** Artifacts accumulate on disk forever.
 
 **Tasks:**
 - [ ] Add TTL field to artifacts (default 7 days)
 - [ ] Background job to delete expired artifacts
-- [ ] Log cleanup actions
-- [ ] Configurable retention policy per artifact type
-
-**Acceptance:** Disk usage stays bounded; old artifacts automatically cleaned.
 
 ---
 
-### 7. Configuration Validation on Startup
+#### Configuration Validation on Startup
 
-**Problem:** Invalid config.yaml causes runtime errors instead of startup failure.
-
-**Files:** `settings/loader.py`, `settings/config.py`
+**Problem:** Invalid config causes runtime errors instead of startup failure.
 
 **Tasks:**
-- [x] Pydantic schema validation (implemented)
 - [ ] Fail fast with clear error if invalid at startup
-- [ ] Validate region can be resolved (file exists, place is geocodable)
-- [ ] Validate all file paths exist
+- [ ] Validate region can be resolved
 - [ ] Check DuckDB connection can be established
 
-**Acceptance:** Invalid config fails at startup with actionable error, not at runtime.
-
 ---
 
-### 8. Indicator Execution Metrics
+#### Indicator Execution Metrics
 
-**Problem:** No visibility into indicator performance for optimization.
-
-**Files:** `api/services/job_executor.py`
+**Problem:** No visibility into indicator performance.
 
 **Tasks:**
-- [ ] Log execution time for each phase (layer loading, computation, saving)
-- [ ] Log total job duration
-- [ ] Warn on slow jobs (>5 minutes by default)
-- [ ] Track memory usage during execution
-- [ ] Record metrics to database for historical analysis
-
-**Acceptance:** Performance bottlenecks are visible in logs.
+- [ ] Log execution time for each phase
+- [ ] Warn on slow jobs (>5 minutes)
 
 ---
 
-### 9. Project Cascade Deletion
+### P2 - Nice to Have
 
-**Problem:** Deleting a project leaves orphaned jobs, artifacts, and cache entries.
-
-**Files:** `api/services/run_store.py`
-
-**Tasks:**
-- [ ] Delete all jobs for that project
-- [ ] Delete all artifacts for those jobs
-- [ ] Delete cache entries referencing the project
-- [ ] Soft delete with recovery period (optional)
-
-**Acceptance:** Deleting a project cleans up all related data.
+- Memory limits per job
+- Parallel indicator execution (independent DAG branches)
+- Job cancellation
+- Structured logging (JSON format)
+- Batch job submission
+- Additional export formats (GeoJSON, CSV)
 
 ---
 
-### 10. Input Sanitization and Validation
-
-**Problem:** User-provided paths and parameters could be malicious.
-
-**Files:** `spatial/indicators/loaders.py`
-
-**Tasks:**
-- [ ] Sanitize file paths (prevent path traversal)
-- [ ] Validate parameter types and ranges
-- [ ] Limit string lengths
-- [ ] Reject unexpected fields in requests
-
-**Acceptance:** Malformed inputs are rejected with clear errors; no security vulnerabilities.
-
----
-
-## P2 - Nice to Have (Quality of Life)
-
-### 11. Memory Limits per Job
-
-**Problem:** Single job can exhaust system memory causing OOM.
-
-**Tasks:**
-- [ ] Monitor memory usage during execution
-- [ ] Configurable memory limit per job
-- [ ] Fail job gracefully if limit exceeded
-
----
-
-### 12. Parallel Indicator Execution
-
-**Problem:** Indicators in a DAG run sequentially; independent indicators could run in parallel.
-
-**Tasks:**
-- [ ] Identify independent tasks in DAG
-- [ ] Execute independent tasks concurrently
-- [ ] Configurable parallelism level
-
----
-
-### 13. Job Cancellation
-
-**Problem:** No way to cancel a running or queued job.
-
-**Tasks:**
-- [ ] Cancel endpoint for jobs
-- [ ] Stop execution of running job
-- [ ] Mark as 'cancelled' status
-
----
-
-### 14. Structured Logging
-
-**Problem:** Logs are unstructured, hard to parse and aggregate.
-
-**Tasks:**
-- [ ] JSON log format option
-- [ ] Consistent field names (job_id, indicator_id, duration_ms)
-- [ ] Request ID propagation
-
----
-
-### 15. Batch Job Submission
-
-**Problem:** Running same indicator for multiple regions requires multiple requests.
-
-**Tasks:**
-- [ ] Accept array of parameter sets
-- [ ] Return batch_id with individual job_ids
-- [ ] Batch status endpoint
-
----
-
-### 16. Data Export Formats
-
-**Problem:** Results only available in native format.
-
-**Tasks:**
-- [x] GeoParquet storage (implemented)
-- [x] GeoPackage storage (implemented)
-- [ ] GeoJSON export for vectors
-- [ ] CSV export for tables
-
----
-
-### 17. Caching Statistics
-
-**Problem:** No visibility into cache hit rates and efficiency.
-
-**Tasks:**
-- [ ] Cache hit/miss counts
-- [ ] Cache size (count and bytes)
-
----
-
-## Not Planned (Explicitly Rejected)
+## Not Planned
 
 | Feature | Reason |
 |---------|--------|
 | GraphQL | Adds complexity without clear benefit |
-| Real-time result streaming | SSE job updates sufficient |
 | Automatic cache invalidation | Cache keys are deterministic |
 | Multi-database support | Single DuckDB file is sufficient |
-| Database migrations framework | Schema is stable |
-| Kubernetes-native deployment | Docker Compose sufficient for current scale |
-
----
-
-## Implementation Notes
-
-1. **One PR per objective** - Keep changes focused and reviewable
-2. **Add tests** - Each objective should have at least one test
-3. **Update docs** - Update BACKEND_FILES.md if adding new files
-4. **Log changes** - Use structured logging with context (job_id, indicator_id)
+| Kubernetes-native | Docker Compose sufficient for current scale |
