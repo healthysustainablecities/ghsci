@@ -2,15 +2,15 @@
 
 ## Overview
 
-The GHSCI backend is a **FastAPI-based async job execution system** for computing geospatial indicators. It follows a producer-consumer pattern with DAG-based dependency resolution and multi-layer caching.
+The GHSCI backend is a **job execution system** for computing geospatial indicators. It follows a producer-consumer pattern with DAG-based dependency resolution and deterministic caching.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
-│                         FastAPI Server                               │
-│  POST /indicators/{id}/run  →  202 Accepted (async)                 │
+│                         Server                                       │
+│  Request received  →  202 Accepted (async)                          │
 └─────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
+                                   │
+                                   ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │                    Orchestration Layer                               │
 │  ┌──────────────┐    ┌──────────────┐    ┌──────────────┐          │
@@ -18,8 +18,8 @@ The GHSCI backend is a **FastAPI-based async job execution system** for computin
 │  │ (metadata)   │───▶│ (DAG loop)   │───▶│ (workers)    │          │
 │  └──────────────┘    └──────────────┘    └──────────────┘          │
 └─────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
+                                   │
+                                   ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │                    Execution Layer                                   │
 │  ┌──────────────┐    ┌──────────────┐    ┌──────────────┐          │
@@ -27,8 +27,8 @@ The GHSCI backend is a **FastAPI-based async job execution system** for computin
 │  │ Factory      │    │ Registry     │    │ Cache        │          │
 │  └──────────────┘    └──────────────┘    └──────────────┘          │
 └─────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
+                                   │
+                                   ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │                    Persistence Layer                                 │
 │  ┌──────────────┐    ┌──────────────┐                               │
@@ -42,9 +42,8 @@ The GHSCI backend is a **FastAPI-based async job execution system** for computin
 
 ```
 src/ghsci/
-├── api/                    # HTTP API (entry point)
-│   ├── server.py          # FastAPI app + lifespan
-│   ├── routes/            # Endpoint handlers
+├── api/                    # Entry point
+│   ├── server.py          # App + lifespan
 │   └── services/          # Business logic
 │
 ├── spatial/               # Geospatial processing
@@ -59,105 +58,10 @@ src/ghsci/
 └── settings/              # Configuration
 ```
 
-## Core Concepts
-
-### 1. Indicator
-
-A computation function that processes spatial layers and produces results.
-
-```python
-@indicator(
-    id="population_density",
-    name="Population Density",
-    input_layers={
-        "population": LayerSpec(name="population", data_type=DataType.RASTER)
-    },
-    parameters={
-        "resolution": ParameterSchema(type="number", default=100)
-    },
-    output_type=DataType.RASTER,
-    prerequisites=[]  # Optional: other indicators to run first
-)
-def compute_population_density(layers: dict, ctx: Any, **kwargs) -> xr.DataArray:
-    pop = layers["population"].as_object()
-    # ... computation ...
-    return result
-```
-
-**Key points:**
-- Registered via `@indicator` decorator
-- Receives `layers` dict with `LayerHandle` objects
-- Receives `ctx` with region, config, sample_points
-- Returns native object (GeoDataFrame, DataArray, Graph)
-- Can declare `prerequisites` for DAG ordering
-
-**Location:** `src/ghsci/spatial/indicators/registry.py`
-
-### 2. Layer
-
-A wrapper around spatial data with metadata.
-
-```python
-Layer[T]:
-  data: T              # GeoDataFrame | DataArray | Graph | Table
-  metadata: dict       # CRS, bounds, feature_count, etc.
-  kind: str            # "vector" | "raster" | "network" | "table"
-  name: str | None
-```
-
-**Layer types:**
-| Kind | Native Type | Use Case |
-|------|-------------|----------|
-| vector | GeoDataFrame | Points, lines, polygons |
-| raster | xarray.DataArray | Gridded data (population, elevation) |
-| network | NetworkX Graph | Transportation networks |
-| table | PyArrow Table | Tabular data |
-
-**Location:** `src/ghsci/spatial/layers/core.py`
-
-### 3. Artifact
-
-A cached computation result, persisted to disk.
-
-```python
-Artifact:
-  cache_key: str       # SHA256(indicator_id + params + layers)
-  outputs: list        # [OutputArtifact(format, path, mime_type)]
-  pointer: dict        # GeoParquet/GeoPackage metadata for fast loading
-```
-
-**Storage formats:**
-- GeoDataFrame → GeoParquet
-- NetworkX Graph → GeoPackage
-- Raster → Cloud-Optimized GeoTIFF (COG)
-
-**Location:** `src/ghsci/cache/artifacts.py`
-
-### 4. Region
-
-A study area boundary with spatial operations.
-
-```python
-# Creation methods
-Region.from_place("Turin, Italy")           # Geocoding
-Region.from_bounds(7.5, 44.9, 7.8, 45.1)   # Bounding box
-Region.from_file("boundary.geojson")        # File
-Region.from_geodataframe(gdf)               # GeoDataFrame
-
-# Operations
-region.to_crs("EPSG:32632")
-region.buffer(1000)  # meters
-region.bounds        # (minx, miny, maxx, maxy)
-```
-
-**Location:** `src/ghsci/spatial/region/Region.py`
-
 ## Execution Flow
 
-### Request → Result
-
 ```
-1. POST /indicators/{id}/run
+1. Request Received
    ├── Validate indicator exists
    ├── Validate parameters against schema
    ├── Snapshot config.yaml (NEVER read again during execution)
@@ -185,17 +89,101 @@ region.bounds        # (minx, miny, maxx, maxy)
    └── Register artifact in cache
 
 5. Result Available
-   └── GET /results/{job_id} → outputs
+   └── Outputs can be retrieved
 ```
 
-### Configuration Isolation (Critical Pattern)
+## Core Concepts
+
+### Indicator
+
+A computation function that processes spatial layers and produces results.
+
+```python
+@indicator(
+    id="population_density",
+    input_layers={
+        "population": LayerSpec(name="population", data_type=DataType.RASTER)
+    },
+    parameters={
+        "resolution": ParameterSchema(type="number", default=100)
+    },
+    output_type=DataType.RASTER,
+    prerequisites=[]  # Optional: other indicators to run first
+)
+def compute_population_density(layers: dict, ctx: Any, **kwargs) -> xr.DataArray:
+    pop = layers["population"].as_object()
+    # ... computation ...
+    return result
+```
+
+**Key points:**
+- Registered via `@indicator` decorator
+- Receives `layers` dict with `LayerHandle` objects
+- Receives `ctx` with region, config, sample_points
+- Returns native object (GeoDataFrame, DataArray, Graph)
+- Can declare `prerequisites` for DAG ordering
+
+### Layer
+
+A wrapper around spatial data with metadata.
+
+```python
+Layer[T]:
+  data: T              # GeoDataFrame | DataArray | Graph | Table
+  metadata: dict       # CRS, bounds, feature_count, etc.
+  kind: str            # "vector" | "raster" | "network" | "table"
+  name: str | None
+```
+
+**Layer types:**
+| Kind | Native Type | Use Case |
+|------|-------------|----------|
+| vector | GeoDataFrame | Points, lines, polygons |
+| raster | xarray.DataArray | Gridded data (population, elevation) |
+| network | NetworkX Graph | Transportation networks |
+| table | PyArrow Table | Tabular data |
+
+### Artifact
+
+A cached computation result, persisted to disk.
+
+```python
+Artifact:
+  cache_key: str       # SHA256(indicator_id + params + layers + config)
+  outputs: list        # [OutputArtifact(format, path, mime_type)]
+  pointer: dict        # GeoParquet/GeoPackage metadata for fast loading
+```
+
+**Storage formats:**
+- GeoDataFrame → GeoParquet
+- NetworkX Graph → GeoPackage
+- Raster → Cloud-Optimized GeoTIFF (COG)
+
+### Region
+
+A study area boundary with spatial operations.
+
+```python
+# Creation methods
+Region.from_place("Turin, Italy")           # Geocoding
+Region.from_bounds(7.5, 44.9, 7.8, 45.1)   # Bounding box
+Region.from_file("boundary.geojson")        # File
+Region.from_geodataframe(gdf)               # GeoDataFrame
+
+# Operations
+region.to_crs("EPSG:32632")
+region.buffer(1000)  # meters
+region.bounds        # (minx, miny, maxx, maxy)
+```
+
+## Configuration Isolation
 
 **Problem:** Config changes during execution break dependent indicators.
 
 **Solution:** Snapshot config at request time, never read config.yaml during execution.
 
 ```python
-# routes/indicators.py - ONE-TIME LOAD
+# Request time - ONE-TIME LOAD
 state = reload_settings()
 user_config = state.user.model_dump(mode="json")
 run_context = {"user_config": user_config, ...}
@@ -227,16 +215,7 @@ artifacts (artifact_id, cache_key UNIQUE, indicator_id, outputs, pointer)
 - Writer lock serializes all writes
 - Reads can be concurrent
 
-**Location:** `src/ghsci/db/conn.py`
-
 ## Caching Architecture
-
-**Two-layer system:**
-
-| Layer | Purpose | Storage | Lifetime |
-|-------|---------|---------|----------|
-| Artifact Cache | Indicator results | GeoParquet files | Persistent |
-| Namespace Cache | Layer loading, intermediate | SQLite/files | Per-process |
 
 **Cache key generation:**
 ```python
@@ -249,26 +228,6 @@ cache_key = SHA256(
 ```
 
 **Fast path:** If artifact exists for cache_key, materialize outputs without recomputation.
-
-## API Endpoints
-
-### Core Endpoints
-
-| Method | Path | Purpose |
-|--------|------|---------|
-| POST | `/api/v1/indicators/{id}/run` | Submit indicator job (202 async) |
-| GET | `/api/v1/indicators` | List available indicators |
-| GET | `/api/v1/indicators/{id}/schema` | Get indicator schema |
-| GET | `/api/v1/jobs/{job_id}` | Get job status |
-| GET | `/api/v1/results/{job_id}` | Get job outputs |
-
-### Supporting Endpoints
-
-| Method | Path | Purpose |
-|--------|------|---------|
-| GET/POST | `/api/v1/projects` | Project management |
-| GET | `/api/v1/status` | Health check |
-| GET | `/api/v1/sse/job/{job_id}` | Real-time job updates (SSE) |
 
 ## Key Design Decisions
 
@@ -285,7 +244,7 @@ cache_key = SHA256(
 ### 3. Deterministic Caching
 - Same inputs = same cache_key = reuse result
 - No recomputation for identical requests
-- Cache invalidation via cache_key change
+- No cache invalidation needed - new inputs = new key
 
 ### 4. Layer Abstraction
 - Unified interface for vector/raster/network/table
@@ -296,19 +255,3 @@ cache_key = SHA256(
 - Config frozen at request time
 - Execution isolated from config changes
 - Reproducible results
-
-## File Locations
-
-| Component | Location |
-|-----------|----------|
-| FastAPI app | `api/server.py` |
-| Route handlers | `api/routes/` |
-| Job execution | `api/services/job_executor.py` |
-| DAG scheduler | `api/services/task_scheduler.py` |
-| Indicator registry | `spatial/indicators/registry.py` |
-| Built-in indicators | `spatial/indicators/builtins/` |
-| Layer loading | `spatial/indicators/loaders.py` |
-| Data sources | `spatial/datasources/` |
-| Artifact cache | `cache/artifacts.py` |
-| DB connections | `db/conn.py` |
-| Configuration | `settings/` |
