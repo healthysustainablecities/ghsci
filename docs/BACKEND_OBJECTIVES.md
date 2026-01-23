@@ -1,12 +1,6 @@
 # Backend Objectives
 
-Comprehensive list of features and improvements for the GHSCI backend. Organized by importance.
-
----
-
 ## Implemented - Core Features
-
-Essential functionality that has been completed and is working.
 
 ### Async Job Execution System
 
@@ -370,50 +364,6 @@ Core indicators for urban health and sustainability metrics.
 **Tasks:**
 - [ ] Cache hit/miss counts
 - [ ] Cache size (count and bytes)
-
----
-
-## P3 - Future Vision (Long-term Goals)
-
-### 18. Plugin System for Custom Indicators
-
-Adding indicators requires modifying core code. Allow dynamic plugin loading.
-
----
-
-### 19. Multi-User Support
-
-No user isolation or access control. Add authentication and project permissions.
-
----
-
-### 20. Webhook Notifications
-
-Clients must poll for job completion. Add webhook delivery for completion events.
-
----
-
-### 21. Job Scheduling
-
-Jobs can only be run immediately. Add scheduled and recurring jobs.
-
----
-
-### 22. Distributed Execution
-
-Single machine limits throughput. Add separate worker processes with job queue.
-
----
-
-### 23. Data Source Registry
-
-Data sources hardcoded in configuration. Add dynamic registration.
-
----
-
-### 24. Indicator Versioning
-
-Indicator changes break reproducibility. Add semantic versioning for indicators.
 
 ---
 
