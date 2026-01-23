@@ -1,6 +1,127 @@
 # Backend Objectives
 
-Comprehensive list of features and improvements for the GHSCI backend. Organized by importance - most critical items first.
+Comprehensive list of features and improvements for the GHSCI backend. Organized by importance.
+
+---
+
+## Implemented - Core Features
+
+Essential functionality that has been completed and is working.
+
+### Async Job Execution System
+
+The backend uses an asynchronous job execution model with 202 Accepted responses.
+
+- [x] POST endpoints return 202 with job_id for async processing
+- [x] Background worker pool executes jobs
+- [x] Job status tracking (queued, running, completed, failed)
+- [x] SSE (Server-Sent Events) for real-time job updates
+- [x] Job timeout with configurable duration via CoreConfig
+
+**Files:** `api/services/job_executor.py`, `api/services/job_runner.py`
+
+---
+
+### DAG-Based Prerequisite Resolution
+
+Indicators can declare dependencies on other indicators, executed in topological order.
+
+- [x] `prerequisites` field in indicator decorator
+- [x] Topological sort for execution order
+- [x] Task dependency tracking in DuckDB
+- [x] Scheduler loop processes ready tasks
+
+**Files:** `api/services/indicator_job_orchestrator.py`, `api/services/task_scheduler.py`
+
+---
+
+### Indicator Registry System
+
+Declarative indicator registration with schema validation.
+
+- [x] `@indicator` decorator for registration
+- [x] Input layer specifications (LayerSpec)
+- [x] Parameter schemas with validation
+- [x] Output type declarations
+
+**Files:** `spatial/indicators/registry.py`, `api/models.py`
+
+---
+
+### Multi-Format Layer Loading
+
+Unified data loading for multiple geospatial formats.
+
+- [x] Auto-detection of file format
+- [x] GeoJSON, Shapefile, GeoPackage, GeoParquet support
+- [x] PBF (OSM) format with tag filtering
+- [x] Raster formats (GeoTIFF)
+- [x] OSMnx network graph loading
+
+**Files:** `spatial/datasources/core.py`, `spatial/datasources/loaders.py`, `spatial/datasources/osmnx_loaders.py`
+
+---
+
+### Artifact Caching System
+
+Deterministic caching of indicator results to avoid recomputation.
+
+- [x] SHA256-based cache keys (indicator + params + layer fingerprints)
+- [x] GeoParquet storage for vectors
+- [x] GeoPackage storage for networks
+- [x] Fast cache hit path (materialize without recomputation)
+
+**Files:** `cache/artifacts.py`, `api/services/run_store.py`
+
+---
+
+### Configuration Management
+
+Project-based configuration with runtime isolation.
+
+- [x] YAML-based configuration (config.yaml)
+- [x] Pydantic schema validation (UserConfig)
+- [x] Configuration snapshot at request time
+- [x] Environment-driven core config (CoreConfig)
+
+**Files:** `settings/config.py`, `settings/loader.py`, `settings/core_config.py`
+
+---
+
+### Region Abstraction
+
+Study area boundary with multiple creation methods and spatial operations.
+
+- [x] Create from place name (geocoding)
+- [x] Create from bounding box
+- [x] Create from file (GeoJSON, Shapefile)
+- [x] CRS transformation and buffering
+
+**Files:** `spatial/region/Region.py`, `spatial/region/RegionFactory.py`
+
+---
+
+### Database Backend
+
+DuckDB-based persistence for orchestration metadata.
+
+- [x] Thread-local connections (DuckDB thread safety)
+- [x] Writer lock for serialized writes
+- [x] Projects, runs, tasks, jobs, artifacts tables
+
+**Files:** `db/conn.py`, `spatial/storage/backends.py`
+
+---
+
+### Built-in Indicators
+
+Core indicators for urban health and sustainability metrics.
+
+- [x] Network statistics (connectivity metrics)
+- [x] Population density
+- [x] Distance to closest POI (WIP)
+
+**Files:** `spatial/indicators/builtins/`
 
 ---
 
@@ -145,7 +266,7 @@ Comprehensive list of features and improvements for the GHSCI backend. Organized
 
 **Problem:** Deleting a project leaves orphaned jobs, artifacts, and cache entries.
 
-**Files:** `api/routes/projects.py`, `api/services/run_store.py`
+**Files:** `api/services/run_store.py`
 
 **Tasks:**
 - [ ] Delete all jobs for that project
@@ -157,44 +278,11 @@ Comprehensive list of features and improvements for the GHSCI backend. Organized
 
 ---
 
-### 10. API Error Response Standardization
-
-**Problem:** Error responses are inconsistent across endpoints.
-
-**Files:** `api/exceptions.py`, all route handlers
-
-**Tasks:**
-- [ ] Define standard error response schema (code, message, details, request_id)
-- [ ] Centralized exception handler
-- [ ] Include request context in errors for debugging
-- [ ] Distinguish client errors (4xx) from server errors (5xx)
-
-**Acceptance:** All errors follow the same format with actionable information.
-
----
-
-### 11. Health Check Endpoint
-
-**Problem:** No way to verify system health for load balancers or monitoring.
-
-**Files:** `api/routes/status.py`
-
-**Tasks:**
-- [ ] `/health` endpoint with component status
-- [ ] Check DuckDB connectivity
-- [ ] Check disk space availability
-- [ ] Check worker pool status
-- [ ] Report version and uptime
-
-**Acceptance:** Load balancers can determine if instance is healthy.
-
----
-
-### 12. Input Sanitization and Validation
+### 10. Input Sanitization and Validation
 
 **Problem:** User-provided paths and parameters could be malicious.
 
-**Files:** `api/routes/`, `spatial/indicators/loaders.py`
+**Files:** `spatial/indicators/loaders.py`
 
 **Tasks:**
 - [ ] Sanitize file paths (prevent path traversal)
@@ -208,7 +296,7 @@ Comprehensive list of features and improvements for the GHSCI backend. Organized
 
 ## P2 - Nice to Have (Quality of Life)
 
-### 13. Memory Limits per Job
+### 11. Memory Limits per Job
 
 **Problem:** Single job can exhaust system memory causing OOM.
 
@@ -219,7 +307,7 @@ Comprehensive list of features and improvements for the GHSCI backend. Organized
 
 ---
 
-### 14. Parallel Indicator Execution
+### 12. Parallel Indicator Execution
 
 **Problem:** Indicators in a DAG run sequentially; independent indicators could run in parallel.
 
@@ -230,29 +318,18 @@ Comprehensive list of features and improvements for the GHSCI backend. Organized
 
 ---
 
-### 15. Result Pagination
-
-**Problem:** Large result sets returned in single response.
-
-**Tasks:**
-- [ ] Add limit/offset parameters
-- [ ] Include total count and pagination metadata
-- [ ] Cursor-based pagination for large datasets
-
----
-
-### 16. Job Cancellation
+### 13. Job Cancellation
 
 **Problem:** No way to cancel a running or queued job.
 
 **Tasks:**
-- [ ] `DELETE /jobs/{id}` or `POST /jobs/{id}/cancel`
+- [ ] Cancel endpoint for jobs
 - [ ] Stop execution of running job
 - [ ] Mark as 'cancelled' status
 
 ---
 
-### 17. Structured Logging
+### 14. Structured Logging
 
 **Problem:** Logs are unstructured, hard to parse and aggregate.
 
@@ -263,28 +340,7 @@ Comprehensive list of features and improvements for the GHSCI backend. Organized
 
 ---
 
-### 18. Rate Limiting
-
-**Problem:** No protection against excessive requests.
-
-**Tasks:**
-- [ ] Configurable rate limits per endpoint
-- [ ] Per-client rate limiting (by IP or API key)
-- [ ] Return 429 with Retry-After header
-
----
-
-### 19. API Versioning
-
-**Problem:** No mechanism for breaking API changes.
-
-**Tasks:**
-- [ ] Version prefix in URL (/api/v1/, /api/v2/)
-- [ ] Deprecation headers for old versions
-
----
-
-### 20. Batch Job Submission
+### 15. Batch Job Submission
 
 **Problem:** Running same indicator for multiple regions requires multiple requests.
 
@@ -295,7 +351,7 @@ Comprehensive list of features and improvements for the GHSCI backend. Organized
 
 ---
 
-### 21. Data Export Formats
+### 16. Data Export Formats
 
 **Problem:** Results only available in native format.
 
@@ -307,7 +363,7 @@ Comprehensive list of features and improvements for the GHSCI backend. Organized
 
 ---
 
-### 22. Caching Statistics Endpoint
+### 17. Caching Statistics
 
 **Problem:** No visibility into cache hit rates and efficiency.
 
@@ -319,43 +375,43 @@ Comprehensive list of features and improvements for the GHSCI backend. Organized
 
 ## P3 - Future Vision (Long-term Goals)
 
-### 23. Plugin System for Custom Indicators
+### 18. Plugin System for Custom Indicators
 
 Adding indicators requires modifying core code. Allow dynamic plugin loading.
 
 ---
 
-### 24. Multi-User Support
+### 19. Multi-User Support
 
 No user isolation or access control. Add authentication and project permissions.
 
 ---
 
-### 25. Webhook Notifications
+### 20. Webhook Notifications
 
 Clients must poll for job completion. Add webhook delivery for completion events.
 
 ---
 
-### 26. Job Scheduling
+### 21. Job Scheduling
 
 Jobs can only be run immediately. Add scheduled and recurring jobs.
 
 ---
 
-### 27. Distributed Execution
+### 22. Distributed Execution
 
 Single machine limits throughput. Add separate worker processes with job queue.
 
 ---
 
-### 28. Data Source Registry
+### 23. Data Source Registry
 
-Data sources hardcoded in configuration. Add dynamic registration via API.
+Data sources hardcoded in configuration. Add dynamic registration.
 
 ---
 
-### 29. Indicator Versioning
+### 24. Indicator Versioning
 
 Indicator changes break reproducibility. Add semantic versioning for indicators.
 
@@ -365,147 +421,12 @@ Indicator changes break reproducibility. Add semantic versioning for indicators.
 
 | Feature | Reason |
 |---------|--------|
-| GraphQL API | REST is sufficient; adds complexity |
+| GraphQL | Adds complexity without clear benefit |
 | Real-time result streaming | SSE job updates sufficient |
 | Automatic cache invalidation | Cache keys are deterministic |
 | Multi-database support | Single DuckDB file is sufficient |
 | Database migrations framework | Schema is stable |
 | Kubernetes-native deployment | Docker Compose sufficient for current scale |
-
----
-
-## Implemented Features (Reference)
-
-Core functionality that has been completed and is working.
-
-### Async Job Execution System
-
-The backend uses an asynchronous job execution model with 202 Accepted responses.
-
-- [x] POST endpoints return 202 with job_id for async processing
-- [x] Background worker pool executes jobs
-- [x] Job status tracking (queued, running, completed, failed)
-- [x] SSE (Server-Sent Events) for real-time job updates
-- [x] Job timeout with configurable duration via CoreConfig
-
-**Files:** `api/services/job_executor.py`, `api/services/job_runner.py`, `api/routes/jobs.py`
-
----
-
-### DAG-Based Prerequisite Resolution
-
-Indicators can declare dependencies on other indicators, executed in topological order.
-
-- [x] `prerequisites` field in indicator decorator
-- [x] Topological sort for execution order
-- [x] Task dependency tracking in DuckDB
-- [x] Scheduler loop processes ready tasks
-
-**Files:** `api/services/indicator_job_orchestrator.py`, `api/services/task_scheduler.py`
-
----
-
-### Indicator Registry System
-
-Declarative indicator registration with schema validation.
-
-- [x] `@indicator` decorator for registration
-- [x] Input layer specifications (LayerSpec)
-- [x] Parameter schemas with validation
-- [x] Output type declarations
-
-**Files:** `spatial/indicators/registry.py`, `api/models.py`
-
----
-
-### Multi-Format Layer Loading
-
-Unified data loading for multiple geospatial formats.
-
-- [x] Auto-detection of file format
-- [x] GeoJSON, Shapefile, GeoPackage, GeoParquet support
-- [x] PBF (OSM) format with tag filtering
-- [x] Raster formats (GeoTIFF)
-- [x] OSMnx network graph loading
-
-**Files:** `spatial/datasources/core.py`, `spatial/datasources/loaders.py`, `spatial/datasources/osmnx_loaders.py`
-
----
-
-### Artifact Caching System
-
-Deterministic caching of indicator results to avoid recomputation.
-
-- [x] SHA256-based cache keys (indicator + params + layer fingerprints)
-- [x] GeoParquet storage for vectors
-- [x] GeoPackage storage for networks
-- [x] Fast cache hit path (materialize without recomputation)
-
-**Files:** `cache/artifacts.py`, `api/services/run_store.py`
-
----
-
-### Configuration Management
-
-Project-based configuration with runtime isolation.
-
-- [x] YAML-based configuration (config.yaml)
-- [x] Pydantic schema validation (UserConfig)
-- [x] Configuration snapshot at request time
-- [x] Environment-driven core config (CoreConfig)
-
-**Files:** `settings/config.py`, `settings/loader.py`, `settings/core_config.py`
-
----
-
-### Region Abstraction
-
-Study area boundary with multiple creation methods and spatial operations.
-
-- [x] Create from place name (geocoding)
-- [x] Create from bounding box
-- [x] Create from file (GeoJSON, Shapefile)
-- [x] CRS transformation and buffering
-
-**Files:** `spatial/region/Region.py`, `spatial/region/RegionFactory.py`
-
----
-
-### Database Backend
-
-DuckDB-based persistence for orchestration metadata.
-
-- [x] Thread-local connections (DuckDB thread safety)
-- [x] Writer lock for serialized writes
-- [x] Projects, runs, tasks, jobs, artifacts tables
-
-**Files:** `db/conn.py`, `spatial/storage/backends.py`
-
----
-
-### REST API
-
-FastAPI-based REST endpoints for all operations.
-
-- [x] Indicator submission and status
-- [x] Job management (list, get, cancel)
-- [x] Results retrieval
-- [x] Project management
-- [x] OpenAPI documentation (auto-generated)
-
-**Files:** `api/routes/`, `api/server.py`
-
----
-
-### Built-in Indicators
-
-Core indicators for urban health and sustainability metrics.
-
-- [x] Network statistics (connectivity metrics)
-- [x] Population density
-- [x] Distance to closest POI (WIP)
-
-**Files:** `spatial/indicators/builtins/`
 
 ---
 
