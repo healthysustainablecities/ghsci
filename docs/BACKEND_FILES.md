@@ -6,15 +6,6 @@ Quick reference for the most important backend files. Organized by criticality.
 
 These files are essential for the system to function. Start here when debugging or extending.
 
-### API Entry Points
-
-| File | Purpose |
-|------|---------|
-| `api/server.py` | FastAPI app, lifespan management, route mounting |
-| `api/routes/indicators.py` | POST /indicators/{id}/run - main entry point |
-| `api/routes/jobs.py` | Job status and management |
-| `api/routes/results.py` | Result retrieval |
-
 ### Job Execution
 
 | File | Purpose |
@@ -63,14 +54,6 @@ These files are essential for the system to function. Start here when debugging 
 
 Important but not on the critical execution path.
 
-### API Models
-
-| File | Purpose |
-|------|---------|
-| `api/models.py` | Pydantic request/response schemas, `LayerSpec`, `ParameterSchema` |
-| `api/dependencies.py` | FastAPI dependency injection |
-| `api/exceptions.py` | Custom API exceptions |
-
 ### Layers
 
 | File | Purpose |
@@ -105,17 +88,6 @@ Important but not on the critical execution path.
 ---
 
 ## Key Functions Quick Reference
-
-### Starting a job
-
-```python
-# api/routes/indicators.py
-async def run_indicator(indicator_id, request):
-    # 1. Validate
-    # 2. Snapshot config
-    # 3. Create run via orchestrator
-    return {"run_id": ..., "target_job_id": ...}
-```
 
 ### Executing an indicator
 
