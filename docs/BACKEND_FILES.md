@@ -1,60 +1,79 @@
 # Backend Files Reference
 
-Quick reference for the most important backend files. Organized by criticality.
+Quick reference for the most important backend files. Organized by core objective.
 
-## Critical Path Files
+---
 
-These files are essential for the system to function. Start here when debugging or extending.
-
-### Job Execution
-
-| File | Purpose |
-|------|---------|
-| `api/services/job_executor.py` | **Core execution logic** - cache check, layer loading, indicator invocation, output saving |
-| `api/services/task_scheduler.py` | DAG scheduling loop - dequeues ready tasks |
-| `api/services/job_runner.py` | Worker pool management |
-| `api/services/indicator_job_orchestrator.py` | Creates runs/tasks, resolves prerequisites |
-
-### Indicator System
+## 1. Indicator Computation
 
 | File | Purpose |
 |------|---------|
 | `spatial/indicators/registry.py` | `@indicator` decorator, registration, schema validation |
-| `spatial/indicators/loaders.py` | `LayerLoaderFactory` - loads layers from file/db/service |
-| `spatial/indicators/context.py` | Builds execution context (region, CRS, DuckDB session) |
+| `spatial/indicators/context.py` | Builds execution context (region, CRS, config) |
 | `spatial/indicators/builtins/` | Built-in indicator implementations |
 
-### Data Loading
+---
+
+## 2. Job Execution Orchestration
+
+| File | Purpose |
+|------|---------|
+| `api/services/job_executor.py` | **Core execution logic** - cache check, layer loading, indicator invocation, output saving |
+| `api/services/task_scheduler.py` | DAG scheduling loop - dequeues ready tasks every 1s |
+| `api/services/job_runner.py` | Worker pool management |
+| `api/services/indicator_job_orchestrator.py` | Creates runs/tasks, resolves prerequisites (topological sort) |
+
+---
+
+## 3. Data Source Loading
 
 | File | Purpose |
 |------|---------|
 | `spatial/datasources/core.py` | `load()` - unified loader with format detection |
-| `spatial/datasources/loaders.py` | Format-specific loaders (GeoJSON, Shapefile, PBF, etc.) |
+| `spatial/datasources/loaders.py` | Format-specific loaders (GeoJSON, Shapefile, GeoParquet, PBF) |
 | `spatial/datasources/osmnx_loaders.py` | OSMnx network graph loading |
+| `spatial/indicators/loaders.py` | `LayerLoaderFactory` - loads layers from file/db/service |
 
-### Persistence
+---
+
+## 4. Artifact Caching
 
 | File | Purpose |
 |------|---------|
-| `db/conn.py` | DuckDB connection manager (thread-local, writer lock) |
-| `cache/artifacts.py` | Artifact serialization (GeoParquet, GeoPackage) |
+| `cache/artifacts.py` | Artifact serialization (GeoParquet, GeoPackage, COG) |
 | `api/services/run_store.py` | Runs/tasks/artifacts table operations |
 
-### Configuration
+---
+
+## 5. Configuration Management
 
 | File | Purpose |
 |------|---------|
 | `settings/config.py` | `UserConfig` model (project-specific settings) |
-| `settings/loader.py` | YAML loading, project switching |
-| `settings/core_config.py` | Environment-driven core config |
+| `settings/loader.py` | YAML loading, project switching, config snapshot |
+| `settings/core_config.py` | Environment-driven core config (paths, timeouts) |
 
 ---
 
-## Supporting Files
+## 6. Region Abstraction
 
-Important but not on the critical execution path.
+| File | Purpose |
+|------|---------|
+| `spatial/region/Region.py` | Study area boundary with spatial operations |
+| `spatial/region/RegionFactory.py` | Creates Region from config dict |
 
-### Layers
+---
+
+## 7. Database Persistence
+
+| File | Purpose |
+|------|---------|
+| `db/conn.py` | DuckDB connection manager (thread-local, writer lock) |
+| `spatial/storage/backends.py` | `MemoryBackend`, `DuckDBBackend` implementations |
+
+---
+
+## 8. Layer Abstraction
 
 | File | Purpose |
 |------|---------|
@@ -62,21 +81,9 @@ Important but not on the critical execution path.
 | `spatial/layers/io.py` | `write_job_outputs()` - saves indicator results |
 | `spatial/layers/factory.py` | `as_layer()` - wraps native objects |
 
-### Region
+---
 
-| File | Purpose |
-|------|---------|
-| `spatial/region/Region.py` | Study area boundary with spatial operations |
-| `spatial/region/RegionFactory.py` | Creates Region from config dict |
-
-### Storage
-
-| File | Purpose |
-|------|---------|
-| `spatial/storage/backends.py` | `MemoryBackend`, `DuckDBBackend` implementations |
-| `spatial/storage/registry.py` | Backend registry |
-
-### Utilities
+## Utilities
 
 | File | Purpose |
 |------|---------|
@@ -84,6 +91,7 @@ Important but not on the critical execution path.
 | `spatial/utils/pois.py` | POI extraction from OSM |
 | `spatial/utils/population.py` | Population raster loading |
 | `spatial/utils/sample_points.py` | Sample point generation |
+| `spatial/utils/osmnx.py` | OSMnx helper functions |
 
 ---
 
