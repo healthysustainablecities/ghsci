@@ -61,17 +61,17 @@ async def _mark_job_failed(
 async def execute_indicator_worker(job_id: str, indicator_id: str) -> None:
     """Background worker that executes an indicator job end-to-end."""
 
-    JOB_TIMEOUT_SECONDS = 3600
+    job_timeout_seconds = CoreConfig().job_executor_timeout
 
     try:
         # Wrap entire execution in timeout
         await asyncio.wait_for(
             _execute_indicator_job(job_id, indicator_id),
-            timeout=JOB_TIMEOUT_SECONDS,
+            timeout=job_timeout_seconds,
         )
     except asyncio.TimeoutError:
         # Handle timeout as job failure
-        error_msg = f"Job {job_id} timed out after {JOB_TIMEOUT_SECONDS} seconds"
+        error_msg = f"Job {job_id} timed out after {job_timeout_seconds} seconds"
 
         await _mark_job_failed(job_id, error_msg, indicator_id=indicator_id)
 
