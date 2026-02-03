@@ -620,8 +620,12 @@ async def upload_project_file(
 
     config = kind_config[kind]
 
-    # Validate file extension
-    file_ext = Path(file.filename or "").suffix.lower()
+    # Validate file extension (handle multi-suffix like .osm.pbf)
+    original_name = (file.filename or "").lower()
+    if original_name.endswith(".osm.pbf"):
+        file_ext = ".osm.pbf"
+    else:
+        file_ext = Path(original_name).suffix.lower()
     if file_ext not in config["extensions"]:
         raise HTTPException(
             status_code=400,
@@ -651,22 +655,36 @@ async def upload_project_file(
     if not is_safe_child(project_dir, target_path):
         raise HTTPException(status_code=400, detail="Invalid target path")
 
-    # Read and validate file size
-    content = await file.read()
-    if len(content) > config["max_size"]:
-        raise HTTPException(
-            status_code=413,
-            detail=f"File too large. Maximum size for {kind} files: {config['max_size']} bytes",
-        )
-
-    # Write file atomically: write to tmp then replace
+    # Stream upload to disk with size enforcement to avoid loading into memory
+    bytes_written = 0
+    tmp_path = target_path.with_suffix(target_path.suffix + ".tmp")
     try:
-        tmp_path = target_path.with_suffix(target_path.suffix + ".tmp")
-        tmp_path.write_bytes(content)
+        with tmp_path.open("wb") as tmp_file:
+            while True:
+                chunk = await file.read(1024 * 1024)  # 1MB
+                if not chunk:
+                    break
+                bytes_written += len(chunk)
+                if bytes_written > config["max_size"]:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=(
+                            f"File too large. Maximum size for {kind} files: "
+                            f"{config['max_size']} bytes"
+                        ),
+                    )
+                tmp_file.write(chunk)
         os.replace(tmp_path, target_path)
+    except HTTPException:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
     except Exception as e:
         try:
-            if "tmp_path" in locals() and tmp_path.exists():
+            if tmp_path.exists():
                 tmp_path.unlink(missing_ok=True)
         except Exception:
             pass
@@ -674,4 +692,8 @@ async def upload_project_file(
 
     # Return project-relative path
     relative_path = target_path.relative_to(project_dir)
-    return {"path": str(relative_path), "size": len(content), "filename": safe_filename}
+    return {
+        "path": str(relative_path),
+        "size": bytes_written,
+        "filename": safe_filename,
+    }

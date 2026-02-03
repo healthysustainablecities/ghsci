@@ -5,7 +5,7 @@ Provides MapLibre-compatible vector tile and features APIs.
 """
 
 import logging
-from typing import Optional
+from typing import Annotated, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -52,13 +52,15 @@ async def get_vector_tile(
             },
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Tile endpoint error: {e}")
         raise HTTPException(status_code=500, detail=f"Tile generation failed: {str(e)}")
 
 
 @router.get("/features")
-async def get_features(request: FeaturesRequest = Query(...)):
+async def get_features(request: Annotated[FeaturesRequest, Query()]):
     """Get features from Parquet file with optional filtering.
 
     Supports bbox filtering, CQL2-Text expressions, and multiple output formats.
@@ -93,6 +95,8 @@ async def get_features(request: FeaturesRequest = Query(...)):
         else:
             return Response(**response_kwargs)
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Features endpoint error: {e}")
         raise HTTPException(status_code=500, detail=f"Feature query failed: {str(e)}")
@@ -111,6 +115,8 @@ async def get_metadata(
         metadata = await mvt_service.get_metadata(path)
         return JSONResponse(content=metadata)
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Metadata endpoint error: {e}")
         raise HTTPException(

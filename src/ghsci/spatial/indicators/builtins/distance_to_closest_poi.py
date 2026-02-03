@@ -91,8 +91,8 @@ from ghsci.spatial.utils.pois import extract_pois
     },
     category="Accessibility",
     tags=["sample points", "distance", "POI", "pedestrian", "access"],
-    output_type=DataType.VECTOR,
-    output_format="geojson",
+    output_type=DataType.RASTER,
+    output_format="geotiff",
 )
 def compute_distance_to_closest_poi_for_sample_points(
     layers: dict[str, Any],
