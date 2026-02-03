@@ -11,6 +11,7 @@ from fastapi.responses import Response
 from ghsci.api.models import JobResponse, JobUpdateRequest
 from ghsci.api.services import job_logs
 from ghsci.api.services.job_paths_resolver import resolve_job_paths_from_job_id
+from ghsci.api.services.jobs_service import JobsService
 from ghsci.api.services.jobs_store import JobStore
 
 router = APIRouter()
@@ -91,6 +92,19 @@ async def truncate_jobs() -> dict:
 )
 async def cancel_job(job_id: str) -> Response:
     try:
+        # Resolve job first for consistent 404s and status checks
+        async with JobStore() as store:
+            job = await store.get_job(job_id)
+            if not job:
+                raise HTTPException(status_code=404, detail="Job not found")
+
+        # Best-effort: cancel running/queued job before deleting artifacts
+        try:
+            if job.status not in ["completed", "failed", "cancelled"]:
+                await JobsService().cancel_job(job_id)
+        except Exception as e:
+            print(f"Warning: Failed to cancel job {job_id}: {e}")
+
         # Best-effort: delete log + job output directory using canonical resolver
         try:
             paths = await resolve_job_paths_from_job_id(job_id)
@@ -109,9 +123,6 @@ async def cancel_job(job_id: str) -> Response:
 
         # Then delete the job (after logs are removed)
         async with JobStore() as store:
-            job = await store.get_job(job_id)
-            if not job:
-                raise HTTPException(status_code=404, detail="Job not found")
             await store.delete_job(job_id)
 
         return Response(status_code=status.HTTP_204_NO_CONTENT)

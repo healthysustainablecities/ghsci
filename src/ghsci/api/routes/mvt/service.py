@@ -74,6 +74,12 @@ class MVTService:
             # Return empty tile for invalid paths
             return self._create_empty_tile(z, x, y, layer)
 
+        if resolved_path.suffix.lower() != ".parquet":
+            raise HTTPException(
+                status_code=400,
+                detail="MVT tiles require a Parquet source file.",
+            )
+
         try:
             # Parse CQL filter
             cql_filter = parse_cql2_filter(filter_expr)
@@ -93,6 +99,8 @@ class MVTService:
 
             return tile_data
 
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error(f"Tile generation failed z={z} x={x} y={y} path={path}: {e}")
             return self._create_empty_tile(z, x, y, layer)
@@ -177,10 +185,12 @@ class MVTService:
                 {f"AND ({cql_filter})" if cql_filter else ""}
         ),
         vtgeom AS (
-            SELECT ST_AsMVTGeom(
-                ST_Transform(geometry, 'EPSG:4326','EPSG:3857'),
-                (SELECT ST_Extent(e3857) FROM env3857)
-            ) AS geom
+            SELECT
+                * EXCLUDE (geometry),
+                ST_AsMVTGeom(
+                    ST_Transform(geometry, 'EPSG:4326','EPSG:3857'),
+                    (SELECT ST_Extent(e3857) FROM env3857)
+                ) AS geom
             FROM src
         )
         SELECT ST_AsMVT(vtgeom, ?) AS mvt FROM vtgeom;
@@ -207,7 +217,7 @@ class MVTService:
             # Get tile bounds for proper encoding
             west, south, east, north = mercantile.bounds(x, y, z)
 
-            tile_spec = {layer: {"name": layer, "features": []}}
+            tile_spec = [{"name": layer, "features": []}]
             default_options = {
                 "quantize_bounds": (west, south, east, north),
                 "extents": 4096,

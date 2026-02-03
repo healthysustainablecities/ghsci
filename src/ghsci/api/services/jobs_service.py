@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from ghsci.api.models import JobResponse, RunIndicatorRequest
 from ghsci.api.services import job_logs
+from ghsci.api.services.job_runner import job_runner
 from ghsci.api.services.job_status import emit_job_update, update_job_record
 from ghsci.api.services.jobs_store import JobStore
 from ghsci.api.utils.job_utils import compute_job_param_hash

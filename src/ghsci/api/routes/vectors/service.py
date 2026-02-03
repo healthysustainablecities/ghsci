@@ -102,7 +102,9 @@ class VectorTileService:
 
             # Check ETag
             if not no_cache and etag_matches(if_none_match, etag):
-                raise HTTPException(status_code=304, headers={"ETag": f'"{etag}"'})
+                headers = create_tile_headers(etag)
+                # 304 responses should include cache headers and Vary for correctness
+                raise HTTPException(status_code=304, headers=headers)
 
             # Check cache
             cached_tile = None if no_cache else self.cache.peek_memory(cache_key)
@@ -368,7 +370,8 @@ class VectorTileService:
         etag = generate_etag(cache_key)
 
         if (not no_cache) and etag_matches(if_none_match, etag):
-            raise HTTPException(status_code=304, headers={"ETag": f'"{etag}"'})
+            headers = create_geojson_headers(etag)
+            raise HTTPException(status_code=304, headers=headers)
 
         loop = asyncio.get_event_loop()
         geojson_data = await loop.run_in_executor(
@@ -451,7 +454,8 @@ class VectorTileService:
         etag = generate_etag(cache_key)
 
         if (not no_cache) and etag_matches(if_none_match, etag):
-            raise HTTPException(status_code=304, headers={"ETag": f'"{etag}"'})
+            headers = create_bounds_headers(etag)
+            raise HTTPException(status_code=304, headers=headers)
 
         loop = asyncio.get_event_loop()
         bounds = await loop.run_in_executor(

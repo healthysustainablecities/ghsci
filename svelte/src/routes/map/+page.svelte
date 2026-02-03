@@ -22,15 +22,22 @@
     let layerType = $derived.by(() => {
       return indicators.find((i: { id: string }) => i.id === selectedIndicatorId)?.type ?? null;
     });
+    let selectedPath = $derived.by(() => {
+      return indicators.find((i: { id: string }) => i.id === selectedIndicatorId)?.path ?? null;
+    });
     let rasterTileUrl = $derived.by(() => {
-      return getRasterTileUrl(indicators.find((i: { id: string }) => i.id === selectedIndicatorId)?.path ?? null);
+      return getRasterTileUrl(selectedPath);
     });
     let vectorTileUrl = $derived.by(() => {
-      return getVectorTileUrl(indicators.find((i: { id: string }) => i.id === selectedIndicatorId)?.path ?? null);
+      return getVectorTileUrl(selectedPath);
     });
 
     // Get region bounds from appState
     let regionBounds = $state<components['schemas']['BoundsResponse'] | null>(null);
+    let rasterBounds = $state<components['schemas']['BoundsResponse'] | null>(null);
+    let boundsWarning = $state<string | null>(null);
+    let preferDataBounds = $state<boolean>(false);
+    let mapRef = $state<InstanceType<typeof MapContainer> | null>(null);
 
     $effect(() => {
       const unsubscribe = appState.subscribe((state) => {
@@ -41,24 +48,90 @@
 
     // Convert to maplibre bounds format [minx, miny, maxx, maxy]
     const maplibreBounds = $derived.by(() => {
-      if (!regionBounds) return undefined;
+      const bounds = preferDataBounds ? rasterBounds : regionBounds;
+      if (!bounds) return undefined;
       return [
-        regionBounds.west,
-        regionBounds.south,
-        regionBounds.east,
-        regionBounds.north
+        bounds.west,
+        bounds.south,
+        bounds.east,
+        bounds.north
       ] as [number, number, number, number];
     });
 
-    function getVectorTileUrl(url: string) {
+    $effect(() => {
+      if (!mapRef || !maplibreBounds) return;
+      // Allow auto-fit even after user interaction when bounds source changes.
+      if (typeof mapRef.resetAutoFit === 'function') {
+        mapRef.resetAutoFit();
+      }
+    });
+
+    function getApiBaseUrl() {
+      return import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000';
+    }
+    function detectLayerTypeFromPath(url: string | null) {
       if (!url) return null;
-      const baseUrl = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000';
+      const lower = url.toLowerCase();
+      if (lower.endsWith('.parquet')) return 'vector';
+      if (lower.endsWith('.tif') || lower.endsWith('.tiff') || lower.endsWith('.cog')) return 'raster';
+      return null;
+    }
+    function getVectorTileUrl(url: string | null) {
+      if (!url) return null;
+      if (detectLayerTypeFromPath(url) === 'raster') return null;
+      const baseUrl = getApiBaseUrl();
       return `${baseUrl}/api/v1/mvt/tiles/{z}/{x}/{y}.mvt?path=${encodeURIComponent(url)}` as string;
     }
-    function getRasterTileUrl(url: string) {
+    function getRasterTileUrl(url: string | null) {
       if (!url) return null;
-      return `/api/v1/tiles/{z}/{x}/{y}.webp?url=${encodeURIComponent(url)}&colormap=viridis&ext=webp`;
+      if (detectLayerTypeFromPath(url) === 'vector') return null;
+      const baseUrl = getApiBaseUrl();
+      return `${baseUrl}/api/v1/tiles/{z}/{x}/{y}.webp?url=${encodeURIComponent(url)}&colormap=viridis&ext=webp`;
     }
+
+    async function fetchRasterBounds(url: string) {
+      const baseUrl = getApiBaseUrl();
+      const resp = await fetch(`${baseUrl}/api/v1/tiles/bounds?url=${encodeURIComponent(url)}`);
+      if (!resp.ok) return null;
+      return (await resp.json()) as components['schemas']['BoundsResponse'];
+    }
+
+    function boundsIntersect(a: components['schemas']['BoundsResponse'], b: components['schemas']['BoundsResponse']) {
+      return !(
+        a.east <= b.west ||
+        a.west >= b.east ||
+        a.north <= b.south ||
+        a.south >= b.north
+      );
+    }
+
+    $effect(() => {
+      const url = selectedPath;
+      const type = detectLayerTypeFromPath(url);
+      if (!url || type !== 'raster') {
+        rasterBounds = null;
+        boundsWarning = null;
+        preferDataBounds = false;
+        return;
+      }
+      fetchRasterBounds(url).then((bounds) => {
+        if (!bounds) return;
+        rasterBounds = bounds;
+        if (!regionBounds) {
+          boundsWarning = null;
+          preferDataBounds = true;
+          return;
+        }
+        if (!boundsIntersect(regionBounds, bounds)) {
+          boundsWarning =
+            'Selected raster is outside the project region. Zoomed to data bounds.';
+          preferDataBounds = true;
+        } else {
+          boundsWarning = null;
+          preferDataBounds = false;
+        }
+      });
+    });
 
 
 
@@ -98,13 +171,16 @@
       {/each}
     </Select>
 
+    {#if boundsWarning}
+      <div class="bounds-warning">{boundsWarning}</div>
+    {/if}
   </div>
 
 
   <div class="map-container">
 
-    <MapContainer bounds={maplibreBounds}>
-      {#if vectorTileUrl && layerType === 'vector'}
+    <MapContainer bind:this={mapRef} bounds={maplibreBounds}>
+      {#if vectorTileUrl}
         <VectorTileSource
           id="result-vector-source"
           tiles={[vectorTileUrl]}
@@ -120,12 +196,12 @@
           />
         </VectorTileSource>
 
-      {:else if rasterTileUrl && layerType === 'raster'}
+      {:else if rasterTileUrl}
 
       <RasterTileSource
           id="result-raster-source"
           tiles={[rasterTileUrl]}
-          tileSize={256}
+          tileSize={512}
         >
           <RasterLayer
             id="result-raster-layer"
@@ -150,6 +226,15 @@
 
   .toolbar {
     padding: 1rem;
+  }
+  .bounds-warning {
+    margin-top: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    background: #2f2a00;
+    color: #f7f3c6;
+    border: 1px solid #6b5f00;
+    border-radius: 6px;
+    font-size: 0.9rem;
   }
 
   .map-container {

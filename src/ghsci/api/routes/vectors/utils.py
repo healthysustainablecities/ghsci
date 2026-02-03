@@ -158,11 +158,8 @@ def create_empty_mvt_tile(
     # Get tile bounds for quantize_bounds option
     west, south, east, north = mercantile.bounds(tile_x, tile_y, zoom)
 
-    # Use the dictionary format expected by mapbox-vector-tile
-    # Key is layer name, value is layer specification
-    tile_specification = {
-        layer_name: {"name": layer_name, "features": []}  # Empty features list
-    }
+    # mapbox-vector-tile expects a list of layer specs or a single layer spec
+    tile_specification = [{"name": layer_name, "features": []}]
 
     # Encode with proper options
     default_options = {
