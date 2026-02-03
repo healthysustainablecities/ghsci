@@ -54,6 +54,14 @@ def test_mvt_metadata_invalid_path(client):
 
 
 @pytest.mark.integration
+def test_mvt_health(client):
+    resp = client.get("/api/v1/mvt/health")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data.get("status") in ("healthy", "degraded", "unhealthy")
+
+
+@pytest.mark.integration
 def test_mvt_tile_with_parquet(client, vector_parquet_path):
     resp = client.get(
         "/api/v1/mvt/tiles/0/0/0.mvt",

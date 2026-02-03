@@ -84,3 +84,14 @@ def test_tiles_metadata_with_real_raster(client, raster_tif_path):
     assert resp.status_code == 200
     data = resp.json()
     assert data.get("type") == "raster"
+
+
+@pytest.mark.integration
+@pytest.mark.performance
+def test_tiles_tile_with_real_raster(client, raster_tif_path):
+    resp = client.get(
+        "/api/v1/tiles/0/0/0.png",
+        params={"url": raster_tif_path},
+    )
+    assert resp.status_code == 200
+    assert resp.content

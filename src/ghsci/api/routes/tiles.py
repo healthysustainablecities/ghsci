@@ -58,7 +58,7 @@ def validate_file_path(file_path: str) -> Path:
 import numpy as np
 from fastapi import APIRouter, Header, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
-from matplotlib import cm
+from matplotlib import cm, colormaps
 from PIL import Image
 from rio_tiler.io import COGReader, Reader
 
@@ -161,7 +161,10 @@ def _to_local_path_if_static(url: str) -> str:
 
 def _get_cmap(name: str):
     try:
-        return cm.get_cmap(name)
+        try:
+            return colormaps.get_cmap(name)
+        except AttributeError:
+            return cm.get_cmap(name)
     except Exception as exc:
         raise HTTPException(
             status_code=400, detail=f"Invalid colormap '{name}'"

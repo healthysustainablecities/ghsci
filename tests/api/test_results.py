@@ -48,6 +48,16 @@ def test_results_list_with_completed_job(client, job_factory):
 
 
 @pytest.mark.integration
+def test_results_all_with_completed_job(client, job_factory):
+    job_factory["create_completed_job_with_output"]()
+    resp = client.get("/api/v1/results/all")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert isinstance(data, list)
+    assert len(data) >= 1
+
+
+@pytest.mark.integration
 def test_results_job_with_output(client, job_factory):
     job_id = job_factory["create_completed_job_with_output"]()
     resp = client.get(f"/api/v1/results/{job_id}")
