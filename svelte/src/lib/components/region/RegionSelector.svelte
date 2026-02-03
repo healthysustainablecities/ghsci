@@ -30,9 +30,16 @@
 	} = $props();
 
 	// Local state
-	let selectedType = $state<'place' | 'bounds' | 'file'>(value?.type || 'bounds');
+	let selectedType = $state<'place' | 'bounds' | 'file'>('bounds');
 	let mapContainerRef: any = $state(undefined);
 	let currentGeometry = $state<any | undefined>(undefined);
+
+	$effect(() => {
+		const nextType = value?.type || 'bounds';
+		if (selectedType !== nextType) {
+			selectedType = nextType;
+		}
+	});
 
 	// Handle mode switch
 	function handleModeChange(event: CustomEvent<string | number>) {

@@ -4,7 +4,7 @@ import json
 import logging
 import shutil
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 from ghsci.api.models import OutputArtifact
 from ghsci.cache.artifacts import load_geodataframe_from_geoparquet

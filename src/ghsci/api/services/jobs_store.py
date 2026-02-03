@@ -552,7 +552,7 @@ class JobStore:
             # Delete job_logs first, then job - both in one transaction
             execute_write_multi(
                 [
-                    (f"DELETE FROM job_logs WHERE job_id = ?", (job_id,)),
+                    ("DELETE FROM job_logs WHERE job_id = ?", (job_id,)),
                     (f"DELETE FROM {self.TABLE_NAME} WHERE id = ?", (job_id,)),
                 ]
             )
@@ -566,8 +566,6 @@ class JobStore:
 
         def convert_value(value):
             """Convert pandas types to Python types."""
-            from datetime import datetime, timezone
-
             import numpy as np
             import pandas as pd
 

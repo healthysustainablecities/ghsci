@@ -37,7 +37,6 @@ async def update_job_record(
             logger.warning("Job %s not found while persisting status", job_id)
             return None
 
-        indicator = indicator_id or job.indicator_id
         dirty = False
 
         if status and status != job.status:

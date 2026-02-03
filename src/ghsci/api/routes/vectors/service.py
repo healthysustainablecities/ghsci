@@ -14,13 +14,10 @@ import logging
 import multiprocessing
 import os
 import threading
-import time
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
-import mercantile
 from fastapi import HTTPException
 
 from .utils import create_empty_mvt_tile

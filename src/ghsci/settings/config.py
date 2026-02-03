@@ -66,7 +66,6 @@ class SamplePointsCustomSource(BaseModel):
         ge=1,
         title="Sampling interval",
         description="Distance in meters between sample points along network edges.",
-        required=False,
     )
 
 

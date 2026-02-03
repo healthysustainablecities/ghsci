@@ -15,13 +15,13 @@
 	} = $props();
 
 	// Initialize searchQuery from value.place if it exists
-	let searchQuery = $state(value?.type === 'place' ? value.place || '' : '');
+	let searchQuery = $state('');
 	let placeOptions = $state<PlaceSearchResult[]>([]);
 	let isLoading = $state(false);
 	let error = $state<string | null>(null);
 
 	// Track the last synced value.place to detect external changes
-	let lastSyncedPlace = $state(value?.type === 'place' ? value.place : undefined);
+	let lastSyncedPlace = $state<string | undefined>(undefined);
 
 	$effect(() => {
 		const currentPlace = value?.type === 'place' ? value.place : undefined;

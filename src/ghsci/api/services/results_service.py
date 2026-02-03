@@ -1,11 +1,10 @@
 """Results service layer."""
 
-import json
 import logging
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from ghsci.api.models import DataType, OutputArtifact, ResultItem
 from ghsci.api.services.jobs_service import JobsService

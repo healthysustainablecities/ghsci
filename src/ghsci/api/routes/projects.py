@@ -13,7 +13,6 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, sta
 from fastapi.responses import Response
 
 from ghsci.api.models import (
-    BoundsProjectRegionInput,
     BoundsResponse,
     ProjectCreateInput,
     ProjectCreateRequest,
@@ -638,9 +637,19 @@ async def upload_project_file(
 
     # Use provided filename or generate from original
     if filename:
-        safe_filename = (
-            safe_path_component(filename) or f"upload_{uuid.uuid4().hex[:8]}{file_ext}"
-        )
+        candidate = safe_path_component(filename)
+        if not candidate:
+            safe_filename = f"upload_{uuid.uuid4().hex[:8]}{file_ext}"
+        else:
+            # Enforce allowed extension for overrides (preserve validated file_ext)
+            candidate_lower = candidate.lower()
+            if file_ext == ".osm.pbf":
+                if not candidate_lower.endswith(file_ext):
+                    candidate = f"{candidate}{file_ext}"
+            else:
+                if Path(candidate_lower).suffix != file_ext:
+                    candidate = f"{candidate}{file_ext}"
+            safe_filename = candidate
     else:
         # Use original filename or generate one
         original_name = file.filename or f"upload_{uuid.uuid4().hex[:8]}"

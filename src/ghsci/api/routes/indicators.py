@@ -1,7 +1,6 @@
 """Indicators API endpoints."""
 
 import logging
-import uuid
 from datetime import datetime, timezone
 from typing import List
 
@@ -14,12 +13,8 @@ from ghsci.api.models import (
     RunIndicatorRequest,
     RunIndicatorResponse,
 )
-
-# Import modules instead of symbols so tests can patch e.g. ghsci.api.services.jobs_store.JobStore
-from ghsci.api.services import jobs_store as jobs_store_module
 from ghsci.api.services.indicator_job_orchestrator import IndicatorJobOrchestrator
 from ghsci.api.services.indicators_service import IndicatorsService
-from ghsci.api.services.jobs_service import JobsService
 from ghsci.api.services.parameter_validator import ParameterValidator
 from ghsci.api.utils.serialization import stable_json_sha256
 

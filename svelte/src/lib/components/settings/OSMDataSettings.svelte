@@ -36,8 +36,8 @@
 	} = $props();
 
 	// Local state
-	let selectedType = $state<'service' | 'file'>(value?.type || 'service');
-	let serviceUrl = $state<'overpass' | 'osmnx'>(value?.service_url || 'overpass');
+	let selectedType = $state<'service' | 'file'>('service');
+	let serviceUrl = $state<'overpass' | 'osmnx'>('overpass');
 	let selectedFile = $state<File | null>(null);
 	let fileName = $state<string | undefined>(undefined);
 	let fileError = $state<string | null>(null);

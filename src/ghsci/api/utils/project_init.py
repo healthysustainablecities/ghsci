@@ -5,8 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict
 
-import yaml
-
 from ghsci.api.models import ProjectCreateRequest
 from ghsci.settings.config import RasterConfig
 from ghsci.utils.yaml_formatter import write_config_yaml

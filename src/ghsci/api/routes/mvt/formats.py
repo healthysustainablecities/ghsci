@@ -5,8 +5,7 @@ Supports GeoJSON, GeoJSONSeq (streaming), CSV, and Parquet output.
 """
 
 import json
-from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, Optional, Tuple
 
 import geopandas as gpd
 from fastapi.responses import StreamingResponse

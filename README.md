@@ -46,7 +46,7 @@ This is an in-development version of the GHSCI software.  It is not yet ready fo
    ```bash
    python -m uvicorn src.ghsci.api.server:app --host 0.0.0.0 --port 8000 --reload --lifespan on --timeout-keep-alive 2 --timeout-graceful-shutdown 10
    ```
-   
+
    - Press CTRL+C once to begin graceful shutdown (up to ~10s); press CTRL+C again to force quit.
    - Uvicorn uses `--timeout-graceful-shutdown` to cap the wait for open connections; combined with our lifespan cleanup and a short `--timeout-keep-alive`, shutdown should complete quickly even with SSE.
 
