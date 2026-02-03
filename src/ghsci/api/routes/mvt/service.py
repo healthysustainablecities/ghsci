@@ -9,7 +9,7 @@ import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import duckdb
 import geopandas as gpd
@@ -34,7 +34,6 @@ class MVTService:
 
         # Thread pool for blocking operations
         import multiprocessing
-        from concurrent.futures import ThreadPoolExecutor
 
         # Create our own thread pool (similar to vectors implementation but independent)
         max_workers = getattr(settings_mod.get_settings().core, "mvt_max_workers", 4)

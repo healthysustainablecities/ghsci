@@ -18,7 +18,6 @@ import pyarrow.parquet as pq
 from fastapi import HTTPException
 from pyproj import Transformer
 from shapely.geometry import box
-from shapely.geometry.base import BaseGeometry
 from shapely.ops import transform as shp_transform
 
 from .dependencies import get_pyogrio_module

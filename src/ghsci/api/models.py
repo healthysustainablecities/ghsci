@@ -47,11 +47,11 @@ class DatasetMetadata(BaseModel):
 """API models and data structures."""
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime
 from enum import Enum
-from typing import Any, Callable, Dict, List, Literal, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 import ghsci.settings as settings_mod
 
@@ -163,7 +163,7 @@ class RunIndicatorRequest(BaseModel):
     processing_crs: Optional[str] = None
     # Control deduplication behavior
     allow_duplicate: bool = Field(
-        default=True,
+        default=False,
         description="If True, creates new job even if identical parameters exist",
     )
     # Optional per-prerequisite specs (explicit inputs for prerequisite indicators)

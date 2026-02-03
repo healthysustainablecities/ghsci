@@ -39,13 +39,12 @@
 
 	// Local state for bounds inputs
 	// Initialize from value if it's a bounds variant, otherwise use defaults
-	const bounds = value?.type === 'bounds' ? value.bounds : undefined;
-	let minX = $state<number | undefined>(bounds?.[0]);
-	let minY = $state<number | undefined>(bounds?.[1]);
-	let maxX = $state<number | undefined>(bounds?.[2]);
-	let maxY = $state<number | undefined>(bounds?.[3]);
+	let minX = $state<number | undefined>(undefined);
+	let minY = $state<number | undefined>(undefined);
+	let maxX = $state<number | undefined>(undefined);
+	let maxY = $state<number | undefined>(undefined);
 
-	let crs = $state<string>(value?.crs || 'EPSG:4326');
+	let crs = $state<string>('EPSG:4326');
 
 	// Validation state
 	let validationError = $state<string | null>(null);
@@ -92,21 +91,25 @@
 	}
 
 	// Sync state from value prop when it changes externally
-	// $effect(() => {
-	// 	if (value && value.type === 'bounds' && value.bounds) {
-	// 		// Only update if values are actually different to prevent unnecessary updates
-	// 		if (minX !== value.bounds[0] || minY !== value.bounds[1] ||
-	// 			maxX !== value.bounds[2] || maxY !== value.bounds[3]) {
-	// 			minX = value.bounds[0];
-	// 			minY = value.bounds[1];
-	// 			maxX = value.bounds[2];
-	// 			maxY = value.bounds[3];
-	// 		}
-	// 		if (value.crs && crs !== value.crs) {
-	// 			crs = value.crs;
-	// 		}
-	// 	}
-	// });
+	$effect(() => {
+		if (value && value.type === 'bounds' && value.bounds) {
+			// Only update if values are actually different to prevent unnecessary updates
+			if (
+				minX !== value.bounds[0] ||
+				minY !== value.bounds[1] ||
+				maxX !== value.bounds[2] ||
+				maxY !== value.bounds[3]
+			) {
+				minX = value.bounds[0];
+				minY = value.bounds[1];
+				maxX = value.bounds[2];
+				maxY = value.bounds[3];
+			}
+			if (value.crs && crs !== value.crs) {
+				crs = value.crs;
+			}
+		}
+	});
 
 	// Validate and emit changes when bounds or CRS change
 	$effect(() => {

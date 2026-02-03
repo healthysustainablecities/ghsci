@@ -18,7 +18,6 @@ from ghsci.api.models import DatasetMetadata
 
 from .helpers import handle_service_error, resolve_crs_parameter, should_bypass_cache
 from .service import vector_tile_service
-from .utils import resolve_and_validate_path
 
 logger = logging.getLogger(__name__)
 

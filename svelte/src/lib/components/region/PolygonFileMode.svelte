@@ -18,7 +18,7 @@
 	let parseError = $state<string | null>(null);
 
 	// Local state for file path - initialized from value prop
-	let selectedFile = $state<string | null>(value?.type === 'file' ? value.file || null : null);
+	let selectedFile = $state<string | null>(null);
 
 	// Get project name from appState
 	let currentProject = $state<string | null>(null);

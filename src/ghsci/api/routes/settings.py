@@ -1,6 +1,5 @@
 """Settings API endpoints."""
 
-import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,12 +14,7 @@ from ghsci.api.models import SettingsResponse
 from ghsci.api.utils.serialization import stable_json_sha256
 from ghsci.settings import get_settings, reload_settings
 from ghsci.settings.config import UserConfig
-from ghsci.settings.loader import (
-    get_active_project,
-    get_config_path,
-    get_config_schema,
-    get_projects_root,
-)
+from ghsci.settings.loader import get_active_project, get_config_path, get_config_schema
 from ghsci.utils.yaml_formatter import format_config_yaml
 
 router = APIRouter()
@@ -163,7 +157,7 @@ async def update_settings(config_data: dict = Body(...)):
 
     try:
         # Filter out core directory fields that users shouldn't modify
-        core_fields = ["data_dir", "osm_dir", "population_dir"]
+        core_fields = ["data_dir", "osm_dir", "population_dir", "output_dir"]
         filtered_config = {k: v for k, v in config_data.items() if k not in core_fields}
 
         if len(filtered_config) != len(config_data):
@@ -337,8 +331,6 @@ async def update_settings(config_data: dict = Body(...)):
             status_code=400, detail=f"Invalid configuration:\n\n{error_detail}"
         )
     except Exception as e:
-        import traceback
-
         logger.error(
             f"Failed to update settings for project {active_project}",
             extra={"active_project": active_project, "error": str(e)},
@@ -466,8 +458,6 @@ async def update_settings_raw(payload: dict = Body(...)):
     except HTTPException:
         raise
     except Exception as e:
-        import traceback
-
         logger.error(
             f"Failed to write raw config.yaml for project {active_project}",
             extra={"active_project": active_project, "error": str(e)},

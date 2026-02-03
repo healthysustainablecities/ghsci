@@ -4,7 +4,6 @@ Supports COGs from local filesystem or S3/MinIO via s3:// URLs.
 Server-side colorization with perceptual colormaps (default: viridis).
 """
 
-import asyncio
 import base64
 import logging
 import os
@@ -14,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from typing import Dict, Literal, Optional, Tuple
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
 
 
 def decode_base64url(encoded: str) -> str:
@@ -320,6 +319,37 @@ def _get_global_rescale(url: str, ttl_seconds: int = 86400) -> Tuple[float, floa
     return vmin, vmax
 
 
+def _get_geographic_bounds(
+    reader: COGReader | Reader,
+) -> Tuple[float, float, float, float]:
+    """Return dataset bounds in EPSG:4326 when possible."""
+    # rio-tiler readers may expose geographic_bounds already
+    try:
+        geo = getattr(reader, "geographic_bounds", None)
+        if geo:
+            return float(geo[0]), float(geo[1]), float(geo[2]), float(geo[3])
+    except Exception:
+        pass
+
+    # Fallback: reproject bounds using rasterio if CRS is known
+    try:
+        from rasterio.warp import transform_bounds
+
+        ds = reader.dataset
+        if ds is not None and ds.crs is not None:
+            left, bottom, right, top = reader.bounds
+            west, south, east, north = transform_bounds(
+                ds.crs, "EPSG:4326", left, bottom, right, top, densify_pts=21
+            )
+            return float(west), float(south), float(east), float(north)
+    except Exception:
+        pass
+
+    # Last resort: return raw bounds
+    left, bottom, right, top = reader.bounds
+    return float(left), float(bottom), float(right), float(top)
+
+
 @router.get("/tilejson.json")
 def get_raster_tilejson(
     url: str = Query(..., description="Absolute file path to COG"),
@@ -342,7 +372,7 @@ def get_raster_tilejson(
     file_path = validate_file_path(url)
     url = str(file_path)
 
-    from urllib.parse import quote, urlencode
+    from urllib.parse import urlencode
 
     src = _to_local_path_if_static(url)
 
@@ -481,6 +511,10 @@ async def get_tile(
         "resampling": resampling,
         "reproject": reproject,
     }
+    # Include auto-rescale stats in the cache key/ETag to avoid stale colorization.
+    if rescale is None and auto_vmin is not None and auto_vmax is not None:
+        params["auto_vmin"] = float(auto_vmin)
+        params["auto_vmax"] = float(auto_vmax)
     cache_key, full_hash = build_key_with_full_hash(
         domain="tile_raster", params=params, version="1"
     )
@@ -716,7 +750,7 @@ def get_bounds(url: str = Query(..., description="Absolute file path to COG")):
     try:
         try:
             with COGReader(src) as cog:
-                left, bottom, right, top = cog.bounds
+                left, bottom, right, top = _get_geographic_bounds(cog)
         except Exception as e:
             logger.warning(
                 "COGReader bounds failed for %s; falling back to Reader. Error: %s",
@@ -724,7 +758,7 @@ def get_bounds(url: str = Query(..., description="Absolute file path to COG")):
                 e,
             )
             with Reader(src) as cog:
-                left, bottom, right, top = cog.bounds
+                left, bottom, right, top = _get_geographic_bounds(cog)
         return {"west": left, "south": bottom, "east": right, "north": top}
     except Exception as exc:
         raise HTTPException(

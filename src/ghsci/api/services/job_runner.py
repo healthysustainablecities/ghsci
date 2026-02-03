@@ -223,14 +223,11 @@ class JobRunner:
 
     async def _worker(self, worker_id: int) -> None:
         logger.info("Job worker %s started", worker_id, extra={"worker_id": worker_id})
-        current_job: Optional[_Job] = None
         current_task: Optional[asyncio.Task] = None
 
         try:
             while True:
                 job = await self._queue.get()
-                current_job = job
-
                 if job.job_id in self._pre_cancelled:
                     self._pre_cancelled.discard(job.job_id)
                     logger.info(
@@ -239,7 +236,6 @@ class JobRunner:
                         extra={"job_id": job.job_id},
                     )
                     self._queue.task_done()
-                    current_job = None
                     continue
 
                 # Track running task
@@ -268,8 +264,6 @@ class JobRunner:
                         self._running.pop(job.job_id, None)
                     self._queue.task_done()
                     current_task = None
-                    current_job = None
-
         except asyncio.CancelledError:
             # Worker-level cancellation: ensure in-flight job is cancelled and awaited
             if current_task and not current_task.done():
@@ -290,7 +284,7 @@ class JobRunner:
     ) -> None:
         """Execute a single job with validation and consistent failure reporting."""
         try:
-            request = RunIndicatorRequest.model_validate(request_dict)
+            RunIndicatorRequest.model_validate(request_dict)
         except Exception:
             logger.exception(
                 "Job %s invalid request payload", job_id, extra={"job_id": job_id}

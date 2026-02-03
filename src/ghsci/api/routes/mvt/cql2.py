@@ -5,7 +5,7 @@ Adapted from fast-geoparquet-features patterns.
 """
 
 import re
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 
 class CQL2Parser:

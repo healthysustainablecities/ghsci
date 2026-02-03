@@ -44,14 +44,12 @@ class ProjectsService:
         try:
             core = CoreConfig()
             # Simple health check - try to execute a lightweight query
-            result = execute_read("SELECT 1")
+            execute_read("SELECT 1")
             self._logger.debug(
                 f"DB connection healthy for projects (URL: {core.db_url})"
             )
             return True
         except Exception as e:
-            import os
-
             self._logger.error(
                 f"Database connection health check failed for projects. URL: {CoreConfig().db_url}. Error: {e}"
             )
@@ -271,8 +269,6 @@ class ProjectsService:
         updated_tags = update.tags if update.tags is not None else existing.tags
         updated_metadata = ensure_jsonable(update.metadata or existing.metadata)
         updated_parameters = ensure_jsonable(update.parameters or existing.parameters)
-        updated_modified_at = datetime.now(timezone.utc)
-
         safe_metadata = json.dumps(updated_metadata)
         safe_parameters = json.dumps(updated_parameters)
         safe_tags = json.dumps(updated_tags)
@@ -328,8 +324,6 @@ class ProjectsService:
 
         def convert_value(value):
             """Convert pandas types to Python types."""
-            from datetime import datetime, timezone
-
             import numpy as np
             import pandas as pd
 
@@ -392,7 +386,6 @@ class ProjectsService:
     # ---------------- Health & Listing ----------------
     def _compute_health(self, name: str) -> str:
         from ghsci.settings.loader import get_projects_root
-        from ghsci.utils.paths import project_relative
 
         try:
             root = get_projects_root()

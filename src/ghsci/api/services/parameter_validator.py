@@ -2,7 +2,7 @@
 
 import logging
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from ghsci.api.exceptions import ValidationError
 from ghsci.api.models import ParameterSchema
