@@ -1,11 +1,21 @@
 """FastAPI application factory.
 
-Tests construct the app explicitly with an in-memory backend; production
-entry point passes whichever backend the deployment configures.
+Two entry points:
+
+- ``create_app(backend, *, cors=None)`` — explicit backend; used by
+  tests (which pass ``MemoryBackend()``) and by anywhere that needs
+  fine control over the storage handle.
+- ``create_app_from_deployment(deployment=None)`` — production path.
+  Constructs a ``StorageManager``, opens the global backend
+  (``DuckdbBackend`` when ``DeploymentConfig.storage.backend ==
+  'duckdb'``), and registers a FastAPI lifespan handler that closes
+  the backend on shutdown.
 """
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI
@@ -33,12 +43,13 @@ from ghsci.api.pagination import (
 from ghsci.api.routes.catalog import router as catalog_router
 from ghsci.api.routes.config import router as config_router
 from ghsci.api.routes.projects import router as projects_router
-from ghsci.settings.deployment import CorsSettings
+from ghsci.settings.deployment import CorsSettings, DeploymentConfig
 from ghsci.settings.serialization import YamlParseError
 from ghsci.storage.interfaces.project_config import (
     UnknownProjectError,
     UnknownSnapshotError,
 )
+from ghsci.storage.manager import StorageManager
 
 _DEFAULT_CORS = CorsSettings()
 _ALLOW_HEADERS = [
@@ -109,4 +120,38 @@ def create_app(backend: Any, *, cors: CorsSettings | None = None) -> FastAPI:
     app.include_router(projects_router)
     app.include_router(catalog_router)
     app.include_router(config_router)
+    return app
+
+
+def create_app_from_deployment(
+    deployment: DeploymentConfig | None = None,
+    *,
+    cors: CorsSettings | None = None,
+) -> FastAPI:
+    """Production entry point — builds a StorageManager + lifespan-managed backend.
+
+    The ``DeploymentConfig.storage.backend`` setting selects the
+    backend; default ``duckdb`` opens the global DuckDB file under
+    ``DeploymentConfig.storage.global_db_path`` and applies the v1
+    migrations on construction.
+    """
+
+    deployment = deployment or DeploymentConfig()
+    manager = StorageManager(deployment=deployment)
+    backend = manager.open_global_backend()
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            close = getattr(backend, "close", None)
+            if callable(close):
+                close()
+
+    cors_settings = cors if cors is not None else deployment.cors
+    app = create_app(backend, cors=cors_settings)
+    app.router.lifespan_context = _lifespan
+    app.state.deployment = deployment
+    app.state.storage_manager = manager
     return app

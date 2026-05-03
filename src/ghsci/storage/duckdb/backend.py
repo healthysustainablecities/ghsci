@@ -14,6 +14,7 @@ per ``project_id`` to enforce DuckDB's single-writer semantics.
 
 from __future__ import annotations
 
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -25,10 +26,12 @@ from ghsci.storage.duckdb.migrations import MigrationRunner
 from ghsci.storage.duckdb.project_config import DuckdbProjectConfigRepository
 from ghsci.storage.ids import ProjectId
 
-# Locate migration roots relative to the repo root.
-_REPO_ROOT = Path(__file__).resolve().parents[4]
-_GLOBAL_MIGRATIONS = _REPO_ROOT / "migrations" / "v1" / "global"
-_PROJECT_MIGRATIONS = _REPO_ROOT / "migrations" / "v1" / "project"
+# Migrations ship as package data (per pyproject's
+# tool.setuptools.package-data). Resolve via importlib.resources so the
+# path is correct in both editable installs and wheel installs.
+_PACKAGE_ROOT = resources.files("ghsci")
+_GLOBAL_MIGRATIONS = Path(str(_PACKAGE_ROOT / "migrations" / "v1" / "global"))
+_PROJECT_MIGRATIONS = Path(str(_PACKAGE_ROOT / "migrations" / "v1" / "project"))
 
 
 def _resolve_global_path(deployment: DeploymentConfig) -> Path:
@@ -137,6 +140,23 @@ class DuckdbBackend:
             backend._con.close()  # noqa: SLF001 — internal cleanup
         self._project_backends.clear()
         self._global_con.close()
+
+    # Context-manager + best-effort __del__ safety net so a forgotten
+    # close() doesn't leak DuckDB file handles in long-running
+    # processes (FastAPI lifespan, scripts, tests).
+    def __enter__(self) -> DuckdbBackend:
+        return self
+
+    def __exit__(self, *_exc_info: Any) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            # __del__ must never raise; the connection may already be
+            # gone if Python is shutting down.
+            pass
 
 
 __all__ = ["DuckdbBackend", "DuckdbProjectBackend"]

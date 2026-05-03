@@ -8,6 +8,7 @@ M4's storage adapter and M5's loaders depend on.
 
 from __future__ import annotations
 
+from importlib import resources
 from pathlib import Path
 
 import duckdb
@@ -15,9 +16,9 @@ import pytest
 
 from ghsci.storage.duckdb.migrations import MigrationRunner
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-_GLOBAL_MIGRATIONS = _REPO_ROOT / "migrations" / "v1" / "global"
-_PROJECT_MIGRATIONS = _REPO_ROOT / "migrations" / "v1" / "project"
+_PACKAGE_ROOT = resources.files("ghsci")
+_GLOBAL_MIGRATIONS = Path(str(_PACKAGE_ROOT / "migrations" / "v1" / "global"))
+_PROJECT_MIGRATIONS = Path(str(_PACKAGE_ROOT / "migrations" / "v1" / "project"))
 
 
 # ---- Expected inventory --------------------------------------------
@@ -731,8 +732,8 @@ def test_schema_baseline_diff() -> None:
     """
 
     con = duckdb.connect(":memory:")
-    MigrationRunner(con).apply_directory(_REPO_ROOT / "migrations" / "v1" / "global")
-    MigrationRunner(con).apply_directory(_REPO_ROOT / "migrations" / "v1" / "project")
+    MigrationRunner(con).apply_directory(_GLOBAL_MIGRATIONS)
+    MigrationRunner(con).apply_directory(_PROJECT_MIGRATIONS)
 
     live = _render_schema_snapshot(con)
     baseline = _SCHEMA_BASELINE.read_text()
