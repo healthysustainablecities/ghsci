@@ -11,11 +11,12 @@ import json
 from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from ghsci.catalog.resolution import ResolvedSource, resolve_source_selection
 from ghsci.settings import ProjectConfig
 from ghsci.settings.sources import SourceSelection
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
     ProjectRecord,
@@ -63,13 +64,15 @@ class InMemoryProjectConfigRepository:
     """Simple dict-backed implementation of ``ProjectConfigRepository``."""
 
     def __init__(self) -> None:
-        self._projects: dict[UUID, ProjectRecord] = {}
-        self._snapshots: dict[UUID, ConfigSnapshot] = {}
-        self._by_project: dict[UUID, list[UUID]] = defaultdict(list)
-        self._by_hash: dict[tuple[UUID, str], UUID] = {}
-        self._versions: dict[UUID, int] = defaultdict(int)
+        self._projects: dict[ProjectId, ProjectRecord] = {}
+        self._snapshots: dict[ConfigSnapshotId, ConfigSnapshot] = {}
+        self._by_project: dict[ProjectId, list[ConfigSnapshotId]] = defaultdict(list)
+        self._by_hash: dict[tuple[ProjectId, str], ConfigSnapshotId] = {}
+        self._versions: dict[ProjectId, int] = defaultdict(int)
 
-    def save_intent(self, project_id: UUID, config: ProjectConfig) -> ProjectRecord:
+    def save_intent(
+        self, project_id: ProjectId, config: ProjectConfig
+    ) -> ProjectRecord:
         existing = self._projects.get(project_id)
         if existing is None:
             record = ProjectRecord(
@@ -87,7 +90,7 @@ class InMemoryProjectConfigRepository:
 
     def create_snapshot(
         self,
-        project_id: UUID,
+        project_id: ProjectId,
         config: ProjectConfig,
         *,
         source: SnapshotSource,
@@ -105,7 +108,7 @@ class InMemoryProjectConfigRepository:
         resolved_sources_json = _resolve_sources(config)
         self._versions[project_id] += 1
         snapshot = ConfigSnapshot(
-            id=uuid4(),
+            id=ConfigSnapshotId(uuid4()),
             project_id=project_id,
             config_version=self._versions[project_id],
             config_hash=config_hash,
@@ -121,13 +124,13 @@ class InMemoryProjectConfigRepository:
         self._by_hash[(project_id, config_hash)] = snapshot.id
         return snapshot
 
-    def get_snapshot(self, snapshot_id: UUID) -> ConfigSnapshot:
+    def get_snapshot(self, snapshot_id: ConfigSnapshotId) -> ConfigSnapshot:
         try:
             return self._snapshots[snapshot_id]
         except KeyError as exc:
             raise UnknownSnapshotError(str(snapshot_id)) from exc
 
-    def list_snapshots(self, project_id: UUID) -> list[ConfigSnapshot]:
+    def list_snapshots(self, project_id: ProjectId) -> list[ConfigSnapshot]:
         ids = self._by_project.get(project_id, [])
         return [self._snapshots[i] for i in reversed(ids)]
 

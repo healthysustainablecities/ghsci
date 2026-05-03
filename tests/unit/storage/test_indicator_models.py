@@ -14,6 +14,7 @@ from ghsci.storage.ids import (
     FileAssetId,
     IndicatorResultSetId,
     ProjectId,
+    ReportRunId,
     ScenarioDeltaId,
     ScenarioId,
     TaskId,
@@ -140,9 +141,8 @@ def _report_def() -> ReportDefinitionRow:
 
 def _report_run() -> ReportRunRow:
     return ReportRunRow(
-        id=uuid4(),  # type: ignore[arg-type]
+        id=ReportRunId(uuid4()),
         report_slug="policy_report",
-        project_id=ProjectId(uuid4()),
         task_id=TaskId(uuid4()),
         config_snapshot_id=ConfigSnapshotId(uuid4()),
         language="en",
@@ -205,7 +205,6 @@ def test_catalog_manifest_round_trip() -> None:
 def test_serving_rows_round_trip() -> None:
     feature = ServingFeatureRow(
         feature_id=FeatureId(uuid4()),
-        project_id=ProjectId(uuid4()),
         type_slug="grid_cell",
         geometry_wkb_hex="0103000000",
     )

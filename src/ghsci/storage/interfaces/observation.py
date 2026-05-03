@@ -107,12 +107,17 @@ class ObservationRepository(Protocol):
         self,
         *,
         attribute_key: str,
-        feature_type_slug: str | None = None,
+        feature_type_slug: str,
         scenario_id: ScenarioId | None = None,
         limit: int | None = None,
         cursor: str | None = None,
     ) -> list[ObservationRow]:
-        """Paginated, scenario-aware read of current observations."""
+        """Paginated, scenario-aware read of current observations.
+
+        ``feature_type_slug`` is required (per
+        ``03_STORAGE_ABSTRACTION.md``) so the partial-unique current-row
+        index can be used for fast lookup.
+        """
 
     def list_for_feature(
         self,

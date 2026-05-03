@@ -35,6 +35,7 @@ from ghsci.api.pagination import (
 )
 from ghsci.code_version import code_version
 from ghsci.settings.serialization import project_config_json_to_yaml
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import ConfigSnapshot
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
@@ -67,7 +68,7 @@ async def save_intent(
     request: Request,
 ) -> SaveIntentResponse:
     config = await parse_project_config(request)
-    record = repo.save_intent(project_id, config)
+    record = repo.save_intent(ProjectId(project_id), config)
     return SaveIntentResponse(
         project_id=record.id,
         codename=record.codename,
@@ -120,9 +121,12 @@ async def apply(
         # Save intent so apply against an unknown project becomes a
         # save + snapshot in one call. M5 splits the snapshot creation
         # from the actual run dispatch.
-        repo.save_intent(project_id, config)
+        repo.save_intent(ProjectId(project_id), config)
         snapshot = repo.create_snapshot(
-            project_id, config, source="api", code_version=code_version()
+            ProjectId(project_id),
+            config,
+            source="api",
+            code_version=code_version(),
         )
     except Exception:
         if cache_key is not None:
@@ -183,7 +187,7 @@ def list_snapshots(
     limit: int = Query(default=50, ge=1, le=200),
     page_token: str | None = Query(default=None),
 ) -> PageEnvelope[SnapshotSummary]:
-    snapshots = repo.list_snapshots(project_id)  # newest-first
+    snapshots = repo.list_snapshots(ProjectId(project_id))  # newest-first
 
     start = 0
     if page_token is not None:
@@ -224,7 +228,7 @@ def get_snapshot(
     repo: ProjectConfigRepoDep,
     request: Request,
 ) -> Response:
-    snapshot = repo.get_snapshot(snapshot_id)
+    snapshot = repo.get_snapshot(ConfigSnapshotId(snapshot_id))
     if snapshot.project_id != project_id:
         # Snapshot exists but belongs to a different project; surface as
         # 404 to avoid leaking cross-project ids via timing.

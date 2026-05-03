@@ -1,28 +1,33 @@
-"""``StorageManager`` — backend selection + connection lifecycle.
+"""``StorageManager`` — backend selection + per-project handle lifecycle.
 
-Per ``docs/architecture/03_STORAGE_ABSTRACTION.md`` "Storage manager":
-this is the only place that knows whether the project is using the
-in-memory backend (M0+, used by tests), DuckDB (M4), or PostgreSQL
-(future). Application code receives a backend handle (memory in M0;
-``DuckdbBackend`` in M4) and reaches for repository ports through it.
+Per ``docs/architecture/03_STORAGE_ABSTRACTION.md`` and
+``02_DATABASE_ARCHITECTURE.md``: the v1 storage surface is split into
+two tiers — one global handle for ``projects`` /
+``project_config_snapshot`` / ``runs`` / ``tasks``, and a per-project
+handle (one DuckDB file per project) for every ``catalog.*`` /
+``curated.*`` / ``serving.*`` table. The storage manager is the only
+place that knows whether the project is using the in-memory backend
+(M0+, used by tests), DuckDB (M4), or PostgreSQL (future).
 
 M2 ships only the in-memory backend wiring; the DuckDB connection
 lifecycle (load spatial extension, pragma defaults, single-writer
-enforcement) lands in M4 alongside ``src/ghsci/storage/duckdb/``.
+enforcement, one connection cache per project_id) lands in M4
+alongside ``src/ghsci/storage/duckdb/``.
 """
 
 from __future__ import annotations
 
-from typing import Any
-
 from ghsci.settings.deployment import DeploymentConfig, StorageSettings
-from ghsci.storage.memory import MemoryBackend
+from ghsci.storage.ids import ProjectId
+from ghsci.storage.memory import MemoryBackend, MemoryProjectBackend
+
+__all__ = ["StorageManager"]
 
 
 class StorageManager:
-    """Builds the backend handle a process should use.
+    """Builds backend handles for global + per-project tiers.
 
-    Single-process / single-machine in v1. M6 may add a process-pool
+    Single-process / single-machine in v1. M6 may add a process-pool-
     aware variant when the orchestrator's worker pool comes online.
     """
 
@@ -34,18 +39,31 @@ class StorageManager:
         self._settings: StorageSettings = (
             deployment.storage if deployment is not None else StorageSettings()
         )
+        self._global_backend: MemoryBackend | None = None
 
     @property
     def backend_kind(self) -> str:
         return self._settings.backend
 
-    def open_backend(self) -> Any:
-        """Return the backend handle the rest of the app uses.
+    def open_global_backend(self) -> MemoryBackend:
+        """Return the global tier handle (process-singleton).
 
-        M2 ships the in-memory backend regardless of
-        ``DeploymentConfig.storage.backend``; M4 wires
-        ``src/ghsci/storage/duckdb/DuckdbBackend`` (and selects
-        between the two on ``self.backend_kind``).
+        Owns the ``projects`` / ``project_config_snapshot`` / runs /
+        tasks tables. Only one global backend exists per process.
         """
 
-        return MemoryBackend()
+        if self._global_backend is None:
+            self._global_backend = MemoryBackend()
+        return self._global_backend
+
+    def open_project_backend(self, project_id: ProjectId) -> MemoryProjectBackend:
+        """Return a per-project handle scoped to ``project_id``.
+
+        M2 returns a fresh ``MemoryProjectBackend`` per call (in-memory
+        bookkeeping is process-global; the project_id parameter is
+        bookkeeping for future-DuckDB use). M4 caches one handle per
+        ``project_id`` keyed to the project's DuckDB file and enforces
+        single-writer semantics.
+        """
+
+        return self.open_global_backend().open_project_backend(project_id)

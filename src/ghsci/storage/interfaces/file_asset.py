@@ -2,7 +2,8 @@
 
 Registers durable files (Raw, Standardized, materialization, report
 output). Files are assets, not canonical results; see
-``06_CANONICAL_DATA_MODEL.md`` `catalog.file_asset`.
+``06_CANONICAL_DATA_MODEL.md`` ``catalog.file_asset``. Backend handle
+is project-scoped; ``project_id`` is not a method parameter.
 """
 
 from __future__ import annotations
@@ -12,12 +13,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.storage.ids import (
-    DataSourceId,
-    FileAssetId,
-    IngestionRunId,
-    ProjectId,
-)
+from ghsci.storage.ids import DataSourceId, FileAssetId, IngestionRunId
 
 # The four medallion zones plus reporting output, per
 # 05_DATA_PIPELINE.md.
@@ -30,7 +26,6 @@ class FileAssetRow(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: FileAssetId
-    project_id: ProjectId
     source_id: DataSourceId | None = None
     ingestion_run_id: IngestionRunId | None = None
     zone: FileAssetZone
@@ -51,7 +46,6 @@ class FileAssetRepository(Protocol):
     def register_file_asset(
         self,
         *,
-        project_id: ProjectId,
         source_id: DataSourceId | None,
         ingestion_run_id: IngestionRunId | None,
         zone: FileAssetZone,
@@ -64,7 +58,7 @@ class FileAssetRepository(Protocol):
         size_bytes: int | None = None,
         metadata_json: dict[str, Any] | None = None,
     ) -> FileAssetRow:
-        """Idempotent on ``(project_id, storage_uri)``."""
+        """Idempotent on ``storage_uri``."""
 
     def get(self, asset_id: FileAssetId) -> FileAssetRow:
         """Single-row fetch. Raises ``NotFoundError``."""

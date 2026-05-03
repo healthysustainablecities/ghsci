@@ -1,4 +1,10 @@
-"""``curated.feature`` writes + scenario-aware reads."""
+"""``curated.feature`` writes + scenario-aware reads.
+
+Per ``docs/architecture/06_CANONICAL_DATA_MODEL.md`` ``curated.feature``.
+This is per-project canonical state — the backend handle is itself
+project-scoped (see ``StorageManager.open_project_backend``), so no
+``project_id`` parameter appears on individual methods.
+"""
 
 from __future__ import annotations
 
@@ -13,7 +19,6 @@ from ghsci.storage.ids import (
     FeatureId,
     FeatureTypeId,
     IngestionRunId,
-    ProjectId,
     ScenarioId,
 )
 
@@ -29,7 +34,6 @@ class FeatureRow(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: FeatureId
-    project_id: ProjectId
     feature_type_id: FeatureTypeId
     type_slug: str
     source_id: DataSourceId
@@ -65,7 +69,6 @@ class FeatureRepository(Protocol):
 
     def bulk_insert_features(
         self,
-        project_id: ProjectId,
         features: Iterable[FeatureWrite],
     ) -> list[FeatureRow]:
         """Insert + retire-current in one transaction.
@@ -76,13 +79,17 @@ class FeatureRepository(Protocol):
         forbidden — this method is the only legal write path.
         """
 
-    def get(self, feature_id: FeatureId) -> FeatureRow:
-        """Single-row fetch. Raises ``NotFoundError``."""
+    def get(
+        self,
+        feature_id: FeatureId,
+        *,
+        scenario_id: ScenarioId | None = None,
+    ) -> FeatureRow:
+        """Single-row scenario-aware fetch. Raises ``NotFoundError``."""
 
     def list_current_features(
         self,
         *,
-        project_id: ProjectId,
         feature_type_slug: str | None = None,
         scenario_id: ScenarioId | None = None,
         limit: int | None = None,

@@ -138,10 +138,14 @@ class FeatureRelationshipRepository(Protocol):
         self,
         *,
         relationship_kind: RelationshipKind,
-        child_type_slug: str | None = None,
+        child_type_slug: str,
         scenario_id: ScenarioId | None = None,
     ) -> list[RelationshipRow]:
-        """Bulk-of-kind read; useful for catalog audit + sync."""
+        """Bulk-of-kind read; useful for catalog audit + sync.
+
+        ``child_type_slug`` is required (per
+        ``03_STORAGE_ABSTRACTION.md``).
+        """
 
 
 __all__ = [
