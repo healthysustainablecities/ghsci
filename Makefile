@@ -4,7 +4,7 @@
 
 .PHONY: help
 .PHONY: test-decorator test-unit test-contract test-integration test-e2e
-.PHONY: test-fast test-pre-merge test-all test-perf
+.PHONY: test-fast test-pre-merge test-all test-perf test-migrations
 .PHONY: lint type-check install-dev
 
 help:
@@ -44,6 +44,11 @@ test-e2e:
 
 test-perf:
 	pytest -q -m performance
+
+# Apply v1 migrations to a fresh in-memory DuckDB and run the schema-
+# invariants suite. Acceptance gate for M3.
+test-migrations:
+	pytest -q tests/contract/duckdb tests/unit/storage/test_migration_runner.py
 
 test-performance: test-perf
 
