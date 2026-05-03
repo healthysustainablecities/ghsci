@@ -1,0 +1,21 @@
+"""DuckDB storage adapter (M4) and migration runner (M3).
+
+Per ``docs/architecture/02_DATABASE_ARCHITECTURE.md`` "DuckDB
+requirements (v1)": this is the only directory legally permitted to
+``import duckdb`` (enforced by the ruff TID251 banned-import rule
+configured in ``pyproject.toml``). Domain code talks to repositories
+via the Protocols in ``ghsci.storage.interfaces``; only the adapter
+inside this package touches the DuckDB driver directly.
+"""
+
+from ghsci.storage.duckdb.migrations import (
+    MigrationChecksumMismatch,
+    MigrationError,
+    MigrationRunner,
+)
+
+__all__ = [
+    "MigrationChecksumMismatch",
+    "MigrationError",
+    "MigrationRunner",
+]
