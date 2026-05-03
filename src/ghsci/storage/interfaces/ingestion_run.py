@@ -1,0 +1,108 @@
+"""``IngestionRunRepository`` — ``catalog.ingestion_run`` lifecycle.
+
+Owns one row per loader-step attempt with idempotency-key uniqueness
+guard per ``06_CANONICAL_DATA_MODEL.md`` "Ingestion idempotency".
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict
+
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    DataSourceId,
+    IngestionRunId,
+    ProjectId,
+    RunId,
+)
+
+IngestionStatus = Literal["running", "succeeded", "failed", "cancelled"]
+
+
+class IngestionRunRow(BaseModel):
+    """One row from ``catalog.ingestion_run``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: IngestionRunId
+    project_id: ProjectId
+    source_id: DataSourceId
+    orchestrator: str
+    orchestrator_run_id: RunId
+    transformation_step: str
+    code_version: str
+    idempotency_key: str
+    source_content_sha256: str | None = None
+    status: IngestionStatus
+    started_at: datetime
+    completed_at: datetime | None = None
+    parameters_json: dict[str, Any] = {}
+    details_json: dict[str, Any] = {}
+    error: str | None = None
+    config_snapshot_id: ConfigSnapshotId
+
+
+class IngestionRunRepository(Protocol):
+    """Lifecycle for ``catalog.ingestion_run``."""
+
+    def start_run(
+        self,
+        *,
+        project_id: ProjectId,
+        source_id: DataSourceId,
+        orchestrator: str,
+        orchestrator_run_id: RunId,
+        transformation_step: str,
+        code_version: str,
+        idempotency_key: str,
+        source_content_sha256: str | None,
+        parameters_json: dict[str, Any],
+        config_snapshot_id: ConfigSnapshotId,
+    ) -> IngestionRunRow:
+        """Reserve a ``running`` row.
+
+        Raises ``DuplicateIngestionError`` if a ``running`` or
+        ``succeeded`` row already exists for ``idempotency_key``. The
+        pipeline translates that into a "reuse" decision (return the
+        existing row, or wait for the running one).
+        """
+
+    def complete_run(
+        self,
+        run_id: IngestionRunId,
+        *,
+        status: Literal["succeeded", "failed", "cancelled"],
+        completed_at: datetime,
+        details_json: dict[str, Any] | None = None,
+        error: str | None = None,
+    ) -> IngestionRunRow:
+        """Atomically transition the row out of ``running``.
+
+        Quarantine writes happen inside the same transaction (per
+        the architecture doc) so a failed promote leaves the run
+        and quarantine rows mutually consistent.
+        """
+
+    def get(self, run_id: IngestionRunId) -> IngestionRunRow:
+        """Single-row fetch. Raises ``NotFoundError``."""
+
+    def find_by_idempotency_key(self, idempotency_key: str) -> IngestionRunRow | None:
+        """Returns the active ``running``/``succeeded`` row, if any."""
+
+    def list_by_source(
+        self,
+        source_id: DataSourceId,
+        *,
+        status: IngestionStatus | None = None,
+    ) -> list[IngestionRunRow]:
+        """History for a single source, newest-first."""
+
+
+__all__ = [
+    "IngestionRunRepository",
+    "IngestionRunRow",
+    "IngestionStatus",
+]

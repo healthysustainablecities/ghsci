@@ -1,0 +1,161 @@
+"""``IndicatorResultRepository`` — result_set + result rows + duplicate guard."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import datetime
+from typing import Any, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, model_validator
+
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    FeatureId,
+    IndicatorResultSetId,
+    IngestionRunId,
+    ScenarioId,
+    TaskId,
+)
+from ghsci.storage.interfaces.observation import QualityFlag, ValueType
+
+IndicatorRunStatus = Literal["running", "succeeded", "failed", "stale", "cancelled"]
+
+
+class IndicatorResultSetRow(BaseModel):
+    """One row from ``curated.indicator_result_set``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: IndicatorResultSetId
+    indicator_slug: str
+    task_id: TaskId
+    scenario_id: ScenarioId | None = None
+    source_ingestion_run_id: IngestionRunId | None = None
+    config_snapshot_id: ConfigSnapshotId
+    parameters_hash: str
+    parameters_json: dict[str, Any] = {}
+    input_fingerprint: str
+    code_version: str
+    status: IndicatorRunStatus
+    lineage_json: dict[str, Any] = {}
+    created_at: datetime
+    completed_at: datetime | None = None
+
+
+class IndicatorResultRow(BaseModel):
+    """One row from ``curated.indicator_result``.
+
+    Carries the value-column-union invariant per
+    ``06_CANONICAL_DATA_MODEL.md``: exactly one of
+    ``value_numeric``/``value_text``/``value_json`` is populated unless
+    ``quality_flag='null'``.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    result_set_id: IndicatorResultSetId
+    feature_id: FeatureId
+    value_type: ValueType
+    value_numeric: float | None = None
+    value_text: str | None = None
+    value_json: dict[str, Any] | list[Any] | None = None
+    unit: str | None = None
+    quality_flag: QualityFlag = "ok"
+    confidence: float | None = None
+    status: Literal["ok", "stale", "superseded"] = "ok"
+    lineage_json: dict[str, Any] = {}
+    computed_at: datetime
+
+    @model_validator(mode="after")
+    def _exactly_one_value(self) -> IndicatorResultRow:
+        populated = [
+            v
+            for v in (self.value_numeric, self.value_text, self.value_json)
+            if v is not None
+        ]
+        if self.quality_flag == "null":
+            return self
+        if len(populated) != 1:
+            raise ValueError(
+                "exactly one of value_numeric / value_text / value_json must "
+                "be populated (quality_flag='null' encodes the no-value case)"
+            )
+        return self
+
+
+class IndicatorResultRepository(Protocol):
+    """Result-set lifecycle + bulk write of result rows."""
+
+    def open_result_set(
+        self,
+        *,
+        indicator_slug: str,
+        task_id: TaskId,
+        scenario_id: ScenarioId | None,
+        config_snapshot_id: ConfigSnapshotId,
+        parameters_hash: str,
+        parameters_json: dict[str, Any],
+        input_fingerprint: str,
+        code_version: str,
+        source_ingestion_run_id: IngestionRunId | None = None,
+        lineage_json: dict[str, Any] | None = None,
+    ) -> IndicatorResultSetRow:
+        """Reserve a ``running`` result_set.
+
+        Raises ``DuplicateRunError`` if a ``running`` or ``succeeded``
+        row already exists for
+        ``(indicator_slug, input_fingerprint, scenario_id)``.
+        """
+
+    def write_results(
+        self,
+        result_set_id: IndicatorResultSetId,
+        rows: Iterable[IndicatorResultRow],
+    ) -> int:
+        """Bulk-insert result rows under one result_set.
+
+        Atomic with the result_set status update if the caller is
+        inside a repository transaction; otherwise atomic per call.
+        Returns the row count written.
+        """
+
+    def complete_result_set(
+        self,
+        result_set_id: IndicatorResultSetId,
+        *,
+        status: Literal["succeeded", "failed", "cancelled"],
+        completed_at: datetime,
+        lineage_json: dict[str, Any] | None = None,
+    ) -> IndicatorResultSetRow:
+        """Atomic transition out of ``running``."""
+
+    def get_result_set(
+        self, result_set_id: IndicatorResultSetId
+    ) -> IndicatorResultSetRow:
+        """Single-row fetch. Raises ``NotFoundError``."""
+
+    def find_active_result_set(
+        self,
+        *,
+        indicator_slug: str,
+        input_fingerprint: str,
+        scenario_id: ScenarioId | None,
+    ) -> IndicatorResultSetRow | None:
+        """Returns the active ``running``/``succeeded`` row, if any."""
+
+    def list_results(
+        self,
+        result_set_id: IndicatorResultSetId,
+        *,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> list[IndicatorResultRow]:
+        """Paginated read of one result_set's rows."""
+
+
+__all__ = [
+    "IndicatorResultRepository",
+    "IndicatorResultRow",
+    "IndicatorResultSetRow",
+    "IndicatorRunStatus",
+]
