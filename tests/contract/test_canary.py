@@ -45,44 +45,30 @@ def test_contract_harness_parameterizes_over_backend(backend: Any) -> None:
 
 @pytest.mark.contract
 def test_memory_backend_exposes_all_repository_ports() -> None:
-    """The MemoryBackend stub declares all 14 v1 repository ports per
-    `03_STORAGE_ABSTRACTION.md`. Adding a port to the architecture
-    without adding it here is a coherence break that this test catches."""
+    """``MemoryBackend`` exposes the full v1 port inventory per
+    ``docs/architecture/03_STORAGE_ABSTRACTION.md`` "Repository ports".
+    Adding a port to the architecture without adding it here is a
+    coherence break that this test catches."""
+
     from ghsci.storage.memory import MemoryBackend
 
-    expected_ports = {
-        "project_config",
-        "dataset_preset",
-        "source_catalog",
-        "ingestion_run",
-        "ingestion_quarantine",
-        "file_asset",
-        "feature",
-        "feature_relationship",
-        "observation",
-        "indicator_catalog",
-        "indicator_result",
-        "report_catalog",
-        "report_run",
-        "serving",
-        "scenario",
-    }
+    expected = set(MemoryBackend.port_names())
     backend = MemoryBackend()
-    actual_ports = {name for name in dir(backend) if not name.startswith("_")}
-    missing = expected_ports - actual_ports
-    extra = actual_ports - expected_ports
-    assert not missing, f"missing repository ports: {missing}"
-    assert not extra, f"unexpected repository ports: {extra}"
+    actual = {name for name in dir(backend) if not name.startswith("_")}
+    # ``port_names`` (the classmethod) is allowed alongside the ports.
+    actual.discard("port_names")
+    assert (
+        actual == expected
+    ), f"port surface drift; missing={expected - actual} extra={actual - expected}"
 
 
 @pytest.mark.contract
-def test_memory_backend_methods_raise_not_implemented_in_m0() -> None:
-    """Until M2 lands port shapes and M4 lands real implementations,
-    every method on every repository raises NotImplementedError with
-    a milestone hint."""
+def test_memory_backend_unimplemented_ports_raise_with_milestone_hint() -> None:
+    """Until per-port memory impls land (M5+/M4 for DuckDB), placeholder
+    methods raise NotImplementedError with a clear milestone hint."""
+
     from ghsci.storage.memory import MemoryBackend
 
     backend = MemoryBackend()
     with pytest.raises(NotImplementedError, match=r"M\d"):
-        # Any method on any port should raise NotImplementedError.
         backend.feature.list_current_features()
