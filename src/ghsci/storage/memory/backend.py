@@ -34,8 +34,6 @@ from ghsci.storage.interfaces import (
     FeatureRepository,
     IndicatorCatalogRepository,
     IndicatorResultRepository,
-    IngestionQuarantineRepository,
-    IngestionRunRepository,
     ObservationRepository,
     ReportCatalogRepository,
     ReportRunRepository,
@@ -45,6 +43,10 @@ from ghsci.storage.interfaces import (
 from ghsci.storage.memory.dataset_preset import InMemoryDatasetPresetRepository
 from ghsci.storage.memory.feature_type import InMemoryFeatureTypeRepository
 from ghsci.storage.memory.file_asset import InMemoryFileAssetRepository
+from ghsci.storage.memory.ingestion_quarantine import (
+    InMemoryIngestionQuarantineRepository,
+)
+from ghsci.storage.memory.ingestion_run import InMemoryIngestionRunRepository
 from ghsci.storage.memory.project_config import InMemoryProjectConfigRepository
 from ghsci.storage.memory.source_catalog import InMemorySourceCatalogRepository
 
@@ -127,8 +129,8 @@ class MemoryProjectBackend:
         self.project_id: ProjectId = project_id
         self.dataset_preset: Any = InMemoryDatasetPresetRepository()
         self.source_catalog: Any = InMemorySourceCatalogRepository()
-        self.ingestion_run: Any = _PortPlaceholder(IngestionRunRepository)
-        self.ingestion_quarantine: Any = _PortPlaceholder(IngestionQuarantineRepository)
+        self.ingestion_run: Any = InMemoryIngestionRunRepository()
+        self.ingestion_quarantine: Any = InMemoryIngestionQuarantineRepository()
         self.file_asset: Any = InMemoryFileAssetRepository()
         self.feature_type: Any = InMemoryFeatureTypeRepository()
         self.feature: Any = _PortPlaceholder(FeatureRepository)

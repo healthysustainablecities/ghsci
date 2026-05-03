@@ -173,6 +173,8 @@ _REAL_PROJECT_PORTS = {
     "source_catalog",
     "file_asset",
     "feature_type",
+    "ingestion_run",
+    "ingestion_quarantine",
 }
 
 

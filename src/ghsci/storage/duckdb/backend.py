@@ -64,14 +64,16 @@ class DuckdbProjectBackend:
         # placeholders preserve the M2 surface contract.
         from ghsci.storage.duckdb.feature_type import DuckdbFeatureTypeRepository
         from ghsci.storage.duckdb.file_asset import DuckdbFileAssetRepository
+        from ghsci.storage.duckdb.ingestion_quarantine import (
+            DuckdbIngestionQuarantineRepository,
+        )
+        from ghsci.storage.duckdb.ingestion_run import DuckdbIngestionRunRepository
         from ghsci.storage.duckdb.source_catalog import DuckdbSourceCatalogRepository
         from ghsci.storage.interfaces import (
             FeatureRelationshipRepository,
             FeatureRepository,
             IndicatorCatalogRepository,
             IndicatorResultRepository,
-            IngestionQuarantineRepository,
-            IngestionRunRepository,
             ObservationRepository,
             ReportCatalogRepository,
             ReportRunRepository,
@@ -88,8 +90,8 @@ class DuckdbProjectBackend:
         # DB table is reserved for the future PostgreSQL backend).
         self.dataset_preset: Any = InMemoryDatasetPresetRepository()
         self.source_catalog: Any = DuckdbSourceCatalogRepository(connection)
-        self.ingestion_run: Any = _PortPlaceholder(IngestionRunRepository)
-        self.ingestion_quarantine: Any = _PortPlaceholder(IngestionQuarantineRepository)
+        self.ingestion_run: Any = DuckdbIngestionRunRepository(connection)
+        self.ingestion_quarantine: Any = DuckdbIngestionQuarantineRepository(connection)
         self.file_asset: Any = DuckdbFileAssetRepository(connection)
         self.feature_type: Any = DuckdbFeatureTypeRepository(connection)
         self.feature: Any = _PortPlaceholder(FeatureRepository)
