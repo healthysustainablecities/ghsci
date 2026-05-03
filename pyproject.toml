@@ -97,9 +97,16 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Tests may use prints during debugging.
 "tests/**" = ["T20"]
-# v2 DuckDB adapter (lands in M4) — the only legal importer of duckdb
-# in the v2 architecture per 03_STORAGE_ABSTRACTION.md.
+# v2 DuckDB adapter (M3 migration runner + M4 storage adapter) — the
+# only legal importer of duckdb in the v2 architecture per
+# 03_STORAGE_ABSTRACTION.md.
 "src/ghsci/storage/duckdb/**" = ["TID251"]
+# Tests for the DuckDB adapter / migration runner need to ``import
+# duckdb`` to exercise the SQL surface they wrap; the architectural
+# rule ("domain code uses repository ports") still applies to every
+# other test module.
+"tests/unit/storage/test_migration_runner.py" = ["TID251"]
+"tests/contract/duckdb/**" = ["TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 # Architectural rule per docs/architecture/03_STORAGE_ABSTRACTION.md:
