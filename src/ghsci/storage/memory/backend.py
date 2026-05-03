@@ -30,11 +30,8 @@ from typing import Any
 
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces import (
-    DatasetPresetRepository,
     FeatureRelationshipRepository,
     FeatureRepository,
-    FeatureTypeRepository,
-    FileAssetRepository,
     IndicatorCatalogRepository,
     IndicatorResultRepository,
     IngestionQuarantineRepository,
@@ -44,9 +41,12 @@ from ghsci.storage.interfaces import (
     ReportRunRepository,
     ScenarioRepository,
     ServingRepository,
-    SourceCatalogRepository,
 )
+from ghsci.storage.memory.dataset_preset import InMemoryDatasetPresetRepository
+from ghsci.storage.memory.feature_type import InMemoryFeatureTypeRepository
+from ghsci.storage.memory.file_asset import InMemoryFileAssetRepository
 from ghsci.storage.memory.project_config import InMemoryProjectConfigRepository
+from ghsci.storage.memory.source_catalog import InMemorySourceCatalogRepository
 
 
 def _protocol_methods(protocol_cls: type) -> tuple[str, ...]:
@@ -125,12 +125,12 @@ class MemoryProjectBackend:
 
     def __init__(self, project_id: ProjectId) -> None:
         self.project_id: ProjectId = project_id
-        self.dataset_preset: Any = _PortPlaceholder(DatasetPresetRepository)
-        self.source_catalog: Any = _PortPlaceholder(SourceCatalogRepository)
+        self.dataset_preset: Any = InMemoryDatasetPresetRepository()
+        self.source_catalog: Any = InMemorySourceCatalogRepository()
         self.ingestion_run: Any = _PortPlaceholder(IngestionRunRepository)
         self.ingestion_quarantine: Any = _PortPlaceholder(IngestionQuarantineRepository)
-        self.file_asset: Any = _PortPlaceholder(FileAssetRepository)
-        self.feature_type: Any = _PortPlaceholder(FeatureTypeRepository)
+        self.file_asset: Any = InMemoryFileAssetRepository()
+        self.feature_type: Any = InMemoryFeatureTypeRepository()
         self.feature: Any = _PortPlaceholder(FeatureRepository)
         self.feature_relationship: Any = _PortPlaceholder(FeatureRelationshipRepository)
         self.observation: Any = _PortPlaceholder(ObservationRepository)

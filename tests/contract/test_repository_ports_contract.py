@@ -162,19 +162,34 @@ def test_placeholder_rejects_undeclared_method_names() -> None:
         repo.completely_made_up_method_xyz  # noqa: B018 — explicit attribute access
 
 
-# --- Behavioral checks (every method raises NotImplementedError) ----
+# --- Behavioral checks (placeholder methods raise NotImplementedError)
+
+
+# Ports with real M4+ implementations are excluded from the
+# unimplemented-method matrix. Updated as M4+ slices land real
+# per-port adapters; eventually empty when M4 is complete.
+_REAL_PROJECT_PORTS = {
+    "dataset_preset",
+    "source_catalog",
+    "file_asset",
+    "feature_type",
+}
 
 
 @pytest.mark.contract
 @pytest.mark.parametrize(
-    "port_name,method_name", _per_method_params(PROJECT_PORT_PROTOCOLS)
+    "port_name,method_name",
+    [
+        (p, m)
+        for p, m in _per_method_params(PROJECT_PORT_PROTOCOLS)
+        if p not in _REAL_PROJECT_PORTS
+    ],
 )
 def test_project_port_unimplemented_method_raises(
     project_backend: Any, port_name: str, method_name: str
 ) -> None:
-    """Calling any placeholder method raises ``NotImplementedError`` with
-    the milestone hint. M5+ per-port implementations will replace
-    individual cases as real bodies arrive."""
+    """Calling a *placeholder* method raises ``NotImplementedError`` with
+    the milestone hint."""
 
     repo = getattr(project_backend, port_name)
     method = getattr(repo, method_name)

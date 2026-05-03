@@ -62,12 +62,12 @@ class DuckdbProjectBackend:
         # Per-project ports — slice 2-7 replace the placeholders with
         # real DuckDB-backed implementations. Until then the
         # placeholders preserve the M2 surface contract.
+        from ghsci.storage.duckdb.feature_type import DuckdbFeatureTypeRepository
+        from ghsci.storage.duckdb.file_asset import DuckdbFileAssetRepository
+        from ghsci.storage.duckdb.source_catalog import DuckdbSourceCatalogRepository
         from ghsci.storage.interfaces import (
-            DatasetPresetRepository,
             FeatureRelationshipRepository,
             FeatureRepository,
-            FeatureTypeRepository,
-            FileAssetRepository,
             IndicatorCatalogRepository,
             IndicatorResultRepository,
             IngestionQuarantineRepository,
@@ -77,16 +77,21 @@ class DuckdbProjectBackend:
             ReportRunRepository,
             ScenarioRepository,
             ServingRepository,
-            SourceCatalogRepository,
         )
         from ghsci.storage.memory.backend import _PortPlaceholder
+        from ghsci.storage.memory.dataset_preset import (
+            InMemoryDatasetPresetRepository,
+        )
 
-        self.dataset_preset: Any = _PortPlaceholder(DatasetPresetRepository)
-        self.source_catalog: Any = _PortPlaceholder(SourceCatalogRepository)
+        # dataset_preset reads from the in-process registry on both
+        # backends in v1 (Layer A reference; the catalog.dataset_preset
+        # DB table is reserved for the future PostgreSQL backend).
+        self.dataset_preset: Any = InMemoryDatasetPresetRepository()
+        self.source_catalog: Any = DuckdbSourceCatalogRepository(connection)
         self.ingestion_run: Any = _PortPlaceholder(IngestionRunRepository)
         self.ingestion_quarantine: Any = _PortPlaceholder(IngestionQuarantineRepository)
-        self.file_asset: Any = _PortPlaceholder(FileAssetRepository)
-        self.feature_type: Any = _PortPlaceholder(FeatureTypeRepository)
+        self.file_asset: Any = DuckdbFileAssetRepository(connection)
+        self.feature_type: Any = DuckdbFeatureTypeRepository(connection)
         self.feature: Any = _PortPlaceholder(FeatureRepository)
         self.feature_relationship: Any = _PortPlaceholder(FeatureRelationshipRepository)
         self.observation: Any = _PortPlaceholder(ObservationRepository)
