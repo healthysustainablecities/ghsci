@@ -1,32 +1,19 @@
-from typing import Optional
+"""FastAPI dependency wiring for backend handles."""
 
-from fastapi import Depends
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from __future__ import annotations
 
-security = HTTPBearer(auto_error=False)
+from typing import Annotated
+
+from fastapi import Depends, Request
+
+from ghsci.storage.interfaces.project_config import ProjectConfigRepository
 
 
-async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
-) -> Optional[str]:
-    """
-    Placeholder for user authentication.
+def get_project_config_repo(request: Request) -> ProjectConfigRepository:
+    """Pull the ``ProjectConfigRepository`` off ``app.state.backend``."""
+    return request.app.state.backend.project_config  # type: ignore[no-any-return]
 
-    TODO: Implement JWT validation here. Currently returns None (no auth enforced).
-    In future, decode token and return user_id or raise HTTPException(401, "Invalid credentials").
 
-    Args:
-        credentials: HTTP Bearer token from header.
-
-    Returns:
-        str: User ID if valid, None for placeholder.
-
-    Raises:
-        HTTPException: 401 if token invalid (future).
-    """
-    # Placeholder - no actual validation
-    # TODO: Validate JWT token and return user_id
-    # if credentials is None or not verify_token(credentials.credentials):
-    #     raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication credentials")
-    # return user_id
-    return None  # Placeholder for future implementation
+ProjectConfigRepoDep = Annotated[
+    ProjectConfigRepository, Depends(get_project_config_repo)
+]

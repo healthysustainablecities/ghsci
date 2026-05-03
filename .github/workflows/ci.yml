@@ -1,0 +1,108 @@
+name: CI
+
+# Cadence per docs/architecture/15_TESTING.md "What this commits the project to":
+# - Every push: Tier 1+2+3 (≤ 60 s)
+# - Every PR:   + lint + type-check (≤ 5 min)
+# - Pre-merge:  + Tier 4 (≤ 15 min)
+# - Nightly:    + Tier 5 (≤ 30 min) — see nightly.yml
+#
+# Python-only stack — no JVM step (per 05_DATA_PIPELINE.md "Multi-step
+# external loader: GtfsLoader" and 16_SECURITY_AND_DEPLOYMENT.md).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  fast:
+    name: Tier 1+2+3 (every commit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('pyproject.toml') }}
+          restore-keys: ${{ runner.os }}-pip-
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[test]
+          pip install ruff mypy
+
+      - name: Tier 1 (decorator)
+        run: make test-decorator
+
+      - name: Tier 2 (unit)
+        run: make test-unit
+
+      - name: Tier 3 (contract — both backends)
+        run: make test-contract
+
+  lint-and-type-check:
+    name: Lint + type-check (every PR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[test]
+          pip install ruff mypy
+
+      - name: Ruff (lint + format check)
+        run: |
+          ruff check src/ tests/
+          ruff format --check src/ tests/
+
+      # Type-check is advisory in M0; promoted to mandatory in M2 once
+      # repository ports define typed signatures.
+      - name: Mypy (advisory)
+        run: mypy src/ghsci || true
+        continue-on-error: true
+
+  pre-merge:
+    name: + Tier 4 (pre-merge / labeled PRs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: |
+      github.event_name == 'pull_request' &&
+      contains(github.event.pull_request.labels.*.name, 'pre-merge')
+    needs: [fast, lint-and-type-check]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[test]
+
+      - name: Tier 4 (loader integration)
+        run: make test-integration

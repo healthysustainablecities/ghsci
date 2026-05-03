@@ -1,0 +1,124 @@
+"""``DeploymentConfig`` — Layer A1 (operator-tunable knobs).
+
+Per ``docs/architecture/04_CONFIGURATION_MANAGEMENT.md``. Loaded once at
+process start. Environment variables (``GHSCI_*`` prefix, nested
+delimiter ``__``) take precedence over any ``deployment.yml`` the
+operator drops next to the binary.
+
+The full schema in the architecture doc covers every operator knob;
+this module ships the subset M1+ actually consumes (storage, server,
+cors, lineage, log, cache, ui). ``executor`` and ``auth`` are sketched
+as nested settings models so M6 (orchestration) and v2 (auth) can
+populate them without touching the public surface.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Literal
+
+from pydantic import AnyUrl, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class StorageSettings(BaseSettings):
+    model_config = SettingsConfigDict(extra="forbid")
+
+    backend: Literal["duckdb"] = "duckdb"
+    data_dir: Path = Path("data")
+    global_db_path: Path = Path("data/global.duckdb")
+    project_db_dir: Path = Path("data/projects")
+
+
+class ExecutorSettings(BaseSettings):
+    model_config = SettingsConfigDict(extra="forbid")
+
+    cpu_workers: int = Field(default_factory=lambda: max(1, (os.cpu_count() or 2) - 1))
+    io_concurrency: int = 16
+    apply_concurrency_per_project: int = 1
+
+
+class ServerSettings(BaseSettings):
+    model_config = SettingsConfigDict(extra="forbid")
+
+    host: str = "0.0.0.0"  # noqa: S104 — operator-controlled bind address
+    port: int = 8000
+    timeout_keep_alive_s: int = 2
+    timeout_graceful_shutdown_s: int = 10
+    request_timeout_default_s: int = 30
+    body_size_limit_mb: int = 10
+
+
+class CorsSettings(BaseSettings):
+    model_config = SettingsConfigDict(extra="forbid")
+
+    allow_origins: list[str] = ["*"]
+    allow_credentials: bool = False
+    max_age_s: int = 86400
+
+
+class LineageSettings(BaseSettings):
+    model_config = SettingsConfigDict(extra="forbid")
+
+    transport: Literal["file", "http"] = "file"
+    file_path: Path | None = Path("logs/openlineage")
+    endpoint_url: AnyUrl | None = None
+    emit_per_task: bool = False
+
+
+class LogSettings(BaseSettings):
+    model_config = SettingsConfigDict(extra="forbid")
+
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    format: Literal["json", "text"] = "json"
+    audit_log_path: Path | None = Path("logs/audit.jsonl")
+
+
+class CacheSettings(BaseSettings):
+    model_config = SettingsConfigDict(extra="forbid")
+
+    tile_ttl_s: int = 3600
+    idempotency_ttl_s: int = 86400
+
+
+class UiSettings(BaseSettings):
+    model_config = SettingsConfigDict(extra="forbid")
+
+    default_project_codename: str | None = None
+    default_timezone: str = "UTC"
+
+
+class AuthSettings(BaseSettings):
+    """v2 reservation; v1 leaves provider=none."""
+
+    model_config = SettingsConfigDict(extra="forbid")
+
+    provider: Literal["none", "oidc", "api_key"] = "none"
+    issuer_url: AnyUrl | None = None
+    audience: str | None = None
+
+
+class DeploymentConfig(BaseSettings):
+    """Top-level deployment configuration.
+
+    Read once at process start. Environment variables override file
+    values; both validate through this model.
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="GHSCI_",
+        env_nested_delimiter="__",
+        extra="forbid",
+        case_sensitive=False,
+    )
+
+    storage: StorageSettings = StorageSettings()
+    executor: ExecutorSettings = ExecutorSettings()
+    server: ServerSettings = ServerSettings()
+    cors: CorsSettings = CorsSettings()
+    lineage: LineageSettings = LineageSettings()
+    log: LogSettings = LogSettings()
+    cache: CacheSettings = CacheSettings()
+    ui: UiSettings = UiSettings()
+    auth: AuthSettings = AuthSettings()

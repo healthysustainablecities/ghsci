@@ -1,35 +1,44 @@
-from typing import TYPE_CHECKING
+"""Typed configuration models — ``ProjectConfig`` (Layer B).
 
-from .state import get_settings, reload_settings
+Per ``docs/architecture/04_CONFIGURATION_MANAGEMENT.md``. Pydantic v2
+strict mode (``extra="forbid"``); the same model validates YAML, web
+forms, and API payloads.
 
+M1 first slice ships the user-facing surface needed to save intent and
+create snapshots. Sub-models for indicators, reports, scenarios, custom
+aggregations, custom destinations, and parameter overrides land in
+follow-up M1 PRs as their consumers (catalog API, scenario CRUD,
+indicator selection UI) come online.
+"""
 
-# Use PEP 562 module __getattr__ for dynamic settings access
-def __getattr__(name: str):
-    """Dynamically resolve settings attributes to always get fresh values after reload.
+from ghsci.settings.deployment import DeploymentConfig
+from ghsci.settings.metadata import DatasetMetadata, DateRange
+from ghsci.settings.project_config import (
+    CountryReference,
+    CRSReference,
+    ProjectConfig,
+    ProjectDocumentation,
+)
+from ghsci.settings.region import (
+    RegionDefinition,
+    RegionFromBounds,
+    RegionFromFile,
+    RegionFromPlace,
+)
+from ghsci.settings.sources import ProjectSources, SourceSelection
 
-    This ensures that when reload_settings() is called, all subsequent accesses
-    to settings, config, and core_config get the updated values.
-
-    Supported attributes:
-    - settings: Full SettingsState object
-    - config: UserConfig (settings.user)
-    - core_config: CoreConfig (settings.core)
-    """
-    if name == "settings":
-        return get_settings()
-    elif name == "config":
-        return get_settings().user
-    elif name == "core_config":
-        return get_settings().core
-    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
-
-
-# For type checking and IDE support
-if TYPE_CHECKING:
-    from .config import UserConfig
-    from .core_config import CoreConfig
-    from .state import SettingsState
-
-    settings: SettingsState
-    config: UserConfig
-    core_config: CoreConfig
+__all__ = [
+    "CRSReference",
+    "CountryReference",
+    "DatasetMetadata",
+    "DateRange",
+    "DeploymentConfig",
+    "ProjectConfig",
+    "ProjectDocumentation",
+    "ProjectSources",
+    "RegionDefinition",
+    "RegionFromBounds",
+    "RegionFromFile",
+    "RegionFromPlace",
+    "SourceSelection",
+]

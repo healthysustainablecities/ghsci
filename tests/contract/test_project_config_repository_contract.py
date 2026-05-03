@@ -1,0 +1,156 @@
+"""Tier 3 — ``ProjectConfigRepository`` contract test.
+
+Parameterized over ``[memory, duckdb]`` per ``15_TESTING.md``. M1 ships
+the memory implementation; the DuckDB adapter lands in M4 — until then
+the duckdb parameter skips.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from ghsci.settings import (
+    CountryReference,
+    CRSReference,
+    ProjectConfig,
+    ProjectSources,
+    RegionFromPlace,
+    SourceSelection,
+)
+from ghsci.storage.interfaces.project_config import (
+    UnknownProjectError,
+    UnknownSnapshotError,
+)
+
+
+@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
+def repo(request: pytest.FixtureRequest) -> Any:
+    kind: str = request.param
+    if kind == "memory":
+        from ghsci.storage.memory import MemoryBackend
+
+        yield MemoryBackend().project_config
+    else:
+        pytest.skip("DuckDB ProjectConfigRepository adapter lands in M4")
+
+
+def _config(codename: str = "atlas") -> ProjectConfig:
+    return ProjectConfig(
+        name="Atlas",
+        codename=codename,
+        region=RegionFromPlace(query="Atlas, Mountains"),
+        metric_crs=CRSReference(id="EPSG:32629"),
+        target_year=2024,
+        country=CountryReference(code="MA"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+            ),
+        ),
+    )
+
+
+@pytest.mark.contract
+def test_create_snapshot_requires_known_project(repo: Any) -> None:
+    with pytest.raises(UnknownProjectError):
+        repo.create_snapshot(uuid4(), _config(), source="api", code_version="abc/0.1.0")
+
+
+@pytest.mark.contract
+def test_save_intent_then_create_snapshot(repo: Any) -> None:
+    pid = uuid4()
+    record = repo.save_intent(pid, _config())
+    assert record.id == pid
+    assert record.codename == "atlas"
+
+    snapshot = repo.create_snapshot(
+        pid, _config(), source="api", code_version="abc/0.1.0"
+    )
+    assert snapshot.project_id == pid
+    assert snapshot.config_version == 1
+    assert snapshot.config_hash
+    assert snapshot.source == "api"
+
+
+@pytest.mark.contract
+def test_snapshot_idempotent_on_identical_config(repo: Any) -> None:
+    pid = uuid4()
+    repo.save_intent(pid, _config())
+    cfg = _config()
+    a = repo.create_snapshot(pid, cfg, source="api", code_version="abc/0.1.0")
+    b = repo.create_snapshot(pid, cfg, source="api", code_version="abc/0.1.0")
+    assert a.id == b.id
+    assert a.config_version == b.config_version
+
+
+@pytest.mark.contract
+def test_distinct_configs_produce_distinct_snapshots(repo: Any) -> None:
+    pid = uuid4()
+    repo.save_intent(pid, _config())
+    a = repo.create_snapshot(pid, _config(), source="api", code_version="abc/0.1.0")
+    cfg2 = _config()
+    cfg2 = cfg2.model_copy(update={"target_year": 2025})
+    b = repo.create_snapshot(pid, cfg2, source="api", code_version="abc/0.1.0")
+    assert a.id != b.id
+    assert a.config_hash != b.config_hash
+    assert b.config_version == a.config_version + 1
+
+
+@pytest.mark.contract
+def test_get_snapshot_unknown_raises(repo: Any) -> None:
+    with pytest.raises(UnknownSnapshotError):
+        repo.get_snapshot(uuid4())
+
+
+@pytest.mark.contract
+def test_snapshot_freezes_resolved_sources_against_catalog_mutation(
+    repo: Any,
+) -> None:
+    """A snapshot's resolved metadata stays stable even if the bundled
+    preset catalog is mutated upstream. Reports cite the snapshot's
+    metadata, not the live registry's."""
+
+    import json
+
+    from ghsci.catalog import preset_registry
+
+    pid = uuid4()
+    repo.save_intent(pid, _config())
+    snapshot = repo.create_snapshot(
+        pid, _config(), source="api", code_version="abc/0.1.0"
+    )
+    resolved = json.loads(snapshot.resolved_sources_json)
+    original_title = resolved["population"]["metadata"]["title"]
+
+    # Mutate the in-process registry (simulating an app upgrade that
+    # rewrites preset metadata). The snapshot must keep the original.
+    bundled = preset_registry.get("ghs_pop_2023a")
+    revised = bundled.model_copy(
+        update={
+            "metadata": bundled.metadata.model_copy(
+                update={"title": "REVISED — DO NOT USE"}
+            ),
+        }
+    )
+    preset_registry._entries["ghs_pop_2023a"] = revised  # noqa: SLF001 — test-only
+    try:
+        rebuilt = repo.get_snapshot(snapshot.id)
+        snapped = json.loads(rebuilt.resolved_sources_json)
+        assert snapped["population"]["metadata"]["title"] == original_title
+    finally:
+        preset_registry._entries["ghs_pop_2023a"] = bundled  # noqa: SLF001
+
+
+@pytest.mark.contract
+def test_list_snapshots_newest_first(repo: Any) -> None:
+    pid = uuid4()
+    repo.save_intent(pid, _config())
+    a = repo.create_snapshot(pid, _config(), source="api", code_version="abc/0.1.0")
+    cfg2 = _config().model_copy(update={"target_year": 2025})
+    b = repo.create_snapshot(pid, cfg2, source="api", code_version="abc/0.1.0")
+    snapshots = repo.list_snapshots(pid)
+    assert [s.id for s in snapshots] == [b.id, a.id]
