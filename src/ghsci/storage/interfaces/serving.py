@@ -5,6 +5,8 @@ small set of views that are the supported read contract for APIs and
 tile services. Repositories return Pydantic rows from those views;
 implementations may project from raw curated tables, indexed views,
 or materialized snapshots — backend-specific.
+
+Backend handle is project-scoped, so no ``project_id`` parameter.
 """
 
 from __future__ import annotations
@@ -17,7 +19,6 @@ from pydantic import BaseModel, ConfigDict
 from ghsci.storage.ids import (
     FeatureId,
     IndicatorResultSetId,
-    ProjectId,
     ScenarioId,
 )
 
@@ -28,7 +29,6 @@ class ServingFeatureRow(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     feature_id: FeatureId
-    project_id: ProjectId
     type_slug: str
     geometry_wkb_hex: str
     attributes_json: dict[str, Any] = {}
@@ -71,7 +71,6 @@ class ServingRepository(Protocol):
     def list_features(
         self,
         *,
-        project_id: ProjectId,
         feature_type_slug: str | None = None,
         scenario_id: ScenarioId | None = None,
         limit: int | None = None,
@@ -83,7 +82,6 @@ class ServingRepository(Protocol):
         self,
         *,
         indicator_slug: str,
-        project_id: ProjectId,
         scenario_id: ScenarioId | None = None,
         limit: int | None = None,
         cursor: str | None = None,
@@ -94,7 +92,6 @@ class ServingRepository(Protocol):
         self,
         *,
         indicator_slug: str,
-        project_id: ProjectId,
         scenario_id: ScenarioId,
         limit: int | None = None,
         cursor: str | None = None,

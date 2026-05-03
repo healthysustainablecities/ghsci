@@ -2,7 +2,7 @@
 
 Synced from the Python ``@report`` registry (M12); the ports ship in
 M2 so the API surface and the orchestrator have a typed contract to
-build against.
+build against. Backend handle is project-scoped.
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from ghsci.storage.ids import (
     ConfigSnapshotId,
     FileAssetId,
     IndicatorResultSetId,
-    ProjectId,
     ReportRunId,
     TaskId,
 )
@@ -48,7 +47,6 @@ class ReportRunRow(BaseModel):
 
     id: ReportRunId
     report_slug: str
-    project_id: ProjectId
     task_id: TaskId
     config_snapshot_id: ConfigSnapshotId
     language: str
@@ -82,7 +80,6 @@ class ReportRunRepository(Protocol):
         self,
         *,
         report_slug: str,
-        project_id: ProjectId,
         task_id: TaskId,
         config_snapshot_id: ConfigSnapshotId,
         language: str,
@@ -106,10 +103,8 @@ class ReportRunRepository(Protocol):
     def get(self, run_id: ReportRunId) -> ReportRunRow:
         """Single-row fetch. Raises ``NotFoundError``."""
 
-    def list_for_project(
-        self, project_id: ProjectId, *, language: str | None = None
-    ) -> list[ReportRunRow]:
-        """All report runs for one project, newest-first."""
+    def list_runs(self, *, language: str | None = None) -> list[ReportRunRow]:
+        """All report runs for the project, newest-first."""
 
 
 __all__ = [

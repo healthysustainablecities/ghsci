@@ -15,14 +15,16 @@ from ghsci.storage.ids import (
     FeatureTypeId,
     IngestionRunId,
     ObservationId,
-    ProjectId,
     RelationshipId,
 )
 from ghsci.storage.interfaces import (
     FeatureRow,
     FeatureTypeRow,
+    FeatureWrite,
     ObservationRow,
+    ObservationWrite,
     RelationshipRow,
+    RelationshipWrite,
 )
 
 
@@ -46,7 +48,6 @@ def _feature_type_row() -> FeatureTypeRow:
 def _feature_row() -> FeatureRow:
     return FeatureRow(
         id=FeatureId(uuid4()),
-        project_id=ProjectId(uuid4()),
         feature_type_id=FeatureTypeId(uuid4()),
         type_slug="grid_cell",
         source_id=DataSourceId(uuid4()),
@@ -122,6 +123,47 @@ def test_observation_null_quality_flag_allows_no_value() -> None:
     """quality_flag='null' is the canonical no-value encoding."""
     row = _observation_row(value_numeric=None, quality_flag="null")
     assert row.quality_flag == "null"
+
+
+@pytest.mark.unit
+def test_feature_write_round_trip() -> None:
+    write = FeatureWrite(
+        feature_type_id=FeatureTypeId(uuid4()),
+        type_slug="grid_cell",
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        geometry_wkb_hex="0103000000",
+        source_record_ref="cell_42",
+        valid_from=_NOW,
+    )
+    assert _round_trip(write, FeatureWrite) == write
+
+
+@pytest.mark.unit
+def test_observation_write_round_trip() -> None:
+    write = ObservationWrite(
+        feature_id=FeatureId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        attribute_key="population_total",
+        value_type="numeric",
+        value_numeric=1234.5,
+        unit="people",
+        valid_from=_NOW,
+    )
+    assert _round_trip(write, ObservationWrite) == write
+
+
+@pytest.mark.unit
+def test_relationship_write_round_trip() -> None:
+    write = RelationshipWrite(
+        parent_feature_id=FeatureId(uuid4()),
+        child_feature_id=FeatureId(uuid4()),
+        relationship_kind="spatial_containment",
+        derived_from_ingestion_run_id=IngestionRunId(uuid4()),
+        valid_from=_NOW,
+    )
+    assert _round_trip(write, RelationshipWrite) == write
 
 
 @pytest.mark.unit

@@ -53,17 +53,23 @@ The architectural requirement is stable: backend choice is configuration, not ap
 
 ## Repository ports
 
-V1 ports — every per-project canonical-state read or write goes through one of these:
+The v1 inventory splits into two tiers (per [`02_DATABASE_ARCHITECTURE.md`](02_DATABASE_ARCHITECTURE.md), "Database boundary"):
 
-- `ProjectConfigRepository` — global-DB project intent + immutable config snapshots.
+**Global tier** (one DB per process; `StorageManager.open_global_backend()`):
+
+- `ProjectConfigRepository` — `projects` + immutable `project_config_snapshot`.
+
+**Per-project tier** (one DB file per project; `StorageManager.open_project_backend(project_id)` returns a project-scoped handle, so individual methods don't take a `project_id` parameter unless they cross the global/per-project boundary — currently only `ScenarioRepository.create_scenario` and `ScenarioRepository.list_scenarios`):
+
 - `DatasetPresetRepository` — read-only over `catalog.dataset_preset` (the Layer A reference catalog of selectable preset templates per [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md)).
-- `SourceCatalogRepository` — `catalog.data_source` (registered sources per project, with structured metadata that reports read directly).
+- `SourceCatalogRepository` — `catalog.data_source` (registered sources, with structured metadata that reports read directly).
 - `IngestionRunRepository` — `catalog.ingestion_run` lifecycle.
-- `IngestionQuarantineRepository` — `catalog.ingestion_quarantine` reads (replays from quarantine; surfaces per-run quarantine summaries to the API). Writes to quarantine happen inside `IngestionRunRepository.complete_run` so they share a transaction with the run state update.
+- `IngestionQuarantineRepository` — `catalog.ingestion_quarantine` reads (replays from quarantine; surfaces per-run quarantine summaries to the API). Writes to quarantine happen inside `IngestionRunRepository.complete_ingestion_run` so they share a transaction with the run state update.
 - `FileAssetRepository` — `catalog.file_asset` (Raw, Standardized, materialization, report assets).
-- `FeatureRepository`
+- `FeatureTypeRepository` — `curated.feature_type` registry (idempotent on `type_slug`). Owned separately from `FeatureRepository` because the type registry is upserted at loader-startup time, distinct from feature-row writes.
+- `FeatureRepository` — `curated.feature` writes + scenario-aware reads.
 - `FeatureRelationshipRepository` — typed parent/child relationships between features. v1 kinds: `spatial_containment`, `network_proximity`, `euclidean_proximity` (closed enum, additively extensible without schema migration). Backs cross-grain aggregation indicators via the `grouped_by` typed input and accessibility loaders via proximity edges. See `06_CANONICAL_DATA_MODEL.md`, "`curated.feature_relationship`".
-- `ObservationRepository`
+- `ObservationRepository` — `curated.observation` long-format writes + scenario-aware reads.
 - `IndicatorCatalogRepository` — `curated.indicator_definition` / `_input` / `_dependency` (synced from the Python registry).
 - `IndicatorResultRepository` — `curated.indicator_result_set` + `curated.indicator_result`; owns the duplicate-run guard and bulk-write atomicity.
 - `ReportCatalogRepository` — `curated.report_definition` (synced from the Python `@report` registry).
@@ -104,7 +110,7 @@ Examples:
 - `register_or_get_source(*, slot_name, provider, integration_role, ...)` — returns the existing `data_source` row for the project's `(slot_name, upstream_version)` pair or creates a new one. Multi-instance loaders pass distinct `slot_name`s (`gtfs.0`, `gtfs.1`) so two feeds at the same upstream version do not collide. See [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md), "`catalog.data_source`".
 - `start_ingestion_run(...)` / `complete_ingestion_run(...)`
 - `register_file_asset(...)`
-- `upsert_feature_type(...)`
+- `upsert_feature_type(...)` (on `FeatureTypeRepository`)
 - `bulk_insert_features(...)`
 - `bulk_upsert_current_observations(...)`
 - `bulk_upsert_current_relationships(...)` — atomic insert of base rows; closure maintained inside the same transaction for transitive kinds
@@ -115,7 +121,7 @@ Examples:
 - `list_ancestors_of(descendant_feature_id, *, relationship_kind, max_depth=None, scenario_id=None)` — transitive ancestors via closure table
 - `list_proximate(*, source_feature_id, relationship_kind, relationship_metric, max_distance_m, target_type_slug=None, scenario_id=None)` — proximity reads with distance filter
 - `list_current_observations(*, attribute_key, feature_type_slug, scenario_id=None, limit=None, cursor=None)` — paginated, scenario-aware reads of current observations.
-- `sync_indicator_catalog(...)`
+- `IndicatorCatalogRepository.sync(manifest)` — atomic upsert of `indicator_definition` / `_input` / `_dependency` rows; idempotent on `manifest_hash`.
 - `write_indicator_results(...)`
 - `list_quarantine_records(*, ingestion_run_id, error_code=None, limit=None, cursor=None)` — paginated reads from `catalog.ingestion_quarantine` for the API's `/runs/{run_id}/quarantine` endpoint.
 
