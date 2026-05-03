@@ -57,9 +57,9 @@ def test_memory_backend_exposes_all_repository_ports() -> None:
     actual = {name for name in dir(backend) if not name.startswith("_")}
     # ``port_names`` (the classmethod) is allowed alongside the ports.
     actual.discard("port_names")
-    assert (
-        actual == expected
-    ), f"port surface drift; missing={expected - actual} extra={actual - expected}"
+    assert actual == expected, (
+        f"port surface drift; missing={expected - actual} extra={actual - expected}"
+    )
 
 
 @pytest.mark.contract
