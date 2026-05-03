@@ -1,0 +1,769 @@
+# Configuration Management
+
+Configuration is a product interface, not merely a file format. GHSCI must support both reproducible YAML workflows and a primary web UI backed by generated forms. Both interfaces operate on the same typed project config model.
+
+## Two-layer model: app-dependent vs project/user-dependent
+
+The single most important architectural distinction in configuration is:
+
+| Layer | Owns | Who can change it | Where it lives |
+|---|---|---|---|
+| **A. App-dependent** (not user-dependent) | The catalog of *what the app can do*: registered indicators, loaders, reports, materializers; supported languages and their fonts; standard CRS definitions; reference benchmark datasets shipped with the platform; default loader-config assets (e.g. default `osm_destination_definitions.csv`); default indicator parameters. Also the deployment knobs: storage backend, worker pool sizes, OpenLineage transport, identity provider hooks (v2). | The operator (deployment knobs) or the engineering team (app catalog ships with each release). | (a) Environment variables / a small `deployment.yml` for deployment knobs. (b) Code + bundled assets for the app catalog. Exposed read-only to clients via `GET /api/v1/catalog/*` endpoints. |
+| **B. Project/user-dependent** | The user's intent for *this* project: region definition, source selections, indicator selections, scenarios, custom aggregations, custom destinations, project documentation, report selections, project-specific data files (policy review xlsx, GTFS feeds, custom intersection data), and project-level overrides of indicator parameters where the app default is wrong for this project. | The user (via web form, YAML, or API). | A typed `ProjectConfig` Pydantic model, snapshotted to `project_config_snapshot.config_json` per `06_CANONICAL_DATA_MODEL.md`. |
+
+**This distinction is load-bearing.** A user editing their project never needs to know whether a value is a deployment knob or an app-catalog default — they see only their project intent. But the architecture must keep the layers separate so that:
+
+- Upgrading the app (new indicator, new report template, new bundled benchmark) doesn't require editing every user's config.
+- Operators can tune deployment knobs without re-saving every project.
+- Users own only their project's intent — region, sources, selections, scenarios — and inherit everything else from the app.
+
+The legacy GHSCI mixes these. A legacy region YAML carries indicator catalog metadata, report figure definitions, the 25-city benchmark mean/sd values, default soft-threshold slopes, default OSM destination tag rules, default open-space SQL fragments, and the supported-language list — all of which are app-level. The new architecture **lifts every app-dependent field out of the project config**; users carry only their selections and project-specific data.
+
+**No backward compatibility with legacy YAML.** The new `ProjectConfig` is a clean greenfield design — it does not parse legacy YAML, does not carry legacy field names, and does not preserve the legacy file structure. The legacy reference repo is read for *concept inventory* (what notions exist that users care about); the new shape is designed for clarity, not for compatibility. Users with legacy projects re-author their config in the new shape; the system regenerates canonical state from intent + sources per the no-backward-compat posture in `20_MIGRATION_STRATEGY.md`. The practical payoff: per-project config drops from ~500 lines (legacy region YAML) to roughly 100 lines of intent + selections + project- specific data.
+
+### Layer A in detail
+
+- **A1 — Deployment config (`DeploymentConfig`).** Pydantic settings model. Read once at process start from environment variables and an optional `deployment.yml`. Per `16_SECURITY_AND_DEPLOYMENT.md`. Operator- changeable; users never see it.
+- **A2 — App catalog.** Ships with the app codebase + bundled assets. Includes registered indicators / loaders / reports / materializers (synced from Python decorators per `09_INDICATOR_LIFECYCLE.md`); supported languages with font requirements (`13_REPORTS.md`, `18_FRONTEND_ARCHITECTURE.md`); standard CRS lookups; reference benchmark datasets (25-city p25/p50/p75; walkability z-score mean/sd — shipped as `data_source` rows with `integration_role='reference_benchmark'`); default loader-config assets (default OSM destination tag rules, default open-space SQL fragments) under `src/ghsci/loaders/defaults/`; default indicator parameter values (declared in `@indicator` `parameters` JSON Schemas); closed enum vocabularies (relationship kinds, value types, computation kinds, quality flags). Exposed to clients via the catalog API surface (see "App catalog API endpoints" below).
+
+#### Deployment config schema (Layer A1)
+
+```text
+DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
+                  nested delimiter `__`; e.g. GHSCI_SERVER__PORT=8000)
+
+  storage: StorageSettings
+    backend                          Literal["duckdb"]   = "duckdb"  # postgres in v2
+    data_dir                         Path                = "data"
+    global_db_path                   Path                = "data/global.duckdb"
+    project_db_dir                   Path                = "data/projects"  # one .duckdb per project
+
+  executor: ExecutorSettings
+    cpu_workers                      int                 = max(1, cpu_count - 1)
+    io_concurrency                   int                 = 16
+    apply_concurrency_per_project    int                 = 1   # v1: one apply at a time per project
+
+  server: ServerSettings
+    host                             str                 = "0.0.0.0"
+    port                             int                 = 8000
+    timeout_keep_alive_s             int                 = 2
+    timeout_graceful_shutdown_s      int                 = 10
+    request_timeout_default_s        int                 = 30
+    body_size_limit_mb               int                 = 10
+
+  cors: CorsSettings
+    allow_origins                    list[str]           = ["*"]   # v2 multi-tenant restricts
+    allow_credentials                bool                = False
+    max_age_s                        int                 = 86400
+
+  lineage: LineageSettings           # OpenLineage emission
+    transport                        Literal["file", "http"] = "file"
+    file_path                        Path | None         = "logs/openlineage"
+    endpoint_url                     AnyUrl | None       = None   # used when transport="http"
+    emit_per_task                    bool                = False  # per-step events
+                                                                  # (per ingestion_run +
+                                                                  # per indicator_result_set);
+                                                                  # off by default for
+                                                                  # single-machine deploys
+                                                                  # since no consumer exists.
+                                                                  # Run-level events always
+                                                                  # emit regardless.
+
+  log: LogSettings
+    level                            Literal["DEBUG","INFO","WARNING","ERROR"] = "INFO"
+    format                           Literal["json", "text"] = "json"
+    audit_log_path                   Path | None         = "logs/audit.jsonl"
+
+  cache: CacheSettings
+    tile_ttl_s                       int                 = 3600
+    idempotency_ttl_s                int                 = 86400   # 24h per 17_API_DESIGN.md
+
+  ui: UiSettings
+    default_project_codename         str | None          = None    # initial selection in the web UI
+    default_timezone                 IANATimezone        = "UTC"   # presentation; project may override
+
+  auth: AuthSettings                 # v2; v1 reserves the surface
+    provider                         Literal["none","oidc","api_key"] = "none"
+    issuer_url                       AnyUrl | None       = None
+    audience                         str | None          = None
+```
+
+Loaded once at process start. Environment variables take precedence over `deployment.yml`; both are validated through the same Pydantic model.
+
+#### App catalog API endpoints (Layer A2)
+
+All read-only. ETag + `Cache-Control: public, max-age=300, must-revalidate` per `17_API_DESIGN.md` (catalog values change only at app release, so 5-min client cache is generous).
+
+**Implementation status (per the milestone roadmap):** the endpoints listed below come online as their underlying registries land. The shape of each response is fixed at M1; the populated content arrives milestone-by-milestone.
+
+| Endpoint | Implemented in | Notes |
+|---|---|---|
+| `/catalog/enums` | M1 | Closed-enum vocabularies + small seed languages/countries/CRS table. |
+| `/catalog/loaders` | M1 (placeholders) → M5+ (real `@source_loader` entries) | M1 ships 5 placeholder rows so resolution + the API surface have a coherent registry; gated behind `GHSCI_M1_PLACEHOLDER_LOADERS=true` (default). M5/M7/M9 register real entries via decorators and the gate flips off. |
+| `/catalog/presets` | M1 | In-process `DatasetPreset` registry; M3 adds the `catalog.dataset_preset` table backing it. |
+| `/catalog/indicators*` | M5+ | Empty until `@indicator` decorators land. |
+| `/catalog/reports` | M12 | Empty until `@report` decorators land. |
+| `/catalog/feature-types` | M5+ | Empty until loaders register feature types. |
+| `/catalog/data-sources` | M5+ | Empty until first apply produces `catalog.data_source` rows. |
+| `/catalog/loader-configs` | M5+ | Empty until loaders register bundled config assets. |
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/v1/catalog/indicators` | Registered indicator definitions: `slug`, `name`, `description`, `category`, `version`, `computation_kind`, `result_grain`, `value_type`, `unit`, `valid_min`/`valid_max`, `aggregation_method`, `parameters_schema` (JSON Schema 2020-12), `inputs` (typed input list), `dependencies` (slugs), `materializations` (kinds). |
+| `GET /api/v1/catalog/indicators/{slug}` | Single indicator detail. |
+| `GET /api/v1/catalog/indicators/{slug}/dependencies` | Resolved upstream graph. |
+| `GET /api/v1/catalog/loaders` | Registered loaders: `provider`, `integration_role`, `transformation_steps`, `standardized_contract`, `expected_update_frequency`, `produces_feature_types`, `produces_observation_keys`, `produces_relationship_kinds`, `parameters_schema`. |
+| `GET /api/v1/catalog/reports` | Registered reports: `slug`, `name`, `category`, `output_kind`, `languages_supported`, `inputs`, `parameters_schema`. |
+| `GET /api/v1/catalog/feature-types` | `type_slug`, `name`, `geometry_family`, `parent_type_slug`. |
+| `GET /api/v1/catalog/enums` | Single endpoint returning all static-lookup vocabularies the frontend needs: `relationship_kinds` (closed enum: `spatial_containment`, `network_proximity`, `euclidean_proximity`); `value_types` (`numeric`, `integer`, `boolean`, `text`, `categorical`, `object`, `array`); `quality_flags` (`null`, `ok`, `low_coverage`, `imputed`, `interpolated`, `suspect`); `update_frequencies` (DCAT-aligned: `continuous`, `daily`, `weekly`, `monthly`, `annual`, `irregular`, `static`); `languages` (BCP 47 with name, name_native, script, font_required, direction); `countries` (ISO 3166-1 alpha-2 + GDP class + suggested metric CRS); `crs` (standard CRS reference table). One round-trip; aggressively cached (changes only on app release). |
+| `GET /api/v1/catalog/presets` | Catalog-shipped datasets users may select via `SourceSelection.preset`. Each entry: `id`, `loader`, `default_params` (loader-specific dict), `metadata` (full `DatasetMetadata`: title, citations, attribution, license, methodology_url, coverage_temporal, coverage_spatial, upstream_version, source_url, update_frequency). Includes default population (GHS-POP), default OSM extracts, default urban-region (GHS-UCDB), 25-city walkability benchmark, etc. Filterable by `loader`. |
+| `GET /api/v1/catalog/data-sources` | Currently-registered `catalog.data_source` rows visible across projects (read-only summary; includes bundled and custom). Distinct from `presets` (which is the *catalog of selectable templates*); this is the *registry of what has actually been used*. |
+| `GET /api/v1/catalog/loader-configs` | Bundled loader-config assets: `id`, `loader_provider`, `loader_integration_role`, `kind` (e.g. `osm_destination_definitions`, `osm_open_space_rules`), `version`, `path` for download, `sha256`. |
+
+### Layer B in detail
+
+The `ProjectConfig` Pydantic model carries **only project-level intent**. Concretely:
+
+- **Region**: name, country, year, boundary file (or place query), optional metric CRS override.
+- **Source selections**: which population dataset, which OSM extract, which GTFS feeds (paths or service refs); plus provenance the user records for their own benefit (citation, licence note).
+- **Indicator selection**: an explicit list of indicator slugs to compute (subset of the catalog from `GET /api/v1/indicators`).
+- **Scenarios**: declared scenario overlays per `14_SCENARIO_ARCHITECTURE.md` (active in v1).
+- **Custom aggregations**: user-defined areas of interest (school districts, building footprints, etc.) with aggregation rules.
+- **Custom destinations / data**: user-supplied vector data the user wants treated as destinations or as project-specific source.
+- **Project documentation**: authors, contact, citation overrides for this project's outputs.
+- **Report selections**: which reports to render, in which languages (subset of the supported languages from the app catalog).
+- **Project-specific data file references**: policy review xlsx, custom intersection data, etc.
+- **Per-project parameter overrides**: optional. If the user wants `accessibility_distance=400` instead of the app default `500` for this project, they override here. Any field not overridden inherits the app default.
+
+Notably **absent** from `ProjectConfig` (because they're A2 app-catalog, not B project-intent):
+
+- Indicator definitions, math, parameter schemas.
+- Report figure templates, figure ranges, tick labels, default colors.
+- Reference benchmark values (25-city mean/sd, p25/p50/p75).
+- Default OSM destination tag rules / open-space SQL fragments.
+- Supported-language list, font requirements.
+- Soft-threshold slope default value.
+- Standard accessibility / neighbourhood distance defaults.
+- The mode-to-route-type mapping for GTFS (Bus=3, Metro=1, etc.).
+
+When a project doesn't override a default, the catalog default is used. When a project does override, the override is recorded in the snapshot and used.
+
+#### Project config schema (Layer B)
+
+`ProjectConfig` is the user-facing typed model. ~12 top-level fields, ~20 focused sub-models. Naming convention: snake_case, units suffixed (`_m` metres, `_s` seconds), plural for collections, `_path` for filesystem paths, `_url` for URLs, `_id` / `_slug` for catalog references, `kind` as the discriminator on tagged unions. Pydantic v2 strict mode (`extra="forbid"`).
+
+**Implementation status (per the milestone roadmap):**
+
+| Sub-model | Implemented in | Notes |
+|---|---|---|
+| `name`, `codename`, `description`, `region`, `metric_crs`, `target_year`, `country`, `sources`, `documentation`, `policy_review_path`, `timezone` | **M1** | The fields needed to validate, snapshot, and apply (stub). |
+| `indicators: IndicatorSelection` | M5 + M8 | Lands alongside the `@indicator` registry and indicator catalog API. |
+| `reports: ReportSelection` (and `LanguageContext`, `ProjectImage`) | M12 | Lands with the `@report` decorator + multilingual rendering. |
+| `scenarios: list[ScenarioDeclaration]` | M14 | Lands with scenario CRUD + delta application. |
+| `custom_aggregations`, `custom_destinations` | M7 | Lands alongside the OSM/sample-points loaders that consume them. |
+| `overrides: ProjectOverrides` | M5 | Lands with the indicator planner that resolves them. |
+
+```text
+ProjectConfig
+
+  # ---- Identity ----
+  name                      str               # human-readable
+  codename                  str               # URL-safe slug (lowercase, hyphens)
+  description               str | None        = None
+
+  # ---- Region (analytical scope) ----
+  region                    RegionDefinition  # tagged union (file | place | bounds)
+  metric_crs                CRSReference      # references catalog (e.g. {id: "EPSG:5635"})
+  target_year               int               # YYYY
+  country                   CountryReference  # references catalog (e.g. {code: "ES"})
+
+  # ---- Sources ----
+  sources                   ProjectSources
+
+  # ---- What to compute ----
+  indicators                IndicatorSelection
+  reports                   ReportSelection
+  scenarios                 list[ScenarioDeclaration]    = []
+
+  # ---- Project-specific extensions ----
+  custom_aggregations       list[CustomAggregation]      = []
+  custom_destinations       list[CustomDestinations]     = []
+
+  # ---- Project-specific data files ----
+  policy_review_path        Path | None       = None     # xlsx
+
+  # ---- Citation / attribution ----
+  documentation             ProjectDocumentation
+
+  # ---- Optional locale override ----
+  timezone                  IANATimezone | None = None   # defaults to deployment
+
+  # ---- Optional global parameter overrides (rare) ----
+  overrides                 ProjectOverrides | None = None
+```
+
+##### Sub-models — Region
+
+```text
+RegionDefinition  (tagged union; discriminator = "kind")
+
+  RegionFromFile
+    kind                              Literal["file"]              = "file"
+    path                              Path                         # geojson / shp / gpkg
+    layer                             str | None                   = None
+    where                             str | None                   = None  # SQL-style filter
+    intersect_with_urban_centre       bool                         = False  # GHS-UCDB intersection
+
+  RegionFromPlace
+    kind                              Literal["place"]             = "place"
+    query                             str  # natural-language place query (Nominatim-resolvable)
+
+  RegionFromBounds
+    kind                              Literal["bounds"]            = "bounds"
+    bbox                              tuple[float, float,
+                                            float, float]          # lon_min, lat_min, lon_max, lat_max
+    crs                               str                          = "EPSG:4326"
+```
+
+##### Sub-models — Sources
+
+The architecture cleanly separates **three orthogonal concerns** for any data source: *provenance* (where the bytes come from), *loading parameters* (how the loader processes them), and *dataset metadata* (what the data is, who made it, how it should be cited). Conflating these — as the legacy `year: int` field did — produces fragile configurations and unattributable reports. The shape below keeps them distinct.
+
+```text
+ProjectSources
+
+  population            SourceSelection                            # required
+  osm                   SourceSelection | None              = None
+  urban_region          SourceSelection | None              = None # supplemental, e.g. GHS-UCDB
+  gtfs                  list[SourceSelection]               = []
+  custom_data           list[SourceSelection]               = []
+```
+
+Every slot uses one uniform `SourceSelection` shape. Multi-instance roles (multiple GTFS feeds, multiple custom uploads) use a `list`.
+
+```text
+SourceSelection  (Pydantic; extra="forbid")
+
+  loader          str                                # required; references
+                                                          # catalog.loader.slug
+                                                          # (validated at save time
+                                                          #  against /catalog/loaders)
+
+  preset   str | None              = None     # references
+                                                          # catalog.dataset_preset.id
+                                                          # (validated at save time);
+                                                          # when set, default_params
+                                                          # and metadata are inherited
+
+  params               dict[str, Any]          = {}       # loader-specific params
+                                                          # validated against the
+                                                          # loader's params_json_schema
+                                                          # (one Pydantic model per
+                                                          #  loader; the schema is
+                                                          #  served from
+                                                          #  /catalog/loaders/{slug});
+                                                          # merged on top of any
+                                                          # bundled default_params
+
+  metadata             DatasetMetadata | None  = None     # when preset
+                                                          # is set: merged on top of
+                                                          # the bundled metadata —
+                                                          # user-supplied fields win
+                                                          # field-by-field;
+                                                          # required when
+                                                          # preset is None
+                                                          # (custom uploads must
+                                                          #  declare citation +
+                                                          #  license)
+```
+
+Resolution rule (applied at save time and again at apply time, so both the saved intent and the snapshot agree):
+
+```text
+def resolve(selection: SourceSelection) -> ResolvedSource:
+    if selection.preset is not None:
+        bundled = catalog.dataset_preset[selection.preset]
+        params   = {**bundled.default_params, **selection.params}
+        # user-supplied metadata fields override the bundled defaults
+        # field-by-field; unspecified user fields inherit from bundled
+        metadata = bundled.metadata.merge(selection.metadata)
+    else:
+        if selection.metadata is None:
+            raise ValidationError("custom (non-bundled) source requires "
+                                  "metadata with citation + license")
+        params   = selection.params
+        metadata = selection.metadata
+    return ResolvedSource(loader=selection.loader,
+                          params=params,
+                          metadata=metadata)
+```
+
+The resolved value is what flows into `catalog.data_source` rows at first apply (filling typed columns the reports read directly), and the resolved object is **frozen into the snapshot's `config_json`** so re-applying an old snapshot cites the original metadata even if the bundled catalog entry has since been updated upstream.
+
+##### `DatasetMetadata`
+
+Structured because reports cite, attribute, date, and license the data they render. Free-form `metadata_json` blobs are not enough — reports branch on these fields.
+
+```text
+DatasetMetadata  (Pydantic; extra="forbid"; all fields optional individually,
+                  but preset and metadata together must produce
+                  a record with non-null citations, attribution, license,
+                  and coverage_temporal — enforced at the resolution step)
+
+  # ---- Identity (UI + report display) ----
+  title                str | None              = None     # "Global Human Settlement
+                                                          #  Population"
+  short_name           str | None              = None     # for figure captions
+
+  # ---- Citation block (multi-citation: data + methodology paper, etc.) ----
+  citations            list[str]               = []       # rendered for reports
+  attribution          str | None              = None     # "© European Commission JRC"
+  license              str | None              = None     # SPDX preferred:
+                                                          # "CC-BY-4.0", "ODbL-1.0"
+  methodology_url      HttpUrl | None          = None
+
+  # ---- Coverage (queryable; appears in report figures + UI catalogs) ----
+  coverage_temporal    DateRange | None        = None     # what period the data
+                                                          # describes (not when it
+                                                          # was published — that's
+                                                          # upstream_version)
+  coverage_spatial     str | None              = None     # "Global", country code
+                                                          # (ISO 3166-1 alpha-3),
+                                                          # or bbox
+
+  # ---- Provenance (filled by loader at first apply; snapshot-pinned) ----
+  upstream_version     str | None              = None     # e.g. "GHS-POP-2023A",
+                                                          # "Geofabrik 2024-03-15"
+  retrieved_at         datetime | None         = None     # UTC, RFC 3339
+  source_url           HttpUrl | None          = None
+  update_frequency     Literal["continuous",
+                               "daily",
+                               "weekly",
+                               "monthly",
+                               "annual",
+                               "irregular",
+                               "static"] | None    = None
+                                                          # aligned with DCAT
+                                                          # accrualPeriodicity vocabulary
+                                                          # (CONT/DAILY/WEEKLY/MONTHLY/
+                                                          #  ANNUAL/IRREG/NEVER)
+
+  # ---- Free-form ----
+  notes                str | None              = None
+```
+
+##### How "year" splits cleanly
+
+The legacy code used `year: int = 2020` for three different things; the new shape keeps them separate:
+
+| Concept | Lives in | Example |
+|---|---|---|
+| Which *edition* of the dataset to fetch | `preset` (or `metadata.upstream_version`) | `"ghs_pop_2023a"` |
+| Which *temporal slice* within the edition to use | `params.<loader-defined-key>` (each loader picks the natural domain term) | for GHS-POP: `params.year = 2020`; for GTFS: `params.service_period_start / _end`; for satellite imagery: `params.acquisition_date` |
+| What *period the data describes* | `metadata.coverage_temporal` | `DateRange(2020-01-01, 2020-12-31)` |
+
+A reviewer reading the YAML always knows which "2020" they are looking at.
+
+##### Worked example — bundled (the common case)
+
+```yaml
+sources:
+  population:
+    loader: ghs_pop_loader
+    preset: ghs_pop_2023a   # default_params + metadata inherited
+    params:
+      year: 2020                        # GHS-POP-specific param; override one
+                                        # knob; rest inherited from preset
+
+  osm:
+    loader: osm_loader
+    preset: osm_geofabrik_planet_latest
+
+  gtfs:
+    - loader: gtfs_loader
+      preset: null
+      params:
+        path: ./data/sydney_metro.zip
+        representative_period_start: 2024-03-04
+        representative_period_end:   2024-03-10
+      metadata:
+        title: "Sydney Trains GTFS feed (March 2024)"
+        citations: ["Transport for NSW. Sydney Trains GTFS, March 2024."]
+        attribution: "Transport for NSW"
+        license: "CC-BY-4.0"
+        coverage_temporal: { from: "2024-03-04", to: "2024-03-10" }
+        coverage_spatial:  "AU-NSW"
+        source_url: https://opendata.transport.nsw.gov.au/...
+        update_frequency: weekly
+
+  custom_data:
+    - loader: custom_geotiff_loader
+      preset: null
+      params:
+        path: ./data/heat_island_2023.tif
+        band: 1
+      metadata:                          # required for custom uploads
+        title: "City heat-island index (2023)"
+        citations: ["City Environmental Agency. Heat Island Mapping Report, 2023."]
+        attribution: "City Environmental Agency"
+        license: "CC-BY-4.0"
+        coverage_temporal: { from: "2023-06-01", to: "2023-08-31" }
+        coverage_spatial:  "City of Melbourne"
+```
+
+Bundled selections are short. Custom uploads carry their citation + license — the system rejects custom selections that do not, because reports cannot cite anonymous data.
+
+##### Sub-models — Indicators / reports
+
+```text
+IndicatorSelection
+    slugs                             list[str]                    = []
+                                      # validated against /catalog/indicators
+                                      # empty = use the catalog's default selection
+    overrides                         dict[str, dict[str, Any]]    = {}
+                                      # slug -> {param_name: value}
+
+ReportSelection
+    slugs                             list[str]                    = []
+                                      # validated against /catalog/reports
+    languages                         list[str]                    = ["en"]
+                                      # BCP 47 codes; subset of /catalog/languages
+    per_language                      dict[str, LanguageContext]   = {}
+                                      # keyed by language code
+    images                            list[ProjectImage]           = []
+    publication_ready                 bool                         = False
+    doi                               str | None                   = None
+
+LanguageContext                       # the user's own city-specific text
+    city_name                         str
+    country_name                      str
+    summary                           str
+    context_blocks                    dict[str, str]               = {}
+                                      # keys: "city_context",
+                                      #       "demographics_health_equity",
+                                      #       "environmental_disaster",
+                                      #       "levels_of_government",
+                                      #       "additional_context"
+                                      # any key absent inherits the
+                                      # translation catalog's default
+
+ProjectImage
+    role                              Literal["hero",
+                                              "secondary",
+                                              "square_a",
+                                              "square_b"]
+    path                              Path  # jpg/png
+    description                       str | None                   = None
+    credit                            str | None                   = None
+```
+
+##### Sub-models — Scenarios
+
+```text
+ScenarioDeclaration                                                          # active in v1
+    name                              str                          # project-unique
+    description                       str | None                   = None
+    parent_scenario                   str | None                   = None
+                                      # name of another scenario (chained)
+    deltas                            list[ScenarioDelta]          = []
+
+ScenarioDelta                         # tagged union; discriminator = "kind"
+                                      # kinds per 14_SCENARIO_ARCHITECTURE.md:
+                                      #   feature_add, feature_remove,
+                                      #   observation_override,
+                                      #   observation_remove,
+                                      #   relationship_add,
+                                      #   relationship_remove
+```
+
+##### Sub-models — Custom analytical extensions
+
+```text
+CustomAggregation                     # user-defined area of interest
+    name                              str
+    source_path                       Path
+    id_field                          str
+    keep_columns                      list[str]                    = []
+    aggregation_source                Literal["sample_point",
+                                              "grid_cell"]
+    weight_attribute                  str | None                   = None
+                                      # e.g. "population_total" for
+                                      # population-weighted aggregation
+    aggregate_within_distance_m       float | None                 = None
+                                      # distance-buffered aggregation
+                                      # (mutually exclusive with intersection)
+    note                              str | None                   = None
+
+CustomDestinations                    # user-supplied POI dataset
+    name                              str
+    source_path                       Path
+    name_field                        str
+    description_field                 str | None                   = None
+    coordinate_columns                tuple[str, str] | None       = None
+                                      # (lon, lat) for CSV; absent for
+                                      # geometry-bearing files
+    crs                               str                          = "EPSG:4326"
+    citation                          str | None                   = None
+```
+
+##### Sub-models — Documentation and overrides
+
+```text
+ProjectDocumentation
+    authors                           list[str]                    = []
+    contact_name                      str | None                   = None
+    contact_email                     EmailStr | None              = None
+    contact_position                  str | None                   = None
+    project_url                       AnyUrl | None                = None
+
+ProjectOverrides                      # rare; only when an app default
+                                      # is genuinely wrong for this
+                                      # project. Each field optional;
+                                      # omitted fields inherit catalog
+                                      # defaults.
+    accessibility_distance_m          float | None                 = None
+    neighbourhood_distance_m          float | None                 = None
+    soft_threshold_slope              float | None                 = None
+    sample_point_spacing_m            float | None                 = None
+    study_region_buffer_m             float | None                 = None
+    osmnx_intersection_tolerance_m    float | None                 = None
+    pedestrian_network_filter         str | None                   = None
+                                      # custom OSMnx filter expression
+```
+
+##### Sub-models — Catalog references
+
+```text
+CRSReference
+    id                                str  # e.g. "EPSG:5635"
+                                      # validated against /catalog/crs
+
+CountryReference
+    code                              str  # ISO 3166-1 alpha-2 (e.g. "ES")
+                                      # validated against /catalog/countries
+```
+
+## Naming conventions (canonical reference for all schemas)
+
+These rules apply across **every** Pydantic schema in the architecture (`ProjectConfig`, `DeploymentConfig`, `IndicatorSpec`, `Input`, `IndicatorResultRow`, `LoaderSpec`, `CuratedWriteBatch`, `ScenarioDelta`, `Run`, `Task`, `OrchestrationEvent`, `ReportSpec`, `RenderedArtifact`, …). Other docs reference this section rather than restating the rules.
+
+### Field-level rules
+
+- **snake_case** for every field name; matches Pydantic / Python / JSON-API convention specified in `17_API_DESIGN.md`. No camelCase, no PascalCase on fields.
+- **Units suffixed in the field name**: `_m` for metres, `_s` for seconds, `_ms` for milliseconds, `_mb` for megabytes. Distance and time values are never unitless. Examples: `accessibility_distance_m`, `timeout_keep_alive_s`, `body_size_limit_mb`, `duration_ms`.
+- **Plural for collections** (`slugs`, `authors`, `images`, `languages`, `scenarios`, `deltas`); singular for single-valued fields.
+- **`_path`** for filesystem paths (typed as `Path`), **`_url`** for URLs (typed as `AnyUrl`), **`_id`** for UUIDs / catalog IDs, **`_slug`** for stable URL-safe string identifiers (lowercase, hyphens / underscores).
+- **`_at`** for timestamps (typed as `datetime`, always RFC 3339 UTC): `created_at`, `started_at`, `completed_at`, `emitted_at`. Validity intervals use `_from` / `_to` (`valid_from`, `valid_to`) per SQL temporal convention.
+- **Booleans as states**, readable as adjectives: `publication_ready`, `is_critical`, `is_immutable`, `interpolate_missing_stop_times`, `intersect_with_urban_centre`. Use `is_*` only when ambiguity helps.
+- **No abbreviations**: `documentation` not `docs`, `aggregation` not `agg`, `description` not `desc`, `parameters` not `params` (in field names — `params` is fine as a local variable inside a kernel).
+- **Don't repeat the parent name** in nested fields: `region.codename` not `region.region_codename`; `documentation.contact_email` not `documentation.documentation_contact_email`.
+- **Nested rather than flat** when there is a natural grouping: `server.port` not `server_port`; `cors.allow_origins` not `cors_allow_origins`.
+
+### Type rules
+
+- **UUIDs** typed as `UUID`; serialised as the canonical 36-char hex string.
+- **Timestamps** typed as `datetime`; always UTC; serialised as RFC 3339 (`2026-05-03T14:30:00Z`).
+- **Closed enums via `Literal`** in Pydantic (not Python `Enum`); the catalog API exposes the allowed values for each enum so frontends and SDKs do not hardcode them.
+- **Tagged unions** use `kind` as the discriminator field (not `type` — `type` collides with JSON Schema's `type` keyword and is visually noisy in Python). Examples: `Input.kind`, `ScenarioDelta.kind`, `RegionDefinition.kind`. The OrchestrationEvent stream uses `event` because that aligns with the SSE wire-format `event:` line.
+- **`preset`** (Pydantic) / **`preset_id`** (DB FK column) as the field name for references to catalog-shipped dataset presets (`catalog.dataset_preset.id`). User-facing schemas use the bare `preset`; database columns use the `_id` suffix per FK convention. Likewise, **`loader`** is the user-facing field for catalog-loader references (validated by slug); the `_slug` suffix is implementation detail and omitted at the user surface.
+- **Pydantic strict mode** (`model_config = {"extra": "forbid"}`) on every schema. Unknown fields are an error, not silently ignored.
+
+### Discriminator vocabulary across the architecture
+
+Different concepts use different "kind"-like field names depending on context, but they're all `Literal` over closed enums:
+
+| Field | Used in | Values |
+|---|---|---|
+| `kind` (generic discriminator) | `Input`, `ScenarioDelta`, `RegionDefinition`, `ProjectSources` sub-types, `LineageSettings` (transport — actually a `Literal` field, not a discriminator), … | per-union; documented at the use site |
+| `relationship_kind` | `feature_relationship` table + `FeatureRelationshipRow` | `spatial_containment` \| `network_proximity` \| `euclidean_proximity` (closed enum, additively extensible) |
+| `delta_kind` (DB column) / `kind` (schema) | `scenario_delta` table + `ScenarioDelta` | `feature_add` \| `feature_remove` \| `observation_override` \| `observation_remove` \| `relationship_add` \| `relationship_remove` |
+| `task_kind` (DB column) / `kind` (schema) | `tasks` table + `Task` | `loader_step` \| `indicator_compute` \| `materialize` |
+| `run_kind` (DB column) / `kind` (schema) | `runs` table + `Run` | `apply` \| `partial_apply` \| `indicator_only` \| `report_only` |
+| `value_type` | `indicator_result` + `IndicatorResultRow` | `numeric` \| `integer` \| `boolean` \| `text` \| `categorical` \| `object` \| `array` |
+| `output_kind` | `ReportSpec` | `pdf` \| `html` \| `png` \| `svg` \| `csv` \| `json` |
+| `worker_profile` | `LoaderSpec`, `Task` | `io` \| `cpu` |
+| `event` | `OrchestrationEvent` (SSE) | `run_status` \| `task_status` \| `expectation_summary` \| `heartbeat` |
+| `kind` (within `output_kind` etc.) | `Materializer.kind` | matches `output_kind` |
+
+The `_kind` suffix on DB columns is the convention because there are multiple "kind" concepts in the same database (relationship_kind, delta_kind, task_kind, run_kind); a bare `kind` column would be ambiguous in cross-table SQL. In the API-facing Pydantic models, the sub-type's parent context disambiguates (a `Task.kind` is unambiguous in the typed Python API), so the bare `kind` is fine.
+
+### Resolution at apply time
+
+When the planner computes an apply (per `12_ORCHESTRATION.md`):
+
+1. Read the snapshot's `ProjectConfig.indicator_selection` → the list of indicator slugs to run.
+2. For each slug, look up its declaration in the app catalog (`indicator_definition` row).
+3. Resolve parameters: start from the catalog default; merge the snapshot's per-project overrides (if any).
+4. Resolve loader-config assets: start from the app's default asset (e.g. shipped `osm_destination_definitions.csv`); use a project-supplied override if present.
+5. Build the run with fully-resolved parameters; the resolved values land in `indicator_result_set.parameters_json` so reproducibility is preserved.
+
+The `input_fingerprint` (per `06_CANONICAL_DATA_MODEL.md`) hashes the *resolved* parameters, not the project's overrides plus catalog defaults separately. Two projects with different overrides but identical resolved parameters share the same fingerprint and the same cached results.
+
+## Goals
+
+- Let advanced users import, edit, version, and export YAML.
+- Let most users configure projects through web forms generated from JSON Schema.
+- Use one validation path for YAML, forms, API calls, and saved project settings.
+- Persist the exact normalized config used for each run.
+- Keep canonical loaded state, lineage, and results in the configured spatial storage backend. DuckDB is the v1 default.
+- Make every project reproducible from config snapshots plus catalog lineage.
+
+## Mental model
+
+Config is desired state. The spatial storage backend records actual state.
+
+```mermaid
+flowchart TD
+    yaml["YAML file<br/>import/export"] --> model["Typed project config model"]
+    web["Web form<br/>generated from JSON Schema"] --> model
+    editor["Web YAML editor"] --> model
+
+    model --> validate["Validate + normalize"]
+    validate --> current["Current project intent"]
+    current --> snapshot["Immutable config snapshot"]
+    snapshot --> run["Run / ingestion / job"]
+    run --> catalog["Project spatial catalog<br/>sources, assets, ingestion runs"]
+    catalog --> curated["Curated state<br/>features, observations, results"]
+
+    curated --> status["UI actual-state views"]
+    current --> export["Export YAML"]
+```
+
+The YAML file can recreate desired project intent. It cannot, by itself, prove which files were downloaded, which transformations succeeded, which observations were written, or which indicator results depend on which source. Those facts are catalog and lineage state.
+
+## Configuration surfaces
+
+GHSCI supports three equivalent editing surfaces:
+
+1. Web forms generated from JSON Schema.
+2. YAML import/export.
+3. Web YAML editor for power users.
+
+All three must use the same validation and normalization pipeline:
+
+```text
+raw input -> typed model -> JSON Schema/Pydantic validation -> normalized config -> snapshot
+```
+
+No code path should accept a project config that cannot pass this shared pipeline.
+
+## Project config model
+
+The project config model describes intent:
+
+- Region definition.
+- Desired source configuration for population, OSM, POIs, networks, and sample points.
+- Indicator selection and parameters.
+- Processing preferences.
+- Optional display defaults.
+
+The project config model's `scenarios` section is **active in v1**: declared scenarios create `catalog.scenario` rows on save; declared deltas append to `curated.scenario_delta`; applying with a scenario flows `scenario_id` through every task and indicator result_set. See `14_SCENARIO_ARCHITECTURE.md` for the data model and `ScenarioDeclaration` schema above for the snapshot shape.
+
+The project config model does not store:
+
+- Ingestion-run status.
+- File asset lineage.
+- Curated feature or observation rows.
+- Indicator result rows.
+- Job logs.
+- Downloaded file paths except where the user explicitly chose a source file.
+
+## JSON Schema
+
+JSON Schema is the UI contract for generated forms.
+
+Rules:
+
+- JSON Schema is **generated** from the typed config model (Pydantic v2), never hand-authored. This mirrors the indicator IDL rule (see `08_INDICATOR_AUTHORING.md`, "Indicator IDL: Pydantic v2 is the single source of truth").
+- Form widgets should not invent fields that the typed model does not accept.
+- Schema defaults are UI conveniences; they become real only after validation and normalization.
+- Discriminated unions must represent source choices clearly, for example `population.kind = service | file` (the `kind` discriminator is the canonical naming convention; see "Naming conventions" above).
+- Schema descriptions should explain user intent, not internal table behavior.
+
+## YAML
+
+YAML is an import/export representation of the project config model.
+
+Rules:
+
+- Exported YAML is normalized and stable.
+- Exported YAML should be suitable for version control.
+- Comments may help humans but must not be required for correctness.
+- Imported YAML must validate through the same typed model as web forms.
+- YAML import updates current project intent, but does not automatically prove that canonical data has been loaded.
+
+## Applying configuration
+
+Saving config and applying config are related but distinct.
+
+Saving config:
+
+- Validates raw user input.
+- Normalizes defaults.
+- Stores current project intent.
+- Does not necessarily download, ingest, or recompute.
+
+Applying config:
+
+- Creates an immutable config snapshot.
+- Compares desired sources against catalog state.
+- Starts required ingestion or recomputation work.
+- Records all actual work in the project spatial storage backend.
+
+This separation lets a user edit a project safely before running expensive or network-dependent tasks.
+
+## Config snapshots
+
+Every ingestion run and indicator run must reference the exact normalized config snapshot used to create it.
+
+Snapshot fields:
+
+- `id`
+- `project_id`
+- `config_version`
+- `config_hash`
+- `config_json` (raw user intent)
+- `resolved_sources_json` (every `SourceSelection` resolved against the catalog and frozen — see "Resolution rule" above)
+- `code_version` (`<git-sha-short>[-dirty]/<package-version>` of the validating process)
+- `created_at`
+- `created_by`
+- `source` such as `web_form`, `yaml_import`, `api`, or `cli`
+
+Snapshots are immutable. A later edit creates a new snapshot.
+
+## Reproducibility
+
+A reproducible run requires:
+
+- The normalized config snapshot.
+- Source catalog rows.
+- File asset records.
+- Ingestion-run records.
+- Code version.
+- Indicator parameters and dependency metadata.
+- Optional file artifacts where the source cannot be re-downloaded.
+
+The UI should show both:
+
+- Desired configuration from the current project intent.
+- Actual loaded state from catalog, curated, and serving views.
+
+## Drift and status
+
+The system should detect when desired config and actual loaded state diverge.
+
+Examples:
+
+- YAML now requests population year 2020, but the project DB only has 2015 population observations.
+- Region bounds changed after grid features were generated.
+- Indicator parameters changed after results were computed.
+
+The architecture should represent this as status, not silent mutation:
+
+- `not_loaded`
+- `loaded`
+- `stale`
+- `running`
+- `failed`
+
+Status is derived from config snapshots and storage lineage, not from YAML alone.

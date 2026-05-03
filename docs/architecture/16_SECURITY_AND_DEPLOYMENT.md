@@ -1,0 +1,158 @@
+# Security and Deployment
+
+This document states GHSCI's deployment model and security posture explicitly, so future contributors do not assume one and reviewers have a stable target. It addresses what is **deliberately not built in v1** (multi-tenancy, identity providers, rate limiting) and what is **reserved at the surface level** so v2 can ship without forklift.
+
+GHSCI's mission (per `README.md`) is to support "the Global Observatory of Healthy and Sustainable Cities' 1000 city challenge." That implies two distinct future deployment models. The v1 architecture serves the first; reserves the surface for the second.
+
+## v1 deployment model: single-tenant, single-user
+
+V1 is shipped as software users **install and run themselves**: on a laptop, on a small server, or in a Docker container. The deployment model is identical to dbt-core, OSMnx, or pandas — a Python package with a FastAPI process, a SvelteKit frontend, and a DuckDB file under the project directory.
+
+| Concern | v1 posture |
+|---|---|
+| Authentication | None. The API trusts its caller. The deployment is single-tenant: one user, or a small co-located team that already trusts each other. |
+| Authorization | None. Every authenticated caller (i.e. any caller) can read and modify any project. |
+| Identity | `created_by` fields on snapshots and runs accept a free-text label (typically the OS username via the FastAPI process environment). It is not a security claim. |
+| TLS / transport security | Out of scope of GHSCI itself. If exposing the API beyond localhost, deployers run a reverse proxy (Nginx, Caddy, Traefik) that terminates TLS. |
+| Secrets management | Project config may reference external service URLs and tokens (e.g. for OSM extracts behind authenticated endpoints). v1 stores these in environment variables read at startup; the project config snapshot itself never contains plaintext secrets. |
+| Rate limiting / quotas | None. Single-user deployment does not need them. |
+| Audit log | The `runs` table is the audit log: who triggered which apply, with which config snapshot, with which outcome. There is no separate audit subsystem. |
+| Data privacy | GHSCI processes urban geographic data, not personal data. Standard data-protection concerns (GDPR, etc.) do not apply to canonical state in v1. Deployers responsible for any custom uploads they ingest. |
+| Backups | A project's state is the project directory tree (config snapshots + DuckDB file + Raw/Standardized/Curated assets). Backup strategy is the deployer's responsibility; document the directory layout and recommend filesystem-level backup. |
+
+This is a deliberate, narrow posture. **The architecture is not hostile to multi-tenancy** — it is single-tenant by default because that is the v1 deployment target.
+
+## v2 deployment model: hosted multi-tenant Observatory
+
+A future hosted deployment serving 1000 cities — the long-term mission — is multi-tenant. The architecture must not preclude this. v1 **reserves the surface** without implementing the behavior:
+
+### Reserved surfaces (v1 has the columns / fields; v2 implements behavior)
+
+| Surface | v1 reservation | v2 behavior |
+|---|---|---|
+| `created_by` on `runs`, `project_config_snapshots`, `indicator_result_set`, `report_run` | Free-text label. Populated from process environment. | Authenticated user identifier (subject claim from JWT or equivalent). |
+| `project.owner_id` (column on the `projects` table) | Reserved nullable in v1; never populated. | Required, references identity-provider subject. |
+| `project.acl_json` (column on the `projects` table) | Reserved nullable in v1. | Per-project access control list (read/write/admin per identity). |
+| `runs.created_by` and `runs.api_credential_id` | Free text + reserved nullable | Authenticated identity + credential token used to trigger the apply. |
+| API surface (`/api/v1/...`) | All endpoints accept any caller. OpenAPI spec is unauthenticated. | Add an `Authorization: Bearer <token>` requirement; OpenAPI security scheme published. |
+
+### Reserved capabilities (architecturally compatible; not built in v1)
+
+- **OAuth2 / OIDC integration.** FastAPI has first-class support; adding it later is local work behind an authentication middleware.
+- **Per-project ACL.** ACL evaluation is a single check at the API layer before delegating to repositories. Repositories themselves are tenancy-agnostic.
+- **Quota / rate limiting.** Standard middleware (e.g. `slowapi`) inserted at the API layer; not load-bearing on the canonical model.
+- **Tenant isolation at the storage layer.** The two-tier database boundary (`02_DATABASE_ARCHITECTURE.md`) is already per-project. A multi-tenant deployment maps tenants to projects; the spatial DB per project is per-tenant by construction.
+- **Audit log enrichment.** Adding `acted_on`, `acted_via`, `requester_ip` columns to `runs` is additive; v1 reservation: nullable columns acceptable.
+
+## What v1 must NOT do (so v2 stays cheap)
+
+| Anti-pattern | Why forbidden |
+|---|---|
+| Bake "single user" assumptions into repository code | Repositories are tenancy-agnostic. They take project_id as scope; they never look up "the current user" implicitly. |
+| Hard-code paths assuming a single project tree | Project paths are derived from project_id; there is one root configurable per deployment. |
+| Use globals for configuration that should be per-deployment | Deployment-level config (storage backend choice, transport for OpenLineage events, environment variables) goes through the storage manager and a small `Settings` Pydantic model — not module-level globals. |
+| Silently widen API access | Adding endpoints is normal; adding endpoints that bypass project_id scoping is an architectural regression. Reviewers reject those PRs. |
+| Persist plaintext secrets in canonical state | Secrets are runtime config; never written into `data_source.metadata_json`, `project_config_snapshot.config_json`, or any other persisted store. |
+
+## Deployment artifacts (v1)
+
+What a v1 GHSCI deployment looks like:
+
+- One Python process running `python -m uvicorn src.ghsci.api.server:app` (typically behind a Docker container or a systemd unit).
+- One DuckDB file for the global orchestration DB.
+- One DuckDB file per project for the project spatial DB.
+- A directory tree per project for Raw, Standardized, materializations, and reports.
+- Optional: one SvelteKit static build served by the same FastAPI process or a separate static-host (Nginx, Caddy).
+- Optional: a reverse proxy for TLS termination if exposed beyond localhost.
+- Optional: an OpenLineage HTTP collector if lineage events are shipped externally; v1 default is the file emitter.
+
+No Redis. No RabbitMQ. No Postgres. No scheduler daemon. No external identity provider. No Kubernetes. No object storage.
+
+This is the **install-and-run-on-a-laptop** target. Aligned with the academic and small-team audience.
+
+## Configuration surface
+
+Three layers of configuration, named to avoid confusion:
+
+| Layer | What | Where |
+|---|---|---|
+| **Deployment config** | Storage backend choice; OpenLineage transport; worker pool sizes; concurrency limits; identity-provider settings (v2). | Environment variables + a small `Settings` Pydantic model. Read once at process start. |
+| **Project intent (config snapshot)** | The user's declared project: region, sources, indicators, scenarios, reports. | YAML or web form → typed config model → snapshot. See `04_CONFIGURATION_MANAGEMENT.md`. |
+| **Indicator / loader / report parameters** | Per-component runtime parameters declared on decorators and validated by their JSON Schema. | Inline in apply requests or in the snapshot. |
+
+These three layers must remain distinct in code and in docs. v1 does not collapse them; v2 does not need to.
+
+## Operational playbooks (v1)
+
+Three operational concerns that an installer-grade deployment must handle. None require new infrastructure beyond what the architecture already provides; they're documented procedures.
+
+### Backup and restore
+
+GHSCI's persistent state is the project directory tree (per [`20_MIGRATION_STRATEGY.md`](20_MIGRATION_STRATEGY.md), `projects/<project_name>/`). Two-tier backup, in priority order:
+
+1. **Hot backup (recommended)** — DuckDB's `EXPORT DATABASE 'backup_path'` is consistent with concurrent reads and produces a directory of CSV/Parquet files plus the schema. Recipe:
+   ```text
+   # global DB
+   duckdb global.duckdb "EXPORT DATABASE 'backups/global-2026-05-03/' (FORMAT PARQUET);"
+   # per-project DB
+   duckdb projects/melbourne/db/project.duckdb "EXPORT DATABASE 'backups/melbourne-2026-05-03/' (FORMAT PARQUET);"
+   ```
+   Restore via `IMPORT DATABASE 'backup_path'` against a fresh DB file.
+2. **Cold backup (simpler)** — when no apply is running, copy the `.duckdb` files (and the project's `data/raw/`, `data/standardized/`, `data/materializations/` trees) to backup storage. DuckDB files are self-contained; rsync or `tar` is sufficient.
+
+The frequency, target, and rotation policy are deployer concerns (cron, restic, borg, S3 versioning — pick the deployer's standard). GHSCI does not ship a backup daemon.
+
+### DuckDB-file corruption recovery
+
+If a `project.duckdb` file becomes unreadable (disk failure, mid-write process kill, container OOM):
+
+1. The **canonical source of truth is the config snapshot + Raw zone**, not the project DB. Snapshots in the global DB are reproducibly applicable; Raw assets are content-addressed (sha256-validated). The project DB is a *derived* state.
+2. **Recovery procedure**:
+   1. Move the corrupt `project.duckdb` aside (don't delete; useful for forensics).
+   2. Initialize a fresh project DB by re-running per-project migrations.
+   3. Re-apply the most recent successful `config_snapshot_id` for the project. The pipeline will reuse Raw assets that already exist (content-hash match) and recompute Standardized + Curated state.
+   4. End state: same canonical data, fresh DB file.
+3. **Recovery time** depends on the apply duration (typically minutes for a city-scale project). The Raw-asset reuse via content hashing means no external network re-fetch when the original sources are content-stable.
+
+This is the architectural payoff of the medallion-with-snapshots design: the project DB is *replaceable* because the config + Raw zone *suffices* to reconstruct it.
+
+### Structured logging schema
+
+V1 emits **JSON-formatted logs** (`DeploymentConfig.log.format='json'`, default), one line per event. Every log line carries the following stable keys so log aggregators (`jq`, Loki, Elastic) can correlate without parsing free text:
+
+| Key | Source | Required on |
+|---|---|---|
+| `timestamp` | UTC RFC 3339 | every line |
+| `level` | `DEBUG` \| `INFO` \| `WARNING` \| `ERROR` | every line |
+| `logger` | dotted module path | every line |
+| `message` | human-readable summary | every line |
+| `request_id` | per-HTTP-request UUIDv7 (echoed in `X-Request-ID` response header) | every line emitted while handling an HTTP request |
+| `trace_id` | W3C Trace Context trace ID | every line emitted under a traceparent-stamped request |
+| `project_id` | UUIDv7 | every line emitted in a project-scoped operation |
+| `run_id` | UUIDv7 (`runs.id`) | every line emitted under a project apply |
+| `task_id` | UUIDv7 (`tasks.id`) | every line emitted under a task |
+| `error_code` | from the closed vocabulary in [`17_API_DESIGN.md`](17_API_DESIGN.md) (and [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md) for ingestion-quarantine codes) | every line at `level=ERROR` |
+| `code_version` | `<git-sha>[-dirty]/<package-version>` | every line |
+
+Logs lacking any of the *required-on* keys for their context are a bug. The standard library's `logging` module + a thin `JsonFormatter` (or `structlog`) is the implementation; no external log shipper required for v1 (deployers can `tail -f` the log file or pipe stdout to their preferred aggregator).
+
+## Deferred items
+
+Listed for completeness; not v1 work.
+
+| Item | Rationale to defer |
+|---|---|
+| OAuth2 / OIDC | No multi-tenant deployment yet; introducing authentication before there is a real identity boundary is wasted complexity. |
+| OpenTelemetry traces | OpenLineage events cover lineage and per-task observability; OTel traces add value when there is a distributed deployment to trace through. v1 is single-process. |
+| Secret manager integration (Vault, AWS Secrets Manager, etc.) | Environment variables are sufficient for v1 deployment shape. |
+| Backup automation (scheduled, off-site) | Procedure documented above; scheduling and rotation remain deployer choices. v1 ships the recipe, not the daemon. |
+| GDPR / personal-data handling | Out of scope; canonical state is geographic data. |
+| Audit-log immutability (append-only DB, write-once storage) | The `runs` table is the audit log. v1 trusts the deployer's database file; v2 may add immutability guarantees if hosted. |
+
+## Cross-references
+
+- `02_DATABASE_ARCHITECTURE.md` — two-tier DB boundary already gives per-project isolation; v2 multi-tenancy maps to it.
+- `03_STORAGE_ABSTRACTION.md` — `Settings` Pydantic model is part of the storage manager's deployment configuration.
+- `04_CONFIGURATION_MANAGEMENT.md` — distinguishes deployment config from project intent.
+- `12_ORCHESTRATION.md` — `runs.created_by` field is the audit-log attribution surface.
+- `20_MIGRATION_STRATEGY.md` — security and deployment is not a migration phase in v1; it becomes one if v2 multi-tenancy is pursued.

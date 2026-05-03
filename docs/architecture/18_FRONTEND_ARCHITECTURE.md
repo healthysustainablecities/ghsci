@@ -1,0 +1,298 @@
+# Frontend Architecture
+
+This document is the architectural commitment for GHSCI's web client. It complements [`17_API_DESIGN.md`](17_API_DESIGN.md) (the contract the client consumes) and the operational docs the user-facing surface must reflect: project apply lifecycle (`12_ORCHESTRATION.md`), scenarios (`14_SCENARIO_ARCHITECTURE.md`), reports (`13_REPORTS.md`), and project configuration (`04_CONFIGURATION_MANAGEMENT.md`).
+
+## Status
+
+**Implementation is post-backend-stability** in the migration roadmap. The frontend code already exists in `svelte/` and is incrementally aligned with this architecture during backend phases; the unified architectural pass — including a frontend buildout milestone — happens after the backend catalog is complete (see `20_MIGRATION_STRATEGY.md` Phase 7+ alignment).
+
+The architecture below is therefore the **target contract**, not the current state. Where the existing SvelteKit code already conforms, that is noted; where it diverges, alignment is the buildout milestone's work.
+
+## Why this doc exists
+
+The architecture set was backend-heavy until this addition. The frontend was mentioned in passing across `README.md`, `16_SECURITY_AND_DEPLOYMENT.md`, and `20_MIGRATION_STRATEGY.md` Phase 7, but with no commitment about: route structure, state management, component organization, real-time integration, accessibility, internationalization, or testing. Ad-hoc decisions in any of these become permanent without an explicit choice, so this doc commits.
+
+## Stack decisions
+
+| Concern | Decision | Reason |
+|---|---|---|
+| Framework | **SvelteKit 2.x** with Svelte 5 (runes era) | Already in `svelte/package.json`. Svelte 5 runes are the v1 baseline. |
+| Build | Vite | SvelteKit-native; already configured. |
+| Type system | TypeScript strict | Generated SDK requires it; no JS files in `lib/`. |
+| Styling | Tailwind CSS + scoped Svelte styles | Tailwind already a dep (autoprefixer/postcss configured); scoped styles for component-specific overrides. |
+| Map | **MapLibre GL** | Already a dep. Open-source, no API key, vector tile native. |
+| Charts | **D3** for bespoke charts; **Chart.js** for off-the-shelf. v1 picks one based on first chart shipped — defer the broad commitment | Avoid over-committing before the first complex chart is built. |
+| State management | **Svelte 5 runes-first** (`$state`, `$derived`, `$effect`); per-route loaders for server-fetched data; cross-route stores in `lib/stores/` only when state genuinely spans routes | No external state library (Redux, Zustand). Svelte 5 is sufficient. |
+| API client | **Generated from backend OpenAPI** via `openapi-typescript` (already in deps) | Single-source-of-truth IDL pipeline per `17_API_DESIGN.md`. Hand-written client code forbidden. |
+| Form rendering | **JSON-Schema-driven** for project config + scenario authoring; **bespoke** for fixed UI (apply button, run viewer) | The Pydantic v2 → JSON Schema pipeline (per `04_CONFIGURATION_MANAGEMENT.md`) makes generated forms cheap. |
+| Testing | Vitest unit + Playwright e2e (already in deps); component tests via Vitest browser playwright | `15_TESTING.md` Tier 1–6 are backend; this doc owns frontend tests. |
+| i18n | **Svelte-i18n** or **Inlang/Paraglide** (decision deferred to first multilingual deliverable; see "i18n" below) | Coordinates with the report-rendering localization catalogs from `13_REPORTS.md`. |
+| Build target | **Static build by default** (Vite static), served alongside the FastAPI process | Aligns with single-machine deployment per `16_SECURITY_AND_DEPLOYMENT.md`; SSR is a v2 option. |
+
+Anti-stack: no Next.js, no React, no Vue, no jQuery, no Bootstrap, no hand-written API client, no Redux-style stores when runes suffice, no WebSockets when SSE works.
+
+## Route structure
+
+Project-scoped routes mirror the API resource model:
+
+```text
+/                                       # landing / project list
+/projects                               # all projects
+/projects/[project_id]                  # project home
+/projects/[project_id]/settings         # project config (web form)
+/projects/[project_id]/runs             # run history
+/projects/[project_id]/runs/[run_id]    # single run detail (with SSE)
+/projects/[project_id]/scenarios        # scenarios list
+/projects/[project_id]/scenarios/[scenario_id]  # scenario authoring + comparison
+/projects/[project_id]/results          # indicator result browser
+/projects/[project_id]/map              # map view (per-grid-cell layers)
+/projects/[project_id]/reports          # generated reports list
+/projects/[project_id]/reports/[run_id] # rendered report
+
+/indicators                             # global indicator catalog (read-only)
+/indicators/[slug]                      # indicator definition detail
+```
+
+Existing top-level routes (`/bulk-run`, `/map`, `/results`, `/settings`) are pre-project-scoping artifacts; the buildout milestone migrates them under `/projects/[project_id]/...`.
+
+**Layout strategy:**
+- `+layout.svelte` (root) — global chrome (header, project switcher, toast region).
+- `+layout.svelte` (`/projects/[project_id]`) — per-project chrome (project name, current scenario indicator).
+- `+layout.server.ts` (root) — provides current user attribution (free-text in v1; identity provider in v2 via `16_SECURITY_AND_DEPLOYMENT.md`).
+- Page-level `+page.svelte` + `+page.ts` (server load functions) per route.
+
+## State management
+
+**Svelte 5 runes are the default.** Patterns:
+
+- **`$state`** for component-local state. Forms, toggles, dialog open/closed.
+- **`$derived`** for computed views. Filtered lists, formatted strings, validation flags.
+- **`$effect`** for side effects (subscribing to SSE, syncing with `localStorage`).
+- **Page loaders** (`+page.ts`) for server-fetched data. SvelteKit's `data` prop carries it into the page.
+- **Cross-route stores** in `src/lib/stores/` **only** when state genuinely spans routes: - `currentProjectStore` — selected project id + name; survives navigation. - `runsLiveStore` — runs in flight; observed by every page that shows a run-progress badge. - `toastStore` — global notifications. - `themeStore` — light/dark mode preference.
+
+**No Redux.** No `connect`/`mapStateToProps` patterns. No `Provider` trees. Svelte 5's reactivity is sufficient for everything we'll ship in v1.
+
+**Persistence:**
+- `localStorage` for user preferences (theme, last-selected project).
+- IndexedDB (via `idb-keyval` if needed) for offline cache of large catalogs — deferred until proven needed.
+
+## API client
+
+**Generated SDK only.** Contract:
+
+- **Source of truth**: backend `openapi.json` (committed to the monorepo per `17_API_DESIGN.md`).
+- **Generator**: `openapi-typescript` + a thin typed `fetch` wrapper. Already configured: `npm run generate:api` produces typed clients under `src/lib/api/`.
+- **Hand-written API code is forbidden.** The thin wrapper (`src/lib/api/client.ts` or similar) handles base URL, auth header injection, idempotency-key generation per `17_API_DESIGN.md`, and error parsing (RFC 9457 problem+json → typed error objects).
+- **Errors are typed** by mapping `code` field per `17_API_DESIGN.md`'s error vocabulary to TypeScript discriminated union types. Components match on `error.code === "duplicate_run"` to render context-aware UI.
+- **Retry semantics**: idempotent reads retry on 5xx; non-idempotent writes retry only with the same `Idempotency-Key` (handled centrally in the wrapper).
+
+## SSE consumption
+
+Runs emit SSE events at `/api/v1/runs/{run_id}/events`. The frontend subscribes from the run detail page and updates `runsLiveStore`.
+
+Pattern in `src/lib/services/sse.ts`:
+
+```text
+class RunEventStream {
+  private es: EventSource;
+  private runStatus = $state<RunStatus>("pending");
+  private taskCounts = $state<TaskCounts>({...});
+
+  constructor(runId: string) {
+    this.es = new EventSource(`/api/v1/runs/${runId}/events`);
+    this.es.addEventListener("run_status", (e) => this.onRunStatus(JSON.parse(e.data)));
+    this.es.addEventListener("task_status", (e) => this.onTaskStatus(JSON.parse(e.data)));
+  }
+
+  // ... reconnection with Last-Event-ID; close on terminal state.
+}
+```
+
+Conventions:
+- **One stream per run detail page**, opened on mount, closed on navigation away.
+- **Reconnection** with `Last-Event-ID` per `17_API_DESIGN.md` SSE conventions; backoff on consecutive failures.
+- **Heartbeat tolerance**: connection considered alive if a heartbeat comment line arrives within 30 s (server emits every 15 s).
+- **Late-subscriber snapshot**: first event from server is a `run_status` snapshot — page renders from that, then live updates.
+- **Fallback to polling**: if EventSource is unavailable (corporate proxies that strip SSE), poll `GET /api/v1/runs/{run_id}` every 2 s. Detected via `EventSource.onerror` after one heartbeat-window failure.
+
+## Component organization
+
+```text
+src/lib/components/
+  primitives/             # Button, Input, Select, Dialog, Toast, Card, Tabs
+  layout/                 # PageHeader, ProjectSwitcher, Sidebar
+  run/                    # RunBadge, RunProgressBar, RunTimeline, TaskList, RunEventStream
+  scenario/               # ScenarioCard, DeltaEditor, ScenarioComparison
+  indicator/              # IndicatorCard, IndicatorTable, ResultMap
+  config/                 # ConfigForm (json-schema-driven), ConfigPreview
+  map/                    # MapView, LayerToggle, FeaturePopup
+  charts/                 # ChartContainer, IndicatorHistogram, ComparisonChart
+  reports/                # ReportCard, ReportPreview
+```
+
+Conventions:
+- **One responsibility per component.** No god components.
+- **Props are typed.** No `any`; no untyped slots.
+- **Snippets over slots** (Svelte 5).
+- **Composition over inheritance.** Primitives compose into domain components; domain components compose into page sections.
+- **Storybook is deferred** to v2; isolated component examples live in `*.stories.svelte` files for now (rendered via Playwright tests).
+
+## JSON-Schema-driven forms
+
+Two surfaces:
+
+1. **Project config web form** — generated from the typed config model's JSON Schema (Pydantic v2 → schema → form). Per `04_CONFIGURATION_MANAGEMENT.md`, the YAML editor and the web form are equivalent surfaces over the same model.
+2. **Scenario authoring** — generated form for declaring scenario deltas.
+
+Library decision (deferred to first deliverable; candidates):
+
+- **`@jsonforms/svelte`** — popular JSON Forms library; SvelteKit bindings exist.
+- **Custom thin renderer** — most config forms have a small set of field types (string, number, boolean, enum, ref to feature_type slug); a 200-line bespoke renderer may be simpler.
+
+The buildout milestone makes this call based on the first form's complexity. The architecture commitment is **forms are generated from typed schemas**, not the specific library.
+
+## Map and charts
+
+**Maps** (`MapLibre GL`):
+- Vector tiles served from the backend's `/api/v1/tiles/{layer}/{z}/{x}/{y}.{format}` endpoint (already a route in the API). Tile bytes originate from the indicator's MVT materialization, persisted as a **PMTiles** archive under `catalog.file_asset` per [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), "Materialization formats". The tile endpoint is a thin shim that range-reads from PMTiles by `(z, x, y)`. The frontend may *also* consume PMTiles directly via the [`pmtiles://`](https://docs.protomaps.com/pmtiles/maplibre) MapLibre protocol when the file_asset is exposed publicly — eliminates per-tile server round-trips at the cost of a single ranged HTTP fetch per tile.
+- Layer-per-indicator: each indicator's results render as a styled MapLibre layer with quantile bins. Style per indicator declared in the catalog response.
+- Hovering a feature shows the typed result row + lineage popup.
+- Scenario overlay: when a scenario is active, the map renders the scenario's resolved view (using `scenario_id` query param on tile requests, which the tile service honors via the same overlay machinery as repository reads).
+
+**Charts**:
+- v1: histograms (per-indicator distribution), comparison bars (baseline vs scenario), spatial-distribution figures (per `13_REPORTS.md`).
+- Library decision deferred to first chart shipped (D3 for bespoke; Chart.js for standard).
+
+## Internationalization (i18n)
+
+GHSCI is a Global Observatory tool — multilingual is a real requirement, not a nice-to-have.
+
+Two layers of i18n:
+
+1. **UI strings** (button labels, error messages, table headers) — handled at the SvelteKit layer via a Svelte i18n library.
+2. **Indicator / report content** (units, indicator names, long-form descriptions) — handled at the backend layer via the localization catalogs declared in `13_REPORTS.md` ("loader-config assets" with `role='translation_catalog'`). The frontend reads the localized strings from the catalog API responses.
+
+UI string library — candidates evaluated at first localization deliverable:
+
+- **`svelte-i18n`** — well-established, message-format compatible.
+- **Inlang / Paraglide** — newer, type-safe, growing momentum.
+
+Architectural rule (committed): **the frontend never hardcodes user-visible strings outside the i18n catalog.** The lint check forbids string literals in JSX-like template contexts beyond small whitelisted cases (numbers, separators).
+
+## Accessibility
+
+**WCAG 2.1 AA target.** Specific commitments:
+
+- All interactive elements keyboard-accessible.
+- Visible focus indicators on every focusable element.
+- Color contrast ≥ 4.5:1 for body text (Tailwind palette tested).
+- ARIA roles on custom components; landmark regions on layouts.
+- Forms have associated `<label>` elements and inline error messages announced via `aria-live`.
+- Run progress + SSE event arrivals announced via `aria-live="polite"` for screen readers.
+- Map and chart components: keyboard navigation alternatives (table view of map data; data table per chart).
+- Reduced-motion preference honored (no animations beyond fades).
+- Tested with Playwright + axe-core in CI.
+
+## Build and deployment
+
+- **Vite static build** by default. Output in `svelte/build/`.
+- **Served by the FastAPI process** at the root path `/` (mounted as StaticFiles), with `/api/v1/...` routes taking precedence. This is the single-machine deployment model from `16_SECURITY_AND_DEPLOYMENT.md`.
+- **Alternative deployments** (Caddy + FastAPI separately, CDN + FastAPI): supported by SvelteKit's adapter system; the `@sveltejs/adapter-node` is also in dependencies for SSR-style deployments where needed.
+- **Asset paths** are relative; the frontend has no hardcoded hostnames. Base URL configured via Vite env var at build time (`VITE_API_BASE_URL`, default `/api/v1`).
+- **Build artifacts** are checked into a release branch, not the main branch (frontend builds reproducibly from source).
+
+## Frontend testing strategy
+
+**Three tiers**, complementary to the backend's six-tier model in `15_TESTING.md`:
+
+| Tier | Scope | Tools | When |
+|---|---|---|---|
+| Component unit | One component, mocked dependencies | Vitest + jsdom | Every commit |
+| Component integration | Component tree, real API client mocking via MSW | Vitest browser-playwright | Every commit |
+| End-to-end | Full app against a running backend | Playwright | Pre-merge / nightly |
+
+End-to-end tests cover the user-visible counterparts of the backend's apply smoke test (Tier 5 of `15_TESTING.md`):
+- Apply a project config; observe SSE events; see run reach `succeeded`; navigate to results.
+- Define a scenario; apply it; view the comparison.
+- Render a report; download the PDF.
+
+Accessibility tests via `@axe-core/playwright` run in the e2e tier on every page; failures block merge.
+
+## Project structure (target)
+
+```text
+svelte/
+  src/
+    app.html
+    app.css                       # Tailwind base + theme tokens
+    routes/                       # SvelteKit routes
+      +layout.svelte
+      +page.svelte                # landing
+      projects/
+        +page.svelte
+        [project_id]/
+          +layout.svelte
+          +page.svelte
+          settings/+page.svelte
+          runs/+page.svelte
+          runs/[run_id]/+page.svelte
+          scenarios/+page.svelte
+          scenarios/[scenario_id]/+page.svelte
+          map/+page.svelte
+          results/+page.svelte
+          reports/+page.svelte
+          reports/[run_id]/+page.svelte
+      indicators/+page.svelte
+      indicators/[slug]/+page.svelte
+    lib/
+      api/                        # generated SDK + thin wrapper
+        client.ts
+        generated/                # output of openapi-typescript (gitignored)
+        types.ts                  # error types, helpers
+      components/                 # see component organization
+      services/
+        sse.ts                    # RunEventStream
+        idempotency.ts            # client-retry helper
+      stores/                     # cross-route stores
+        currentProject.svelte.ts
+        runsLive.svelte.ts
+        toast.svelte.ts
+        theme.svelte.ts
+      state/                      # per-feature state classes (Svelte 5 .svelte.ts files)
+      types/                      # shared TS types beyond the generated SDK
+      utils/                      # date formatting, uuid, etc.
+      i18n/                       # message catalogs
+    tests/
+      unit/                       # Vitest unit
+      e2e/                        # Playwright
+```
+
+The current `svelte/src/lib/` already contains `api/`, `components/`, `services/`, `state/`, `stores/`, `types/`, `utils/` directories; the buildout milestone aligns each to the contract above without greenfield rewrites.
+
+## v1 / v2 line
+
+| Item | v1 | v2 |
+|---|---|---|
+| State management | Svelte 5 runes; small cross-route stores | Same; expand only if real cross-cutting state appears |
+| API client | Generated TypeScript SDK | Same |
+| SSE | EventSource with reconnection + polling fallback | Same |
+| Maps | MapLibre GL | Same |
+| Charts library | Decision per first chart shipped | Standardize on one |
+| i18n | Library decision per first multilingual deliverable | Same |
+| SSR | Static SPA, served by FastAPI | Optional SSR via `@sveltejs/adapter-node` if multi-tenant deployment demands it |
+| Authentication UI | None (single-tenant) | Login flow + project ACL UI per `16_SECURITY_AND_DEPLOYMENT.md` |
+| Storybook | None | Add when component library grows past ~30 |
+| Web Components export | None | Reserve if reusable components ever need to embed in third-party UIs |
+| Real-time collaboration (multi-user editing scenarios) | None | Optional; CRDT layer would be a substantial addition |
+
+## Cross-references
+
+- [`17_API_DESIGN.md`](17_API_DESIGN.md) — the API contract this client consumes.
+- [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md) — run / task / SSE event payloads.
+- [`14_SCENARIO_ARCHITECTURE.md`](14_SCENARIO_ARCHITECTURE.md) — scenario authoring + comparison surfaces.
+- [`13_REPORTS.md`](13_REPORTS.md) — report rendering; localization catalogs.
+- [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md) — JSON Schema → web form pipeline.
+- [`16_SECURITY_AND_DEPLOYMENT.md`](16_SECURITY_AND_DEPLOYMENT.md) — deployment posture, auth deferred items.
+- [`15_TESTING.md`](15_TESTING.md) — backend testing tiers (frontend tiers are this doc).
+- [`20_MIGRATION_STRATEGY.md`](20_MIGRATION_STRATEGY.md) — frontend buildout milestone placement.
