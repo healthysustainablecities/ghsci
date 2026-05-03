@@ -16,41 +16,80 @@ ports raise ``NotImplementedError`` either way). M4 wires the DuckDB
 adapter and creates one DuckDB file per project under
 ``data/projects/<project_id>/project.duckdb``.
 
-The ``MemoryBackend`` class below exposes the *global* tier; calling
-``open_project_backend(project_id)`` returns a per-project handle
-(``MemoryProjectBackend``) with the canonical-state ports.
+Placeholder ports are *type-aware*: each placeholder is built from a
+specific Protocol class, exposes exactly that Protocol's methods, and
+raises ``AttributeError`` for any name not declared on the Protocol.
+This means the contract-test suite cannot drift away from the Protocol
+surface without failing.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces import (
+    DatasetPresetRepository,
+    FeatureRelationshipRepository,
+    FeatureRepository,
+    FeatureTypeRepository,
+    FileAssetRepository,
+    IndicatorCatalogRepository,
+    IndicatorResultRepository,
+    IngestionQuarantineRepository,
+    IngestionRunRepository,
+    ObservationRepository,
+    ReportCatalogRepository,
+    ReportRunRepository,
+    ScenarioRepository,
+    ServingRepository,
+    SourceCatalogRepository,
+)
 from ghsci.storage.memory.project_config import InMemoryProjectConfigRepository
 
 
-class _PortPlaceholder:
-    """Typed placeholder that mimics a repository's method surface.
+def _protocol_methods(protocol_cls: type) -> tuple[str, ...]:
+    """Public callable members declared on the Protocol body."""
+    return tuple(
+        sorted(
+            name
+            for name, member in vars(protocol_cls).items()
+            if not name.startswith("_") and callable(member)
+        )
+    )
 
-    Method calls raise ``NotImplementedError`` with a milestone hint so
-    the contract suite has a stable error shape to assert on.
+
+class _PortPlaceholder:
+    """Type-aware placeholder for one repository port.
+
+    Built from a Protocol class; pre-populates one bound-method
+    attribute per Protocol method. Each method raises
+    ``NotImplementedError`` with a milestone hint. Access to a name
+    that isn't declared on the Protocol raises ``AttributeError`` —
+    the architecture's source of truth for the surface is the
+    Protocol, not the placeholder.
     """
 
     _milestone: str = "M4 (DuckDB adapter) / per-port memory impl in M5+"
 
-    def __init__(self, port_name: str) -> None:
-        self._port_name = port_name
+    def __init__(self, protocol_cls: type) -> None:
+        self._port_name: str = protocol_cls.__name__
+        self._methods: tuple[str, ...] = _protocol_methods(protocol_cls)
+        for method_name in self._methods:
+            setattr(self, method_name, self._make_method(method_name))
 
-    def __getattr__(self, method: str) -> Any:
+    def _make_method(self, method_name: str) -> Callable[..., Any]:
         port = self._port_name
+        milestone = self._milestone
 
         def _not_implemented(*args: Any, **kwargs: Any) -> Any:
             raise NotImplementedError(
-                f"{port}.{method} is unimplemented in MemoryBackend. "
-                f"M2 ships the typed Protocol shape; "
-                f"{self._milestone}."
+                f"{port}.{method_name} is unimplemented in MemoryBackend. "
+                f"M2 ships the typed Protocol shape; {milestone}."
             )
 
+        _not_implemented.__name__ = method_name
         return _not_implemented
 
 
@@ -86,25 +125,21 @@ class MemoryProjectBackend:
 
     def __init__(self, project_id: ProjectId) -> None:
         self.project_id: ProjectId = project_id
-        self.dataset_preset: Any = _PortPlaceholder("DatasetPresetRepository")
-        self.source_catalog: Any = _PortPlaceholder("SourceCatalogRepository")
-        self.ingestion_run: Any = _PortPlaceholder("IngestionRunRepository")
-        self.ingestion_quarantine: Any = _PortPlaceholder(
-            "IngestionQuarantineRepository"
-        )
-        self.file_asset: Any = _PortPlaceholder("FileAssetRepository")
-        self.feature_type: Any = _PortPlaceholder("FeatureTypeRepository")
-        self.feature: Any = _PortPlaceholder("FeatureRepository")
-        self.feature_relationship: Any = _PortPlaceholder(
-            "FeatureRelationshipRepository"
-        )
-        self.observation: Any = _PortPlaceholder("ObservationRepository")
-        self.indicator_catalog: Any = _PortPlaceholder("IndicatorCatalogRepository")
-        self.indicator_result: Any = _PortPlaceholder("IndicatorResultRepository")
-        self.report_catalog: Any = _PortPlaceholder("ReportCatalogRepository")
-        self.report_run: Any = _PortPlaceholder("ReportRunRepository")
-        self.serving: Any = _PortPlaceholder("ServingRepository")
-        self.scenario: Any = _PortPlaceholder("ScenarioRepository")
+        self.dataset_preset: Any = _PortPlaceholder(DatasetPresetRepository)
+        self.source_catalog: Any = _PortPlaceholder(SourceCatalogRepository)
+        self.ingestion_run: Any = _PortPlaceholder(IngestionRunRepository)
+        self.ingestion_quarantine: Any = _PortPlaceholder(IngestionQuarantineRepository)
+        self.file_asset: Any = _PortPlaceholder(FileAssetRepository)
+        self.feature_type: Any = _PortPlaceholder(FeatureTypeRepository)
+        self.feature: Any = _PortPlaceholder(FeatureRepository)
+        self.feature_relationship: Any = _PortPlaceholder(FeatureRelationshipRepository)
+        self.observation: Any = _PortPlaceholder(ObservationRepository)
+        self.indicator_catalog: Any = _PortPlaceholder(IndicatorCatalogRepository)
+        self.indicator_result: Any = _PortPlaceholder(IndicatorResultRepository)
+        self.report_catalog: Any = _PortPlaceholder(ReportCatalogRepository)
+        self.report_run: Any = _PortPlaceholder(ReportRunRepository)
+        self.serving: Any = _PortPlaceholder(ServingRepository)
+        self.scenario: Any = _PortPlaceholder(ScenarioRepository)
 
     @classmethod
     def port_names(cls) -> tuple[str, ...]:
