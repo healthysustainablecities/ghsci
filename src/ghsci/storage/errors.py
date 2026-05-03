@@ -1,0 +1,195 @@
+"""Storage-layer typed errors.
+
+One exception class per stable error code. Mappings follow
+``docs/architecture/17_API_DESIGN.md`` "Error contract": every
+class carries a class-level ``code`` (machine-readable, stable,
+1:1 with the problem+json ``code`` extension), an HTTP ``status``
+hint, and an optional ``context`` dict surfaced to clients via the
+problem+json ``context`` extension.
+
+Domain code raises these from repository methods; the central
+FastAPI handler in ``ghsci.api.errors`` translates them.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+class StorageError(Exception):
+    """Base for typed repository errors.
+
+    Subclasses set ``code``, ``status``, and (optionally) build a
+    structured ``context`` dict at construction time.
+    """
+
+    code: str = "storage_error"
+    status: int = 500
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        context: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.context: dict[str, Any] = context or {}
+
+    def to_problem_dict(self) -> dict[str, Any]:
+        """Render to the RFC 9457 problem-detail extension fields.
+
+        The HTTP middleware adds ``type``, ``title``, ``status``,
+        ``detail``, ``request_id``, and ``trace_id`` around this
+        payload; this method returns only the storage-owned subset.
+        """
+
+        body: dict[str, Any] = {"code": self.code, "status": self.status}
+        if self.context:
+            body["context"] = self.context
+        return body
+
+
+# --- 409 Conflict ----------------------------------------------------
+
+
+class DuplicateRunError(StorageError):
+    """``indicator_result_set`` partial-uniqueness violation.
+
+    Raised by ``IndicatorResultRepository.open_result_set`` when an
+    open or successful result_set already exists for the same
+    ``(indicator_slug, input_fingerprint, scenario_id)`` tuple.
+    """
+
+    code = "duplicate_run"
+    status = 409
+
+
+class DuplicateIngestionError(StorageError):
+    """``catalog.ingestion_run`` idempotency-key collision.
+
+    Raised by ``IngestionRunRepository.start_run`` when a running or
+    successful row exists for the same ``idempotency_key``.
+    """
+
+    code = "duplicate_ingestion"
+    status = 409
+
+
+class ScenarioImmutabilityError(StorageError):
+    """Append after a scenario is referenced by an ``indicator_result_set``.
+
+    Raised by ``ScenarioRepository.add_delta`` when the scenario has
+    already been read by an indicator run (per
+    ``14_SCENARIO_ARCHITECTURE.md``).
+    """
+
+    code = "scenario_immutable"
+    status = 409
+
+
+# --- 422 Unprocessable Entity ----------------------------------------
+
+
+class CycleDetectedError(StorageError):
+    """Closed-loop in a directed-graph contract.
+
+    Raised on ``ScenarioRepository.create_scenario`` (parent chain
+    cycle), ``IndicatorCatalogRepository.sync`` (indicator-dependency
+    cycle), or ``FeatureRelationshipRepository`` containment writes
+    that would create a cycle.
+    """
+
+    code = "dependency_cycle"
+    status = 422
+
+
+class ExpectationSuiteFailed(StorageError):
+    """Loader expectation suite exceeded the failure threshold.
+
+    Raised by ``IngestionRunRepository.complete_run`` when the
+    ``ExpectationSet`` evaluation indicates a *suite-level* failure
+    (per ``05_DATA_PIPELINE.md`` "Validation gate"). Per-record
+    quarantine rows do not raise this; only suite-threshold breaches
+    do.
+    """
+
+    code = "expectation_failure"
+    status = 422
+
+
+# --- 500 Server (only at startup / catalog sync) ---------------------
+
+
+class IndicatorDefinitionError(StorageError):
+    """Decorator + IDL validation rejected an ``@indicator``.
+
+    Raised at startup catalog sync; never seen mid-request.
+    """
+
+    code = "indicator_definition_invalid"
+    status = 500
+
+
+class LoaderDefinitionError(StorageError):
+    """Decorator + IDL validation rejected a ``@source_loader``.
+
+    Raised at startup catalog sync.
+    """
+
+    code = "loader_definition_invalid"
+    status = 500
+
+
+class CatalogSyncError(StorageError):
+    """Catalog sync transaction failed.
+
+    Raised when ``IndicatorCatalogRepository.sync`` or
+    ``ReportCatalogRepository.sync`` cannot complete the
+    ``definition`` / ``input`` / ``dependency`` writes atomically.
+    """
+
+    code = "catalog_sync_failed"
+    status = 500
+
+
+# --- 404 / 409 (precondition) — used across multiple repositories ----
+
+
+class NotFoundError(StorageError):
+    """A typed-id lookup did not match any row.
+
+    Subclasses (e.g. ``UnknownProjectError``, ``UnknownSnapshotError``)
+    set a more specific ``code`` where one of the documented
+    ``17_API_DESIGN.md`` codes applies; this base exists so ad-hoc
+    repository lookups can raise a typed error without inventing
+    new codes.
+    """
+
+    code = "not_found"
+    status = 404
+
+
+class PreconditionFailedError(StorageError):
+    """A repository invariant rejected a write.
+
+    Examples: out-of-order valid_from on a current observation,
+    cross-project FK reference, scenario-write into baseline path.
+    """
+
+    code = "precondition_failed"
+    status = 409
+
+
+__all__ = [
+    "CatalogSyncError",
+    "CycleDetectedError",
+    "DuplicateIngestionError",
+    "DuplicateRunError",
+    "ExpectationSuiteFailed",
+    "IndicatorDefinitionError",
+    "LoaderDefinitionError",
+    "NotFoundError",
+    "PreconditionFailedError",
+    "ScenarioImmutabilityError",
+    "StorageError",
+]
