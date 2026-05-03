@@ -257,7 +257,8 @@ The backend must enforce: **at most one `ingestion_run` row exists with a given 
 
 Backend implementations:
 
-- DuckDB (≥ 0.10) and PostgreSQL: a partial unique index on `(idempotency_key) WHERE status IN ('running', 'succeeded')`. Same syntax for both. Repository-level read-modify-write inside a transaction is the fallback path.
+- PostgreSQL: a partial unique index on `(idempotency_key) WHERE status IN ('running', 'succeeded')`.
+- DuckDB (v1.5): partial unique indexes are **not supported by the engine**, so the invariant is enforced inside `IngestionRunRepository.start_ingestion_run` via read-modify-write under the per-project single-writer transaction. The repository raises `DuplicateIngestionError` on collision; tests parameterized over `[memory, duckdb]` cover both backends with one contract.
 
 Repositories surface a typed `DuplicateIngestionError` when a worker tries to start a run that violates the guard. The pipeline translates this into a "reuse" decision (return the existing successful run, or wait for the running one) rather than a failure.
 
@@ -356,7 +357,7 @@ Rules:
 - Features should be in EPSG:4326 unless explicitly documented otherwise.
 - A feature defines an object, not a measurement.
 - Source identity and ingestion lineage must be preserved.
-- **Current-row uniqueness:** at most one `curated.feature` row with `is_current = true` per `(feature_type_id, source_id, source_record_ref)`. Both DuckDB (≥ 0.10) and PostgreSQL enforce via a partial unique index `WHERE is_current = true`. Direct `UPDATE … SET is_current = true` outside the `FeatureRepository.bulk_insert_features` / replace-current path is forbidden — the repository is the only legal way to flip the current bit, retiring old rows and inserting new in one atomic step.
+- **Current-row uniqueness:** at most one `curated.feature` row with `is_current = true` per `(feature_type_id, source_id, source_record_ref)`. PostgreSQL enforces via a partial unique index `WHERE is_current = true`. **DuckDB does not support partial unique indexes** (verified on v1.5; see `02_DATABASE_ARCHITECTURE.md` "DuckDB requirements"); the repository's bulk-upsert method enforces the invariant at the application layer (read-modify-write inside a transaction). Both backends share the repository-port contract; tests parameterized over `[memory, duckdb]` exercise the same invariant. Direct `UPDATE … SET is_current = true` outside the `FeatureRepository.bulk_insert_features` / replace-current path is forbidden — the repository is the only legal way to flip the current bit, retiring old rows and inserting new in one atomic step.
 
 ## `curated.observation`
 
@@ -385,7 +386,7 @@ Rules:
 
 - Observations are long-format.
 - Exactly one value field is populated per row.
-- **Current-row uniqueness:** at most one `curated.observation` row with `is_current = true` per `(feature_id, attribute_key)`. Both DuckDB (≥ 0.10) and PostgreSQL enforce via a partial unique index `WHERE is_current = true`.
+- **Current-row uniqueness:** at most one `curated.observation` row with `is_current = true` per `(feature_id, attribute_key)`. PostgreSQL enforces via a partial unique index `WHERE is_current = true`. **DuckDB does not support partial unique indexes** (verified on v1.5; see `02_DATABASE_ARCHITECTURE.md` "DuckDB requirements"); the repository's bulk-upsert method enforces the invariant at the application layer (read-modify-write inside a transaction). Both backends share the repository-port contract; tests parameterized over `[memory, duckdb]` exercise the same invariant.
 - Replacement must retire old current rows rather than overwrite them. The repository's `ObservationRepository.bulk_upsert_current_observations` is the only legal path to flip `is_current`; it retires-old + inserts-new in one atomic transaction. Direct `UPDATE … SET is_current = true` outside this path is forbidden.
 
 ## `curated.feature_relationship`
@@ -420,7 +421,7 @@ Rules per kind:
 | `network_proximity` | many-to-many | no | `(parent_feature_id, child_feature_id, relationship_kind, relationship_metric, scenario_id)` |
 | `euclidean_proximity` | many-to-many | no | `(parent_feature_id, child_feature_id, relationship_kind, relationship_metric, scenario_id)` |
 
-Both DuckDB (≥ 0.10) and PostgreSQL enforce uniqueness via a partial unique index `WHERE is_current = true` over the discriminator columns shown — same pattern used for `feature` and `observation` current-row uniqueness.
+PostgreSQL enforces uniqueness via a partial unique index `WHERE is_current = true` over the discriminator columns shown. DuckDB v1.5 does not support partial unique indexes, so `FeatureRelationshipRepository.bulk_upsert_current_relationships` enforces the invariant at the application layer (same pattern as `feature` and `observation` current-row uniqueness).
 
 Other rules:
 
@@ -651,8 +652,8 @@ To prevent two workers from racing on the same logical execution, the backend mu
 
 Backend implementations:
 
-- DuckDB (≥ 0.10) supports partial unique indexes; the migration creates `CREATE UNIQUE INDEX ... ON indicator_result_set (indicator_slug, input_fingerprint, COALESCE(scenario_id, '00000000-0000-0000-0000-000000000000')) WHERE status IN ('running', 'succeeded')`. Repository-level read-modify-write inside a transaction is the **fallback** path used only when the partial index is unavailable (e.g. for a future backend that lacks the feature) and as a defense-in-depth check during development.
-- PostgreSQL: same partial unique index; same syntax.
+- PostgreSQL: a partial unique index on `(indicator_slug, input_fingerprint, COALESCE(scenario_id, '00000000-0000-0000-0000-000000000000')) WHERE status IN ('running', 'succeeded')`.
+- DuckDB (v1.5): partial unique indexes are not supported; the invariant is enforced inside `IndicatorResultRepository.open_result_set` via read-modify-write under the per-project single-writer transaction. The repository raises `DuplicateRunError` on collision. The duplicate-run guard contract is identical across backends; tests parameterized over `[memory, duckdb]` exercise it.
 
 Repositories surface a typed `DuplicateRunError` when a worker tries to open a result_set that violates the guard; the worker translates this into a "reuse" decision (the planner's fingerprint hit path) rather than a failure.
 
