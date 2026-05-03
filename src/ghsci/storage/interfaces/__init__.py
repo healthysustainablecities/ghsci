@@ -31,6 +31,25 @@ from ghsci.storage.interfaces.file_asset import (
     FileAssetRow,
     FileAssetZone,
 )
+from ghsci.storage.interfaces.indicator_catalog import (
+    AggregationMethod,
+    CatalogManifest,
+    ComputationKind,
+    IndicatorCatalogRepository,
+    IndicatorDefinitionRow,
+    IndicatorDependencyRow,
+    IndicatorInputRow,
+    IndicatorStatus,
+    InputKind,
+)
+
+# (ValueType comes from .observation; see __all__.)
+from ghsci.storage.interfaces.indicator_result import (
+    IndicatorResultRepository,
+    IndicatorResultRow,
+    IndicatorResultSetRow,
+    IndicatorRunStatus,
+)
 from ghsci.storage.interfaces.ingestion_quarantine import (
     IngestionQuarantineRepository,
     QuarantineErrorCode,
@@ -59,6 +78,27 @@ from ghsci.storage.interfaces.project_config import (
     UnknownProjectError,
     UnknownSnapshotError,
 )
+from ghsci.storage.interfaces.report import (
+    OutputKind,
+    ReportCatalogRepository,
+    ReportDefinitionRow,
+    ReportRunRepository,
+    ReportRunRow,
+    ReportRunStatus,
+)
+from ghsci.storage.interfaces.scenario import (
+    SCENARIO_CHAIN_MAX_DEPTH,
+    DeltaKind,
+    Scenario,
+    ScenarioDelta,
+    ScenarioRepository,
+)
+from ghsci.storage.interfaces.serving import (
+    ServingComparisonRow,
+    ServingFeatureRow,
+    ServingIndicatorResultRow,
+    ServingRepository,
+)
 from ghsci.storage.interfaces.source_catalog import (
     DataSourceRow,
     IntegrationRole,
@@ -68,10 +108,14 @@ from ghsci.storage.interfaces.source_catalog import (
 )
 
 __all__ = [
+    "AggregationMethod",
+    "CatalogManifest",
+    "ComputationKind",
     "ConfigSnapshot",
     "DataSourceRow",
     "DatasetPresetRepository",
     "DatasetPresetRow",
+    "DeltaKind",
     "DuplicateSnapshotError",
     "FeatureRelationshipRepository",
     "FeatureRepository",
@@ -83,14 +127,25 @@ __all__ = [
     "FileAssetRow",
     "FileAssetZone",
     "GeometryFamily",
+    "IndicatorCatalogRepository",
+    "IndicatorDefinitionRow",
+    "IndicatorDependencyRow",
+    "IndicatorInputRow",
+    "IndicatorResultRepository",
+    "IndicatorResultRow",
+    "IndicatorResultSetRow",
+    "IndicatorRunStatus",
+    "IndicatorStatus",
     "IngestionQuarantineRepository",
     "IngestionRunRepository",
     "IngestionRunRow",
     "IngestionStatus",
+    "InputKind",
     "IntegrationRole",
     "ObservationRepository",
     "ObservationRow",
     "ObservationWrite",
+    "OutputKind",
     "ProjectConfigRepository",
     "ProjectRecord",
     "QualityFlag",
@@ -102,6 +157,19 @@ __all__ = [
     "RelationshipMetric",
     "RelationshipRow",
     "RelationshipWrite",
+    "ReportCatalogRepository",
+    "ReportDefinitionRow",
+    "ReportRunRepository",
+    "ReportRunRow",
+    "ReportRunStatus",
+    "SCENARIO_CHAIN_MAX_DEPTH",
+    "Scenario",
+    "ScenarioDelta",
+    "ScenarioRepository",
+    "ServingComparisonRow",
+    "ServingFeatureRow",
+    "ServingIndicatorResultRow",
+    "ServingRepository",
     "SnapshotSource",
     "SourceCatalogRepository",
     "StorageType",
