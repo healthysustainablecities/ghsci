@@ -67,7 +67,7 @@ class DuplicateRunError(StorageError):
 class DuplicateIngestionError(StorageError):
     """``catalog.ingestion_run`` idempotency-key collision.
 
-    Raised by ``IngestionRunRepository.start_run`` when a running or
+    Raised by ``IngestionRunRepository.start_ingestion_run`` when a running or
     successful row exists for the same ``idempotency_key``.
     """
 
@@ -106,7 +106,7 @@ class CycleDetectedError(StorageError):
 class ExpectationSuiteFailed(StorageError):
     """Loader expectation suite exceeded the failure threshold.
 
-    Raised by ``IngestionRunRepository.complete_run`` when the
+    Raised by ``IngestionRunRepository.complete_ingestion_run`` when the
     ``ExpectationSet`` evaluation indicates a *suite-level* failure
     (per ``05_DATA_PIPELINE.md`` "Validation gate"). Per-record
     quarantine rows do not raise this; only suite-threshold breaches

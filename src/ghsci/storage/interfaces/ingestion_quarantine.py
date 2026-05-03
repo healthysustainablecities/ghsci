@@ -1,6 +1,6 @@
 """``IngestionQuarantineRepository`` — reads over ``catalog.ingestion_quarantine``.
 
-Writes happen inside ``IngestionRunRepository.complete_run`` so they
+Writes happen inside ``IngestionRunRepository.complete_ingestion_run`` so they
 share a transaction with the run-state update (per
 ``06_CANONICAL_DATA_MODEL.md``); this port surfaces only reads, used
 by the API's ``/runs/{run_id}/quarantine`` endpoint.
