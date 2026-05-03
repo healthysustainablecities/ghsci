@@ -1,0 +1,183 @@
+# Population Vertical Slice
+
+Population raster is the first canonical end-to-end workflow. It exercises the new source, asset, observation, indicator, and serving contracts without taking on OSM network complexity.
+
+## Target flow
+
+```mermaid
+flowchart TD
+    popcfg["population config<br/>service or file"] --> popldr["GhsPopLoader<br/>(external-fetch loader)"]
+    popldr --> src["catalog.data_source<br/>GHS-POP or custom raster"]
+    popldr --> run["catalog.ingestion_run"]
+    run --> raw["Raw raster (sha256-addressed)"]
+    raw --> stdz["Standardized COG raster"]
+    stdz --> asset["catalog.file_asset"]
+
+    regldr["RegionLoader"] --> rfeat["curated.feature (region)"]
+    rfeat --> gridldr["GridLoader<br/>(derivation, upstream=region)"]
+    gridldr --> gfeat["curated.feature (grid_cell)"]
+
+    asset --> zones["population to_curated step<br/>(zonal stats)"]
+    gfeat --> zones
+
+    zones --> obs["curated.observation<br/>population values by grid_cell"]
+    obs --> ind["population_per_sqkm indicator"]
+    ind --> rs["curated.indicator_result_set"]
+    rs --> res["curated.indicator_result"]
+    res --> serving["serving.population_observation_v + indicator views"]
+    serving --> api["API / tiles / frontend"]
+```
+
+The slice exercises the full chain: an external-fetch loader (`GhsPopLoader`), two upstream feature-producing loaders (`RegionLoader`, `GridLoader` — the latter is a pure derivation), the validation gate, the canonical indicator runtime, and serving views. See `05_DATA_PIPELINE.md`, "Loader contract" for the loader patterns.
+
+## Inputs
+
+Population config remains in `config.yaml` as project intent.
+
+Supported source intent:
+
+- GHS-POP service source: provider `GHS-POP`, storage type `raster`.
+- Custom GeoTIFF source: provider `user`, storage type `raster`.
+
+The loaded canonical source state must be persisted in `catalog.data_source`.
+
+## Raw
+
+For file inputs, Raw stores the uploaded or referenced raster copy as it arrived, content-addressed by `sha256`.
+
+For service inputs, Raw stores the downloaded source tile(s) or a source manifest sufficient to re-run the transformation. The implementation can choose the exact representation during coding, but it must be linked to the ingestion run and recorded with a content hash.
+
+## Standardized
+
+Standardized stores the analysis-ready raster asset, conforming to the `raster_v1` Standardized contract (see `05_DATA_PIPELINE.md`).
+
+Rules:
+
+- COG format (Cloud-Optimized GeoTIFF).
+- EPSG:4326 unless explicitly documented otherwise on the asset.
+- Record resolution, bounds, and per-band metadata on `file_asset.metadata_json`.
+- Register the file in `catalog.file_asset` with the contract version.
+
+## Curated features
+
+The population workflow requires spatial units to attach observations to.
+
+Minimum v1 options:
+
+- Region feature from project region.
+- Grid-cell features generated for analysis.
+
+The implementation should choose one default spatial unit for the first slice: grid cells are preferred because population values naturally attach to repeated spatial units and can feed later indicators.
+
+## Curated observations
+
+Zonal stats compute population values per feature.
+
+Recommended observation keys:
+
+- `population_total_<year>`
+- `population_count_<year>` if preserving current indicator language is useful
+
+Observation rows must include:
+
+- Feature ID.
+- Source ID.
+- Ingestion run ID.
+- Numeric value.
+- Unit `people`.
+- Lineage pointing to the raster asset and statistics method.
+
+## Indicator result
+
+`population_per_sqkm` should become a canonical indicator result over the population observations.
+
+During transition, the existing raster artifact may still be materialized for API compatibility. The canonical result is the row set in `curated.indicator_result`.
+
+## Serving views
+
+Population v1 should expose:
+
+- Current population observations by feature.
+- Current population indicator results by feature.
+- A map-friendly view with feature geometry and population value.
+
+The exact view names should follow the canonical model, with `serving.population_observation_v` as the population-specific convenience view.
+
+## Compatibility
+
+Existing API behavior should continue while the slice is introduced:
+
+- Job submission still returns run/job IDs.
+- Artifacts still exist where current frontend/API paths require them.
+- New canonical result rows are additive until consumers migrate.
+
+## Acceptance criteria
+
+The population slice is ready for implementation when:
+
+- Source registration rules are clear for service and file sources.
+- Raw and Standardized outputs are defined.
+- Project DB tables and serving views are defined.
+- Spatial unit choice is confirmed.
+- Observation keys and indicator result semantics are defined.
+- Compatibility artifact behavior is explicit.
+
+## Verification by Phase 6 — what this slice tests
+
+The architecture is documentation-first; every commitment is a *claim* until exercised by code. Phase 6 (this slice) is the explicit validation moment for the following architectural commitments. Each item below is a property the slice's implementation must demonstrate before the architecture is considered "verified by use."
+
+### Loader contract claims tested
+
+- **Multi-step external loader** — `GhsPopLoader` exercises `raw_fetch → standardize_to_cog`. Tests: content-addressed Raw, Standardized contract validation, `ExpectationSet` gate.
+- **Pure derivation loader** — `GridLoader` (upstream `region`, no external fetch) and `RegionLoader` exercise the loader-chaining pattern. Tests: `upstream_loaders` resolution, derivation-step idempotency keyed on upstream `ingestion_run.id`.
+- **`CuratedWriteBatch` with relationships** — `GridLoader` writes `feature_relationship` rows (`grid_cell` → `region`, `spatial_containment`) atomically with the features. Tests: current-row uniqueness invariant on the relationship table; closure table maintenance.
+- **Validation gate behavior** — deliberately corrupt a Standardized raster fixture; confirm records route to `catalog.ingestion_quarantine` rather than silently propagating.
+
+### Canonical data model claims tested
+
+- **Two-tier database boundary** — runs/tasks land in the global orchestration DB; canonical state in the project spatial DB; FK references work across the boundary.
+- **Current-row uniqueness** on `feature` and `observation` enforced via repository invariant under concurrent writes. Tests: stress test with two concurrent ingestion attempts of the same source.
+- **Reprojection policy** — GHS-POP arrives in Mollweide (ESRI:54009); Standardized COG records source CRS in `metadata_json.crs`; observations land in EPSG:4326 via the zonal-stats step. Tests: confirm no kernel reprojects.
+- **JSON-column policy** — confirm planner / sync / worker code branches on no JSON columns; only on typed columns.
+
+### Indicator runtime claims tested
+
+- **Pydantic IDL pipeline** — `population_per_sqkm` indicator's generated JSON Schema matches the OpenAPI surface and the frontend SDK without hand-coding.
+- **Functional core / imperative shell** — the kernel passes a test-harness suite that fabricates typed `Inputs` without any DB.
+- **Catalog sync** — adding/renaming the indicator triggers idempotent sync; manifest hash short-circuit confirmed; cycles rejected at sync time.
+- **Duplicate-run guard** — re-applying the same snapshot is a no-op; tasks reuse via `(slug, input_fingerprint, scenario_id)` partial uniqueness.
+
+### Orchestration claims tested
+
+- **End-to-end apply** — `POST /api/v1/projects/{id}/apply` returns a run_id; SSE stream emits `task_status` and `run_status` events; run reaches `succeeded`.
+- **Task DAG construction** — verified via `GET /runs/{id}/tasks` showing `(RegionLoader → GridLoader → GhsPopLoader → AccessibilityLoader → population_per_sqkm)` with expected edges.
+- **Resume after partial failure** — kill the process mid-apply; re-issue apply; verify `succeeded` tasks reuse and only `running` / `pending` tasks re-execute.
+- **Cancellation** — `POST /runs/{id}/cancel` during a long-running task transitions tasks to `cancelled` within one cooperative checkpoint.
+- **OpenLineage emission** — events emitted at run + task level with parent/child facets; `ghsci.scenarioId` facet present.
+
+### Scenario claims tested
+
+- **Scenario apply** — define a scenario that overrides a population observation for one grid cell; confirm `pop_per_sqkm` differs only for that cell under `scenario_id=S` and is unchanged in baseline.
+- **Comparison endpoint** — `GET /api/v1/indicators/population_per_sqkm/compare?baseline=…&scenario=S` returns per-feature deltas.
+- **Scenario duplicate-run guard** — re-applying the same scenario reuses prior `succeeded` per-step records.
+- **Baseline reuse under scenario** — only inputs that change under the scenario invalidate downstream fingerprints; unchanged upstreams reuse baseline `ingestion_run`s.
+
+### Performance claims tested
+
+The quantitative budgets from `06_CANONICAL_DATA_MODEL.md`, "Quantitative performance budgets," are exercised against the slice's reference workload. Specifically:
+
+- Baseline city-scale apply ≤ 5 minutes end-to-end.
+- Scenario-tagged apply against unchanged baseline ≤ 30 seconds.
+- Hot-path budgets (observation lookup, current-feature reads, closure reads, scenario overlay reads) measured and reported.
+
+If any budget fails, the architecture's claim that "v1 ships on a laptop" needs revision — likely in implementation details (better indexing, narrower batch sizes), not in architectural commitments. But the failure must be visible.
+
+### What this slice intentionally does not test
+
+- Multi-source / multi-region apply (single project, single region).
+- GTFS loader and headway accessibility (separate slice; needs GTFS feed availability).
+- Multilingual report rendering (separate concern; covered by `13_REPORTS.md` validation).
+- Distributed orchestration (out of scope until v2).
+- Multi-tenant deployment (out of scope; see `16_SECURITY_AND_DEPLOYMENT.md`).
+
+These are explicitly deferred. Phase 6 is the population slice; later phases exercise additional architectural commitments through their own slices.

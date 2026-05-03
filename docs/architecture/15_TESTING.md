@@ -1,0 +1,177 @@
+# Testing Strategy
+
+This document defines the testing architecture for GHSCI. It is the testing counterpart to the contracts in [`08_INDICATOR_AUTHORING.md`](08_INDICATOR_AUTHORING.md), [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md), and [`03_STORAGE_ABSTRACTION.md`](03_STORAGE_ABSTRACTION.md). It commits the project to a layered test posture so contributors and reviewers know where each kind of bug should be caught.
+
+Industry-standard pattern (dbt, Dagster, Airflow, OMOP analytical platforms): data platforms have **distinct test layers** with distinct fixture conventions, because data-platform bugs come in shapes unfamiliar to ordinary application code (data drift, lineage breakage, idempotency violations).
+
+## Test layers
+
+```mermaid
+flowchart TD
+    a["Tier 1: Decorator tests<br/>(metadata + sync validation)"] --> b["Tier 2: Kernel unit tests<br/>(no DB, fabricated typed inputs)"]
+    b --> c["Tier 3: Repository contract tests<br/>(parameterized over backends)"]
+    c --> d["Tier 4: Loader integration tests<br/>(against real Standardized assets)"]
+    d --> e["Tier 5: Apply smoke tests<br/>(end-to-end vertical slice)"]
+    e --> f["Tier 6: Data-quality / expectation tests<br/>(continuous, post-apply)"]
+```
+
+Each tier has a clear cost/benefit and a clear bug class it catches. Higher tiers do not substitute for lower ones.
+
+### Tier 1: Decorator tests
+
+**Catches:** invalid `@indicator` / `@source_loader` declarations (unknown `value_type`, slug collision, missing required fields, parameter JSON Schema invalid, dependency cycles).
+
+**Shape:**
+
+- Per indicator / per loader: import the module; assert it registers without raising `IndicatorDefinitionError` / `LoaderDefinitionError`.
+- Across the whole registry: run catalog sync against an in-memory test catalog; assert it succeeds, the manifest hash is stable, and the dependency graph is acyclic.
+
+**Cost:** trivial. Run on every commit.
+
+### Tier 2: Kernel unit tests
+
+**Catches:** logic bugs in indicator kernels and loader `derive` / `standardize` / `to_curated` steps.
+
+**Shape:**
+
+- Hand the kernel a fabricated typed `Inputs` object built from Pydantic factories; assert the returned `IndicatorResultRow` / `CuratedWriteBatch` matches expectations.
+- **No database access.** No repository ports. No file I/O outside the `ctx.work_dir` scratch path.
+- Use `pytest` parametrize for edge cases: empty inputs, single-row inputs, malformed-but-valid inputs, max-size inputs.
+
+**Conventions:**
+
+- Fixtures live alongside the kernel: `tests/api/indicators/test_<slug>.py` and `tests/api/loaders/test_<provider>_<role>.py`.
+- A small shared `IndicatorTestKit` / `LoaderTestKit` provides: - Builders: `make_features(feature_type, n=...)`, `make_observations(attribute_key, n=...)`, `make_indicator_result_set(...)`. - Assertions: `assert_result_rows(rows, expected, tolerance=...)`, `assert_fingerprint_deterministic(kernel_fn, inputs, params)`, `assert_value_type_conformance(rows, declared_value_type)`.
+- Tests must run **without a DuckDB file**, **without network**, and **in under 100ms each**.
+
+**Cost:** small. Run on every commit. The dominant unit-test layer.
+
+### Tier 3: Repository contract tests
+
+**Catches:** divergence between storage backends (DuckDB now, PostgreSQL later) — bugs where the same operation produces different behavior in different backends.
+
+**Shape:**
+
+- For each repository port (`FeatureRepository`, `ObservationRepository`, `IndicatorResultRepository`, etc.) define a single contract test suite.
+- The suite exercises every method's contract: round-trip writes/reads, current-row uniqueness invariants, idempotency guards, cycle rejection, scenario-aware reads (active in v1), error contracts.
+- Suite runs **once per registered backend**: against DuckDB in v1; against PostgreSQL when added in v2; against MemoryBackend for tests that don't need a real DB.
+
+**Conventions:**
+
+- One `tests/contract/test_<port>_contract.py` file per port.
+- Each test parameterized over `backend in [duckdb, memory]`.
+- Tests are SQL-agnostic — they use only repository methods.
+
+**Cost:** medium. Run in CI. Catches the highest-impact bugs (silent backend divergence) at the earliest possible point.
+
+### Tier 4: Loader integration tests
+
+**Catches:** bugs in loader fetch / standardize / derive logic that require real assets (real OSM PBFs, real GHS-POP rasters, real GTFS feeds) to surface.
+
+**Shape:**
+
+- Per loader: a small fixed set of "golden" Raw inputs (committed to the repo as test fixtures, or fetched once and content-pinned).
+- Loader runs end-to-end through standardize + to_curated; asserts - The Standardized contract is satisfied (Pydantic validation). - The expectation suite passes. - Curated row counts and key statistics match a recorded baseline.
+- Quarantine assertions where applicable (deliberately bad rows in the fixture should land in `ingestion_quarantine`, not be silently dropped).
+- **GTFS-specific:** the GTFS loader integration test exercises `gtfs-kit`'s built-in validation (structural + type + referential integrity) plus the loader's domain-specific Pydantic `GtfsExpectations` (calendar coverage, headway plausibility, mode-filter coverage, stops within region). **No JVM-based validator** — the MobilityData reference validator is Java and contradicts the Python-only deployment / testing posture; we accept that we don't get full GTFS-publisher spec conformance certification (which we don't need as a consumer of GTFS).
+
+**Conventions:**
+
+- `tests/integration/loaders/test_<provider>_<role>_e2e.py`.
+- Fixtures under `tests/integration/loaders/fixtures/` — content-addressed; small subsets of real data (≤ 10 MB each).
+- Marked `@pytest.mark.integration`; not run on every commit, run on pre-merge.
+
+**Cost:** higher. Run in pre-merge CI; not on every commit.
+
+### Tier 5: Apply smoke tests
+
+**Catches:** orchestration / DAG bugs, end-to-end pipeline bugs, serving-view contract bugs.
+
+**Shape:**
+
+- One smoke test per shipped vertical slice. v1: the population vertical slice (`19_POPULATION_VERTICAL_SLICE.md`).
+- Test triggers a full project apply via the orchestrator API; assert run reaches `succeeded` (or `partial_success` with named expected failures); assert canonical rows exist with expected counts; assert serving views are populated; assert OpenLineage events are emitted at run + per-task levels.
+
+**Conventions:**
+
+- `tests/e2e/test_<slice>_apply.py`.
+- Marked `@pytest.mark.e2e`; runs in nightly CI.
+- Uses real DuckDB project DB in a `tmpdir`; no external network (test fixtures are pre-fetched).
+
+**Cost:** highest. Run nightly or on release-candidate branches.
+
+### Tier 6: Data-quality / expectation tests
+
+**Catches:** data drift, source format changes, upstream-data quality regressions — bugs that aren't in our code but still break our results.
+
+**Shape:**
+
+- The same `ExpectationSet` Pydantic models declared on each loader.
+- Run **every project apply** as a gate — failure rates above per-loader threshold abort the apply (already specified in the validation gate in `05_DATA_PIPELINE.md`).
+- For continuous monitoring (deferred to v2): a periodic suite that re-runs expectation checks against currently-loaded canonical state and reports drift over time.
+
+**Cost:** runs in production / on every apply, not in CI. Monitoring overlay is v2.
+
+## Conventions across all tiers
+
+### Determinism
+
+Every test must be deterministic given fixed inputs. Sources of non-determinism that must be controlled:
+
+- Wall-clock time → use a fake clock fixture.
+- Random sampling → seeded; the seed is part of the test parameters.
+- Tie-breaking in sort order → tests must specify ordering explicitly.
+- Concurrent task ordering → tests await all tasks and assert against the final state, not interleavings.
+
+### Fingerprint-determinism check
+
+Every kernel test asserts that running the kernel twice with the same inputs produces the same `IndicatorResultRow` set, **and** that the indicator's input fingerprint is identical for both runs. This catches hidden non-determinism early (it's also the property the production duplicate-run guard relies on).
+
+### No mocks of canonical state
+
+Repository ports may have a `MemoryBackend` for tests that don't need DuckDB, but **kernels never receive mocked repositories** — kernels never receive repositories at all. The `Inputs` object is fabricated directly.
+
+This means we don't need mock libraries for kernel tests. Tests stay fast and easy to read.
+
+### Fixture conventions
+
+- Pydantic factories for typed inputs (`FeatureFactory`, `ObservationFactory`, etc.) live in `src/ghsci/testing/factories.py` and are part of the public test surface for downstream contributors.
+- Real-data fixtures (small OSM extracts, small rasters, small GTFS feeds) live under `tests/<tier>/fixtures/` and are content-addressed (filename includes `sha256` prefix; consistent with the Raw zone convention from `05_DATA_PIPELINE.md`).
+
+## What this commits the project to
+
+The architecture tier model defines six discrete bug classes; the **mandatory floor** is tighter than the full pyramid to remain sustainable for an academic team.
+
+**Mandatory (block PR merge):**
+
+- **Tier 1 (decorator)** — every shipped `@indicator`, `@source_loader`, `@report` lands with its decorator/sync test. Trivial to write; catches the largest class of registration bugs at zero CI cost.
+- **Tier 2 (kernel-only unit)** — every shipped kernel lands with at least one happy-path + one edge-case test against fabricated typed `Inputs`. ≤ 100 ms each; runs on every commit.
+- **Tier 3 (repository contract)** — every new repository-port method lands with a contract test parameterized over `[duckdb, memory]`. Both backends pass before merge.
+
+**Recommended (run, but do not block individual PR merge):**
+
+- **Tier 4 (loader integration)** — strongly recommended for any loader fetching external data. Runs pre-merge against content-pinned fixtures. Block release, not individual PRs.
+- **Tier 5 (apply smoke / E2E)** — strongly recommended on release-candidate branches. Catches DAG and orchestration regressions. Nightly cadence acceptable; not every PR.
+- **Tier 6 (data quality / `ExpectationSet`)** — runs at every project apply at runtime via the validation gate (already enforced by [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md)). Continuous-monitoring overlay is v2.
+
+**Hard gates beyond the floor:**
+
+- **Tier 3 must pass on both DuckDB and PostgreSQL before any second-backend release.**
+- **Tier 5 (the marquee population apply test) must pass on every release-candidate** — the contract that the architecture's claims actually hold end-to-end.
+
+The intent is honest: the project's engineering capacity is finite; mandating six tiers on every PR creates maintenance debt and slows real shipping. Mandating tiers 1–3 with strong-recommendation discipline on 4–5 captures ~95% of the regression-prevention value at sustainable cost.
+
+## What is not addressed
+
+- **Property-based testing** (Hypothesis, etc.). Useful for kernel tests but not architecturally mandated. v2 may add property-test conventions for indicators with known mathematical invariants (monotonicity, scale invariance, etc.).
+- **Performance regression testing.** v1 has the `test-performance` make target but no SLO budget per indicator / loader. v2 will add per-component performance contracts (see `06_CANONICAL_DATA_MODEL.md`, "Non-functional contracts" for the storage-layer equivalent).
+- **Mutation testing.** Out of scope.
+- **Frontend testing.** Owned by [`18_FRONTEND_ARCHITECTURE.md`](18_FRONTEND_ARCHITECTURE.md) (Vitest unit, Vitest browser-integration with MSW, Playwright e2e + `@axe-core/playwright` accessibility). Out of scope of this document; cross-link only.
+
+## Cross-references
+
+- `08_INDICATOR_AUTHORING.md` — kernel test placement (`tests/api/indicators/`).
+- `05_DATA_PIPELINE.md` — `ExpectationSet` Pydantic models that feed Tier 6.
+- `03_STORAGE_ABSTRACTION.md` — port contracts that Tier 3 verifies.
+- `12_ORCHESTRATION.md` — apply lifecycle that Tier 5 exercises.
+- `20_MIGRATION_STRATEGY.md` Phase 8 — per-indicator migration checklist references "kernel-only unit test that does not touch the database" (Tier 2).

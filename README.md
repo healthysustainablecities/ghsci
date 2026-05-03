@@ -1,98 +1,100 @@
 # Global Healthy and Sustainable City Indicators (GHSCI)
 
-An open-source tool for measuring, monitoring and reporting on policy and spatial urban indicators for healthy, sustainable cities worldwide using open or custom data.  Designed to support participation in the [Global Observatory of Healthy and Sustainable Cities](https://healthysustainablecities.org)' [1000 city challenge](https://www.healthysustainablecities.org/1000cities).
+An open-source tool for measuring, monitoring, and reporting on policy and spatial urban indicators for healthy, sustainable cities worldwide using open or custom data. Designed to support participation in the [Global Observatory of Healthy and Sustainable Cities](https://healthysustainablecities.org)' [1000 city challenge](https://www.healthysustainablecities.org/1000cities).
 
-This software can be configured to support comparisons within- and between-cities and across time, benchmarking, analysis and monitoring of local policies, tracking progress, and inform interventions towards achieving healthy, equitable and sustainable cities.  It also support generating resources including maps, figures and reports in multiple languages, so these can be made accessible for use by local communities and stakeholders as a source of evidence to advocate for change.
+The software supports comparisons within- and between-cities and across time, benchmarking, analysis and monitoring of local policies, tracking progress, and informing interventions toward healthy, equitable and sustainable cities. It generates resources including maps, figures, and reports in multiple languages so they can be made accessible to local communities and stakeholders as evidence to advocate for change.
 
-This repository is for a rebuild of the software commencing in 2025, according to plans outlined here:
-https://github.com/healthysustainablecities/ghsci-software-planning
+## Status: v2 rebuild in progress
 
-Miro board sketch pad is here: https://miro.com/app/board/uXjVIkLYfCg=/?share_link_id=42390876726
+The legacy v0 codebase has been deleted. The repo is currently at **Milestone 0** of the v2 implementation roadmap — only test infrastructure, repository-port stubs, and the architecture documentation set are in place. **There is no working API or frontend yet.** M1 onward rebuilds them per the architecture contracts.
 
+If you are looking for the legacy version, check the git history (`git log --before=2026-01-01`).
 
-## Getting started
+## Read this first
 
-This is an in-development version of the GHSCI software.  It is not yet ready for use, but you can follow the steps below to get started with the codebase.
+The full target architecture is in [`docs/architecture/`](docs/architecture/) — 21 numbered documents read in order. Start with [`docs/architecture/README.md`](docs/architecture/README.md).
 
-### Prerequisites
-- Python 3.12 or higher
-- Node.js 18 or higher (for frontend)
-- npm or yarn package manager
-- pip (Python package manager)
+The detailed implementation roadmap (14 milestones with runnable acceptance checks) is in `~/.claude/plans/foamy-bubbling-whisper.md`.
 
-### Installation
+Quick orientation in [`CLAUDE.md`](CLAUDE.md).
 
-1. **Clone the repository**
-   ```bash
-   git clone https://github.com/healthysustainablecities/ghsci.git
-   cd ghsci
-   ```
+## Prerequisites
 
-2. **Create and activate a virtual environment**
-   ```bash
-   python -m venv venv
-   source venv/bin/activate  # On Windows: .venv\Scripts\activate
-   ```
+- **Python 3.12+**
+- **DuckDB ≥ 1.1** (with the spatial extension; auto-installed at runtime)
+- **Node.js 18+** (for the SvelteKit frontend toolchain — frontend buildout in M11)
 
-3. **Install the package in development mode**
-   ```bash
-   pip install -e .
-   ```
+## Installation (M0)
 
-### Running the FastAPI Application
+```bash
+# Clone
+git clone https://github.com/healthysustainablecities/ghsci.git
+cd ghsci
 
-1. **Start the FastAPI server**
+# Python venv
+python -m venv venv
+source venv/bin/activate
 
-   ```bash
-   python -m uvicorn src.ghsci.api.server:app --host 0.0.0.0 --port 8000 --reload --lifespan on --timeout-keep-alive 2 --timeout-graceful-shutdown 10
-   ```
+# Install in editable mode with test extras (ruff + mypy + pytest-asyncio)
+make install-dev   # = pip install -e .[test]
+```
 
-   - Press CTRL+C once to begin graceful shutdown (up to ~10s); press CTRL+C again to force quit.
-   - Uvicorn uses `--timeout-graceful-shutdown` to cap the wait for open connections; combined with our lifespan cleanup and a short `--timeout-keep-alive`, shutdown should complete quickly even with SSE.
+## Common commands
 
-2. **Access the API**
-   - API Documentation: http://localhost:8000/docs
-   - Root endpoint: http://localhost:8000/
-   - Health check: http://localhost:8000/api/v1/health
+### Backend (Python)
 
-### Frontend Setup and Development
+```bash
+make help             # list every target
 
-The GHSCI frontend is a React application built with TypeScript, Vite, and Material-UI. It provides an interactive web interface for the GHSCI API.
+# Tests — see docs/architecture/15_TESTING.md
+make test-fast        # Tier 1+2+3 (~60 s)        — every-commit cadence
+make test-pre-merge   # + Tier 4 (~15 min)        — pre-merge cadence
+make test-all         # + Tier 5 (~30 min)        — nightly / release cadence
 
-#### Frontend Prerequisites
-- **Node.js 18+**: Download from [nodejs.org](https://nodejs.org/)
-- **npm**: Usually comes with Node.js, or install yarn: `npm install -g yarn`
+# Per-tier:
+make test-decorator   # Tier 1 — decorator/sync validation
+make test-unit        # Tier 2 — kernel-only unit tests
+make test-contract    # Tier 3 — repository contract tests (memory + duckdb)
+make test-integration # Tier 4 — loader integration tests
+make test-e2e         # Tier 5 — apply smoke / E2E
 
-#### Frontend Installation
+# Quality gates:
+make lint             # ruff check + ruff format --check
+make type-check       # mypy --strict
+```
 
-1. **Navigate to the frontend directory**
-   ```bash
-   cd frontend
-   ```
+There is **no `run-api.sh`** — the FastAPI server lands in M1+. Until then this is a Python library + test harness, not a runnable service.
 
-2. **Install dependencies**
-   ```bash
-   npm install
-   # or with yarn:
-   # yarn install
-   ```
+### Frontend (SvelteKit, in `svelte/`)
 
-3. **Generate API client code** (this connects to your FastAPI backend)
-   ```bash
-   npm run generate:api
-   # or with yarn:
-   # yarn generate:api
-   ```
+`svelte/src/` is a placeholder until M11 (frontend buildout). The toolchain stays alive so M11 has a working `npm run dev` to build on.
 
-#### Running the Frontend
+```bash
+./run-frontend.sh    # = cd svelte && npm run dev (after `npm install`)
 
-1. **Start the development server**
-   ```bash
-   npm run dev
-   # or with yarn:
-   # yarn dev
-   ```
+# or directly:
+cd svelte
+npm install
+npm run dev          # vite dev server; serves the M0 placeholder
+npm run check        # svelte-check (typecheck)
+npm run lint         # prettier --check + eslint
+npm run build
+```
 
-2. **Access the frontend**
-   - Frontend: http://localhost:3000
-   - The app will automatically open in your browser
+## Implementation posture
+
+1. **Greenfield structure, ported algorithms.** Modules and contracts are written fresh; algorithm content (OSM tag rules, accessibility math, indicator formulas) is ported from legacy git history at milestone-time, not before.
+2. **No parallel-run / no backward compatibility.** The legacy v0 code has been deleted. There is no fallback path.
+3. **Tests with the code, not after.** Tier 1+2+3 mandatory in same PR as features. Tier 4+5 gate releases.
+4. **Per-milestone legacy audit.** Every milestone begins with a "what does the legacy reference repo carry that this milestone must capture?" pass.
+
+## Reference
+
+- Legacy v0 reference: <https://github.com/global-healthy-liveable-cities/global-indicators>
+- Software-planning notes: <https://github.com/healthysustainablecities/ghsci-software-planning>
+- Architecture: [`docs/architecture/`](docs/architecture/)
+- Implementation roadmap: `~/.claude/plans/foamy-bubbling-whisper.md`
+
+## License
+
+See [LICENSE](LICENSE).

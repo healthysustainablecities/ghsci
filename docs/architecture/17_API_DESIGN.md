@@ -1,0 +1,683 @@
+# API Design
+
+This document is the unified contract for GHSCI's HTTP API. Endpoint specs scattered across other docs (orchestration, indicators, scenarios, reports) reference *this* document for shared conventions: versioning, error shape, pagination, idempotency, SSE, auth hooks, OpenAPI generation. The per-feature docs continue to own their endpoint inventory; this doc owns the cross-cutting rules.
+
+## Status
+
+**Implemented incrementally as backend milestones land** (see `20_MIGRATION_STRATEGY.md`). The conventions here are the architectural commitment; concrete endpoints land per their owning doc. The unified formalization (this doc → openapi.json → SDKs) is the explicit *post-backend-stability* milestone in the implementation roadmap.
+
+## Why one document
+
+GHSCI's frontend, generated TypeScript SDK, Python notebooks, external dashboards, and any future third-party integrators all consume the same API. Without one place that says "this is how errors look, this is how pagination works, this is how versioning happens," each endpoint family invents its own answer. We've already started that drift — endpoint specs live in `12_ORCHESTRATION.md`, `07_INDICATOR_ARCHITECTURE.md`, `14_SCENARIO_ARCHITECTURE.md`, and `13_REPORTS.md`. This doc consolidates without duplicating.
+
+## Foundational decisions
+
+| Concern | Decision |
+|---|---|
+| Style | Resource-oriented HTTP/JSON. **Not GraphQL** (REST + OpenAPI generates better TS/Python SDKs for our consumers, with no separate query language to learn; resource shapes are well-defined). **Not gRPC** (HTTP/JSON suits browser, notebook, and CLI consumers; no Protobuf toolchain dependency). FastAPI-native. |
+| HTTP version | HTTP/2 minimum (transparent multiplexing for SSE; standard ALPN negotiation). HTTP/3 (QUIC) supported when the deployment's reverse proxy enables it. |
+| OpenAPI version | **OpenAPI 3.1** explicitly (which uses JSON Schema 2020-12 as the schema language — full alignment with Pydantic v2's schema output). Not 3.0. |
+| Schema source | **Pydantic v2 models in the backend** (single-source-of-truth IDL per `08_INDICATOR_AUTHORING.md`). OpenAPI 3.1 is generated; SDKs are generated; nothing is hand-coded. |
+| Versioning | URL prefix (`/api/v1/`); additive evolution within v1 forever; breaking changes require `/api/v2/`. Same posture as Stripe / GitHub / most public APIs. |
+| Identifiers | **UUIDv7** for newly-issued primary keys (time-sortable, B-tree friendly). UUIDv4 still accepted for backward compatibility with externally-issued IDs. UUIDs serialised as strings (the canonical 36-char hex form). |
+| Date / time | **RFC 3339** (the IETF profile of ISO 8601). UTC always (`2026-05-02T14:30:00Z`). No timezone offsets, no naive datetimes. Project `analysis_timezone` is presentation-only. |
+| Error contract | **RFC 9457 Problem Details for HTTP APIs** (`application/problem+json`). |
+| Pagination | Cursor-based, opaque tokens. RFC 8288 Link headers also emitted as a courtesy. |
+| Filtering / sorting | Closed set per endpoint; flat-equals + range filters; `order=` supports compound ordering. |
+| Idempotency for client writes | **`Idempotency-Key` request header** per IETF `draft-ietf-httpapi-idempotency-key-header` (Stripe-style). 24-hour cache window. |
+| HTTP caching | **`ETag` + `Last-Modified` + conditional requests** (`If-None-Match`, `If-Modified-Since`) on every cacheable GET. `Cache-Control` per endpoint class. |
+| Compression | `gzip` minimum; `br` (Brotli) supported. Negotiated via `Accept-Encoding`. |
+| Rate-limit headers | `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` per IETF `draft-ietf-httpapi-ratelimit-headers`, **emitted in v1 with non-binding values** so clients learn the format; enforcement ships in v2. |
+| Tracing | **W3C Trace Context** (`traceparent`, `tracestate` request headers; emitted on every response). `X-Request-ID` for human-friendly correlation. |
+| Async long-running operations | **202 Accepted + `Location` header** pointing to a status resource; RFC 7240 `Prefer: respond-async` honored where ambiguous. Used for `POST /apply` and `POST /reports/{slug}` (rendering). |
+| Real-time | **Server-Sent Events (SSE)** for run progress. WebSockets and WebTransport considered and rejected for v1 — SSE is HTTP/2-multiplexable, simpler, fits our one-way push pattern. |
+| CORS | Permissive in v1 (single-origin deployment); `Access-Control-Allow-Origin: *` is acceptable. v2 multi-tenant deployments restrict origins per project. |
+| Auth | None in v1 (single-tenant deployment per `16_SECURITY_AND_DEPLOYMENT.md`); OAuth2/OIDC reservation for v2. |
+| Content negotiation | `application/json` default; `application/problem+json` (errors), `text/event-stream` (SSE), `application/octet-stream` (artifact downloads), `application/pdf` / `text/html` / `image/png` / `image/svg+xml` (rendered reports). Clients negotiate via `Accept`. |
+| Charset | **UTF-8 always.** All `Content-Type` responses include `; charset=utf-8` (e.g. `application/json; charset=utf-8`). |
+| Input validation | **Pydantic v2 strict mode** for request bodies — no implicit type coercion (`"42"` as `int` is rejected; `42` is accepted). Query/path params use Pydantic's lenient defaults because they're always strings on the wire. |
+| Documentation surfaces | FastAPI-native: **Swagger UI at `/docs`, ReDoc at `/redoc`, raw schema at `/openapi.json`** (and committed in repo for diff review). |
+| Request body size limit | 10 MB default for `application/json`; 100 MB for multipart uploads. Configurable per endpoint where the canonical resource is naturally larger (e.g. fixture uploads). |
+| URL length | 2 KB practical max; if filter combinations exceed, switch to `POST /search` pattern. |
+
+## Versioning policy
+
+- **`/api/v1/` is the only active prefix in v1.** Every endpoint lives under it.
+- **Additive changes within v1 are allowed**: new endpoints; new optional request fields with defaults; new optional response fields; new endpoints. Clients ignore unknown response fields by contract.
+- **What "additive" specifically excludes** (these require `/api/v2/`): - Removing or renaming any endpoint, request field, response field, error code, or enum value. - Adding a new **enum value** to a response field — this is breaking for clients that don't tolerate unknown values. The mitigation: new enum values land in `/api/v2/`, OR clients are spec-bound to treat unknown enum values as a documented "unknown / future" sentinel category. We commit to the latter via the OpenAPI `x-extensible-enum` annotation on every enum field; clients that use the generated SDK get this for free. - Tightening request validation (rejecting input that previously succeeded). - Changing the meaning of a status code or error code. - Changing default values of optional request fields.
+- **Breaking changes require `/api/v2/`**: removed endpoints, changed request/response shapes, changed authentication contracts, changed error code semantics. v2 is announced with a deprecation window (minimum 90 days) on v1 endpoints affected.
+- **Deprecation header**: deprecated endpoints emit `Deprecation: true` and `Sunset: <date>` per RFC 8594 / IETF deprecation drafts. Clients log warnings.
+- **Compatibility never depends on field ordering or whitespace** in JSON. Clients must parse defensively.
+
+## Resource conventions
+
+Resource-style URLs, plural nouns, no verbs:
+
+```text
+/api/v1/projects/{project_id}
+/api/v1/projects/{project_id}/runs
+/api/v1/runs/{run_id}
+/api/v1/runs/{run_id}/tasks
+/api/v1/runs/{run_id}/tasks/{task_id}
+/api/v1/runs/{run_id}/events                  # SSE
+/api/v1/indicators
+/api/v1/indicators/{slug}
+/api/v1/indicators/{slug}/dependencies
+/api/v1/indicators/{slug}/compare             # baseline vs scenario
+/api/v1/scenarios/{scenario_id}
+/api/v1/projects/{project_id}/scenarios
+/api/v1/reports/{slug}
+/api/v1/projects/{project_id}/reports/{slug}  # render
+/api/v1/file-assets/{asset_id}                # artifact download
+```
+
+Verbs as actions on resources (not RPC), `POST` always:
+
+```text
+POST /api/v1/projects/{project_id}/apply
+POST /api/v1/runs/{run_id}/cancel
+```
+
+**Sub-resources** for things genuinely nested (`/runs/{id}/tasks`). **Top-level resources** for things globally addressable (`/runs/{id}`, `/scenarios/{id}` — there is exactly one run with a given id across all projects).
+
+## Request / response shapes
+
+- **Pydantic v2 models** generated from the same models that drive internal contracts. The OpenAPI schema is the authoritative surface.
+- **Snake-case JSON keys** to match the backend Pydantic conventions. The TypeScript SDK is allowed to map to camelCase at the SDK layer if the frontend prefers (configured via `openapi-typescript` options).
+- **ISO 8601 UTC timestamps** for all date-times (`2026-05-02T14:30:00Z`). No tz offsets, no naive datetimes. Project `analysis_timezone` is presentation-only.
+- **UUIDs as strings**, not `urn:uuid:…`.
+- **No HATEOAS hypermedia** — clients construct URLs from typed IDs.
+- **Resource envelopes** are bare. We do not wrap responses in `{"data": …, "meta": …}`. Pagination metadata rides in dedicated fields on list responses.
+- **Empty list returns `[]`, not `null`.** Empty optional object fields return `null`, not absent (the OpenAPI schema is explicit).
+
+## Error contract (RFC 9457 Problem Details)
+
+All error responses use **`application/problem+json`** with the RFC 9457 shape:
+
+```json
+{
+  "type": "https://docs.ghsci.org/errors/duplicate_run",
+  "title": "Duplicate run for the same fingerprint",
+  "status": 409,
+  "detail": "A run with input_fingerprint=abc123 is already in status=running for indicator population_per_sqkm.",
+  "instance": "/api/v1/runs/8f3...",
+  "code": "duplicate_run",
+  "context": {
+    "indicator_slug": "population_per_sqkm",
+    "input_fingerprint": "abc123",
+    "existing_run_id": "8f3..."
+  },
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "request_id": "01HXY3M0K7E9V0F2CDS8N0XK3R",
+  "documentation_url": "https://docs.ghsci.org/errors/duplicate_run"
+}
+```
+
+| Field | Required | Notes |
+|---|---|---|
+| `type` | yes | URI identifying the problem class. Stable; documented. |
+| `title` | yes | Short human-readable summary. |
+| `status` | yes | HTTP status code. |
+| `detail` | yes | Human-readable detail of *this* occurrence. |
+| `instance` | optional | URI of the resource where the problem occurred. |
+| `code` | yes (extension) | Stable machine-readable code. Maps 1:1 to typed Python error classes. |
+| `context` | optional (extension) | Extra structured info (typed per error code). |
+| `trace_id` | yes (extension) | W3C trace ID — the same value carried in the `traceparent` response header. Enables one-query log lookups. |
+| `request_id` | yes (extension) | Per-request UUID — same as the `X-Request-ID` response header. Human-friendly. |
+| `documentation_url` | optional (extension) | Stable URL to the documentation for this error code (mirrors `type`; convenience for clients that don't dereference URIs). |
+
+Mapping from typed Python errors to HTTP problem responses:
+
+| Python error class | `code` | HTTP status |
+|---|---|---|
+| `DuplicateRunError` | `duplicate_run` | 409 |
+| `DuplicateIngestionError` | `duplicate_ingestion` | 409 |
+| `CycleDetectedError` | `dependency_cycle` | 422 |
+| `ScenarioImmutabilityError` | `scenario_immutable` | 409 |
+| `ExpectationSuiteFailed` | `expectation_failure` | 422 |
+| `IndicatorDefinitionError` | `indicator_definition_invalid` | 500 (only at startup) |
+| `LoaderDefinitionError` | `loader_definition_invalid` | 500 (only at startup) |
+| `CatalogSyncError` | `catalog_sync_failed` | 500 |
+| Pydantic `ValidationError` | `request_validation_failed` | 400 |
+| Repository preconditions failed | `precondition_failed` | 409 |
+| Resource not found | `not_found` | 404 |
+
+#### `ingestion_quarantine` `error_code` vocabulary
+
+Quarantine rows surfaced via `GET /api/v1/runs/{run_id}/quarantine` (and the per-indicator data-quality summary) carry an `error_code` field. The closed v1 vocabulary (per [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), "Validation gate"):
+
+| `error_code` | HTTP status when surfaced as an apply-failure problem | Notes |
+|---|---|---|
+| `geometry_invalid` | 422 | Standardize step's `make_valid` could not repair. |
+| `geometry_empty` | 422 | Repaired-empty geometry. |
+| `geometry_off_region` | 422 | Outside project region buffer. |
+| `crs_mismatch` | 422 | Source CRS not declared / reprojection failed. |
+| `null_required_field` | 422 | A column listed in `not_null_columns` is null. |
+| `value_out_of_range` | 422 | Outside declared `value_ranges`. |
+| `unique_violation` | 422 | Composite-unique tuple violated. |
+| `referential_integrity_violation` | 422 | Cross-table FK violation (e.g. GTFS `stop_times.stop_id` ∉ `stops`). |
+| `schema_mismatch` | 422 | Required column missing or wrong dtype. |
+| `parse_error` | 422 | Input bytes could not be parsed. |
+| `loader_specific` | 422 | Catch-all; details in `details_json.message`. |
+
+Per-record quarantine rows do not produce HTTP responses by themselves; they're queryable. The HTTP-status mapping above applies when a *suite-level* failure (above the loader's `suite_failure_threshold_pct`) surfaces an `ExpectationSuiteFailed` problem with `error_code` populated as the dominant failure reason.
+
+The `code` vocabulary is closed; new codes are documented additions.
+
+## Pagination
+
+- **Cursor-based**, opaque tokens. Never offset-based.
+- Request:
+
+  ```text
+  GET /api/v1/runs?limit=50&since=2026-04-01T00:00:00Z&page_token=<opaque>
+  ```
+
+- Response:
+
+  ```json
+  {
+    "items": [...],
+    "next_page_token": "...",   // null if no more
+    "total_estimate": 1234        // optional; backends that can't compute cheaply omit
+  }
+  ```
+
+- `limit` cap is per-endpoint (`/runs` defaults to 50, max 200; `/indicators` may differ).
+- Cursors encode the keyset position (e.g. `created_at + id`); the encoding is opaque to clients.
+- **Cursor encoding includes a version byte** (e.g. `v1.<base64-payload>`); if we rotate the encoding scheme, cursors from old versions return `400` with `code=cursor_version_unsupported` and a fresh first-page request is the recovery. Without a version byte, rotation breaks every active cursor silently — so we pay the byte up front.
+- **Malformed cursors** return `400` with `code=invalid_cursor`; clients re-issue without a `page_token`.
+- **`Link` headers** (RFC 8288) are also emitted as a courtesy:
+
+  ```text
+  Link: <https://api/v1/runs?page_token=abc&limit=50>; rel="next",
+        <https://api/v1/runs?limit=50>; rel="first"
+  ```
+
+Clients may consume either the body fields or the headers; both are authoritative.
+
+## Filtering and sorting
+
+Query parameters, repeated for multi-valued filters:
+
+```text
+GET /api/v1/runs?status=running&status=succeeded&order=created_at:desc,id:asc&since=…
+```
+
+- **Filter operators in v1**: flat-equals (`status=running`, repeated for OR), range (`since=`, `until=`, `min_<field>=`, `max_<field>=`). More expressive operator syntax (`filter[status][in]=…`) is v2.
+- **`order`** is `<field>:asc|desc`, **comma-separated for compound** ordering. The first field is primary; subsequent fields break ties. All fields must be in the endpoint's orderable set.
+- **Filterable / orderable fields** are a closed set per endpoint; unknown fields return `400` with `code=unknown_filter_field`.
+
+## HTTP caching and conditional requests
+
+Every cacheable `GET` endpoint emits **`ETag`** (an opaque hash of the response body) and, where meaningful, **`Last-Modified`** (RFC 1123 timestamp of the underlying resource's last change).
+
+Clients revalidate cheaply via conditional requests:
+
+```text
+GET /api/v1/indicators/population_per_sqkm
+If-None-Match: "abc123…"
+
+→ 304 Not Modified         # if etag matches
+  ETag: "abc123…"
+  Cache-Control: …
+```
+
+Cache-Control directives per endpoint class:
+
+| Endpoint class | `Cache-Control` |
+|---|---|
+| Catalog reads (`/indicators`, `/indicators/{slug}`, `/feature-types`, `/data-sources`, `/loaders`, `/reports`) | `public, max-age=300, must-revalidate` (5 min) |
+| Run / task state during a run (`/runs/{run_id}`, `/runs/{id}/tasks`) | `private, no-cache` (always revalidate; running state is volatile) |
+| Run / task state after terminal status | `private, max-age=86400, immutable` (24 h, immutable once succeeded/failed/cancelled) |
+| Indicator results | `private, max-age=86400, must-revalidate` |
+| File-asset downloads | `private, max-age=2592000, immutable` (30 d, content-addressed so immutable) |
+| SSE streams (`/events`) | `no-store` (real-time; no caching meaningful) |
+| Health / ready | `no-cache` |
+
+`Vary` headers reflect content negotiation: `Vary: Accept, Accept-Encoding, Accept-Language` on negotiable endpoints.
+
+Repository-port reads should expose an `etag` / `last_modified` property so the API layer can populate the headers without re-hashing on every request. For long-format result sets, the etag is the `result_set_id` + completion timestamp.
+
+## Idempotency for client writes
+
+Per IETF `draft-ietf-httpapi-idempotency-key-header` (the Stripe pattern, now in IETF standards-track):
+
+Clients retrying a non-idempotent write (`POST /apply`, `POST /cancel`, `POST /scenarios`) **must** include an `Idempotency-Key` header (UUIDv4 or v7). The server stores the header value keyed to the resulting resource for **24 hours** and returns the same response on retry, even if the original request is still in flight.
+
+**Conflict semantics:**
+
+- Same key + same request body → server returns the cached response (idempotent retry, the happy path).
+- Same key + different request body → `409 Conflict` with `code=idempotency_key_conflict`. Clients must not reuse keys across logically distinct requests.
+- Same key, original request still in flight → server returns `409 Conflict` with `code=idempotency_key_in_flight` and `Retry-After: <seconds>` header. Client polls or waits.
+
+**Generation rules:**
+
+- Clients SHOULD use UUIDv7 (sortable; encodes generation timestamp).
+- Server-side cache key is the SHA-256 of `(method + path + idempotency_key)` so the same key for `POST /apply` and `POST /cancel` doesn't collide.
+
+**Cache expiry semantics:**
+
+- After the **24-hour TTL** elapses, the server treats a re-presented key as a brand-new request — the original response is no longer available, and the request executes from scratch. Clients must handle the case where a long-delayed retry produces a fresh result (rare in practice; idempotency-key reuse beyond 24 hours is itself a client bug).
+- Cache eviction under memory pressure is FIFO; the server emits a `Idempotency-Status: cache-evicted` response header on the fresh-execution path so clients can log unexpected reuse.
+
+**Response headers:**
+
+- **`Idempotent-Replayed: true`** is set on every cache-hit response (the body is byte-identical to the original; only the per-request headers like `X-Request-ID` and `traceparent` reflect the *new* request). Clients can use this to surface "this is a retry replay" telemetry.
+- **`Retry-After: <seconds>`** is set when the server returns `409 idempotency_key_in_flight`.
+
+This complements the *server-side* duplicate-run guard (`indicator_result_set` partial uniqueness on `(slug, fingerprint, scenario_id)`), which protects against same-snapshot replays. The two layers serve different audiences: idempotency-key protects against transport retries; the duplicate-run guard protects against logical replays.
+
+## Tracing and request correlation
+
+Every request and response carries trace-correlation headers per **W3C Trace Context** (https://www.w3.org/TR/trace-context/):
+
+- **`traceparent`** — request header from clients; if absent, server generates one. Format: `00-<trace-id>-<span-id>-<flags>` (32-char trace ID + 16-char span ID).
+- **`tracestate`** — request header for vendor-specific extensions; passed through unchanged.
+- **`X-Request-ID`** — human-friendly request UUID for log correlation; server-generated if not provided. Echoed in every response (including errors) and in every OpenLineage event the request triggers.
+
+Error responses (`application/problem+json`) include `trace_id` and `request_id` extension fields so log lookups from a problem report are one query.
+
+Server-side request logs include both IDs as structured fields. The log format aligns with the structured logging conventions in `10_INDICATOR_EXECUTION.md`.
+
+## Rate-limit headers (reserved in v1)
+
+Rate limiting is **not enforced in v1** (single-tenant deployment), but the headers are emitted from day one so clients learn the format and any future enforcement is non-breaking. Per IETF `draft-ietf-httpapi-ratelimit-headers`:
+
+- **`RateLimit-Limit`** — quota size for the relevant window.
+- **`RateLimit-Remaining`** — quota remaining in the current window.
+- **`RateLimit-Reset`** — seconds until the window resets.
+
+In v1 these are emitted with permissive sentinel values (`Limit: 1000000`, `Remaining: 1000000`, `Reset: 60`). Clients ignoring the headers see no behavioral difference. v2 multi-tenant deployments plug in real per-tenant token-bucket logic without an API surface change.
+
+`429 Too Many Requests` responses (v2) include `Retry-After` per RFC 7231.
+
+## Async long-running operations
+
+Operations that may exceed ~1 second of server work return **`202 Accepted` + `Location`** pointing to a status resource the client polls or subscribes to. Used by:
+
+| Operation | Status resource |
+|---|---|
+| `POST /api/v1/projects/{id}/apply` | `Location: /api/v1/runs/{run_id}` ; SSE stream at `/runs/{run_id}/events` |
+| `POST /api/v1/projects/{id}/reports/{slug}` | `Location: /api/v1/reports/runs/{report_run_id}` ; check `status` field |
+| `POST /api/v1/runs/{run_id}/cancel` | `Location: /api/v1/runs/{run_id}` ; client polls `status` |
+
+Clients may opt into synchronous behavior (when realistic) via **RFC 7240 `Prefer: respond-async`** semantics:
+
+- `Prefer: respond-async` → server always returns `202` + `Location`.
+- `Prefer: wait=N` → server may hold the connection up to N seconds before returning `202` + `Location` if work isn't done; if work finishes within N seconds, returns `200` + final response.
+- No header → server chooses (defaults to `202` for known long-running ops; `200` for short ones).
+
+Servers reply with `Preference-Applied: <preference>` indicating which preference (if any) was honoured.
+
+The status resource carries enough state for the client to compute progress without polling cancellation: `status`, `started_at`, `completed_at`, and (for runs) `task_counts` aggregates. SSE is the preferred low-latency channel; polling at `≤ 5 s` intervals is the fallback.
+
+## HTTP status code semantics
+
+A consistent mapping per outcome class:
+
+| Code | Used for |
+|---|---|
+| `200 OK` | Successful read, or successful write returning the resource. |
+| `201 Created` | Successful creation; `Location` header points to the new resource. |
+| `202 Accepted` | Async operation accepted; `Location` points to status resource. |
+| `204 No Content` | Successful operation with no body (e.g. cancellation acknowledgment). |
+| `304 Not Modified` | Conditional request matched the cached etag/Last-Modified. |
+| `400 Bad Request` | Malformed request (invalid JSON, unknown query param, etc.). Body: `application/problem+json` with `code=request_validation_failed`. |
+| `401 Unauthorized` | (v2) Auth required. |
+| `403 Forbidden` | (v2) Auth provided but insufficient scope/ACL. |
+| `404 Not Found` | Resource does not exist. |
+| `405 Method Not Allowed` | Method not supported on this URL; `Allow` header lists alternatives. |
+| `406 Not Acceptable` | Cannot produce a content type the client's `Accept` allows. |
+| `409 Conflict` | Duplicate (idempotency-key collision; duplicate-run-guard hit; concurrent-modification mismatch). |
+| `410 Gone` | Resource intentionally removed (e.g. deprecated/removed indicator). |
+| `415 Unsupported Media Type` | Request body content type not supported. |
+| `422 Unprocessable Entity` | Request shape valid but semantically invalid (cycle, missing dependency, expectation suite failed). |
+| `429 Too Many Requests` | (v2) Rate limit exceeded; `Retry-After` header. |
+| `500 Internal Server Error` | Unexpected server bug. Body: problem+json with `code=internal_error`; trace_id always present. |
+| `502 / 503 / 504` | Upstream failures (e.g. external source unreachable, repository connection failed). |
+
+`HEAD` is supported on every `GET` endpoint (returns headers without body; useful for cache revalidation and preflight).
+
+## CORS policy
+
+In v1 (single-tenant single-machine deployment), the API is co-served with the SvelteKit static frontend; CORS is permissive:
+
+```text
+Access-Control-Allow-Origin: *
+Access-Control-Allow-Methods: GET, HEAD, POST, PUT, DELETE, OPTIONS
+Access-Control-Allow-Headers: Content-Type, Idempotency-Key, traceparent, tracestate, X-Request-ID, If-None-Match, If-Modified-Since, Prefer
+Access-Control-Expose-Headers: ETag, Last-Modified, Location, Link, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Deprecation, Sunset, Retry-After, Preference-Applied, X-Request-ID
+Access-Control-Max-Age: 86400
+```
+
+`OPTIONS` preflight is handled by FastAPI's `CORSMiddleware`. v2 multi-tenant deployments restrict `Allow-Origin` per project; the header set above is the configured surface.
+
+## Security headers
+
+Every response carries a baseline set of security headers, applied via FastAPI middleware. The headers are uniform across `application/json`, `application/problem+json`, `text/event-stream`, and the `/docs` / `/redoc` HTML surfaces.
+
+```text
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+Referrer-Policy: strict-origin-when-cross-origin
+Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()
+Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'
+```
+
+Notes:
+
+- **HSTS** is emitted only when the deployment terminates TLS (the reverse proxy controls this; the application emits the header unconditionally, the proxy strips it for non-TLS deployments).
+- **CSP** is restrictive on JSON/problem+json responses (`default-src 'none'`). The `/docs` and `/redoc` HTML surfaces relax CSP minimally to allow the Swagger UI / ReDoc bundles to execute, with explicit `script-src` / `style-src` directives. Inline scripts are not permitted.
+- **`X-Frame-Options: DENY`** prevents the API or its docs from being framed (clickjacking defense).
+- **`Server` header is stripped** — we do not advertise that uvicorn / Starlette / FastAPI is in use. Defense in depth against version-specific CVE scanning. Configured via uvicorn's `--no-server-header` flag.
+- **No cookies are set** in v1 (no auth). Removes the entire CSRF surface area. v2 OAuth2 uses bearer tokens via `Authorization` header, not cookies.
+
+## Production hardening
+
+Operational rules for any production deployment of the API. Each applies in v1; none are deferred.
+
+### Error response sanitization
+
+`5xx` errors **must not leak internal details to the client.** The production middleware:
+
+- Catches uncaught Python exceptions and converts them to a problem+json response with `status: 500`, `code: "internal_error"`, `title: "Internal server error"`, and `detail: "An unexpected error occurred. Reference: <request_id>."` — the full traceback and any internal paths are written to the structured server log only, keyed by `request_id` and `trace_id`.
+- For `4xx` errors, `detail` may include user-facing context (e.g. "field 'unit' is required") but never internal column names, database error text, or filesystem paths.
+- The `context` extension field carries structured data only; values must be safe to render in client UIs (no SQL fragments, no Python reprs).
+
+The lint rule that enforces this: any `raise HTTPException(detail=…)` call must use a constant string or a typed `ErrorContext` Pydantic model — no f-strings interpolating exception messages directly.
+
+### Path traversal protection on file-asset endpoints
+
+`GET /api/v1/file-assets/{asset_id}` resolves `asset_id` to a row in `catalog.file_asset`, then **streams the file by its registered path**. The path is **never constructed from client input**; the client supplies an opaque UUID, the server looks up the row, and the stored path (which is itself constructed by the loader under `projects/<project>/data/...` per `05_DATA_PIPELINE.md`) is the only path the streaming code touches.
+
+Defense in depth:
+
+- Resolved paths are checked against the project root (must be a descendant; reject otherwise with `code=path_traversal_detected`).
+- Symlinks within project trees are not followed.
+- `Content-Disposition: attachment; filename="<safe-name>"` uses a filename derived from `data_source.name` + extension, not the raw filesystem name.
+
+### Mandatory pagination on long-format collections
+
+Endpoints that return rows from long-format canonical tables (`indicator_result`, `observation`, `feature`, `feature_relationship`) **MUST be paginated.** Unpaginated reads of these tables are forbidden — risk of OOM at city-scale (10⁶+ rows).
+
+The lint rule: any FastAPI route function returning `list[IndicatorResultRow]`, `list[ObservationRow]`, etc. must declare `limit` and `page_token` query params; no other return shape over these tables is allowed.
+
+Catalog-style endpoints (`/indicators`, `/feature-types`, `/loaders`) do not require pagination because their cardinality is bounded (~tens to ~hundreds of rows).
+
+### SSE proxy compatibility
+
+SSE responses include `X-Accel-Buffering: no` to disable nginx's default response buffering, which silently breaks SSE streams. Other proxies (Caddy, Traefik) generally honor `Cache-Control: no-store` on SSE responses; we set both as defense in depth.
+
+```text
+Content-Type: text/event-stream
+Cache-Control: no-store
+X-Accel-Buffering: no
+Connection: keep-alive
+```
+
+If a deployer fronts the API with a non-standard proxy that buffers despite these headers, SSE will appear to hang. The remediation is proxy configuration, not application change.
+
+### Per-endpoint-class request timeout policy
+
+Server-side request handling timeouts (uvicorn / proxy):
+
+| Endpoint class | Server timeout |
+|---|---|
+| Catalog reads (`/indicators`, `/loaders`, etc.) | 5 s |
+| Run / task state reads | 10 s |
+| File-asset downloads (streamed) | 5 minutes |
+| `POST /apply`, `POST /reports/{slug}` (returns 202 quickly; long work runs async) | 30 s for the synchronous handler |
+| `POST /scenarios` (validation can be heavy) | 30 s |
+| SSE streams | Unlimited (heartbeat keeps connection alive) |
+
+Clients SHOULD set their own request timeouts at or below these values to avoid wasting resources on hung connections.
+
+### Audit logging
+
+Every state-changing request (`POST`, `PUT`, `DELETE`, plus `GET` on `/file-assets/*` for download attribution) is logged as a structured record:
+
+```json
+{
+  "ts": "2026-05-02T14:30:00Z",
+  "request_id": "01HXY3M0K7E9V0F2CDS8N0XK3R",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "method": "POST",
+  "path": "/api/v1/projects/<id>/apply",
+  "status": 202,
+  "actor": "<created_by attribution>",
+  "remote_addr": "...",
+  "user_agent": "...",
+  "duration_ms": 47,
+  "indicator_selection": [...],          // payload-level structured fields where relevant
+  "scenario_id": null,
+  "result_run_id": "<uuid>"              // populated on success
+}
+```
+
+Conventions:
+
+- Audit entries are emitted to a separate logger (`ghsci.audit`) configured for permanent retention; orchestration/business logs are separate and rotate.
+- **Request bodies are never logged in raw form** — only structured fields specifically extracted into the audit record.
+- **Auth tokens, idempotency keys, and other secrets are never logged** even when v2 ships authentication.
+- Log records are JSON-Lines so they're trivially queryable by any log aggregator.
+
+The audit log is the human-readable counterpart to OpenLineage events; OpenLineage covers data lineage, the audit log covers HTTP-level activity.
+
+### Trace propagation through to OpenLineage
+
+When a request triggers downstream work (a `POST /apply` that spawns a run that spawns tasks), the W3C `traceparent` from the original HTTP request **propagates as the parent trace ID** for every OpenLineage event the run emits. The orchestrator stores `traceparent` on the `runs.trace_context` column (added in `migrations/v1/0001`) and emits OpenLineage events with the same trace ID; observability tools see one trace from API request → run → tasks → per-step records.
+
+For requests that do not arrive with a `traceparent`, the API generates one and stamps it on every emitted event.
+
+### Server identification
+
+The API does not advertise its software stack:
+
+- `Server` header is stripped (uvicorn flag).
+- The `/docs` and `/redoc` HTML pages do not surface FastAPI version strings.
+- `X-Powered-By` and similar headers are absent.
+- 4xx/5xx error responses do not include framework strings.
+
+This is defense in depth — if a CVE drops for FastAPI/uvicorn, our unpatched window is invisible to scanners.
+
+### Client retry guidance
+
+The generated SDKs implement retries with these rules; documented here so any hand-written client (rare; lint rule against it) follows the same pattern.
+
+**Retryable status codes:**
+
+- `408 Request Timeout`
+- `425 Too Early`
+- `429 Too Many Requests` (honor `Retry-After`)
+- `500 Internal Server Error`
+- `502 Bad Gateway`
+- `503 Service Unavailable` (honor `Retry-After` if present)
+- `504 Gateway Timeout`
+- Network errors (DNS failure, connection reset, TLS handshake failure, socket timeout)
+
+**Not retryable:**
+
+- All other `4xx` (the request itself is wrong; retrying without changes won't help).
+- `200`/`201`/`204` — already succeeded.
+- `409 Conflict` — handle the conflict (e.g. idempotency-key conflict is a logic bug; duplicate-run is the resource being available).
+
+**Backoff schedule** (exponential with full jitter, per AWS guidance):
+
+```text
+attempt 1: immediate
+attempt 2: random(0, 1s)
+attempt 3: random(0, 2s)
+attempt 4: random(0, 4s)
+attempt 5: random(0, 8s)
+attempt 6+: cap at random(0, 30s)
+```
+
+Maximum 5 retries by default; configurable in the SDK. Total budget ~45 s. After exhaustion, the SDK raises a typed exception so calling code can decide.
+
+**`Retry-After` priority:** when the server provides `Retry-After` (e.g. on `429` or `503`), clients use that value verbatim and *ignore* the backoff schedule for that attempt. After the server-instructed wait, the schedule resumes for subsequent retries.
+
+**Idempotency-Key on retries:** the SDK reuses the same `Idempotency-Key` across all retry attempts of one logical request. A different key would defeat the purpose.
+
+**Concurrent SSE connection limits:** clients SHOULD NOT open more than one SSE stream per run. v1 deployments cap concurrent SSE connections at 100 per process; exceeding returns `503` with `code=sse_limit_exceeded`.
+
+## Server-Sent Events (SSE) conventions
+
+- **Content type:** `text/event-stream`.
+- **Heartbeat:** comment line `: heartbeat\n\n` every 15 seconds when no other event has been emitted, to keep proxies and load balancers from closing idle connections.
+- **Late-subscriber snapshot:** when a client connects mid-run, the first event is a `*_status` snapshot of the current state; live events follow.
+- **Stream end:** the server closes the stream when the run reaches a terminal state. Clients see a normal connection close, not an explicit "end" event.
+- **Reconnect:** clients may include `Last-Event-ID` to resume from where they left off; servers replay events emitted after that ID if still cached (cache window: 60 seconds, configurable).
+- **Event names** are snake_case (`run_status`, `task_status`, `task_completed`, `task_failed`, `expectation_summary`).
+- **JSON payloads** in the `data:` field; one logical event per SSE message.
+
+Worked example endpoints:
+- `GET /api/v1/runs/{run_id}/events` — see `12_ORCHESTRATION.md` for payload shapes per event.
+- `GET /api/v1/projects/{project_id}/events` — project-level fanout (covers any apply against the project; v1 nice-to-have).
+
+## OpenAPI generation pipeline
+
+```mermaid
+flowchart LR
+    pyd["Pydantic v2 models<br/>(decorators, requests, responses)"] --> openapi["openapi.json<br/>(OpenAPI 3.1, JSON Schema 2020-12)"]
+    openapi --> ts["openapi-typescript<br/>→ TypeScript SDK"]
+    openapi --> py["openapi-python-client<br/>→ Python SDK (notebooks)"]
+    openapi --> docs["/docs (Swagger UI)<br/>/redoc<br/>/openapi.json"]
+    openapi --> ci["CI: diff-review committed openapi.json"]
+```
+
+- **OpenAPI 3.1** is the committed version. Pydantic v2's `.model_json_schema()` emits JSON Schema 2020-12 natively; FastAPI 0.103+ generates 3.1-compliant openapi.json.
+- The `openapi.json` artifact is **committed to the repo** (under `docs/openapi.json` or similar) and a CI check compares the live FastAPI-generated schema against the committed file. Drift fails the build.
+- The TypeScript SDK is regenerated on every frontend build (already in `svelte/package.json` via `npm run generate:api`).
+- A Python notebook SDK is generated for analytical / scripting use cases (`openapi-python-client`); same generator chain.
+- **Hand-written client code that bypasses the SDK is forbidden**; the generated SDKs are the only sanctioned API consumers. Frontend lint rule rejects raw `fetch('/api/...')` outside the SDK wrapper (per `18_FRONTEND_ARCHITECTURE.md`).
+- **Documentation surfaces** are FastAPI-native: - `/docs` — Swagger UI (interactive try-it console). - `/redoc` — ReDoc (cleaner read-mode). - `/openapi.json` — raw schema for tooling.
+
+## Authentication and authorization
+
+- **v1: no authentication.** The API trusts its caller. Single-tenant single-user deployment per `16_SECURITY_AND_DEPLOYMENT.md`.
+- **`X-User` / `X-Created-By` headers** are accepted as free-text attribution and recorded on `runs.created_by` / `project_config_snapshot.created_by`. Not security claims.
+- **v2 reservations**: - `Authorization: Bearer <jwt>` — OAuth2 / OIDC bearer tokens. - `Authorization: APIKey <token>` — service tokens for headless integrations. - Per-project ACL (read / write / admin) evaluated at the API layer before delegating to repositories. - Endpoint-level scopes published in OpenAPI security schemes.
+- **The architecture must not assume v1 == single-user forever.** Repository code is tenancy-agnostic; the API layer is the only place that needs auth integration when v2 ships.
+
+## v1 endpoint catalog
+
+Single-source-of-truth list. Detail (request bodies, response shapes, example payloads) lives in the per-feature doc cited; this is the inventory.
+
+### Projects
+
+| Method | Path | Owner doc |
+|---|---|---|
+| `GET` | `/api/v1/projects` | (project list — config) |
+| `GET` | `/api/v1/projects/{id}` | `04_CONFIGURATION_MANAGEMENT.md` |
+| `POST` | `/api/v1/projects/{id}` | `04_CONFIGURATION_MANAGEMENT.md` (save intent — upsert) |
+| `POST` | `/api/v1/config/validate` | `04_CONFIGURATION_MANAGEMENT.md` (stateless `ProjectConfig` validation; JSON or YAML, in and out) |
+| `POST` | `/api/v1/projects/{id}/apply` | `12_ORCHESTRATION.md` |
+| `GET` | `/api/v1/projects/{id}/runs` | `12_ORCHESTRATION.md` |
+| `GET` | `/api/v1/projects/{id}/snapshots` | `04_CONFIGURATION_MANAGEMENT.md` |
+| `GET` | `/api/v1/projects/{id}/snapshots/{snapshot_id}` | `04_CONFIGURATION_MANAGEMENT.md` (full snapshot; honors `Accept: application/yaml` for download) |
+| `GET` | `/api/v1/projects/{id}/scenarios` | `14_SCENARIO_ARCHITECTURE.md` |
+| `POST` | `/api/v1/projects/{id}/scenarios` | `14_SCENARIO_ARCHITECTURE.md` |
+| `POST` | `/api/v1/projects/{id}/reports/{slug}` | `13_REPORTS.md` |
+
+### Runs
+
+| Method | Path | Owner doc |
+|---|---|---|
+| `GET` | `/api/v1/runs/{run_id}` | `12_ORCHESTRATION.md` |
+| `GET` | `/api/v1/runs/{run_id}/tasks` | `12_ORCHESTRATION.md` |
+| `GET` | `/api/v1/runs/{run_id}/tasks/{task_id}` | `12_ORCHESTRATION.md` |
+| `GET` | `/api/v1/runs/{run_id}/events` (SSE) | `12_ORCHESTRATION.md` |
+| `POST` | `/api/v1/runs/{run_id}/cancel` | `12_ORCHESTRATION.md` |
+
+### Indicators
+
+| Method | Path | Owner doc |
+|---|---|---|
+| `GET` | `/api/v1/indicators` | `07_INDICATOR_ARCHITECTURE.md` |
+| `GET` | `/api/v1/indicators/{slug}` | `07_INDICATOR_ARCHITECTURE.md` |
+| `GET` | `/api/v1/indicators/{slug}/dependencies` | `07_INDICATOR_ARCHITECTURE.md` |
+| `GET` | `/api/v1/indicators/{slug}/compare?baseline=…&scenario=…` | `14_SCENARIO_ARCHITECTURE.md` |
+| `GET` | `/api/v1/indicators/{slug}/results?project_id=…&scenario_id=…` | `10_INDICATOR_EXECUTION.md` |
+
+### Scenarios
+
+| Method | Path | Owner doc |
+|---|---|---|
+| `GET` | `/api/v1/scenarios/{scenario_id}` | `14_SCENARIO_ARCHITECTURE.md` |
+| `GET` | `/api/v1/scenarios/{scenario_id}/deltas` | `14_SCENARIO_ARCHITECTURE.md` |
+
+### Catalog metadata (Layer A app catalog)
+
+All read-only. ETag + `Cache-Control: public, max-age=300, must-revalidate` (catalog values change only at app release). Owner: [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md), "App catalog API endpoints (Layer A2)".
+
+| Method | Path | Returns | Notes |
+|---|---|---|---|
+| `GET` | `/api/v1/catalog/indicators` | List of `IndicatorDefinition` (filterable by `category`, `result_grain`, `computation_kind`) | Aliases `/api/v1/indicators` for backwards compatibility within v1; the `/catalog/` namespace is the canonical form. |
+| `GET` | `/api/v1/catalog/indicators/{slug}` | Full `IndicatorDefinition` incl. typed inputs, parameter JSON Schema, materializations, dependencies | Aliases `/api/v1/indicators/{slug}`. |
+| `GET` | `/api/v1/catalog/loaders` | List of `LoaderSpec` (filterable by `family`, `provider`) | |
+| `GET` | `/api/v1/catalog/reports` | List of `ReportSpec` | Aliases `/api/v1/reports`. |
+| `GET` | `/api/v1/catalog/feature-types` | List of registered `feature_type` slugs with `parent_type_slug` | Aliases `/api/v1/feature-types`. |
+| `GET` | `/api/v1/catalog/data-sources` | List of registered `data_source` providers (incl. bundled reference benchmarks) | Aliases `/api/v1/data-sources`. |
+| `GET` | `/api/v1/catalog/presets` | Catalog-shipped dataset presets (full schema in [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md)). | |
+| `GET` | `/api/v1/catalog/enums` | Single endpoint returning all static-lookup vocabularies: `relationship_kinds`, `value_types`, `quality_flags`, `update_frequencies`, `languages`, `countries`, `crs`. Replaces the per-vocabulary endpoints to keep the frontend's catalog-bootstrap to one round-trip. |
+
+### Artifacts and downloads
+
+| Method | Path | Owner doc |
+|---|---|---|
+| `GET` | `/api/v1/file-assets/{asset_id}` | `06_CANONICAL_DATA_MODEL.md` |
+| `GET` | `/api/v1/tiles/{layer}/{z}/{x}/{y}.{format}` | (tile service — separate from this catalog) |
+
+### Health
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/api/v1/health` | Liveness only. Returns `200 {"status":"ok","code_version":"<sha>"}`. Always returns 200 unless the process is dead. |
+| `GET` | `/api/v1/ready` | Readiness — DB pool open, sync complete, repository ports answer. Returns `200 {"status":"ready","checks":{"db":"ok","catalog_sync":"ok"}}` when ready, `503` (problem+json) with `code=not_ready` and per-check status when not. Used by Kubernetes / systemd probes. |
+
+## v1 / v2 line
+
+| Item | v1 | v2 |
+|---|---|---|
+| Authentication | None (header passthrough); `created_by` as free-text attribution. | OAuth2 / OIDC bearer + API keys; per-project ACL at the API layer; `WWW-Authenticate` challenges. |
+| Rate limiting / quotas | Headers emitted with permissive sentinels; **no enforcement**. | Per-tenant token-bucket via middleware; `429 Too Many Requests` with `Retry-After`. |
+| Webhooks | None. | Outbound notifications on run state changes; HMAC-SHA256-signed delivery; replay-protection via timestamp + nonce; configurable subscriptions per project. |
+| GraphQL / gRPC | Considered and rejected — REST + OpenAPI generates better SDKs for our consumers (frontend TS, notebooks, scripts). | Re-evaluate only if the SDK pattern proves insufficient for a real third-party integration that needs ad-hoc field selection. |
+| Multi-language i18n in error `title` / `detail` | English only. | Localized via `Accept-Language`; coordinated with report l10n catalogs from `13_REPORTS.md`. |
+| Compound filter operators (`filter[field][operator]=value`) | Flat-equals + named range params. | Full operator syntax (`in`, `nin`, `gte`, `lte`, `like`, `not_null`). |
+| Field projection (`?fields=…` for sparse responses) | Not supported. | Add when payload sizes become a concern. |
+| Batch operations (`POST /batch` multiplexing) | Not supported — each operation is its own request. | Add when a real client need emerges (probably never; SDK-side batching covers most cases). |
+| HTTP/3 (QUIC) | Optional, deployer's choice. | Mainstream once reverse-proxy support is universal. |
+| OpenAPI callbacks / webhook spec extensions | Not used. | Document webhook subscriptions in OpenAPI when v2 ships them. |
+| ETag-based optimistic concurrency for writes (`If-Match`) | ETags emitted on reads only. | `If-Match` + `412 Precondition Failed` on writes that race. |
+
+## Cross-references
+
+### Internal cross-references
+
+- `12_ORCHESTRATION.md` — runs / tasks / SSE endpoints (full payloads).
+- `07_INDICATOR_ARCHITECTURE.md` — indicator catalog API.
+- `14_SCENARIO_ARCHITECTURE.md` — scenario CRUD + comparison endpoint.
+- `13_REPORTS.md` — report rendering endpoint.
+- `04_CONFIGURATION_MANAGEMENT.md` — project save vs apply semantics.
+- `08_INDICATOR_AUTHORING.md` — Pydantic IDL pipeline that generates this API.
+- `16_SECURITY_AND_DEPLOYMENT.md` — auth posture, deferred items.
+- `18_FRONTEND_ARCHITECTURE.md` — frontend's use of the generated SDK.
+
+### Industry-standard references
+
+- **RFC 9457** — Problem Details for HTTP APIs (error contract).
+- **RFC 8594** — The Sunset HTTP Header Field (deprecation header).
+- **RFC 8288** — Web Linking (`Link` header for pagination).
+- **RFC 7240** — Prefer Header for HTTP (async semantics).
+- **RFC 3339** — Date and Time on the Internet (timestamp format).
+- **RFC 7234 / 9111** — HTTP Caching (`ETag`, `Cache-Control`).
+- **RFC 7232** — HTTP Conditional Requests (`If-None-Match`, `If-Modified-Since`).
+- **W3C Trace Context** — distributed tracing headers.
+- **OpenAPI 3.1.0** — schema source (uses JSON Schema 2020-12).
+- **JSON Schema 2020-12** — schema dialect.
+- **`draft-ietf-httpapi-idempotency-key-header`** — IETF idempotency-key spec.
+- **`draft-ietf-httpapi-ratelimit-headers`** — IETF rate-limit-headers spec.
+- **`draft-ietf-httpapi-deprecation-header`** — IETF deprecation-header spec (sibling to RFC 8594's Sunset).
