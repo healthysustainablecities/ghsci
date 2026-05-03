@@ -1,27 +1,31 @@
-"""In-memory backend handle.
+"""In-memory backend handles.
 
-The 14 v1 repository ports are listed in
-``docs/architecture/03_STORAGE_ABSTRACTION.md``. M2 declares the typed
-Protocols (under ``ghsci.storage.interfaces``); M4 ships real DuckDB
-implementations.
+The architecture (``02_DATABASE_ARCHITECTURE.md`` and
+``03_STORAGE_ABSTRACTION.md``) splits the v1 storage surface into
+two tiers:
 
-In M2 the in-memory backend wires:
+- **Global tier** — projects, project_config_snapshot, runs, tasks.
+  One instance per process.
+- **Per-project tier** — every ``catalog.*`` / ``curated.*`` /
+  ``serving.*`` table lives in its own per-project DB file. The
+  storage manager hands out a project-scoped handle keyed by
+  ``project_id``.
 
-- ``ProjectConfigRepository`` → real ``InMemoryProjectConfigRepository``
-  (used by the API + the M1 acceptance check).
-- Every other port → a typed placeholder that conforms to the Protocol
-  signature but raises ``NotImplementedError`` on every call. This lets
-  contract tests parameterize over ``[memory, duckdb]`` and skip-not-
-  applicable rather than fail-import.
+In M2 both tiers share the same in-memory bookkeeping (the placeholder
+ports raise ``NotImplementedError`` either way). M4 wires the DuckDB
+adapter and creates one DuckDB file per project under
+``data/projects/<project_id>/project.duckdb``.
 
-Real in-memory implementations land per-port as the orchestrator (M6)
-and the indicator pipeline (M5) need them.
+The ``MemoryBackend`` class below exposes the *global* tier; calling
+``open_project_backend(project_id)`` returns a per-project handle
+(``MemoryProjectBackend``) with the canonical-state ports.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from ghsci.storage.ids import ProjectId
 from ghsci.storage.memory.project_config import InMemoryProjectConfigRepository
 
 
@@ -50,11 +54,9 @@ class _PortPlaceholder:
         return _not_implemented
 
 
-# v1 repository ports per docs/architecture/03_STORAGE_ABSTRACTION.md
-# "Repository ports" — kept in sync with the Protocols under
-# ``ghsci.storage.interfaces``.
-_PORT_NAMES: tuple[str, ...] = (
-    "project_config",
+# Per-project ports listed in 03_STORAGE_ABSTRACTION.md "Repository
+# ports". These all live behind the per-project backend handle.
+_PROJECT_PORT_NAMES: tuple[str, ...] = (
     "dataset_preset",
     "source_catalog",
     "ingestion_run",
@@ -72,18 +74,18 @@ _PORT_NAMES: tuple[str, ...] = (
     "scenario",
 )
 
+_GLOBAL_PORT_NAMES: tuple[str, ...] = ("project_config",)
 
-class MemoryBackend:
-    """Backend handle exposing all v1 repository ports.
 
-    ``project_config`` ships a real implementation (M1). Every other
-    attribute is a typed placeholder that conforms to the Protocol
-    surface but raises ``NotImplementedError`` on use until per-port
-    memory implementations land in M5+.
+class MemoryProjectBackend:
+    """Per-project in-memory handle.
+
+    M2 ships only typed placeholders; per-port memory implementations
+    arrive in M5+.
     """
 
-    def __init__(self) -> None:
-        self.project_config: Any = InMemoryProjectConfigRepository()
+    def __init__(self, project_id: ProjectId) -> None:
+        self.project_id: ProjectId = project_id
         self.dataset_preset: Any = _PortPlaceholder("DatasetPresetRepository")
         self.source_catalog: Any = _PortPlaceholder("SourceCatalogRepository")
         self.ingestion_run: Any = _PortPlaceholder("IngestionRunRepository")
@@ -106,5 +108,31 @@ class MemoryBackend:
 
     @classmethod
     def port_names(cls) -> tuple[str, ...]:
-        """The v1 port inventory; coherence-tested against the Protocols."""
-        return _PORT_NAMES
+        """v1 per-project port inventory."""
+        return _PROJECT_PORT_NAMES
+
+
+class MemoryBackend:
+    """Global-tier in-memory handle.
+
+    Exposes the global ports (``project_config``) directly and hands
+    out per-project ports via ``open_project_backend(project_id)``.
+    """
+
+    def __init__(self) -> None:
+        self.project_config: Any = InMemoryProjectConfigRepository()
+
+    def open_project_backend(self, project_id: ProjectId) -> MemoryProjectBackend:
+        """Return a project-scoped backend.
+
+        M2 returns a fresh ``MemoryProjectBackend`` per call. The
+        DuckDB adapter (M4) caches one handle per ``project_id`` and
+        enforces single-writer semantics there.
+        """
+
+        return MemoryProjectBackend(project_id)
+
+    @classmethod
+    def port_names(cls) -> tuple[str, ...]:
+        """v1 global port inventory."""
+        return _GLOBAL_PORT_NAMES

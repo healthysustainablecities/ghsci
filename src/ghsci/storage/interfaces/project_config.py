@@ -1,19 +1,21 @@
 """``ProjectConfigRepository`` port.
 
-The first repository port to ship a real shape (others remain stubs in
-``MemoryBackend`` until M2 promotes their interfaces here). Owns the
-global ``projects`` and ``project_config_snapshot`` tables.
+The first repository port to ship a real shape (others remain stubs
+in ``MemoryBackend`` until M5+ wires per-port memory implementations).
+Owns the global ``projects`` and ``project_config_snapshot`` tables —
+this is a *global*-tier port; the per-project tier returns separate
+backends via ``StorageManager.open_project_backend``.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 from typing import Literal, Protocol
-from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.settings import ProjectConfig
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 
 SnapshotSource = Literal["web_form", "yaml_import", "api", "cli"]
 
@@ -21,7 +23,7 @@ SnapshotSource = Literal["web_form", "yaml_import", "api", "cli"]
 class ProjectRecord(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    id: UUID
+    id: ProjectId
     codename: str
     name: str
     created_at: datetime
@@ -42,8 +44,8 @@ class ConfigSnapshot(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    id: UUID
-    project_id: UUID
+    id: ConfigSnapshotId
+    project_id: ProjectId
     config_version: int = Field(ge=1)
     config_hash: str
     config_json: str
@@ -65,26 +67,15 @@ class UnknownSnapshotError(LookupError):
     code = "snapshot_not_found"
 
 
-class DuplicateSnapshotError(ValueError):
-    """Re-issuing the same (project_id, config_hash) returns the prior row."""
-
-    code = "snapshot_duplicate"
-
-    def __init__(self, snapshot: ConfigSnapshot) -> None:
-        super().__init__(
-            f"snapshot for project {snapshot.project_id} "
-            f"with hash {snapshot.config_hash} already exists"
-        )
-        self.existing = snapshot
-
-
 # --- Protocol --------------------------------------------------------
 
 
 class ProjectConfigRepository(Protocol):
     """Save intent + create / fetch immutable snapshots."""
 
-    def save_intent(self, project_id: UUID, config: ProjectConfig) -> ProjectRecord:
+    def save_intent(
+        self, project_id: ProjectId, config: ProjectConfig
+    ) -> ProjectRecord:
         """Upsert the user's current intent for ``project_id``.
 
         Snapshots are not created here; ``create_snapshot`` is the
@@ -93,7 +84,7 @@ class ProjectConfigRepository(Protocol):
 
     def create_snapshot(
         self,
-        project_id: UUID,
+        project_id: ProjectId,
         config: ProjectConfig,
         *,
         source: SnapshotSource,
@@ -107,8 +98,8 @@ class ProjectConfigRepository(Protocol):
         same row idempotently (returned, not raised).
         """
 
-    def get_snapshot(self, snapshot_id: UUID) -> ConfigSnapshot:
+    def get_snapshot(self, snapshot_id: ConfigSnapshotId) -> ConfigSnapshot:
         """Fetch one snapshot. Raises ``UnknownSnapshotError`` if absent."""
 
-    def list_snapshots(self, project_id: UUID) -> list[ConfigSnapshot]:
+    def list_snapshots(self, project_id: ProjectId) -> list[ConfigSnapshot]:
         """Newest-first list of snapshots for ``project_id``."""

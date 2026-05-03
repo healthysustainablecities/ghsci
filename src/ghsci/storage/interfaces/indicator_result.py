@@ -107,7 +107,7 @@ class IndicatorResultRepository(Protocol):
         ``(indicator_slug, input_fingerprint, scenario_id)``.
         """
 
-    def write_results(
+    def write_indicator_results(
         self,
         result_set_id: IndicatorResultSetId,
         rows: Iterable[IndicatorResultRow],

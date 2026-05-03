@@ -10,6 +10,7 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from ghsci.storage.ids import (
+    ConfigSnapshotId,
     DataSourceId,
     FileAssetId,
     IngestionRunId,
@@ -38,7 +39,6 @@ _NOW = datetime.now(UTC)
 def _data_source_row() -> DataSourceRow:
     return DataSourceRow(
         id=DataSourceId(uuid4()),
-        project_id=ProjectId(uuid4()),
         slot_name="population",
         provider="GHS-POP",
         storage_type="raster",
@@ -58,7 +58,6 @@ def _data_source_row() -> DataSourceRow:
 def _ingestion_run_row() -> IngestionRunRow:
     return IngestionRunRow(
         id=IngestionRunId(uuid4()),
-        project_id=ProjectId(uuid4()),
         source_id=DataSourceId(uuid4()),
         orchestrator="in_process",
         orchestrator_run_id=RunId(uuid4()),
@@ -67,7 +66,7 @@ def _ingestion_run_row() -> IngestionRunRow:
         idempotency_key="hash-abc",
         status="running",
         started_at=_NOW,
-        config_snapshot_id=ProjectId(uuid4()),  # type: ignore[arg-type]
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
     )
 
 
@@ -85,7 +84,6 @@ def _quarantine_row() -> QuarantineRow:
 def _file_asset_row() -> FileAssetRow:
     return FileAssetRow(
         id=FileAssetId(uuid4()),
-        project_id=ProjectId(uuid4()),
         ingestion_run_id=IngestionRunId(uuid4()),
         zone="standardized",
         storage_uri="file:///data/projects/p1/standardized/pop.tif",
@@ -164,8 +162,8 @@ def test_config_snapshot_includes_resolved_sources() -> None:
     """The M1 audit fix #1 added `resolved_sources_json`; the model
     must require it so backends can't silently drop the column."""
     snap = ConfigSnapshot(
-        id=uuid4(),
-        project_id=uuid4(),
+        id=ConfigSnapshotId(uuid4()),
+        project_id=ProjectId(uuid4()),
         config_version=1,
         config_hash="x" * 64,
         config_json="{}",

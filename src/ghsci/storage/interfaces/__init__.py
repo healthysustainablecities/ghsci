@@ -42,8 +42,6 @@ from ghsci.storage.interfaces.indicator_catalog import (
     IndicatorStatus,
     InputKind,
 )
-
-# (ValueType comes from .observation; see __all__.)
 from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultRepository,
     IndicatorResultRow,
@@ -71,7 +69,6 @@ from ghsci.storage.interfaces.observation import (
 )
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
-    DuplicateSnapshotError,
     ProjectConfigRepository,
     ProjectRecord,
     SnapshotSource,
@@ -116,7 +113,6 @@ __all__ = [
     "DatasetPresetRepository",
     "DatasetPresetRow",
     "DeltaKind",
-    "DuplicateSnapshotError",
     "FeatureRelationshipRepository",
     "FeatureRepository",
     "FeatureRow",
