@@ -1,0 +1,112 @@
+"""FastAPI application factory.
+
+Tests construct the app explicitly with an in-memory backend; production
+entry point passes whichever backend the deployment configures.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import ValidationError
+
+from ghsci.api.body import JsonParseError
+from ghsci.api.errors import (
+    idempotency_error_handler,
+    invalid_cursor_handler,
+    json_parse_error_handler,
+    unhandled_exception_handler,
+    unknown_project_handler,
+    unknown_snapshot_handler,
+    unsupported_cursor_version_handler,
+    validation_handler,
+    yaml_parse_error_handler,
+)
+from ghsci.api.idempotency import IdempotencyError
+from ghsci.api.middleware import RequestContextMiddleware, SecurityHeadersMiddleware
+from ghsci.api.pagination import (
+    InvalidCursorError,
+    UnsupportedCursorVersionError,
+)
+from ghsci.api.routes.catalog import router as catalog_router
+from ghsci.api.routes.config import router as config_router
+from ghsci.api.routes.projects import router as projects_router
+from ghsci.settings.deployment import CorsSettings
+from ghsci.settings.serialization import YamlParseError
+from ghsci.storage.interfaces.project_config import (
+    UnknownProjectError,
+    UnknownSnapshotError,
+)
+
+_DEFAULT_CORS = CorsSettings()
+_ALLOW_HEADERS = [
+    "Content-Type",
+    "Idempotency-Key",
+    "traceparent",
+    "tracestate",
+    "X-Request-ID",
+    "If-None-Match",
+    "If-Modified-Since",
+    "Prefer",
+]
+_EXPOSE_HEADERS = [
+    "ETag",
+    "Last-Modified",
+    "Location",
+    "Link",
+    "RateLimit-Limit",
+    "RateLimit-Remaining",
+    "RateLimit-Reset",
+    "Deprecation",
+    "Sunset",
+    "Retry-After",
+    "Preference-Applied",
+    "X-Request-ID",
+    "Idempotent-Replayed",
+]
+
+
+def create_app(backend: Any, *, cors: CorsSettings | None = None) -> FastAPI:
+    app = FastAPI(
+        title="GHSCI API",
+        version="0.1.0",
+        docs_url="/docs",
+        redoc_url="/redoc",
+    )
+    app.state.backend = backend
+
+    # Starlette runs the *last-added* middleware outermost, so order is:
+    #   1. RequestContextMiddleware (adds request_id / traceparent)
+    #   2. SecurityHeadersMiddleware (adds HSTS, CSP, etc.)
+    #   3. CORSMiddleware (handles preflight + emits CORS headers)
+    cors_settings = cors if cors is not None else _DEFAULT_CORS
+    app.add_middleware(RequestContextMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_settings.allow_origins,
+        allow_credentials=cors_settings.allow_credentials,
+        allow_methods=["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=_ALLOW_HEADERS,
+        expose_headers=_EXPOSE_HEADERS,
+        max_age=cors_settings.max_age_s,
+    )
+
+    app.add_exception_handler(UnknownProjectError, unknown_project_handler)
+    app.add_exception_handler(UnknownSnapshotError, unknown_snapshot_handler)
+    app.add_exception_handler(ValidationError, validation_handler)
+    app.add_exception_handler(InvalidCursorError, invalid_cursor_handler)
+    app.add_exception_handler(
+        UnsupportedCursorVersionError, unsupported_cursor_version_handler
+    )
+    app.add_exception_handler(IdempotencyError, idempotency_error_handler)
+    app.add_exception_handler(YamlParseError, yaml_parse_error_handler)
+    app.add_exception_handler(JsonParseError, json_parse_error_handler)
+    app.add_exception_handler(Exception, unhandled_exception_handler)
+
+    app.include_router(projects_router)
+    app.include_router(catalog_router)
+    app.include_router(config_router)
+    return app

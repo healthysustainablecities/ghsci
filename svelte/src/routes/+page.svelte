@@ -1,50 +1,20 @@
-<script lang="ts">
-	import { ProjectGrid } from '$lib/components/projects';
-	import { Column, Grid, Row } from 'carbon-components-svelte';
+<!--
+  Frontend root — placeholder until Milestone 11 (frontend buildout).
 
-</script>
+  Per docs/architecture/18_FRONTEND_ARCHITECTURE.md and
+  docs/architecture/20_MIGRATION_STRATEGY.md, the v2 frontend is built
+  out post-backend-stability gate. Until then this stub lets `npm run
+  dev` serve something so the SvelteKit toolchain stays alive.
+-->
+<svelte:head>
+  <title>GHSCI — under v2 reconstruction</title>
+</svelte:head>
 
-<Grid style="background-color: var(--cds-background);">
-	<Row>
-		<Column>
-            <div class="section-card">
-                <div class="section-header">
-                    <h2>Projects</h2>
-                </div>
-                <ProjectGrid />
-            </div>
-		</Column>
-	</Row>
-</Grid>
-
-<style>
-	.section-card {
-		background: var(--cds-layer-01);
-		border-bottom: 1px solid rgb(100, 100, 100);
-        margin: 0;
-        padding: 1.5rem;
-        height: 100%;
-		display: flex;
-		flex-direction: column;
-		flex: 1; /* Fill available space */
-		min-height: 0; /* Allow shrinking below content size */
-	}
-
-	.section-header {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		margin-bottom: 1rem;
-		padding-bottom: 0.75rem;
-		border-bottom: 1px solid var(--cds-border-subtle-01);
-		flex-shrink: 0;
-	}
-
-	.section-header h2 {
-		margin: 0;
-		font-size: 1.25rem;
-		font-weight: 600;
-		color: var(--cds-text-primary);
-	}
-
-</style>
+<main>
+  <h1>GHSCI v2</h1>
+  <p>
+    Frontend rebuild in progress. See
+    <code>docs/architecture/18_FRONTEND_ARCHITECTURE.md</code> for the
+    target shape.
+  </p>
+</main>

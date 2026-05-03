@@ -1,0 +1,613 @@
+{
+  "$defs": {
+    "CRSReference": {
+      "additionalProperties": false,
+      "description": "Reference into the app catalog's CRS lookup.",
+      "properties": {
+        "id": {
+          "description": "Authority code, e.g. 'EPSG:5635'.",
+          "title": "Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "CRSReference",
+      "type": "object"
+    },
+    "CountryReference": {
+      "additionalProperties": false,
+      "description": "ISO 3166-1 alpha-2 reference into the app catalog's country lookup.",
+      "properties": {
+        "code": {
+          "maxLength": 2,
+          "minLength": 2,
+          "title": "Code",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "title": "CountryReference",
+      "type": "object"
+    },
+    "DatasetMetadata": {
+      "additionalProperties": false,
+      "description": "Citation, attribution, coverage, and provenance for a dataset.\n\nIndividual fields are optional, but resolution-time validation\n(see ``ghsci.settings.sources.SourceSelection``) requires that, after\nmerging preset defaults with user overrides, ``title``,\n``attribution``, ``license``, and ``citations`` are all populated for\ncustom uploads.",
+      "properties": {
+        "attribution": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Attribution"
+        },
+        "citations": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Citations",
+          "type": "array"
+        },
+        "coverage_spatial": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Coverage Spatial"
+        },
+        "coverage_temporal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DateRange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "license": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "License"
+        },
+        "methodology_url": {
+          "anyOf": [
+            {
+              "format": "uri",
+              "maxLength": 2083,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Methodology Url"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        },
+        "retrieved_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Retrieved At"
+        },
+        "short_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Short Name"
+        },
+        "source_url": {
+          "anyOf": [
+            {
+              "format": "uri",
+              "maxLength": 2083,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Url"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "update_frequency": {
+          "anyOf": [
+            {
+              "enum": [
+                "continuous",
+                "daily",
+                "weekly",
+                "monthly",
+                "annual",
+                "irregular",
+                "static"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Update Frequency"
+        },
+        "upstream_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Upstream Version"
+        }
+      },
+      "title": "DatasetMetadata",
+      "type": "object"
+    },
+    "DateRange": {
+      "additionalProperties": false,
+      "description": "Closed date range; ``to`` may equal ``from`` for single-day data.",
+      "properties": {
+        "from": {
+          "format": "date",
+          "title": "From",
+          "type": "string"
+        },
+        "to": {
+          "format": "date",
+          "title": "To",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "title": "DateRange",
+      "type": "object"
+    },
+    "ProjectDocumentation": {
+      "additionalProperties": false,
+      "properties": {
+        "authors": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Authors",
+          "type": "array"
+        },
+        "contact_email": {
+          "anyOf": [
+            {
+              "format": "email",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Contact Email"
+        },
+        "contact_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Contact Name"
+        },
+        "contact_position": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Contact Position"
+        },
+        "project_url": {
+          "anyOf": [
+            {
+              "format": "uri",
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Url"
+        }
+      },
+      "title": "ProjectDocumentation",
+      "type": "object"
+    },
+    "ProjectSources": {
+      "additionalProperties": false,
+      "properties": {
+        "custom_data": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SourceSelection"
+          },
+          "title": "Custom Data",
+          "type": "array"
+        },
+        "gtfs": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SourceSelection"
+          },
+          "title": "Gtfs",
+          "type": "array"
+        },
+        "osm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceSelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "population": {
+          "$ref": "#/$defs/SourceSelection"
+        },
+        "urban_region": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceSelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "population"
+      ],
+      "title": "ProjectSources",
+      "type": "object"
+    },
+    "RegionFromBounds": {
+      "additionalProperties": false,
+      "properties": {
+        "bbox": {
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Bbox",
+          "type": "array"
+        },
+        "crs": {
+          "default": "EPSG:4326",
+          "title": "Crs",
+          "type": "string"
+        },
+        "kind": {
+          "const": "bounds",
+          "default": "bounds",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bbox"
+      ],
+      "title": "RegionFromBounds",
+      "type": "object"
+    },
+    "RegionFromFile": {
+      "additionalProperties": false,
+      "properties": {
+        "intersect_with_urban_centre": {
+          "default": false,
+          "title": "Intersect With Urban Centre",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "file",
+          "default": "file",
+          "title": "Kind",
+          "type": "string"
+        },
+        "layer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Layer"
+        },
+        "path": {
+          "format": "path",
+          "title": "Path",
+          "type": "string"
+        },
+        "where": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Where"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "RegionFromFile",
+      "type": "object"
+    },
+    "RegionFromPlace": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "place",
+          "default": "place",
+          "title": "Kind",
+          "type": "string"
+        },
+        "query": {
+          "title": "Query",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "title": "RegionFromPlace",
+      "type": "object"
+    },
+    "SourceSelection": {
+      "additionalProperties": false,
+      "properties": {
+        "loader": {
+          "title": "Loader",
+          "type": "string"
+        },
+        "metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DatasetMetadata"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "preset": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Preset"
+        }
+      },
+      "required": [
+        "loader"
+      ],
+      "title": "SourceSelection",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "User intent for one project \u2014 Layer B per 04_CONFIGURATION_MANAGEMENT.",
+  "properties": {
+    "codename": {
+      "title": "Codename",
+      "type": "string"
+    },
+    "country": {
+      "$ref": "#/$defs/CountryReference"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "documentation": {
+      "$ref": "#/$defs/ProjectDocumentation",
+      "default": {
+        "authors": [],
+        "contact_email": null,
+        "contact_name": null,
+        "contact_position": null,
+        "project_url": null
+      }
+    },
+    "metric_crs": {
+      "$ref": "#/$defs/CRSReference"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "policy_review_path": {
+      "anyOf": [
+        {
+          "format": "path",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Policy Review Path"
+    },
+    "region": {
+      "discriminator": {
+        "mapping": {
+          "bounds": "#/$defs/RegionFromBounds",
+          "file": "#/$defs/RegionFromFile",
+          "place": "#/$defs/RegionFromPlace"
+        },
+        "propertyName": "kind"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/RegionFromFile"
+        },
+        {
+          "$ref": "#/$defs/RegionFromPlace"
+        },
+        {
+          "$ref": "#/$defs/RegionFromBounds"
+        }
+      ],
+      "title": "Region"
+    },
+    "sources": {
+      "$ref": "#/$defs/ProjectSources"
+    },
+    "target_year": {
+      "maximum": 2100,
+      "minimum": 1900,
+      "title": "Target Year",
+      "type": "integer"
+    },
+    "timezone": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Timezone"
+    }
+  },
+  "required": [
+    "name",
+    "codename",
+    "region",
+    "metric_crs",
+    "target_year",
+    "country",
+    "sources"
+  ],
+  "title": "ProjectConfig",
+  "type": "object"
+}

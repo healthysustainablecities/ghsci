@@ -1,0 +1,93 @@
+"""``ProjectConfig`` — Layer B (project/user-dependent intent).
+
+The user-facing typed model. M1's first slice covers identity, region,
+sources, and documentation — enough to round-trip a project, save
+intent, and create a snapshot. Indicator selection, report selection,
+scenarios, custom aggregations, custom destinations, and parameter
+overrides land in follow-up M1 PRs alongside the catalog API, scenario
+CRUD, and the indicator selection UI.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from pydantic import AnyUrl, BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+from ghsci.settings.region import RegionDefinition
+from ghsci.settings.sources import ProjectSources
+
+_CODENAME_RE = re.compile(r"^[a-z][a-z0-9-]*[a-z0-9]$|^[a-z]$")
+
+
+class CRSReference(BaseModel):
+    """Reference into the app catalog's CRS lookup."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(description="Authority code, e.g. 'EPSG:5635'.")
+
+    @field_validator("id")
+    @classmethod
+    def _looks_like_authority_code(cls, value: str) -> str:
+        if ":" not in value or not value.split(":", 1)[1]:
+            raise ValueError("CRS id must be 'AUTHORITY:CODE', e.g. 'EPSG:5635'")
+        return value
+
+
+class CountryReference(BaseModel):
+    """ISO 3166-1 alpha-2 reference into the app catalog's country lookup."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(min_length=2, max_length=2)
+
+    @field_validator("code")
+    @classmethod
+    def _uppercase(cls, value: str) -> str:
+        if not value.isalpha() or not value.isupper():
+            raise ValueError("country code must be uppercase ISO 3166-1 alpha-2")
+        return value
+
+
+class ProjectDocumentation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    authors: list[str] = []
+    contact_name: str | None = None
+    contact_email: EmailStr | None = None
+    contact_position: str | None = None
+    project_url: AnyUrl | None = None
+
+
+class ProjectConfig(BaseModel):
+    """User intent for one project — Layer B per 04_CONFIGURATION_MANAGEMENT."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
+    codename: str
+    description: str | None = None
+
+    region: RegionDefinition
+    metric_crs: CRSReference
+    target_year: int = Field(ge=1900, le=2100)
+    country: CountryReference
+
+    sources: ProjectSources
+
+    documentation: ProjectDocumentation = ProjectDocumentation()
+
+    policy_review_path: Path | None = None
+    timezone: str | None = None
+
+    @field_validator("codename")
+    @classmethod
+    def _slug(cls, value: str) -> str:
+        if not _CODENAME_RE.fullmatch(value):
+            raise ValueError(
+                "codename must be lowercase, start with a letter, and "
+                "contain only [a-z0-9-]"
+            )
+        return value

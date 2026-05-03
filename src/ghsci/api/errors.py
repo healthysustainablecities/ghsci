@@ -1,0 +1,191 @@
+"""RFC 9457 Problem Details translation for typed errors.
+
+One central mapping per ``17_API_DESIGN.md``. New typed error classes
+land here as their domains come online (M2+ for storage ports, M6 for
+orchestration).
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from fastapi import Request
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
+
+from ghsci.api.body import JsonParseError
+from ghsci.api.idempotency import (
+    IN_FLIGHT_RETRY_AFTER_S,
+    IdempotencyError,
+    IdempotencyKeyInFlight,
+)
+from ghsci.api.pagination import (
+    InvalidCursorError,
+    UnsupportedCursorVersionError,
+)
+from ghsci.settings.serialization import YamlParseError
+from ghsci.storage.interfaces.project_config import (
+    UnknownProjectError,
+    UnknownSnapshotError,
+)
+
+_PROBLEM_TYPE_BASE = "https://docs.ghsci.org/errors/"
+_log = logging.getLogger("ghsci.api")
+
+
+def _problem(
+    request: Request,
+    *,
+    status: int,
+    code: str,
+    title: str,
+    detail: str,
+    context: dict[str, Any] | None = None,
+) -> JSONResponse:
+    body: dict[str, Any] = {
+        "type": f"{_PROBLEM_TYPE_BASE}{code}",
+        "title": title,
+        "status": status,
+        "detail": detail,
+        "code": code,
+    }
+    request_id = getattr(request.state, "request_id", None)
+    trace_id = getattr(request.state, "trace_id", None)
+    if request_id:
+        body["request_id"] = request_id
+    if trace_id:
+        body["trace_id"] = trace_id
+    if context:
+        body["context"] = context
+    headers: dict[str, str] = {}
+    if request_id:
+        headers["X-Request-ID"] = request_id
+    return JSONResponse(
+        body,
+        status_code=status,
+        media_type="application/problem+json",
+        headers=headers,
+    )
+
+
+# FastAPI types the handler signature with the broad ``Exception``;
+# concrete handlers are only invoked for the class they were registered
+# against, so the asserts narrow safely.
+async def unknown_project_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, UnknownProjectError)
+    return _problem(
+        request,
+        status=404,
+        code="not_found",
+        title="Project not found",
+        detail=str(exc),
+        context={"project_id": str(exc)},
+    )
+
+
+async def unknown_snapshot_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, UnknownSnapshotError)
+    return _problem(
+        request,
+        status=404,
+        code="not_found",
+        title="Snapshot not found",
+        detail=str(exc),
+        context={"snapshot_id": str(exc)},
+    )
+
+
+async def validation_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, ValidationError)
+    return _problem(
+        request,
+        status=400,
+        code="request_validation_failed",
+        title="Request validation failed",
+        detail="The request body did not validate against the expected schema.",
+        context={"errors": exc.errors(include_url=False)},
+    )
+
+
+async def invalid_cursor_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, InvalidCursorError)
+    return _problem(
+        request,
+        status=400,
+        code="invalid_cursor",
+        title="Invalid cursor",
+        detail="The page_token could not be decoded; re-issue without it.",
+    )
+
+
+async def unsupported_cursor_version_handler(
+    request: Request, exc: Exception
+) -> JSONResponse:
+    assert isinstance(exc, UnsupportedCursorVersionError)
+    return _problem(
+        request,
+        status=400,
+        code="cursor_version_unsupported",
+        title="Cursor version unsupported",
+        detail=(
+            "Cursor was issued by an older API release; re-issue without page_token."
+        ),
+        context={"version": str(exc)},
+    )
+
+
+async def yaml_parse_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, YamlParseError)
+    return _problem(
+        request,
+        status=400,
+        code="yaml_parse_error",
+        title="Could not parse YAML body",
+        detail=str(exc),
+    )
+
+
+async def json_parse_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, JsonParseError)
+    return _problem(
+        request,
+        status=400,
+        code="request_validation_failed",
+        title="Request body is not valid JSON",
+        detail=str(exc),
+    )
+
+
+async def idempotency_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, IdempotencyError)
+    response = _problem(
+        request,
+        status=exc.status,
+        code=exc.code,
+        title=exc.code.replace("_", " ").title(),
+        detail=str(exc),
+        context=exc.context or None,
+    )
+    if isinstance(exc, IdempotencyKeyInFlight):
+        response.headers["Retry-After"] = str(IN_FLIGHT_RETRY_AFTER_S)
+    return response
+
+
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Sanitized 500 — full traceback lands in the log only."""
+    request_id = getattr(request.state, "request_id", "unknown")
+    _log.exception(
+        "unhandled exception in %s %s (request_id=%s)",
+        request.method,
+        request.url.path,
+        request_id,
+        exc_info=exc,
+    )
+    return _problem(
+        request,
+        status=500,
+        code="internal_error",
+        title="Internal server error",
+        detail=f"An unexpected error occurred. Reference: {request_id}.",
+    )

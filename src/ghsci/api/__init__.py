@@ -1,11 +1,10 @@
-"""GHSCI API package."""
+"""FastAPI surface — minimal in M1; expanded incrementally.
 
-# Avoid circular imports by not accessing settings at module level
-__version__ = "1.0.0"  # Default version, will be overridden at runtime if needed
+The application is constructed via ``ghsci.api.app.create_app(backend)``
+so tests can inject an in-memory backend without touching globals. The
+full HTTP surface is described in ``docs/architecture/17_API_DESIGN.md``.
+"""
 
+from ghsci.api.app import create_app
 
-def get_api_version() -> str:
-    """Get API version from settings (lazy evaluation to avoid circular imports)."""
-    import ghsci.settings as settings_mod
-
-    return settings_mod.get_settings().core.api_version
+__all__ = ["create_app"]
