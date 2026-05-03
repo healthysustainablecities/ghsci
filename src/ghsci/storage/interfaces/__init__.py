@@ -9,6 +9,23 @@ from ghsci.storage.interfaces.dataset_preset import (
     DatasetPresetRepository,
     DatasetPresetRow,
 )
+from ghsci.storage.interfaces.feature import (
+    FeatureRepository,
+    FeatureRow,
+    FeatureWrite,
+)
+from ghsci.storage.interfaces.feature_relationship import (
+    FeatureRelationshipRepository,
+    RelationshipKind,
+    RelationshipMetric,
+    RelationshipRow,
+    RelationshipWrite,
+)
+from ghsci.storage.interfaces.feature_type import (
+    FeatureTypeRepository,
+    FeatureTypeRow,
+    GeometryFamily,
+)
 from ghsci.storage.interfaces.file_asset import (
     FileAssetRepository,
     FileAssetRow,
@@ -25,6 +42,13 @@ from ghsci.storage.interfaces.ingestion_run import (
     IngestionRunRepository,
     IngestionRunRow,
     IngestionStatus,
+)
+from ghsci.storage.interfaces.observation import (
+    ObservationRepository,
+    ObservationRow,
+    ObservationWrite,
+    QualityFlag,
+    ValueType,
 )
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
@@ -49,24 +73,40 @@ __all__ = [
     "DatasetPresetRepository",
     "DatasetPresetRow",
     "DuplicateSnapshotError",
+    "FeatureRelationshipRepository",
+    "FeatureRepository",
+    "FeatureRow",
+    "FeatureTypeRepository",
+    "FeatureTypeRow",
+    "FeatureWrite",
     "FileAssetRepository",
     "FileAssetRow",
     "FileAssetZone",
+    "GeometryFamily",
     "IngestionQuarantineRepository",
     "IngestionRunRepository",
     "IngestionRunRow",
     "IngestionStatus",
     "IntegrationRole",
+    "ObservationRepository",
+    "ObservationRow",
+    "ObservationWrite",
     "ProjectConfigRepository",
     "ProjectRecord",
+    "QualityFlag",
     "QuarantineErrorCode",
     "QuarantineRecordKind",
     "QuarantineRow",
     "QuarantineSummary",
+    "RelationshipKind",
+    "RelationshipMetric",
+    "RelationshipRow",
+    "RelationshipWrite",
     "SnapshotSource",
     "SourceCatalogRepository",
     "StorageType",
     "UnknownProjectError",
     "UnknownSnapshotError",
     "UpdateFrequency",
+    "ValueType",
 ]
