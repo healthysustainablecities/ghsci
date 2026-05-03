@@ -44,31 +44,63 @@ def test_contract_harness_parameterizes_over_backend(backend: Any) -> None:
 
 
 @pytest.mark.contract
-def test_memory_backend_exposes_all_repository_ports() -> None:
-    """``MemoryBackend`` exposes the full v1 port inventory per
-    ``docs/architecture/03_STORAGE_ABSTRACTION.md`` "Repository ports".
-    Adding a port to the architecture without adding it here is a
-    coherence break that this test catches."""
+def test_global_backend_exposes_global_ports() -> None:
+    """``MemoryBackend`` (global tier) exposes the global v1 port
+    inventory per ``02_DATABASE_ARCHITECTURE.md``. Adding a global
+    port without updating the inventory fails this test."""
 
+    from uuid import uuid4
+
+    from ghsci.storage.ids import ProjectId
     from ghsci.storage.memory import MemoryBackend
 
     expected = set(MemoryBackend.port_names())
     backend = MemoryBackend()
     actual = {name for name in dir(backend) if not name.startswith("_")}
-    # ``port_names`` (the classmethod) is allowed alongside the ports.
-    actual.discard("port_names")
+    # ``port_names``, ``open_project_backend`` are allowed alongside ports.
+    actual -= {"port_names", "open_project_backend"}
     assert actual == expected, (
-        f"port surface drift; missing={expected - actual} extra={actual - expected}"
+        f"global port surface drift; "
+        f"missing={expected - actual} extra={actual - expected}"
+    )
+
+    # Smoke-test open_project_backend.
+    project_backend = backend.open_project_backend(ProjectId(uuid4()))
+    assert project_backend is not None
+
+
+@pytest.mark.contract
+def test_project_backend_exposes_per_project_ports() -> None:
+    """``MemoryProjectBackend`` exposes the 15 per-project ports."""
+
+    from uuid import uuid4
+
+    from ghsci.storage.ids import ProjectId
+    from ghsci.storage.memory import MemoryBackend, MemoryProjectBackend
+
+    expected = set(MemoryProjectBackend.port_names())
+    backend = MemoryBackend().open_project_backend(ProjectId(uuid4()))
+    actual = {
+        name
+        for name in dir(backend)
+        if not name.startswith("_") and name not in {"port_names", "project_id"}
+    }
+    assert actual == expected, (
+        f"per-project port surface drift; "
+        f"missing={expected - actual} extra={actual - expected}"
     )
 
 
 @pytest.mark.contract
-def test_memory_backend_unimplemented_ports_raise_with_milestone_hint() -> None:
+def test_unimplemented_ports_raise_with_milestone_hint() -> None:
     """Until per-port memory impls land (M5+/M4 for DuckDB), placeholder
     methods raise NotImplementedError with a clear milestone hint."""
 
+    from uuid import uuid4
+
+    from ghsci.storage.ids import ProjectId
     from ghsci.storage.memory import MemoryBackend
 
-    backend = MemoryBackend()
+    project_backend = MemoryBackend().open_project_backend(ProjectId(uuid4()))
     with pytest.raises(NotImplementedError, match=r"M\d"):
-        backend.feature.list_current_features()
+        project_backend.feature.list_current_features()

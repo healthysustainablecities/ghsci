@@ -20,6 +20,6 @@ choice — production deployments use DuckDB per
 ``docs/architecture/02_DATABASE_ARCHITECTURE.md``.
 """
 
-from ghsci.storage.memory.backend import MemoryBackend
+from ghsci.storage.memory.backend import MemoryBackend, MemoryProjectBackend
 
-__all__ = ["MemoryBackend"]
+__all__ = ["MemoryBackend", "MemoryProjectBackend"]

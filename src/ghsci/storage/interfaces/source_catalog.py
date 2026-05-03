@@ -5,9 +5,9 @@ attribution / coverage / provenance metadata that reports read
 directly. Three orthogonal column groups (citation, coverage,
 provenance) per ``06_CANONICAL_DATA_MODEL.md``.
 
-Uniqueness is `(slot_name, upstream_version)` within a project DB so
-two GTFS feeds at the same upstream_version (`gtfs.0`, `gtfs.1`) do
-not collide.
+Uniqueness is `(slot_name, upstream_version)` within the per-project
+DB; the backend handle is project-scoped so no ``project_id``
+parameter appears on individual methods.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, HttpUrl
 
-from ghsci.storage.ids import DataSourceId, ProjectId
+from ghsci.storage.ids import DataSourceId
 
 StorageType = Literal["raster", "vector", "tabular", "network", "gtfs"]
 IntegrationRole = Literal[
@@ -34,7 +34,6 @@ class DataSourceRow(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: DataSourceId
-    project_id: ProjectId
     slot_name: str
     provider: str
     storage_type: StorageType
@@ -74,7 +73,6 @@ class SourceCatalogRepository(Protocol):
     def register_or_get_source(
         self,
         *,
-        project_id: ProjectId,
         slot_name: str,
         provider: str,
         storage_type: StorageType,
@@ -86,7 +84,7 @@ class SourceCatalogRepository(Protocol):
         coverage: dict[str, Any] | None = None,
         provenance: dict[str, Any] | None = None,
     ) -> DataSourceRow:
-        """Idempotent upsert keyed by ``(project_id, slot_name, upstream_version)``.
+        """Idempotent upsert keyed by ``(slot_name, upstream_version)``.
 
         ``citation`` carries the four required fields (``title``,
         ``citations``, ``attribution``, ``license``); resolution-time
@@ -97,8 +95,8 @@ class SourceCatalogRepository(Protocol):
     def get(self, source_id: DataSourceId) -> DataSourceRow:
         """Single-row fetch. Raises ``NotFoundError``."""
 
-    def list_by_project(self, project_id: ProjectId) -> list[DataSourceRow]:
-        """All sources registered for one project."""
+    def list(self) -> list[DataSourceRow]:
+        """All sources registered in the project."""
 
     def update_provenance(
         self,

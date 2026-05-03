@@ -1,7 +1,8 @@
 """``ScenarioRepository`` — ``catalog.scenario`` + ``curated.scenario_delta``.
 
-Active in v1 per ``14_SCENARIO_ARCHITECTURE.md``. CRUD on scenarios;
-append-only on deltas; immutability after first ``indicator_result_set``
+Active in v1 per ``14_SCENARIO_ARCHITECTURE.md`` and the operations
+list in ``03_STORAGE_ABSTRACTION.md``. CRUD on scenarios; append-only
+on deltas; immutability after first ``indicator_result_set``
 reference. Bounded ancestor chain (max depth 5).
 """
 
@@ -66,7 +67,13 @@ class ScenarioDelta(BaseModel):
 
 
 class ScenarioRepository(Protocol):
-    """CRUD on scenarios + append-only on deltas."""
+    """CRUD on scenarios + append-only on deltas.
+
+    ``project_id`` is taken explicitly on ``create_scenario`` and
+    ``list_scenarios`` per ``03_STORAGE_ABSTRACTION.md`` — scenarios
+    cross the per-project / global boundary because they reference
+    ``project_config_snapshot.id`` from the global DB.
+    """
 
     def create_scenario(
         self,
@@ -77,8 +84,8 @@ class ScenarioRepository(Protocol):
         parent_scenario_id: ScenarioId | None = None,
         config_snapshot_id: ConfigSnapshotId,
         created_by: str | None = None,
-    ) -> Scenario:
-        """Create a new scenario row.
+    ) -> ScenarioId:
+        """Create a new scenario row and return its id.
 
         Cycle attempts (resolving the parent chain hits the new id)
         raise ``CycleDetectedError``. Chain depth > 5 is rejected as
@@ -94,14 +101,8 @@ class ScenarioRepository(Protocol):
     def add_delta(
         self,
         scenario_id: ScenarioId,
-        delta_kind: DeltaKind,
-        *,
-        target_feature_type_slug: str | None = None,
-        target_feature_id: FeatureId | None = None,
-        target_attribute_key: str | None = None,
-        payload_json: dict[str, Any] | None = None,
-        derived_from_ingestion_run_id: IngestionRunId | None = None,
-    ) -> ScenarioDelta:
+        delta: ScenarioDelta,
+    ) -> None:
         """Append one delta. Rejects if any ``indicator_result_set`` already
         references the scenario (raises ``ScenarioImmutabilityError``)."""
 

@@ -2,6 +2,8 @@
 
 Owns one row per loader-step attempt with idempotency-key uniqueness
 guard per ``06_CANONICAL_DATA_MODEL.md`` "Ingestion idempotency".
+Backend handle is project-scoped; ``project_id`` is not a method
+parameter here.
 """
 
 from __future__ import annotations
@@ -15,7 +17,6 @@ from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
     IngestionRunId,
-    ProjectId,
     RunId,
 )
 
@@ -28,7 +29,6 @@ class IngestionRunRow(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: IngestionRunId
-    project_id: ProjectId
     source_id: DataSourceId
     orchestrator: str
     orchestrator_run_id: RunId
@@ -48,10 +48,9 @@ class IngestionRunRow(BaseModel):
 class IngestionRunRepository(Protocol):
     """Lifecycle for ``catalog.ingestion_run``."""
 
-    def start_run(
+    def start_ingestion_run(
         self,
         *,
-        project_id: ProjectId,
         source_id: DataSourceId,
         orchestrator: str,
         orchestrator_run_id: RunId,
@@ -70,7 +69,7 @@ class IngestionRunRepository(Protocol):
         existing row, or wait for the running one).
         """
 
-    def complete_run(
+    def complete_ingestion_run(
         self,
         run_id: IngestionRunId,
         *,
