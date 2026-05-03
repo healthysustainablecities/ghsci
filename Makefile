@@ -1,12 +1,71 @@
-.PHONY: test-ci
-.PHONY: test-smoke
-.PHONY: test-performance
+# GHSCI v2 test targets — see docs/architecture/15_TESTING.md
+# Tier model: 1 (decorator) + 2 (unit) + 3 (contract) + 4 (integration)
+# + 5 (e2e) + 6 (data-quality, runtime).
 
-test-ci:
-	pytest -q tests/api tests/contract
+.PHONY: help
+.PHONY: test-decorator test-unit test-contract test-integration test-e2e
+.PHONY: test-fast test-pre-merge test-all test-perf
+.PHONY: lint type-check install-dev
 
-test-smoke:
-	pytest -q tests/api/test_status.py tests/api/test_settings.py
+help:
+	@echo "GHSCI test targets (see docs/architecture/15_TESTING.md):"
+	@echo ""
+	@echo "  test-fast        Tier 1+2+3 (~60 s; every commit cadence)"
+	@echo "  test-pre-merge   + Tier 4 (~15 min; pre-merge cadence)"
+	@echo "  test-all         + Tier 5 (~30 min; nightly / release cadence)"
+	@echo ""
+	@echo "  test-decorator   Tier 1 only — decorator/sync validation"
+	@echo "  test-unit        Tier 2 only — kernel-only unit tests"
+	@echo "  test-contract    Tier 3 only — repository contract tests"
+	@echo "  test-integration Tier 4 only — loader integration tests"
+	@echo "  test-e2e         Tier 5 only — apply smoke / E2E"
+	@echo "  test-perf        performance / benchmark tests"
+	@echo ""
+	@echo "  lint             ruff + check formatting"
+	@echo "  type-check       mypy"
+	@echo "  install-dev      pip install -e .[test]"
 
-test-performance:
+# --- per-tier targets -------------------------------------------------------
+
+test-decorator:
+	pytest -q -m decorator tests/decorator
+
+test-unit:
+	pytest -q -m unit tests/unit
+
+test-contract:
+	pytest -q -m contract tests/contract
+
+test-integration:
+	pytest -q -m integration tests/integration
+
+test-e2e:
+	pytest -q -m e2e tests/e2e
+
+test-perf:
 	pytest -q -m performance
+
+test-performance: test-perf
+
+# --- cadence targets --------------------------------------------------------
+
+# Every commit: tier 1+2+3, ≤ 60 s.
+test-fast: test-decorator test-unit test-contract
+
+# Pre-merge: + tier 4, ≤ 15 min.
+test-pre-merge: test-fast test-integration
+
+# Nightly / release: + tier 5, ≤ 30 min.
+test-all: test-pre-merge test-e2e
+
+# --- quality gates ----------------------------------------------------------
+
+lint:
+	ruff check src/ tests/
+	ruff format --check src/ tests/
+
+type-check:
+	mypy src/ghsci
+
+install-dev:
+	pip install -e .[test]

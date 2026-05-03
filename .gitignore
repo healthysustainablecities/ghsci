@@ -1,86 +1,80 @@
-# Python-generated files
-__pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
-*.duckdb
 
-# Keep required directories but ignore their contents
-# Database files (but keep the db directory)
-db/*.duckdb
-db/*.sqlite
-db/*.db
-
-# Output files (but keep the output directory)
-output/*
-!output/.gitkeep
-
-# Data files (but keep the data directory)
-data/*.pbf
-data/*.osm
-data/*.tif
-data/*.tiff
-data/*.geojson
-data/*.shp
-data/*.csv
-data/*.zip
-data/*.tar.gz
-
-
-# Working directory contents (but keep the working directory)
-working/*
-!working/.gitkeep
-
-# Cache contents (but keep the cache directory)
-cache/*
 !cache/.gitkeep
-
-# Log files (but keep the logs directory)
-logs/*
 !logs/.gitkeep
-
+!output/.gitkeep
+!working/.gitkeep
+# Cache contents (but keep the cache directory)
+# Data files (but keep the data directory)
+# Database files (but keep the db directory)
+# Documentation build artifacts
+# IDE and system files
+# Keep required directories but ignore their contents
+# Lock files (optional - some teams prefer to commit these)
+# Log files (but keep the logs directory)
+# Output files (but keep the output directory)
+# Python-generated files
+# Test and demo outputs
 # Virtual environments
-.venv
-venv
-.claude
+# Working directory contents (but keep the working directory)
+# uv.lock
+*.duckdb
+*.egg-info
+*.plan.md
+*.py[oc]
+*.wal
+.DS_Store
 .cache
-.vscode
+.claude
+.coverage
 .env
 .env.*
-
-# Test and demo outputs
-test_output/*
-demo/*
-examples/*
-notebooks/*
-/test_*
-
-# IDE and system files
-.DS_Store
-.pytest_cache
+.meta.json
 .mypy_cache
-
-# Lock files (optional - some teams prefer to commit these)
-# uv.lock
-
-# Documentation build artifacts
+.pytest_cache
+.ruff_cache/
+.tmp/
+.venv
+.vscode
+/test_*
+__pycache__/
+api/cache/*
+build/
+cache/*
+data/
+data/*.csv
+data/*.geojson
+data/*.osm
+data/*.pbf
+data/*.shp
+data/*.tar.gz
+data/*.tif
+data/*.tiff
+data/*.zip
+db/
+db/*.db
+db/*.duckdb
+db/*.sqlite
+demo/*
+dist/
 docs/_build/
 docs/build/
-
-api/cache/*
+examples/*
+frontend/REVIEW.md
+frontend/coverage/*
 legacy
-
+logs/
+logs/*
 node_modules/*
-
+notebooks/*
+output/*
+profiling/
+projects/
+projects/*
 src/cache/*
 src/ghsci/api/cache/*
-projects/*
-frontend/coverage/*
-
-.meta.json
-frontend/REVIEW.md
-
-*.plan.md
-*.wal
+test_output/*
+venv
+venv/
+wheels/
+working/
+working/*
