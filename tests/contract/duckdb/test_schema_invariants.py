@@ -57,6 +57,335 @@ _SERVING_VIEWS = {
 }
 
 
+# Per-table column-completeness contract (per docs/architecture/
+# 06_CANONICAL_DATA_MODEL.md and 12_ORCHESTRATION.md). A column drop
+# or rename must fail the suite — drift in either direction is caught.
+_EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
+    ("main", "projects"): {
+        "id",
+        "codename",
+        "name",
+        "created_at",
+        "owner_id",
+    },
+    ("main", "project_config_snapshot"): {
+        "id",
+        "project_id",
+        "config_version",
+        "config_hash",
+        "config_json",
+        "resolved_sources_json",
+        "source",
+        "code_version",
+        "created_by",
+        "created_at",
+    },
+    ("main", "runs"): {
+        "id",
+        "project_id",
+        "config_snapshot_id",
+        "kind",
+        "intent_json",
+        "scenario_id",
+        "status",
+        "started_at",
+        "completed_at",
+        "error",
+        "created_by",
+        "code_version",
+        "trace_context",
+        "created_at",
+    },
+    ("main", "tasks"): {
+        "id",
+        "run_id",
+        "kind",
+        "node_ref",
+        "depends_on_task_ids",
+        "status",
+        "ingestion_run_id",
+        "indicator_result_set_id",
+        "report_run_id",
+        "started_at",
+        "completed_at",
+        "error",
+        "attempt",
+        "created_at",
+    },
+    ("catalog", "dataset_preset"): {
+        "id",
+        "loader",
+        "default_params_json",
+        "metadata_json",
+        "display_order",
+        "available_from",
+        "available_to",
+    },
+    ("catalog", "data_source"): {
+        "id",
+        "slot_name",
+        "provider",
+        "storage_type",
+        "integration_role",
+        "loader",
+        "preset_id",
+        "title",
+        "short_name",
+        "citations_json",
+        "attribution",
+        "license",
+        "methodology_url",
+        "coverage_temporal_from",
+        "coverage_temporal_to",
+        "coverage_spatial",
+        "upstream_version",
+        "last_known_upstream_version",
+        "retrieved_at",
+        "source_url",
+        "storage_uri",
+        "expected_update_frequency",
+        "notes_json",
+        "created_at",
+    },
+    ("catalog", "ingestion_run"): {
+        "id",
+        "source_id",
+        "orchestrator",
+        "orchestrator_run_id",
+        "transformation_step",
+        "code_version",
+        "idempotency_key",
+        "source_content_sha256",
+        "status",
+        "started_at",
+        "completed_at",
+        "parameters_json",
+        "details_json",
+        "error",
+        "config_snapshot_id",
+    },
+    ("catalog", "file_asset"): {
+        "id",
+        "source_id",
+        "ingestion_run_id",
+        "zone",
+        "storage_uri",
+        "format",
+        "crs",
+        "resolution",
+        "bounds_json",
+        "sha256",
+        "size_bytes",
+        "metadata_json",
+        "created_at",
+    },
+    ("catalog", "ingestion_quarantine"): {
+        "id",
+        "ingestion_run_id",
+        "record_kind",
+        "target_feature_type_slug",
+        "target_attribute_key",
+        "payload_json",
+        "error_code",
+        "error_detail",
+        "expectation_id",
+        "created_at",
+    },
+    ("catalog", "scenario"): {
+        "id",
+        "project_id",
+        "name",
+        "description",
+        "parent_scenario_id",
+        "config_snapshot_id",
+        "created_by",
+        "created_at",
+    },
+    ("curated", "feature_type"): {
+        "id",
+        "type_slug",
+        "name",
+        "geometry_family",
+        "description",
+        "parent_type_slug",
+        "metadata_json",
+    },
+    ("curated", "feature"): {
+        "id",
+        "feature_type_id",
+        "type_slug",
+        "source_id",
+        "ingestion_run_id",
+        "geometry",
+        "name",
+        "source_record_ref",
+        "attributes_json",
+        "valid_from",
+        "valid_to",
+        "is_current",
+        "created_at",
+    },
+    ("curated", "observation"): {
+        "id",
+        "feature_id",
+        "source_id",
+        "ingestion_run_id",
+        "attribute_key",
+        "value_type",
+        "value_numeric",
+        "value_text",
+        "value_json",
+        "unit",
+        "quality_flag",
+        "confidence",
+        "lineage_json",
+        "valid_from",
+        "valid_to",
+        "is_current",
+        "created_at",
+    },
+    ("curated", "feature_relationship"): {
+        "id",
+        "parent_feature_id",
+        "child_feature_id",
+        "relationship_kind",
+        "relationship_metric",
+        "distance_m",
+        "derived_from_ingestion_run_id",
+        "scenario_id",
+        "is_removal",
+        "metadata_json",
+        "valid_from",
+        "valid_to",
+        "is_current",
+        "created_at",
+    },
+    ("curated", "feature_relationship_closure"): {
+        "id",
+        "ancestor_feature_id",
+        "descendant_feature_id",
+        "relationship_kind",
+        "depth",
+        "path_json",
+        "scenario_id",
+        "is_removal",
+        "valid_from",
+        "valid_to",
+        "is_current",
+        "created_at",
+    },
+    ("curated", "scenario_delta"): {
+        "id",
+        "scenario_id",
+        "delta_kind",
+        "target_feature_type_slug",
+        "target_feature_id",
+        "target_attribute_key",
+        "payload_json",
+        "derived_from_ingestion_run_id",
+        "created_at",
+    },
+    ("curated", "indicator_definition"): {
+        "slug",
+        "name",
+        "description",
+        "category",
+        "version",
+        "status",
+        "computation_kind",
+        "implementation_ref",
+        "result_grain",
+        "applies_to",
+        "value_type",
+        "unit",
+        "valid_min",
+        "valid_max",
+        "aggregation_method",
+        "parameters_json",
+        "materializations_json",
+        "metadata_json",
+        "synced_at",
+    },
+    ("curated", "indicator_input"): {
+        "indicator_slug",
+        "input_alias",
+        "input_kind",
+        "required",
+        "feature_type_slug",
+        "observation_attribute_key",
+        "dependency_indicator_slug",
+        "asset_role",
+        "cardinality",
+        "filters_json",
+        "metadata_json",
+    },
+    ("curated", "indicator_dependency"): {
+        "indicator_slug",
+        "depends_on_slug",
+        "dependency_role",
+        "weight",
+        "metadata_json",
+    },
+    ("curated", "indicator_result_set"): {
+        "id",
+        "indicator_slug",
+        "task_id",
+        "scenario_id",
+        "source_ingestion_run_id",
+        "config_snapshot_id",
+        "parameters_hash",
+        "parameters_json",
+        "input_fingerprint",
+        "code_version",
+        "status",
+        "lineage_json",
+        "created_at",
+        "completed_at",
+    },
+    ("curated", "indicator_result"): {
+        "id",
+        "result_set_id",
+        "feature_id",
+        "value_type",
+        "value_numeric",
+        "value_text",
+        "value_json",
+        "unit",
+        "quality_flag",
+        "confidence",
+        "status",
+        "lineage_json",
+        "computed_at",
+    },
+    ("curated", "report_definition"): {
+        "slug",
+        "name",
+        "category",
+        "output_kind",
+        "languages_supported",
+        "inputs_json",
+        "parameters_json",
+        "metadata_json",
+        "synced_at",
+    },
+    ("curated", "report_run"): {
+        "id",
+        "report_slug",
+        "task_id",
+        "config_snapshot_id",
+        "language",
+        "parameters_json",
+        "sources_json",
+        "indicator_result_set_ids",
+        "output_asset_id",
+        "status",
+        "error",
+        "started_at",
+        "completed_at",
+    },
+}
+
+
 # ---- Fixtures ------------------------------------------------------
 
 
@@ -284,6 +613,327 @@ def test_relationship_kind_check(project_db: duckdb.DuckDBPyConnection) -> None:
                 "00000000-0000-0000-0000-000000000003",
             ],
         )
+
+
+# ---- Column-level completeness ------------------------------------
+
+
+@pytest.mark.contract
+@pytest.mark.parametrize(
+    "schema,table",
+    [k for k in _EXPECTED_COLUMNS if k[0] == "main"],
+    ids=lambda v: ".".join(v) if isinstance(v, tuple) else v,
+)
+def test_global_table_columns_complete(
+    global_db: duckdb.DuckDBPyConnection, schema: str, table: str
+) -> None:
+    """Global-tier table column inventory must match the architecture doc."""
+    expected = _EXPECTED_COLUMNS[(schema, table)]
+    actual = {row[0] for row in global_db.execute(f"DESCRIBE {table}").fetchall()}
+    missing = expected - actual
+    extra = actual - expected
+    assert not missing, f"{schema}.{table} missing columns: {missing}"
+    assert not extra, f"{schema}.{table} unexpected columns: {extra}"
+
+
+@pytest.mark.contract
+@pytest.mark.parametrize(
+    "schema,table",
+    [k for k in _EXPECTED_COLUMNS if k[0] in ("catalog", "curated")],
+    ids=lambda v: ".".join(v) if isinstance(v, tuple) else v,
+)
+def test_project_table_columns_complete(
+    project_db: duckdb.DuckDBPyConnection, schema: str, table: str
+) -> None:
+    """Per-project table column inventory must match the architecture doc."""
+    expected = _EXPECTED_COLUMNS[(schema, table)]
+    actual = {
+        row[0] for row in project_db.execute(f"DESCRIBE {schema}.{table}").fetchall()
+    }
+    missing = expected - actual
+    extra = actual - expected
+    assert not missing, f"{schema}.{table} missing columns: {missing}"
+    assert not extra, f"{schema}.{table} unexpected columns: {extra}"
+
+
+# ---- Schema baseline (snapshot diff per the M3 acceptance check) --
+
+
+_SCHEMA_BASELINE = (
+    Path(__file__).resolve().parents[2] / "fixtures" / "schema_baseline.txt"
+)
+
+
+def _render_schema_snapshot(con: duckdb.DuckDBPyConnection) -> str:
+    """Stable, diff-friendly snapshot of every schema/table/view + columns."""
+
+    schemas = sorted(
+        {
+            row[0]
+            for row in con.execute(
+                "SELECT schema_name FROM duckdb_tables() "
+                "WHERE schema_name IN ('main','catalog','curated','serving') "
+                "UNION SELECT schema_name FROM duckdb_views() "
+                "WHERE schema_name = 'serving'"
+            ).fetchall()
+        }
+    )
+    lines: list[str] = []
+    for schema in schemas:
+        for table in sorted(
+            row[0]
+            for row in con.execute(
+                f"SELECT table_name FROM duckdb_tables() WHERE schema_name = '{schema}'"
+            ).fetchall()
+        ):
+            lines.append(f"# TABLE {schema}.{table}")
+            for col in sorted(con.execute(f"DESCRIBE {schema}.{table}").fetchall()):
+                name, dtype, null = col[0], col[1], col[2]
+                null_s = "NULL" if null == "YES" else "NOT NULL"
+                lines.append(f"  {name}\t{dtype}\t{null_s}")
+            lines.append("")
+        for view in sorted(
+            row[0]
+            for row in con.execute(
+                f"SELECT view_name FROM duckdb_views() WHERE schema_name = '{schema}'"
+            ).fetchall()
+        ):
+            lines.append(f"# VIEW {schema}.{view}")
+            for col in sorted(con.execute(f"DESCRIBE {schema}.{view}").fetchall()):
+                name, dtype, null = col[0], col[1], col[2]
+                null_s = "NULL" if null == "YES" else "NOT NULL"
+                lines.append(f"  {name}\t{dtype}\t{null_s}")
+            lines.append("")
+    return "\n".join(lines)
+
+
+@pytest.mark.contract
+def test_schema_baseline_diff() -> None:
+    """The committed ``tests/fixtures/schema_baseline.txt`` must match
+    a fresh apply of all v1 migrations.
+
+    Drift requires an explicit baseline regeneration, so the break
+    is visible at PR review time:
+
+        python -c '
+        import duckdb; from pathlib import Path
+        from ghsci.storage.duckdb.migrations import MigrationRunner
+        from tests.contract.duckdb.test_schema_invariants import (
+            _render_schema_snapshot,
+        )
+        con = duckdb.connect(":memory:")
+        MigrationRunner(con).apply_directory(Path("migrations/v1/global"))
+        MigrationRunner(con).apply_directory(Path("migrations/v1/project"))
+        Path("tests/fixtures/schema_baseline.txt").write_text(
+            _render_schema_snapshot(con)
+        )
+        '
+    """
+
+    con = duckdb.connect(":memory:")
+    MigrationRunner(con).apply_directory(_REPO_ROOT / "migrations" / "v1" / "global")
+    MigrationRunner(con).apply_directory(_REPO_ROOT / "migrations" / "v1" / "project")
+
+    live = _render_schema_snapshot(con)
+    baseline = _SCHEMA_BASELINE.read_text()
+    assert live == baseline, (
+        "Schema diverged from the committed baseline. Inspect the diff "
+        "and regenerate tests/fixtures/schema_baseline.txt if intentional."
+    )
+
+
+# ---- Closed-enum CHECK constraints (parametrized) -----------------
+
+
+@pytest.mark.contract
+def test_data_source_storage_type_check(
+    project_db: duckdb.DuckDBPyConnection,
+) -> None:
+    project_db.execute(
+        "INSERT INTO catalog.dataset_preset (id, loader) VALUES ('p', 'l')"
+    )
+    with pytest.raises(duckdb.ConstraintException):
+        project_db.execute(
+            "INSERT INTO catalog.data_source "
+            "(id, slot_name, provider, storage_type, integration_role, loader, "
+            " title, attribution, license) "
+            "VALUES (?, 'x', 'p', 'cloud', 'population', 'l', 't', 'a', 'CC-BY-4.0')",
+            ["00000000-0000-0000-0000-000000000040"],
+        )
+
+
+@pytest.mark.contract
+def test_data_source_integration_role_check(
+    project_db: duckdb.DuckDBPyConnection,
+) -> None:
+    with pytest.raises(duckdb.ConstraintException):
+        project_db.execute(
+            "INSERT INTO catalog.data_source "
+            "(id, slot_name, provider, storage_type, integration_role, loader, "
+            " title, attribution, license) "
+            "VALUES (?, 'x', 'p', 'raster', 'astrology', 'l', 't', 'a', 'CC-BY-4.0')",
+            ["00000000-0000-0000-0000-000000000041"],
+        )
+
+
+@pytest.mark.contract
+def test_file_asset_zone_check(project_db: duckdb.DuckDBPyConnection) -> None:
+    with pytest.raises(duckdb.ConstraintException):
+        project_db.execute(
+            "INSERT INTO catalog.file_asset (id, zone, storage_uri, format) "
+            "VALUES (?, 'penumbra', 'file:///x', 'cog')",
+            ["00000000-0000-0000-0000-000000000050"],
+        )
+
+
+@pytest.mark.contract
+def test_feature_type_geometry_family_check(
+    project_db: duckdb.DuckDBPyConnection,
+) -> None:
+    with pytest.raises(duckdb.ConstraintException):
+        project_db.execute(
+            "INSERT INTO curated.feature_type "
+            "(id, type_slug, name, geometry_family) "
+            "VALUES (?, 'blob', 'Blob', 'cloud')",
+            ["00000000-0000-0000-0000-000000000060"],
+        )
+
+
+@pytest.mark.contract
+def test_indicator_definition_status_check(
+    project_db: duckdb.DuckDBPyConnection,
+) -> None:
+    with pytest.raises(duckdb.ConstraintException):
+        project_db.execute(
+            "INSERT INTO curated.indicator_definition "
+            "(slug, name, version, status, computation_kind, implementation_ref, "
+            " result_grain, value_type) "
+            "VALUES ('x', 'X', '0.1', 'haunted', 'direct', 'ref', 'grid_cell', 'numeric')"
+        )
+
+
+@pytest.mark.contract
+def test_indicator_definition_computation_kind_check(
+    project_db: duckdb.DuckDBPyConnection,
+) -> None:
+    with pytest.raises(duckdb.ConstraintException):
+        project_db.execute(
+            "INSERT INTO curated.indicator_definition "
+            "(slug, name, version, status, computation_kind, implementation_ref, "
+            " result_grain, value_type) "
+            "VALUES ('x', 'X', '0.1', 'active', 'transmuted', 'ref', 'grid_cell', 'numeric')"
+        )
+
+
+@pytest.mark.contract
+def test_indicator_definition_value_type_check(
+    project_db: duckdb.DuckDBPyConnection,
+) -> None:
+    with pytest.raises(duckdb.ConstraintException):
+        project_db.execute(
+            "INSERT INTO curated.indicator_definition "
+            "(slug, name, version, status, computation_kind, implementation_ref, "
+            " result_grain, value_type) "
+            "VALUES ('x', 'X', '0.1', 'active', 'direct', 'ref', 'grid_cell', 'rune')"
+        )
+
+
+@pytest.mark.contract
+def test_indicator_input_kind_check(
+    project_db: duckdb.DuckDBPyConnection,
+) -> None:
+    project_db.execute(
+        "INSERT INTO curated.indicator_definition "
+        "(slug, name, version, status, computation_kind, implementation_ref, "
+        " result_grain, value_type) "
+        "VALUES ('i', 'I', '0.1', 'active', 'direct', 'ref', 'grid_cell', 'numeric')"
+    )
+    with pytest.raises(duckdb.ConstraintException):
+        project_db.execute(
+            "INSERT INTO curated.indicator_input "
+            "(indicator_slug, input_alias, input_kind) "
+            "VALUES ('i', 'a', 'crystal_ball')"
+        )
+
+
+@pytest.mark.contract
+def test_indicator_dependency_weight_range_check(
+    project_db: duckdb.DuckDBPyConnection,
+) -> None:
+    project_db.execute(
+        "INSERT INTO curated.indicator_definition "
+        "(slug, name, version, status, computation_kind, implementation_ref, "
+        " result_grain, value_type) "
+        "VALUES ('parent', 'P', '0.1', 'active', 'direct', 'ref', 'grid_cell', 'numeric'),"
+        "('child', 'C', '0.1', 'active', 'direct', 'ref', 'grid_cell', 'numeric')"
+    )
+    with pytest.raises(duckdb.ConstraintException):
+        project_db.execute(
+            "INSERT INTO curated.indicator_dependency "
+            "(indicator_slug, depends_on_slug, weight) VALUES ('child', 'parent', 1.5)"
+        )
+
+
+@pytest.mark.contract
+def test_indicator_result_set_status_check(
+    project_db: duckdb.DuckDBPyConnection,
+) -> None:
+    project_db.execute(
+        "INSERT INTO curated.indicator_definition "
+        "(slug, name, version, status, computation_kind, implementation_ref, "
+        " result_grain, value_type) "
+        "VALUES ('i', 'I', '0.1', 'active', 'direct', 'ref', 'grid_cell', 'numeric')"
+    )
+    with pytest.raises(duckdb.ConstraintException):
+        project_db.execute(
+            "INSERT INTO curated.indicator_result_set "
+            "(id, indicator_slug, task_id, config_snapshot_id, parameters_hash, "
+            " input_fingerprint, code_version, status) "
+            "VALUES (?, 'i', ?, ?, 'h', 'fp', 'abc/0.1.0', 'crystallized')",
+            [
+                "00000000-0000-0000-0000-000000000070",
+                "00000000-0000-0000-0000-0000000000ee",
+                "00000000-0000-0000-0000-0000000000ff",
+            ],
+        )
+
+
+@pytest.mark.contract
+def test_report_definition_output_kind_check(
+    project_db: duckdb.DuckDBPyConnection,
+) -> None:
+    with pytest.raises(duckdb.ConstraintException):
+        project_db.execute(
+            "INSERT INTO curated.report_definition "
+            "(slug, name, output_kind) VALUES ('r', 'R', 'epub')"
+        )
+
+
+@pytest.mark.contract
+def test_scenario_delta_kind_check(
+    project_db: duckdb.DuckDBPyConnection,
+) -> None:
+    project_db.execute(
+        "INSERT INTO catalog.scenario "
+        "(id, project_id, name, config_snapshot_id) VALUES (?, ?, 'baseline', ?)",
+        [
+            "00000000-0000-0000-0000-000000000080",
+            "00000000-0000-0000-0000-0000000000aa",
+            "00000000-0000-0000-0000-0000000000bb",
+        ],
+    )
+    with pytest.raises(duckdb.ConstraintException):
+        project_db.execute(
+            "INSERT INTO curated.scenario_delta (id, scenario_id, delta_kind) "
+            "VALUES (?, ?, 'feature_haunt')",
+            [
+                "00000000-0000-0000-0000-000000000081",
+                "00000000-0000-0000-0000-000000000080",
+            ],
+        )
+
+
+# ---- Idempotency --------------------------------------------------
 
 
 @pytest.mark.contract
