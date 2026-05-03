@@ -2,24 +2,22 @@
 
 Per ``docs/architecture/03_STORAGE_ABSTRACTION.md`` and
 ``02_DATABASE_ARCHITECTURE.md``: the v1 storage surface is split into
-two tiers — one global handle for ``projects`` /
-``project_config_snapshot`` / ``runs`` / ``tasks``, and a per-project
-handle (one DuckDB file per project) for every ``catalog.*`` /
-``curated.*`` / ``serving.*`` table. The storage manager is the only
-place that knows whether the project is using the in-memory backend
-(M0+, used by tests), DuckDB (M4), or PostgreSQL (future).
+two tiers — one global handle and a per-project handle (one DuckDB file
+per project) for every ``catalog.*`` / ``curated.*`` / ``serving.*``
+table.
 
-M2 ships only the in-memory backend wiring; the DuckDB connection
-lifecycle (load spatial extension, pragma defaults, single-writer
-enforcement, one connection cache per project_id) lands in M4
-alongside ``src/ghsci/storage/duckdb/``.
+M4 wires the DuckDB adapter; ``StorageManager`` selects between
+``MemoryBackend`` (used by tests + early-milestone CI) and
+``DuckdbBackend`` (production v1) based on
+``DeploymentConfig.storage.backend``.
 """
 
 from __future__ import annotations
 
+from typing import Any
+
 from ghsci.settings.deployment import DeploymentConfig, StorageSettings
 from ghsci.storage.ids import ProjectId
-from ghsci.storage.memory import MemoryBackend, MemoryProjectBackend
 
 __all__ = ["StorageManager"]
 
@@ -35,35 +33,37 @@ class StorageManager:
         self,
         *,
         deployment: DeploymentConfig | None = None,
+        backend_kind: str | None = None,
     ) -> None:
-        self._settings: StorageSettings = (
-            deployment.storage if deployment is not None else StorageSettings()
-        )
-        self._global_backend: MemoryBackend | None = None
+        self._deployment: DeploymentConfig = deployment or DeploymentConfig()
+        self._settings: StorageSettings = self._deployment.storage
+        self._backend_kind: str = backend_kind or self._settings.backend
+        self._global_backend: Any = None
 
     @property
     def backend_kind(self) -> str:
-        return self._settings.backend
+        return self._backend_kind
 
-    def open_global_backend(self) -> MemoryBackend:
-        """Return the global tier handle (process-singleton).
-
-        Owns the ``projects`` / ``project_config_snapshot`` / runs /
-        tasks tables. Only one global backend exists per process.
-        """
+    def open_global_backend(self) -> Any:
+        """Return the global tier handle (process-singleton)."""
 
         if self._global_backend is None:
-            self._global_backend = MemoryBackend()
+            if self._backend_kind == "duckdb":
+                from ghsci.storage.duckdb import DuckdbBackend
+
+                self._global_backend = DuckdbBackend(self._deployment)
+            else:
+                from ghsci.storage.memory import MemoryBackend
+
+                self._global_backend = MemoryBackend()
         return self._global_backend
 
-    def open_project_backend(self, project_id: ProjectId) -> MemoryProjectBackend:
+    def open_project_backend(self, project_id: ProjectId) -> Any:
         """Return a per-project handle scoped to ``project_id``.
 
-        M2 returns a fresh ``MemoryProjectBackend`` per call (in-memory
-        bookkeeping is process-global; the project_id parameter is
-        bookkeeping for future-DuckDB use). M4 caches one handle per
-        ``project_id`` keyed to the project's DuckDB file and enforces
-        single-writer semantics.
+        DuckDB caches one handle per ``project_id`` (single-writer-per-
+        file). The in-memory backend yields a fresh placeholder per
+        call (process-global bookkeeping; no real concurrency to guard).
         """
 
         return self.open_global_backend().open_project_backend(project_id)
