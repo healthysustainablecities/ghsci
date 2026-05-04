@@ -11,7 +11,9 @@ Per ``docs/architecture/06_CANONICAL_DATA_MODEL.md``:
 * ``bulk_upsert_current_relationships`` is the only legal write path;
   it retires-old + inserts-new + maintains the closure in one
   logical transaction.
-* Scenario overlay reads land in M4 slice 6.
+* Scenario overlay reads (``relationship_add`` / ``relationship_remove``
+  deltas + closure under scenario chain) compose with the canonical
+  graph via ``ghsci.storage.scenario_overlay``.
 
 Closure maintenance algorithm (per the architecture doc, "Maintenance
 algorithm" under ``feature_relationship_closure``):
