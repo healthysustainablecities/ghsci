@@ -26,6 +26,8 @@ from ghsci.storage.interfaces.observation import (
     ObservationRow,
     ObservationWrite,
 )
+from ghsci.storage.interfaces.scenario import ScenarioRepository
+from ghsci.storage.scenario_overlay import apply_observation_overlay
 
 _COLUMNS = (
     "id, feature_id, source_id, ingestion_run_id, "
@@ -33,6 +35,15 @@ _COLUMNS = (
     "unit, quality_flag, confidence, lineage_json, "
     "valid_from, valid_to, is_current, created_at"
 )
+
+
+def _aware(dt: Any) -> Any:
+    """Attach UTC tz to a DuckDB-returned naive datetime."""
+    if dt is None or dt.tzinfo is not None:
+        return dt
+    from datetime import UTC
+
+    return dt.replace(tzinfo=UTC)
 
 
 def _row_from_tuple(row: tuple[Any, ...]) -> ObservationRow:
@@ -52,16 +63,21 @@ def _row_from_tuple(row: tuple[Any, ...]) -> ObservationRow:
         lineage_json=(
             json.loads(row[12]) if isinstance(row[12], str) else (row[12] or {})
         ),
-        valid_from=row[13],
-        valid_to=row[14],
+        valid_from=_aware(row[13]),
+        valid_to=_aware(row[14]),
         is_current=row[15],
-        created_at=row[16],
+        created_at=_aware(row[16]),
     )
 
 
 class DuckdbObservationRepository:
-    def __init__(self, connection: duckdb.DuckDBPyConnection) -> None:
+    def __init__(
+        self,
+        connection: duckdb.DuckDBPyConnection,
+        scenarios: ScenarioRepository | None = None,
+    ) -> None:
         self._con = connection
+        self._scenarios: ScenarioRepository | None = scenarios
 
     def bulk_upsert_current_observations(
         self, observations: Iterable[ObservationWrite]
@@ -121,24 +137,12 @@ class DuckdbObservationRepository:
         limit: int | None = None,
         cursor: str | None = None,
     ) -> list[ObservationRow]:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario_id reads land in M4 slice 6 (Scenario overlay)."
-            )
-
         clauses = [
             "o.is_current = TRUE",
             "o.attribute_key = ?",
             "f.type_slug = ?",
         ]
         params: list[Any] = [attribute_key, feature_type_slug]
-        if cursor is not None:
-            clauses.append(
-                "(o.created_at, o.id) > "
-                "(SELECT created_at, id FROM curated.observation WHERE id = ?)"
-            )
-            params.append(cursor)
-
         column_list = ", ".join(f"o.{c}" for c in _COLUMNS.split(", "))
         sql = (
             f"SELECT {column_list} "
@@ -146,11 +150,31 @@ class DuckdbObservationRepository:
             "JOIN curated.feature f ON f.id = o.feature_id "
             f"WHERE {' AND '.join(clauses)} ORDER BY o.created_at, o.id"
         )
-        if limit is not None:
-            sql += f" LIMIT {int(limit)}"
 
-        rows = self._con.execute(sql, params).fetchall()
-        return [_row_from_tuple(r) for r in rows]
+        baseline_rows = self._con.execute(sql, params).fetchall()
+        rows = [_row_from_tuple(r) for r in baseline_rows]
+
+        if scenario_id is not None:
+            assert self._scenarios is not None, "scenario repo not bound"
+            rows = apply_observation_overlay(
+                baseline=rows,
+                scenarios=self._scenarios,
+                scenario_id=scenario_id,
+                attribute_key=attribute_key,
+            )
+            rows.sort(key=lambda r: (r.created_at, str(r.id)))
+
+        if cursor is not None:
+            for index, row in enumerate(rows):
+                if str(row.id) == cursor:
+                    rows = rows[index + 1 :]
+                    break
+            else:
+                return []
+
+        if limit is not None:
+            rows = rows[: int(limit)]
+        return rows
 
     def list_for_feature(
         self,
@@ -158,17 +182,21 @@ class DuckdbObservationRepository:
         *,
         scenario_id: ScenarioId | None = None,
     ) -> list[ObservationRow]:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario_id reads land in M4 slice 6 (Scenario overlay)."
-            )
-        rows = self._con.execute(
+        baseline_rows = self._con.execute(
             f"SELECT {_COLUMNS} FROM curated.observation "
-            "WHERE feature_id = ? AND is_current = TRUE "
-            "ORDER BY attribute_key",
+            "WHERE feature_id = ? AND is_current = TRUE",
             [str(feature_id)],
         ).fetchall()
-        return [_row_from_tuple(r) for r in rows]
+        rows = [_row_from_tuple(r) for r in baseline_rows]
+        if scenario_id is not None:
+            assert self._scenarios is not None, "scenario repo not bound"
+            rows = apply_observation_overlay(
+                baseline=rows,
+                scenarios=self._scenarios,
+                scenario_id=scenario_id,
+                feature_id=feature_id,
+            )
+        return sorted(rows, key=lambda r: r.attribute_key)
 
 
 __all__ = ["DuckdbObservationRepository"]

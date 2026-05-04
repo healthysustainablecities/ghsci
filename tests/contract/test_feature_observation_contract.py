@@ -28,12 +28,12 @@ import pytest
 
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import (
+    ConfigSnapshotId,
     DataSourceId,
     FeatureId,
     FeatureTypeId,
     IngestionRunId,
     ProjectId,
-    ScenarioId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
@@ -210,17 +210,22 @@ def test_list_current_features_filters_by_type(project_backend: Any) -> None:
 
 
 @pytest.mark.contract
-def test_scenario_aware_read_defers_to_slice_6(project_backend: Any) -> None:
-    """Until M4 slice 6 lands the scenario overlay, scenario_id reads
-    raise NotImplementedError instead of silently returning baseline."""
+def test_scenario_baseline_passthrough(project_backend: Any) -> None:
+    """Reading with a scenario that has no relevant deltas returns
+    the baseline rows unchanged (the overlay is empty)."""
     ftype, src, run = _seed(project_backend)
     [feature] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
     )
-    with pytest.raises(NotImplementedError, match="slice 6"):
-        project_backend.feature.get(feature.id, scenario_id=ScenarioId(uuid4()))
-    with pytest.raises(NotImplementedError, match="slice 6"):
-        project_backend.feature.list_current_features(scenario_id=ScenarioId(uuid4()))
+    sid = project_backend.scenario.create_scenario(
+        project_id=ProjectId(uuid4()),
+        name="empty",
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+    )
+    got = project_backend.feature.get(feature.id, scenario_id=sid)
+    assert got.id == feature.id
+    listed = project_backend.feature.list_current_features(scenario_id=sid)
+    assert {r.id for r in listed} == {feature.id}
 
 
 # ---- ObservationRepository ----
@@ -310,20 +315,26 @@ def test_list_current_observations_by_attribute_and_type(
 
 
 @pytest.mark.contract
-def test_observation_scenario_aware_read_defers_to_slice_6(
+def test_observation_scenario_baseline_passthrough(
     project_backend: Any,
 ) -> None:
     ftype, src, run = _seed(project_backend)
     [feat] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
     )
-    with pytest.raises(NotImplementedError, match="slice 6"):
-        project_backend.observation.list_for_feature(
-            feat.id, scenario_id=ScenarioId(uuid4())
-        )
-    with pytest.raises(NotImplementedError, match="slice 6"):
-        project_backend.observation.list_current_observations(
-            attribute_key="x",
-            feature_type_slug="grid_cell",
-            scenario_id=ScenarioId(uuid4()),
-        )
+    project_backend.observation.bulk_upsert_current_observations(
+        [_obs_write(feature_id=feat.id, src_id=src, run_id=run)]
+    )
+    sid = project_backend.scenario.create_scenario(
+        project_id=ProjectId(uuid4()),
+        name="empty",
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+    )
+    listed = project_backend.observation.list_for_feature(feat.id, scenario_id=sid)
+    assert {r.feature_id for r in listed} == {feat.id}
+    rows = project_backend.observation.list_current_observations(
+        attribute_key="population_total",
+        feature_type_slug="grid_cell",
+        scenario_id=sid,
+    )
+    assert {r.feature_id for r in rows} == {feat.id}

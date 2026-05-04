@@ -29,6 +29,11 @@ from ghsci.storage.ids import (
     ScenarioId,
 )
 from ghsci.storage.interfaces.feature import FeatureRow, FeatureWrite
+from ghsci.storage.interfaces.scenario import ScenarioRepository
+from ghsci.storage.scenario_overlay import (
+    apply_feature_get_overlay,
+    apply_feature_overlay,
+)
 
 # We always read the geometry back as a hex string via ST_AsHEXWKB so
 # the Pydantic row model is backend-agnostic.
@@ -37,6 +42,16 @@ _READ_COLUMNS = (
     "ST_AsHEXWKB(geometry) AS geometry_hex, name, source_record_ref, "
     "attributes_json, valid_from, valid_to, is_current, created_at"
 )
+
+
+def _aware(dt: Any) -> Any:
+    """Attach UTC tz to a DuckDB-returned naive datetime so it sorts
+    consistently with the in-memory backend's tz-aware values."""
+    if dt is None or dt.tzinfo is not None:
+        return dt
+    from datetime import UTC
+
+    return dt.replace(tzinfo=UTC)
 
 
 def _row_from_tuple(row: tuple[Any, ...]) -> FeatureRow:
@@ -52,16 +67,21 @@ def _row_from_tuple(row: tuple[Any, ...]) -> FeatureRow:
         attributes_json=(
             json.loads(row[8]) if isinstance(row[8], str) else (row[8] or {})
         ),
-        valid_from=row[9],
-        valid_to=row[10],
+        valid_from=_aware(row[9]),
+        valid_to=_aware(row[10]),
         is_current=row[11],
-        created_at=row[12],
+        created_at=_aware(row[12]),
     )
 
 
 class DuckdbFeatureRepository:
-    def __init__(self, connection: duckdb.DuckDBPyConnection) -> None:
+    def __init__(
+        self,
+        connection: duckdb.DuckDBPyConnection,
+        scenarios: ScenarioRepository | None = None,
+    ) -> None:
         self._con = connection
+        self._scenarios: ScenarioRepository | None = scenarios
 
     def bulk_insert_features(
         self, features: Iterable[FeatureWrite]
@@ -124,17 +144,25 @@ class DuckdbFeatureRepository:
         *,
         scenario_id: ScenarioId | None = None,
     ) -> FeatureRow:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario_id reads land in M4 slice 6 (Scenario overlay)."
-            )
         row = self._con.execute(
             f"SELECT {_READ_COLUMNS} FROM curated.feature WHERE id = ?",
             [str(feature_id)],
         ).fetchone()
-        if row is None:
+        baseline = _row_from_tuple(row) if row is not None else None
+        if scenario_id is None:
+            if baseline is None:
+                raise NotFoundError(str(feature_id))
+            return baseline
+        assert self._scenarios is not None, "scenario repo not bound"
+        resolved = apply_feature_get_overlay(
+            baseline=baseline,
+            feature_id=feature_id,
+            scenarios=self._scenarios,
+            scenario_id=scenario_id,
+        )
+        if resolved is None:
             raise NotFoundError(str(feature_id))
-        return _row_from_tuple(row)
+        return resolved
 
     def list_current_features(
         self,
@@ -144,32 +172,41 @@ class DuckdbFeatureRepository:
         limit: int | None = None,
         cursor: str | None = None,
     ) -> list[FeatureRow]:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario_id reads land in M4 slice 6 (Scenario overlay)."
-            )
-
         clauses = ["is_current = TRUE"]
         params: list[Any] = []
         if feature_type_slug is not None:
             clauses.append("type_slug = ?")
             params.append(feature_type_slug)
-        if cursor is not None:
-            clauses.append(
-                "(created_at, id) > "
-                "(SELECT created_at, id FROM curated.feature WHERE id = ?)"
-            )
-            params.append(cursor)
 
         sql = (
             f"SELECT {_READ_COLUMNS} FROM curated.feature "
             f"WHERE {' AND '.join(clauses)} ORDER BY created_at, id"
         )
-        if limit is not None:
-            sql += f" LIMIT {int(limit)}"
+        baseline_rows = self._con.execute(sql, params).fetchall()
+        rows = [_row_from_tuple(r) for r in baseline_rows]
 
-        rows = self._con.execute(sql, params).fetchall()
-        return [_row_from_tuple(r) for r in rows]
+        if scenario_id is not None:
+            assert self._scenarios is not None, "scenario repo not bound"
+            rows = apply_feature_overlay(
+                baseline=rows,
+                scenarios=self._scenarios,
+                scenario_id=scenario_id,
+                feature_type_slug=feature_type_slug,
+            )
+
+        rows.sort(key=lambda r: (r.created_at, str(r.id)))
+
+        if cursor is not None:
+            for index, row in enumerate(rows):
+                if str(row.id) == cursor:
+                    rows = rows[index + 1 :]
+                    break
+            else:
+                return []
+
+        if limit is not None:
+            rows = rows[: int(limit)]
+        return rows
 
 
 __all__ = ["DuckdbFeatureRepository"]

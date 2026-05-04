@@ -17,11 +17,17 @@ from ghsci.storage.interfaces.observation import (
     ObservationRow,
     ObservationWrite,
 )
+from ghsci.storage.interfaces.scenario import ScenarioRepository
+from ghsci.storage.scenario_overlay import apply_observation_overlay
 
 
 class InMemoryObservationRepository:
-    def __init__(self) -> None:
+    def __init__(self, scenarios: ScenarioRepository | None = None) -> None:
         self._rows: dict[ObservationId, ObservationRow] = {}
+        self._scenarios: ScenarioRepository | None = scenarios
+
+    def _bind_scenarios(self, scenarios: ScenarioRepository) -> None:
+        self._scenarios = scenarios
 
     def bulk_upsert_current_observations(
         self, observations: Iterable[ObservationWrite]
@@ -72,11 +78,6 @@ class InMemoryObservationRepository:
         limit: int | None = None,
         cursor: str | None = None,
     ) -> list[ObservationRow]:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario_id reads land in M4 slice 6 (Scenario overlay)."
-            )
-
         # ``feature_type_slug`` is required by the contract; the
         # in-memory implementation can't directly filter on the
         # observation row (no type_slug stored), so callers depend on
@@ -89,6 +90,14 @@ class InMemoryObservationRepository:
             for r in self._rows.values()
             if r.is_current and r.attribute_key == attribute_key
         ]
+        if scenario_id is not None:
+            assert self._scenarios is not None, "scenario repo not bound"
+            rows = apply_observation_overlay(
+                baseline=rows,
+                scenarios=self._scenarios,
+                scenario_id=scenario_id,
+                attribute_key=attribute_key,
+            )
         rows.sort(key=lambda r: (r.created_at, str(r.id)))
 
         if cursor is not None:
@@ -109,16 +118,19 @@ class InMemoryObservationRepository:
         *,
         scenario_id: ScenarioId | None = None,
     ) -> list[ObservationRow]:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario_id reads land in M4 slice 6 (Scenario overlay)."
-            )
-
         rows = [
             r
             for r in self._rows.values()
             if r.is_current and r.feature_id == feature_id
         ]
+        if scenario_id is not None:
+            assert self._scenarios is not None, "scenario repo not bound"
+            rows = apply_observation_overlay(
+                baseline=rows,
+                scenarios=self._scenarios,
+                scenario_id=scenario_id,
+                feature_id=feature_id,
+            )
         return sorted(rows, key=lambda r: r.attribute_key)
 
 

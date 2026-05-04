@@ -96,15 +96,16 @@ class DuckdbProjectBackend:
         self.ingestion_quarantine: Any = DuckdbIngestionQuarantineRepository(connection)
         self.file_asset: Any = DuckdbFileAssetRepository(connection)
         self.feature_type: Any = DuckdbFeatureTypeRepository(connection)
-        self.feature: Any = DuckdbFeatureRepository(connection)
+        self.scenario: Any = DuckdbScenarioRepository(connection)
+        # Feature + Observation overlay reads need ScenarioRepository.
+        self.feature: Any = DuckdbFeatureRepository(connection, self.scenario)
         self.feature_relationship: Any = DuckdbFeatureRelationshipRepository(connection)
-        self.observation: Any = DuckdbObservationRepository(connection)
+        self.observation: Any = DuckdbObservationRepository(connection, self.scenario)
         self.indicator_catalog: Any = _PortPlaceholder(IndicatorCatalogRepository)
         self.indicator_result: Any = _PortPlaceholder(IndicatorResultRepository)
         self.report_catalog: Any = _PortPlaceholder(ReportCatalogRepository)
         self.report_run: Any = _PortPlaceholder(ReportRunRepository)
         self.serving: Any = _PortPlaceholder(ServingRepository)
-        self.scenario: Any = DuckdbScenarioRepository(connection)
 
 
 class DuckdbBackend:
