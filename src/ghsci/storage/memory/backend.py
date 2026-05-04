@@ -34,7 +34,6 @@ from ghsci.storage.interfaces import (
     IndicatorResultRepository,
     ReportCatalogRepository,
     ReportRunRepository,
-    ScenarioRepository,
     ServingRepository,
 )
 from ghsci.storage.memory.dataset_preset import InMemoryDatasetPresetRepository
@@ -50,6 +49,7 @@ from ghsci.storage.memory.ingestion_quarantine import (
 from ghsci.storage.memory.ingestion_run import InMemoryIngestionRunRepository
 from ghsci.storage.memory.observation import InMemoryObservationRepository
 from ghsci.storage.memory.project_config import InMemoryProjectConfigRepository
+from ghsci.storage.memory.scenario import InMemoryScenarioRepository
 from ghsci.storage.memory.source_catalog import InMemorySourceCatalogRepository
 
 
@@ -143,7 +143,7 @@ class MemoryProjectBackend:
         self.report_catalog: Any = _PortPlaceholder(ReportCatalogRepository)
         self.report_run: Any = _PortPlaceholder(ReportRunRepository)
         self.serving: Any = _PortPlaceholder(ServingRepository)
-        self.scenario: Any = _PortPlaceholder(ScenarioRepository)
+        self.scenario: Any = InMemoryScenarioRepository()
 
     @classmethod
     def port_names(cls) -> tuple[str, ...]:

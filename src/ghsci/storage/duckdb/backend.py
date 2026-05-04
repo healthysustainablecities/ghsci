@@ -73,13 +73,13 @@ class DuckdbProjectBackend:
         )
         from ghsci.storage.duckdb.ingestion_run import DuckdbIngestionRunRepository
         from ghsci.storage.duckdb.observation import DuckdbObservationRepository
+        from ghsci.storage.duckdb.scenario import DuckdbScenarioRepository
         from ghsci.storage.duckdb.source_catalog import DuckdbSourceCatalogRepository
         from ghsci.storage.interfaces import (
             IndicatorCatalogRepository,
             IndicatorResultRepository,
             ReportCatalogRepository,
             ReportRunRepository,
-            ScenarioRepository,
             ServingRepository,
         )
         from ghsci.storage.memory.backend import _PortPlaceholder
@@ -104,7 +104,7 @@ class DuckdbProjectBackend:
         self.report_catalog: Any = _PortPlaceholder(ReportCatalogRepository)
         self.report_run: Any = _PortPlaceholder(ReportRunRepository)
         self.serving: Any = _PortPlaceholder(ServingRepository)
-        self.scenario: Any = _PortPlaceholder(ScenarioRepository)
+        self.scenario: Any = DuckdbScenarioRepository(connection)
 
 
 class DuckdbBackend:
