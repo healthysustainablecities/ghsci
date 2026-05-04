@@ -419,9 +419,12 @@ def test_list_relationships_by_kind(project_backend: Any) -> None:
 
 
 @pytest.mark.contract
-def test_scenario_aware_reads_defer_to_slice_6(project_backend: Any) -> None:
-    """Until M4 slice 6 lands the scenario overlay, scenario_id reads
-    raise NotImplementedError instead of silently returning baseline."""
+def test_scenario_overlay_on_relationships_deferred(project_backend: Any) -> None:
+    """Scenario overlay on FeatureRelationship reads is deferred to a
+    dedicated follow-up slice — closure-under-scenario is the trickiest
+    piece in M4 per the roadmap. Slice 6 ships overlay on Feature +
+    Observation; relationship overlay lands separately. Until then the
+    relationship reads raise NotImplementedError when scenario_id is set."""
     [a, b, _, _], _, _, run = _seed_features(project_backend)
     project_backend.feature_relationship.bulk_upsert_current_relationships(
         [_containment(a, b, run_id=run)]
@@ -430,11 +433,11 @@ def test_scenario_aware_reads_defer_to_slice_6(project_backend: Any) -> None:
 
     sid = ScenarioId(uuid4())
     rel = project_backend.feature_relationship
-    with pytest.raises(NotImplementedError, match="slice 6"):
+    with pytest.raises(NotImplementedError, match="deferred"):
         rel.list_children_of(
             a, relationship_kind="spatial_containment", scenario_id=sid
         )
-    with pytest.raises(NotImplementedError, match="slice 6"):
+    with pytest.raises(NotImplementedError, match="deferred"):
         rel.list_descendants_of(
             a, relationship_kind="spatial_containment", scenario_id=sid
         )

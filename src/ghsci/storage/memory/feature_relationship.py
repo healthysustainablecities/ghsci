@@ -124,7 +124,7 @@ class InMemoryFeatureRelationshipRepository:
     ) -> list[RelationshipRow]:
         if scenario_id is not None:
             raise NotImplementedError(
-                "scenario_id reads land in M4 slice 6 (Scenario overlay)."
+                "scenario overlay on FeatureRelationship reads is deferred to a dedicated slice (closure-under-scenario is the trickiest piece in M4 per the roadmap). Slice 6 ships overlay on Feature + Observation; relationship overlay lands separately."
             )
         del child_type_slug
         return [
@@ -145,7 +145,7 @@ class InMemoryFeatureRelationshipRepository:
     ) -> RelationshipRow | None:
         if scenario_id is not None:
             raise NotImplementedError(
-                "scenario_id reads land in M4 slice 6 (Scenario overlay)."
+                "scenario overlay on FeatureRelationship reads is deferred to a dedicated slice (closure-under-scenario is the trickiest piece in M4 per the roadmap). Slice 6 ships overlay on Feature + Observation; relationship overlay lands separately."
             )
         for row in self._rows.values():
             if (
@@ -170,7 +170,7 @@ class InMemoryFeatureRelationshipRepository:
     ) -> list[RelationshipRow]:
         if scenario_id is not None:
             raise NotImplementedError(
-                "scenario_id reads land in M4 slice 6 (Scenario overlay)."
+                "scenario overlay on FeatureRelationship reads is deferred to a dedicated slice (closure-under-scenario is the trickiest piece in M4 per the roadmap). Slice 6 ships overlay on Feature + Observation; relationship overlay lands separately."
             )
         del descendant_type_slug
 
@@ -193,7 +193,7 @@ class InMemoryFeatureRelationshipRepository:
     ) -> list[RelationshipRow]:
         if scenario_id is not None:
             raise NotImplementedError(
-                "scenario_id reads land in M4 slice 6 (Scenario overlay)."
+                "scenario overlay on FeatureRelationship reads is deferred to a dedicated slice (closure-under-scenario is the trickiest piece in M4 per the roadmap). Slice 6 ships overlay on Feature + Observation; relationship overlay lands separately."
             )
 
         if not _is_transitive(relationship_kind):
@@ -219,7 +219,7 @@ class InMemoryFeatureRelationshipRepository:
     ) -> list[RelationshipRow]:
         if scenario_id is not None:
             raise NotImplementedError(
-                "scenario_id reads land in M4 slice 6 (Scenario overlay)."
+                "scenario overlay on FeatureRelationship reads is deferred to a dedicated slice (closure-under-scenario is the trickiest piece in M4 per the roadmap). Slice 6 ships overlay on Feature + Observation; relationship overlay lands separately."
             )
         del target_type_slug
         return [
@@ -243,7 +243,7 @@ class InMemoryFeatureRelationshipRepository:
     ) -> list[RelationshipRow]:
         if scenario_id is not None:
             raise NotImplementedError(
-                "scenario_id reads land in M4 slice 6 (Scenario overlay)."
+                "scenario overlay on FeatureRelationship reads is deferred to a dedicated slice (closure-under-scenario is the trickiest piece in M4 per the roadmap). Slice 6 ships overlay on Feature + Observation; relationship overlay lands separately."
             )
         del child_type_slug
         return [
