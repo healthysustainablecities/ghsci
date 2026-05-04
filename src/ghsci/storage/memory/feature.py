@@ -17,11 +17,22 @@ from uuid import uuid4
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import FeatureId, ScenarioId
 from ghsci.storage.interfaces.feature import FeatureRow, FeatureWrite
+from ghsci.storage.interfaces.scenario import ScenarioRepository
+from ghsci.storage.scenario_overlay import (
+    apply_feature_get_overlay,
+    apply_feature_overlay,
+)
 
 
 class InMemoryFeatureRepository:
-    def __init__(self) -> None:
+    def __init__(self, scenarios: ScenarioRepository | None = None) -> None:
         self._rows: dict[FeatureId, FeatureRow] = {}
+        self._scenarios: ScenarioRepository | None = scenarios
+
+    def _bind_scenarios(self, scenarios: ScenarioRepository) -> None:
+        """Late-bind the scenario repository (resolves the bootstrap
+        cycle in MemoryProjectBackend's constructor)."""
+        self._scenarios = scenarios
 
     def _identity(self, write: FeatureWrite) -> tuple[Any, Any, str]:
         return (write.feature_type_id, write.source_id, write.source_record_ref)
@@ -72,18 +83,21 @@ class InMemoryFeatureRepository:
         *,
         scenario_id: ScenarioId | None = None,
     ) -> FeatureRow:
-        if scenario_id is not None:
-            # Scenario overlay reads land in M4 slice 6 alongside
-            # ScenarioRepository.resolve_ancestor_chain. Until then
-            # callers must omit scenario_id (or pass None) to read
-            # baseline.
-            raise NotImplementedError(
-                "scenario_id reads land in M4 slice 6 (Scenario overlay)."
-            )
-        try:
-            return self._rows[feature_id]
-        except KeyError as exc:
-            raise NotFoundError(str(feature_id)) from exc
+        baseline: FeatureRow | None = self._rows.get(feature_id)
+        if scenario_id is None:
+            if baseline is None:
+                raise NotFoundError(str(feature_id))
+            return baseline
+        assert self._scenarios is not None, "scenario repo not bound"
+        resolved = apply_feature_get_overlay(
+            baseline=baseline,
+            feature_id=feature_id,
+            scenarios=self._scenarios,
+            scenario_id=scenario_id,
+        )
+        if resolved is None:
+            raise NotFoundError(str(feature_id))
+        return resolved
 
     def list_current_features(
         self,
@@ -93,14 +107,19 @@ class InMemoryFeatureRepository:
         limit: int | None = None,
         cursor: str | None = None,
     ) -> list[FeatureRow]:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario_id reads land in M4 slice 6 (Scenario overlay)."
-            )
-
         rows = [r for r in self._rows.values() if r.is_current]
         if feature_type_slug is not None:
             rows = [r for r in rows if r.type_slug == feature_type_slug]
+
+        if scenario_id is not None:
+            assert self._scenarios is not None, "scenario repo not bound"
+            rows = apply_feature_overlay(
+                baseline=rows,
+                scenarios=self._scenarios,
+                scenario_id=scenario_id,
+                feature_type_slug=feature_type_slug,
+            )
+
         rows.sort(key=lambda r: (r.created_at, str(r.id)))
 
         if cursor is not None:

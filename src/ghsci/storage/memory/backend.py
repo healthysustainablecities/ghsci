@@ -135,15 +135,17 @@ class MemoryProjectBackend:
         self.ingestion_quarantine: Any = InMemoryIngestionQuarantineRepository()
         self.file_asset: Any = InMemoryFileAssetRepository()
         self.feature_type: Any = InMemoryFeatureTypeRepository()
-        self.feature: Any = InMemoryFeatureRepository()
+        self.scenario: Any = InMemoryScenarioRepository()
+        # Feature/Observation/FeatureRelationship overlay reads need
+        # ScenarioRepository; pass it in so scenario_id reads work.
+        self.feature: Any = InMemoryFeatureRepository(self.scenario)
         self.feature_relationship: Any = InMemoryFeatureRelationshipRepository()
-        self.observation: Any = InMemoryObservationRepository()
+        self.observation: Any = InMemoryObservationRepository(self.scenario)
         self.indicator_catalog: Any = _PortPlaceholder(IndicatorCatalogRepository)
         self.indicator_result: Any = _PortPlaceholder(IndicatorResultRepository)
         self.report_catalog: Any = _PortPlaceholder(ReportCatalogRepository)
         self.report_run: Any = _PortPlaceholder(ReportRunRepository)
         self.serving: Any = _PortPlaceholder(ServingRepository)
-        self.scenario: Any = InMemoryScenarioRepository()
 
     @classmethod
     def port_names(cls) -> tuple[str, ...]:
