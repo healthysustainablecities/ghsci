@@ -65,6 +65,9 @@ def _synth_feature_row(delta: ScenarioDelta) -> FeatureRow:
     type_slug = p.get("type_slug") or delta.target_feature_type_slug
     if type_slug is None:
         raise ValueError("feature_add delta missing type_slug")
+    src_ref = p.get("source_record_ref")
+    if src_ref is None:
+        raise ValueError("feature_add delta missing required source_record_ref")
     now = datetime.now(UTC)
     return FeatureRow(
         id=FeatureId(p["id"]) if "id" in p else FeatureId(uuid4()),
@@ -74,7 +77,7 @@ def _synth_feature_row(delta: ScenarioDelta) -> FeatureRow:
         ingestion_run_id=IngestionRunId(p["ingestion_run_id"]),
         geometry_wkb_hex=p["geometry_wkb_hex"],
         name=p.get("name"),
-        source_record_ref=p.get("source_record_ref"),
+        source_record_ref=str(src_ref),
         attributes_json=dict(p.get("attributes_json") or {}),
         valid_from=p.get("valid_from") or now,
         valid_to=None,

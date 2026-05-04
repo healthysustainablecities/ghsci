@@ -11,16 +11,9 @@ two tiers:
   storage manager hands out a project-scoped handle keyed by
   ``project_id``.
 
-In M2 both tiers share the same in-memory bookkeeping (the placeholder
-ports raise ``NotImplementedError`` either way). M4 wires the DuckDB
-adapter and creates one DuckDB file per project under
-``data/projects/<project_id>/project.duckdb``.
-
-Placeholder ports are *type-aware*: each placeholder is built from a
-specific Protocol class, exposes exactly that Protocol's methods, and
-raises ``AttributeError`` for any name not declared on the Protocol.
-This means the contract-test suite cannot drift away from the Protocol
-surface without failing.
+As of M4 slice 7 every per-project port has a real adapter on both
+the in-memory and DuckDB backends. The DuckDB backend creates one
+DuckDB file per project under ``data/projects/<project_id>/project.duckdb``.
 """
 
 from __future__ import annotations
@@ -77,11 +70,7 @@ _GLOBAL_PORT_NAMES: tuple[str, ...] = ("project_config",)
 
 
 class MemoryProjectBackend:
-    """Per-project in-memory handle.
-
-    M2 ships only typed placeholders; per-port memory implementations
-    arrive in M5+.
-    """
+    """Per-project in-memory handle (all 15 ports real as of M4 slice 7)."""
 
     def __init__(self, project_id: ProjectId) -> None:
         self.project_id: ProjectId = project_id
