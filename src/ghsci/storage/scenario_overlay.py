@@ -428,13 +428,14 @@ def compute_scenario_closure(
                     if direction == "descendants"
                     else edge.parent_feature_id
                 )
-                if neighbor == source_feature_id:
+                if neighbor in visited:
+                    # Any revisit closes a cycle in the effective
+                    # graph — including downstream-only loops that
+                    # don't return to source_feature_id.
                     raise CycleDetectedError(
                         "scenario relationship overlay closes a cycle",
-                        context={"feature_id": str(source_feature_id)},
+                        context={"feature_id": str(neighbor)},
                     )
-                if neighbor in visited:
-                    continue
                 visited.add(neighbor)
                 # Synthesize a (source → neighbor) edge for the result.
                 out.append(
