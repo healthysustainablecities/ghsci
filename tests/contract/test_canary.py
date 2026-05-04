@@ -17,22 +17,31 @@ import pytest
 
 
 @pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
-def backend(request: pytest.FixtureRequest) -> Any:
-    """Parameterized backend fixture used by all Tier 3 contract tests.
-
-    M0 yields the bare backend kind name; M2 yields a fully-instantiated
-    StorageManager session; M4 wires the DuckDB adapter so contract
-    tests run against both backends.
-    """
+def backend(request: pytest.FixtureRequest, tmp_path: Any) -> Any:
+    """Parameterized backend fixture used by Tier 3 canary tests."""
     kind: str = request.param
     if kind == "memory":
         from ghsci.storage.memory import MemoryBackend
 
         yield MemoryBackend()
     elif kind == "duckdb":
-        # M0: DuckDB adapter does not exist yet; skip until M4.
-        # Tests that require a real backend filter on this skip.
-        pytest.skip("DuckDB adapter lands in M4")
+        from ghsci.settings import DeploymentConfig
+        from ghsci.storage.duckdb import DuckdbBackend
+
+        deployment = DeploymentConfig.model_validate(
+            {
+                "storage": {
+                    "data_dir": str(tmp_path),
+                    "global_db_path": str(tmp_path / "global.duckdb"),
+                    "project_db_dir": str(tmp_path / "projects"),
+                }
+            }
+        )
+        b = DuckdbBackend(deployment)
+        try:
+            yield b
+        finally:
+            b.close()
     else:  # pragma: no cover
         raise AssertionError(f"unknown backend: {kind}")
 
