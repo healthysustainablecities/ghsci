@@ -62,19 +62,19 @@ class DuckdbProjectBackend:
         # Per-project ports — slice 2-7 replace the placeholders with
         # real DuckDB-backed implementations. Until then the
         # placeholders preserve the M2 surface contract.
+        from ghsci.storage.duckdb.feature import DuckdbFeatureRepository
         from ghsci.storage.duckdb.feature_type import DuckdbFeatureTypeRepository
         from ghsci.storage.duckdb.file_asset import DuckdbFileAssetRepository
         from ghsci.storage.duckdb.ingestion_quarantine import (
             DuckdbIngestionQuarantineRepository,
         )
         from ghsci.storage.duckdb.ingestion_run import DuckdbIngestionRunRepository
+        from ghsci.storage.duckdb.observation import DuckdbObservationRepository
         from ghsci.storage.duckdb.source_catalog import DuckdbSourceCatalogRepository
         from ghsci.storage.interfaces import (
             FeatureRelationshipRepository,
-            FeatureRepository,
             IndicatorCatalogRepository,
             IndicatorResultRepository,
-            ObservationRepository,
             ReportCatalogRepository,
             ReportRunRepository,
             ScenarioRepository,
@@ -94,9 +94,9 @@ class DuckdbProjectBackend:
         self.ingestion_quarantine: Any = DuckdbIngestionQuarantineRepository(connection)
         self.file_asset: Any = DuckdbFileAssetRepository(connection)
         self.feature_type: Any = DuckdbFeatureTypeRepository(connection)
-        self.feature: Any = _PortPlaceholder(FeatureRepository)
+        self.feature: Any = DuckdbFeatureRepository(connection)
         self.feature_relationship: Any = _PortPlaceholder(FeatureRelationshipRepository)
-        self.observation: Any = _PortPlaceholder(ObservationRepository)
+        self.observation: Any = DuckdbObservationRepository(connection)
         self.indicator_catalog: Any = _PortPlaceholder(IndicatorCatalogRepository)
         self.indicator_result: Any = _PortPlaceholder(IndicatorResultRepository)
         self.report_catalog: Any = _PortPlaceholder(ReportCatalogRepository)
