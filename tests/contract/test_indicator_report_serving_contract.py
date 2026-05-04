@@ -489,6 +489,51 @@ def test_serving_indicator_results_baseline(project_backend: Any) -> None:
 
 
 @pytest.mark.contract
+def test_serving_indicator_results_pagination(project_backend: Any) -> None:
+    """Cursor + limit interaction (regression for slice-7 review bug:
+    LIMIT was applied before cursor slice, short-paging silently)."""
+    _seed_indicator(project_backend)
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    rs = project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp-pag",
+        code_version="test",
+    )
+    project_backend.indicator_result.write_indicator_results(
+        rs.id,
+        [
+            IndicatorResultRow(
+                result_set_id=rs.id,
+                feature_id=feat_id,
+                value_type="numeric",
+                value_numeric=10.0,
+                computed_at=datetime.now(UTC),
+            )
+        ],
+    )
+    project_backend.indicator_result.complete_result_set(
+        rs.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+
+    # limit=10 alone returns the row.
+    rows = project_backend.serving.list_current_indicator_results(
+        indicator_slug="pop_per_sqkm", limit=10
+    )
+    assert len(rows) == 1
+
+    # cursor past the only row returns empty.
+    rows = project_backend.serving.list_current_indicator_results(
+        indicator_slug="pop_per_sqkm", cursor=str(feat_id)
+    )
+    assert rows == []
+
+
+@pytest.mark.contract
 def test_serving_indicator_compare_baseline_vs_scenario(
     project_backend: Any,
 ) -> None:

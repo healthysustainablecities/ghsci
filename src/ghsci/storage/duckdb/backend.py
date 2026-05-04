@@ -42,15 +42,37 @@ def _resolve_project_path(deployment: DeploymentConfig, project_id: ProjectId) -
     return Path(deployment.storage.project_db_dir) / str(project_id) / "project.duckdb"
 
 
+_PROJECT_PORT_NAMES: tuple[str, ...] = (
+    "dataset_preset",
+    "source_catalog",
+    "ingestion_run",
+    "ingestion_quarantine",
+    "file_asset",
+    "feature_type",
+    "feature",
+    "feature_relationship",
+    "observation",
+    "indicator_catalog",
+    "indicator_result",
+    "report_catalog",
+    "report_run",
+    "serving",
+    "scenario",
+)
+
+
 class DuckdbProjectBackend:
     """Per-project DuckDB handle.
 
-    M4 ships ``project_config`` adapters; the remaining ports are still
-    typed placeholders that raise ``NotImplementedError`` until later
-    M4 slices fill them in. Each port is wired explicitly here so a
-    Protocol drift between this surface and ``ghsci.storage.interfaces``
-    fails the contract tests.
+    All 15 per-project ports ship real DuckDB adapters as of M4 slice 7.
+    Each port is wired explicitly so a Protocol drift between this
+    surface and ``ghsci.storage.interfaces`` fails the contract tests.
     """
+
+    @classmethod
+    def port_names(cls) -> tuple[str, ...]:
+        """v1 per-project port inventory (mirrors MemoryProjectBackend)."""
+        return _PROJECT_PORT_NAMES
 
     def __init__(
         self,
@@ -59,9 +81,6 @@ class DuckdbProjectBackend:
     ) -> None:
         self.project_id: ProjectId = project_id
         self._con: duckdb.DuckDBPyConnection = connection
-        # Per-project ports — slice 2-7 replace the placeholders with
-        # real DuckDB-backed implementations. Until then the
-        # placeholders preserve the M2 surface contract.
         from ghsci.storage.duckdb.feature import DuckdbFeatureRepository
         from ghsci.storage.duckdb.feature_relationship import (
             DuckdbFeatureRelationshipRepository,

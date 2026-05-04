@@ -1,8 +1,7 @@
 """Repository port Protocols (per docs/architecture/03_STORAGE_ABSTRACTION.md).
 
-M2 lands the full set; method bodies stay stub
-(``NotImplementedError``) until M4 ships the DuckDB adapter. The
-public surface here is the typed contract every backend implements.
+The public surface here is the typed contract every backend implements.
+M4 ships full memory + DuckDB adapters for all 16 ports.
 """
 
 from ghsci.storage.interfaces.dataset_preset import (
