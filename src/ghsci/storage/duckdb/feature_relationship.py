@@ -400,7 +400,12 @@ class DuckdbFeatureRelationshipRepository:
                 now=now,
             )
 
-        # Case 4: cross-product.
+        # Case 4: cross-product. The path stitches ancestor-of-parent,
+        # parent (last node of x_path), child (first node of y_path),
+        # and descendant-of-child. Both endpoints of the just-inserted
+        # (parent, child) edge must appear adjacent in the resulting
+        # path so _retire_closure_for_edge can match them on retirement
+        # — concatenate the two paths verbatim (no slicing).
         for x_anc, _x_desc, x_depth, x_path_json in ancestors_of_parent:
             x_path = json.loads(x_path_json)
             for _y_anc, y_desc, y_depth, y_path_json in descendants_of_child:
@@ -410,7 +415,7 @@ class DuckdbFeatureRelationshipRepository:
                     descendant=y_desc,
                     kind=kind,
                     depth=x_depth + 1 + y_depth,
-                    path=[*x_path, *y_path[1:]],
+                    path=[*x_path, *y_path],
                     scenario_id=str(scenario_id) if scenario_id else None,
                     now=now,
                 )
