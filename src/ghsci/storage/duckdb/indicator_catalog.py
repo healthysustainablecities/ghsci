@@ -151,6 +151,15 @@ class DuckdbIndicatorCatalogRepository:
 
         _detect_cycle(manifest.dependencies)
 
+        # Defensive: clear any dangling transaction on the connection.
+        # DuckDB raises if BEGIN runs while another transaction is
+        # active; an upstream caller's leaked BEGIN would otherwise
+        # corrupt this sync's atomicity contract.
+        try:
+            self._con.execute("ROLLBACK")
+        except duckdb.Error:
+            pass
+
         self._con.execute("BEGIN")
         try:
             self._con.execute("DELETE FROM curated.indicator_dependency")
