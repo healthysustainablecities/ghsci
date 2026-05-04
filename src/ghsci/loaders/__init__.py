@@ -24,8 +24,10 @@ M5 slice 1 ships the decorator + registry + types. Concrete loaders
 runner land in subsequent slices.
 """
 
+from ghsci.loaders.dag import topological_order
 from ghsci.loaders.decorator import LoaderSpec, source_loader
 from ghsci.loaders.registry import LoaderRegistry, loader_registry
+from ghsci.loaders.runner import LoaderRunner, LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
     ExpectationSet,
@@ -39,9 +41,12 @@ __all__ = [
     "ExpectationSet",
     "LoaderContext",
     "LoaderRegistry",
+    "LoaderRunResult",
+    "LoaderRunner",
     "LoaderSpec",
     "RawAsset",
     "StandardizedAsset",
     "loader_registry",
     "source_loader",
+    "topological_order",
 ]

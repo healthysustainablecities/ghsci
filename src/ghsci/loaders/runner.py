@@ -1,0 +1,234 @@
+"""Loader runner.
+
+Per ``docs/architecture/05_DATA_PIPELINE.md`` "Loader contract": the
+runner instantiates a loader, invokes its declared transformation
+steps in order, and applies any ``CuratedWriteBatch`` atomically to
+the project's per-project DB via ``apply_curated_write_batch``.
+
+Slice 2 ships the **derived-loader** path end-to-end: a loader with
+``provider="derived"`` declares ``derive(ctx, upstreams)
+-> CuratedWriteBatch`` and the runner invokes it with the upstream
+results dict. External-fetch loaders (``raw_fetch`` →
+``standardize_*`` → ``to_curated``) get a stubbed path here that
+slice 5 fills in when ``GhsPopLoader`` lands; until then the runner
+raises ``NotImplementedError`` if asked to run an external loader.
+
+Per-step ingestion_run lifecycle (one ``catalog.ingestion_run`` row
+per ``transformation_step``, with idempotency-key idempotency) is
+also a slice-5 follow-up — slice 2 emits one ingestion_run per
+loader invocation as a working approximation.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from ghsci.loaders.dag import topological_order
+from ghsci.loaders.decorator import LoaderSpec
+from ghsci.loaders.registry import LoaderRegistry, LoaderRegistryError
+from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    DataSourceId,
+    IngestionRunId,
+    ProjectId,
+    RunId,
+)
+
+
+class LoaderRunResult:
+    """Per-loader outcome of one runner invocation."""
+
+    def __init__(
+        self,
+        *,
+        loader_cls: type,
+        spec: LoaderSpec,
+        ingestion_run_id: IngestionRunId,
+        batch: CuratedWriteBatch,
+        applied: dict[str, list[Any]],
+    ) -> None:
+        self.loader_cls = loader_cls
+        self.spec = spec
+        self.ingestion_run_id = ingestion_run_id
+        self.batch = batch
+        self.applied = applied
+
+    def __repr__(self) -> str:  # pragma: no cover — debug
+        return (
+            f"<LoaderRunResult provider={self.spec.provider!r} "
+            f"role={self.spec.integration_role!r} "
+            f"features={len(self.applied['features'])} "
+            f"observations={len(self.applied['observations'])} "
+            f"relationships={len(self.applied['relationships'])}>"
+        )
+
+
+class LoaderRunner:
+    """Runs a topo-ordered chain of loaders against a project backend.
+
+    The runner is stateful per project apply: it accumulates upstream
+    results in memory so each derived loader's ``derive`` method
+    receives a ``upstreams`` dict keyed by ``integration_role``.
+    """
+
+    def __init__(
+        self,
+        *,
+        project_backend: Any,
+        project_id: ProjectId,
+        config_snapshot_id: ConfigSnapshotId,
+        orchestrator_run_id: RunId,
+        scratch_dir: Path,
+        code_version: str = "v1",
+        registry: LoaderRegistry | None = None,
+    ) -> None:
+        self._backend = project_backend
+        self._project_id = project_id
+        self._config_snapshot_id = config_snapshot_id
+        self._orchestrator_run_id = orchestrator_run_id
+        self._scratch_dir = scratch_dir
+        self._code_version = code_version
+        self._registry = registry
+
+    def run(
+        self,
+        loaders: list[type],
+        *,
+        sources: dict[str, DataSourceId] | None = None,
+    ) -> dict[str, LoaderRunResult]:
+        """Run ``loaders`` in topological order; return results keyed by
+        ``integration_role``.
+
+        ``sources`` maps integration_role → already-registered
+        ``DataSourceId``. Required for any loader that writes to
+        ``catalog.data_source`` rows; if a role is missing the runner
+        raises before invoking the loader. Slice-2-minimum: every
+        derived loader still needs a ``data_source`` row to anchor
+        its ingestion_run; in practice this is created up-front by
+        the apply path (slice 6).
+        """
+        sources = dict(sources or {})
+        ordered = topological_order(loaders, registry=self._registry)
+        results: dict[str, LoaderRunResult] = {}
+        for cls in ordered:
+            spec: LoaderSpec = cls.__loader_spec__  # type: ignore[attr-defined]
+            source_id = sources.get(spec.integration_role)
+            if source_id is None:
+                raise LoaderRegistryError(
+                    f"loader {spec.integration_role!r} requires a "
+                    "registered data_source; none provided in sources",
+                )
+
+            ingestion_run = self._open_ingestion_run(spec=spec, source_id=source_id)
+            ctx = self._build_context(
+                spec=spec,
+                source_id=source_id,
+                ingestion_run_id=ingestion_run.id,
+            )
+
+            try:
+                batch = self._invoke_loader(cls, spec, ctx, results)
+                applied = self._backend.apply_curated_write_batch(batch)
+                self._complete_ingestion_run(ingestion_run.id, status="succeeded")
+            except Exception:
+                self._complete_ingestion_run(ingestion_run.id, status="failed")
+                raise
+
+            results[spec.integration_role] = LoaderRunResult(
+                loader_cls=cls,
+                spec=spec,
+                ingestion_run_id=ingestion_run.id,
+                batch=batch,
+                applied=applied,
+            )
+        return results
+
+    # ---- internals --------------------------------------------------
+
+    def _open_ingestion_run(self, *, spec: LoaderSpec, source_id: DataSourceId) -> Any:
+        # One ingestion_run per loader invocation in slice 2; slice 5
+        # refines this to one per transformation_step.
+        idempotency_key = f"{spec.integration_role}:{uuid4().hex}"
+        return self._backend.ingestion_run.start_ingestion_run(
+            source_id=source_id,
+            orchestrator="loader_runner",
+            orchestrator_run_id=self._orchestrator_run_id,
+            transformation_step="|".join(spec.transformation_steps),
+            code_version=self._code_version,
+            idempotency_key=idempotency_key,
+            source_content_sha256=None,
+            parameters_json={},
+            config_snapshot_id=self._config_snapshot_id,
+        )
+
+    def _complete_ingestion_run(self, run_id: IngestionRunId, *, status: str) -> None:
+        self._backend.ingestion_run.complete_ingestion_run(
+            run_id,
+            status=status,
+            completed_at=datetime.now(UTC),
+        )
+
+    def _build_context(
+        self,
+        *,
+        spec: LoaderSpec,
+        source_id: DataSourceId,
+        ingestion_run_id: IngestionRunId,
+    ) -> LoaderContext:
+        role_dir = self._scratch_dir / spec.integration_role
+        return LoaderContext(
+            project_id=self._project_id,
+            source_id=source_id,
+            ingestion_run_id=ingestion_run_id,
+            config_snapshot_id=self._config_snapshot_id,
+            scenario_id=None,
+            raw_dir=role_dir / "raw",
+            standardized_dir=role_dir / "standardized",
+            work_dir=role_dir / "work",
+            params={},
+            started_at=datetime.now(UTC),
+        )
+
+    def _invoke_loader(
+        self,
+        cls: type,
+        spec: LoaderSpec,
+        ctx: LoaderContext,
+        results: dict[str, LoaderRunResult],
+    ) -> CuratedWriteBatch:
+        """Construct the loader instance and call its derive method.
+
+        Slice 2 supports the derived-loader contract:
+        ``loader.derive(ctx, upstreams) -> CuratedWriteBatch``.
+        External-fetch (raw_fetch → standardize → to_curated) lands
+        in slice 5.
+        """
+        instance = cls()
+        if spec.provider == "derived":
+            derive = getattr(instance, "derive", None)
+            if derive is None:
+                raise LoaderRegistryError(
+                    f"derived loader {spec.integration_role!r} must "
+                    "expose a derive(ctx, upstreams) method"
+                )
+            upstreams = {role: results[role] for role in spec.upstream_loaders}
+            batch = derive(ctx, upstreams)
+        else:
+            raise NotImplementedError(
+                "external-fetch loaders (provider != 'derived') are "
+                "stubbed in slice 2; slice 5 (GhsPopLoader) wires the "
+                "raw_fetch → standardize → to_curated chain"
+            )
+        if not isinstance(batch, CuratedWriteBatch):
+            raise LoaderRegistryError(
+                f"{cls.__name__}.derive must return a CuratedWriteBatch; "
+                f"got {type(batch).__name__}"
+            )
+        return batch
+
+
+__all__ = ["LoaderRunResult", "LoaderRunner"]
