@@ -57,18 +57,21 @@ def test_source_loader_external_requires_raw_fetch() -> None:
 
 
 @pytest.mark.decorator
-def test_source_loader_derived_requires_upstreams() -> None:
-    with pytest.raises(LoaderDefinitionError, match="upstream_loaders"):
+def test_source_loader_derived_allows_no_upstreams() -> None:
+    """RegionLoader-style: derived loader that reads project config
+    rather than another loader. ``upstream_loaders=[]`` is valid."""
 
-        @source_loader(
-            provider="derived",
-            integration_role="grid_cells",
-            upstream_loaders=[],  # empty
-            transformation_steps=["generate_grid"],
-            standardized_contract="vector_v1",
-        )
-        class _Loader:
-            pass
+    @source_loader(
+        provider="derived",
+        integration_role="region",
+        upstream_loaders=[],
+        transformation_steps=["derive"],
+        standardized_contract="vector_v1",
+    )
+    class _Loader:
+        pass
+
+    assert _Loader.__loader_spec__.upstream_loaders == []
 
 
 @pytest.mark.decorator

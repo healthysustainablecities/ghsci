@@ -107,14 +107,13 @@ class LoaderSpec(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _derived_requires_upstream(self) -> LoaderSpec:
-        if self.provider == "derived" and not self.upstream_loaders:
-            raise LoaderDefinitionError(
-                "provider='derived' requires non-empty upstream_loaders"
-            )
+    def _provider_consistency(self) -> LoaderSpec:
+        # External-fetch loaders must include the raw_fetch step per
+        # the Loader contract section. Derived loaders may have empty
+        # upstream_loaders — that's the "root" derived loader pattern
+        # used by RegionLoader (reads project config; no external
+        # fetch, no upstream loader).
         if self.provider != "derived" and "raw_fetch" not in self.transformation_steps:
-            # External-fetch loaders must include the raw_fetch step
-            # per the Loader contract section.
             raise LoaderDefinitionError(
                 "external-fetch loaders (provider != 'derived') must include "
                 "'raw_fetch' in transformation_steps"
