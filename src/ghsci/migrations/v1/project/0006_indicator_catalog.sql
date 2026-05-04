@@ -112,7 +112,10 @@ CREATE INDEX IF NOT EXISTS ix_result_set_task
 -- result_set_id and feature_id reference other tables; FK is omitted
 -- because DuckDB v1.x blocks UPDATE on a parent row whose PK is
 -- referenced by a child FK (even when the updated column is unrelated
--- to the FK). The relationship is enforced by application code.
+-- to the FK). Enforced by IndicatorResultRepository.write_indicator_results,
+-- which validates every feature_id against curated.feature inside the
+-- same transaction (atomic() in src/ghsci/storage/duckdb/transactions.py).
+-- See test_atomicity_contract.py::test_indicator_results_reject_unknown_feature_id.
 CREATE TABLE IF NOT EXISTS curated.indicator_result (
     id                  UUID     PRIMARY KEY,
     result_set_id       UUID     NOT NULL,

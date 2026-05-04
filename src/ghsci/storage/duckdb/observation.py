@@ -1,8 +1,10 @@
 """DuckDB-backed ``ObservationRepository``.
 
 Current-row uniqueness on ``(feature_id, attribute_key)`` enforced
-via repository-level read-modify-write under the per-project single-
-writer transaction.
+via repository-level read-modify-write. The retire-then-insert
+sequence runs inside ``ghsci.storage.duckdb.transactions.atomic()``
+so a partial failure rolls back rather than leaving an identity
+with no current row.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from uuid import uuid4
 
 import duckdb
 
+from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.ids import (
     DataSourceId,
     FeatureId,
@@ -82,41 +85,46 @@ class DuckdbObservationRepository:
     def bulk_upsert_current_observations(
         self, observations: Iterable[ObservationWrite]
     ) -> list[ObservationRow]:
+        writes = list(observations)
+        if not writes:
+            return []
+
         now = datetime.now(UTC)
         new_ids: list[str] = []
 
-        for write in observations:
-            self._con.execute(
-                "UPDATE curated.observation SET valid_to = ?, is_current = FALSE "
-                "WHERE feature_id = ? AND attribute_key = ? AND is_current = TRUE",
-                [now, str(write.feature_id), write.attribute_key],
-            )
+        with atomic(self._con):
+            for write in writes:
+                self._con.execute(
+                    "UPDATE curated.observation SET valid_to = ?, is_current = FALSE "
+                    "WHERE feature_id = ? AND attribute_key = ? AND is_current = TRUE",
+                    [now, str(write.feature_id), write.attribute_key],
+                )
 
-            new_id = uuid4()
-            new_ids.append(str(new_id))
-            self._con.execute(
-                f"INSERT INTO curated.observation ({_COLUMNS}) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, TRUE, ?)",
-                [
-                    str(new_id),
-                    str(write.feature_id),
-                    str(write.source_id),
-                    str(write.ingestion_run_id),
-                    write.attribute_key,
-                    write.value_type,
-                    write.value_numeric,
-                    write.value_text,
-                    json.dumps(write.value_json)
-                    if write.value_json is not None
-                    else None,
-                    write.unit,
-                    write.quality_flag,
-                    write.confidence,
-                    json.dumps(write.lineage_json or {}),
-                    write.valid_from,
-                    now,
-                ],
-            )
+                new_id = uuid4()
+                new_ids.append(str(new_id))
+                self._con.execute(
+                    f"INSERT INTO curated.observation ({_COLUMNS}) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, TRUE, ?)",
+                    [
+                        str(new_id),
+                        str(write.feature_id),
+                        str(write.source_id),
+                        str(write.ingestion_run_id),
+                        write.attribute_key,
+                        write.value_type,
+                        write.value_numeric,
+                        write.value_text,
+                        json.dumps(write.value_json)
+                        if write.value_json is not None
+                        else None,
+                        write.unit,
+                        write.quality_flag,
+                        write.confidence,
+                        json.dumps(write.lineage_json or {}),
+                        write.valid_from,
+                        now,
+                    ],
+                )
 
         if not new_ids:
             return []

@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import duckdb
 
+from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import (
     ConfigSnapshotId,
@@ -81,12 +82,7 @@ class DuckdbReportCatalogRepository:
 
     def sync(self, definitions: list[ReportDefinitionRow]) -> None:
         now = datetime.now(UTC)
-        try:
-            self._con.execute("ROLLBACK")
-        except duckdb.Error:
-            pass
-        self._con.execute("BEGIN")
-        try:
+        with atomic(self._con):
             self._con.execute("DELETE FROM curated.report_definition")
             for d in definitions:
                 self._con.execute(
@@ -104,10 +100,6 @@ class DuckdbReportCatalogRepository:
                         now,
                     ],
                 )
-            self._con.execute("COMMIT")
-        except Exception:
-            self._con.execute("ROLLBACK")
-            raise
 
     def list_active(self) -> list[ReportDefinitionRow]:
         rows = self._con.execute(

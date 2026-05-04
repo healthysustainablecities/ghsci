@@ -88,7 +88,9 @@ class MemoryProjectBackend:
         self.feature_relationship._bind_scenarios(self.scenario)  # noqa: SLF001
         self.observation: Any = InMemoryObservationRepository(self.scenario)
         self.indicator_catalog: Any = InMemoryIndicatorCatalogRepository()
-        self.indicator_result: Any = InMemoryIndicatorResultRepository(self.scenario)
+        self.indicator_result: Any = InMemoryIndicatorResultRepository(
+            self.scenario, features=self.feature
+        )
         self.report_catalog: Any = InMemoryReportCatalogRepository()
         self.report_run: Any = InMemoryReportRunRepository()
         self.serving: Any = InMemoryServingRepository(
