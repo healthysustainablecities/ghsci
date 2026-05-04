@@ -157,28 +157,43 @@ class DuckdbIndicatorResultRepository:
         if existing is None:
             raise NotFoundError(str(result_set_id))
 
+        # Wrap the bulk insert so a constraint violation on row N
+        # rolls back rows 0..N-1 instead of leaving them orphaned
+        # under a never-completable result_set.
+        try:
+            self._con.execute("ROLLBACK")
+        except duckdb.Error:
+            pass
+        self._con.execute("BEGIN")
         count = 0
-        for row in rows:
-            self._con.execute(
-                f"INSERT INTO curated.indicator_result ({_RESULT_COLUMNS}) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [
-                    str(uuid4()),
-                    str(result_set_id),
-                    str(row.feature_id),
-                    row.value_type,
-                    row.value_numeric,
-                    row.value_text,
-                    json.dumps(row.value_json) if row.value_json is not None else None,
-                    row.unit,
-                    row.quality_flag,
-                    row.confidence,
-                    row.status,
-                    json.dumps(row.lineage_json or {}),
-                    row.computed_at,
-                ],
-            )
-            count += 1
+        try:
+            for row in rows:
+                self._con.execute(
+                    f"INSERT INTO curated.indicator_result ({_RESULT_COLUMNS}) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        str(uuid4()),
+                        str(result_set_id),
+                        str(row.feature_id),
+                        row.value_type,
+                        row.value_numeric,
+                        row.value_text,
+                        json.dumps(row.value_json)
+                        if row.value_json is not None
+                        else None,
+                        row.unit,
+                        row.quality_flag,
+                        row.confidence,
+                        row.status,
+                        json.dumps(row.lineage_json or {}),
+                        row.computed_at,
+                    ],
+                )
+                count += 1
+            self._con.execute("COMMIT")
+        except Exception:
+            self._con.execute("ROLLBACK")
+            raise
         return count
 
     def complete_result_set(

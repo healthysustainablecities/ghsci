@@ -77,6 +77,9 @@ class DuckdbServingRepository:
         limit: int | None = None,
         cursor: str | None = None,
     ) -> list[ServingIndicatorResultRow]:
+        # Cursor + limit applied in Python after the fetch so that the
+        # ``cursor`` slice doesn't truncate a SQL-LIMIT'd page (which
+        # would short-page or empty-page the result silently).
         if scenario_id is None:
             sql = (
                 "SELECT feature_id, indicator_slug, result_set_id, "
@@ -97,9 +100,6 @@ class DuckdbServingRepository:
                 "ORDER BY computed_at, feature_id"
             )
             params = [indicator_slug, str(scenario_id)]
-
-        if limit is not None:
-            sql += f" LIMIT {int(limit)}"
 
         rows = self._con.execute(sql, params).fetchall()
         out = [
@@ -123,6 +123,8 @@ class DuckdbServingRepository:
                     break
             else:
                 return []
+        if limit is not None:
+            out = out[: int(limit)]
         return out
 
     def list_indicator_compare(
@@ -133,6 +135,7 @@ class DuckdbServingRepository:
         limit: int | None = None,
         cursor: str | None = None,
     ) -> list[ServingComparisonRow]:
+        # Cursor + limit applied in Python (see list_current_indicator_results).
         sql = (
             "SELECT feature_id, indicator_slug, scenario_id, "
             "       baseline_value_numeric, scenario_value_numeric, "
@@ -142,8 +145,6 @@ class DuckdbServingRepository:
             "ORDER BY feature_id"
         )
         params: list[Any] = [indicator_slug, str(scenario_id)]
-        if limit is not None:
-            sql += f" LIMIT {int(limit)}"
         rows = self._con.execute(sql, params).fetchall()
         out = [
             ServingComparisonRow(
@@ -169,6 +170,8 @@ class DuckdbServingRepository:
                     break
             else:
                 return []
+        if limit is not None:
+            out = out[: int(limit)]
         return out
 
 

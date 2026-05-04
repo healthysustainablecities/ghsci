@@ -345,6 +345,74 @@ def test_report_catalog_round_trips(project_backend: Any) -> None:
 
 
 @pytest.mark.contract
+def test_indicator_result_quality_flag_null_path(project_backend: Any) -> None:
+    """``quality_flag='null'`` exempts the row from the value-column-
+    union check; verify both backends accept it."""
+    _seed_indicator(project_backend)
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    rs = project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp-null",
+        code_version="test",
+    )
+    project_backend.indicator_result.write_indicator_results(
+        rs.id,
+        [
+            IndicatorResultRow(
+                result_set_id=rs.id,
+                feature_id=feat_id,
+                value_type="numeric",
+                quality_flag="null",
+                computed_at=datetime.now(UTC),
+            )
+        ],
+    )
+    rows = project_backend.indicator_result.list_results(rs.id)
+    assert len(rows) == 1
+    assert rows[0].quality_flag == "null"
+    assert rows[0].value_numeric is None
+
+
+@pytest.mark.contract
+def test_report_run_with_output_asset_id(project_backend: Any) -> None:
+    """complete_report_run accepts and round-trips output_asset_id."""
+    from ghsci.storage.ids import FileAssetId
+
+    project_backend.report_catalog.sync(
+        [
+            ReportDefinitionRow(
+                slug="policy",
+                name="Policy",
+                output_kind="pdf",
+                languages_supported=["en"],
+                synced_at=datetime.now(UTC),
+            )
+        ]
+    )
+    run = project_backend.report_run.open_report_run(
+        report_slug="policy",
+        task_id=TaskId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        language="en",
+        parameters_json={},
+    )
+    asset_id = FileAssetId(uuid4())
+    completed = project_backend.report_run.complete_report_run(
+        run.id,
+        status="succeeded",
+        completed_at=datetime.now(UTC),
+        output_asset_id=asset_id,
+    )
+    assert completed.output_asset_id == asset_id
+    assert project_backend.report_run.get(run.id).output_asset_id == asset_id
+
+
+@pytest.mark.contract
 def test_report_run_lifecycle(project_backend: Any) -> None:
     project_backend.report_catalog.sync(
         [

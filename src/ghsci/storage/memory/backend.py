@@ -25,7 +25,6 @@ surface without failing.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Any
 
 from ghsci.storage.ids import ProjectId
@@ -53,51 +52,6 @@ from ghsci.storage.memory.report import (
 from ghsci.storage.memory.scenario import InMemoryScenarioRepository
 from ghsci.storage.memory.serving import InMemoryServingRepository
 from ghsci.storage.memory.source_catalog import InMemorySourceCatalogRepository
-
-
-def _protocol_methods(protocol_cls: type) -> tuple[str, ...]:
-    """Public callable members declared on the Protocol body."""
-    return tuple(
-        sorted(
-            name
-            for name, member in vars(protocol_cls).items()
-            if not name.startswith("_") and callable(member)
-        )
-    )
-
-
-class _PortPlaceholder:
-    """Type-aware placeholder for one repository port.
-
-    Built from a Protocol class; pre-populates one bound-method
-    attribute per Protocol method. Each method raises
-    ``NotImplementedError`` with a milestone hint. Access to a name
-    that isn't declared on the Protocol raises ``AttributeError`` —
-    the architecture's source of truth for the surface is the
-    Protocol, not the placeholder.
-    """
-
-    _milestone: str = "M4 (DuckDB adapter) / per-port memory impl in M5+"
-
-    def __init__(self, protocol_cls: type) -> None:
-        self._port_name: str = protocol_cls.__name__
-        self._methods: tuple[str, ...] = _protocol_methods(protocol_cls)
-        for method_name in self._methods:
-            setattr(self, method_name, self._make_method(method_name))
-
-    def _make_method(self, method_name: str) -> Callable[..., Any]:
-        port = self._port_name
-        milestone = self._milestone
-
-        def _not_implemented(*args: Any, **kwargs: Any) -> Any:
-            raise NotImplementedError(
-                f"{port}.{method_name} is unimplemented in MemoryBackend. "
-                f"M2 ships the typed Protocol shape; {milestone}."
-            )
-
-        _not_implemented.__name__ = method_name
-        return _not_implemented
-
 
 # Per-project ports listed in 03_STORAGE_ABSTRACTION.md "Repository
 # ports". These all live behind the per-project backend handle.

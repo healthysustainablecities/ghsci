@@ -81,6 +81,10 @@ class DuckdbReportCatalogRepository:
 
     def sync(self, definitions: list[ReportDefinitionRow]) -> None:
         now = datetime.now(UTC)
+        try:
+            self._con.execute("ROLLBACK")
+        except duckdb.Error:
+            pass
         self._con.execute("BEGIN")
         try:
             self._con.execute("DELETE FROM curated.report_definition")
