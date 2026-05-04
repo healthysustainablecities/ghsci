@@ -97,9 +97,12 @@ class DuckdbProjectBackend:
         self.file_asset: Any = DuckdbFileAssetRepository(connection)
         self.feature_type: Any = DuckdbFeatureTypeRepository(connection)
         self.scenario: Any = DuckdbScenarioRepository(connection)
-        # Feature + Observation overlay reads need ScenarioRepository.
+        # Feature + Observation + FeatureRelationship overlay reads
+        # need ScenarioRepository.
         self.feature: Any = DuckdbFeatureRepository(connection, self.scenario)
-        self.feature_relationship: Any = DuckdbFeatureRelationshipRepository(connection)
+        self.feature_relationship: Any = DuckdbFeatureRelationshipRepository(
+            connection, self.scenario
+        )
         self.observation: Any = DuckdbObservationRepository(connection, self.scenario)
         self.indicator_catalog: Any = _PortPlaceholder(IndicatorCatalogRepository)
         self.indicator_result: Any = _PortPlaceholder(IndicatorResultRepository)

@@ -22,7 +22,8 @@ in-memory and DuckDB feature/observation repositories call into here.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from uuid import uuid4
+from typing import Any
+from uuid import UUID, uuid4
 
 from ghsci.storage.ids import (
     DataSourceId,
@@ -30,9 +31,15 @@ from ghsci.storage.ids import (
     FeatureTypeId,
     IngestionRunId,
     ObservationId,
+    RelationshipId,
     ScenarioId,
 )
 from ghsci.storage.interfaces.feature import FeatureRow
+from ghsci.storage.interfaces.feature_relationship import (
+    RelationshipKind,
+    RelationshipMetric,
+    RelationshipRow,
+)
 from ghsci.storage.interfaces.observation import ObservationRow
 from ghsci.storage.interfaces.scenario import ScenarioDelta, ScenarioRepository
 
@@ -233,8 +240,239 @@ def apply_observation_overlay(
     return list(baseline_by_key.values())
 
 
+# ---- Relationship overlay (slice 6c) ---------------------------------
+#
+# A relationship is identified at scenario-overlay time by the tuple
+# ``(parent, child, kind, metric)`` — metric distinguishes proximity
+# rows (containment metric is always None). ``relationship_add``
+# synthesizes a new ``RelationshipRow`` from the delta payload;
+# ``relationship_remove`` filters baseline rows by tuple match.
+#
+# For closure (descendants/ancestors), we recompute over the *effective*
+# edge set in Python (BFS) rather than walking the baseline closure
+# table — the closure table is tagged with ``scenario_id IS NULL``
+# rows only; scenario-touched closure is always derived on read.
+
+_RelKey = tuple[FeatureId, FeatureId, RelationshipKind, RelationshipMetric | None]
+
+
+def _as_feature_id(v: Any) -> FeatureId:
+    """Normalize string/UUID values to a UUID-backed FeatureId so key
+    tuples compare equal across delta payloads (often serialized as
+    str) and baseline rows (always UUID)."""
+    if isinstance(v, UUID):
+        return FeatureId(v)
+    return FeatureId(UUID(v))
+
+
+def _delta_rel_key(payload: dict[str, Any]) -> _RelKey:
+    return (
+        _as_feature_id(payload["parent_feature_id"]),
+        _as_feature_id(payload["child_feature_id"]),
+        payload["relationship_kind"],
+        payload.get("relationship_metric"),
+    )
+
+
+def _synth_relationship_row(
+    delta: ScenarioDelta, *, scenario_id: ScenarioId
+) -> RelationshipRow:
+    """Build a ``RelationshipRow`` from a ``relationship_add`` delta.
+
+    Payload contract: ``parent_feature_id``, ``child_feature_id``,
+    ``relationship_kind`` required; ``relationship_metric`` /
+    ``distance_m`` optional. ``derived_from_ingestion_run_id`` falls
+    back to ``delta.derived_from_ingestion_run_id`` then a fresh UUID.
+    """
+    p = delta.payload_json
+    now = datetime.now(UTC)
+    run_id_raw = p.get("derived_from_ingestion_run_id") or (
+        delta.derived_from_ingestion_run_id
+        if delta.derived_from_ingestion_run_id is not None
+        else uuid4()
+    )
+    return RelationshipRow(
+        id=RelationshipId(uuid4()),
+        parent_feature_id=_as_feature_id(p["parent_feature_id"]),
+        child_feature_id=_as_feature_id(p["child_feature_id"]),
+        relationship_kind=p["relationship_kind"],
+        relationship_metric=p.get("relationship_metric"),
+        distance_m=p.get("distance_m"),
+        derived_from_ingestion_run_id=IngestionRunId(run_id_raw),
+        scenario_id=scenario_id,
+        is_removal=False,
+        metadata_json=dict(p.get("metadata_json") or {}),
+        valid_from=p.get("valid_from") or now,
+        valid_to=None,
+        is_current=True,
+        created_at=now,
+    )
+
+
+def _collect_relationship_overlay(
+    scenarios: ScenarioRepository,
+    scenario_id: ScenarioId,
+    relationship_kind: RelationshipKind,
+) -> tuple[set[_RelKey], list[RelationshipRow]]:
+    """Walk the chain root-to-leaf, accumulating removed keys + added rows.
+
+    A leaf-side ``relationship_add`` of an edge already in ``removed``
+    re-inserts it (and clears the removal). A leaf-side
+    ``relationship_remove`` drops any matching prior add and adds the
+    key to ``removed``.
+    """
+    chain = _resolved_chain_root_to_leaf(scenarios, scenario_id)
+    removed: set[_RelKey] = set()
+    added_by_key: dict[_RelKey, RelationshipRow] = {}
+
+    for sid in chain:
+        for delta in scenarios.list_deltas(sid):
+            if delta.delta_kind not in ("relationship_add", "relationship_remove"):
+                continue
+            payload = delta.payload_json
+            kind = payload.get("relationship_kind")
+            if kind != relationship_kind:
+                continue
+            key = _delta_rel_key(payload)
+            if delta.delta_kind == "relationship_remove":
+                removed.add(key)
+                added_by_key.pop(key, None)
+            else:  # relationship_add
+                added_by_key[key] = _synth_relationship_row(delta, scenario_id=sid)
+                removed.discard(key)
+
+    return removed, list(added_by_key.values())
+
+
+def apply_relationship_overlay(
+    *,
+    baseline: list[RelationshipRow],
+    scenarios: ScenarioRepository,
+    scenario_id: ScenarioId,
+    relationship_kind: RelationshipKind,
+) -> list[RelationshipRow]:
+    """Effective relationship set under the scenario chain.
+
+    Callers pass the full set of *baseline current* rows for the kind;
+    method-specific filters (parent_feature_id, distance_m, etc.) are
+    applied by the caller after this returns.
+    """
+    removed, added = _collect_relationship_overlay(
+        scenarios, scenario_id, relationship_kind
+    )
+
+    out: list[RelationshipRow] = []
+    for r in baseline:
+        key: _RelKey = (
+            r.parent_feature_id,
+            r.child_feature_id,
+            r.relationship_kind,
+            r.relationship_metric,
+        )
+        if key not in removed:
+            out.append(r)
+    out.extend(added)
+    return out
+
+
+def compute_scenario_closure(
+    *,
+    baseline: list[RelationshipRow],
+    scenarios: ScenarioRepository,
+    scenario_id: ScenarioId,
+    relationship_kind: RelationshipKind,
+    source_feature_id: FeatureId,
+    direction: str,  # "descendants" or "ancestors"
+    max_depth: int | None = None,
+) -> list[RelationshipRow]:
+    """BFS over the effective edge set under the scenario chain.
+
+    Detects cycles and raises ``CycleDetectedError`` (deferred import
+    to avoid a cycle of imports).
+
+    Returns one synthesized ``RelationshipRow`` per (source, reachable)
+    edge with ``relationship_kind``. Depth is the BFS distance from
+    ``source_feature_id``; ``max_depth`` caps the walk inclusively.
+    """
+    from ghsci.storage.errors import CycleDetectedError
+
+    effective = apply_relationship_overlay(
+        baseline=baseline,
+        scenarios=scenarios,
+        scenario_id=scenario_id,
+        relationship_kind=relationship_kind,
+    )
+
+    # Build adjacency.
+    adj: dict[FeatureId, list[RelationshipRow]] = {}
+    for r in effective:
+        if direction == "descendants":
+            adj.setdefault(r.parent_feature_id, []).append(r)
+        else:  # ancestors
+            adj.setdefault(r.child_feature_id, []).append(r)
+
+    # BFS. Depth tracking: each layer is +1 step.
+    out: list[RelationshipRow] = []
+    visited: set[FeatureId] = {source_feature_id}
+    frontier: list[FeatureId] = [source_feature_id]
+    depth = 0
+    while frontier:
+        depth += 1
+        if max_depth is not None and depth > max_depth:
+            break
+        next_frontier: list[FeatureId] = []
+        for node in frontier:
+            for edge in adj.get(node, []):
+                neighbor = (
+                    edge.child_feature_id
+                    if direction == "descendants"
+                    else edge.parent_feature_id
+                )
+                if neighbor == source_feature_id:
+                    raise CycleDetectedError(
+                        "scenario relationship overlay closes a cycle",
+                        context={"feature_id": str(source_feature_id)},
+                    )
+                if neighbor in visited:
+                    continue
+                visited.add(neighbor)
+                # Synthesize a (source → neighbor) edge for the result.
+                out.append(
+                    RelationshipRow(
+                        id=RelationshipId(uuid4()),
+                        parent_feature_id=(
+                            source_feature_id
+                            if direction == "descendants"
+                            else neighbor
+                        ),
+                        child_feature_id=(
+                            neighbor
+                            if direction == "descendants"
+                            else source_feature_id
+                        ),
+                        relationship_kind=relationship_kind,
+                        relationship_metric=None,
+                        distance_m=None,
+                        derived_from_ingestion_run_id=edge.derived_from_ingestion_run_id,
+                        scenario_id=scenario_id,
+                        is_removal=False,
+                        metadata_json={},
+                        valid_from=edge.valid_from,
+                        valid_to=None,
+                        is_current=True,
+                        created_at=edge.created_at,
+                    )
+                )
+                next_frontier.append(neighbor)
+        frontier = next_frontier
+
+    return out
+
+
 __all__ = [
     "apply_feature_get_overlay",
     "apply_feature_overlay",
     "apply_observation_overlay",
+    "apply_relationship_overlay",
+    "compute_scenario_closure",
 ]

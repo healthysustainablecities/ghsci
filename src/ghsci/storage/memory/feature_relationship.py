@@ -48,6 +48,11 @@ from ghsci.storage.interfaces.feature_relationship import (
     RelationshipRow,
     RelationshipWrite,
 )
+from ghsci.storage.interfaces.scenario import ScenarioRepository
+from ghsci.storage.scenario_overlay import (
+    apply_relationship_overlay,
+    compute_scenario_closure,
+)
 
 
 @dataclass
@@ -82,6 +87,21 @@ def _is_transitive(kind: RelationshipKind) -> bool:
 class InMemoryFeatureRelationshipRepository:
     _rows: dict[RelationshipId, RelationshipRow] = field(default_factory=dict)
     _closure: dict[UUID, _ClosureEntry] = field(default_factory=dict)
+    _scenarios: ScenarioRepository | None = None
+
+    def _bind_scenarios(self, scenarios: ScenarioRepository) -> None:
+        self._scenarios = scenarios
+
+    def _baseline_current_of_kind(
+        self, relationship_kind: RelationshipKind
+    ) -> list[RelationshipRow]:
+        return [
+            r
+            for r in self._rows.values()
+            if r.is_current
+            and r.relationship_kind == relationship_kind
+            and r.scenario_id is None
+        ]
 
     # ---- Write path -------------------------------------------------
 
@@ -122,19 +142,24 @@ class InMemoryFeatureRelationshipRepository:
         child_type_slug: str | None = None,
         scenario_id: ScenarioId | None = None,
     ) -> list[RelationshipRow]:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario overlay on FeatureRelationship reads is deferred to a dedicated slice (closure-under-scenario is the trickiest piece in M4 per the roadmap). Slice 6 ships overlay on Feature + Observation; relationship overlay lands separately."
-            )
         del child_type_slug
-        return [
-            r
-            for r in self._rows.values()
-            if r.is_current
-            and r.parent_feature_id == parent_feature_id
-            and r.relationship_kind == relationship_kind
-            and r.scenario_id is None
-        ]
+        if scenario_id is None:
+            return [
+                r
+                for r in self._rows.values()
+                if r.is_current
+                and r.parent_feature_id == parent_feature_id
+                and r.relationship_kind == relationship_kind
+                and r.scenario_id is None
+            ]
+        assert self._scenarios is not None, "scenario repo not bound"
+        effective = apply_relationship_overlay(
+            baseline=self._baseline_current_of_kind(relationship_kind),
+            scenarios=self._scenarios,
+            scenario_id=scenario_id,
+            relationship_kind=relationship_kind,
+        )
+        return [r for r in effective if r.parent_feature_id == parent_feature_id]
 
     def list_parent_of(
         self,
@@ -143,18 +168,26 @@ class InMemoryFeatureRelationshipRepository:
         relationship_kind: RelationshipKind,
         scenario_id: ScenarioId | None = None,
     ) -> RelationshipRow | None:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario overlay on FeatureRelationship reads is deferred to a dedicated slice (closure-under-scenario is the trickiest piece in M4 per the roadmap). Slice 6 ships overlay on Feature + Observation; relationship overlay lands separately."
-            )
-        for row in self._rows.values():
-            if (
-                row.is_current
-                and row.child_feature_id == child_feature_id
-                and row.relationship_kind == relationship_kind
-                and row.scenario_id is None
-            ):
-                return row
+        if scenario_id is None:
+            for row in self._rows.values():
+                if (
+                    row.is_current
+                    and row.child_feature_id == child_feature_id
+                    and row.relationship_kind == relationship_kind
+                    and row.scenario_id is None
+                ):
+                    return row
+            return None
+        assert self._scenarios is not None, "scenario repo not bound"
+        effective = apply_relationship_overlay(
+            baseline=self._baseline_current_of_kind(relationship_kind),
+            scenarios=self._scenarios,
+            scenario_id=scenario_id,
+            relationship_kind=relationship_kind,
+        )
+        for r in effective:
+            if r.child_feature_id == child_feature_id:
+                return r
         return None
 
     # ---- Transitive (closure-backed) reads -------------------------
@@ -168,18 +201,26 @@ class InMemoryFeatureRelationshipRepository:
         descendant_type_slug: str | None = None,
         scenario_id: ScenarioId | None = None,
     ) -> list[RelationshipRow]:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario overlay on FeatureRelationship reads is deferred to a dedicated slice (closure-under-scenario is the trickiest piece in M4 per the roadmap). Slice 6 ships overlay on Feature + Observation; relationship overlay lands separately."
-            )
         del descendant_type_slug
 
         if not _is_transitive(relationship_kind):
             return []
 
-        return self._render_closure(
+        if scenario_id is None:
+            return self._render_closure(
+                relationship_kind=relationship_kind,
+                ancestor_id=ancestor_feature_id,
+                max_depth=max_depth,
+            )
+
+        assert self._scenarios is not None, "scenario repo not bound"
+        return compute_scenario_closure(
+            baseline=self._baseline_current_of_kind(relationship_kind),
+            scenarios=self._scenarios,
+            scenario_id=scenario_id,
             relationship_kind=relationship_kind,
-            ancestor_id=ancestor_feature_id,
+            source_feature_id=ancestor_feature_id,
+            direction="descendants",
             max_depth=max_depth,
         )
 
@@ -191,17 +232,24 @@ class InMemoryFeatureRelationshipRepository:
         max_depth: int | None = None,
         scenario_id: ScenarioId | None = None,
     ) -> list[RelationshipRow]:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario overlay on FeatureRelationship reads is deferred to a dedicated slice (closure-under-scenario is the trickiest piece in M4 per the roadmap). Slice 6 ships overlay on Feature + Observation; relationship overlay lands separately."
-            )
-
         if not _is_transitive(relationship_kind):
             return []
 
-        return self._render_closure(
+        if scenario_id is None:
+            return self._render_closure(
+                relationship_kind=relationship_kind,
+                descendant_id=descendant_feature_id,
+                max_depth=max_depth,
+            )
+
+        assert self._scenarios is not None, "scenario repo not bound"
+        return compute_scenario_closure(
+            baseline=self._baseline_current_of_kind(relationship_kind),
+            scenarios=self._scenarios,
+            scenario_id=scenario_id,
             relationship_kind=relationship_kind,
-            descendant_id=descendant_feature_id,
+            source_feature_id=descendant_feature_id,
+            direction="ancestors",
             max_depth=max_depth,
         )
 
@@ -217,21 +265,33 @@ class InMemoryFeatureRelationshipRepository:
         target_type_slug: str | None = None,
         scenario_id: ScenarioId | None = None,
     ) -> list[RelationshipRow]:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario overlay on FeatureRelationship reads is deferred to a dedicated slice (closure-under-scenario is the trickiest piece in M4 per the roadmap). Slice 6 ships overlay on Feature + Observation; relationship overlay lands separately."
-            )
         del target_type_slug
+        if scenario_id is None:
+            return [
+                r
+                for r in self._rows.values()
+                if r.is_current
+                and r.parent_feature_id == source_feature_id
+                and r.relationship_kind == relationship_kind
+                and r.relationship_metric == relationship_metric
+                and r.distance_m is not None
+                and r.distance_m <= max_distance_m
+                and r.scenario_id is None
+            ]
+        assert self._scenarios is not None, "scenario repo not bound"
+        effective = apply_relationship_overlay(
+            baseline=self._baseline_current_of_kind(relationship_kind),
+            scenarios=self._scenarios,
+            scenario_id=scenario_id,
+            relationship_kind=relationship_kind,
+        )
         return [
             r
-            for r in self._rows.values()
-            if r.is_current
-            and r.parent_feature_id == source_feature_id
-            and r.relationship_kind == relationship_kind
+            for r in effective
+            if r.parent_feature_id == source_feature_id
             and r.relationship_metric == relationship_metric
             and r.distance_m is not None
             and r.distance_m <= max_distance_m
-            and r.scenario_id is None
         ]
 
     def list_relationships_by_kind(
@@ -241,18 +301,22 @@ class InMemoryFeatureRelationshipRepository:
         child_type_slug: str,
         scenario_id: ScenarioId | None = None,
     ) -> list[RelationshipRow]:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario overlay on FeatureRelationship reads is deferred to a dedicated slice (closure-under-scenario is the trickiest piece in M4 per the roadmap). Slice 6 ships overlay on Feature + Observation; relationship overlay lands separately."
-            )
         del child_type_slug
-        return [
-            r
-            for r in self._rows.values()
-            if r.is_current
-            and r.relationship_kind == relationship_kind
-            and r.scenario_id is None
-        ]
+        if scenario_id is None:
+            return [
+                r
+                for r in self._rows.values()
+                if r.is_current
+                and r.relationship_kind == relationship_kind
+                and r.scenario_id is None
+            ]
+        assert self._scenarios is not None, "scenario repo not bound"
+        return apply_relationship_overlay(
+            baseline=self._baseline_current_of_kind(relationship_kind),
+            scenarios=self._scenarios,
+            scenario_id=scenario_id,
+            relationship_kind=relationship_kind,
+        )
 
     # ---- Internal write helpers ------------------------------------
 

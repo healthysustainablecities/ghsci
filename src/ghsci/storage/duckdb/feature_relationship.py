@@ -34,6 +34,11 @@ from ghsci.storage.interfaces.feature_relationship import (
     RelationshipRow,
     RelationshipWrite,
 )
+from ghsci.storage.interfaces.scenario import ScenarioRepository
+from ghsci.storage.scenario_overlay import (
+    apply_relationship_overlay,
+    compute_scenario_closure,
+)
 
 _TRANSITIVE_KINDS: frozenset[RelationshipKind] = frozenset({"spatial_containment"})
 
@@ -109,8 +114,24 @@ def _is_transitive(kind: RelationshipKind) -> bool:
 
 
 class DuckdbFeatureRelationshipRepository:
-    def __init__(self, connection: duckdb.DuckDBPyConnection) -> None:
+    def __init__(
+        self,
+        connection: duckdb.DuckDBPyConnection,
+        scenarios: ScenarioRepository | None = None,
+    ) -> None:
         self._con = connection
+        self._scenarios: ScenarioRepository | None = scenarios
+
+    def _baseline_current_of_kind(
+        self, relationship_kind: RelationshipKind
+    ) -> list[RelationshipRow]:
+        rows = self._con.execute(
+            f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
+            "WHERE is_current = TRUE AND scenario_id IS NULL "
+            "AND relationship_kind = ?",
+            [relationship_kind],
+        ).fetchall()
+        return [_row_from_tuple(r) for r in rows]
 
     # ---- Write path -------------------------------------------------
 
@@ -470,18 +491,23 @@ class DuckdbFeatureRelationshipRepository:
         child_type_slug: str | None = None,
         scenario_id: ScenarioId | None = None,
     ) -> list[RelationshipRow]:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario overlay on FeatureRelationship reads is deferred to a dedicated slice (closure-under-scenario is the trickiest piece in M4 per the roadmap). Slice 6 ships overlay on Feature + Observation; relationship overlay lands separately."
-            )
         del child_type_slug
-        rows = self._con.execute(
-            f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
-            "WHERE is_current = TRUE AND scenario_id IS NULL "
-            "AND parent_feature_id = ? AND relationship_kind = ?",
-            [str(parent_feature_id), relationship_kind],
-        ).fetchall()
-        return [_row_from_tuple(r) for r in rows]
+        if scenario_id is None:
+            rows = self._con.execute(
+                f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
+                "WHERE is_current = TRUE AND scenario_id IS NULL "
+                "AND parent_feature_id = ? AND relationship_kind = ?",
+                [str(parent_feature_id), relationship_kind],
+            ).fetchall()
+            return [_row_from_tuple(r) for r in rows]
+        assert self._scenarios is not None, "scenario repo not bound"
+        effective = apply_relationship_overlay(
+            baseline=self._baseline_current_of_kind(relationship_kind),
+            scenarios=self._scenarios,
+            scenario_id=scenario_id,
+            relationship_kind=relationship_kind,
+        )
+        return [r for r in effective if r.parent_feature_id == parent_feature_id]
 
     def list_parent_of(
         self,
@@ -490,18 +516,26 @@ class DuckdbFeatureRelationshipRepository:
         relationship_kind: RelationshipKind,
         scenario_id: ScenarioId | None = None,
     ) -> RelationshipRow | None:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario overlay on FeatureRelationship reads is deferred to a dedicated slice (closure-under-scenario is the trickiest piece in M4 per the roadmap). Slice 6 ships overlay on Feature + Observation; relationship overlay lands separately."
-            )
-        row = self._con.execute(
-            f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
-            "WHERE is_current = TRUE AND scenario_id IS NULL "
-            "AND child_feature_id = ? AND relationship_kind = ? "
-            "LIMIT 1",
-            [str(child_feature_id), relationship_kind],
-        ).fetchone()
-        return _row_from_tuple(row) if row is not None else None
+        if scenario_id is None:
+            row = self._con.execute(
+                f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
+                "WHERE is_current = TRUE AND scenario_id IS NULL "
+                "AND child_feature_id = ? AND relationship_kind = ? "
+                "LIMIT 1",
+                [str(child_feature_id), relationship_kind],
+            ).fetchone()
+            return _row_from_tuple(row) if row is not None else None
+        assert self._scenarios is not None, "scenario repo not bound"
+        effective = apply_relationship_overlay(
+            baseline=self._baseline_current_of_kind(relationship_kind),
+            scenarios=self._scenarios,
+            scenario_id=scenario_id,
+            relationship_kind=relationship_kind,
+        )
+        for r in effective:
+            if r.child_feature_id == child_feature_id:
+                return r
+        return None
 
     # ---- Transitive (closure-backed) reads -------------------------
 
@@ -514,13 +548,21 @@ class DuckdbFeatureRelationshipRepository:
         descendant_type_slug: str | None = None,
         scenario_id: ScenarioId | None = None,
     ) -> list[RelationshipRow]:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario overlay on FeatureRelationship reads is deferred to a dedicated slice (closure-under-scenario is the trickiest piece in M4 per the roadmap). Slice 6 ships overlay on Feature + Observation; relationship overlay lands separately."
-            )
         del descendant_type_slug
         if not _is_transitive(relationship_kind):
             return []
+
+        if scenario_id is not None:
+            assert self._scenarios is not None, "scenario repo not bound"
+            return compute_scenario_closure(
+                baseline=self._baseline_current_of_kind(relationship_kind),
+                scenarios=self._scenarios,
+                scenario_id=scenario_id,
+                relationship_kind=relationship_kind,
+                source_feature_id=ancestor_feature_id,
+                direction="descendants",
+                max_depth=max_depth,
+            )
 
         clauses = [
             "is_current = TRUE",
@@ -551,12 +593,20 @@ class DuckdbFeatureRelationshipRepository:
         max_depth: int | None = None,
         scenario_id: ScenarioId | None = None,
     ) -> list[RelationshipRow]:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario overlay on FeatureRelationship reads is deferred to a dedicated slice (closure-under-scenario is the trickiest piece in M4 per the roadmap). Slice 6 ships overlay on Feature + Observation; relationship overlay lands separately."
-            )
         if not _is_transitive(relationship_kind):
             return []
+
+        if scenario_id is not None:
+            assert self._scenarios is not None, "scenario repo not bound"
+            return compute_scenario_closure(
+                baseline=self._baseline_current_of_kind(relationship_kind),
+                scenarios=self._scenarios,
+                scenario_id=scenario_id,
+                relationship_kind=relationship_kind,
+                source_feature_id=descendant_feature_id,
+                direction="ancestors",
+                max_depth=max_depth,
+            )
 
         clauses = [
             "is_current = TRUE",
@@ -591,27 +641,38 @@ class DuckdbFeatureRelationshipRepository:
         target_type_slug: str | None = None,
         scenario_id: ScenarioId | None = None,
     ) -> list[RelationshipRow]:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario overlay on FeatureRelationship reads is deferred to a dedicated slice (closure-under-scenario is the trickiest piece in M4 per the roadmap). Slice 6 ships overlay on Feature + Observation; relationship overlay lands separately."
-            )
         del target_type_slug
-
-        rows = self._con.execute(
-            f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
-            "WHERE is_current = TRUE AND scenario_id IS NULL "
-            "AND parent_feature_id = ? "
-            "AND relationship_kind = ? "
-            "AND relationship_metric = ? "
-            "AND distance_m IS NOT NULL AND distance_m <= ?",
-            [
-                str(source_feature_id),
-                relationship_kind,
-                relationship_metric,
-                float(max_distance_m),
-            ],
-        ).fetchall()
-        return [_row_from_tuple(r) for r in rows]
+        if scenario_id is None:
+            rows = self._con.execute(
+                f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
+                "WHERE is_current = TRUE AND scenario_id IS NULL "
+                "AND parent_feature_id = ? "
+                "AND relationship_kind = ? "
+                "AND relationship_metric = ? "
+                "AND distance_m IS NOT NULL AND distance_m <= ?",
+                [
+                    str(source_feature_id),
+                    relationship_kind,
+                    relationship_metric,
+                    float(max_distance_m),
+                ],
+            ).fetchall()
+            return [_row_from_tuple(r) for r in rows]
+        assert self._scenarios is not None, "scenario repo not bound"
+        effective = apply_relationship_overlay(
+            baseline=self._baseline_current_of_kind(relationship_kind),
+            scenarios=self._scenarios,
+            scenario_id=scenario_id,
+            relationship_kind=relationship_kind,
+        )
+        return [
+            r
+            for r in effective
+            if r.parent_feature_id == source_feature_id
+            and r.relationship_metric == relationship_metric
+            and r.distance_m is not None
+            and r.distance_m <= max_distance_m
+        ]
 
     def list_relationships_by_kind(
         self,
@@ -620,18 +681,22 @@ class DuckdbFeatureRelationshipRepository:
         child_type_slug: str,
         scenario_id: ScenarioId | None = None,
     ) -> list[RelationshipRow]:
-        if scenario_id is not None:
-            raise NotImplementedError(
-                "scenario overlay on FeatureRelationship reads is deferred to a dedicated slice (closure-under-scenario is the trickiest piece in M4 per the roadmap). Slice 6 ships overlay on Feature + Observation; relationship overlay lands separately."
-            )
         del child_type_slug
-        rows = self._con.execute(
-            f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
-            "WHERE is_current = TRUE AND scenario_id IS NULL "
-            "AND relationship_kind = ?",
-            [relationship_kind],
-        ).fetchall()
-        return [_row_from_tuple(r) for r in rows]
+        if scenario_id is None:
+            rows = self._con.execute(
+                f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
+                "WHERE is_current = TRUE AND scenario_id IS NULL "
+                "AND relationship_kind = ?",
+                [relationship_kind],
+            ).fetchall()
+            return [_row_from_tuple(r) for r in rows]
+        assert self._scenarios is not None, "scenario repo not bound"
+        return apply_relationship_overlay(
+            baseline=self._baseline_current_of_kind(relationship_kind),
+            scenarios=self._scenarios,
+            scenario_id=scenario_id,
+            relationship_kind=relationship_kind,
+        )
 
 
 __all__ = ["DuckdbFeatureRelationshipRepository"]

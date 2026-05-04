@@ -140,6 +140,7 @@ class MemoryProjectBackend:
         # ScenarioRepository; pass it in so scenario_id reads work.
         self.feature: Any = InMemoryFeatureRepository(self.scenario)
         self.feature_relationship: Any = InMemoryFeatureRelationshipRepository()
+        self.feature_relationship._bind_scenarios(self.scenario)  # noqa: SLF001
         self.observation: Any = InMemoryObservationRepository(self.scenario)
         self.indicator_catalog: Any = _PortPlaceholder(IndicatorCatalogRepository)
         self.indicator_result: Any = _PortPlaceholder(IndicatorResultRepository)
