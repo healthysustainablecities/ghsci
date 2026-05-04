@@ -1,0 +1,261 @@
+"""DuckDB-backed ``IndicatorCatalogRepository``.
+
+Atomic upsert (per ``09_INDICATOR_LIFECYCLE.md``): the sync wraps
+delete + insert across the three tables in a single DuckDB transaction.
+Cycle detection runs in Python before any write touches the DB, so
+the rollback path is just "don't BEGIN".
+
+Idempotency on ``manifest_hash`` is tracked in
+``catalog.indicator_catalog_sync`` (created lazily by the adapter so a
+v1.5 DuckDB without that table still applies the migration set).
+"""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from datetime import UTC, datetime
+from typing import Any
+
+import duckdb
+
+from ghsci.storage.errors import CycleDetectedError, NotFoundError
+from ghsci.storage.interfaces.indicator_catalog import (
+    CatalogManifest,
+    IndicatorDefinitionRow,
+    IndicatorDependencyRow,
+    IndicatorInputRow,
+)
+
+
+def _aware(dt: Any) -> Any:
+    if dt is None or dt.tzinfo is not None:
+        return dt
+    return dt.replace(tzinfo=UTC)
+
+
+def _detect_cycle(deps: list[IndicatorDependencyRow]) -> None:
+    graph: dict[str, list[str]] = defaultdict(list)
+    for d in deps:
+        graph[d.indicator_slug].append(d.depends_on_slug)
+
+    WHITE, GRAY, BLACK = 0, 1, 2
+    color: dict[str, int] = defaultdict(int)
+
+    def visit(node: str) -> None:
+        color[node] = GRAY
+        for nxt in graph.get(node, []):
+            if color[nxt] == GRAY:
+                raise CycleDetectedError(
+                    "indicator dependency graph has a cycle",
+                    context={"slug": node, "depends_on": nxt},
+                )
+            if color[nxt] == WHITE:
+                visit(nxt)
+        color[node] = BLACK
+
+    for node in list(graph.keys()):
+        if color[node] == WHITE:
+            visit(node)
+
+
+_DEF_COLUMNS = (
+    "slug, name, description, category, version, status, "
+    "computation_kind, implementation_ref, result_grain, applies_to, "
+    "value_type, unit, valid_min, valid_max, aggregation_method, "
+    "parameters_json, materializations_json, metadata_json, synced_at"
+)
+_INPUT_COLUMNS = (
+    "indicator_slug, input_alias, input_kind, required, "
+    "feature_type_slug, observation_attribute_key, "
+    "dependency_indicator_slug, asset_role, cardinality, "
+    "filters_json, metadata_json"
+)
+_DEP_COLUMNS = "indicator_slug, depends_on_slug, dependency_role, weight, metadata_json"
+
+
+def _def_from_row(r: tuple[Any, ...]) -> IndicatorDefinitionRow:
+    return IndicatorDefinitionRow(
+        slug=r[0],
+        name=r[1],
+        description=r[2],
+        category=r[3],
+        version=r[4],
+        status=r[5],
+        computation_kind=r[6],
+        implementation_ref=r[7],
+        result_grain=r[8],
+        applies_to=json.loads(r[9]) if isinstance(r[9], str) else (r[9] or []),
+        value_type=r[10],
+        unit=r[11],
+        valid_min=r[12],
+        valid_max=r[13],
+        aggregation_method=r[14],
+        parameters_json=(
+            json.loads(r[15]) if isinstance(r[15], str) else (r[15] or {})
+        ),
+        materializations_json=(
+            json.loads(r[16]) if isinstance(r[16], str) else (r[16] or {})
+        ),
+        metadata_json=(json.loads(r[17]) if isinstance(r[17], str) else (r[17] or {})),
+        synced_at=_aware(r[18]),
+    )
+
+
+def _input_from_row(r: tuple[Any, ...]) -> IndicatorInputRow:
+    return IndicatorInputRow(
+        indicator_slug=r[0],
+        input_alias=r[1],
+        input_kind=r[2],
+        required=r[3],
+        feature_type_slug=r[4],
+        observation_attribute_key=r[5],
+        dependency_indicator_slug=r[6],
+        asset_role=r[7],
+        cardinality=r[8],
+        filters_json=json.loads(r[9]) if isinstance(r[9], str) else (r[9] or {}),
+        metadata_json=(json.loads(r[10]) if isinstance(r[10], str) else (r[10] or {})),
+    )
+
+
+def _dep_from_row(r: tuple[Any, ...]) -> IndicatorDependencyRow:
+    return IndicatorDependencyRow(
+        indicator_slug=r[0],
+        depends_on_slug=r[1],
+        dependency_role=r[2],
+        weight=r[3],
+        metadata_json=json.loads(r[4]) if isinstance(r[4], str) else (r[4] or {}),
+    )
+
+
+_SYNC_TABLE_DDL = """
+CREATE TABLE IF NOT EXISTS catalog.indicator_catalog_sync (
+    manifest_hash  TEXT PRIMARY KEY,
+    synced_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
+"""
+
+
+class DuckdbIndicatorCatalogRepository:
+    def __init__(self, connection: duckdb.DuckDBPyConnection) -> None:
+        self._con = connection
+        self._con.execute(_SYNC_TABLE_DDL)
+
+    def sync(self, manifest: CatalogManifest) -> None:
+        existing = self._con.execute(
+            "SELECT 1 FROM catalog.indicator_catalog_sync WHERE manifest_hash = ?",
+            [manifest.manifest_hash],
+        ).fetchone()
+        if existing is not None:
+            return
+
+        _detect_cycle(manifest.dependencies)
+
+        self._con.execute("BEGIN")
+        try:
+            self._con.execute("DELETE FROM curated.indicator_dependency")
+            self._con.execute("DELETE FROM curated.indicator_input")
+            self._con.execute("DELETE FROM curated.indicator_definition")
+
+            now = datetime.now(UTC)
+            for d in manifest.definitions:
+                self._con.execute(
+                    f"INSERT INTO curated.indicator_definition ({_DEF_COLUMNS}) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        d.slug,
+                        d.name,
+                        d.description,
+                        d.category,
+                        d.version,
+                        d.status,
+                        d.computation_kind,
+                        d.implementation_ref,
+                        d.result_grain,
+                        json.dumps(d.applies_to),
+                        d.value_type,
+                        d.unit,
+                        d.valid_min,
+                        d.valid_max,
+                        d.aggregation_method,
+                        json.dumps(d.parameters_json or {}),
+                        json.dumps(d.materializations_json or {}),
+                        json.dumps(d.metadata_json or {}),
+                        now,
+                    ],
+                )
+            for i in manifest.inputs:
+                self._con.execute(
+                    f"INSERT INTO curated.indicator_input ({_INPUT_COLUMNS}) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        i.indicator_slug,
+                        i.input_alias,
+                        i.input_kind,
+                        i.required,
+                        i.feature_type_slug,
+                        i.observation_attribute_key,
+                        i.dependency_indicator_slug,
+                        i.asset_role,
+                        i.cardinality,
+                        json.dumps(i.filters_json or {}),
+                        json.dumps(i.metadata_json or {}),
+                    ],
+                )
+            for dep in manifest.dependencies:
+                self._con.execute(
+                    f"INSERT INTO curated.indicator_dependency ({_DEP_COLUMNS}) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    [
+                        dep.indicator_slug,
+                        dep.depends_on_slug,
+                        dep.dependency_role,
+                        dep.weight,
+                        json.dumps(dep.metadata_json or {}),
+                    ],
+                )
+
+            self._con.execute(
+                "INSERT INTO catalog.indicator_catalog_sync "
+                "(manifest_hash, synced_at) VALUES (?, ?)",
+                [manifest.manifest_hash, now],
+            )
+            self._con.execute("COMMIT")
+        except Exception:
+            self._con.execute("ROLLBACK")
+            raise
+
+    def list_active(self) -> list[IndicatorDefinitionRow]:
+        rows = self._con.execute(
+            f"SELECT {_DEF_COLUMNS} FROM curated.indicator_definition "
+            "WHERE status = 'active' ORDER BY slug"
+        ).fetchall()
+        return [_def_from_row(r) for r in rows]
+
+    def get(self, slug: str) -> IndicatorDefinitionRow:
+        row = self._con.execute(
+            f"SELECT {_DEF_COLUMNS} FROM curated.indicator_definition WHERE slug = ?",
+            [slug],
+        ).fetchone()
+        if row is None:
+            raise NotFoundError(slug)
+        return _def_from_row(row)
+
+    def list_inputs(self, slug: str) -> list[IndicatorInputRow]:
+        rows = self._con.execute(
+            f"SELECT {_INPUT_COLUMNS} FROM curated.indicator_input "
+            "WHERE indicator_slug = ? ORDER BY input_alias",
+            [slug],
+        ).fetchall()
+        return [_input_from_row(r) for r in rows]
+
+    def list_dependencies(self, slug: str) -> list[IndicatorDependencyRow]:
+        rows = self._con.execute(
+            f"SELECT {_DEP_COLUMNS} FROM curated.indicator_dependency "
+            "WHERE indicator_slug = ? ORDER BY depends_on_slug",
+            [slug],
+        ).fetchall()
+        return [_dep_from_row(r) for r in rows]
+
+
+__all__ = ["DuckdbIndicatorCatalogRepository"]

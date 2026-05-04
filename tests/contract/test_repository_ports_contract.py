@@ -168,18 +168,7 @@ def test_placeholder_rejects_undeclared_method_names() -> None:
 # Ports with real M4+ implementations are excluded from the
 # unimplemented-method matrix. Updated as M4+ slices land real
 # per-port adapters; eventually empty when M4 is complete.
-_REAL_PROJECT_PORTS = {
-    "dataset_preset",
-    "source_catalog",
-    "file_asset",
-    "feature_type",
-    "ingestion_run",
-    "ingestion_quarantine",
-    "feature",
-    "observation",
-    "feature_relationship",
-    "scenario",
-}
+_REAL_PROJECT_PORTS = set(PROJECT_PORT_PROTOCOLS.keys())  # all real as of slice 7
 
 
 @pytest.mark.contract
