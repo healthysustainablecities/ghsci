@@ -178,6 +178,7 @@ _REAL_PROJECT_PORTS = {
     "feature",
     "observation",
     "feature_relationship",
+    "scenario",
 }
 
 

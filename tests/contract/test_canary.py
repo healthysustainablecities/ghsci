@@ -102,8 +102,8 @@ def test_unimplemented_ports_raise_with_milestone_hint() -> None:
     from ghsci.storage.memory import MemoryBackend
 
     project_backend = MemoryBackend().open_project_backend(ProjectId(uuid4()))
-    # ``scenario`` is still a placeholder until M4 slice 6 lands the
-    # ScenarioRepository implementation. Update this assertion when
-    # slice 6 promotes ``scenario`` to a real implementation.
+    # ``indicator_catalog`` is still a placeholder until M4 slice 7
+    # lands the IndicatorCatalogRepository implementation. Update this
+    # assertion when slice 7 promotes it to a real implementation.
     with pytest.raises(NotImplementedError, match=r"M\d"):
-        project_backend.scenario.list_scenarios(None)
+        project_backend.indicator_catalog.list_active()
