@@ -1,0 +1,235 @@
+"""``@indicator`` decorator.
+
+Per ``docs/architecture/08_INDICATOR_AUTHORING.md`` "Decorator
+signature (target shape)" and ``09_INDICATOR_LIFECYCLE.md``
+"Validation surfaces" — surface 1 (decorator-time): rejects type
+errors on decorator arguments, ``slug`` invariants, ``value_type``
+membership, ``inputs`` shape. Equivalent to ``LoaderDefinitionError``
+in the loader subsystem.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+
+from ghsci.indicators.idl import (
+    IndicatorContext,
+    IndicatorResultInput,
+    IndicatorResultRow,
+    InputBase,
+)
+from ghsci.storage.interfaces.indicator_catalog import (
+    AggregationMethod,
+    ComputationKind,
+    IndicatorStatus,
+)
+from ghsci.storage.interfaces.observation import ValueType
+
+_SLUG_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+class IndicatorDefinitionError(ValueError):
+    """Decorator-time validation failure on ``@indicator``.
+
+    Raised at import; the module fails to load. Surfaces 2 (sync-
+    time), 3 (plan-time), and 4 (run-time) have their own error
+    types per ``09_INDICATOR_LIFECYCLE.md``.
+    """
+
+    code = "indicator_definition"
+
+
+class IndicatorSpec(BaseModel):
+    """The indicator's typed metadata, extracted by the decorator.
+
+    Stamped onto the kernel function as ``__indicator_spec__``. The
+    catalog sync algorithm projects each spec into a
+    ``curated.indicator_definition`` row.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # Identity
+    slug: str
+    name: str
+    description: str | None = None
+    category: str | None = None
+    version: str = "1"
+    status: IndicatorStatus = "active"
+
+    # Computation
+    computation_kind: ComputationKind
+    implementation_ref: str
+    """Dotted path ``module:fn`` so the worker can resolve the kernel
+    without re-importing the whole registry."""
+
+    # Result shape
+    result_grain: str
+    applies_to: list[str] = []
+    value_type: ValueType
+    unit: str | None = None
+    valid_min: float | None = None
+    valid_max: float | None = None
+    aggregation_method: AggregationMethod | None = None
+
+    # Typed surfaces
+    inputs: dict[str, InputBase]
+    parameters_model: type[BaseModel] | None = None
+    """Optional Pydantic model carrying the indicator's parameter
+    schema. The decorator generates the JSON Schema from this model;
+    catalog sync writes it to
+    ``curated.indicator_definition.parameters_json``."""
+    materializations: list[Literal["geojson", "mvt", "cog", "geoparquet", "csv"]] = []
+
+    @field_validator("slug")
+    @classmethod
+    def _slug_format(cls, value: str) -> str:
+        if not value:
+            raise IndicatorDefinitionError("slug must be non-empty")
+        if not _SLUG_RE.match(value):
+            raise IndicatorDefinitionError(
+                f"slug must be snake_case (lowercase letters, digits, "
+                f"underscores; first char a letter); got {value!r}"
+            )
+        return value
+
+    @field_validator("name", "implementation_ref", "result_grain")
+    @classmethod
+    def _required_non_empty(cls, value: str) -> str:
+        if not value or not value.strip():
+            raise IndicatorDefinitionError(
+                "name, implementation_ref, and result_grain must be non-empty"
+            )
+        return value
+
+    @field_validator("inputs")
+    @classmethod
+    def _inputs_non_empty(cls, value: dict[str, InputBase]) -> dict[str, InputBase]:
+        if not value:
+            raise IndicatorDefinitionError("inputs must declare at least one input")
+        for alias in value.keys():
+            if not _SLUG_RE.match(alias):
+                raise IndicatorDefinitionError(
+                    f"input alias must be snake_case; got {alias!r}"
+                )
+        return value
+
+    @model_validator(mode="after")
+    def _computation_kind_consistency(self) -> IndicatorSpec:
+        """Per ``09_INDICATOR_LIFECYCLE.md`` "computation_kind
+        consistency rules". Decorator catches the obvious violations;
+        sync-time validation re-checks against catalog state."""
+        has_indicator_input = any(
+            isinstance(v, IndicatorResultInput) for v in self.inputs.values()
+        )
+        if self.computation_kind == "direct" and has_indicator_input:
+            raise IndicatorDefinitionError(
+                f"slug={self.slug!r}: computation_kind='direct' forbids "
+                "IndicatorResultInput; use 'composite' for chained metrics"
+            )
+        if self.computation_kind == "derived" and has_indicator_input:
+            raise IndicatorDefinitionError(
+                f"slug={self.slug!r}: computation_kind='derived' forbids "
+                "IndicatorResultInput; use 'composite' for chained metrics"
+            )
+        if self.computation_kind == "composite" and not has_indicator_input:
+            raise IndicatorDefinitionError(
+                f"slug={self.slug!r}: computation_kind='composite' requires "
+                "at least one IndicatorResultInput"
+            )
+        return self
+
+
+KernelFn = Callable[[IndicatorContext, Any, Any], Iterable[IndicatorResultRow]]
+"""Type alias for the kernel signature the worker invokes."""
+
+
+def indicator(
+    *,
+    slug: str,
+    name: str,
+    computation_kind: ComputationKind,
+    result_grain: str,
+    value_type: ValueType,
+    inputs: dict[str, InputBase],
+    description: str | None = None,
+    category: str | None = None,
+    version: str = "1",
+    status: IndicatorStatus = "active",
+    applies_to: list[str] | None = None,
+    unit: str | None = None,
+    valid_min: float | None = None,
+    valid_max: float | None = None,
+    aggregation_method: AggregationMethod | None = None,
+    parameters: type[BaseModel] | None = None,
+    materializations: list[Literal["geojson", "mvt", "cog", "geoparquet", "csv"]]
+    | None = None,
+) -> Callable[[KernelFn], KernelFn]:
+    """Register an indicator kernel.
+
+    Stamps an ``IndicatorSpec`` onto the decorated function as
+    ``__indicator_spec__``, registers it under ``slug`` in the global
+    ``IndicatorRegistry``, and returns the function unchanged. The
+    decorator validates the spec via Pydantic; failures raise
+    ``IndicatorDefinitionError`` at import.
+    """
+
+    def _decorate(fn: KernelFn) -> KernelFn:
+        if not callable(fn):
+            raise IndicatorDefinitionError(
+                "@indicator must decorate a callable (the kernel function)"
+            )
+
+        impl_ref = f"{fn.__module__}:{fn.__qualname__}"
+
+        # Pydantic wraps field-validator exceptions; re-raise typed.
+        from pydantic import ValidationError
+
+        try:
+            spec = IndicatorSpec(
+                slug=slug,
+                name=name,
+                description=description,
+                category=category,
+                version=version,
+                status=status,
+                computation_kind=computation_kind,
+                implementation_ref=impl_ref,
+                result_grain=result_grain,
+                applies_to=list(applies_to or []),
+                value_type=value_type,
+                unit=unit,
+                valid_min=valid_min,
+                valid_max=valid_max,
+                aggregation_method=aggregation_method,
+                inputs=inputs,
+                parameters_model=parameters,
+                materializations=list(materializations or []),
+            )
+        except ValidationError as exc:
+            msg = "; ".join(
+                err.get("msg", "invalid indicator spec") for err in exc.errors()
+            )
+            raise IndicatorDefinitionError(msg) from exc
+
+        fn.__indicator_spec__ = spec  # type: ignore[attr-defined]
+
+        # Late import to avoid module cycles.
+        from ghsci.indicators.registry import indicator_registry
+
+        indicator_registry.register(fn)
+        return fn
+
+    return _decorate
+
+
+__all__ = [
+    "IndicatorDefinitionError",
+    "IndicatorSpec",
+    "KernelFn",
+    "indicator",
+]
