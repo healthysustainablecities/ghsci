@@ -30,7 +30,6 @@ from typing import Any
 
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces import (
-    FeatureRelationshipRepository,
     IndicatorCatalogRepository,
     IndicatorResultRepository,
     ReportCatalogRepository,
@@ -40,6 +39,9 @@ from ghsci.storage.interfaces import (
 )
 from ghsci.storage.memory.dataset_preset import InMemoryDatasetPresetRepository
 from ghsci.storage.memory.feature import InMemoryFeatureRepository
+from ghsci.storage.memory.feature_relationship import (
+    InMemoryFeatureRelationshipRepository,
+)
 from ghsci.storage.memory.feature_type import InMemoryFeatureTypeRepository
 from ghsci.storage.memory.file_asset import InMemoryFileAssetRepository
 from ghsci.storage.memory.ingestion_quarantine import (
@@ -134,7 +136,7 @@ class MemoryProjectBackend:
         self.file_asset: Any = InMemoryFileAssetRepository()
         self.feature_type: Any = InMemoryFeatureTypeRepository()
         self.feature: Any = InMemoryFeatureRepository()
-        self.feature_relationship: Any = _PortPlaceholder(FeatureRelationshipRepository)
+        self.feature_relationship: Any = InMemoryFeatureRelationshipRepository()
         self.observation: Any = InMemoryObservationRepository()
         self.indicator_catalog: Any = _PortPlaceholder(IndicatorCatalogRepository)
         self.indicator_result: Any = _PortPlaceholder(IndicatorResultRepository)

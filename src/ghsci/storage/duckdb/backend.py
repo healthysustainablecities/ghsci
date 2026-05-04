@@ -63,6 +63,9 @@ class DuckdbProjectBackend:
         # real DuckDB-backed implementations. Until then the
         # placeholders preserve the M2 surface contract.
         from ghsci.storage.duckdb.feature import DuckdbFeatureRepository
+        from ghsci.storage.duckdb.feature_relationship import (
+            DuckdbFeatureRelationshipRepository,
+        )
         from ghsci.storage.duckdb.feature_type import DuckdbFeatureTypeRepository
         from ghsci.storage.duckdb.file_asset import DuckdbFileAssetRepository
         from ghsci.storage.duckdb.ingestion_quarantine import (
@@ -72,7 +75,6 @@ class DuckdbProjectBackend:
         from ghsci.storage.duckdb.observation import DuckdbObservationRepository
         from ghsci.storage.duckdb.source_catalog import DuckdbSourceCatalogRepository
         from ghsci.storage.interfaces import (
-            FeatureRelationshipRepository,
             IndicatorCatalogRepository,
             IndicatorResultRepository,
             ReportCatalogRepository,
@@ -95,7 +97,7 @@ class DuckdbProjectBackend:
         self.file_asset: Any = DuckdbFileAssetRepository(connection)
         self.feature_type: Any = DuckdbFeatureTypeRepository(connection)
         self.feature: Any = DuckdbFeatureRepository(connection)
-        self.feature_relationship: Any = _PortPlaceholder(FeatureRelationshipRepository)
+        self.feature_relationship: Any = DuckdbFeatureRelationshipRepository(connection)
         self.observation: Any = DuckdbObservationRepository(connection)
         self.indicator_catalog: Any = _PortPlaceholder(IndicatorCatalogRepository)
         self.indicator_result: Any = _PortPlaceholder(IndicatorResultRepository)
