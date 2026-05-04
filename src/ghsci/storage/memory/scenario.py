@@ -159,14 +159,18 @@ class InMemoryScenarioRepository:
             current = self._scenarios[current].parent_scenario_id
         return chain
 
-    # ---- Test / wiring hook (slice 7 will replace this) -------------
+    # ---- Wiring hook for IndicatorResultRepository ------------------
 
     def _mark_referenced(self, scenario_id: ScenarioId) -> None:
         """Flag a scenario as referenced by an indicator_result_set.
 
-        Slice 7 will call this from ``IndicatorResultRepository
-        .open_result_set``. Until then, contract tests use it directly
-        to exercise the immutability invariant.
+        ``InMemoryIndicatorResultRepository.open_result_set`` calls
+        this whenever a scenario-tagged result_set is opened, locking
+        the scenario against further ``add_delta`` calls (parity with
+        the DuckDB adapter, which queries
+        ``curated.indicator_result_set`` directly). Contract tests
+        also call it to exercise the immutability invariant in
+        isolation.
         """
         self._referenced.add(scenario_id)
 
