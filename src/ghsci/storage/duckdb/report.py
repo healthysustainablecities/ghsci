@@ -1,4 +1,13 @@
-"""DuckDB-backed ``ReportCatalogRepository`` + ``ReportRunRepository``."""
+"""DuckDB-backed ``ReportCatalogRepository`` + ``ReportRunRepository``.
+
+``ReportCatalogRepository.sync`` upserts each definition via
+``INSERT ... ON CONFLICT (slug) DO UPDATE`` so a re-sync after any
+``report_run`` rows have been written succeeds (DuckDB v1.x rejects
+DELETE on parents referenced by child FKs; ON CONFLICT DO UPDATE is
+exempted). Definitions whose slug is missing from the new manifest
+are left in place — same rationale as ``IndicatorCatalogRepository``
+(see that module's docstring).
+"""
 
 from __future__ import annotations
 
@@ -83,11 +92,19 @@ class DuckdbReportCatalogRepository:
     def sync(self, definitions: list[ReportDefinitionRow]) -> None:
         now = datetime.now(UTC)
         with atomic(self._con):
-            self._con.execute("DELETE FROM curated.report_definition")
             for d in definitions:
                 self._con.execute(
                     f"INSERT INTO curated.report_definition ({_DEF_COLUMNS}) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT (slug) DO UPDATE SET "
+                    "name = excluded.name, "
+                    "category = excluded.category, "
+                    "output_kind = excluded.output_kind, "
+                    "languages_supported = excluded.languages_supported, "
+                    "inputs_json = excluded.inputs_json, "
+                    "parameters_json = excluded.parameters_json, "
+                    "metadata_json = excluded.metadata_json, "
+                    "synced_at = excluded.synced_at",
                     [
                         d.slug,
                         d.name,

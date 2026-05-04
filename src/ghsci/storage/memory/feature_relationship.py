@@ -23,7 +23,9 @@ On insert of base row ``(A, B)``:
   3. for each existing closure row ``(B, Y, d_y, path_y)``,
      add ``(A, Y, d_y + 1, [A] + path_y)``
   4. for each pair ``(X, A)`` ancestor of A and ``(B, Y)`` descendant
-     of B, add ``(X, Y, d_x + 1 + d_y, path_x + path_y[1:])``
+     of B, add ``(X, Y, d_x + 1 + d_y, path_x + path_y)`` — the two
+     endpoints of the just-inserted ``(A, B)`` edge stay adjacent in
+     the path so retirement can match on them.
 
 On retirement of base row ``(A, B)``: every closure row whose
 ``path`` contains ``A`` immediately followed by ``B`` is retired.
@@ -520,7 +522,11 @@ class InMemoryFeatureRelationshipRepository:
                 now=now,
             )
 
-        # Case 4: cross-product (X→...→A) × (B→...→Y).
+        # Case 4: cross-product (X→...→A) × (B→...→Y). The new path
+        # is x_to_a.path (ending with A=parent) + b_to_y.path
+        # (starting with B=child) — both endpoints of the inserted
+        # (parent, child) edge must appear adjacent in the path so
+        # _retire_closure_for_edge can match them on retirement.
         for x_to_a in ancestors_of_parent:
             for b_to_y in descendants_of_child:
                 self._add_closure_entry(
@@ -528,7 +534,7 @@ class InMemoryFeatureRelationshipRepository:
                     descendant=b_to_y.descendant_feature_id,
                     kind=kind,
                     depth=x_to_a.depth + 1 + b_to_y.depth,
-                    path=[*x_to_a.path, *b_to_y.path[1:]],
+                    path=[*x_to_a.path, *b_to_y.path],
                     scenario_id=scenario_id,
                     now=now,
                 )

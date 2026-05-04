@@ -29,7 +29,12 @@ class InMemoryReportCatalogRepository:
         self._defs: dict[str, ReportDefinitionRow] = {}
 
     def sync(self, definitions: list[ReportDefinitionRow]) -> None:
-        self._defs = {d.slug: d for d in definitions}
+        # Upsert. Definitions whose slug is missing from the new
+        # manifest are left in place — they may still be referenced
+        # by report_run rows from prior runs (parity with the DuckDB
+        # adapter; see that module).
+        for d in definitions:
+            self._defs[d.slug] = d
 
     def list_active(self) -> list[ReportDefinitionRow]:
         return sorted(self._defs.values(), key=lambda d: d.slug)

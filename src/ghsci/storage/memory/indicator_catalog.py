@@ -57,15 +57,25 @@ class InMemoryIndicatorCatalogRepository:
             return
         _detect_cycle(manifest.dependencies)
 
-        self._defs = {d.slug: d for d in manifest.definitions}
-        inputs: dict[str, list[IndicatorInputRow]] = defaultdict(list)
+        # Upsert each definition. Definitions whose slug is missing
+        # from the new manifest are left in place — they may still be
+        # referenced by indicator_result_set rows from prior runs and
+        # silently dropping them would orphan those references. (Same
+        # rationale as the DuckDB adapter; see that module.)
+        for d in manifest.definitions:
+            self._defs[d.slug] = d
+
+        slugs_in_manifest = {d.slug for d in manifest.definitions}
+
+        # Inputs/deps are owned by the definition: replace per slug.
+        for slug in slugs_in_manifest:
+            self._inputs.pop(slug, None)
+            self._deps.pop(slug, None)
         for inp in manifest.inputs:
-            inputs[inp.indicator_slug].append(inp)
-        self._inputs = dict(inputs)
-        deps: dict[str, list[IndicatorDependencyRow]] = defaultdict(list)
-        for d in manifest.dependencies:
-            deps[d.indicator_slug].append(d)
-        self._deps = dict(deps)
+            self._inputs.setdefault(inp.indicator_slug, []).append(inp)
+        for dep in manifest.dependencies:
+            self._deps.setdefault(dep.indicator_slug, []).append(dep)
+
         self._last_manifest_hash = manifest.manifest_hash
 
     def list_active(self) -> list[IndicatorDefinitionRow]:

@@ -1,13 +1,25 @@
 """DuckDB-backed ``IndicatorCatalogRepository``.
 
-Atomic upsert (per ``09_INDICATOR_LIFECYCLE.md``): the sync wraps
-delete + insert across the three tables in a single DuckDB transaction.
-Cycle detection runs in Python before any write touches the DB, so
-the rollback path is just "don't BEGIN".
+Atomic upsert (per ``09_INDICATOR_LIFECYCLE.md``): the sync writes
+through ``ghsci.storage.duckdb.transactions.atomic()``. Definitions
+land via ``INSERT ... ON CONFLICT (slug) DO UPDATE`` so a re-sync
+after any ``indicator_result_set`` rows have been written succeeds
+(DuckDB v1.x rejects DELETE on parents referenced by child FKs;
+ON CONFLICT DO UPDATE is exempted from that restriction).
+
+Inputs and dependencies are owned by the definition: the sync clears
+them for the slugs in the manifest then re-inserts (these tables are
+leaf nodes — no child FKs reference them).
+
+**Removal policy**: definitions whose slug is missing from the
+manifest are left in place. Marking-as-deprecated is a v1.x
+enhancement (would require a separate "deprecate-by-slug" admin
+operation; not on the sync path because the sync runs at process
+start and a transient missing slug shouldn't auto-deprecate).
 
 Idempotency on ``manifest_hash`` is tracked in
-``catalog.indicator_catalog_sync`` (created lazily by the adapter so a
-v1.5 DuckDB without that table still applies the migration set).
+``catalog.indicator_catalog_sync`` (created lazily by the adapter).
+Cycle detection runs in Python before any write touches the DB.
 """
 
 from __future__ import annotations
@@ -153,15 +165,36 @@ class DuckdbIndicatorCatalogRepository:
         _detect_cycle(manifest.dependencies)
 
         with atomic(self._con):
-            self._con.execute("DELETE FROM curated.indicator_dependency")
-            self._con.execute("DELETE FROM curated.indicator_input")
-            self._con.execute("DELETE FROM curated.indicator_definition")
-
             now = datetime.now(UTC)
+            slugs_in_manifest = [d.slug for d in manifest.definitions]
+
+            # Upsert each definition. ON CONFLICT DO UPDATE on the
+            # primary key (slug) is allowed even when child FKs (e.g.
+            # indicator_result_set.indicator_slug) reference this row;
+            # see module docstring for the DuckDB v1.x rationale.
             for d in manifest.definitions:
                 self._con.execute(
                     f"INSERT INTO curated.indicator_definition ({_DEF_COLUMNS}) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT (slug) DO UPDATE SET "
+                    "name = excluded.name, "
+                    "description = excluded.description, "
+                    "category = excluded.category, "
+                    "version = excluded.version, "
+                    "status = excluded.status, "
+                    "computation_kind = excluded.computation_kind, "
+                    "implementation_ref = excluded.implementation_ref, "
+                    "result_grain = excluded.result_grain, "
+                    "applies_to = excluded.applies_to, "
+                    "value_type = excluded.value_type, "
+                    "unit = excluded.unit, "
+                    "valid_min = excluded.valid_min, "
+                    "valid_max = excluded.valid_max, "
+                    "aggregation_method = excluded.aggregation_method, "
+                    "parameters_json = excluded.parameters_json, "
+                    "materializations_json = excluded.materializations_json, "
+                    "metadata_json = excluded.metadata_json, "
+                    "synced_at = excluded.synced_at",
                     [
                         d.slug,
                         d.name,
@@ -184,6 +217,23 @@ class DuckdbIndicatorCatalogRepository:
                         now,
                     ],
                 )
+
+            # Inputs and dependencies are leaf tables (no child FKs
+            # point at them) — clear and re-insert is safe and keeps
+            # the repository's-source-of-truth contract clean.
+            if slugs_in_manifest:
+                placeholders = ",".join(["?"] * len(slugs_in_manifest))
+                self._con.execute(
+                    f"DELETE FROM curated.indicator_dependency "
+                    f"WHERE indicator_slug IN ({placeholders})",
+                    slugs_in_manifest,
+                )
+                self._con.execute(
+                    f"DELETE FROM curated.indicator_input "
+                    f"WHERE indicator_slug IN ({placeholders})",
+                    slugs_in_manifest,
+                )
+
             for i in manifest.inputs:
                 self._con.execute(
                     f"INSERT INTO curated.indicator_input ({_INPUT_COLUMNS}) "
