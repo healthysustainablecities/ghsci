@@ -17,11 +17,9 @@
 -- 02_DATABASE_ARCHITECTURE.md "Cross-DB references and transaction
 -- policy").
 
-CREATE TABLE IF NOT EXISTS _migration (
-    id          TEXT     PRIMARY KEY,
-    applied_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    checksum    TEXT     NOT NULL
-);
+-- The ``_migration`` tracking table is owned by ``MigrationRunner``
+-- and created before any migration body runs (see
+-- src/ghsci/storage/duckdb/migrations.py). Don't redeclare it here.
 
 -- ---- Project registry --------------------------------------------
 

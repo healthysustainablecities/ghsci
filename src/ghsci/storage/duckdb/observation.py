@@ -139,17 +139,6 @@ class DuckdbObservationRepository:
             )
             params.append(cursor)
 
-        sql = (
-            f"SELECT {_COLUMNS.replace('id,', 'o.id,').replace(', ', ', o.')} "
-            "FROM curated.observation o "
-            "JOIN curated.feature f ON f.id = o.feature_id "
-            f"WHERE {' AND '.join(clauses)} ORDER BY o.created_at, o.id"
-        )
-        if limit is not None:
-            sql += f" LIMIT {int(limit)}"
-
-        # The naive .replace above is fragile; rewrite the column list
-        # explicitly with table aliases.
         column_list = ", ".join(f"o.{c}" for c in _COLUMNS.split(", "))
         sql = (
             f"SELECT {column_list} "

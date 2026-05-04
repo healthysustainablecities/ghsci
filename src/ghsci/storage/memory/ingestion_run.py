@@ -9,7 +9,7 @@ key, raise ``DuplicateIngestionError`` if any non-terminal row hits.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -68,7 +68,7 @@ class InMemoryIngestionRunRepository:
             idempotency_key=idempotency_key,
             source_content_sha256=source_content_sha256,
             status="running",
-            started_at=datetime.now(tz=None).astimezone(),
+            started_at=datetime.now(UTC),
             parameters_json=dict(parameters_json or {}),
             config_snapshot_id=config_snapshot_id,
         )
