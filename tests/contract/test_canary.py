@@ -92,18 +92,25 @@ def test_project_backend_exposes_per_project_ports() -> None:
 
 
 @pytest.mark.contract
-def test_unimplemented_ports_raise_with_milestone_hint() -> None:
-    """Until per-port memory impls land (M5+/M4 for DuckDB), placeholder
-    methods raise NotImplementedError with a clear milestone hint."""
+def test_all_per_project_ports_real() -> None:
+    """As of M4 slice 7, every per-project port has a real
+    implementation. The backend exposes callable, returning methods
+    rather than NotImplementedError stubs."""
 
     from uuid import uuid4
 
     from ghsci.storage.ids import ProjectId
-    from ghsci.storage.memory import MemoryBackend
+    from ghsci.storage.memory import MemoryBackend, MemoryProjectBackend
 
     project_backend = MemoryBackend().open_project_backend(ProjectId(uuid4()))
-    # ``indicator_catalog`` is still a placeholder until M4 slice 7
-    # lands the IndicatorCatalogRepository implementation. Update this
-    # assertion when slice 7 promotes it to a real implementation.
-    with pytest.raises(NotImplementedError, match=r"M\d"):
-        project_backend.indicator_catalog.list_active()
+    # No placeholders should remain.
+    for port_name in MemoryProjectBackend.port_names():
+        port = getattr(project_backend, port_name)
+        assert type(port).__name__.startswith(("InMemory", "Duckdb")), (
+            f"port {port_name!r} is not backed by a real adapter "
+            f"(got {type(port).__name__})"
+        )
+
+    # Smoke-test a couple to prove they actually run.
+    assert project_backend.indicator_catalog.list_active() == []
+    assert project_backend.report_catalog.list_active() == []

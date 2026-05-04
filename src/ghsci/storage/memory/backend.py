@@ -29,13 +29,6 @@ from collections.abc import Callable
 from typing import Any
 
 from ghsci.storage.ids import ProjectId
-from ghsci.storage.interfaces import (
-    IndicatorCatalogRepository,
-    IndicatorResultRepository,
-    ReportCatalogRepository,
-    ReportRunRepository,
-    ServingRepository,
-)
 from ghsci.storage.memory.dataset_preset import InMemoryDatasetPresetRepository
 from ghsci.storage.memory.feature import InMemoryFeatureRepository
 from ghsci.storage.memory.feature_relationship import (
@@ -43,13 +36,22 @@ from ghsci.storage.memory.feature_relationship import (
 )
 from ghsci.storage.memory.feature_type import InMemoryFeatureTypeRepository
 from ghsci.storage.memory.file_asset import InMemoryFileAssetRepository
+from ghsci.storage.memory.indicator_catalog import (
+    InMemoryIndicatorCatalogRepository,
+)
+from ghsci.storage.memory.indicator_result import InMemoryIndicatorResultRepository
 from ghsci.storage.memory.ingestion_quarantine import (
     InMemoryIngestionQuarantineRepository,
 )
 from ghsci.storage.memory.ingestion_run import InMemoryIngestionRunRepository
 from ghsci.storage.memory.observation import InMemoryObservationRepository
 from ghsci.storage.memory.project_config import InMemoryProjectConfigRepository
+from ghsci.storage.memory.report import (
+    InMemoryReportCatalogRepository,
+    InMemoryReportRunRepository,
+)
 from ghsci.storage.memory.scenario import InMemoryScenarioRepository
+from ghsci.storage.memory.serving import InMemoryServingRepository
 from ghsci.storage.memory.source_catalog import InMemorySourceCatalogRepository
 
 
@@ -142,11 +144,15 @@ class MemoryProjectBackend:
         self.feature_relationship: Any = InMemoryFeatureRelationshipRepository()
         self.feature_relationship._bind_scenarios(self.scenario)  # noqa: SLF001
         self.observation: Any = InMemoryObservationRepository(self.scenario)
-        self.indicator_catalog: Any = _PortPlaceholder(IndicatorCatalogRepository)
-        self.indicator_result: Any = _PortPlaceholder(IndicatorResultRepository)
-        self.report_catalog: Any = _PortPlaceholder(ReportCatalogRepository)
-        self.report_run: Any = _PortPlaceholder(ReportRunRepository)
-        self.serving: Any = _PortPlaceholder(ServingRepository)
+        self.indicator_catalog: Any = InMemoryIndicatorCatalogRepository()
+        self.indicator_result: Any = InMemoryIndicatorResultRepository(self.scenario)
+        self.report_catalog: Any = InMemoryReportCatalogRepository()
+        self.report_run: Any = InMemoryReportRunRepository()
+        self.serving: Any = InMemoryServingRepository(
+            feature_repo=self.feature,
+            observation_repo=self.observation,
+            indicator_result_repo=self.indicator_result,
+        )
 
     @classmethod
     def port_names(cls) -> tuple[str, ...]:

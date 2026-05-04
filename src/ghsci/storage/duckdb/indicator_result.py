@@ -1,0 +1,289 @@
+"""DuckDB-backed ``IndicatorResultRepository``.
+
+Duplicate-run guard on ``(indicator_slug, input_fingerprint, scenario_id)``
+with ``status IN ('running','succeeded')`` is enforced at the
+repository layer (DuckDB v1.5 has no partial unique indexes).
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import Any, Literal
+from uuid import uuid4
+
+import duckdb
+
+from ghsci.storage.errors import DuplicateRunError, NotFoundError
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    FeatureId,
+    IndicatorResultSetId,
+    IngestionRunId,
+    ScenarioId,
+    TaskId,
+)
+from ghsci.storage.interfaces.indicator_result import (
+    IndicatorResultRow,
+    IndicatorResultSetRow,
+)
+
+
+def _aware(dt: Any) -> Any:
+    if dt is None or dt.tzinfo is not None:
+        return dt
+    return dt.replace(tzinfo=UTC)
+
+
+_SET_COLUMNS = (
+    "id, indicator_slug, task_id, scenario_id, source_ingestion_run_id, "
+    "config_snapshot_id, parameters_hash, parameters_json, "
+    "input_fingerprint, code_version, status, lineage_json, "
+    "created_at, completed_at"
+)
+
+_RESULT_COLUMNS = (
+    "id, result_set_id, feature_id, value_type, value_numeric, "
+    "value_text, value_json, unit, quality_flag, confidence, "
+    "status, lineage_json, computed_at"
+)
+
+
+def _set_from_row(r: tuple[Any, ...]) -> IndicatorResultSetRow:
+    return IndicatorResultSetRow(
+        id=IndicatorResultSetId(r[0]),
+        indicator_slug=r[1],
+        task_id=TaskId(r[2]),
+        scenario_id=ScenarioId(r[3]) if r[3] is not None else None,
+        source_ingestion_run_id=IngestionRunId(r[4]) if r[4] is not None else None,
+        config_snapshot_id=ConfigSnapshotId(r[5]),
+        parameters_hash=r[6],
+        parameters_json=json.loads(r[7]) if isinstance(r[7], str) else (r[7] or {}),
+        input_fingerprint=r[8],
+        code_version=r[9],
+        status=r[10],
+        lineage_json=json.loads(r[11]) if isinstance(r[11], str) else (r[11] or {}),
+        created_at=_aware(r[12]),
+        completed_at=_aware(r[13]),
+    )
+
+
+def _result_from_row(r: tuple[Any, ...]) -> IndicatorResultRow:
+    return IndicatorResultRow(
+        result_set_id=IndicatorResultSetId(r[1]),
+        feature_id=FeatureId(r[2]),
+        value_type=r[3],
+        value_numeric=r[4],
+        value_text=r[5],
+        value_json=json.loads(r[6]) if isinstance(r[6], str) else r[6],
+        unit=r[7],
+        quality_flag=r[8],
+        confidence=r[9],
+        status=r[10],
+        lineage_json=(json.loads(r[11]) if isinstance(r[11], str) else (r[11] or {})),
+        computed_at=_aware(r[12]),
+    )
+
+
+class DuckdbIndicatorResultRepository:
+    def __init__(self, connection: duckdb.DuckDBPyConnection) -> None:
+        self._con = connection
+
+    def open_result_set(
+        self,
+        *,
+        indicator_slug: str,
+        task_id: TaskId,
+        scenario_id: ScenarioId | None,
+        config_snapshot_id: ConfigSnapshotId,
+        parameters_hash: str,
+        parameters_json: dict[str, Any],
+        input_fingerprint: str,
+        code_version: str,
+        source_ingestion_run_id: IngestionRunId | None = None,
+        lineage_json: dict[str, Any] | None = None,
+    ) -> IndicatorResultSetRow:
+        existing = self.find_active_result_set(
+            indicator_slug=indicator_slug,
+            input_fingerprint=input_fingerprint,
+            scenario_id=scenario_id,
+        )
+        if existing is not None:
+            raise DuplicateRunError(
+                f"indicator_result_set already exists for slug={indicator_slug!r} "
+                f"fingerprint={input_fingerprint!r} scenario={scenario_id}",
+                context={
+                    "indicator_slug": indicator_slug,
+                    "input_fingerprint": input_fingerprint,
+                    "scenario_id": str(scenario_id) if scenario_id else None,
+                    "existing_id": str(existing.id),
+                },
+            )
+
+        new_id = uuid4()
+        now = datetime.now(UTC)
+        self._con.execute(
+            f"INSERT INTO curated.indicator_result_set ({_SET_COLUMNS}) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, NULL)",
+            [
+                str(new_id),
+                indicator_slug,
+                str(task_id),
+                str(scenario_id) if scenario_id is not None else None,
+                str(source_ingestion_run_id)
+                if source_ingestion_run_id is not None
+                else None,
+                str(config_snapshot_id),
+                parameters_hash,
+                json.dumps(parameters_json or {}),
+                input_fingerprint,
+                code_version,
+                json.dumps(lineage_json or {}),
+                now,
+            ],
+        )
+        return self.get_result_set(IndicatorResultSetId(new_id))
+
+    def write_indicator_results(
+        self,
+        result_set_id: IndicatorResultSetId,
+        rows: Iterable[IndicatorResultRow],
+    ) -> int:
+        existing = self._con.execute(
+            "SELECT 1 FROM curated.indicator_result_set WHERE id = ?",
+            [str(result_set_id)],
+        ).fetchone()
+        if existing is None:
+            raise NotFoundError(str(result_set_id))
+
+        count = 0
+        for row in rows:
+            self._con.execute(
+                f"INSERT INTO curated.indicator_result ({_RESULT_COLUMNS}) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    str(uuid4()),
+                    str(result_set_id),
+                    str(row.feature_id),
+                    row.value_type,
+                    row.value_numeric,
+                    row.value_text,
+                    json.dumps(row.value_json) if row.value_json is not None else None,
+                    row.unit,
+                    row.quality_flag,
+                    row.confidence,
+                    row.status,
+                    json.dumps(row.lineage_json or {}),
+                    row.computed_at,
+                ],
+            )
+            count += 1
+        return count
+
+    def complete_result_set(
+        self,
+        result_set_id: IndicatorResultSetId,
+        *,
+        status: Literal["succeeded", "failed", "cancelled"],
+        completed_at: datetime,
+        lineage_json: dict[str, Any] | None = None,
+    ) -> IndicatorResultSetRow:
+        existing = self._con.execute(
+            "SELECT 1 FROM curated.indicator_result_set WHERE id = ?",
+            [str(result_set_id)],
+        ).fetchone()
+        if existing is None:
+            raise NotFoundError(str(result_set_id))
+
+        if lineage_json is None:
+            self._con.execute(
+                "UPDATE curated.indicator_result_set "
+                "SET status = ?, completed_at = ? WHERE id = ?",
+                [status, completed_at, str(result_set_id)],
+            )
+        else:
+            self._con.execute(
+                "UPDATE curated.indicator_result_set "
+                "SET status = ?, completed_at = ?, lineage_json = ? "
+                "WHERE id = ?",
+                [
+                    status,
+                    completed_at,
+                    json.dumps(lineage_json),
+                    str(result_set_id),
+                ],
+            )
+        return self.get_result_set(result_set_id)
+
+    def get_result_set(
+        self, result_set_id: IndicatorResultSetId
+    ) -> IndicatorResultSetRow:
+        row = self._con.execute(
+            f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set WHERE id = ?",
+            [str(result_set_id)],
+        ).fetchone()
+        if row is None:
+            raise NotFoundError(str(result_set_id))
+        return _set_from_row(row)
+
+    def find_active_result_set(
+        self,
+        *,
+        indicator_slug: str,
+        input_fingerprint: str,
+        scenario_id: ScenarioId | None,
+    ) -> IndicatorResultSetRow | None:
+        if scenario_id is None:
+            row = self._con.execute(
+                f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
+                "WHERE indicator_slug = ? AND input_fingerprint = ? "
+                "AND scenario_id IS NULL "
+                "AND status IN ('running', 'succeeded') LIMIT 1",
+                [indicator_slug, input_fingerprint],
+            ).fetchone()
+        else:
+            row = self._con.execute(
+                f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
+                "WHERE indicator_slug = ? AND input_fingerprint = ? "
+                "AND scenario_id = ? "
+                "AND status IN ('running', 'succeeded') LIMIT 1",
+                [indicator_slug, input_fingerprint, str(scenario_id)],
+            ).fetchone()
+        return _set_from_row(row) if row is not None else None
+
+    def list_results(
+        self,
+        result_set_id: IndicatorResultSetId,
+        *,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> list[IndicatorResultRow]:
+        existing = self._con.execute(
+            "SELECT 1 FROM curated.indicator_result_set WHERE id = ?",
+            [str(result_set_id)],
+        ).fetchone()
+        if existing is None:
+            raise NotFoundError(str(result_set_id))
+
+        clauses = ["result_set_id = ?"]
+        params: list[Any] = [str(result_set_id)]
+        if cursor is not None:
+            clauses.append(
+                "feature_id > (SELECT feature_id FROM curated.indicator_result "
+                " WHERE result_set_id = ? AND feature_id = ? LIMIT 1)"
+            )
+            params.extend([str(result_set_id), cursor])
+
+        sql = (
+            f"SELECT {_RESULT_COLUMNS} FROM curated.indicator_result "
+            f"WHERE {' AND '.join(clauses)} ORDER BY feature_id"
+        )
+        if limit is not None:
+            sql += f" LIMIT {int(limit)}"
+
+        rows = self._con.execute(sql, params).fetchall()
+        return [_result_from_row(r) for r in rows]
+
+
+__all__ = ["DuckdbIndicatorResultRepository"]

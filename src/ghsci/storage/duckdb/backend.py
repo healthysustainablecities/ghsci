@@ -68,21 +68,24 @@ class DuckdbProjectBackend:
         )
         from ghsci.storage.duckdb.feature_type import DuckdbFeatureTypeRepository
         from ghsci.storage.duckdb.file_asset import DuckdbFileAssetRepository
+        from ghsci.storage.duckdb.indicator_catalog import (
+            DuckdbIndicatorCatalogRepository,
+        )
+        from ghsci.storage.duckdb.indicator_result import (
+            DuckdbIndicatorResultRepository,
+        )
         from ghsci.storage.duckdb.ingestion_quarantine import (
             DuckdbIngestionQuarantineRepository,
         )
         from ghsci.storage.duckdb.ingestion_run import DuckdbIngestionRunRepository
         from ghsci.storage.duckdb.observation import DuckdbObservationRepository
-        from ghsci.storage.duckdb.scenario import DuckdbScenarioRepository
-        from ghsci.storage.duckdb.source_catalog import DuckdbSourceCatalogRepository
-        from ghsci.storage.interfaces import (
-            IndicatorCatalogRepository,
-            IndicatorResultRepository,
-            ReportCatalogRepository,
-            ReportRunRepository,
-            ServingRepository,
+        from ghsci.storage.duckdb.report import (
+            DuckdbReportCatalogRepository,
+            DuckdbReportRunRepository,
         )
-        from ghsci.storage.memory.backend import _PortPlaceholder
+        from ghsci.storage.duckdb.scenario import DuckdbScenarioRepository
+        from ghsci.storage.duckdb.serving import DuckdbServingRepository
+        from ghsci.storage.duckdb.source_catalog import DuckdbSourceCatalogRepository
         from ghsci.storage.memory.dataset_preset import (
             InMemoryDatasetPresetRepository,
         )
@@ -104,11 +107,13 @@ class DuckdbProjectBackend:
             connection, self.scenario
         )
         self.observation: Any = DuckdbObservationRepository(connection, self.scenario)
-        self.indicator_catalog: Any = _PortPlaceholder(IndicatorCatalogRepository)
-        self.indicator_result: Any = _PortPlaceholder(IndicatorResultRepository)
-        self.report_catalog: Any = _PortPlaceholder(ReportCatalogRepository)
-        self.report_run: Any = _PortPlaceholder(ReportRunRepository)
-        self.serving: Any = _PortPlaceholder(ServingRepository)
+        self.indicator_catalog: Any = DuckdbIndicatorCatalogRepository(connection)
+        self.indicator_result: Any = DuckdbIndicatorResultRepository(connection)
+        self.report_catalog: Any = DuckdbReportCatalogRepository(connection)
+        self.report_run: Any = DuckdbReportRunRepository(connection)
+        self.serving: Any = DuckdbServingRepository(
+            connection, feature_repo=self.feature
+        )
 
 
 class DuckdbBackend:

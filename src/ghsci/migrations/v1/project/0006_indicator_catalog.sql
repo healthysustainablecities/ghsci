@@ -109,10 +109,14 @@ CREATE INDEX IF NOT EXISTS ix_result_set_task
 -- ---- curated.indicator_result -------------------------------------
 -- Long-format per-feature result rows. Same value-column-union
 -- invariant as curated.observation.
+-- result_set_id and feature_id reference other tables; FK is omitted
+-- because DuckDB v1.x blocks UPDATE on a parent row whose PK is
+-- referenced by a child FK (even when the updated column is unrelated
+-- to the FK). The relationship is enforced by application code.
 CREATE TABLE IF NOT EXISTS curated.indicator_result (
     id                  UUID     PRIMARY KEY,
-    result_set_id       UUID     NOT NULL REFERENCES curated.indicator_result_set(id),
-    feature_id          UUID     NOT NULL REFERENCES curated.feature(id),
+    result_set_id       UUID     NOT NULL,
+    feature_id          UUID     NOT NULL,
     value_type          TEXT     NOT NULL,
     value_numeric       DOUBLE,
     value_text          TEXT,
