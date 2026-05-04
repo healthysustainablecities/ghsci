@@ -1,0 +1,440 @@
+"""Tier 3 — FeatureRelationship + closure maintenance.
+
+Written test-first per the M4 risk-mitigation guidance — the closure
+algorithm is the trickiest single piece of the v1 storage layer.
+Parametrized over ``[memory, duckdb]``.
+
+Invariants under test (per ``06_CANONICAL_DATA_MODEL.md``
+``curated.feature_relationship`` and ``feature_relationship_closure``):
+
+* ``spatial_containment`` (transitive): one parent per child;
+  closure maintained automatically; depth-N descendants reachable in
+  one query.
+* ``network_proximity`` / ``euclidean_proximity`` (non-transitive):
+  many-to-many; **no closure rows generated**.
+* ``bulk_upsert_current_relationships`` is the only legal write path;
+  retires-old + inserts-new + maintains closure in one logical
+  transaction.
+* Per-kind partial-unique invariant on the active set:
+  - containment: one row per ``(child, kind, scenario_id)``.
+  - proximity: one row per
+    ``(parent, child, kind, metric, scenario_id)``.
+
+Scenario overlay reads land in M4 slice 6; this slice exercises
+baseline (``scenario_id=None``) only.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from ghsci.storage.errors import CycleDetectedError
+from ghsci.storage.ids import (
+    DataSourceId,
+    FeatureId,
+    FeatureTypeId,
+    IngestionRunId,
+    ProjectId,
+)
+from ghsci.storage.interfaces.feature import FeatureWrite
+from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
+
+
+@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
+def project_backend(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Any]:
+    kind: str = request.param
+    if kind == "memory":
+        from ghsci.storage.memory import MemoryBackend
+
+        yield MemoryBackend().open_project_backend(ProjectId(uuid4()))
+    else:
+        from ghsci.settings import DeploymentConfig
+        from ghsci.storage.duckdb import DuckdbBackend
+
+        deployment = DeploymentConfig.model_validate(
+            {
+                "storage": {
+                    "data_dir": str(tmp_path),
+                    "global_db_path": str(tmp_path / "global.duckdb"),
+                    "project_db_dir": str(tmp_path / "projects"),
+                }
+            }
+        )
+        backend = DuckdbBackend(deployment)
+        try:
+            yield backend.open_project_backend(ProjectId(uuid4()))
+        finally:
+            backend.close()
+
+
+_POLY_WKB_HEX = (
+    "0103000000010000000500000000000000000000000000000000000000"
+    "000000000000F03F00000000000000000000000000000000000000000000F03F"
+    "000000000000F03F0000000000000000000000000000F03F0000000000000000"
+)
+
+
+def _seed_features(
+    backend: Any, *, count: int = 4, type_slug: str = "grid_cell"
+) -> tuple[list[FeatureId], FeatureTypeId, DataSourceId, IngestionRunId]:
+    """Insert ``count`` features and return their ids in insertion order."""
+    ftype = backend.feature_type.upsert_feature_type(
+        type_slug=type_slug,
+        name=type_slug,
+        geometry_family="polygon",
+    )
+    source = backend.source_catalog.register_or_get_source(
+        slot_name="population",
+        provider="GHS-POP",
+        storage_type="raster",
+        integration_role="population",
+        loader="ghs_pop_loader",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "x",
+            "attribution": "x",
+            "license": "x",
+            "citations": ["x"],
+        },
+    )
+    run_id = IngestionRunId(uuid4())
+
+    writes = [
+        FeatureWrite(
+            feature_type_id=ftype.id,
+            type_slug=type_slug,
+            source_id=source.id,
+            ingestion_run_id=run_id,
+            geometry_wkb_hex=_POLY_WKB_HEX,
+            source_record_ref=f"f_{i}",
+            valid_from=datetime.now(UTC),
+        )
+        for i in range(count)
+    ]
+    rows = backend.feature.bulk_insert_features(writes)
+    return [r.id for r in rows], ftype.id, source.id, run_id
+
+
+def _containment(
+    parent: FeatureId, child: FeatureId, *, run_id: IngestionRunId
+) -> RelationshipWrite:
+    return RelationshipWrite(
+        parent_feature_id=parent,
+        child_feature_id=child,
+        relationship_kind="spatial_containment",
+        derived_from_ingestion_run_id=run_id,
+        valid_from=datetime.now(UTC),
+    )
+
+
+# ---- Containment writes + closure maintenance ----
+
+
+@pytest.mark.contract
+def test_single_edge_creates_one_closure_row(project_backend: Any) -> None:
+    """Insert (A, B). Closure must contain exactly one row at depth 1."""
+    [a, b], _, _, run = _seed_features(project_backend, count=2)
+    project_backend.feature_relationship.bulk_upsert_current_relationships(
+        [_containment(a, b, run_id=run)]
+    )
+
+    descendants = project_backend.feature_relationship.list_descendants_of(
+        a, relationship_kind="spatial_containment"
+    )
+    assert {r.child_feature_id for r in descendants} == {b}
+
+
+@pytest.mark.contract
+def test_two_step_chain_closure(project_backend: Any) -> None:
+    """A→B→C. Closure must include (A, C) at depth 2 in addition to
+    (A, B) and (B, C)."""
+    [a, b, c, _], _, _, run = _seed_features(project_backend)
+    project_backend.feature_relationship.bulk_upsert_current_relationships(
+        [_containment(a, b, run_id=run), _containment(b, c, run_id=run)]
+    )
+
+    descendants_of_a = project_backend.feature_relationship.list_descendants_of(
+        a, relationship_kind="spatial_containment"
+    )
+    descendants = {r.child_feature_id for r in descendants_of_a}
+    assert descendants == {b, c}
+
+
+@pytest.mark.contract
+def test_three_step_chain_closure(project_backend: Any) -> None:
+    """A→B→C→D. list_descendants_of(A) returns {B, C, D}."""
+    [a, b, c, d], _, _, run = _seed_features(project_backend)
+    project_backend.feature_relationship.bulk_upsert_current_relationships(
+        [
+            _containment(a, b, run_id=run),
+            _containment(b, c, run_id=run),
+            _containment(c, d, run_id=run),
+        ]
+    )
+    descendants = project_backend.feature_relationship.list_descendants_of(
+        a, relationship_kind="spatial_containment"
+    )
+    assert {r.child_feature_id for r in descendants} == {b, c, d}
+
+
+@pytest.mark.contract
+def test_list_ancestors_walks_closure(project_backend: Any) -> None:
+    """A→B→C. list_ancestors_of(C) returns {B, A}."""
+    [a, b, c, _], _, _, run = _seed_features(project_backend)
+    project_backend.feature_relationship.bulk_upsert_current_relationships(
+        [_containment(a, b, run_id=run), _containment(b, c, run_id=run)]
+    )
+    ancestors = project_backend.feature_relationship.list_ancestors_of(
+        c, relationship_kind="spatial_containment"
+    )
+    assert {r.parent_feature_id for r in ancestors} == {a, b}
+
+
+@pytest.mark.contract
+def test_list_descendants_max_depth_filter(project_backend: Any) -> None:
+    """A→B→C. With max_depth=1, only B is returned."""
+    [a, b, c, _], _, _, run = _seed_features(project_backend)
+    project_backend.feature_relationship.bulk_upsert_current_relationships(
+        [_containment(a, b, run_id=run), _containment(b, c, run_id=run)]
+    )
+    direct = project_backend.feature_relationship.list_descendants_of(
+        a, relationship_kind="spatial_containment", max_depth=1
+    )
+    assert {r.child_feature_id for r in direct} == {b}
+
+
+@pytest.mark.contract
+def test_list_children_of_is_depth_one(project_backend: Any) -> None:
+    """list_children_of returns only direct children regardless of closure."""
+    [a, b, c, _], _, _, run = _seed_features(project_backend)
+    project_backend.feature_relationship.bulk_upsert_current_relationships(
+        [_containment(a, b, run_id=run), _containment(b, c, run_id=run)]
+    )
+    direct_children = project_backend.feature_relationship.list_children_of(
+        a, relationship_kind="spatial_containment"
+    )
+    assert {r.child_feature_id for r in direct_children} == {b}
+
+
+@pytest.mark.contract
+def test_list_parent_of_returns_direct_parent(project_backend: Any) -> None:
+    """One-parent-per-child kind: list_parent_of returns the single
+    direct parent, not the root ancestor."""
+    [a, b, c, _], _, _, run = _seed_features(project_backend)
+    project_backend.feature_relationship.bulk_upsert_current_relationships(
+        [_containment(a, b, run_id=run), _containment(b, c, run_id=run)]
+    )
+    parent = project_backend.feature_relationship.list_parent_of(
+        c, relationship_kind="spatial_containment"
+    )
+    assert parent is not None
+    assert parent.parent_feature_id == b
+
+
+@pytest.mark.contract
+def test_list_parent_of_no_parent_returns_none(project_backend: Any) -> None:
+    [a, _, _, _], _, _, _ = _seed_features(project_backend)
+    parent = project_backend.feature_relationship.list_parent_of(
+        a, relationship_kind="spatial_containment"
+    )
+    assert parent is None
+
+
+# ---- Retirement cascades through closure ----
+
+
+@pytest.mark.contract
+def test_retiring_middle_edge_cascades_closure(project_backend: Any) -> None:
+    """A→B→C. Re-issuing (A, B) with a *new* parent X retires the old
+    edge; closure rows depending on the retired edge must be retired.
+
+    Specifically: the (A, C) closure row depended on the A→B edge.
+    After retirement, list_descendants_of(A) drops C entirely (B has
+    no parent A anymore; the C still descends from B but no longer
+    from A)."""
+    [a, b, c, x], _, _, run = _seed_features(project_backend)
+    rel = project_backend.feature_relationship
+    rel.bulk_upsert_current_relationships(
+        [_containment(a, b, run_id=run), _containment(b, c, run_id=run)]
+    )
+
+    # Re-parent: X→B replaces A→B.
+    rel.bulk_upsert_current_relationships([_containment(x, b, run_id=run)])
+
+    # A is no longer an ancestor of B or C.
+    a_descs = rel.list_descendants_of(a, relationship_kind="spatial_containment")
+    assert {r.child_feature_id for r in a_descs} == set()
+
+    # X reaches B and (transitively) C.
+    x_descs = rel.list_descendants_of(x, relationship_kind="spatial_containment")
+    assert {r.child_feature_id for r in x_descs} == {b, c}
+
+
+# ---- Cycle prevention ----
+
+
+@pytest.mark.contract
+def test_cycle_attempt_raises(project_backend: Any) -> None:
+    """A→B is fine. Adding B→A creates a cycle for one-parent-per-child;
+    the repository must reject with CycleDetectedError."""
+    [a, b, _, _], _, _, run = _seed_features(project_backend)
+    rel = project_backend.feature_relationship
+    rel.bulk_upsert_current_relationships([_containment(a, b, run_id=run)])
+    with pytest.raises(CycleDetectedError):
+        rel.bulk_upsert_current_relationships([_containment(b, a, run_id=run)])
+
+
+@pytest.mark.contract
+def test_self_loop_rejected(project_backend: Any) -> None:
+    """A→A is the trivial cycle. Reject."""
+    [a, _, _, _], _, _, run = _seed_features(project_backend)
+    with pytest.raises(CycleDetectedError):
+        project_backend.feature_relationship.bulk_upsert_current_relationships(
+            [_containment(a, a, run_id=run)]
+        )
+
+
+# ---- Per-kind invariants ----
+
+
+@pytest.mark.contract
+def test_one_parent_per_child_for_containment(project_backend: Any) -> None:
+    """Containment is one-parent-per-child: re-issuing the child with
+    a different parent retires the original edge."""
+    [a, b, x, _], _, _, run = _seed_features(project_backend)
+    rel = project_backend.feature_relationship
+    rel.bulk_upsert_current_relationships([_containment(a, b, run_id=run)])
+    rel.bulk_upsert_current_relationships([_containment(x, b, run_id=run)])
+
+    parent = rel.list_parent_of(b, relationship_kind="spatial_containment")
+    assert parent is not None
+    assert parent.parent_feature_id == x
+
+
+@pytest.mark.contract
+def test_proximity_is_many_to_many_no_closure(project_backend: Any) -> None:
+    """Proximity kinds: many-to-many; no closure rows generated.
+
+    A is proximate to both B and C; closure remains empty (proximity
+    is non-transitive)."""
+    [a, b, c, _], _, _, run = _seed_features(project_backend)
+    rel = project_backend.feature_relationship
+
+    rel.bulk_upsert_current_relationships(
+        [
+            RelationshipWrite(
+                parent_feature_id=a,
+                child_feature_id=b,
+                relationship_kind="euclidean_proximity",
+                relationship_metric="euclidean",
+                distance_m=120.0,
+                derived_from_ingestion_run_id=run,
+                valid_from=datetime.now(UTC),
+            ),
+            RelationshipWrite(
+                parent_feature_id=a,
+                child_feature_id=c,
+                relationship_kind="euclidean_proximity",
+                relationship_metric="euclidean",
+                distance_m=200.0,
+                derived_from_ingestion_run_id=run,
+                valid_from=datetime.now(UTC),
+            ),
+        ]
+    )
+
+    # list_descendants_of (which reads the closure) returns nothing for
+    # a non-transitive kind.
+    transitive = rel.list_descendants_of(a, relationship_kind="euclidean_proximity")
+    assert transitive == []
+
+    # list_proximate (which reads base relationships) sees both.
+    proximate = rel.list_proximate(
+        source_feature_id=a,
+        relationship_kind="euclidean_proximity",
+        relationship_metric="euclidean",
+        max_distance_m=300.0,
+    )
+    assert {r.child_feature_id for r in proximate} == {b, c}
+
+
+@pytest.mark.contract
+def test_proximity_distance_filter(project_backend: Any) -> None:
+    """list_proximate respects max_distance_m."""
+    [a, b, c, _], _, _, run = _seed_features(project_backend)
+    project_backend.feature_relationship.bulk_upsert_current_relationships(
+        [
+            RelationshipWrite(
+                parent_feature_id=a,
+                child_feature_id=b,
+                relationship_kind="euclidean_proximity",
+                relationship_metric="euclidean",
+                distance_m=100.0,
+                derived_from_ingestion_run_id=run,
+                valid_from=datetime.now(UTC),
+            ),
+            RelationshipWrite(
+                parent_feature_id=a,
+                child_feature_id=c,
+                relationship_kind="euclidean_proximity",
+                relationship_metric="euclidean",
+                distance_m=500.0,
+                derived_from_ingestion_run_id=run,
+                valid_from=datetime.now(UTC),
+            ),
+        ]
+    )
+    near = project_backend.feature_relationship.list_proximate(
+        source_feature_id=a,
+        relationship_kind="euclidean_proximity",
+        relationship_metric="euclidean",
+        max_distance_m=200.0,
+    )
+    assert {r.child_feature_id for r in near} == {b}
+
+
+@pytest.mark.contract
+def test_list_relationships_by_kind(project_backend: Any) -> None:
+    """list_relationships_by_kind returns active rows of a kind."""
+    [a, b, c, _], _, _, run = _seed_features(project_backend)
+    project_backend.feature_relationship.bulk_upsert_current_relationships(
+        [_containment(a, b, run_id=run), _containment(b, c, run_id=run)]
+    )
+    rows = project_backend.feature_relationship.list_relationships_by_kind(
+        relationship_kind="spatial_containment",
+        child_type_slug="grid_cell",
+    )
+    pairs = {(r.parent_feature_id, r.child_feature_id) for r in rows}
+    assert pairs == {(a, b), (b, c)}
+
+
+# ---- Scenario-aware reads deferred ----
+
+
+@pytest.mark.contract
+def test_scenario_aware_reads_defer_to_slice_6(project_backend: Any) -> None:
+    """Until M4 slice 6 lands the scenario overlay, scenario_id reads
+    raise NotImplementedError instead of silently returning baseline."""
+    [a, b, _, _], _, _, run = _seed_features(project_backend)
+    project_backend.feature_relationship.bulk_upsert_current_relationships(
+        [_containment(a, b, run_id=run)]
+    )
+    from ghsci.storage.ids import ScenarioId
+
+    sid = ScenarioId(uuid4())
+    rel = project_backend.feature_relationship
+    with pytest.raises(NotImplementedError, match="slice 6"):
+        rel.list_children_of(
+            a, relationship_kind="spatial_containment", scenario_id=sid
+        )
+    with pytest.raises(NotImplementedError, match="slice 6"):
+        rel.list_descendants_of(
+            a, relationship_kind="spatial_containment", scenario_id=sid
+        )

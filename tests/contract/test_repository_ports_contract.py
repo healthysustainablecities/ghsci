@@ -177,6 +177,7 @@ _REAL_PROJECT_PORTS = {
     "ingestion_quarantine",
     "feature",
     "observation",
+    "feature_relationship",
 }
 
 
