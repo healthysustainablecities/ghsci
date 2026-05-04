@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from ghsci.settings import DeploymentConfig
 from ghsci.storage.manager import StorageManager
 from ghsci.storage.memory import MemoryBackend
 
@@ -17,7 +16,7 @@ def test_default_backend_kind_matches_settings() -> None:
 
 @pytest.mark.unit
 def test_open_global_backend_is_singleton() -> None:
-    manager = StorageManager()
+    manager = StorageManager(backend_kind="memory")
     a = manager.open_global_backend()
     b = manager.open_global_backend()
     assert a is b
@@ -30,7 +29,7 @@ def test_open_project_backend_returns_project_scoped_handle() -> None:
 
     from ghsci.storage.ids import ProjectId
 
-    manager = StorageManager(deployment=DeploymentConfig())
+    manager = StorageManager(backend_kind="memory")
     project_id = ProjectId(uuid4())
     backend = manager.open_project_backend(project_id)
     assert backend.project_id == project_id
@@ -44,7 +43,7 @@ def test_open_project_backend_exposes_per_project_ports() -> None:
     from ghsci.storage.ids import ProjectId
     from ghsci.storage.memory import MemoryProjectBackend
 
-    manager = StorageManager()
+    manager = StorageManager(backend_kind="memory")
     backend = manager.open_project_backend(ProjectId(uuid4()))
     expected = set(MemoryProjectBackend.port_names())
     actual = {

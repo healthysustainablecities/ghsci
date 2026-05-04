@@ -699,6 +699,7 @@ Rules:
 - File outputs are optional materializations, not the canonical result.
 - Scenario behavior is **active in v1**: `indicator_result_set.scenario_id` is populated for scenario applies, `NULL` for baseline. The duplicate-run guard's composite uniqueness includes `scenario_id`. See [`14_SCENARIO_ARCHITECTURE.md`](14_SCENARIO_ARCHITECTURE.md).
 - Result rows inherit indicator slug, parameters, config snapshot, code version, and `scenario_id` through `result_set_id`.
+- **`feature_id` integrity** — DuckDB v1.x blocks UPDATE on a parent row whose PK is referenced by a child FK, even when the updated column is unrelated. The SQL FK on `curated.indicator_result.feature_id → curated.feature.id` is therefore omitted in v1; integrity is enforced at the application layer by `IndicatorResultRepository.write_indicator_results`, which validates every distinct `feature_id` against `curated.feature` inside the same `atomic()` transaction before inserting any row. Both backends (DuckDB and memory) apply the same check; a row referencing a nonexistent feature raises `NotFoundError`. The v2 / PostgreSQL backend reintroduces the SQL FK.
 
 ### Value-column-union invariant
 

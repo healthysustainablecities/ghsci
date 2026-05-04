@@ -1,0 +1,340 @@
+"""Tier 3 — Feature + Observation current-row uniqueness invariants.
+
+Parametrized over ``[memory, duckdb]``. The architectural invariants
+under test:
+
+* ``curated.feature``: exactly one row with ``is_current = true`` per
+  ``(feature_type_id, source_id, source_record_ref)``.
+* ``curated.observation``: exactly one row with ``is_current = true``
+  per ``(feature_id, attribute_key)``.
+* The repository's bulk_* method is the only legal write path; it
+  retires-old + inserts-new in a single logical transaction.
+
+Per ``02_DATABASE_ARCHITECTURE.md``: DuckDB v1.5 lacks partial unique
+indexes, so the invariant is a repository-layer guarantee. Memory and
+DuckDB implementations satisfy it via the same algorithm; this suite
+verifies both.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from ghsci.storage.errors import NotFoundError
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    DataSourceId,
+    FeatureId,
+    FeatureTypeId,
+    IngestionRunId,
+    ProjectId,
+)
+from ghsci.storage.interfaces.feature import FeatureWrite
+from ghsci.storage.interfaces.observation import ObservationWrite
+
+
+@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
+def project_backend(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Any]:
+    kind: str = request.param
+    if kind == "memory":
+        from ghsci.storage.memory import MemoryBackend
+
+        yield MemoryBackend().open_project_backend(ProjectId(uuid4()))
+    else:
+        from ghsci.settings import DeploymentConfig
+        from ghsci.storage.duckdb import DuckdbBackend
+
+        deployment = DeploymentConfig.model_validate(
+            {
+                "storage": {
+                    "data_dir": str(tmp_path),
+                    "global_db_path": str(tmp_path / "global.duckdb"),
+                    "project_db_dir": str(tmp_path / "projects"),
+                }
+            }
+        )
+        backend = DuckdbBackend(deployment)
+        try:
+            yield backend.open_project_backend(ProjectId(uuid4()))
+        finally:
+            backend.close()
+
+
+# A unit-square polygon in EPSG:4326 — minimum valid WKB for a polygon.
+_POLY_WKB_HEX = (
+    "0103000000010000000500000000000000000000000000000000000000"
+    "000000000000F03F00000000000000000000000000000000000000000000F03F"
+    "000000000000F03F0000000000000000000000000000F03F0000000000000000"
+)
+
+
+def _seed(backend: Any) -> tuple[FeatureTypeId, DataSourceId, IngestionRunId]:
+    """Insert the FK ancestors for a feature row."""
+    ftype = backend.feature_type.upsert_feature_type(
+        type_slug="grid_cell",
+        name="Grid Cell",
+        geometry_family="polygon",
+    )
+    source = backend.source_catalog.register_or_get_source(
+        slot_name="population",
+        provider="GHS-POP",
+        storage_type="raster",
+        integration_role="population",
+        loader="ghs_pop_loader",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "GHS-POP",
+            "attribution": "© JRC",
+            "license": "CC-BY-4.0",
+            "citations": ["x"],
+        },
+    )
+    # ingestion_run_id is application-level cross-schema; use any UUID.
+    return ftype.id, source.id, IngestionRunId(uuid4())
+
+
+def _feature_write(
+    *,
+    ftype_id: FeatureTypeId,
+    src_id: DataSourceId,
+    run_id: IngestionRunId,
+    record_ref: str = "cell_1",
+) -> FeatureWrite:
+    return FeatureWrite(
+        feature_type_id=ftype_id,
+        type_slug="grid_cell",
+        source_id=src_id,
+        ingestion_run_id=run_id,
+        geometry_wkb_hex=_POLY_WKB_HEX,
+        source_record_ref=record_ref,
+        valid_from=datetime.now(UTC),
+    )
+
+
+def _obs_write(
+    *,
+    feature_id: FeatureId,
+    src_id: DataSourceId,
+    run_id: IngestionRunId,
+    attribute_key: str = "population_total",
+    value_numeric: float = 100.0,
+) -> ObservationWrite:
+    return ObservationWrite(
+        feature_id=feature_id,
+        source_id=src_id,
+        ingestion_run_id=run_id,
+        attribute_key=attribute_key,
+        value_type="numeric",
+        value_numeric=value_numeric,
+        valid_from=datetime.now(UTC),
+    )
+
+
+# ---- FeatureRepository ----
+
+
+@pytest.mark.contract
+def test_bulk_insert_features_returns_current_rows(project_backend: Any) -> None:
+    ftype, src, run = _seed(project_backend)
+    rows = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+    assert len(rows) == 1
+    assert rows[0].is_current is True
+    assert rows[0].valid_to is None
+    assert rows[0].geometry_wkb_hex.startswith(("0103", "0106"))
+
+
+@pytest.mark.contract
+def test_bulk_insert_features_retires_prior_current(project_backend: Any) -> None:
+    """The architectural invariant: only ONE current row per identity."""
+    ftype, src, run = _seed(project_backend)
+
+    [first] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+    [second] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+
+    # Two distinct rows.
+    assert first.id != second.id
+    # Only ``second`` is current.
+    listed = project_backend.feature.list_current_features(
+        feature_type_slug="grid_cell"
+    )
+    assert {r.id for r in listed} == {second.id}
+
+
+@pytest.mark.contract
+def test_distinct_record_refs_are_separate_features(
+    project_backend: Any,
+) -> None:
+    ftype, src, run = _seed(project_backend)
+    rows = project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref="a"),
+            _feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref="b"),
+        ]
+    )
+    listed = project_backend.feature.list_current_features()
+    assert len(listed) == 2
+    assert {r.source_record_ref for r in rows} == {"a", "b"}
+
+
+@pytest.mark.contract
+def test_get_unknown_feature_raises(project_backend: Any) -> None:
+    with pytest.raises(NotFoundError):
+        project_backend.feature.get(FeatureId(uuid4()))
+
+
+@pytest.mark.contract
+def test_list_current_features_filters_by_type(project_backend: Any) -> None:
+    ftype, src, run = _seed(project_backend)
+    project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+    matched = project_backend.feature.list_current_features(
+        feature_type_slug="grid_cell"
+    )
+    assert len(matched) == 1
+    other = project_backend.feature.list_current_features(feature_type_slug="region")
+    assert other == []
+
+
+@pytest.mark.contract
+def test_scenario_baseline_passthrough(project_backend: Any) -> None:
+    """Reading with a scenario that has no relevant deltas returns
+    the baseline rows unchanged (the overlay is empty)."""
+    ftype, src, run = _seed(project_backend)
+    [feature] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+    sid = project_backend.scenario.create_scenario(
+        project_id=ProjectId(uuid4()),
+        name="empty",
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+    )
+    got = project_backend.feature.get(feature.id, scenario_id=sid)
+    assert got.id == feature.id
+    listed = project_backend.feature.list_current_features(scenario_id=sid)
+    assert {r.id for r in listed} == {feature.id}
+
+
+# ---- ObservationRepository ----
+
+
+@pytest.mark.contract
+def test_bulk_upsert_observations_returns_current_rows(
+    project_backend: Any,
+) -> None:
+    ftype, src, run = _seed(project_backend)
+    [feat] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+    [obs] = project_backend.observation.bulk_upsert_current_observations(
+        [_obs_write(feature_id=feat.id, src_id=src, run_id=run)]
+    )
+    assert obs.is_current is True
+    assert obs.value_numeric == 100.0
+
+
+@pytest.mark.contract
+def test_bulk_upsert_observations_retires_prior_current(
+    project_backend: Any,
+) -> None:
+    ftype, src, run = _seed(project_backend)
+    [feat] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+    [first] = project_backend.observation.bulk_upsert_current_observations(
+        [_obs_write(feature_id=feat.id, src_id=src, run_id=run, value_numeric=1.0)]
+    )
+    [second] = project_backend.observation.bulk_upsert_current_observations(
+        [_obs_write(feature_id=feat.id, src_id=src, run_id=run, value_numeric=2.0)]
+    )
+    assert first.id != second.id
+
+    listed = project_backend.observation.list_for_feature(feat.id)
+    assert {r.id for r in listed} == {second.id}
+    assert listed[0].value_numeric == 2.0
+
+
+@pytest.mark.contract
+def test_distinct_attributes_independent_currents(project_backend: Any) -> None:
+    ftype, src, run = _seed(project_backend)
+    [feat] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+    project_backend.observation.bulk_upsert_current_observations(
+        [
+            _obs_write(
+                feature_id=feat.id,
+                src_id=src,
+                run_id=run,
+                attribute_key="population_total",
+                value_numeric=100,
+            ),
+            _obs_write(
+                feature_id=feat.id,
+                src_id=src,
+                run_id=run,
+                attribute_key="density",
+                value_numeric=42,
+            ),
+        ]
+    )
+    listed = project_backend.observation.list_for_feature(feat.id)
+    keys = {r.attribute_key for r in listed}
+    assert keys == {"population_total", "density"}
+
+
+@pytest.mark.contract
+def test_list_current_observations_by_attribute_and_type(
+    project_backend: Any,
+) -> None:
+    ftype, src, run = _seed(project_backend)
+    [feat] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+    project_backend.observation.bulk_upsert_current_observations(
+        [_obs_write(feature_id=feat.id, src_id=src, run_id=run)]
+    )
+    rows = project_backend.observation.list_current_observations(
+        attribute_key="population_total",
+        feature_type_slug="grid_cell",
+    )
+    assert {r.feature_id for r in rows} == {feat.id}
+
+
+@pytest.mark.contract
+def test_observation_scenario_baseline_passthrough(
+    project_backend: Any,
+) -> None:
+    ftype, src, run = _seed(project_backend)
+    [feat] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+    project_backend.observation.bulk_upsert_current_observations(
+        [_obs_write(feature_id=feat.id, src_id=src, run_id=run)]
+    )
+    sid = project_backend.scenario.create_scenario(
+        project_id=ProjectId(uuid4()),
+        name="empty",
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+    )
+    listed = project_backend.observation.list_for_feature(feat.id, scenario_id=sid)
+    assert {r.feature_id for r in listed} == {feat.id}
+    rows = project_backend.observation.list_current_observations(
+        attribute_key="population_total",
+        feature_type_slug="grid_cell",
+        scenario_id=sid,
+    )
+    assert {r.feature_id for r in rows} == {feat.id}

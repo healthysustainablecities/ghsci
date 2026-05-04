@@ -8,7 +8,9 @@ rows and is frozen into the snapshot's ``config_json``.
 
 from __future__ import annotations
 
-from typing import Any
+import hashlib
+import json
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict
 
@@ -16,6 +18,9 @@ from ghsci.catalog.loaders import loader_registry as default_loader_registry
 from ghsci.catalog.presets import preset_registry as default_preset_registry
 from ghsci.settings.metadata import DatasetMetadata
 from ghsci.settings.sources import SourceSelection
+
+if TYPE_CHECKING:
+    from ghsci.settings import ProjectConfig
 
 
 class UnknownLoaderError(LookupError):
@@ -89,3 +94,44 @@ def resolve_source_selection(
         params=merged_params,
         metadata=merged_metadata,
     )
+
+
+# ---- Snapshot helpers --------------------------------------------------
+#
+# Both ``InMemoryProjectConfigRepository`` and
+# ``DuckdbProjectConfigRepository`` must produce byte-identical snapshot
+# rows for the same ``ProjectConfig`` (per
+# 02_DATABASE_ARCHITECTURE.md). Centralizing these helpers here removes
+# the parity hazard of two copy-pasted bodies drifting silently.
+
+
+def hash_project_config(config: ProjectConfig) -> tuple[str, str]:
+    """Return ``(canonical_json, sha256_hex)``. Stable across processes."""
+    payload = config.model_dump_json(by_alias=True)
+    return payload, hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _resolve_one(selection: SourceSelection) -> dict[str, Any]:
+    return resolve_source_selection(selection).model_dump(mode="json")
+
+
+def resolve_project_sources_json(config: ProjectConfig) -> str:
+    """Apply ``resolve_source_selection`` to every populated source slot.
+
+    Output mirrors ``ProjectSources`` shape with each ``SourceSelection``
+    replaced by a ``ResolvedSource`` dump (params merged, metadata frozen).
+    """
+
+    sources = config.sources
+    out: dict[str, Any] = {
+        "population": _resolve_one(sources.population),
+        "osm": _resolve_one(sources.osm) if sources.osm is not None else None,
+        "urban_region": (
+            _resolve_one(sources.urban_region)
+            if sources.urban_region is not None
+            else None
+        ),
+        "gtfs": [_resolve_one(s) for s in sources.gtfs],
+        "custom_data": [_resolve_one(s) for s in sources.custom_data],
+    }
+    return json.dumps(out, default=str, sort_keys=True)

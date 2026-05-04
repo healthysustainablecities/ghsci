@@ -1,23 +1,27 @@
-"""In-memory storage adapter (Tier 3 contract tests, M2+ unit tests).
+"""In-memory storage adapter — all 15 per-project ports + 1 global
+port have real implementations as of M4 slice 7.
 
-In M0 this module is a stub — repository classes exist with all
-declared methods raising ``NotImplementedError``. The harness lets
-the contract test suite parameterize over ``backend in
-["duckdb", "memory"]`` from PR #1, even before any real method
-implementations arrive.
-
-Lifecycle:
-
-- M0: stub classes; all methods raise ``NotImplementedError``.
-- M2: method shapes added (Pydantic-typed args + return types) per
-  the storage ports defined in ``src/ghsci/storage/interfaces/``.
-- M4: real implementations land; contract suite goes green on the
-  ``memory`` backend.
-
-The ``memory`` backend is the lightweight alternative for tests that
-don't need a real DuckDB file. It is **not** a v1 production backend
-choice — production deployments use DuckDB per
+Used by the Tier 3 contract suite (parametrized over
+``[memory, duckdb]``) and by unit tests that don't need a real
+DuckDB file. Production deployments use DuckDB per
 ``docs/architecture/02_DATABASE_ARCHITECTURE.md``.
+
+**Transactional asymmetry vs. DuckDB**: this backend mutates plain
+Python dicts. Each ``dict[k] = v`` and ``del dict[k]`` is a single
+bytecode-level operation; partial-failure mid-statement isn't a real
+risk in CPython. The DuckDB adapter wraps multi-statement write paths
+in ``ghsci.storage.duckdb.transactions.atomic()`` to roll back on
+partial failure (e.g. mid-batch constraint violation). Adding
+deepcopy-based rollback to this in-memory test backend would impose
+runtime cost and complexity for no production-correctness benefit, so
+contract tests that exercise rollback semantics on duckdb skip on
+memory with ``pytest.skip("rollback semantics are duckdb-specific")``
+(see ``tests/contract/test_atomicity_contract.py``).
+
+Application-layer FK validation (e.g. ``IndicatorResultRepository``
+checking that every ``feature_id`` exists in ``curated.feature``)
+*is* applied uniformly across both backends — that invariant matters
+in production regardless of partial-failure semantics.
 """
 
 from ghsci.storage.memory.backend import MemoryBackend, MemoryProjectBackend

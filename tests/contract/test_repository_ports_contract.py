@@ -10,22 +10,15 @@ The 16 v1 repository ports split into two tiers per
   ``serving.*`` — one DB per project; the storage manager hands out
   a project-scoped handle.
 
-Every Protocol method is asserted twice:
-
-1. **Surface check** — the backend exposes the method as a callable
-   bound attribute. (Made meaningful by ``_PortPlaceholder`` raising
-   ``AttributeError`` for unknown names; a Protocol method dropped
-   from the placeholder fails this test.)
-2. **Behavioral check** — calling the placeholder method raises
-   ``NotImplementedError`` with the expected milestone-hint pattern.
-
-When real per-port implementations land (M5+), this harness stays in
-place and per-port behavior tests are added alongside.
+Every Protocol method has a **surface check** here: the backend
+exposes the method as a callable bound attribute. Behavioral tests
+live in port-specific contract files (e.g. ``test_scenario_contract``,
+``test_feature_observation_contract``). All 16 ports have real
+adapters as of M4 slice 7.
 """
 
 from __future__ import annotations
 
-import inspect
 from typing import Any
 from uuid import uuid4
 
@@ -101,7 +94,24 @@ def global_backend(request: pytest.FixtureRequest) -> Any:
 
         yield MemoryBackend()
     else:
-        pytest.skip("DuckDB adapter lands in M4")
+        from ghsci.settings import DeploymentConfig
+        from ghsci.storage.duckdb import DuckdbBackend
+
+        tmp_path = request.getfixturevalue("tmp_path")
+        deployment = DeploymentConfig.model_validate(
+            {
+                "storage": {
+                    "data_dir": str(tmp_path),
+                    "global_db_path": str(tmp_path / "global.duckdb"),
+                    "project_db_dir": str(tmp_path / "projects"),
+                }
+            }
+        )
+        b = DuckdbBackend(deployment)
+        try:
+            yield b
+        finally:
+            b.close()
 
 
 @pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
@@ -111,7 +121,24 @@ def project_backend(request: pytest.FixtureRequest) -> Any:
 
         yield MemoryBackend().open_project_backend(ProjectId(uuid4()))
     else:
-        pytest.skip("DuckDB adapter lands in M4")
+        from ghsci.settings import DeploymentConfig
+        from ghsci.storage.duckdb import DuckdbBackend
+
+        tmp_path = request.getfixturevalue("tmp_path")
+        deployment = DeploymentConfig.model_validate(
+            {
+                "storage": {
+                    "data_dir": str(tmp_path),
+                    "global_db_path": str(tmp_path / "global.duckdb"),
+                    "project_db_dir": str(tmp_path / "projects"),
+                }
+            }
+        )
+        b = DuckdbBackend(deployment)
+        try:
+            yield b.open_project_backend(ProjectId(uuid4()))
+        finally:
+            b.close()
 
 
 # --- Surface checks (one assertion per Protocol method) -------------
@@ -136,50 +163,17 @@ def test_global_port_method_is_exposed(
 def test_project_port_method_is_exposed(
     project_backend: Any, port_name: str, method_name: str
 ) -> None:
-    """Each Protocol method appears as a callable on the project handle.
-
-    ``_PortPlaceholder`` raises ``AttributeError`` for names not on the
-    Protocol, so this catches drift in either direction.
-    """
-
+    """Each Protocol method appears as a callable on the project handle."""
     repo = getattr(project_backend, port_name)
     attr = getattr(repo, method_name)
     assert callable(attr)
 
 
 @pytest.mark.contract
-def test_placeholder_rejects_undeclared_method_names() -> None:
-    """A name not on the Protocol must raise ``AttributeError``.
-
-    The earlier ``__getattr__``-based placeholder returned a callable
-    for any name, making the surface check above tautological.
-    """
-
+def test_repo_rejects_undeclared_method_names() -> None:
+    """A name not on the Protocol must raise ``AttributeError``."""
     from ghsci.storage.memory import MemoryBackend
 
     repo = MemoryBackend().open_project_backend(ProjectId(uuid4())).feature
     with pytest.raises(AttributeError):
         repo.completely_made_up_method_xyz  # noqa: B018 — explicit attribute access
-
-
-# --- Behavioral checks (every method raises NotImplementedError) ----
-
-
-@pytest.mark.contract
-@pytest.mark.parametrize(
-    "port_name,method_name", _per_method_params(PROJECT_PORT_PROTOCOLS)
-)
-def test_project_port_unimplemented_method_raises(
-    project_backend: Any, port_name: str, method_name: str
-) -> None:
-    """Calling any placeholder method raises ``NotImplementedError`` with
-    the milestone hint. M5+ per-port implementations will replace
-    individual cases as real bodies arrive."""
-
-    repo = getattr(project_backend, port_name)
-    method = getattr(repo, method_name)
-
-    sig = inspect.signature(PROJECT_PORT_PROTOCOLS[port_name].__dict__[method_name])
-    args = [None] * (len(sig.parameters) - 1)  # minus self
-    with pytest.raises(NotImplementedError, match=r"M\d"):
-        method(*args)

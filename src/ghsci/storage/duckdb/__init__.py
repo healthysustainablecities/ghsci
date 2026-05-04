@@ -8,14 +8,22 @@ via the Protocols in ``ghsci.storage.interfaces``; only the adapter
 inside this package touches the DuckDB driver directly.
 """
 
+from ghsci.storage.duckdb.backend import DuckdbBackend, DuckdbProjectBackend
+from ghsci.storage.duckdb.connection import open_connection, open_in_memory
 from ghsci.storage.duckdb.migrations import (
     MigrationChecksumMismatch,
     MigrationError,
     MigrationRunner,
 )
+from ghsci.storage.duckdb.project_config import DuckdbProjectConfigRepository
 
 __all__ = [
+    "DuckdbBackend",
+    "DuckdbProjectBackend",
+    "DuckdbProjectConfigRepository",
     "MigrationChecksumMismatch",
     "MigrationError",
     "MigrationRunner",
+    "open_connection",
+    "open_in_memory",
 ]
