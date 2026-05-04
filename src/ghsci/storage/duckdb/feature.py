@@ -2,8 +2,11 @@
 
 Current-row uniqueness on
 ``(feature_type_id, source_id, source_record_ref)`` enforced via
-repository-level read-modify-write under the per-project single-writer
-transaction (DuckDB v1.5 has no partial unique indexes).
+repository-level read-modify-write (DuckDB v1.5 has no partial unique
+indexes). The whole ``bulk_insert_features`` retire-then-insert
+sequence runs inside ``ghsci.storage.duckdb.transactions.atomic()``
+so a partial failure (invalid WKB, constraint violation, mid-batch
+error) rolls back rather than leaving an identity with no current row.
 
 Geometry conversion uses the spatial extension's ``ST_GeomFromHEXWKB``
 on insert and ``ST_AsHEXWKB`` on read so the Pydantic surface
@@ -20,6 +23,7 @@ from uuid import uuid4
 
 import duckdb
 
+from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import (
     DataSourceId,
@@ -86,46 +90,52 @@ class DuckdbFeatureRepository:
     def bulk_insert_features(
         self, features: Iterable[FeatureWrite]
     ) -> list[FeatureRow]:
+        # Materialize once: the iterable may be a generator.
+        writes = list(features)
+        if not writes:
+            return []
+
         now = datetime.now(UTC)
         new_ids: list[str] = []
 
-        for write in features:
-            # Retire any existing current row with this identity tuple.
-            self._con.execute(
-                "UPDATE curated.feature SET valid_to = ?, is_current = FALSE "
-                "WHERE feature_type_id = ? AND source_id = ? "
-                "AND source_record_ref = ? AND is_current = TRUE",
-                [
-                    now,
-                    str(write.feature_type_id),
-                    str(write.source_id),
-                    write.source_record_ref,
-                ],
-            )
+        with atomic(self._con):
+            for write in writes:
+                # Retire any existing current row with this identity tuple.
+                self._con.execute(
+                    "UPDATE curated.feature SET valid_to = ?, is_current = FALSE "
+                    "WHERE feature_type_id = ? AND source_id = ? "
+                    "AND source_record_ref = ? AND is_current = TRUE",
+                    [
+                        now,
+                        str(write.feature_type_id),
+                        str(write.source_id),
+                        write.source_record_ref,
+                    ],
+                )
 
-            new_id = uuid4()
-            new_ids.append(str(new_id))
-            self._con.execute(
-                "INSERT INTO curated.feature ("
-                " id, feature_type_id, type_slug, source_id, ingestion_run_id, "
-                " geometry, name, source_record_ref, attributes_json, "
-                " valid_from, valid_to, is_current, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ST_GeomFromHEXWKB(?), "
-                "        ?, ?, ?, ?, NULL, TRUE, ?)",
-                [
-                    str(new_id),
-                    str(write.feature_type_id),
-                    write.type_slug,
-                    str(write.source_id),
-                    str(write.ingestion_run_id),
-                    write.geometry_wkb_hex,
-                    write.name,
-                    write.source_record_ref,
-                    json.dumps(write.attributes_json or {}),
-                    write.valid_from,
-                    now,
-                ],
-            )
+                new_id = uuid4()
+                new_ids.append(str(new_id))
+                self._con.execute(
+                    "INSERT INTO curated.feature ("
+                    " id, feature_type_id, type_slug, source_id, ingestion_run_id, "
+                    " geometry, name, source_record_ref, attributes_json, "
+                    " valid_from, valid_to, is_current, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ST_GeomFromHEXWKB(?), "
+                    "        ?, ?, ?, ?, NULL, TRUE, ?)",
+                    [
+                        str(new_id),
+                        str(write.feature_type_id),
+                        write.type_slug,
+                        str(write.source_id),
+                        str(write.ingestion_run_id),
+                        write.geometry_wkb_hex,
+                        write.name,
+                        write.source_record_ref,
+                        json.dumps(write.attributes_json or {}),
+                        write.valid_from,
+                        now,
+                    ],
+                )
 
         if not new_ids:
             return []

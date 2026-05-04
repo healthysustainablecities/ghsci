@@ -3,6 +3,14 @@
 Duplicate-run guard on ``(indicator_slug, input_fingerprint, scenario_id)``
 with ``status IN ('running','succeeded')`` is enforced at the
 repository layer (DuckDB v1.5 has no partial unique indexes).
+
+``write_indicator_results`` validates every ``feature_id`` against
+``curated.feature`` inside the same transaction before inserting any
+row, so a result row can never reference a nonexistent feature. The
+SQL FK on ``curated.indicator_result.feature_id`` was deliberately
+dropped in migration 0006 because DuckDB v1.x blocks UPDATEs on FK-
+referenced parents; the application-layer check restores the same
+referential integrity guarantee.
 """
 
 from __future__ import annotations
@@ -15,6 +23,7 @@ from uuid import uuid4
 
 import duckdb
 
+from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import DuplicateRunError, NotFoundError
 from ghsci.storage.ids import (
     ConfigSnapshotId,
@@ -150,24 +159,47 @@ class DuckdbIndicatorResultRepository:
         result_set_id: IndicatorResultSetId,
         rows: Iterable[IndicatorResultRow],
     ) -> int:
-        existing = self._con.execute(
-            "SELECT 1 FROM curated.indicator_result_set WHERE id = ?",
-            [str(result_set_id)],
-        ).fetchone()
-        if existing is None:
-            raise NotFoundError(str(result_set_id))
+        # Materialize once so we can validate feature_ids before
+        # spending any transaction time.
+        materialized = list(rows)
 
-        # Wrap the bulk insert so a constraint violation on row N
-        # rolls back rows 0..N-1 instead of leaving them orphaned
-        # under a never-completable result_set.
-        try:
-            self._con.execute("ROLLBACK")
-        except duckdb.Error:
-            pass
-        self._con.execute("BEGIN")
-        count = 0
-        try:
-            for row in rows:
+        with atomic(self._con):
+            # Result-set existence check inside the transaction so a
+            # concurrent (logical) delete can't slip between this
+            # check and the inserts. Single-writer-per-project makes
+            # the race theoretical, but the cost of being inside the
+            # transaction is zero.
+            existing = self._con.execute(
+                "SELECT 1 FROM curated.indicator_result_set WHERE id = ?",
+                [str(result_set_id)],
+            ).fetchone()
+            if existing is None:
+                raise NotFoundError(str(result_set_id))
+
+            # Application-layer FK validation for feature_id (the SQL
+            # FK was dropped in migration 0006 because DuckDB v1.x
+            # blocks UPDATEs on FK-referenced parents — see migration
+            # comment). Validates every distinct feature_id in one
+            # query so the cost stays O(unique features) regardless
+            # of batch size.
+            distinct_fids = {str(r.feature_id) for r in materialized}
+            if distinct_fids:
+                placeholders = ",".join(["?"] * len(distinct_fids))
+                fid_params = list(distinct_fids)
+                found_rows = self._con.execute(
+                    f"SELECT id FROM curated.feature WHERE id IN ({placeholders})",
+                    fid_params,
+                ).fetchall()
+                found = {str(r[0]) for r in found_rows}
+                missing = distinct_fids - found
+                if missing:
+                    raise NotFoundError(
+                        f"indicator_result references {len(missing)} unknown "
+                        f"feature_id(s); first: {next(iter(missing))!r}",
+                    )
+
+            count = 0
+            for row in materialized:
                 self._con.execute(
                     f"INSERT INTO curated.indicator_result ({_RESULT_COLUMNS}) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -190,10 +222,6 @@ class DuckdbIndicatorResultRepository:
                     ],
                 )
                 count += 1
-            self._con.execute("COMMIT")
-        except Exception:
-            self._con.execute("ROLLBACK")
-            raise
         return count
 
     def complete_result_set(

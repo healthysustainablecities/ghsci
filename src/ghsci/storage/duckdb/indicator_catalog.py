@@ -19,6 +19,7 @@ from typing import Any
 
 import duckdb
 
+from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import CycleDetectedError, NotFoundError
 from ghsci.storage.interfaces.indicator_catalog import (
     CatalogManifest,
@@ -151,17 +152,7 @@ class DuckdbIndicatorCatalogRepository:
 
         _detect_cycle(manifest.dependencies)
 
-        # Defensive: clear any dangling transaction on the connection.
-        # DuckDB raises if BEGIN runs while another transaction is
-        # active; an upstream caller's leaked BEGIN would otherwise
-        # corrupt this sync's atomicity contract.
-        try:
-            self._con.execute("ROLLBACK")
-        except duckdb.Error:
-            pass
-
-        self._con.execute("BEGIN")
-        try:
+        with atomic(self._con):
             self._con.execute("DELETE FROM curated.indicator_dependency")
             self._con.execute("DELETE FROM curated.indicator_input")
             self._con.execute("DELETE FROM curated.indicator_definition")
@@ -229,10 +220,6 @@ class DuckdbIndicatorCatalogRepository:
                 "(manifest_hash, synced_at) VALUES (?, ?)",
                 [manifest.manifest_hash, now],
             )
-            self._con.execute("COMMIT")
-        except Exception:
-            self._con.execute("ROLLBACK")
-            raise
 
     def list_active(self) -> list[IndicatorDefinitionRow]:
         rows = self._con.execute(

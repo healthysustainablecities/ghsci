@@ -99,6 +99,14 @@ The global DB **must not** become the canonical spatial data store. It may carry
 
 Configuration tables in the global DB are allowed because they represent user intent and run reproducibility, not loaded spatial facts.
 
+## Per-project transaction primitive
+
+Every DuckDB write path that mutates more than one statement (retire-then-insert for current-row uniqueness, base-row + closure maintenance, indicator results spanning the result_set + per-feature rows, catalog syncs that delete + bulk-insert) **must** wrap the whole sequence in `ghsci.storage.duckdb.transactions.atomic()`. That helper is the single canonical primitive — it owns the defensive ROLLBACK / BEGIN / try / COMMIT / except / ROLLBACK lifecycle, and is the only place in the storage layer that touches DuckDB's transaction commands. New adapters must consume it; ad-hoc inline `BEGIN`/`COMMIT` is not allowed (`ruff` and code review enforce this; the helper is the audit point).
+
+`atomic()` blocks **must not nest** on the same connection. The defensive ROLLBACK on entry would terminate the outer transaction. The single-writer-per-project rule means there is no caller that legitimately needs nesting; if a future adapter does, that's the trigger to introduce DuckDB savepoints.
+
+**Memory backend asymmetry**: the `MemoryBackend` adapters mutate plain Python dicts. Each `dict[k] = v` / `del dict[k]` is a single bytecode-level operation; partial-failure mid-statement is not a real risk in CPython. Adding deepcopy-based rollback to a test-only backend would impose runtime cost and complexity for no production-correctness benefit. Contract tests that exercise rollback semantics on duckdb skip on memory with an explicit reason. Application-layer FK validation (e.g. `IndicatorResultRepository` checking every `feature_id`) *is* applied uniformly on both backends — that invariant matters in production regardless of partial-failure semantics.
+
 ## Cross-DB references and transaction policy
 
 `tasks` rows in the global DB carry application-level identifiers pointing at per-step canonical-state records in the per-project spatial DB:

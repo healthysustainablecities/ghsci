@@ -26,14 +26,20 @@ from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultRow,
     IndicatorResultSetRow,
 )
+from ghsci.storage.memory.feature import InMemoryFeatureRepository
 from ghsci.storage.memory.scenario import InMemoryScenarioRepository
 
 
 class InMemoryIndicatorResultRepository:
-    def __init__(self, scenarios: InMemoryScenarioRepository | None = None) -> None:
+    def __init__(
+        self,
+        scenarios: InMemoryScenarioRepository | None = None,
+        features: InMemoryFeatureRepository | None = None,
+    ) -> None:
         self._sets: dict[IndicatorResultSetId, IndicatorResultSetRow] = {}
         self._rows: dict[IndicatorResultSetId, list[IndicatorResultRow]] = {}
         self._scenarios = scenarios
+        self._features = features
 
     def open_result_set(
         self,
@@ -100,6 +106,23 @@ class InMemoryIndicatorResultRepository:
         if result_set_id not in self._sets:
             raise NotFoundError(str(result_set_id))
         materialized = list(rows)
+
+        # Application-layer FK validation for feature_id (parity with
+        # the DuckDB adapter; SQL FK was dropped in migration 0006).
+        if self._features is not None and materialized:
+            distinct_fids = {r.feature_id for r in materialized}
+            existing_fids = {
+                fid
+                for fid in distinct_fids
+                if fid in self._features._rows  # noqa: SLF001
+            }
+            missing = distinct_fids - existing_fids
+            if missing:
+                raise NotFoundError(
+                    f"indicator_result references {len(missing)} unknown "
+                    f"feature_id(s); first: {next(iter(missing))!r}",
+                )
+
         self._rows[result_set_id].extend(materialized)
         return len(materialized)
 

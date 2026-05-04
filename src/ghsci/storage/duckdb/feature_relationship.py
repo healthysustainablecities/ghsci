@@ -2,13 +2,13 @@
 
 Mirrors ``InMemoryFeatureRelationshipRepository`` against DuckDB SQL.
 The closure-maintenance algorithm is the architecture doc's four-case
-update; we run it inside a single transaction per
-``bulk_upsert_current_relationships`` call.
+update; ``bulk_upsert_current_relationships`` wraps the whole
+validate-retire-insert-closure loop in
+``ghsci.storage.duckdb.transactions.atomic()`` so a failure on item N
+rolls back items 0..N-1 (base rows + closure rows) together.
 
 Per-kind partial-unique invariants enforced at the repository layer
 (DuckDB v1.5 has no partial unique indexes).
-
-Scenario overlay reads are deferred to M4 slice 6.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from uuid import UUID, uuid4
 
 import duckdb
 
+from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import CycleDetectedError, PreconditionFailedError
 from ghsci.storage.ids import (
     FeatureId,
@@ -146,29 +147,40 @@ class DuckdbFeatureRelationshipRepository:
     def bulk_upsert_current_relationships(
         self, relationships: Iterable[RelationshipWrite]
     ) -> list[RelationshipRow]:
+        writes = list(relationships)
+        if not writes:
+            return []
+
         inserted_ids: list[str] = []
         now = datetime.now(UTC)
 
-        for write in relationships:
+        # Validation that doesn't touch state runs up front so we
+        # don't pay rollback cost on a malformed input. Cycle checks
+        # depend on prior mutations in the same batch and therefore
+        # run inside the transaction.
+        for write in writes:
             self._validate_kind(write)
             self._reject_self_loop(write)
-            if _is_transitive(write.relationship_kind):
-                self._reject_cycle(write)
-                self._retire_existing_containment(write, now=now)
-            else:
-                self._retire_existing_proximity(write, now=now)
 
-            new_id = self._insert_relationship(write, now=now)
-            inserted_ids.append(str(new_id))
+        with atomic(self._con):
+            for write in writes:
+                if _is_transitive(write.relationship_kind):
+                    self._reject_cycle(write)
+                    self._retire_existing_containment(write, now=now)
+                else:
+                    self._retire_existing_proximity(write, now=now)
 
-            if _is_transitive(write.relationship_kind):
-                self._maintain_closure_on_insert(
-                    parent=write.parent_feature_id,
-                    child=write.child_feature_id,
-                    kind=write.relationship_kind,
-                    scenario_id=None,
-                    now=now,
-                )
+                new_id = self._insert_relationship(write, now=now)
+                inserted_ids.append(str(new_id))
+
+                if _is_transitive(write.relationship_kind):
+                    self._maintain_closure_on_insert(
+                        parent=write.parent_feature_id,
+                        child=write.child_feature_id,
+                        kind=write.relationship_kind,
+                        scenario_id=None,
+                        now=now,
+                    )
 
         if not inserted_ids:
             return []
