@@ -6,16 +6,15 @@ endpoints in M1 until the DuckDB adapter lands in M4.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections import defaultdict
 from datetime import UTC, datetime
-from typing import Any
 from uuid import uuid4
 
-from ghsci.catalog.resolution import ResolvedSource, resolve_source_selection
+from ghsci.catalog.resolution import (
+    hash_project_config,
+    resolve_project_sources_json,
+)
 from ghsci.settings import ProjectConfig
-from ghsci.settings.sources import SourceSelection
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
@@ -24,40 +23,6 @@ from ghsci.storage.interfaces.project_config import (
     UnknownProjectError,
     UnknownSnapshotError,
 )
-
-
-def _hash_config(config: ProjectConfig) -> tuple[str, str]:
-    """Return (canonical_json, sha256_hex). Stable across processes."""
-    payload = config.model_dump_json(by_alias=True)
-    return payload, hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
-def _resolve_sources(config: ProjectConfig) -> str:
-    """Apply ``resolve_source_selection`` to every populated source slot.
-
-    Output is a JSON document with the same shape as ``ProjectSources``
-    but with each ``SourceSelection`` replaced by a ``ResolvedSource``
-    (params merged + metadata frozen).
-    """
-
-    sources = config.sources
-    out: dict[str, Any] = {
-        "population": _resolve_one(sources.population),
-        "osm": _resolve_one(sources.osm) if sources.osm is not None else None,
-        "urban_region": (
-            _resolve_one(sources.urban_region)
-            if sources.urban_region is not None
-            else None
-        ),
-        "gtfs": [_resolve_one(s) for s in sources.gtfs],
-        "custom_data": [_resolve_one(s) for s in sources.custom_data],
-    }
-    return json.dumps(out, default=str, sort_keys=True)
-
-
-def _resolve_one(selection: SourceSelection) -> dict[str, Any]:
-    resolved: ResolvedSource = resolve_source_selection(selection)
-    return resolved.model_dump(mode="json")
 
 
 class InMemoryProjectConfigRepository:
@@ -100,12 +65,12 @@ class InMemoryProjectConfigRepository:
         if project_id not in self._projects:
             raise UnknownProjectError(str(project_id))
 
-        canonical_json, config_hash = _hash_config(config)
+        canonical_json, config_hash = hash_project_config(config)
         cached = self._by_hash.get((project_id, config_hash))
         if cached is not None:
             return self._snapshots[cached]
 
-        resolved_sources_json = _resolve_sources(config)
+        resolved_sources_json = resolve_project_sources_json(config)
         self._versions[project_id] += 1
         snapshot = ConfigSnapshot(
             id=ConfigSnapshotId(uuid4()),

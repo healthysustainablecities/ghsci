@@ -9,7 +9,7 @@ see ``02_DATABASE_ARCHITECTURE.md``).
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -85,7 +85,7 @@ class DuckdbIngestionRunRepository:
             )
 
         new_id = uuid4()
-        now = datetime.now().astimezone()
+        now = datetime.now(UTC)
 
         self._con.execute(
             f"INSERT INTO catalog.ingestion_run ({_COLUMNS}) "

@@ -160,16 +160,23 @@ class MemoryBackend:
 
     def __init__(self) -> None:
         self.project_config: Any = InMemoryProjectConfigRepository()
+        self._project_backends: dict[ProjectId, MemoryProjectBackend] = {}
 
     def open_project_backend(self, project_id: ProjectId) -> MemoryProjectBackend:
         """Return a project-scoped backend.
 
-        M2 returns a fresh ``MemoryProjectBackend`` per call. The
-        DuckDB adapter (M4) caches one handle per ``project_id`` and
-        enforces single-writer semantics there.
+        Cached per ``project_id`` to mirror the DuckDB adapter's
+        single-writer-per-project semantics. Multiple calls with the
+        same ``project_id`` return the same instance, so writes from
+        one call are visible to subsequent calls.
         """
 
-        return MemoryProjectBackend(project_id)
+        cached = self._project_backends.get(project_id)
+        if cached is not None:
+            return cached
+        backend = MemoryProjectBackend(project_id)
+        self._project_backends[project_id] = backend
+        return backend
 
     @classmethod
     def port_names(cls) -> tuple[str, ...]:
