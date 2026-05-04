@@ -1,0 +1,612 @@
+"""Tier 3 — IndicatorCatalog / IndicatorResult / Report / Serving (slice 7).
+
+Parametrized over ``[memory, duckdb]``. Architectural invariants:
+
+* IndicatorCatalog.sync is idempotent on manifest_hash; cycles raise
+  ``CycleDetectedError``.
+* IndicatorResult.open_result_set raises ``DuplicateRunError`` on
+  ``(indicator_slug, input_fingerprint, scenario_id)`` collision while
+  the prior row is in ``running``/``succeeded``.
+* Opening a scenario-tagged result_set flags the scenario as
+  referenced (locks ``add_delta`` against ``ScenarioImmutabilityError``).
+* Report catalog/runs round-trip on both backends.
+* Serving baseline + scenario reads work end-to-end.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from ghsci.storage.errors import (
+    CycleDetectedError,
+    DuplicateRunError,
+    ScenarioImmutabilityError,
+)
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    DataSourceId,
+    FeatureId,
+    FeatureTypeId,
+    IndicatorResultSetId,
+    IngestionRunId,
+    ProjectId,
+    ScenarioDeltaId,
+    TaskId,
+)
+from ghsci.storage.interfaces.feature import FeatureWrite
+from ghsci.storage.interfaces.indicator_catalog import (
+    CatalogManifest,
+    IndicatorDefinitionRow,
+    IndicatorDependencyRow,
+    IndicatorInputRow,
+)
+from ghsci.storage.interfaces.indicator_result import (
+    IndicatorResultRow,
+)
+from ghsci.storage.interfaces.report import (
+    ReportDefinitionRow,
+)
+from ghsci.storage.interfaces.scenario import ScenarioDelta
+
+_POLY_WKB_HEX = (
+    "0103000000010000000500000000000000000000000000000000000000"
+    "000000000000F03F00000000000000000000000000000000000000000000F03F"
+    "000000000000F03F0000000000000000000000000000F03F0000000000000000"
+)
+
+
+@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
+def project_backend(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Any]:
+    kind: str = request.param
+    if kind == "memory":
+        from ghsci.storage.memory import MemoryBackend
+
+        yield MemoryBackend().open_project_backend(ProjectId(uuid4()))
+    else:
+        from ghsci.settings import DeploymentConfig
+        from ghsci.storage.duckdb import DuckdbBackend
+
+        deployment = DeploymentConfig.model_validate(
+            {
+                "storage": {
+                    "data_dir": str(tmp_path),
+                    "global_db_path": str(tmp_path / "global.duckdb"),
+                    "project_db_dir": str(tmp_path / "projects"),
+                }
+            }
+        )
+        backend = DuckdbBackend(deployment)
+        try:
+            yield backend.open_project_backend(ProjectId(uuid4()))
+        finally:
+            backend.close()
+
+
+def _def(slug: str, *, status: str = "active") -> IndicatorDefinitionRow:
+    return IndicatorDefinitionRow(
+        slug=slug,
+        name=slug.title(),
+        version="v1",
+        status=status,
+        computation_kind="direct",
+        implementation_ref=f"ghsci.indicators:{slug}",
+        result_grain="feature",
+        value_type="numeric",
+        synced_at=datetime.now(UTC),
+    )
+
+
+def _manifest(
+    *,
+    defs: list[IndicatorDefinitionRow],
+    deps: list[IndicatorDependencyRow] | None = None,
+    inputs: list[IndicatorInputRow] | None = None,
+    h: str = "h1",
+) -> CatalogManifest:
+    return CatalogManifest(
+        definitions=defs,
+        inputs=inputs or [],
+        dependencies=deps or [],
+        manifest_hash=h,
+    )
+
+
+# ---- IndicatorCatalog -----------------------------------------------
+
+
+@pytest.mark.contract
+def test_indicator_sync_round_trips(project_backend: Any) -> None:
+    m = _manifest(defs=[_def("pop_per_sqkm"), _def("walkability")])
+    project_backend.indicator_catalog.sync(m)
+    listed = project_backend.indicator_catalog.list_active()
+    assert {d.slug for d in listed} == {"pop_per_sqkm", "walkability"}
+    assert project_backend.indicator_catalog.get("pop_per_sqkm").slug == "pop_per_sqkm"
+
+
+@pytest.mark.contract
+def test_indicator_sync_idempotent_on_hash(project_backend: Any) -> None:
+    m = _manifest(defs=[_def("pop_per_sqkm")], h="same")
+    project_backend.indicator_catalog.sync(m)
+    project_backend.indicator_catalog.sync(m)  # no-op
+    assert len(project_backend.indicator_catalog.list_active()) == 1
+
+
+@pytest.mark.contract
+def test_indicator_dependency_cycle_rejected(project_backend: Any) -> None:
+    deps = [
+        IndicatorDependencyRow(indicator_slug="a", depends_on_slug="b"),
+        IndicatorDependencyRow(indicator_slug="b", depends_on_slug="a"),
+    ]
+    m = _manifest(defs=[_def("a"), _def("b")], deps=deps)
+    with pytest.raises(CycleDetectedError):
+        project_backend.indicator_catalog.sync(m)
+
+
+@pytest.mark.contract
+def test_indicator_inputs_and_dependencies_listed(project_backend: Any) -> None:
+    inputs = [
+        IndicatorInputRow(
+            indicator_slug="pop_per_sqkm",
+            input_alias="pop",
+            input_kind="observation",
+            observation_attribute_key="population_total",
+        )
+    ]
+    m = _manifest(defs=[_def("pop_per_sqkm")], inputs=inputs)
+    project_backend.indicator_catalog.sync(m)
+    got = project_backend.indicator_catalog.list_inputs("pop_per_sqkm")
+    assert [i.input_alias for i in got] == ["pop"]
+
+
+# ---- IndicatorResult ------------------------------------------------
+
+
+def _seed_feature(
+    backend: Any,
+) -> tuple[FeatureId, FeatureTypeId, DataSourceId, IngestionRunId]:
+    ftype = backend.feature_type.upsert_feature_type(
+        type_slug="grid_cell",
+        name="Grid Cell",
+        geometry_family="polygon",
+    )
+    source = backend.source_catalog.register_or_get_source(
+        slot_name="population",
+        provider="GHS-POP",
+        storage_type="raster",
+        integration_role="population",
+        loader="ghs_pop_loader",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "x",
+            "attribution": "x",
+            "license": "CC-BY-4.0",
+            "citations": ["x"],
+        },
+    )
+    run = IngestionRunId(uuid4())
+    [feat] = backend.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=ftype.id,
+                type_slug="grid_cell",
+                source_id=source.id,
+                ingestion_run_id=run,
+                geometry_wkb_hex=_POLY_WKB_HEX,
+                source_record_ref="r1",
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+    return feat.id, ftype.id, source.id, run
+
+
+def _seed_indicator(backend: Any) -> None:
+    backend.indicator_catalog.sync(
+        _manifest(defs=[_def("pop_per_sqkm")], h=f"h-{uuid4().hex[:6]}")
+    )
+
+
+@pytest.mark.contract
+def test_open_result_set_returns_running(project_backend: Any) -> None:
+    _seed_indicator(project_backend)
+    rs = project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp",
+        code_version="test",
+    )
+    assert rs.status == "running"
+    assert rs.indicator_slug == "pop_per_sqkm"
+
+
+@pytest.mark.contract
+def test_duplicate_result_set_rejected(project_backend: Any) -> None:
+    _seed_indicator(project_backend)
+    project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp1",
+        code_version="test",
+    )
+    with pytest.raises(DuplicateRunError):
+        project_backend.indicator_result.open_result_set(
+            indicator_slug="pop_per_sqkm",
+            task_id=TaskId(uuid4()),
+            scenario_id=None,
+            config_snapshot_id=ConfigSnapshotId(uuid4()),
+            parameters_hash="h",
+            parameters_json={},
+            input_fingerprint="fp1",
+            code_version="test",
+        )
+
+
+@pytest.mark.contract
+def test_write_results_and_complete(project_backend: Any) -> None:
+    _seed_indicator(project_backend)
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    rs = project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp2",
+        code_version="test",
+    )
+    n = project_backend.indicator_result.write_indicator_results(
+        rs.id,
+        [
+            IndicatorResultRow(
+                result_set_id=rs.id,
+                feature_id=feat_id,
+                value_type="numeric",
+                value_numeric=42.0,
+                computed_at=datetime.now(UTC),
+            )
+        ],
+    )
+    assert n == 1
+    rows = project_backend.indicator_result.list_results(rs.id)
+    assert len(rows) == 1 and rows[0].value_numeric == 42.0
+    completed = project_backend.indicator_result.complete_result_set(
+        rs.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+    assert completed.status == "succeeded"
+
+
+@pytest.mark.contract
+def test_scenario_tagged_result_set_locks_scenario(project_backend: Any) -> None:
+    """Opening a scenario-tagged result_set flags the scenario as
+    referenced; subsequent ``add_delta`` raises
+    ``ScenarioImmutabilityError``."""
+    _seed_indicator(project_backend)
+    sid = project_backend.scenario.create_scenario(
+        project_id=ProjectId(uuid4()),
+        name="lock-me",
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+    )
+    project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=sid,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp-scn",
+        code_version="test",
+    )
+    with pytest.raises(ScenarioImmutabilityError):
+        project_backend.scenario.add_delta(
+            sid,
+            ScenarioDelta(
+                id=ScenarioDeltaId(uuid4()),
+                scenario_id=sid,
+                delta_kind="feature_remove",
+                target_feature_id=FeatureId(uuid4()),
+                created_at=datetime.now(UTC),
+            ),
+        )
+
+
+# ---- Report ---------------------------------------------------------
+
+
+@pytest.mark.contract
+def test_report_catalog_round_trips(project_backend: Any) -> None:
+    defs = [
+        ReportDefinitionRow(
+            slug="policy",
+            name="Policy Report",
+            output_kind="pdf",
+            languages_supported=["en"],
+            synced_at=datetime.now(UTC),
+        )
+    ]
+    project_backend.report_catalog.sync(defs)
+    listed = project_backend.report_catalog.list_active()
+    assert [d.slug for d in listed] == ["policy"]
+
+
+@pytest.mark.contract
+def test_indicator_result_quality_flag_null_path(project_backend: Any) -> None:
+    """``quality_flag='null'`` exempts the row from the value-column-
+    union check; verify both backends accept it."""
+    _seed_indicator(project_backend)
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    rs = project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp-null",
+        code_version="test",
+    )
+    project_backend.indicator_result.write_indicator_results(
+        rs.id,
+        [
+            IndicatorResultRow(
+                result_set_id=rs.id,
+                feature_id=feat_id,
+                value_type="numeric",
+                quality_flag="null",
+                computed_at=datetime.now(UTC),
+            )
+        ],
+    )
+    rows = project_backend.indicator_result.list_results(rs.id)
+    assert len(rows) == 1
+    assert rows[0].quality_flag == "null"
+    assert rows[0].value_numeric is None
+
+
+@pytest.mark.contract
+def test_report_run_with_output_asset_id(project_backend: Any) -> None:
+    """complete_report_run accepts and round-trips output_asset_id."""
+    from ghsci.storage.ids import FileAssetId
+
+    project_backend.report_catalog.sync(
+        [
+            ReportDefinitionRow(
+                slug="policy",
+                name="Policy",
+                output_kind="pdf",
+                languages_supported=["en"],
+                synced_at=datetime.now(UTC),
+            )
+        ]
+    )
+    run = project_backend.report_run.open_report_run(
+        report_slug="policy",
+        task_id=TaskId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        language="en",
+        parameters_json={},
+    )
+    asset_id = FileAssetId(uuid4())
+    completed = project_backend.report_run.complete_report_run(
+        run.id,
+        status="succeeded",
+        completed_at=datetime.now(UTC),
+        output_asset_id=asset_id,
+    )
+    assert completed.output_asset_id == asset_id
+    assert project_backend.report_run.get(run.id).output_asset_id == asset_id
+
+
+@pytest.mark.contract
+def test_report_run_lifecycle(project_backend: Any) -> None:
+    project_backend.report_catalog.sync(
+        [
+            ReportDefinitionRow(
+                slug="policy",
+                name="Policy Report",
+                output_kind="pdf",
+                languages_supported=["en"],
+                synced_at=datetime.now(UTC),
+            )
+        ]
+    )
+    run = project_backend.report_run.open_report_run(
+        report_slug="policy",
+        task_id=TaskId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        language="en",
+        parameters_json={},
+    )
+    assert run.status == "running"
+    completed = project_backend.report_run.complete_report_run(
+        run.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+    assert completed.status == "succeeded"
+    listed = project_backend.report_run.list_runs()
+    assert {r.id for r in listed} == {run.id}
+
+
+# ---- Serving --------------------------------------------------------
+
+
+@pytest.mark.contract
+def test_serving_features_baseline(project_backend: Any) -> None:
+    _seed_feature(project_backend)
+    rows = project_backend.serving.list_features()
+    assert len(rows) == 1
+    assert rows[0].type_slug == "grid_cell"
+
+
+@pytest.mark.contract
+def test_serving_indicator_results_baseline(project_backend: Any) -> None:
+    _seed_indicator(project_backend)
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    rs = project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp-srv",
+        code_version="test",
+    )
+    project_backend.indicator_result.write_indicator_results(
+        rs.id,
+        [
+            IndicatorResultRow(
+                result_set_id=rs.id,
+                feature_id=feat_id,
+                value_type="numeric",
+                value_numeric=10.0,
+                computed_at=datetime.now(UTC),
+            )
+        ],
+    )
+    project_backend.indicator_result.complete_result_set(
+        rs.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+    rows = project_backend.serving.list_current_indicator_results(
+        indicator_slug="pop_per_sqkm"
+    )
+    assert {r.feature_id for r in rows} == {feat_id}
+    assert rows[0].value_numeric == 10.0
+
+
+@pytest.mark.contract
+def test_serving_indicator_results_pagination(project_backend: Any) -> None:
+    """Cursor + limit interaction (regression for slice-7 review bug:
+    LIMIT was applied before cursor slice, short-paging silently)."""
+    _seed_indicator(project_backend)
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    rs = project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp-pag",
+        code_version="test",
+    )
+    project_backend.indicator_result.write_indicator_results(
+        rs.id,
+        [
+            IndicatorResultRow(
+                result_set_id=rs.id,
+                feature_id=feat_id,
+                value_type="numeric",
+                value_numeric=10.0,
+                computed_at=datetime.now(UTC),
+            )
+        ],
+    )
+    project_backend.indicator_result.complete_result_set(
+        rs.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+
+    # limit=10 alone returns the row.
+    rows = project_backend.serving.list_current_indicator_results(
+        indicator_slug="pop_per_sqkm", limit=10
+    )
+    assert len(rows) == 1
+
+    # cursor past the only row returns empty.
+    rows = project_backend.serving.list_current_indicator_results(
+        indicator_slug="pop_per_sqkm", cursor=str(feat_id)
+    )
+    assert rows == []
+
+
+@pytest.mark.contract
+def test_serving_indicator_compare_baseline_vs_scenario(
+    project_backend: Any,
+) -> None:
+    _seed_indicator(project_backend)
+    feat_id, _, _, _ = _seed_feature(project_backend)
+
+    # Baseline run.
+    rs_b = project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp-cmp-b",
+        code_version="test",
+    )
+    project_backend.indicator_result.write_indicator_results(
+        rs_b.id,
+        [
+            IndicatorResultRow(
+                result_set_id=rs_b.id,
+                feature_id=feat_id,
+                value_type="numeric",
+                value_numeric=10.0,
+                computed_at=datetime.now(UTC),
+            )
+        ],
+    )
+    project_backend.indicator_result.complete_result_set(
+        rs_b.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+
+    # Scenario run.
+    sid = project_backend.scenario.create_scenario(
+        project_id=ProjectId(uuid4()),
+        name="cmp",
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+    )
+    rs_s = project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=sid,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp-cmp-s",
+        code_version="test",
+    )
+    project_backend.indicator_result.write_indicator_results(
+        rs_s.id,
+        [
+            IndicatorResultRow(
+                result_set_id=rs_s.id,
+                feature_id=feat_id,
+                value_type="numeric",
+                value_numeric=25.0,
+                computed_at=datetime.now(UTC),
+            )
+        ],
+    )
+    project_backend.indicator_result.complete_result_set(
+        rs_s.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+
+    rows = project_backend.serving.list_indicator_compare(
+        indicator_slug="pop_per_sqkm", scenario_id=sid
+    )
+    assert len(rows) == 1
+    assert rows[0].baseline_value_numeric == 10.0
+    assert rows[0].scenario_value_numeric == 25.0
+    assert rows[0].delta_numeric == 15.0
+
+
+# silence unused-import warnings for IDs used only in synthesized rows
+_ = (IndicatorResultSetId,)

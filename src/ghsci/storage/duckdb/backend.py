@@ -1,0 +1,199 @@
+"""DuckDB backend handles for the global + per-project tiers.
+
+Per ``docs/architecture/02_DATABASE_ARCHITECTURE.md``:
+
+- One global DuckDB file (``data/global.duckdb`` by default) holds
+  ``projects``, ``project_config_snapshot``, ``runs``, ``tasks``.
+- One DuckDB file per project (``data/projects/<project_id>/project.duckdb``)
+  holds every ``catalog.*`` / ``curated.*`` / ``serving.*`` table.
+
+Backends apply migrations on construction so the schema is ready
+before the first repository call. Per-project backends are cached
+per ``project_id`` to enforce DuckDB's single-writer semantics.
+"""
+
+from __future__ import annotations
+
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+import duckdb
+
+from ghsci.settings.deployment import DeploymentConfig
+from ghsci.storage.duckdb.connection import open_connection
+from ghsci.storage.duckdb.migrations import MigrationRunner
+from ghsci.storage.duckdb.project_config import DuckdbProjectConfigRepository
+from ghsci.storage.ids import ProjectId
+
+# Migrations ship as package data (per pyproject's
+# tool.setuptools.package-data). Resolve via importlib.resources so the
+# path is correct in both editable installs and wheel installs.
+_PACKAGE_ROOT = resources.files("ghsci")
+_GLOBAL_MIGRATIONS = Path(str(_PACKAGE_ROOT / "migrations" / "v1" / "global"))
+_PROJECT_MIGRATIONS = Path(str(_PACKAGE_ROOT / "migrations" / "v1" / "project"))
+
+
+def _resolve_global_path(deployment: DeploymentConfig) -> Path:
+    return Path(deployment.storage.global_db_path)
+
+
+def _resolve_project_path(deployment: DeploymentConfig, project_id: ProjectId) -> Path:
+    return Path(deployment.storage.project_db_dir) / str(project_id) / "project.duckdb"
+
+
+_PROJECT_PORT_NAMES: tuple[str, ...] = (
+    "dataset_preset",
+    "source_catalog",
+    "ingestion_run",
+    "ingestion_quarantine",
+    "file_asset",
+    "feature_type",
+    "feature",
+    "feature_relationship",
+    "observation",
+    "indicator_catalog",
+    "indicator_result",
+    "report_catalog",
+    "report_run",
+    "serving",
+    "scenario",
+)
+
+
+class DuckdbProjectBackend:
+    """Per-project DuckDB handle.
+
+    All 15 per-project ports ship real DuckDB adapters as of M4 slice 7.
+    Each port is wired explicitly so a Protocol drift between this
+    surface and ``ghsci.storage.interfaces`` fails the contract tests.
+    """
+
+    @classmethod
+    def port_names(cls) -> tuple[str, ...]:
+        """v1 per-project port inventory (mirrors MemoryProjectBackend)."""
+        return _PROJECT_PORT_NAMES
+
+    def __init__(
+        self,
+        project_id: ProjectId,
+        connection: duckdb.DuckDBPyConnection,
+    ) -> None:
+        self.project_id: ProjectId = project_id
+        self._con: duckdb.DuckDBPyConnection = connection
+        from ghsci.storage.duckdb.feature import DuckdbFeatureRepository
+        from ghsci.storage.duckdb.feature_relationship import (
+            DuckdbFeatureRelationshipRepository,
+        )
+        from ghsci.storage.duckdb.feature_type import DuckdbFeatureTypeRepository
+        from ghsci.storage.duckdb.file_asset import DuckdbFileAssetRepository
+        from ghsci.storage.duckdb.indicator_catalog import (
+            DuckdbIndicatorCatalogRepository,
+        )
+        from ghsci.storage.duckdb.indicator_result import (
+            DuckdbIndicatorResultRepository,
+        )
+        from ghsci.storage.duckdb.ingestion_quarantine import (
+            DuckdbIngestionQuarantineRepository,
+        )
+        from ghsci.storage.duckdb.ingestion_run import DuckdbIngestionRunRepository
+        from ghsci.storage.duckdb.observation import DuckdbObservationRepository
+        from ghsci.storage.duckdb.report import (
+            DuckdbReportCatalogRepository,
+            DuckdbReportRunRepository,
+        )
+        from ghsci.storage.duckdb.scenario import DuckdbScenarioRepository
+        from ghsci.storage.duckdb.serving import DuckdbServingRepository
+        from ghsci.storage.duckdb.source_catalog import DuckdbSourceCatalogRepository
+        from ghsci.storage.memory.dataset_preset import (
+            InMemoryDatasetPresetRepository,
+        )
+
+        # dataset_preset reads from the in-process registry on both
+        # backends in v1 (Layer A reference; the catalog.dataset_preset
+        # DB table is reserved for the future PostgreSQL backend).
+        self.dataset_preset: Any = InMemoryDatasetPresetRepository()
+        self.source_catalog: Any = DuckdbSourceCatalogRepository(connection)
+        self.ingestion_run: Any = DuckdbIngestionRunRepository(connection)
+        self.ingestion_quarantine: Any = DuckdbIngestionQuarantineRepository(connection)
+        self.file_asset: Any = DuckdbFileAssetRepository(connection)
+        self.feature_type: Any = DuckdbFeatureTypeRepository(connection)
+        self.scenario: Any = DuckdbScenarioRepository(connection)
+        # Feature + Observation + FeatureRelationship overlay reads
+        # need ScenarioRepository.
+        self.feature: Any = DuckdbFeatureRepository(connection, self.scenario)
+        self.feature_relationship: Any = DuckdbFeatureRelationshipRepository(
+            connection, self.scenario
+        )
+        self.observation: Any = DuckdbObservationRepository(connection, self.scenario)
+        self.indicator_catalog: Any = DuckdbIndicatorCatalogRepository(connection)
+        self.indicator_result: Any = DuckdbIndicatorResultRepository(connection)
+        self.report_catalog: Any = DuckdbReportCatalogRepository(connection)
+        self.report_run: Any = DuckdbReportRunRepository(connection)
+        self.serving: Any = DuckdbServingRepository(
+            connection, feature_repo=self.feature
+        )
+
+
+class DuckdbBackend:
+    """Global-tier DuckDB handle.
+
+    Owns the global DuckDB file + a per-project handle cache. M2
+    documented per-project ``open_project_backend`` semantics; M4
+    enforces them: only one ``DuckdbProjectBackend`` instance per
+    ``project_id`` exists in the cache, matching DuckDB's single-
+    writer-per-file constraint.
+    """
+
+    def __init__(self, deployment: DeploymentConfig) -> None:
+        self._deployment = deployment
+
+        global_path = _resolve_global_path(deployment)
+        self._global_con: duckdb.DuckDBPyConnection = open_connection(
+            global_path, deployment=deployment
+        )
+        MigrationRunner(self._global_con).apply_directory(_GLOBAL_MIGRATIONS)
+
+        self.project_config: Any = DuckdbProjectConfigRepository(self._global_con)
+
+        self._project_backends: dict[ProjectId, DuckdbProjectBackend] = {}
+
+    def open_project_backend(self, project_id: ProjectId) -> DuckdbProjectBackend:
+        cached = self._project_backends.get(project_id)
+        if cached is not None:
+            return cached
+
+        path = _resolve_project_path(self._deployment, project_id)
+        con = open_connection(path, deployment=self._deployment)
+        MigrationRunner(con).apply_directory(_PROJECT_MIGRATIONS)
+        backend = DuckdbProjectBackend(project_id, con)
+        self._project_backends[project_id] = backend
+        return backend
+
+    def close(self) -> None:
+        """Close the global connection + every cached per-project handle."""
+
+        for backend in self._project_backends.values():
+            backend._con.close()  # noqa: SLF001 — internal cleanup
+        self._project_backends.clear()
+        self._global_con.close()
+
+    # Context-manager + best-effort __del__ safety net so a forgotten
+    # close() doesn't leak DuckDB file handles in long-running
+    # processes (FastAPI lifespan, scripts, tests).
+    def __enter__(self) -> DuckdbBackend:
+        return self
+
+    def __exit__(self, *_exc_info: Any) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            # __del__ must never raise; the connection may already be
+            # gone if Python is shutting down.
+            pass
+
+
+__all__ = ["DuckdbBackend", "DuckdbProjectBackend"]

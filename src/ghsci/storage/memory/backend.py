@@ -11,87 +11,40 @@ two tiers:
   storage manager hands out a project-scoped handle keyed by
   ``project_id``.
 
-In M2 both tiers share the same in-memory bookkeeping (the placeholder
-ports raise ``NotImplementedError`` either way). M4 wires the DuckDB
-adapter and creates one DuckDB file per project under
-``data/projects/<project_id>/project.duckdb``.
-
-Placeholder ports are *type-aware*: each placeholder is built from a
-specific Protocol class, exposes exactly that Protocol's methods, and
-raises ``AttributeError`` for any name not declared on the Protocol.
-This means the contract-test suite cannot drift away from the Protocol
-surface without failing.
+As of M4 slice 7 every per-project port has a real adapter on both
+the in-memory and DuckDB backends. The DuckDB backend creates one
+DuckDB file per project under ``data/projects/<project_id>/project.duckdb``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Any
 
 from ghsci.storage.ids import ProjectId
-from ghsci.storage.interfaces import (
-    DatasetPresetRepository,
-    FeatureRelationshipRepository,
-    FeatureRepository,
-    FeatureTypeRepository,
-    FileAssetRepository,
-    IndicatorCatalogRepository,
-    IndicatorResultRepository,
-    IngestionQuarantineRepository,
-    IngestionRunRepository,
-    ObservationRepository,
-    ReportCatalogRepository,
-    ReportRunRepository,
-    ScenarioRepository,
-    ServingRepository,
-    SourceCatalogRepository,
+from ghsci.storage.memory.dataset_preset import InMemoryDatasetPresetRepository
+from ghsci.storage.memory.feature import InMemoryFeatureRepository
+from ghsci.storage.memory.feature_relationship import (
+    InMemoryFeatureRelationshipRepository,
 )
+from ghsci.storage.memory.feature_type import InMemoryFeatureTypeRepository
+from ghsci.storage.memory.file_asset import InMemoryFileAssetRepository
+from ghsci.storage.memory.indicator_catalog import (
+    InMemoryIndicatorCatalogRepository,
+)
+from ghsci.storage.memory.indicator_result import InMemoryIndicatorResultRepository
+from ghsci.storage.memory.ingestion_quarantine import (
+    InMemoryIngestionQuarantineRepository,
+)
+from ghsci.storage.memory.ingestion_run import InMemoryIngestionRunRepository
+from ghsci.storage.memory.observation import InMemoryObservationRepository
 from ghsci.storage.memory.project_config import InMemoryProjectConfigRepository
-
-
-def _protocol_methods(protocol_cls: type) -> tuple[str, ...]:
-    """Public callable members declared on the Protocol body."""
-    return tuple(
-        sorted(
-            name
-            for name, member in vars(protocol_cls).items()
-            if not name.startswith("_") and callable(member)
-        )
-    )
-
-
-class _PortPlaceholder:
-    """Type-aware placeholder for one repository port.
-
-    Built from a Protocol class; pre-populates one bound-method
-    attribute per Protocol method. Each method raises
-    ``NotImplementedError`` with a milestone hint. Access to a name
-    that isn't declared on the Protocol raises ``AttributeError`` —
-    the architecture's source of truth for the surface is the
-    Protocol, not the placeholder.
-    """
-
-    _milestone: str = "M4 (DuckDB adapter) / per-port memory impl in M5+"
-
-    def __init__(self, protocol_cls: type) -> None:
-        self._port_name: str = protocol_cls.__name__
-        self._methods: tuple[str, ...] = _protocol_methods(protocol_cls)
-        for method_name in self._methods:
-            setattr(self, method_name, self._make_method(method_name))
-
-    def _make_method(self, method_name: str) -> Callable[..., Any]:
-        port = self._port_name
-        milestone = self._milestone
-
-        def _not_implemented(*args: Any, **kwargs: Any) -> Any:
-            raise NotImplementedError(
-                f"{port}.{method_name} is unimplemented in MemoryBackend. "
-                f"M2 ships the typed Protocol shape; {milestone}."
-            )
-
-        _not_implemented.__name__ = method_name
-        return _not_implemented
-
+from ghsci.storage.memory.report import (
+    InMemoryReportCatalogRepository,
+    InMemoryReportRunRepository,
+)
+from ghsci.storage.memory.scenario import InMemoryScenarioRepository
+from ghsci.storage.memory.serving import InMemoryServingRepository
+from ghsci.storage.memory.source_catalog import InMemorySourceCatalogRepository
 
 # Per-project ports listed in 03_STORAGE_ABSTRACTION.md "Repository
 # ports". These all live behind the per-project backend handle.
@@ -117,29 +70,34 @@ _GLOBAL_PORT_NAMES: tuple[str, ...] = ("project_config",)
 
 
 class MemoryProjectBackend:
-    """Per-project in-memory handle.
-
-    M2 ships only typed placeholders; per-port memory implementations
-    arrive in M5+.
-    """
+    """Per-project in-memory handle (all 15 ports real as of M4 slice 7)."""
 
     def __init__(self, project_id: ProjectId) -> None:
         self.project_id: ProjectId = project_id
-        self.dataset_preset: Any = _PortPlaceholder(DatasetPresetRepository)
-        self.source_catalog: Any = _PortPlaceholder(SourceCatalogRepository)
-        self.ingestion_run: Any = _PortPlaceholder(IngestionRunRepository)
-        self.ingestion_quarantine: Any = _PortPlaceholder(IngestionQuarantineRepository)
-        self.file_asset: Any = _PortPlaceholder(FileAssetRepository)
-        self.feature_type: Any = _PortPlaceholder(FeatureTypeRepository)
-        self.feature: Any = _PortPlaceholder(FeatureRepository)
-        self.feature_relationship: Any = _PortPlaceholder(FeatureRelationshipRepository)
-        self.observation: Any = _PortPlaceholder(ObservationRepository)
-        self.indicator_catalog: Any = _PortPlaceholder(IndicatorCatalogRepository)
-        self.indicator_result: Any = _PortPlaceholder(IndicatorResultRepository)
-        self.report_catalog: Any = _PortPlaceholder(ReportCatalogRepository)
-        self.report_run: Any = _PortPlaceholder(ReportRunRepository)
-        self.serving: Any = _PortPlaceholder(ServingRepository)
-        self.scenario: Any = _PortPlaceholder(ScenarioRepository)
+        self.dataset_preset: Any = InMemoryDatasetPresetRepository()
+        self.source_catalog: Any = InMemorySourceCatalogRepository()
+        self.ingestion_run: Any = InMemoryIngestionRunRepository()
+        self.ingestion_quarantine: Any = InMemoryIngestionQuarantineRepository()
+        self.file_asset: Any = InMemoryFileAssetRepository()
+        self.feature_type: Any = InMemoryFeatureTypeRepository()
+        self.scenario: Any = InMemoryScenarioRepository()
+        # Feature/Observation/FeatureRelationship overlay reads need
+        # ScenarioRepository; pass it in so scenario_id reads work.
+        self.feature: Any = InMemoryFeatureRepository(self.scenario)
+        self.feature_relationship: Any = InMemoryFeatureRelationshipRepository()
+        self.feature_relationship._bind_scenarios(self.scenario)  # noqa: SLF001
+        self.observation: Any = InMemoryObservationRepository(self.scenario)
+        self.indicator_catalog: Any = InMemoryIndicatorCatalogRepository()
+        self.indicator_result: Any = InMemoryIndicatorResultRepository(
+            self.scenario, features=self.feature
+        )
+        self.report_catalog: Any = InMemoryReportCatalogRepository()
+        self.report_run: Any = InMemoryReportRunRepository()
+        self.serving: Any = InMemoryServingRepository(
+            feature_repo=self.feature,
+            observation_repo=self.observation,
+            indicator_result_repo=self.indicator_result,
+        )
 
     @classmethod
     def port_names(cls) -> tuple[str, ...]:
@@ -156,16 +114,23 @@ class MemoryBackend:
 
     def __init__(self) -> None:
         self.project_config: Any = InMemoryProjectConfigRepository()
+        self._project_backends: dict[ProjectId, MemoryProjectBackend] = {}
 
     def open_project_backend(self, project_id: ProjectId) -> MemoryProjectBackend:
         """Return a project-scoped backend.
 
-        M2 returns a fresh ``MemoryProjectBackend`` per call. The
-        DuckDB adapter (M4) caches one handle per ``project_id`` and
-        enforces single-writer semantics there.
+        Cached per ``project_id`` to mirror the DuckDB adapter's
+        single-writer-per-project semantics. Multiple calls with the
+        same ``project_id`` return the same instance, so writes from
+        one call are visible to subsequent calls.
         """
 
-        return MemoryProjectBackend(project_id)
+        cached = self._project_backends.get(project_id)
+        if cached is not None:
+            return cached
+        backend = MemoryProjectBackend(project_id)
+        self._project_backends[project_id] = backend
+        return backend
 
     @classmethod
     def port_names(cls) -> tuple[str, ...]:

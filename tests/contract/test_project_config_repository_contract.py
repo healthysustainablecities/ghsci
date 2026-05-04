@@ -1,12 +1,14 @@
 """Tier 3 — ``ProjectConfigRepository`` contract test.
 
-Parameterized over ``[memory, duckdb]`` per ``15_TESTING.md``. M1 ships
-the memory implementation; the DuckDB adapter lands in M4 — until then
-the duckdb parameter skips.
+Parameterized over ``[memory, duckdb]`` per ``15_TESTING.md``. M1 shipped
+the memory implementation; M4's DuckDB adapter activates the duckdb
+parameter — both backends now run identical assertions.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -27,14 +29,32 @@ from ghsci.storage.interfaces.project_config import (
 
 
 @pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
-def repo(request: pytest.FixtureRequest) -> Any:
+def repo(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Any]:
     kind: str = request.param
     if kind == "memory":
         from ghsci.storage.memory import MemoryBackend
 
         yield MemoryBackend().project_config
-    else:
-        pytest.skip("DuckDB ProjectConfigRepository adapter lands in M4")
+    elif kind == "duckdb":
+        from ghsci.settings import DeploymentConfig
+        from ghsci.storage.duckdb import DuckdbBackend
+
+        deployment = DeploymentConfig.model_validate(
+            {
+                "storage": {
+                    "data_dir": str(tmp_path),
+                    "global_db_path": str(tmp_path / "global.duckdb"),
+                    "project_db_dir": str(tmp_path / "projects"),
+                }
+            }
+        )
+        backend = DuckdbBackend(deployment)
+        try:
+            yield backend.project_config
+        finally:
+            backend.close()
+    else:  # pragma: no cover
+        raise AssertionError(f"unknown backend: {kind}")
 
 
 def _config(codename: str = "atlas") -> ProjectConfig:

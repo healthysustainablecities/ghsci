@@ -17,22 +17,31 @@ import pytest
 
 
 @pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
-def backend(request: pytest.FixtureRequest) -> Any:
-    """Parameterized backend fixture used by all Tier 3 contract tests.
-
-    M0 yields the bare backend kind name; M2 yields a fully-instantiated
-    StorageManager session; M4 wires the DuckDB adapter so contract
-    tests run against both backends.
-    """
+def backend(request: pytest.FixtureRequest, tmp_path: Any) -> Any:
+    """Parameterized backend fixture used by Tier 3 canary tests."""
     kind: str = request.param
     if kind == "memory":
         from ghsci.storage.memory import MemoryBackend
 
         yield MemoryBackend()
     elif kind == "duckdb":
-        # M0: DuckDB adapter does not exist yet; skip until M4.
-        # Tests that require a real backend filter on this skip.
-        pytest.skip("DuckDB adapter lands in M4")
+        from ghsci.settings import DeploymentConfig
+        from ghsci.storage.duckdb import DuckdbBackend
+
+        deployment = DeploymentConfig.model_validate(
+            {
+                "storage": {
+                    "data_dir": str(tmp_path),
+                    "global_db_path": str(tmp_path / "global.duckdb"),
+                    "project_db_dir": str(tmp_path / "projects"),
+                }
+            }
+        )
+        b = DuckdbBackend(deployment)
+        try:
+            yield b
+        finally:
+            b.close()
     else:  # pragma: no cover
         raise AssertionError(f"unknown backend: {kind}")
 
@@ -92,15 +101,25 @@ def test_project_backend_exposes_per_project_ports() -> None:
 
 
 @pytest.mark.contract
-def test_unimplemented_ports_raise_with_milestone_hint() -> None:
-    """Until per-port memory impls land (M5+/M4 for DuckDB), placeholder
-    methods raise NotImplementedError with a clear milestone hint."""
+def test_all_per_project_ports_real() -> None:
+    """As of M4 slice 7, every per-project port has a real
+    implementation. The backend exposes callable, returning methods
+    rather than NotImplementedError stubs."""
 
     from uuid import uuid4
 
     from ghsci.storage.ids import ProjectId
-    from ghsci.storage.memory import MemoryBackend
+    from ghsci.storage.memory import MemoryBackend, MemoryProjectBackend
 
     project_backend = MemoryBackend().open_project_backend(ProjectId(uuid4()))
-    with pytest.raises(NotImplementedError, match=r"M\d"):
-        project_backend.feature.list_current_features()
+    # No placeholders should remain.
+    for port_name in MemoryProjectBackend.port_names():
+        port = getattr(project_backend, port_name)
+        assert type(port).__name__.startswith(("InMemory", "Duckdb")), (
+            f"port {port_name!r} is not backed by a real adapter "
+            f"(got {type(port).__name__})"
+        )
+
+    # Smoke-test a couple to prove they actually run.
+    assert project_backend.indicator_catalog.list_active() == []
+    assert project_backend.report_catalog.list_active() == []
