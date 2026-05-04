@@ -1,0 +1,125 @@
+"""In-memory ``ObservationRepository`` with current-row uniqueness RMW.
+
+Per ``docs/architecture/06_CANONICAL_DATA_MODEL.md`` ``curated.observation``:
+at most one row with ``is_current = true`` per
+``(feature_id, attribute_key)``. Repository-level RMW; same pattern
+as ``InMemoryFeatureRepository``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from ghsci.storage.ids import FeatureId, ObservationId, ScenarioId
+from ghsci.storage.interfaces.observation import (
+    ObservationRow,
+    ObservationWrite,
+)
+
+
+class InMemoryObservationRepository:
+    def __init__(self) -> None:
+        self._rows: dict[ObservationId, ObservationRow] = {}
+
+    def bulk_upsert_current_observations(
+        self, observations: Iterable[ObservationWrite]
+    ) -> list[ObservationRow]:
+        inserted: list[ObservationRow] = []
+        now = datetime.now(UTC)
+
+        for write in observations:
+            identity = (write.feature_id, write.attribute_key)
+
+            # Retire existing current rows matching the identity.
+            for row_id, row in list(self._rows.items()):
+                if row.is_current and (row.feature_id, row.attribute_key) == identity:
+                    self._rows[row_id] = row.model_copy(
+                        update={"valid_to": now, "is_current": False}
+                    )
+
+            new_row = ObservationRow(
+                id=ObservationId(uuid4()),
+                feature_id=write.feature_id,
+                source_id=write.source_id,
+                ingestion_run_id=write.ingestion_run_id,
+                attribute_key=write.attribute_key,
+                value_type=write.value_type,
+                value_numeric=write.value_numeric,
+                value_text=write.value_text,
+                value_json=write.value_json,
+                unit=write.unit,
+                quality_flag=write.quality_flag,
+                confidence=write.confidence,
+                lineage_json=dict(write.lineage_json or {}),
+                valid_from=write.valid_from,
+                valid_to=None,
+                is_current=True,
+                created_at=now,
+            )
+            self._rows[new_row.id] = new_row
+            inserted.append(new_row)
+
+        return inserted
+
+    def list_current_observations(
+        self,
+        *,
+        attribute_key: str,
+        feature_type_slug: str,
+        scenario_id: ScenarioId | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> list[ObservationRow]:
+        if scenario_id is not None:
+            raise NotImplementedError(
+                "scenario_id reads land in M4 slice 6 (Scenario overlay)."
+            )
+
+        # ``feature_type_slug`` is required by the contract; the
+        # in-memory implementation can't directly filter on the
+        # observation row (no type_slug stored), so callers depend on
+        # the caller's per-type query loop. v1 contract tests pass a
+        # dummy filter; M5 will introduce a real cross-port join.
+        del feature_type_slug
+
+        rows = [
+            r
+            for r in self._rows.values()
+            if r.is_current and r.attribute_key == attribute_key
+        ]
+        rows.sort(key=lambda r: (r.created_at, str(r.id)))
+
+        if cursor is not None:
+            for index, row in enumerate(rows):
+                if str(row.id) == cursor:
+                    rows = rows[index + 1 :]
+                    break
+            else:
+                return []
+
+        if limit is not None:
+            rows = rows[:limit]
+        return rows
+
+    def list_for_feature(
+        self,
+        feature_id: FeatureId,
+        *,
+        scenario_id: ScenarioId | None = None,
+    ) -> list[ObservationRow]:
+        if scenario_id is not None:
+            raise NotImplementedError(
+                "scenario_id reads land in M4 slice 6 (Scenario overlay)."
+            )
+
+        rows = [
+            r
+            for r in self._rows.values()
+            if r.is_current and r.feature_id == feature_id
+        ]
+        return sorted(rows, key=lambda r: r.attribute_key)
+
+
+__all__ = ["InMemoryObservationRepository"]

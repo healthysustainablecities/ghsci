@@ -175,6 +175,8 @@ _REAL_PROJECT_PORTS = {
     "feature_type",
     "ingestion_run",
     "ingestion_quarantine",
+    "feature",
+    "observation",
 }
 
 

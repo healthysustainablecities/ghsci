@@ -102,5 +102,11 @@ def test_unimplemented_ports_raise_with_milestone_hint() -> None:
     from ghsci.storage.memory import MemoryBackend
 
     project_backend = MemoryBackend().open_project_backend(ProjectId(uuid4()))
+    # ``feature_relationship`` is still a placeholder until M4 slice 5
+    # lands the closure-table maintenance algorithm. Update this
+    # assertion to point at any remaining placeholder when slice 5
+    # promotes feature_relationship.
     with pytest.raises(NotImplementedError, match=r"M\d"):
-        project_backend.feature.list_current_features()
+        project_backend.feature_relationship.list_children_of(
+            None, relationship_kind="spatial_containment"
+        )
