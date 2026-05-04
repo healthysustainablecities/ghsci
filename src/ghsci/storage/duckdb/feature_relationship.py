@@ -50,6 +50,14 @@ _REL_COLUMNS = (
 )
 
 
+def _aware(dt: Any) -> Any:
+    """Attach UTC tz to a DuckDB-returned naive datetime so the row
+    sorts consistently with in-memory backend rows (tz-aware UTC)."""
+    if dt is None or dt.tzinfo is not None:
+        return dt
+    return dt.replace(tzinfo=UTC)
+
+
 def _row_from_tuple(row: tuple[Any, ...]) -> RelationshipRow:
     return RelationshipRow(
         id=RelationshipId(row[0]),
@@ -64,10 +72,10 @@ def _row_from_tuple(row: tuple[Any, ...]) -> RelationshipRow:
         metadata_json=(
             json.loads(row[9]) if isinstance(row[9], str) else (row[9] or {})
         ),
-        valid_from=row[10],
-        valid_to=row[11],
+        valid_from=_aware(row[10]),
+        valid_to=_aware(row[11]),
         is_current=row[12],
-        created_at=row[13],
+        created_at=_aware(row[13]),
     )
 
 
@@ -99,10 +107,10 @@ def _closure_to_row(
             "closure_depth": depth,
             "closure_path": json.loads(path_json),
         },
-        valid_from=valid_from,
-        valid_to=valid_to,
+        valid_from=_aware(valid_from),
+        valid_to=_aware(valid_to),
         is_current=is_current,
-        created_at=created_at,
+        created_at=_aware(created_at),
     )
 
 

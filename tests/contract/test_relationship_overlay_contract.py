@@ -411,6 +411,26 @@ def test_scenario_add_cannot_close_cycle(project_backend: Any) -> None:
         )
 
 
+@pytest.mark.contract
+def test_downstream_cycle_detected(project_backend: Any) -> None:
+    """Cycle entirely below the source: A→B baseline; scenario adds
+    B→C and C→B. BFS from A must detect the B↔C cycle even though
+    neither node is the source."""
+    [a, b, c, _], _, _, run = _seed_features(project_backend)
+    project_backend.feature_relationship.bulk_upsert_current_relationships(
+        [_containment(a, b, run)]
+    )
+    sid = _scenario(project_backend)
+    _add_rel(project_backend, sid, parent=b, child=c)
+    _add_rel(project_backend, sid, parent=c, child=b)
+
+    rel = project_backend.feature_relationship
+    with pytest.raises(CycleDetectedError):
+        rel.list_descendants_of(
+            a, relationship_kind="spatial_containment", scenario_id=sid
+        )
+
+
 # ---- list_relationships_by_kind --------------------------------------
 
 

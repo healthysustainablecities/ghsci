@@ -47,6 +47,13 @@ _DELTA_COLUMNS = (
 )
 
 
+def _aware(dt: Any) -> Any:
+    """Attach UTC tz to a DuckDB-returned naive datetime."""
+    if dt is None or dt.tzinfo is not None:
+        return dt
+    return dt.replace(tzinfo=UTC)
+
+
 def _scenario_from_row(row: tuple[Any, ...]) -> Scenario:
     return Scenario(
         id=ScenarioId(row[0]),
@@ -56,7 +63,7 @@ def _scenario_from_row(row: tuple[Any, ...]) -> Scenario:
         parent_scenario_id=(ScenarioId(row[4]) if row[4] is not None else None),
         config_snapshot_id=ConfigSnapshotId(row[5]),
         created_by=row[6],
-        created_at=row[7],
+        created_at=_aware(row[7]),
     )
 
 
@@ -76,7 +83,7 @@ def _delta_from_row(row: tuple[Any, ...]) -> ScenarioDelta:
         derived_from_ingestion_run_id=(
             IngestionRunId(row[7]) if row[7] is not None else None
         ),
-        created_at=row[8],
+        created_at=_aware(row[8]),
     )
 
 
