@@ -21,6 +21,7 @@ loader invocation as a working approximation.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -205,6 +206,20 @@ class LoaderRunner:
         with the same deterministic idempotency_key. Returns
         ``(row, reused)``.
 
+        Lineage interpretation (slice 4 design choice): one
+        ingestion_run row represents the *latest state* of a logical
+        ``(project, source, transformation_steps)`` input, not a
+        per-apply audit log. Re-applying re-runs the loader's data
+        path (canonical writes are idempotent on source_record_ref +
+        retire-then-insert), and the new rows tag the SAME
+        ingestion_run_id. Historical canonical rows
+        (``is_current=False``) tagged with the same ingestion_run
+        therefore reflect that input's history over time.
+
+        Skipping the data path entirely (true architecture-aligned
+        reuse) is a v1.x slice — needs per-loader DB read-back so
+        downstream loaders still get their upstream LoaderRunResult.
+
         On ``running`` collision the underlying repo raises
         ``DuplicateIngestionError`` and we propagate (single-process
         v1 should never see a concurrent in-flight loader for the
@@ -228,8 +243,6 @@ class LoaderRunner:
         the key — different runs with the same inputs should collide
         on the same idempotency_key so the second one short-circuits
         on the first's succeeded row."""
-        import hashlib
-
         material = "|".join(
             [
                 str(self._project_id),

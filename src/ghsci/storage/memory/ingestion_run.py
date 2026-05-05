@@ -125,8 +125,6 @@ class InMemoryIngestionRunRepository:
         return sorted(rows, key=lambda r: r.started_at, reverse=True)
 
     def reconcile_orphaned(self) -> int:
-        from datetime import UTC, datetime
-
         now = datetime.now(UTC)
         count = 0
         for run_id, row in list(self._rows.items()):

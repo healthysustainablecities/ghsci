@@ -181,8 +181,6 @@ class DuckdbIngestionRunRepository:
         return [_row_from_tuple(r) for r in rows]
 
     def reconcile_orphaned(self) -> int:
-        from datetime import UTC, datetime
-
         cur = self._con.execute(
             "UPDATE catalog.ingestion_run SET status = 'failed', "
             "completed_at = ?, error = 'orphaned' WHERE status = 'running'",
