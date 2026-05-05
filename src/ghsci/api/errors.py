@@ -35,6 +35,30 @@ _PROBLEM_TYPE_BASE = "https://docs.ghsci.org/errors/"
 _log = logging.getLogger("ghsci.api")
 
 
+class InFlightConfigConflictError(Exception):
+    """``POST /apply`` received a config whose hash differs from the
+    project's currently-in-flight run. We refuse to silently swap
+    snapshots underneath the running orchestrator. Maps to RFC 9457
+    409 ``in_flight_config_conflict`` so the client can wait for
+    the in-flight run or POST /cancel before retrying."""
+
+    def __init__(
+        self,
+        *,
+        in_flight_run_id: str,
+        in_flight_config_hash: str,
+        request_config_hash: str,
+    ) -> None:
+        self.in_flight_run_id = in_flight_run_id
+        self.in_flight_config_hash = in_flight_config_hash
+        self.request_config_hash = request_config_hash
+        super().__init__(
+            f"in-flight run {in_flight_run_id} has config_hash="
+            f"{in_flight_config_hash[:12]}…; request has "
+            f"{request_config_hash[:12]}…"
+        )
+
+
 def _problem(
     request: Request,
     *,
@@ -96,6 +120,33 @@ async def unresolvable_config_handler(request: Request, exc: Exception) -> JSONR
         code="unresolvable_config",
         title="Project config cannot be applied in v1",
         detail=str(exc),
+    )
+
+
+async def in_flight_config_conflict_handler(
+    request: Request, exc: Exception
+) -> JSONResponse:
+    """``POST /apply`` received a config whose hash differs from the
+    project's currently-in-flight run. Maps to RFC 9457 409 so the
+    client can wait or POST /cancel before retrying — never silently
+    swap snapshots underneath the running orchestrator."""
+    assert isinstance(exc, InFlightConfigConflictError)
+    return _problem(
+        request,
+        status=409,
+        code="in_flight_config_conflict",
+        title="A run with a different config is already in flight",
+        detail=(
+            "An apply is already running or pending for this project "
+            "under a different config_hash. Cancel it via "
+            "POST /api/v1/runs/{id}/cancel or wait for it to terminate "
+            "before retrying."
+        ),
+        context={
+            "in_flight_run_id": exc.in_flight_run_id,
+            "in_flight_config_hash": exc.in_flight_config_hash,
+            "request_config_hash": exc.request_config_hash,
+        },
     )
 
 

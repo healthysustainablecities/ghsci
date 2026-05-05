@@ -216,6 +216,68 @@ def test_apply_does_not_create_zero_uuid_scratch_dir(
 
 
 @pytest.mark.e2e
+def test_apply_returns_409_when_in_flight_run_has_different_config_hash(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Regression (Codex M6 adversarial review): a second apply with
+    a different config hash while a run is in-flight must NOT
+    silently swap the project's saved intent + create a fresh
+    snapshot then return the OLD run's id. The endpoint now refuses
+    with 409 ``in_flight_config_conflict`` so the client can wait
+    or POST /cancel before retrying."""
+    pid = str(uuid4())
+    csv = _csv(tmp_path)
+
+    # Save snapshot via a save-only POST so we have a project +
+    # snapshot to attach a manually-seeded in-flight run to.
+    seed_resp = client.post(f"/api/v1/projects/{pid}", json=_payload(csv))
+    assert seed_resp.status_code == 200
+
+    # Drive a real apply to produce a snapshot row, then seed a
+    # fresh pending run referencing that snapshot — simulates a
+    # concurrent in-flight apply.
+    first = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(csv),
+        headers={"Prefer": "wait=10"},
+    )
+    assert first.status_code == 202
+    first_snap_id = first.json()["snapshot_id"]
+
+    backend = client.app.state.backend
+    from ghsci.storage.ids import ConfigSnapshotId, ProjectId
+
+    project_pid = ProjectId(uuid4().__class__(pid))
+    snap_id = ConfigSnapshotId(uuid4().__class__(first_snap_id))
+    seeded = backend.run.open_run(
+        project_id=project_pid,
+        config_snapshot_id=snap_id,
+        kind="apply",
+        intent_json={},
+        scenario_id=None,
+        created_by="seed",
+        code_version="seed",
+    )
+
+    # Modify the config — bbox change → different hash → 409.
+    different = _payload(csv)
+    different["region"]["bbox"] = [0.0, 0.0, 0.5, 0.5]
+    response = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=different,
+    )
+    assert response.status_code == 409
+    body = response.json()
+    assert body["code"] == "in_flight_config_conflict"
+    assert body["context"]["in_flight_run_id"] == str(seeded.id)
+    assert (
+        body["context"]["request_config_hash"]
+        != body["context"]["in_flight_config_hash"]
+    )
+    assert response.headers["content-type"].startswith("application/problem+json")
+
+
+@pytest.mark.e2e
 def test_apply_with_unresolvable_config_returns_400_problem_json(
     client: TestClient,
 ) -> None:

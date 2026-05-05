@@ -159,6 +159,23 @@ class LoaderRunner:
             spec, params_by_role.get(spec.integration_role, {})
         )
 
+        # Compose the upstream identity for this loader's
+        # idempotency key. Without this, a downstream loader (e.g.
+        # ``grid_cells`` whose own params are constant) would reuse
+        # its prior ingestion_run even when its UPSTREAM ``region``
+        # produced different output — bbox change → fresh region
+        # ingestion_run → same grid params → grid silently reuses
+        # the OLD grid ingestion_run while writing a different
+        # tessellation under that old lineage. The Codex M6
+        # adversarial review caught this. We thread the upstream
+        # ``ingestion_run_id`` values through so downstream keys
+        # change when any upstream's identity changes.
+        upstream_ingestion_run_ids = sorted(
+            str(results[role].ingestion_run_id)
+            for role in spec.upstream_loaders
+            if role in results
+        )
+
         # Open the ingestion_run; on a deterministic-key collision
         # with a prior ``succeeded`` row, reuse that row's id and
         # re-run the loader's data path against it. The canonical
@@ -167,7 +184,10 @@ class LoaderRunner:
         # skip the data path entirely once per-loader reuse plumbing
         # lands; for now this is correctness-by-construction.
         ingestion_run, reused = self._open_or_reuse_ingestion_run(
-            spec=spec, source_id=source_id, params=params
+            spec=spec,
+            source_id=source_id,
+            params=params,
+            upstream_ingestion_run_ids=upstream_ingestion_run_ids,
         )
         ctx = self._build_context(
             spec=spec,
@@ -206,6 +226,7 @@ class LoaderRunner:
         spec: LoaderSpec,
         source_id: DataSourceId,
         params: dict[str, Any],
+        upstream_ingestion_run_ids: list[str],
     ) -> tuple[Any, bool]:
         """Open a fresh ingestion_run, or reuse a prior succeeded one
         with the same deterministic idempotency_key. Returns
@@ -247,12 +268,19 @@ class LoaderRunner:
 
         try:
             return (
-                self._open_ingestion_run(spec=spec, source_id=source_id, params=params),
+                self._open_ingestion_run(
+                    spec=spec,
+                    source_id=source_id,
+                    params=params,
+                    upstream_ingestion_run_ids=upstream_ingestion_run_ids,
+                ),
                 False,
             )
         except DuplicateIngestionError:
             existing = self._backend.ingestion_run.find_by_idempotency_key(
-                self._idempotency_key(spec, source_id, params)
+                self._idempotency_key(
+                    spec, source_id, params, upstream_ingestion_run_ids
+                )
             )
             if existing is None or existing.status != "succeeded":
                 raise
@@ -263,6 +291,7 @@ class LoaderRunner:
         spec: LoaderSpec,
         source_id: DataSourceId,
         params: dict[str, Any],
+        upstream_ingestion_run_ids: list[str],
     ) -> str:
         """Hash the full set of dimensions that uniquely identify the
         loader's output: project + source + transformation steps +
@@ -276,6 +305,15 @@ class LoaderRunner:
         succeeded ingestion_run, leaving lineage rows that claim the
         new run used the old logical inputs (caught by the M6
         Codex adversarial review).
+
+        ``upstream_ingestion_run_ids`` is included because a
+        downstream loader's output depends on its upstreams' output
+        even when the loader's own params are constant. Region's
+        bbox change → fresh region ingestion_run → grid loader's
+        OWN params unchanged but its INPUT (the region polygon)
+        changed → grid's idempotency_key must differ to avoid
+        reusing the prior grid ingestion_run for a different
+        tessellation. (Also caught by the M6 Codex review.)
 
         ``orchestrator_run_id`` is intentionally NOT part of the
         key — different orchestrator runs with the same logical
@@ -297,6 +335,7 @@ class LoaderRunner:
                 ",".join(spec.transformation_steps),
                 self._code_version,
                 params_canon,
+                ",".join(upstream_ingestion_run_ids),
             ]
         )
         return hashlib.sha256(material.encode("utf-8")).hexdigest()
@@ -307,6 +346,7 @@ class LoaderRunner:
         spec: LoaderSpec,
         source_id: DataSourceId,
         params: dict[str, Any],
+        upstream_ingestion_run_ids: list[str],
     ) -> Any:
         # One ingestion_run per loader invocation in slice 2; slice 5
         # refines this to one per transformation_step.
@@ -317,7 +357,9 @@ class LoaderRunner:
         # re-run with identical inputs hits the existing succeeded
         # row (architecture's resume-after-failure model — claim 15
         # in 19_POPULATION_VERTICAL_SLICE.md).
-        idempotency_key = self._idempotency_key(spec, source_id, params)
+        idempotency_key = self._idempotency_key(
+            spec, source_id, params, upstream_ingestion_run_ids
+        )
         return self._backend.ingestion_run.start_ingestion_run(
             source_id=source_id,
             orchestrator="loader_runner",

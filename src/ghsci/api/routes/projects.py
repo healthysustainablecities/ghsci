@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.body import parse_project_config
 from ghsci.api.dependencies import ProjectConfigRepoDep
+from ghsci.api.errors import InFlightConfigConflictError
 from ghsci.api.idempotency import (
     CachedResponse,
     IdempotencyStore,
@@ -39,9 +40,11 @@ from ghsci.api.pagination import (
     decode_cursor,
     encode_cursor,
 )
+from ghsci.catalog.resolution import hash_project_config
 from ghsci.code_version import code_version
 from ghsci.indicators import indicator_registry
 from ghsci.orchestration import Orchestrator, resolve_apply_args
+from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import ConfigSnapshot
@@ -125,6 +128,15 @@ def _build_apply_payload(
     ).model_dump(mode="json")
 
 
+def _config_hash(config: ProjectConfig) -> str:
+    """Mirror the snapshot-creation-time hash so we can compare a
+    request's config against the in-flight snapshot WITHOUT creating
+    a new snapshot row. Returns the same hash that
+    ``ProjectConfigRepository.create_snapshot`` would compute."""
+    _canonical, hash_ = hash_project_config(config)
+    return hash_
+
+
 def _parse_wait_seconds(prefer: str | None) -> float:
     """Parse the RFC 7240 ``Prefer: wait=N`` token. Returns 0.0 when
     absent or unparseable. Used by tests to block until the run
@@ -175,23 +187,51 @@ async def apply(
     project_pid = ProjectId(project_id)
 
     try:
-        repo.save_intent(project_pid, config)
-        snapshot = repo.create_snapshot(
-            project_pid, config, source="api", code_version=code_version()
-        )
-
         # Project-level apply idempotency (per 12_ORCHESTRATION.md
         # "API surface"): a second POST while one is in-flight
-        # returns the existing run. v1 is single-process so the
-        # find→prepare window is closed by sequential async
-        # execution; multi-worker uvicorn would need a row-level
-        # lock or a UNIQUE INDEX on (project_id, scenario_id) WHERE
-        # status IN ('pending','running') (PostgreSQL partial index
-        # in v2; DuckDB does not support partial unique indexes in
-        # v1.x).
+        # returns the existing run. The find_in_flight check has to
+        # happen BEFORE save_intent / create_snapshot — saving first
+        # would mutate the project's saved intent to the new config
+        # and create a fresh snapshot row even though the response
+        # then advertises the in-flight run (which was started for
+        # the *prior* config). The Codex M6 adversarial review
+        # caught this misrepresentation.
+        #
+        # If the in-flight run's snapshot has the same config_hash
+        # as the request → reuse the in-flight run + its snapshot
+        # (true idempotent retry). If the hashes differ → 409
+        # ``in_flight_config_conflict`` with the in-flight run_id
+        # in context, so the client can wait or POST /cancel
+        # before retrying.
+        #
+        # v1 is single-process so the find→prepare window is closed
+        # by sequential async execution; multi-worker uvicorn would
+        # need a row-level lock or a UNIQUE INDEX on
+        # (project_id, scenario_id) WHERE status IN ('pending',
+        # 'running') (PostgreSQL partial index in v2; DuckDB does
+        # not support partial unique indexes in v1.x).
         in_flight = backend.run.find_in_flight(project_pid, scenario_id=None)
         if in_flight is not None:
-            payload = _build_apply_payload(snapshot, in_flight.id, in_flight.status)
+            in_flight_snapshot = repo.get_snapshot(in_flight.config_snapshot_id)
+            request_hash = _config_hash(config)
+            if in_flight_snapshot.config_hash != request_hash:
+                # Different config than what's currently running —
+                # don't silently swap snapshots. Raise the typed
+                # exception; the central RFC 9457 handler (in
+                # ``api/errors.py``) maps it to 409 problem+json.
+                if cache_key is not None:
+                    get_store(request).discard(cache_key)
+                raise InFlightConfigConflictError(
+                    in_flight_run_id=str(in_flight.id),
+                    in_flight_config_hash=in_flight_snapshot.config_hash,
+                    request_config_hash=request_hash,
+                )
+
+            # Same config_hash → return the in-flight run with its
+            # ACTUAL snapshot (no new snapshot row created).
+            payload = _build_apply_payload(
+                in_flight_snapshot, in_flight.id, in_flight.status
+            )
             body = json.dumps(payload).encode("utf-8")
             headers = {
                 "content-type": "application/json",
@@ -211,6 +251,13 @@ async def apply(
                     ),
                 )
             return response
+
+        # No in-flight run: this is a fresh apply. Now safe to
+        # commit the user's intent + create the snapshot.
+        repo.save_intent(project_pid, config)
+        snapshot = repo.create_snapshot(
+            project_pid, config, source="api", code_version=code_version()
+        )
 
         project_backend = backend.open_project_backend(project_pid)
         # Idempotent on manifest_hash; safe to call on every apply so
