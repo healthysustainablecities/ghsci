@@ -67,7 +67,14 @@ class ApplyResponse(BaseModel):
     config_version: int
     code_version: str
     run_id: UUID
-    status: Literal["pending", "running", "succeeded", "partial_success", "failed"]
+    status: Literal[
+        "pending",
+        "running",
+        "succeeded",
+        "partial_success",
+        "failed",
+        "cancelled",
+    ]
     idempotent_replayed: bool = False
 
 

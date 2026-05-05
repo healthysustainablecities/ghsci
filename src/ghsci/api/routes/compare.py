@@ -75,6 +75,11 @@ def compare_indicator(
     the scenario hasn't been applied)."""
     backend = request.app.state.backend
     pid = ProjectId(project_id)
+    # 404 guard: open_project_backend creates the per-project DB
+    # on demand without consulting the global ``projects`` table,
+    # so an unknown project_id would otherwise return a 200 with an
+    # empty page. Force the existence check via project_config.
+    backend.project_config.get_project(pid)
     project_backend: Any = backend.open_project_backend(pid)
 
     rows = project_backend.serving.list_indicator_compare(

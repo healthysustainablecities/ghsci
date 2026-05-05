@@ -98,6 +98,15 @@ class ProjectConfigRepository(Protocol):
         same row idempotently (returned, not raised).
         """
 
+    def get_project(self, project_id: ProjectId) -> ProjectRecord:
+        """Fetch one project row. Raises ``UnknownProjectError`` if
+        absent. The 404 surface for project-scoped read endpoints
+        that don't otherwise touch the project_config repo
+        (``GET /projects/{id}/indicators/compare`` is the v1
+        consumer) — without this, an unknown project_id silently
+        opens a fresh per-project backend on first call."""
+        ...
+
     def get_snapshot(self, snapshot_id: ConfigSnapshotId) -> ConfigSnapshot:
         """Fetch one snapshot. Raises ``UnknownSnapshotError`` if absent."""
 
