@@ -14,6 +14,11 @@ land in subsequent slices.
 """
 
 from ghsci.orchestration.dag import ApplyDagPlan, build_apply_dag
+from ghsci.orchestration.events import (
+    OrchestrationEventBus,
+    RunStatusEvent,
+    TaskStatusEvent,
+)
 from ghsci.orchestration.orchestrator import Orchestrator
 from ghsci.orchestration.resolver import (
     ResolvedApplyArgs,
@@ -24,7 +29,10 @@ from ghsci.orchestration.resolver import (
 __all__ = [
     "ApplyDagPlan",
     "Orchestrator",
+    "OrchestrationEventBus",
     "ResolvedApplyArgs",
+    "RunStatusEvent",
+    "TaskStatusEvent",
     "UnresolvableConfigError",
     "build_apply_dag",
     "resolve_apply_args",

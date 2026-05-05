@@ -224,6 +224,7 @@ async def apply(
             params_by_role=args.params_by_role,
             created_by="api",
             trace_context=request.headers.get("traceparent"),
+            event_bus=request.app.state.event_bus,
         )
         run_row = orch.prepare()
     except Exception:

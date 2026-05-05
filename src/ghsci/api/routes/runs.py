@@ -4,27 +4,46 @@ Per ``17_API_DESIGN.md`` + ``12_ORCHESTRATION.md`` "API surface":
 
 - ``GET /api/v1/runs/{run_id}`` — Run state + aggregated task counts.
 - ``GET /api/v1/runs/{run_id}/tasks`` — Page[Task] for one run.
+- ``GET /api/v1/runs/{run_id}/events`` — SSE event stream.
+- ``POST /api/v1/runs/{run_id}/cancel`` — request cooperative cancel.
 - ``GET /api/v1/projects/{id}/runs`` — Page[Run] history, newest-first.
 
-Slice 2 ships the read surface; SSE (slice 3), cancellation (slice
-3), and resume drills (slice 4) extend it.
+Slice 3 adds SSE + cancellation; resume drills land in slice 4.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
+import queue
 from collections import Counter
+from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, status
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.pagination import PageEnvelope
+from ghsci.orchestration.events import (
+    OrchestrationEventBus,
+    make_run_status_event,
+    make_task_status_event,
+)
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, RunId, TaskId
 from ghsci.storage.interfaces.run import RunStatus
 from ghsci.storage.interfaces.task import TaskStatus
+
+_TERMINAL_RUN_STATUSES = frozenset(
+    {"succeeded", "partial_success", "failed", "cancelled"}
+)
+_HEARTBEAT_S = 15.0
+"""How often to emit a ``: heartbeat\\n\\n`` SSE comment when no
+event has fired. Browsers + reverse proxies typically time out
+idle SSE streams around 30-60s; 15s is well inside that envelope."""
 
 runs_router = APIRouter(prefix="/api/v1/runs", tags=["runs"])
 project_runs_router = APIRouter(prefix="/api/v1/projects", tags=["runs"])
@@ -89,6 +108,11 @@ class TaskResponse(BaseModel):
 
 def _backend(request: Request) -> Any:
     return request.app.state.backend
+
+
+def _event_bus(request: Request) -> OrchestrationEventBus:
+    bus: OrchestrationEventBus = request.app.state.event_bus
+    return bus
 
 
 def _duration_ms(start: datetime | None, end: datetime | None) -> int | None:
@@ -182,6 +206,105 @@ def get_task(run_id: UUID, task_id: UUID, request: Request) -> TaskResponse:
     if task.run_id != RunId(run_id):
         raise NotFoundError(f"task {task_id} not found in run {run_id}")
     return _to_task_response(task)
+
+
+def _sse_format(event_name: str, payload: dict[str, Any]) -> str:
+    """Format one SSE record per the wire spec: ``event:`` line +
+    ``data:`` line + blank line. ``payload`` is JSON-encoded inline."""
+    return f"event: {event_name}\ndata: {json.dumps(payload)}\n\n"
+
+
+@runs_router.get("/{run_id}/events")
+async def stream_events(run_id: UUID, request: Request) -> StreamingResponse:
+    """SSE event stream per ``12_ORCHESTRATION.md`` "SSE event stream".
+
+    Behavior:
+    - Snapshot the current run + task state immediately so a late
+      subscriber learns the latest status without waiting for the
+      next transition.
+    - Subscribe to the in-process event bus and forward each event
+      verbatim until the run reaches a terminal status (then close
+      the stream cleanly).
+    - Emit ``: heartbeat`` SSE comments when idle so the connection
+      stays alive across reverse proxies.
+
+    Single-process v1: the bus is in-memory. Multi-worker uvicorn
+    (or v2 multi-process) would need Redis pub/sub or DB
+    LISTEN/NOTIFY. Documented in ``orchestration/events.py``.
+    """
+    backend = _backend(request)
+    bus = _event_bus(request)
+    rid = RunId(run_id)
+    # Validate the run exists before we open a stream — 404 stays a
+    # clean problem+json, doesn't get wrapped in SSE noise.
+    backend.run.get(rid)
+
+    sq = bus.subscribe(rid)
+
+    async def gen() -> AsyncIterator[bytes]:
+        loop = asyncio.get_running_loop()
+        try:
+            run = backend.run.get(rid)
+            tasks = backend.task.list_for_run(rid)
+            yield _sse_format(
+                "run_status",
+                make_run_status_event(rid, run.status).model_dump(mode="json"),
+            ).encode("utf-8")
+            for t in tasks:
+                yield _sse_format(
+                    "task_status",
+                    make_task_status_event(t).model_dump(mode="json"),
+                ).encode("utf-8")
+            if run.status in _TERMINAL_RUN_STATUSES:
+                return
+
+            while True:
+                if await request.is_disconnected():
+                    return
+                try:
+                    payload = await loop.run_in_executor(
+                        None, sq.get, True, _HEARTBEAT_S
+                    )
+                except queue.Empty:
+                    yield b": heartbeat\n\n"
+                    continue
+                event_name = payload.get("event", "task_status")
+                yield _sse_format(event_name, payload).encode("utf-8")
+                if (
+                    event_name == "run_status"
+                    and payload.get("status") in _TERMINAL_RUN_STATUSES
+                ):
+                    return
+        finally:
+            bus.unsubscribe(rid, sq)
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",  # nginx hint
+        },
+    )
+
+
+@runs_router.post("/{run_id}/cancel", status_code=status.HTTP_202_ACCEPTED)
+def cancel_run(run_id: UUID, request: Request) -> Response:
+    """Request cooperative cancellation of a run. Returns 202 if
+    the run exists; the orchestrator polls the cancellation flag
+    between tasks and transitions remaining ones to ``cancelled``
+    + the run row to ``cancelled``. Already-terminal runs are
+    no-ops (the cancel flag is set and cleared next time around)."""
+    backend = _backend(request)
+    bus = _event_bus(request)
+    rid = RunId(run_id)
+    backend.run.get(rid)  # 404 mapping for unknown run
+    bus.request_cancel(rid)
+    return Response(
+        status_code=status.HTTP_202_ACCEPTED,
+        content=json.dumps({"run_id": str(rid), "status": "cancellation_requested"}),
+        media_type="application/json",
+    )
 
 
 @project_runs_router.get("/{project_id}/runs", status_code=status.HTTP_200_OK)

@@ -36,12 +36,18 @@ from ghsci.indicators import indicator_registry
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.orchestration.dag import ApplyDagPlan, build_apply_dag
+from ghsci.orchestration.events import (
+    OrchestrationEventBus,
+    make_run_status_event,
+    make_task_status_event,
+)
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
     ProjectId,
     RunId,
     ScenarioId,
+    TaskId,
 )
 from ghsci.storage.interfaces.run import RunRow, RunStatus
 
@@ -71,6 +77,7 @@ class Orchestrator:
         scenario_id: ScenarioId | None = None,
         created_by: str = "api",
         trace_context: str | None = None,
+        event_bus: OrchestrationEventBus | None = None,
     ) -> None:
         self._global = global_backend
         self._project = project_backend
@@ -92,6 +99,10 @@ class Orchestrator:
         self._trace_context = trace_context
         self._plan: ApplyDagPlan | None = None
         self._scratch_dir: Path | None = None
+        # ``None`` is allowed so unit/integration tests can run the
+        # orchestrator without an SSE/cancellation surface; production
+        # callers (FastAPI handler) always supply one.
+        self._bus = event_bus
 
     def prepare(self) -> RunRow:
         """Open the run, build + persist the DAG, transition the run
@@ -135,6 +146,7 @@ class Orchestrator:
         # planning-only callers don't leak directories.
         self._scratch_dir = self._scratch_root / str(run_row.id)
         self._scratch_dir.mkdir(parents=True, exist_ok=True)
+        self._publish_run_status(running_row.id, "running")
         return running_row
 
     def dispatch(self) -> RunRow:
@@ -150,12 +162,16 @@ class Orchestrator:
         if self._plan is None:
             raise RuntimeError("dispatch() requires prepare() to have run first")
 
-        terminal_status = self._dispatch(self._plan.tasks[0].run_id, self._plan)
+        run_id = self._plan.tasks[0].run_id
+        terminal_status = self._dispatch(run_id, self._plan)
         result: RunRow = self._global.run.complete_run(
-            self._plan.tasks[0].run_id,
+            run_id,
             status=terminal_status,
             completed_at=datetime.now(UTC),
         )
+        self._publish_run_status(run_id, terminal_status)
+        if self._bus is not None:
+            self._bus.clear_cancellation(run_id)
         return result
 
     def run(self) -> RunRow:
@@ -181,15 +197,20 @@ class Orchestrator:
 
     def _dispatch(self, run_id: RunId, plan: ApplyDagPlan) -> RunStatus:
         """Run loaders then indicators sequentially. Returns the
-        terminal run status."""
+        terminal run status.
+
+        Cancellation: between phases (and before each task within a
+        phase) the orchestrator polls ``self._bus.is_cancelled``. On
+        cancellation the remaining tasks transition to ``cancelled``
+        and the run aggregates to ``cancelled``. The architecture's
+        "≤10s budget" is satisfied at v1's per-task latency: each
+        loader / indicator on the population vertical slice is well
+        under 1s, so cancellation is surfaced within a single
+        task-completion boundary."""
         loader_failed = False
         any_failed = False
+        cancelled = False
 
-        # ---- Loader phase ------------------------------------------
-        # LoaderRunner shares upstream results across the chain in
-        # memory — we keep that contract and update each task row as
-        # we go (rather than driving each loader through a separate
-        # runner instance per task).
         runner = LoaderRunner(
             project_backend=self._project,
             project_id=self._project_id,
@@ -204,9 +225,16 @@ class Orchestrator:
         for idx, (cls, tid) in enumerate(
             zip(plan.loader_classes, plan.loader_task_ids, strict=True)
         ):
+            if self._is_cancelled(run_id):
+                cancelled = True
+                self._cancel_remaining(
+                    plan.loader_task_ids[idx:] + plan.indicator_task_ids
+                )
+                break
+
             spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
-            self._global.task.transition_ready([tid])
-            self._global.task.mark_task_running(tid, started_at=datetime.now(UTC))
+            self._transition_ready(tid)
+            self._mark_running(tid)
             try:
                 loader_results = runner.run_one(
                     cls,
@@ -215,36 +243,25 @@ class Orchestrator:
                     params_by_role=self._params_by_role,
                 )
                 result = loader_results[spec.integration_role]
-                self._global.task.complete_task(
-                    tid,
-                    status="succeeded",
-                    completed_at=datetime.now(UTC),
-                    ingestion_run_id=result.ingestion_run_id,
+                self._complete(
+                    tid, "succeeded", ingestion_run_id=result.ingestion_run_id
                 )
             except Exception as exc:
                 loader_failed = True
                 any_failed = True
-                self._global.task.complete_task(
-                    tid,
-                    status="failed",
-                    completed_at=datetime.now(UTC),
-                    error=str(exc),
+                self._complete(tid, "failed", error=str(exc))
+                self._cancel_remaining(
+                    plan.loader_task_ids[idx + 1 :] + plan.indicator_task_ids,
+                    error=f"upstream task {tid} failed",
+                    terminal_status="skipped",
                 )
-                for skip_tid in (
-                    plan.loader_task_ids[idx + 1 :] + plan.indicator_task_ids
-                ):
-                    self._global.task.complete_task(
-                        skip_tid,
-                        status="skipped",
-                        completed_at=datetime.now(UTC),
-                        error=f"upstream task {tid} failed",
-                    )
                 break
 
+        if cancelled:
+            return "cancelled"
         if loader_failed:
             return "failed"
 
-        # ---- Indicator phase ---------------------------------------
         worker = IndicatorWorker(
             project_backend=self._project,
             project_id=self._project_id,
@@ -254,30 +271,84 @@ class Orchestrator:
             code_version=self._code_version,
         )
 
-        for slug, tid in zip(
-            plan.indicator_slugs, plan.indicator_task_ids, strict=True
+        for idx, (slug, tid) in enumerate(
+            zip(plan.indicator_slugs, plan.indicator_task_ids, strict=True)
         ):
-            self._global.task.transition_ready([tid])
-            self._global.task.mark_task_running(tid, started_at=datetime.now(UTC))
+            if self._is_cancelled(run_id):
+                cancelled = True
+                self._cancel_remaining(plan.indicator_task_ids[idx:])
+                break
+
+            self._transition_ready(tid)
+            self._mark_running(tid)
             try:
                 rs = worker.run_indicator(
                     slug,
                     task_id=tid,
                     scenario_id=self._scenario_id,
                 )
-                self._global.task.complete_task(
-                    tid,
-                    status="succeeded",
-                    completed_at=datetime.now(UTC),
-                    indicator_result_set_id=rs.id,
-                )
+                self._complete(tid, "succeeded", indicator_result_set_id=rs.id)
             except Exception as exc:
                 any_failed = True
-                self._global.task.complete_task(
-                    tid,
-                    status="failed",
-                    completed_at=datetime.now(UTC),
-                    error=str(exc),
-                )
+                self._complete(tid, "failed", error=str(exc))
 
+        if cancelled:
+            return "cancelled"
         return "partial_success" if any_failed else "succeeded"
+
+    # ---- helpers that emit SSE events on transitions ----------------
+
+    def _is_cancelled(self, run_id: RunId) -> bool:
+        return self._bus is not None and self._bus.is_cancelled(run_id)
+
+    def _publish_run_status(self, run_id: RunId, status: RunStatus) -> None:
+        if self._bus is not None:
+            self._bus.publish(make_run_status_event(run_id, status))
+
+    def _publish_task(self, task_row: Any) -> None:
+        if self._bus is not None:
+            self._bus.publish(make_task_status_event(task_row))
+
+    def _transition_ready(self, tid: TaskId) -> None:
+        self._global.task.transition_ready([tid])
+        self._publish_task(self._global.task.get(tid))
+
+    def _mark_running(self, tid: TaskId) -> None:
+        row = self._global.task.mark_task_running(tid, started_at=datetime.now(UTC))
+        self._publish_task(row)
+
+    def _complete(
+        self,
+        tid: TaskId,
+        status: Any,
+        *,
+        ingestion_run_id: Any = None,
+        indicator_result_set_id: Any = None,
+        error: str | None = None,
+    ) -> None:
+        row = self._global.task.complete_task(
+            tid,
+            status=status,
+            completed_at=datetime.now(UTC),
+            ingestion_run_id=ingestion_run_id,
+            indicator_result_set_id=indicator_result_set_id,
+            error=error,
+        )
+        self._publish_task(row)
+
+    def _cancel_remaining(
+        self,
+        task_ids: list[TaskId],
+        *,
+        error: str | None = None,
+        terminal_status: str = "cancelled",
+    ) -> None:
+        """Mark ``task_ids`` cancelled (default) or skipped (used
+        when an upstream failure cascades). Each transition emits
+        a task_status event so SSE consumers see the cascade."""
+        for tid in task_ids:
+            self._complete(
+                tid,
+                terminal_status,
+                error=error or f"run {terminal_status}",
+            )
