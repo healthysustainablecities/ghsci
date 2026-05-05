@@ -207,3 +207,22 @@ def test_compare_endpoint_validates_required_query_params(
     pid = str(uuid4())
     response = client.get(f"/api/v1/projects/{pid}/indicators/compare")
     assert response.status_code == 422
+
+
+@pytest.mark.e2e
+def test_compare_endpoint_returns_404_for_unknown_project(
+    client: TestClient,
+) -> None:
+    """Regression: previously, ``open_project_backend`` would create
+    a fresh per-project handle on demand, so an unknown project_id
+    silently returned a 200 with an empty page. Now the endpoint
+    consults the projects table first and returns 404 problem+json
+    if the project doesn't exist."""
+    response = client.get(
+        f"/api/v1/projects/{uuid4()}/indicators/compare",
+        params={"indicator_slug": "x", "scenario_id": str(uuid4())},
+    )
+    assert response.status_code == 404
+    body = response.json()
+    assert body["code"] == "not_found"
+    assert response.headers["content-type"].startswith("application/problem+json")

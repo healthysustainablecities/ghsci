@@ -89,6 +89,12 @@ class InMemoryProjectConfigRepository:
         self._by_hash[(project_id, config_hash)] = snapshot.id
         return snapshot
 
+    def get_project(self, project_id: ProjectId) -> ProjectRecord:
+        try:
+            return self._projects[project_id]
+        except KeyError as exc:
+            raise UnknownProjectError(str(project_id)) from exc
+
     def get_snapshot(self, snapshot_id: ConfigSnapshotId) -> ConfigSnapshot:
         try:
             return self._snapshots[snapshot_id]

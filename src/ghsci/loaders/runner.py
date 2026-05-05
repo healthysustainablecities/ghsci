@@ -216,6 +216,20 @@ class LoaderRunner:
         (``is_current=False``) tagged with the same ingestion_run
         therefore reflect that input's history over time.
 
+        **Known stale cross-link**: the reused row's
+        ``orchestrator_run_id`` still points at the *first*
+        orchestrator run that created it. Tasks across subsequent
+        runs share the same ``ingestion_run_id`` (correct) but that
+        ingestion_run's back-reference to ``orchestrator_run_id`` is
+        not updated (consistent with the latest-state-of-a-logical-
+        input model: the row pre-dates the new run). Consumers that
+        traverse ``ingestion_run.orchestrator_run_id`` for lineage
+        should resolve via ``tasks.ingestion_run_id`` from a known
+        run instead. Issuing an ``UPDATE orchestrator_run_id`` on
+        reuse would lose the original lineage; resolving this for
+        real needs a separate ``ingestion_run_attempt`` table, which
+        is a v1.x slice.
+
         Skipping the data path entirely (true architecture-aligned
         reuse) is a v1.x slice — needs per-loader DB read-back so
         downstream loaders still get their upstream LoaderRunResult.

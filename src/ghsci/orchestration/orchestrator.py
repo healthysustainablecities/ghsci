@@ -28,6 +28,7 @@ Deferred (per ``12_ORCHESTRATION.md`` and the M6 slice plan):
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -56,6 +57,8 @@ from ghsci.storage.ids import (
     TaskId,
 )
 from ghsci.storage.interfaces.run import RunRow, RunStatus
+
+_log = logging.getLogger("ghsci.orchestration")
 
 
 class Orchestrator:
@@ -106,6 +109,7 @@ class Orchestrator:
         self._trace_context = trace_context
         self._plan: ApplyDagPlan | None = None
         self._scratch_dir: Path | None = None
+        self._run_id: RunId | None = None
         # ``None`` is allowed so unit/integration tests can run the
         # orchestrator without an SSE/cancellation surface; production
         # callers (FastAPI handler) always supply one.
@@ -152,6 +156,7 @@ class Orchestrator:
             run_row.id, started_at=datetime.now(UTC)
         )
         self._plan = plan
+        self._run_id = run_row.id
         # Materialize the per-run scratch subdirectory now that we
         # have a real run_id. Lazy on prepare() (not __init__) so
         # planning-only callers don't leak directories.
@@ -171,10 +176,10 @@ class Orchestrator:
         ``failed`` / ``partial_success`` run. The method itself does
         not raise on dispatch failures — the caller polls ``GET
         /runs/{id}`` to learn the outcome."""
-        if self._plan is None:
+        if self._plan is None or self._run_id is None:
             raise RuntimeError("dispatch() requires prepare() to have run first")
 
-        run_id = self._plan.tasks[0].run_id
+        run_id = self._run_id
         terminal_status = self._dispatch(run_id, self._plan)
         result: RunRow = self._global.run.complete_run(
             run_id,
@@ -338,9 +343,7 @@ class Orchestrator:
                 )
             )
         except Exception:
-            import logging
-
-            logging.getLogger("ghsci.orchestration").exception(
+            _log.exception(
                 "lineage emit failed (event_type=%s, run_id=%s); "
                 "continuing — orchestrator state is unaffected",
                 event_type,

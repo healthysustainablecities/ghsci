@@ -152,6 +152,12 @@ class DuckdbProjectConfigRepository:
             created_at=now,
         )
 
+    def get_project(self, project_id: ProjectId) -> ProjectRecord:
+        record = self._get_project_record(project_id)
+        if record is None:
+            raise UnknownProjectError(str(project_id))
+        return record
+
     def get_snapshot(self, snapshot_id: ConfigSnapshotId) -> ConfigSnapshot:
         row = self._con.execute(
             "SELECT id, project_id, config_version, config_hash, "
