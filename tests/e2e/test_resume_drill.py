@@ -315,3 +315,100 @@ def test_loader_reuse_uses_same_ingestion_run_id_across_applies(
             f"loader {node_ref} did not reuse the prior ingestion_run "
             f"({task_a['ingestion_run_id']} vs {task_b['ingestion_run_id']})"
         )
+
+
+@pytest.mark.e2e
+def test_changed_loader_params_create_distinct_ingestion_runs(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Regression (Codex M6 adversarial review): the deterministic
+    idempotency key must include validated loader params so a second
+    apply with a different bbox / cell_size_deg / source_path
+    creates fresh ingestion_run rows instead of silently reusing
+    the prior succeeded ones (which would leave lineage rows
+    claiming the new run used old logical inputs)."""
+    pid = str(uuid4())
+    csv_a = tmp_path / "pop_a.csv"
+    csv_a.write_text(
+        "cell_record_ref,population\n"
+        "cell_0_0,100\ncell_0_1,200\ncell_1_0,300\ncell_1_1,400\n"
+    )
+    csv_b = tmp_path / "pop_b.csv"
+    csv_b.write_text(
+        "cell_record_ref,population\n"
+        "cell_0_0,9999\ncell_0_1,8888\ncell_1_0,7777\ncell_1_1,6666\n"
+    )
+
+    def _config(csv: Path, bbox: list[float], cell_size: float) -> dict:
+        return {
+            "name": "Mini",
+            "codename": "mini",
+            "region": {"kind": "bounds", "bbox": bbox},
+            "metric_crs": {"id": "EPSG:32633"},
+            "target_year": 2024,
+            "country": {"code": "IT"},
+            "sources": {
+                "population": {
+                    "loader": "ghs_pop_loader",
+                    "preset": "ghs_pop_2023a",
+                    "params": {
+                        "source_path": str(csv),
+                        "cell_size_deg": cell_size,
+                    },
+                }
+            },
+        }
+
+    def _ingestion_ids_for_run(run_id: str) -> dict[str, str]:
+        tasks = client.get(f"/api/v1/runs/{run_id}/tasks").json()["items"]
+        return {
+            t["node_ref"]: t["ingestion_run_id"]
+            for t in tasks
+            if t["kind"] == "loader_step"
+        }
+
+    # Baseline apply.
+    a = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_config(csv_a, [0.0, 0.0, 0.2, 0.2], 0.1),
+        headers={"Prefer": "wait=10"},
+    )
+    assert a.status_code == 202 and a.json()["status"] == "succeeded"
+    a_ids = _ingestion_ids_for_run(a.json()["run_id"])
+
+    # 2nd apply: change source_path → population loader's params
+    # change → its idempotency key must differ from a → fresh
+    # ingestion_run for population. region+grid params didn't
+    # change so those reuse a's rows.
+    b = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_config(csv_b, [0.0, 0.0, 0.2, 0.2], 0.1),
+        headers={"Prefer": "wait=10"},
+    )
+    assert b.status_code == 202 and b.json()["status"] == "succeeded"
+    b_ids = _ingestion_ids_for_run(b.json()["run_id"])
+
+    # population loader: distinct ingestion_run id (params changed)
+    pop_a = next(v for k, v in a_ids.items() if "population" in k)
+    pop_b = next(v for k, v in b_ids.items() if "population" in k)
+    assert pop_a != pop_b, (
+        "population loader reused prior ingestion_run despite source_path change"
+    )
+
+    # 3rd apply: change bbox → region loader's params change → its
+    # ingestion_run id must differ. (grid_cells depends only on
+    # cell_size_deg + feature_type_id which are unchanged here, so
+    # its key may match — that's correct.)
+    c = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_config(csv_a, [0.0, 0.0, 0.4, 0.4], 0.1),
+        headers={"Prefer": "wait=10"},
+    )
+    assert c.status_code == 202 and c.json()["status"] == "succeeded"
+    c_ids = _ingestion_ids_for_run(c.json()["run_id"])
+
+    region_a = next(v for k, v in a_ids.items() if "region" in k)
+    region_c = next(v for k, v in c_ids.items() if "region" in k)
+    assert region_a != region_c, (
+        "region loader reused prior ingestion_run despite bbox change"
+    )
