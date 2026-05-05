@@ -144,6 +144,7 @@ class LoaderRunner:
 
             try:
                 batch = self._invoke_loader(cls, spec, ctx, results)
+                self._evaluate_expectations(spec, batch, ingestion_run.id)
                 applied = self._backend.apply_curated_write_batch(batch)
                 self._complete_ingestion_run(ingestion_run.id, status="succeeded")
             except Exception:
@@ -183,6 +184,68 @@ class LoaderRunner:
             status=status,
             completed_at=datetime.now(UTC),
         )
+
+    def _evaluate_expectations(
+        self,
+        spec: LoaderSpec,
+        batch: CuratedWriteBatch,
+        ingestion_run_id: IngestionRunId,
+    ) -> None:
+        """Suite-level validation gate per ``05_DATA_PIPELINE.md``
+        "Validation gate". When the loader declares an
+        ``expectation_set``, count the produced rows against the
+        declared minimums; on a violation, raise
+        ``ExpectationSuiteFailed`` with a context dict that surfaces
+        the offending counts.
+
+        v1 ships suite-level checks only; per-record quarantine
+        routing is the loader's responsibility (the loader catches
+        bad-record errors, builds ``QuarantineWrite`` rows, and
+        calls the project backend's ``ingestion_quarantine``
+        repository directly inside its ``derive`` / ``to_curated``
+        method). Slice 7 adds the write surface; loader-side
+        per-record routing is layered in as each loader needs it
+        (slice 5's ``GhsPopLoader`` skip-on-unknown-cell-ref is the
+        first candidate).
+        """
+        from ghsci.storage.errors import ExpectationSuiteFailed
+
+        if spec.expectation_set is None:
+            return
+        try:
+            expectations = spec.expectation_set()
+        except Exception:
+            # Loader bug — the expectation_set must be constructible
+            # with no required arguments. Surface as a definition
+            # error rather than a run-time gate trip.
+            raise
+
+        violations: list[str] = []
+        if len(batch.features) < expectations.expected_min_features:
+            violations.append(
+                f"features: got {len(batch.features)}, expected_min "
+                f"{expectations.expected_min_features}"
+            )
+        if len(batch.observations) < expectations.expected_min_observations:
+            violations.append(
+                f"observations: got {len(batch.observations)}, "
+                f"expected_min {expectations.expected_min_observations}"
+            )
+        if len(batch.relationships) < expectations.expected_min_relationships:
+            violations.append(
+                f"relationships: got {len(batch.relationships)}, "
+                f"expected_min {expectations.expected_min_relationships}"
+            )
+        if violations:
+            raise ExpectationSuiteFailed(
+                f"loader {spec.integration_role!r} expectation suite "
+                f"failed: {'; '.join(violations)}",
+                context={
+                    "integration_role": spec.integration_role,
+                    "ingestion_run_id": str(ingestion_run_id),
+                    "violations": violations,
+                },
+            )
 
     def _validate_params(
         self, spec: LoaderSpec, raw_params: dict[str, Any]

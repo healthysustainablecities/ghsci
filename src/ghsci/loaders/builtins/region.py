@@ -104,14 +104,12 @@ class RegionLoaderParams(BaseModel):
 
 
 class RegionExpectations(ExpectationSet):
-    """Validation suite for the region feature.
+    """Validation suite for the region feature. v1 region projects
+    have exactly one region feature; ``expected_min_features=1``
+    rejects the run if the loader produces zero (e.g. degenerate
+    bbox)."""
 
-    Slice 3 ships only the row-count check (exactly 1 region);
-    geometry-validity / CRS-match checks land with the validation-
-    gate evaluator in slice 5.
-    """
-
-    expected_row_count: int = 1
+    expected_min_features: int = 1
 
 
 @source_loader(
