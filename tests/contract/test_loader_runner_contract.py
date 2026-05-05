@@ -30,6 +30,7 @@ from ghsci.loaders import (
     LoaderRunner,
     source_loader,
 )
+from ghsci.loaders.registry import LoaderRegistryError
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     ProjectId,
@@ -323,8 +324,10 @@ def test_runner_writes_relationships_atomically(
 def test_runner_rejects_external_loader(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
-    """Slice 5 wires external-fetch loaders. Slice 2 must raise
-    rather than silently no-op."""
+    """External-fetch loaders without the required methods (fetch_raw,
+    standardize, to_curated) raise LoaderRegistryError. Slice 5 wired
+    the multi-step external dispatch path; this test guards the
+    structural requirement."""
     backend, project_id = project_backend
 
     @source_loader(
@@ -334,13 +337,14 @@ def test_runner_rejects_external_loader(
         standardized_contract="raster_v1",
     )
     class _GhsPop:
+        # No fetch_raw / standardize / to_curated methods declared.
         pass
 
     region_ft, region_src = _seed_feature_type_and_source(
         backend, type_slug="region", slot_name="region", integration_role="urban_region"
     )
     runner = _make_runner(backend, project_id, tmp_path)
-    with pytest.raises(NotImplementedError, match="external-fetch"):
+    with pytest.raises(LoaderRegistryError, match="must expose"):
         runner.run(
             [_GhsPop],
             sources={"population_raster": region_src.id},
