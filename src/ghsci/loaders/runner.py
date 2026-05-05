@@ -21,10 +21,10 @@ loader invocation as a working approximation.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
 
@@ -116,56 +116,155 @@ class LoaderRunner:
         ordered = topological_order(loaders, registry=self._registry)
         results: dict[str, LoaderRunResult] = {}
         for cls in ordered:
-            spec: LoaderSpec = cls.__loader_spec__  # type: ignore[attr-defined]
-            source_id = sources.get(spec.integration_role)
-            if source_id is None:
-                raise LoaderRegistryError(
-                    f"loader {spec.integration_role!r} requires a "
-                    "registered data_source; none provided in sources",
-                )
+            results = self.run_one(
+                cls,
+                results=results,
+                sources=sources,
+                params_by_role=params_by_role,
+            )
+        return results
 
-            # Validate params BEFORE opening an ingestion_run so a
-            # malformed config doesn't leave an orphan 'running' row
-            # behind. The fail-fast posture matches
-            # 09_INDICATOR_LIFECYCLE.md "Validation surfaces": surface 1
-            # (decorator) catches type errors at import; this runner-
-            # level check is surface 2 (sync/plan-time equivalent).
-            params = self._validate_params(
-                spec, params_by_role.get(spec.integration_role, {})
+    def run_one(
+        self,
+        cls: type,
+        *,
+        results: dict[str, LoaderRunResult],
+        sources: dict[str, DataSourceId],
+        params_by_role: dict[str, dict[str, Any]],
+    ) -> dict[str, LoaderRunResult]:
+        """Run a single loader with the given upstream ``results``;
+        return a *new* dict containing the original results plus the
+        new loader's result keyed by integration_role.
+
+        Used by the M6 orchestrator (``ghsci.orchestration``) to
+        drive loaders one at a time so each ``loader_step`` task can
+        be transitioned through ``ready → running → succeeded|failed``
+        independently. The full-chain ``run()`` method composes by
+        repeatedly calling this.
+        """
+        spec: LoaderSpec = cls.__loader_spec__  # type: ignore[attr-defined]
+        source_id = sources.get(spec.integration_role)
+        if source_id is None:
+            raise LoaderRegistryError(
+                f"loader {spec.integration_role!r} requires a "
+                "registered data_source; none provided in sources",
             )
 
-            ingestion_run = self._open_ingestion_run(spec=spec, source_id=source_id)
-            ctx = self._build_context(
-                spec=spec,
-                source_id=source_id,
-                ingestion_run_id=ingestion_run.id,
-                params=params,
-            )
+        # Validate params BEFORE opening an ingestion_run so a
+        # malformed config doesn't leave an orphan 'running' row
+        # behind. Per 09_INDICATOR_LIFECYCLE.md "Validation surfaces"
+        # surface 2 (sync/plan-time equivalent).
+        params = self._validate_params(
+            spec, params_by_role.get(spec.integration_role, {})
+        )
 
-            try:
-                batch = self._invoke_loader(cls, spec, ctx, results)
-                self._evaluate_expectations(spec, batch, ingestion_run.id)
-                applied = self._backend.apply_curated_write_batch(batch)
+        # Open the ingestion_run; on a deterministic-key collision
+        # with a prior ``succeeded`` row, reuse that row's id and
+        # re-run the loader's data path against it. The canonical
+        # writes are idempotent on (source_record_ref) + retire-then-
+        # insert, so the system reaches the same end state. v1.x will
+        # skip the data path entirely once per-loader reuse plumbing
+        # lands; for now this is correctness-by-construction.
+        ingestion_run, reused = self._open_or_reuse_ingestion_run(
+            spec=spec, source_id=source_id
+        )
+        ctx = self._build_context(
+            spec=spec,
+            source_id=source_id,
+            ingestion_run_id=ingestion_run.id,
+            params=params,
+        )
+
+        try:
+            batch = self._invoke_loader(cls, spec, ctx, results)
+            self._evaluate_expectations(spec, batch, ingestion_run.id)
+            applied = self._backend.apply_curated_write_batch(batch)
+            if not reused:
                 self._complete_ingestion_run(ingestion_run.id, status="succeeded")
-            except Exception:
+        except Exception:
+            if not reused:
                 self._complete_ingestion_run(ingestion_run.id, status="failed")
-                raise
+            raise
 
-            results[spec.integration_role] = LoaderRunResult(
+        return {
+            **results,
+            spec.integration_role: LoaderRunResult(
                 loader_cls=cls,
                 spec=spec,
                 ingestion_run_id=ingestion_run.id,
                 batch=batch,
                 applied=applied,
-            )
-        return results
+            ),
+        }
 
     # ---- internals --------------------------------------------------
+
+    def _open_or_reuse_ingestion_run(
+        self, *, spec: LoaderSpec, source_id: DataSourceId
+    ) -> tuple[Any, bool]:
+        """Open a fresh ingestion_run, or reuse a prior succeeded one
+        with the same deterministic idempotency_key. Returns
+        ``(row, reused)``.
+
+        Lineage interpretation (slice 4 design choice): one
+        ingestion_run row represents the *latest state* of a logical
+        ``(project, source, transformation_steps)`` input, not a
+        per-apply audit log. Re-applying re-runs the loader's data
+        path (canonical writes are idempotent on source_record_ref +
+        retire-then-insert), and the new rows tag the SAME
+        ingestion_run_id. Historical canonical rows
+        (``is_current=False``) tagged with the same ingestion_run
+        therefore reflect that input's history over time.
+
+        Skipping the data path entirely (true architecture-aligned
+        reuse) is a v1.x slice — needs per-loader DB read-back so
+        downstream loaders still get their upstream LoaderRunResult.
+
+        On ``running`` collision the underlying repo raises
+        ``DuplicateIngestionError`` and we propagate (single-process
+        v1 should never see a concurrent in-flight loader for the
+        same key)."""
+        from ghsci.storage.errors import DuplicateIngestionError
+
+        try:
+            return self._open_ingestion_run(spec=spec, source_id=source_id), False
+        except DuplicateIngestionError:
+            existing = self._backend.ingestion_run.find_by_idempotency_key(
+                self._idempotency_key(spec, source_id)
+            )
+            if existing is None or existing.status != "succeeded":
+                raise
+            return existing, True
+
+    def _idempotency_key(self, spec: LoaderSpec, source_id: DataSourceId) -> str:
+        """Hash the dimensions that uniquely identify the loader's
+        output: project + source + transformation steps + code
+        version. ``orchestrator_run_id`` is intentionally NOT part of
+        the key — different runs with the same inputs should collide
+        on the same idempotency_key so the second one short-circuits
+        on the first's succeeded row."""
+        material = "|".join(
+            [
+                str(self._project_id),
+                str(source_id),
+                spec.integration_role,
+                ",".join(spec.transformation_steps),
+                self._code_version,
+            ]
+        )
+        return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
     def _open_ingestion_run(self, *, spec: LoaderSpec, source_id: DataSourceId) -> Any:
         # One ingestion_run per loader invocation in slice 2; slice 5
         # refines this to one per transformation_step.
-        idempotency_key = f"{spec.integration_role}:{uuid4().hex}"
+        #
+        # Deterministic idempotency_key per ``06_CANONICAL_DATA_MODEL.md``
+        # "Ingestion idempotency": the key derives from the inputs
+        # that uniquely identify a successful run's outputs, so a
+        # re-run with identical inputs hits the existing succeeded
+        # row (architecture's resume-after-failure model — claim 15
+        # in 19_POPULATION_VERTICAL_SLICE.md).
+        idempotency_key = self._idempotency_key(spec, source_id)
         return self._backend.ingestion_run.start_ingestion_run(
             source_id=source_id,
             orchestrator="loader_runner",

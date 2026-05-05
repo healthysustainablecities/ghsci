@@ -12,10 +12,12 @@ from ghsci.storage.memory import MemoryBackend
 
 
 def _payload(year: int = 2024) -> dict:
+    # Bounds + explicit source_path: the v1 apply path resolves only
+    # this shape (M5/M6 acceptance constraint).
     return {
         "name": "Atlas",
         "codename": "atlas",
-        "region": {"kind": "place", "query": "Atlas"},
+        "region": {"kind": "bounds", "bbox": [-7.7, 33.4, -7.6, 33.5]},
         "metric_crs": {"id": "EPSG:32629"},
         "target_year": year,
         "country": {"code": "MA"},
@@ -23,6 +25,7 @@ def _payload(year: int = 2024) -> dict:
             "population": {
                 "loader": "ghs_pop_loader",
                 "preset": "ghs_pop_2023a",
+                "params": {"source_path": "/tmp/pop-not-used.csv"},
             }
         },
     }

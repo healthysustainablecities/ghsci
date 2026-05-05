@@ -27,9 +27,11 @@ from ghsci.api.errors import (
     idempotency_error_handler,
     invalid_cursor_handler,
     json_parse_error_handler,
+    not_found_handler,
     unhandled_exception_handler,
     unknown_project_handler,
     unknown_snapshot_handler,
+    unresolvable_config_handler,
     unsupported_cursor_version_handler,
     validation_handler,
     yaml_parse_error_handler,
@@ -41,10 +43,20 @@ from ghsci.api.pagination import (
     UnsupportedCursorVersionError,
 )
 from ghsci.api.routes.catalog import router as catalog_router
+from ghsci.api.routes.compare import compare_router
 from ghsci.api.routes.config import router as config_router
 from ghsci.api.routes.projects import router as projects_router
+from ghsci.api.routes.runs import project_runs_router, runs_router
+from ghsci.orchestration import (
+    FileLineageEmitter,
+    InMemoryLineageEmitter,
+    LineageEmitter,
+    OrchestrationEventBus,
+    UnresolvableConfigError,
+)
 from ghsci.settings.deployment import CorsSettings, DeploymentConfig
 from ghsci.settings.serialization import YamlParseError
+from ghsci.storage.errors import NotFoundError
 from ghsci.storage.interfaces.project_config import (
     UnknownProjectError,
     UnknownSnapshotError,
@@ -87,6 +99,25 @@ def create_app(backend: Any, *, cors: CorsSettings | None = None) -> FastAPI:
         redoc_url="/redoc",
     )
     app.state.backend = backend
+    app.state.event_bus = OrchestrationEventBus()
+    # Default emitter: in-memory (test-friendly, zero filesystem
+    # I/O). create_app_from_deployment overwrites with a
+    # FileLineageEmitter pointed at DeploymentConfig.lineage.file_path.
+    app.state.lineage_emitter = InMemoryLineageEmitter()
+    # Reconciliation pass per 12_ORCHESTRATION.md "Failure
+    # propagation" + 02_DATABASE_ARCHITECTURE.md "Cross-DB references
+    # and transaction policy". Marks runs/tasks left in non-terminal
+    # states by a previous process death as ``failed``+orphaned so
+    # subsequent applies aren't blocked by stale in-flight rows.
+    #
+    # **Single-process v1 assumption**: this fires unconditionally
+    # at app construction. Multi-worker uvicorn or sharing one
+    # backend across N ``create_app`` calls in the same process
+    # would have a worker race over each other's in-flight rows.
+    # When v1.x adds multi-worker support, reconciliation will
+    # need a per-worker heartbeat or a "stale older than T" filter.
+    backend.run.reconcile_orphaned()
+    backend.task.reconcile_orphaned()
 
     # Starlette runs the *last-added* middleware outermost, so order is:
     #   1. RequestContextMiddleware (adds request_id / traceparent)
@@ -107,6 +138,8 @@ def create_app(backend: Any, *, cors: CorsSettings | None = None) -> FastAPI:
 
     app.add_exception_handler(UnknownProjectError, unknown_project_handler)
     app.add_exception_handler(UnknownSnapshotError, unknown_snapshot_handler)
+    app.add_exception_handler(NotFoundError, not_found_handler)
+    app.add_exception_handler(UnresolvableConfigError, unresolvable_config_handler)
     app.add_exception_handler(ValidationError, validation_handler)
     app.add_exception_handler(InvalidCursorError, invalid_cursor_handler)
     app.add_exception_handler(
@@ -118,6 +151,9 @@ def create_app(backend: Any, *, cors: CorsSettings | None = None) -> FastAPI:
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
     app.include_router(projects_router)
+    app.include_router(runs_router)
+    app.include_router(project_runs_router)
+    app.include_router(compare_router)
     app.include_router(catalog_router)
     app.include_router(config_router)
     return app
@@ -154,4 +190,34 @@ def create_app_from_deployment(
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment
     app.state.storage_manager = manager
+    # Production lineage emitter selection. The ``transport`` field
+    # is enum-validated by Pydantic (file | http); we explicitly
+    # handle each case here so a configuration the runtime can't
+    # honor surfaces as an error rather than silently swapping in
+    # an in-memory buffer that loses events on process exit.
+    app.state.lineage_emitter = _build_lineage_emitter(deployment)
     return app
+
+
+def _build_lineage_emitter(deployment: DeploymentConfig) -> LineageEmitter:
+    transport = deployment.lineage.transport
+    if transport == "file":
+        file_path = deployment.lineage.file_path
+        if file_path is None:
+            raise ValueError(
+                "DeploymentConfig.lineage.transport='file' requires "
+                "DeploymentConfig.lineage.file_path to be set; got None."
+            )
+        return FileLineageEmitter(file_path)
+    if transport == "http":
+        # The HTTP transport (POST events to a Marquez/etc. endpoint)
+        # is a v1.x slice — the field is reserved in the config so
+        # operators can opt in early without us silently routing to
+        # an InMemory buffer that loses events on process exit.
+        raise NotImplementedError(
+            "DeploymentConfig.lineage.transport='http' is not wired in v1; "
+            "use 'file' (default) or wait for the v1.x HTTP emitter."
+        )
+    # Defensive: enum-validated by Pydantic, so unreachable. Keeps
+    # mypy + future enum extensions sound.
+    raise ValueError(f"unknown lineage transport: {transport!r}")
