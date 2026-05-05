@@ -93,6 +93,29 @@ class DuckdbObservationRepository:
         new_ids: list[str] = []
 
         with atomic(self._con):
+            # App-layer FK validation: feature_id must exist in
+            # curated.feature. The SQL FK was dropped in migration
+            # 0002 (DuckDB v1.x UPDATE-on-FK-referenced-parent
+            # blocker; same pattern as feature_relationship in 0003
+            # and indicator_result in 0006).
+            from ghsci.storage.errors import NotFoundError
+
+            distinct = {str(w.feature_id) for w in writes}
+            if distinct:
+                placeholders = ",".join(["?"] * len(distinct))
+                params = list(distinct)
+                found_rows = self._con.execute(
+                    f"SELECT id FROM curated.feature WHERE id IN ({placeholders})",
+                    params,
+                ).fetchall()
+                found = {str(r[0]) for r in found_rows}
+                missing = distinct - found
+                if missing:
+                    raise NotFoundError(
+                        f"observation references {len(missing)} unknown "
+                        f"feature_id(s); first: {next(iter(missing))!r}",
+                    )
+
             for write in writes:
                 self._con.execute(
                     "UPDATE curated.observation SET valid_to = ?, is_current = FALSE "

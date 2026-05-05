@@ -50,9 +50,20 @@ CREATE INDEX IF NOT EXISTS ix_feature_source_record
 -- Long-format measured/derived values. Exactly one of
 -- value_numeric / value_text / value_json is populated unless
 -- quality_flag = 'null' (canonical no-value encoding).
+-- feature_id references curated.feature(id); the SQL FK is omitted
+-- because DuckDB v1.x blocks UPDATE on a parent row whose PK is
+-- referenced by a child FK (even when the updated column is
+-- unrelated to the FK). The retire-then-insert RMW on
+-- curated.feature would otherwise be unworkable once any observation
+-- references a feature row. Integrity is enforced by
+-- ObservationRepository.bulk_upsert_current_observations validating
+-- every feature_id against curated.feature inside the same atomic()
+-- block — same pattern as feature_relationship.{parent,child}_-
+-- feature_id (migration 0003) and indicator_result.feature_id
+-- (migration 0006).
 CREATE TABLE IF NOT EXISTS curated.observation (
     id                  UUID     PRIMARY KEY,
-    feature_id          UUID     NOT NULL REFERENCES curated.feature(id),
+    feature_id          UUID     NOT NULL,
     -- source_id references catalog.data_source(id) — application-level
     -- (DuckDB has no cross-schema FK support).
     source_id           UUID     NOT NULL,

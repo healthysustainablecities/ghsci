@@ -14,6 +14,8 @@ worker (per ``10_INDICATOR_EXECUTION.md``) and concrete kernels land
 in subsequent slices.
 """
 
+# Side-effect import: registers every builtin kernel.
+from ghsci.indicators import builtins as _builtins  # noqa: E402, F401
 from ghsci.indicators.decorator import (
     IndicatorDefinitionError,
     IndicatorSpec,
@@ -30,6 +32,7 @@ from ghsci.indicators.idl import (
     ParameterInput,
 )
 from ghsci.indicators.registry import IndicatorRegistry, indicator_registry
+from ghsci.indicators.worker import IndicatorWorker, IndicatorWorkerError
 
 __all__ = [
     "AssetInput",
@@ -40,6 +43,8 @@ __all__ = [
     "IndicatorResultInput",
     "IndicatorResultRow",
     "IndicatorSpec",
+    "IndicatorWorker",
+    "IndicatorWorkerError",
     "InputBase",
     "ObservationInput",
     "ParameterInput",
