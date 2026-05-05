@@ -97,8 +97,14 @@ def create_app(backend: Any, *, cors: CorsSettings | None = None) -> FastAPI:
     # propagation" + 02_DATABASE_ARCHITECTURE.md "Cross-DB references
     # and transaction policy". Marks runs/tasks left in non-terminal
     # states by a previous process death as ``failed``+orphaned so
-    # subsequent applies aren't blocked by stale in-flight rows. No-
-    # op when there's nothing stale; idempotent.
+    # subsequent applies aren't blocked by stale in-flight rows.
+    #
+    # **Single-process v1 assumption**: this fires unconditionally
+    # at app construction. Multi-worker uvicorn or sharing one
+    # backend across N ``create_app`` calls in the same process
+    # would have a worker race over each other's in-flight rows.
+    # When v1.x adds multi-worker support, reconciliation will
+    # need a per-worker heartbeat or a "stale older than T" filter.
     backend.run.reconcile_orphaned()
     backend.task.reconcile_orphaned()
 
