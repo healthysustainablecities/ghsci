@@ -86,7 +86,9 @@ class MemoryProjectBackend:
         self.feature: Any = InMemoryFeatureRepository(self.scenario)
         self.feature_relationship: Any = InMemoryFeatureRelationshipRepository()
         self.feature_relationship._bind_scenarios(self.scenario)  # noqa: SLF001
+        self.feature_relationship._bind_features(self.feature)  # noqa: SLF001
         self.observation: Any = InMemoryObservationRepository(self.scenario)
+        self.observation._bind_features(self.feature)  # noqa: SLF001
         self.indicator_catalog: Any = InMemoryIndicatorCatalogRepository()
         self.indicator_result: Any = InMemoryIndicatorResultRepository(
             self.scenario, features=self.feature
@@ -98,6 +100,27 @@ class MemoryProjectBackend:
             observation_repo=self.observation,
             indicator_result_repo=self.indicator_result,
         )
+
+    def apply_curated_write_batch(self, batch: Any) -> dict[str, list[Any]]:
+        """Apply a ``CuratedWriteBatch``.
+
+        Memory backend has no transactional rollback (per
+        ``src/ghsci/storage/memory/__init__.py`` docstring), so this
+        is a sequential apply. The DuckDB equivalent wraps the three
+        calls in one ``atomic()`` block.
+        """
+        features = self.feature.bulk_insert_features(batch.features)
+        observations = self.observation.bulk_upsert_current_observations(
+            batch.observations
+        )
+        relationships = self.feature_relationship.bulk_upsert_current_relationships(
+            batch.relationships
+        )
+        return {
+            "features": features,
+            "observations": observations,
+            "relationships": relationships,
+        }
 
     @classmethod
     def port_names(cls) -> tuple[str, ...]:

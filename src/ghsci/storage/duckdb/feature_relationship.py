@@ -162,7 +162,13 @@ class DuckdbFeatureRelationshipRepository:
             self._validate_kind(write)
             self._reject_self_loop(write)
 
+        # App-layer FK validation: parent/child feature_ids must
+        # exist in curated.feature. The SQL FK was dropped (DuckDB
+        # v1.x UPDATE-on-FK-referenced-parent blocker; see migration
+        # 0003). Enforced here instead, mirroring the same pattern
+        # used by IndicatorResultRepository.write_indicator_results.
         with atomic(self._con):
+            self._validate_feature_ids_exist(writes)
             for write in writes:
                 if _is_transitive(write.relationship_kind):
                     self._reject_cycle(write)
@@ -194,6 +200,33 @@ class DuckdbFeatureRelationshipRepository:
         return [_row_from_tuple(by_id[i]) for i in inserted_ids]
 
     # ---- Validation -------------------------------------------------
+
+    def _validate_feature_ids_exist(self, writes: list[RelationshipWrite]) -> None:
+        """In-transaction SELECT that every parent/child feature_id
+        in the batch exists in curated.feature. Raises NotFoundError
+        with the offending ids in context. Same pattern as the
+        IndicatorResultRepository FK validation."""
+        from ghsci.storage.errors import NotFoundError
+
+        distinct: set[str] = set()
+        for w in writes:
+            distinct.add(str(w.parent_feature_id))
+            distinct.add(str(w.child_feature_id))
+        if not distinct:
+            return
+        placeholders = ",".join(["?"] * len(distinct))
+        params = list(distinct)
+        found_rows = self._con.execute(
+            f"SELECT id FROM curated.feature WHERE id IN ({placeholders})",
+            params,
+        ).fetchall()
+        found = {str(r[0]) for r in found_rows}
+        missing = distinct - found
+        if missing:
+            raise NotFoundError(
+                f"feature_relationship references {len(missing)} unknown "
+                f"feature_id(s); first: {next(iter(missing))!r}",
+            )
 
     def _validate_kind(self, write: RelationshipWrite) -> None:
         if write.relationship_kind == "spatial_containment":

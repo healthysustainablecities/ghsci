@@ -1,9 +1,14 @@
-"""``IngestionQuarantineRepository`` — reads over ``catalog.ingestion_quarantine``.
+"""``IngestionQuarantineRepository`` — ``catalog.ingestion_quarantine``.
 
-Writes happen inside ``IngestionRunRepository.complete_ingestion_run`` so they
-share a transaction with the run-state update (per
-``06_CANONICAL_DATA_MODEL.md``); this port surfaces only reads, used
-by the API's ``/runs/{run_id}/quarantine`` endpoint.
+The architecture (``06_CANONICAL_DATA_MODEL.md``) envisions
+quarantine writes bundled with ``IngestionRunRepository.complete_-
+ingestion_run`` so the run-state update and the failed-record
+inserts share a transaction. M5 ships a simpler v1: an explicit
+``record_quarantine_rows`` write method that callers (the loader
+runner's validation-gate evaluator) invoke inside the same atomic
+block as the loader's curated-write batch. The M6 orchestration
+cutover will fold these into ``complete_ingestion_run`` once the
+orchestrator owns the transaction shape.
 """
 
 from __future__ import annotations
@@ -62,8 +67,33 @@ class QuarantineSummary(BaseModel):
     by_error_code: dict[QuarantineErrorCode, int] = {}
 
 
+class QuarantineWrite(BaseModel):
+    """Input shape for ``record_quarantine_rows``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ingestion_run_id: IngestionRunId
+    record_kind: QuarantineRecordKind
+    target_feature_type_slug: str | None = None
+    target_attribute_key: str | None = None
+    payload_json: dict[str, Any] = {}
+    error_code: QuarantineErrorCode
+    error_detail: str | None = None
+    expectation_id: str | None = None
+
+
 class IngestionQuarantineRepository(Protocol):
-    """Read-only access to quarantine rows."""
+    """Reads + writes over ``catalog.ingestion_quarantine``."""
+
+    def record_quarantine_rows(self, rows: list[QuarantineWrite]) -> int:
+        """Bulk-insert ``catalog.ingestion_quarantine`` rows for
+        records that failed the validation gate per
+        ``05_DATA_PIPELINE.md`` "error_code vocabulary on
+        ingestion_quarantine". Returns the number of rows inserted.
+        v1 callers (the loader-runner's validation-gate evaluator)
+        invoke this inside the loader's atomic block. M6 may fold
+        this into ``IngestionRunRepository.complete_ingestion_run``;
+        the read API is stable across that change."""
 
     def list_quarantine_records(
         self,
@@ -85,4 +115,5 @@ __all__ = [
     "QuarantineRecordKind",
     "QuarantineRow",
     "QuarantineSummary",
+    "QuarantineWrite",
 ]

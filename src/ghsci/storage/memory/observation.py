@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import UTC, datetime
+from typing import Any
 from uuid import uuid4
 
 from ghsci.storage.ids import FeatureId, ObservationId, ScenarioId
@@ -25,17 +26,39 @@ class InMemoryObservationRepository:
     def __init__(self, scenarios: ScenarioRepository | None = None) -> None:
         self._rows: dict[ObservationId, ObservationRow] = {}
         self._scenarios: ScenarioRepository | None = scenarios
+        # Wired by MemoryProjectBackend so the FK-validation path
+        # can query curated.feature without an SQL backend (parity
+        # with the DuckDB adapter, which queries the table directly).
+        self._features: Any = None  # InMemoryFeatureRepository
 
     def _bind_scenarios(self, scenarios: ScenarioRepository) -> None:
         self._scenarios = scenarios
 
+    def _bind_features(self, features: Any) -> None:
+        self._features = features
+
     def bulk_upsert_current_observations(
         self, observations: Iterable[ObservationWrite]
     ) -> list[ObservationRow]:
+        writes = list(observations)
+        # App-layer FK validation: feature_id must exist (parity
+        # with DuckDB adapter; SQL FK dropped in migration 0002).
+        if self._features is not None and writes:
+            from ghsci.storage.errors import NotFoundError
+
+            distinct = {w.feature_id for w in writes}
+            existing = {fid for fid in distinct if fid in self._features._rows}  # noqa: SLF001
+            missing = distinct - existing
+            if missing:
+                raise NotFoundError(
+                    f"observation references {len(missing)} unknown "
+                    f"feature_id(s); first: {next(iter(missing))!r}",
+                )
+
         inserted: list[ObservationRow] = []
         now = datetime.now(UTC)
 
-        for write in observations:
+        for write in writes:
             identity = (write.feature_id, write.attribute_key)
 
             # Retire existing current rows matching the identity.

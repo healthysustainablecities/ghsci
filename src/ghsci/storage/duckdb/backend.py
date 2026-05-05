@@ -134,6 +134,32 @@ class DuckdbProjectBackend:
             connection, feature_repo=self.feature
         )
 
+    def apply_curated_write_batch(self, batch: Any) -> dict[str, list[Any]]:
+        """Apply a ``CuratedWriteBatch`` atomically.
+
+        Per ``05_DATA_PIPELINE.md`` "CuratedWriteBatch with
+        relationships": features + observations + relationships
+        produced by one loader step are written in a single
+        transaction. The reentrant ``atomic()`` lets each underlying
+        repo method keep its own atomic guard while this composer
+        owns the outer commit/rollback.
+        """
+        from ghsci.storage.duckdb.transactions import atomic
+
+        with atomic(self._con):
+            features = self.feature.bulk_insert_features(batch.features)
+            observations = self.observation.bulk_upsert_current_observations(
+                batch.observations
+            )
+            relationships = self.feature_relationship.bulk_upsert_current_relationships(
+                batch.relationships
+            )
+        return {
+            "features": features,
+            "observations": observations,
+            "relationships": relationships,
+        }
+
 
 class DuckdbBackend:
     """Global-tier DuckDB handle.
