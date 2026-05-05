@@ -301,12 +301,26 @@ async def apply(
     wait_s = _parse_wait_seconds(request.headers.get("prefer"))
     final_status = run_row.status
     if wait_s > 0:
+        # Shield the executor future from ``wait_for``'s on-timeout
+        # cancel. Without ``asyncio.shield``, a timeout cancels the
+        # awaited future — which, for an executor future that hasn't
+        # started yet (e.g. saturated default pool, very short
+        # ``Prefer: wait``), means ``orch.dispatch()`` never runs at
+        # all, and the run row stays ``running`` indefinitely. The
+        # shield wraps the await so cancellation stops at the
+        # wrapper; the underlying ``concurrent.futures.Future``
+        # keeps its slot in the executor and dispatch completes
+        # normally. (Codex M6 review #6 caught this — without
+        # shield, ``find_in_flight`` would block subsequent applies
+        # until app restart's reconciliation pass orphaned the row.)
         try:
-            terminal = await asyncio.wait_for(dispatch_future, timeout=wait_s)
+            terminal = await asyncio.wait_for(
+                asyncio.shield(dispatch_future), timeout=wait_s
+            )
             final_status = terminal.status
         except TimeoutError:
-            # Run is still in flight; the response carries 'running'
-            # and the caller polls via GET /runs/{id}.
+            # Wait window elapsed; the dispatch future is intact and
+            # will continue running. Caller polls via GET /runs/{id}.
             pass
 
     payload = _build_apply_payload(snapshot, run_row.id, final_status)
