@@ -41,6 +41,12 @@ from ghsci.orchestration.events import (
     make_run_status_event,
     make_task_status_event,
 )
+from ghsci.orchestration.lineage import (
+    LineageEmitter,
+    NullLineageEmitter,
+    event_type_for_status,
+    make_run_event,
+)
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -78,6 +84,7 @@ class Orchestrator:
         created_by: str = "api",
         trace_context: str | None = None,
         event_bus: OrchestrationEventBus | None = None,
+        lineage_emitter: LineageEmitter | None = None,
     ) -> None:
         self._global = global_backend
         self._project = project_backend
@@ -103,6 +110,10 @@ class Orchestrator:
         # orchestrator without an SSE/cancellation surface; production
         # callers (FastAPI handler) always supply one.
         self._bus = event_bus
+        # ``None`` falls through to a no-op emitter so the dispatch
+        # path is branch-free; production wires File/HTTP emitter via
+        # ``app.state.lineage_emitter``.
+        self._lineage: LineageEmitter = lineage_emitter or NullLineageEmitter()
 
     def prepare(self) -> RunRow:
         """Open the run, build + persist the DAG, transition the run
@@ -147,6 +158,17 @@ class Orchestrator:
         self._scratch_dir = self._scratch_root / str(run_row.id)
         self._scratch_dir.mkdir(parents=True, exist_ok=True)
         self._publish_run_status(running_row.id, "running")
+        self._lineage.emit(
+            make_run_event(
+                event_type="START",
+                run_id=running_row.id,
+                project_id=self._project_id,
+                config_snapshot_id=self._config_snapshot_id,
+                scenario_id=self._scenario_id,
+                code_version=self._code_version,
+                trace_context=self._trace_context,
+            )
+        )
         return running_row
 
     def dispatch(self) -> RunRow:
@@ -170,6 +192,17 @@ class Orchestrator:
             completed_at=datetime.now(UTC),
         )
         self._publish_run_status(run_id, terminal_status)
+        self._lineage.emit(
+            make_run_event(
+                event_type=event_type_for_status(terminal_status),
+                run_id=run_id,
+                project_id=self._project_id,
+                config_snapshot_id=self._config_snapshot_id,
+                scenario_id=self._scenario_id,
+                code_version=self._code_version,
+                trace_context=self._trace_context,
+            )
+        )
         if self._bus is not None:
             self._bus.clear_cancellation(run_id)
         return result
