@@ -116,49 +116,75 @@ class LoaderRunner:
         ordered = topological_order(loaders, registry=self._registry)
         results: dict[str, LoaderRunResult] = {}
         for cls in ordered:
-            spec: LoaderSpec = cls.__loader_spec__  # type: ignore[attr-defined]
-            source_id = sources.get(spec.integration_role)
-            if source_id is None:
-                raise LoaderRegistryError(
-                    f"loader {spec.integration_role!r} requires a "
-                    "registered data_source; none provided in sources",
-                )
+            results = self.run_one(
+                cls,
+                results=results,
+                sources=sources,
+                params_by_role=params_by_role,
+            )
+        return results
 
-            # Validate params BEFORE opening an ingestion_run so a
-            # malformed config doesn't leave an orphan 'running' row
-            # behind. The fail-fast posture matches
-            # 09_INDICATOR_LIFECYCLE.md "Validation surfaces": surface 1
-            # (decorator) catches type errors at import; this runner-
-            # level check is surface 2 (sync/plan-time equivalent).
-            params = self._validate_params(
-                spec, params_by_role.get(spec.integration_role, {})
+    def run_one(
+        self,
+        cls: type,
+        *,
+        results: dict[str, LoaderRunResult],
+        sources: dict[str, DataSourceId],
+        params_by_role: dict[str, dict[str, Any]],
+    ) -> dict[str, LoaderRunResult]:
+        """Run a single loader with the given upstream ``results``;
+        return a *new* dict containing the original results plus the
+        new loader's result keyed by integration_role.
+
+        Used by the M6 orchestrator (``ghsci.orchestration``) to
+        drive loaders one at a time so each ``loader_step`` task can
+        be transitioned through ``ready → running → succeeded|failed``
+        independently. The full-chain ``run()`` method composes by
+        repeatedly calling this.
+        """
+        spec: LoaderSpec = cls.__loader_spec__  # type: ignore[attr-defined]
+        source_id = sources.get(spec.integration_role)
+        if source_id is None:
+            raise LoaderRegistryError(
+                f"loader {spec.integration_role!r} requires a "
+                "registered data_source; none provided in sources",
             )
 
-            ingestion_run = self._open_ingestion_run(spec=spec, source_id=source_id)
-            ctx = self._build_context(
-                spec=spec,
-                source_id=source_id,
-                ingestion_run_id=ingestion_run.id,
-                params=params,
-            )
+        # Validate params BEFORE opening an ingestion_run so a
+        # malformed config doesn't leave an orphan 'running' row
+        # behind. Per 09_INDICATOR_LIFECYCLE.md "Validation surfaces"
+        # surface 2 (sync/plan-time equivalent).
+        params = self._validate_params(
+            spec, params_by_role.get(spec.integration_role, {})
+        )
 
-            try:
-                batch = self._invoke_loader(cls, spec, ctx, results)
-                self._evaluate_expectations(spec, batch, ingestion_run.id)
-                applied = self._backend.apply_curated_write_batch(batch)
-                self._complete_ingestion_run(ingestion_run.id, status="succeeded")
-            except Exception:
-                self._complete_ingestion_run(ingestion_run.id, status="failed")
-                raise
+        ingestion_run = self._open_ingestion_run(spec=spec, source_id=source_id)
+        ctx = self._build_context(
+            spec=spec,
+            source_id=source_id,
+            ingestion_run_id=ingestion_run.id,
+            params=params,
+        )
 
-            results[spec.integration_role] = LoaderRunResult(
+        try:
+            batch = self._invoke_loader(cls, spec, ctx, results)
+            self._evaluate_expectations(spec, batch, ingestion_run.id)
+            applied = self._backend.apply_curated_write_batch(batch)
+            self._complete_ingestion_run(ingestion_run.id, status="succeeded")
+        except Exception:
+            self._complete_ingestion_run(ingestion_run.id, status="failed")
+            raise
+
+        return {
+            **results,
+            spec.integration_role: LoaderRunResult(
                 loader_cls=cls,
                 spec=spec,
                 ingestion_run_id=ingestion_run.id,
                 batch=batch,
                 applied=applied,
-            )
-        return results
+            ),
+        }
 
     # ---- internals --------------------------------------------------
 

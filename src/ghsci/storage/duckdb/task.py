@@ -1,0 +1,135 @@
+"""DuckDB ``TaskRepository`` — global ``tasks`` table."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+import duckdb
+
+from ghsci.storage.duckdb.transactions import atomic
+from ghsci.storage.errors import NotFoundError
+from ghsci.storage.ids import (
+    IndicatorResultSetId,
+    IngestionRunId,
+    ReportRunId,
+    RunId,
+    TaskId,
+)
+from ghsci.storage.interfaces.task import TaskRow, TaskStatus, TaskWrite
+
+_COLUMNS = (
+    "id, run_id, kind, node_ref, depends_on_task_ids, status, "
+    "ingestion_run_id, indicator_result_set_id, report_run_id, "
+    "started_at, completed_at, error, attempt, created_at"
+)
+
+
+def _row_from_tuple(t: tuple[Any, ...]) -> TaskRow:
+    deps = t[4]
+    if isinstance(deps, str):
+        deps = json.loads(deps)
+    return TaskRow(
+        id=TaskId(t[0]),
+        run_id=RunId(t[1]),
+        kind=t[2],
+        node_ref=t[3],
+        depends_on_task_ids=[TaskId(d) for d in (deps or [])],
+        status=t[5],
+        ingestion_run_id=IngestionRunId(t[6]) if t[6] is not None else None,
+        indicator_result_set_id=IndicatorResultSetId(t[7])
+        if t[7] is not None
+        else None,
+        report_run_id=ReportRunId(t[8]) if t[8] is not None else None,
+        started_at=t[9],
+        completed_at=t[10],
+        error=t[11],
+        attempt=t[12],
+        created_at=t[13],
+    )
+
+
+class DuckdbTaskRepository:
+    def __init__(self, con: duckdb.DuckDBPyConnection) -> None:
+        self._con = con
+
+    def bulk_insert_tasks(self, tasks: list[TaskWrite]) -> list[TaskRow]:
+        if not tasks:
+            return []
+        now = datetime.now(UTC)
+        with atomic(self._con):
+            for w in tasks:
+                self._con.execute(
+                    "INSERT INTO tasks "
+                    "(id, run_id, kind, node_ref, depends_on_task_ids, status, "
+                    " attempt, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
+                    [
+                        w.id,
+                        w.run_id,
+                        w.kind,
+                        w.node_ref,
+                        json.dumps([str(d) for d in w.depends_on_task_ids]),
+                        w.status,
+                        now,
+                    ],
+                )
+        return [self.get(w.id) for w in tasks]
+
+    def list_for_run(self, run_id: RunId) -> list[TaskRow]:
+        rows = self._con.execute(
+            f"SELECT {_COLUMNS} FROM tasks WHERE run_id = ? ORDER BY created_at",
+            [run_id],
+        ).fetchall()
+        return [_row_from_tuple(r) for r in rows]
+
+    def get(self, task_id: TaskId) -> TaskRow:
+        row = self._con.execute(
+            f"SELECT {_COLUMNS} FROM tasks WHERE id = ?", [task_id]
+        ).fetchone()
+        if row is None:
+            raise NotFoundError(f"task {task_id} not found")
+        return _row_from_tuple(row)
+
+    def mark_task_running(self, task_id: TaskId, *, started_at: datetime) -> TaskRow:
+        self._con.execute(
+            "UPDATE tasks SET status = 'running', started_at = ? WHERE id = ?",
+            [started_at, task_id],
+        )
+        return self.get(task_id)
+
+    def complete_task(
+        self,
+        task_id: TaskId,
+        *,
+        status: TaskStatus,
+        completed_at: datetime,
+        ingestion_run_id: IngestionRunId | None = None,
+        indicator_result_set_id: IndicatorResultSetId | None = None,
+        report_run_id: ReportRunId | None = None,
+        error: str | None = None,
+    ) -> TaskRow:
+        existing = self.get(task_id)
+        ir_id = ingestion_run_id or existing.ingestion_run_id
+        rs_id = indicator_result_set_id or existing.indicator_result_set_id
+        rr_id = report_run_id or existing.report_run_id
+        self._con.execute(
+            "UPDATE tasks SET status = ?, completed_at = ?, "
+            "ingestion_run_id = ?, indicator_result_set_id = ?, "
+            "report_run_id = ?, error = ? WHERE id = ?",
+            [status, completed_at, ir_id, rs_id, rr_id, error, task_id],
+        )
+        return self.get(task_id)
+
+    def transition_ready(
+        self, task_ids: list[TaskId], *, status: TaskStatus = "ready"
+    ) -> None:
+        if not task_ids:
+            return
+        with atomic(self._con):
+            for tid in task_ids:
+                self._con.execute(
+                    "UPDATE tasks SET status = ? WHERE id = ? AND status = 'pending'",
+                    [status, tid],
+                )

@@ -24,6 +24,8 @@ from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.duckdb.connection import open_connection
 from ghsci.storage.duckdb.migrations import MigrationRunner
 from ghsci.storage.duckdb.project_config import DuckdbProjectConfigRepository
+from ghsci.storage.duckdb.run import DuckdbRunRepository
+from ghsci.storage.duckdb.task import DuckdbTaskRepository
 from ghsci.storage.ids import ProjectId
 
 # Migrations ship as package data (per pyproject's
@@ -181,6 +183,8 @@ class DuckdbBackend:
         MigrationRunner(self._global_con).apply_directory(_GLOBAL_MIGRATIONS)
 
         self.project_config: Any = DuckdbProjectConfigRepository(self._global_con)
+        self.run: Any = DuckdbRunRepository(self._global_con)
+        self.task: Any = DuckdbTaskRepository(self._global_con)
 
         self._project_backends: dict[ProjectId, DuckdbProjectBackend] = {}
 

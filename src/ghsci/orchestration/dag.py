@@ -1,0 +1,116 @@
+"""DAG construction for an apply run.
+
+Per ``12_ORCHESTRATION.md`` "DAG construction (at apply time)". The
+plan is a typed Pydantic model so the orchestrator and tests can
+inspect / persist it without touching live database state. The
+orchestrator (``orchestrator.py``) consumes the plan to write
+``tasks`` rows and to drive sequential dispatch.
+
+Slice-1 simplification: the plan represents one ``loader_step`` task
+per loader (collapsing each loader's declared ``transformation_steps``
+into a single task because the runtime tracks them as one
+``ingestion_run`` row). The architecture's "one task per
+transformation_step" expansion lands when the runtime adds per-step
+lifecycle (separate slice) — the persisted DAG shape stays
+compatible because the task ``node_ref`` already encodes
+``<provider>.<integration_role>.<step-or-collapsed>``.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict
+
+from ghsci.loaders.dag import topological_order
+from ghsci.storage.ids import RunId, TaskId
+from ghsci.storage.interfaces.task import TaskKind, TaskWrite
+
+
+class ApplyDagPlan(BaseModel):
+    """Pre-persistence view of the run's task DAG.
+
+    Each entry corresponds 1:1 to a ``TaskWrite`` ready for
+    ``TaskRepository.bulk_insert_tasks``. ``loader_classes`` and
+    ``indicator_slugs`` preserve dispatch order (already topologically
+    ordered) so the orchestrator can iterate without re-walking the
+    graph.
+    """
+
+    model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
+
+    tasks: list[TaskWrite]
+    loader_classes: list[type]
+    """Topologically ordered loader classes; pairs with the
+    ``loader_step`` entries in ``tasks`` (in the same order)."""
+    indicator_slugs: list[str]
+    """Indicator slugs to compute after the loader chain."""
+    loader_task_ids: list[TaskId]
+    """One id per loader, in the same order as ``loader_classes``."""
+    indicator_task_ids: list[TaskId]
+    """One id per indicator, in the same order as ``indicator_slugs``."""
+
+
+def build_apply_dag(
+    *,
+    run_id: RunId,
+    loader_classes: list[type],
+    indicator_slugs: list[str],
+) -> ApplyDagPlan:
+    """Build the task DAG for an apply run.
+
+    Edges (slice 1):
+    - Each loader_step depends on the preceding loader_step in
+      topological order. (This is conservative; the architecture's
+      stricter edges based on ``upstream_loaders`` are equivalent
+      for v1's linear chain region → grid → ghs_pop.)
+    - Each indicator_compute depends on every loader_step. (Also
+      conservative; the per-input dependency walk lands when the
+      catalog has more than one indicator.)
+    """
+    ordered = topological_order(loader_classes)
+
+    loader_task_ids = [TaskId(uuid4()) for _ in ordered]
+    indicator_task_ids = [TaskId(uuid4()) for _ in indicator_slugs]
+
+    tasks: list[TaskWrite] = []
+
+    for idx, (cls, tid) in enumerate(zip(ordered, loader_task_ids, strict=True)):
+        spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
+        node_ref = f"{spec.provider}.{spec.integration_role}." + "|".join(
+            spec.transformation_steps
+        )
+        depends = [loader_task_ids[idx - 1]] if idx > 0 else []
+        tasks.append(
+            TaskWrite(
+                id=tid,
+                run_id=run_id,
+                kind=_LOADER,
+                node_ref=node_ref,
+                depends_on_task_ids=depends,
+            )
+        )
+
+    for slug, tid in zip(indicator_slugs, indicator_task_ids, strict=True):
+        tasks.append(
+            TaskWrite(
+                id=tid,
+                run_id=run_id,
+                kind=_INDICATOR,
+                node_ref=slug,
+                depends_on_task_ids=list(loader_task_ids),
+            )
+        )
+
+    return ApplyDagPlan(
+        tasks=tasks,
+        loader_classes=ordered,
+        indicator_slugs=list(indicator_slugs),
+        loader_task_ids=loader_task_ids,
+        indicator_task_ids=indicator_task_ids,
+    )
+
+
+_LOADER: TaskKind = "loader_step"
+_INDICATOR: TaskKind = "indicator_compute"
