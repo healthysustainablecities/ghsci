@@ -163,8 +163,9 @@ def test_region_loader_reapply_creates_new_current_row(
 def test_region_loader_validates_bbox(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
-    """Bad bbox is rejected at the runner's params-validation step,
-    *before* opening any ingestion_run (no orphan rows)."""
+    """Bad bbox is rejected by the runner's params-validation step
+    *before* opening any ingestion_run, so no orphan ``running`` row
+    is left behind."""
     backend, project_id = project_backend
     ftype, source = _seed(backend)
     runner = LoaderRunner(
@@ -176,10 +177,6 @@ def test_region_loader_validates_bbox(
         registry=loader_registry,
     )
 
-    # NB: the runner's _open_ingestion_run runs *before*
-    # _validate_params, so a failed param validation does open and
-    # then fail-mark an ingestion_run. That's documented behavior
-    # — the run row records the failure for diagnostics.
     with pytest.raises(LoaderRegistryError, match="params failed validation"):
         runner.run(
             [RegionLoader],
@@ -194,6 +191,10 @@ def test_region_loader_validates_bbox(
 
     # No region feature landed.
     assert backend.feature.list_current_features(feature_type_slug="region") == []
+    # And no orphan ingestion_run row was opened — params validate
+    # before _open_ingestion_run, fail-fast.
+    runs = backend.ingestion_run.list_by_source(source.id)
+    assert runs == [], f"orphan ingestion_run rows: {runs}"
 
 
 @pytest.mark.integration
@@ -212,10 +213,10 @@ def test_region_loader_unsupported_kind_raises(
         scratch_dir=tmp_path / "scratch",
         registry=loader_registry,
     )
-    # The Pydantic model raises NotImplementedError from a model
-    # validator; the runner wraps that as a LoaderRegistryError when
-    # validating params. The original exception is the cause.
-    with pytest.raises((LoaderRegistryError, NotImplementedError)):
+    # The Pydantic model's validator raises ValueError; Pydantic v2
+    # wraps it as ValidationError; the runner re-raises as
+    # LoaderRegistryError with the original message preserved.
+    with pytest.raises(LoaderRegistryError, match="kind='bounds'"):
         runner.run(
             [RegionLoader],
             sources={"region": source.id},
