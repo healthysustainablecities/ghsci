@@ -58,7 +58,7 @@ class InMemoryFeatureRepository:
                     )
 
             new_row = FeatureRow(
-                id=FeatureId(uuid4()),
+                id=write.id if write.id is not None else FeatureId(uuid4()),
                 feature_type_id=write.feature_type_id,
                 type_slug=write.type_slug,
                 source_id=write.source_id,

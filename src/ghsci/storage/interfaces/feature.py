@@ -49,10 +49,19 @@ class FeatureRow(BaseModel):
 
 
 class FeatureWrite(BaseModel):
-    """Input shape for ``bulk_insert_features``."""
+    """Input shape for ``bulk_insert_features``.
+
+    ``id`` is optional: when ``None`` the repository generates one;
+    when caller-provided, the repository uses it verbatim. Pre-
+    allocating ids client-side is the supported pattern when a
+    loader needs to reference its own features in the same
+    ``CuratedWriteBatch`` (e.g. ``GridLoader`` emitting cells +
+    spatial_containment relationships in one atomic apply).
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    id: FeatureId | None = None
     feature_type_id: FeatureTypeId
     type_slug: str
     source_id: DataSourceId
