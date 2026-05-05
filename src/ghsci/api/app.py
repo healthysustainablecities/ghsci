@@ -188,15 +188,34 @@ def create_app_from_deployment(
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment
     app.state.storage_manager = manager
-    # Production lineage emitter: append to JSONL files under
-    # ``deployment.lineage.file_path``. HTTP transport (POST to a
-    # Marquez/etc. endpoint) is a v1.x slice — currently the
-    # ``transport`` setting is read but only ``file`` is wired.
-    file_path = deployment.lineage.file_path
-    emitter: LineageEmitter
-    if deployment.lineage.transport == "file" and file_path is not None:
-        emitter = FileLineageEmitter(file_path)
-    else:
-        emitter = app.state.lineage_emitter  # falls back to InMemory
-    app.state.lineage_emitter = emitter
+    # Production lineage emitter selection. The ``transport`` field
+    # is enum-validated by Pydantic (file | http); we explicitly
+    # handle each case here so a configuration the runtime can't
+    # honor surfaces as an error rather than silently swapping in
+    # an in-memory buffer that loses events on process exit.
+    app.state.lineage_emitter = _build_lineage_emitter(deployment)
     return app
+
+
+def _build_lineage_emitter(deployment: DeploymentConfig) -> LineageEmitter:
+    transport = deployment.lineage.transport
+    if transport == "file":
+        file_path = deployment.lineage.file_path
+        if file_path is None:
+            raise ValueError(
+                "DeploymentConfig.lineage.transport='file' requires "
+                "DeploymentConfig.lineage.file_path to be set; got None."
+            )
+        return FileLineageEmitter(file_path)
+    if transport == "http":
+        # The HTTP transport (POST events to a Marquez/etc. endpoint)
+        # is a v1.x slice — the field is reserved in the config so
+        # operators can opt in early without us silently routing to
+        # an InMemory buffer that loses events on process exit.
+        raise NotImplementedError(
+            "DeploymentConfig.lineage.transport='http' is not wired in v1; "
+            "use 'file' (default) or wait for the v1.x HTTP emitter."
+        )
+    # Defensive: enum-validated by Pydantic, so unreachable. Keeps
+    # mypy + future enum extensions sound.
+    raise ValueError(f"unknown lineage transport: {transport!r}")

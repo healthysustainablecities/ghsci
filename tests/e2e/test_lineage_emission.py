@@ -170,6 +170,84 @@ def test_cancelled_run_emits_abort_event(client: TestClient, tmp_path: Path) -> 
 
 
 @pytest.mark.e2e
+def test_lineage_emit_failure_does_not_crash_orchestrator(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Regression: lineage is observability — emit failures (slow
+    disk, future HTTP transport timeout) must not propagate up
+    and crash the orchestrator. The run row is durable; the
+    failure is logged."""
+    pid = str(uuid4())
+    csv = _csv(tmp_path)
+
+    class BrokenEmitter:
+        def emit(self, event):  # type: ignore[no-untyped-def]
+            raise RuntimeError("simulated emitter outage")
+
+    client.app.state.lineage_emitter = BrokenEmitter()
+
+    response = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(csv),
+        headers={"Prefer": "wait=10"},
+    )
+    # Apply still succeeds even though every emit raised.
+    assert response.status_code == 202, response.text
+    assert response.json()["status"] == "succeeded"
+
+
+@pytest.mark.e2e
+def test_create_app_from_deployment_rejects_http_transport_until_implemented(
+    tmp_path: Path,
+) -> None:
+    """Regression: previously, transport='http' silently fell back to
+    an InMemory buffer (events lost on process exit). Now the
+    runtime refuses unsupported transports loudly."""
+    from ghsci.api import create_app_from_deployment
+    from ghsci.settings import DeploymentConfig
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "g.duckdb"),
+                "project_db_dir": str(tmp_path / "p"),
+            },
+            "lineage": {
+                "transport": "http",
+                "endpoint_url": "https://lineage.example.com",
+            },
+        }
+    )
+    with pytest.raises(NotImplementedError, match="http"):
+        create_app_from_deployment(deployment)
+
+
+@pytest.mark.e2e
+def test_create_app_from_deployment_rejects_file_transport_without_path(
+    tmp_path: Path,
+) -> None:
+    """Regression: transport='file' with file_path=None previously
+    fell back to InMemory. Now raises ValueError naming the field
+    that needs setting."""
+    from ghsci.api import create_app_from_deployment
+    from ghsci.settings import DeploymentConfig
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "g.duckdb"),
+                "project_db_dir": str(tmp_path / "p"),
+            },
+            "lineage": {"transport": "file", "file_path": None},
+        }
+    )
+    with pytest.raises(ValueError, match="file_path"):
+        create_app_from_deployment(deployment)
+
+
+@pytest.mark.e2e
 def test_file_lineage_emitter_writes_jsonl(tmp_path: Path) -> None:
     """``FileLineageEmitter`` produces one JSONL line per event
     under ``<root>/<run_id>.jsonl``. Verifies the production

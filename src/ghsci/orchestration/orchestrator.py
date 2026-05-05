@@ -158,17 +158,7 @@ class Orchestrator:
         self._scratch_dir = self._scratch_root / str(run_row.id)
         self._scratch_dir.mkdir(parents=True, exist_ok=True)
         self._publish_run_status(running_row.id, "running")
-        self._lineage.emit(
-            make_run_event(
-                event_type="START",
-                run_id=running_row.id,
-                project_id=self._project_id,
-                config_snapshot_id=self._config_snapshot_id,
-                scenario_id=self._scenario_id,
-                code_version=self._code_version,
-                trace_context=self._trace_context,
-            )
-        )
+        self._emit_lineage("START", running_row.id)
         return running_row
 
     def dispatch(self) -> RunRow:
@@ -192,17 +182,7 @@ class Orchestrator:
             completed_at=datetime.now(UTC),
         )
         self._publish_run_status(run_id, terminal_status)
-        self._lineage.emit(
-            make_run_event(
-                event_type=event_type_for_status(terminal_status),
-                run_id=run_id,
-                project_id=self._project_id,
-                config_snapshot_id=self._config_snapshot_id,
-                scenario_id=self._scenario_id,
-                code_version=self._code_version,
-                trace_context=self._trace_context,
-            )
-        )
+        self._emit_lineage(event_type_for_status(terminal_status), run_id)
         if self._bus is not None:
             self._bus.clear_cancellation(run_id)
         return result
@@ -337,6 +317,35 @@ class Orchestrator:
     def _publish_run_status(self, run_id: RunId, status: RunStatus) -> None:
         if self._bus is not None:
             self._bus.publish(make_run_status_event(run_id, status))
+
+    def _emit_lineage(self, event_type: Any, run_id: RunId) -> None:
+        """Emit a run-level OpenLineage event. Lineage is
+        observability — emit failures (slow disk, transient network
+        error from a future HTTP transport) must NOT propagate up
+        and crash the orchestrator. The run row's terminal status is
+        already persisted by the time we reach the terminal emit; a
+        START emit failure is recoverable via reconciliation."""
+        try:
+            self._lineage.emit(
+                make_run_event(
+                    event_type=event_type,
+                    run_id=run_id,
+                    project_id=self._project_id,
+                    config_snapshot_id=self._config_snapshot_id,
+                    scenario_id=self._scenario_id,
+                    code_version=self._code_version,
+                    trace_context=self._trace_context,
+                )
+            )
+        except Exception:
+            import logging
+
+            logging.getLogger("ghsci.orchestration").exception(
+                "lineage emit failed (event_type=%s, run_id=%s); "
+                "continuing — orchestrator state is unaffected",
+                event_type,
+                run_id,
+            )
 
     def _publish_task(self, task_row: Any) -> None:
         if self._bus is not None:
