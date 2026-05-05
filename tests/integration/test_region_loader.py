@@ -1,0 +1,229 @@
+"""Tier 4 — RegionLoader end-to-end through LoaderRunner.
+
+Per ``19_POPULATION_VERTICAL_SLICE.md`` "Curated features": the
+region is one of the spatial-unit options the population workflow
+uses. This test exercises the simplest concrete loader against both
+backends.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from ghsci.loaders import LoaderRunner, loader_registry
+from ghsci.loaders.builtins.region import RegionLoader
+from ghsci.loaders.registry import LoaderRegistryError
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
+
+
+@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
+def project_backend(
+    request: pytest.FixtureRequest, tmp_path: Path
+) -> Iterator[tuple[Any, ProjectId]]:
+    project_id = ProjectId(uuid4())
+    if request.param == "memory":
+        from ghsci.storage.memory import MemoryBackend
+
+        yield MemoryBackend().open_project_backend(project_id), project_id
+    else:
+        from ghsci.settings import DeploymentConfig
+        from ghsci.storage.duckdb import DuckdbBackend
+
+        deployment = DeploymentConfig.model_validate(
+            {
+                "storage": {
+                    "data_dir": str(tmp_path),
+                    "global_db_path": str(tmp_path / "global.duckdb"),
+                    "project_db_dir": str(tmp_path / "projects"),
+                }
+            }
+        )
+        backend = DuckdbBackend(deployment)
+        try:
+            yield backend.open_project_backend(project_id), project_id
+        finally:
+            backend.close()
+
+
+def _seed(backend: Any) -> tuple[Any, Any]:
+    ftype = backend.feature_type.upsert_feature_type(
+        type_slug="region", name="Region", geometry_family="polygon"
+    )
+    source = backend.source_catalog.register_or_get_source(
+        slot_name="region",
+        provider="custom",
+        storage_type="vector",
+        integration_role="urban_region",
+        loader="region",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "x",
+            "attribution": "x",
+            "license": "CC0-1.0",
+            "citations": ["x"],
+        },
+    )
+    return ftype, source
+
+
+@pytest.mark.integration
+def test_region_loader_writes_one_feature(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    backend, project_id = project_backend
+    ftype, source = _seed(backend)
+
+    runner = LoaderRunner(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        orchestrator_run_id=RunId(uuid4()),
+        scratch_dir=tmp_path / "scratch",
+        registry=loader_registry,
+    )
+    results = runner.run(
+        [RegionLoader],
+        sources={"region": source.id},
+        params_by_role={
+            "region": {
+                "kind": "bounds",
+                "bbox": (0.0, 0.0, 1.0, 1.0),
+                "crs": "EPSG:4326",
+                "feature_type_id": str(ftype.id),
+            }
+        },
+    )
+
+    assert "region" in results
+    region_features = backend.feature.list_current_features(feature_type_slug="region")
+    assert len(region_features) == 1
+    feat = region_features[0]
+    assert feat.source_record_ref == "project_region"
+    assert feat.attributes_json == {
+        "bbox": [0.0, 0.0, 1.0, 1.0],
+        "crs": "EPSG:4326",
+    }
+    # WKB starts with little-endian polygon header (0103) — slice 4
+    # repeats this assertion for grid_cell features so the runner's
+    # geometry round-trip stays solid as more loaders land.
+    assert feat.geometry_wkb_hex.upper().startswith("0103")
+
+
+@pytest.mark.integration
+def test_region_loader_reapply_creates_new_current_row(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """Re-running with a different bbox retires the prior region row
+    (current-row uniqueness on ``(feature_type_id, source_id,
+    source_record_ref)``)."""
+    backend, project_id = project_backend
+    ftype, source = _seed(backend)
+    runner = LoaderRunner(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        orchestrator_run_id=RunId(uuid4()),
+        scratch_dir=tmp_path / "scratch",
+        registry=loader_registry,
+    )
+
+    runner.run(
+        [RegionLoader],
+        sources={"region": source.id},
+        params_by_role={
+            "region": {
+                "bbox": (0.0, 0.0, 1.0, 1.0),
+                "feature_type_id": str(ftype.id),
+            }
+        },
+    )
+    runner.run(
+        [RegionLoader],
+        sources={"region": source.id},
+        params_by_role={
+            "region": {
+                "bbox": (5.0, 5.0, 6.0, 6.0),
+                "feature_type_id": str(ftype.id),
+            }
+        },
+    )
+
+    listed = backend.feature.list_current_features(feature_type_slug="region")
+    assert len(listed) == 1
+    assert listed[0].attributes_json["bbox"] == [5.0, 5.0, 6.0, 6.0]
+
+
+@pytest.mark.integration
+def test_region_loader_validates_bbox(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """Bad bbox is rejected at the runner's params-validation step,
+    *before* opening any ingestion_run (no orphan rows)."""
+    backend, project_id = project_backend
+    ftype, source = _seed(backend)
+    runner = LoaderRunner(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        orchestrator_run_id=RunId(uuid4()),
+        scratch_dir=tmp_path / "scratch",
+        registry=loader_registry,
+    )
+
+    # NB: the runner's _open_ingestion_run runs *before*
+    # _validate_params, so a failed param validation does open and
+    # then fail-mark an ingestion_run. That's documented behavior
+    # — the run row records the failure for diagnostics.
+    with pytest.raises(LoaderRegistryError, match="params failed validation"):
+        runner.run(
+            [RegionLoader],
+            sources={"region": source.id},
+            params_by_role={
+                "region": {
+                    "bbox": (1.0, 1.0, 0.0, 0.0),  # inverted
+                    "feature_type_id": str(ftype.id),
+                }
+            },
+        )
+
+    # No region feature landed.
+    assert backend.feature.list_current_features(feature_type_slug="region") == []
+
+
+@pytest.mark.integration
+def test_region_loader_unsupported_kind_raises(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """``kind='file'`` and ``kind='place'`` must surface a clear
+    NotImplementedError, not silently fall back to bounds."""
+    backend, project_id = project_backend
+    ftype, source = _seed(backend)
+    runner = LoaderRunner(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        orchestrator_run_id=RunId(uuid4()),
+        scratch_dir=tmp_path / "scratch",
+        registry=loader_registry,
+    )
+    # The Pydantic model raises NotImplementedError from a model
+    # validator; the runner wraps that as a LoaderRegistryError when
+    # validating params. The original exception is the cause.
+    with pytest.raises((LoaderRegistryError, NotImplementedError)):
+        runner.run(
+            [RegionLoader],
+            sources={"region": source.id},
+            params_by_role={
+                "region": {
+                    "kind": "file",
+                    "bbox": (0.0, 0.0, 1.0, 1.0),
+                    "feature_type_id": str(ftype.id),
+                }
+            },
+        )

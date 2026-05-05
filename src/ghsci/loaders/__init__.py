@@ -24,6 +24,11 @@ M5 slice 1 ships the decorator + registry + types. Concrete loaders
 runner land in subsequent slices.
 """
 
+# Eagerly register every builtin loader. Importing this side-effect
+# package puts each builtin in ``loader_registry`` so the runner
+# can resolve them by integration_role without callers needing to
+# know the import path.
+from ghsci.loaders import builtins as _builtins  # noqa: E402, F401
 from ghsci.loaders.dag import topological_order
 from ghsci.loaders.decorator import LoaderSpec, source_loader
 from ghsci.loaders.registry import LoaderRegistry, loader_registry

@@ -99,6 +99,7 @@ class LoaderRunner:
         loaders: list[type],
         *,
         sources: dict[str, DataSourceId] | None = None,
+        params_by_role: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, LoaderRunResult]:
         """Run ``loaders`` in topological order; return results keyed by
         ``integration_role``.
@@ -106,12 +107,19 @@ class LoaderRunner:
         ``sources`` maps integration_role → already-registered
         ``DataSourceId``. Required for any loader that writes to
         ``catalog.data_source`` rows; if a role is missing the runner
-        raises before invoking the loader. Slice-2-minimum: every
-        derived loader still needs a ``data_source`` row to anchor
-        its ingestion_run; in practice this is created up-front by
-        the apply path (slice 6).
+        raises before invoking the loader.
+
+        ``params_by_role`` maps integration_role → loader params dict
+        (the value lands on ``LoaderContext.params``). When the
+        loader declares a ``parameters`` Pydantic model on its
+        ``LoaderSpec``, the runner validates the params against it
+        and raises if validation fails (decorator-time-only typing
+        is insufficient — values come from project config at
+        runtime). When no params dict is supplied for a role, the
+        loader receives an empty params dict.
         """
         sources = dict(sources or {})
+        params_by_role = dict(params_by_role or {})
         ordered = topological_order(loaders, registry=self._registry)
         results: dict[str, LoaderRunResult] = {}
         for cls in ordered:
@@ -124,10 +132,14 @@ class LoaderRunner:
                 )
 
             ingestion_run = self._open_ingestion_run(spec=spec, source_id=source_id)
+            params = self._validate_params(
+                spec, params_by_role.get(spec.integration_role, {})
+            )
             ctx = self._build_context(
                 spec=spec,
                 source_id=source_id,
                 ingestion_run_id=ingestion_run.id,
+                params=params,
             )
 
             try:
@@ -172,12 +184,33 @@ class LoaderRunner:
             completed_at=datetime.now(UTC),
         )
 
+    def _validate_params(
+        self, spec: LoaderSpec, raw_params: dict[str, Any]
+    ) -> dict[str, Any]:
+        """If the spec declares a parameters_model, validate against
+        it and return the model_dump; otherwise return the raw dict
+        unchanged (loaders without typed params still get whatever
+        the caller passed)."""
+        if spec.parameters_model is None:
+            return dict(raw_params)
+        from pydantic import ValidationError
+
+        try:
+            model = spec.parameters_model.model_validate(raw_params)
+        except ValidationError as exc:
+            raise LoaderRegistryError(
+                f"loader {spec.integration_role!r} params failed validation: "
+                f"{exc.errors()[0]['msg'] if exc.errors() else 'invalid'}"
+            ) from exc
+        return model.model_dump(mode="json")
+
     def _build_context(
         self,
         *,
         spec: LoaderSpec,
         source_id: DataSourceId,
         ingestion_run_id: IngestionRunId,
+        params: dict[str, Any],
     ) -> LoaderContext:
         role_dir = self._scratch_dir / spec.integration_role
         return LoaderContext(
@@ -189,7 +222,7 @@ class LoaderRunner:
             raw_dir=role_dir / "raw",
             standardized_dir=role_dir / "standardized",
             work_dir=role_dir / "work",
-            params={},
+            params=dict(params),
             started_at=datetime.now(UTC),
         )
 
