@@ -310,6 +310,12 @@ class Orchestrator:
             self._bus.publish(make_task_status_event(task_row))
 
     def _transition_ready(self, tid: TaskId) -> None:
+        # The extra ``get`` after ``transition_ready`` costs one round
+        # trip per task (≤30 per run). Acceptable at v1 scale; when
+        # the parallel-pool dispatcher in slice 5 fans tasks out
+        # in batches, we'll swap ``transition_ready`` for a variant
+        # that returns the updated rows so SSE events fire from the
+        # write itself.
         self._global.task.transition_ready([tid])
         self._publish_task(self._global.task.get(tid))
 

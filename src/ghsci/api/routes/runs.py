@@ -19,11 +19,11 @@ import queue
 from collections import Counter
 from collections.abc import AsyncIterator
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, status
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.pagination import PageEnvelope
@@ -228,6 +228,18 @@ async def stream_events(run_id: UUID, request: Request) -> StreamingResponse:
     - Emit ``: heartbeat`` SSE comments when idle so the connection
       stays alive across reverse proxies.
 
+    Receiver-must-be-idempotent: ``subscribe()`` is called *before*
+    the snapshot read, so an event that fires between the two will
+    be both reflected in the snapshot AND replayed from the queue.
+    Each task_status event carries the full row, so a duplicate
+    update is a no-op for any reasonable consumer (UI rerender,
+    log line, etc.).
+
+    Client-disconnect detection lags by up to ``_HEARTBEAT_S`` (one
+    heartbeat-tick) because the queue read blocks in a thread
+    pool. Acceptable: the queue + subscriber dict are freed within
+    that window via the ``finally`` arm.
+
     Single-process v1: the bus is in-memory. Multi-worker uvicorn
     (or v2 multi-process) would need Redis pub/sub or DB
     LISTEN/NOTIFY. Documented in ``orchestration/events.py``.
@@ -288,23 +300,36 @@ async def stream_events(run_id: UUID, request: Request) -> StreamingResponse:
     )
 
 
+class CancelResponse(BaseModel):
+    """``POST /runs/{id}/cancel`` 202 body."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: UUID
+    status: Literal["cancellation_requested", "already_terminal"]
+
+
 @runs_router.post("/{run_id}/cancel", status_code=status.HTTP_202_ACCEPTED)
-def cancel_run(run_id: UUID, request: Request) -> Response:
+def cancel_run(run_id: UUID, request: Request) -> CancelResponse:
     """Request cooperative cancellation of a run. Returns 202 if
     the run exists; the orchestrator polls the cancellation flag
     between tasks and transitions remaining ones to ``cancelled``
-    + the run row to ``cancelled``. Already-terminal runs are
-    no-ops (the cancel flag is set and cleared next time around)."""
+    + the run row to ``cancelled``.
+
+    Already-terminal runs short-circuit with
+    ``status: "already_terminal"`` and the cancellation flag is
+    NOT set — the orchestrator that would have observed it is
+    long gone, and setting the flag would leak a ``threading.Event``
+    in the bus's per-run dict (no consumer to call
+    ``clear_cancellation``)."""
     backend = _backend(request)
     bus = _event_bus(request)
     rid = RunId(run_id)
-    backend.run.get(rid)  # 404 mapping for unknown run
+    run = backend.run.get(rid)  # 404 mapping for unknown run
+    if run.status in _TERMINAL_RUN_STATUSES:
+        return CancelResponse(run_id=run_id, status="already_terminal")
     bus.request_cancel(rid)
-    return Response(
-        status_code=status.HTTP_202_ACCEPTED,
-        content=json.dumps({"run_id": str(rid), "status": "cancellation_requested"}),
-        media_type="application/json",
-    )
+    return CancelResponse(run_id=run_id, status="cancellation_requested")
 
 
 @project_runs_router.get("/{project_id}/runs", status_code=status.HTTP_200_OK)

@@ -189,6 +189,48 @@ def test_cancel_unknown_run_returns_404(client: TestClient) -> None:
 
 
 @pytest.mark.e2e
+def test_cancel_already_terminal_run_is_idempotent_no_op(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Regression: a cancel request for a run that's already
+    terminal must NOT add a stale entry to the bus's cancellation
+    dict. Setting the flag with no consumer to clear it leaks a
+    threading.Event per stale request; the endpoint should
+    short-circuit with status='already_terminal' instead."""
+    pid = str(uuid4())
+    csv = _csv(tmp_path)
+
+    # Drive the run to terminal.
+    response = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(csv),
+        headers={"Prefer": "wait=10"},
+    )
+    assert response.status_code == 202
+    run_id = response.json()["run_id"]
+    assert response.json()["status"] == "succeeded"
+
+    bus = client.app.state.event_bus
+    # The orchestrator clears the flag on terminal; verify.
+    from ghsci.storage.ids import RunId
+
+    rid = RunId(uuid4().__class__(run_id))
+    assert not bus.is_cancelled(rid)
+
+    # Now request cancel post-terminal.
+    cancel = client.post(f"/api/v1/runs/{run_id}/cancel")
+    assert cancel.status_code == 202
+    assert cancel.json() == {
+        "run_id": run_id,
+        "status": "already_terminal",
+    }
+    # And critically: no stale flag was created.
+    assert rid not in bus._cancellation, (
+        f"stale cancellation flag leaked for terminal run: {bus._cancellation}"
+    )
+
+
+@pytest.mark.e2e
 def test_cancel_pre_flagged_run_terminates_in_cancelled_state(
     client: TestClient, tmp_path: Path
 ) -> None:
