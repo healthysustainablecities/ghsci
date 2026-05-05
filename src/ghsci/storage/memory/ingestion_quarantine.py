@@ -1,28 +1,52 @@
 """In-memory ``IngestionQuarantineRepository``.
 
-Reads only — quarantine writes happen inside
-``IngestionRunRepository.complete_ingestion_run`` per
-``06_CANONICAL_DATA_MODEL.md``; M5 wires that path when loaders begin
-producing quarantine records. v1 tests verify the read surface
-against an empty store.
+Reads + writes; M5 slice 7 added the write surface
+(``record_quarantine_rows``) so the loader-runner's validation gate
+can route per-record failures here. The architecture's
+"shared-transaction with complete_ingestion_run" preference is an
+M6 follow-up.
 """
 
 from __future__ import annotations
 
 from collections import Counter
+from datetime import UTC, datetime
 from typing import cast
+from uuid import uuid4
 
-from ghsci.storage.ids import IngestionRunId
+from ghsci.storage.ids import IngestionRunId, QuarantineRowId
 from ghsci.storage.interfaces.ingestion_quarantine import (
     QuarantineErrorCode,
     QuarantineRow,
     QuarantineSummary,
+    QuarantineWrite,
 )
 
 
 class InMemoryIngestionQuarantineRepository:
     def __init__(self) -> None:
         self._rows: list[QuarantineRow] = []
+
+    def record_quarantine_rows(self, rows: list[QuarantineWrite]) -> int:
+        if not rows:
+            return 0
+        now = datetime.now(UTC)
+        for write in rows:
+            self._rows.append(
+                QuarantineRow(
+                    id=QuarantineRowId(uuid4()),
+                    ingestion_run_id=write.ingestion_run_id,
+                    record_kind=write.record_kind,
+                    target_feature_type_slug=write.target_feature_type_slug,
+                    target_attribute_key=write.target_attribute_key,
+                    payload_json=dict(write.payload_json or {}),
+                    error_code=write.error_code,
+                    error_detail=write.error_detail,
+                    expectation_id=write.expectation_id,
+                    created_at=now,
+                )
+            )
+        return len(rows)
 
     def list_quarantine_records(
         self,

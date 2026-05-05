@@ -13,6 +13,7 @@ from ghsci.storage.interfaces.ingestion_quarantine import (
     QuarantineErrorCode,
     QuarantineRow,
     QuarantineSummary,
+    QuarantineWrite,
 )
 
 _COLUMNS = (
@@ -40,6 +41,32 @@ def _row_from_tuple(row: tuple[Any, ...]) -> QuarantineRow:
 class DuckdbIngestionQuarantineRepository:
     def __init__(self, connection: duckdb.DuckDBPyConnection) -> None:
         self._con = connection
+
+    def record_quarantine_rows(self, rows: list[QuarantineWrite]) -> int:
+        if not rows:
+            return 0
+        from datetime import UTC, datetime
+        from uuid import uuid4
+
+        now = datetime.now(UTC)
+        for row in rows:
+            self._con.execute(
+                f"INSERT INTO catalog.ingestion_quarantine ({_COLUMNS}) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    str(uuid4()),
+                    str(row.ingestion_run_id),
+                    row.record_kind,
+                    row.target_feature_type_slug,
+                    row.target_attribute_key,
+                    json.dumps(row.payload_json or {}),
+                    row.error_code,
+                    row.error_detail,
+                    row.expectation_id,
+                    now,
+                ],
+            )
+        return len(rows)
 
     def list_quarantine_records(
         self,

@@ -119,15 +119,16 @@ class ExpectationSet(BaseModel):
     suite.
 
     Per ``05_DATA_PIPELINE.md`` "Validation gate": each loader
-    declares a Pydantic-modelled ``ExpectationSet`` evaluated before
-    any Curated row is written. Records that fail route to
-    ``catalog.ingestion_quarantine``; suite-level failures fail the
-    run with ``ExpectationSuiteFailed``.
+    declares a Pydantic-modelled ``ExpectationSet`` evaluated against
+    the loader's ``CuratedWriteBatch`` before any Curated row is
+    written. The runner's evaluator (slice 7) checks the suite-level
+    expectations declared here; loaders themselves may also raise
+    ``ExpectationSuiteFailed`` from inside ``derive`` / ``to_curated``
+    when a constraint they alone can verify trips.
 
-    Concrete loaders subclass this and add domain-specific fields
-    (row_count_min, not_null_columns, etc.). Slice 1 ships only the
-    base type — the validation evaluator lands with the loader DAG
-    runner in slice 2.
+    Concrete loaders subclass this and add domain-specific fields:
+    ``expected_min_features``, ``expected_min_observations``, etc.
+    The base fields below are common across all loaders.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -138,6 +139,19 @@ class ExpectationSet(BaseModel):
     The default 0.2 (20%) follows the architecture's "suite-level
     failure" example. Per-loader policy may tighten or loosen this.
     """
+
+    expected_min_features: int = 0
+    """Reject the run if the batch produced fewer than this many
+    feature rows. ``0`` (default) skips the check — appropriate for
+    loaders whose primary output is observations or relationships."""
+
+    expected_min_observations: int = 0
+    """Reject the run if the batch produced fewer than this many
+    observation rows. ``0`` (default) skips the check."""
+
+    expected_min_relationships: int = 0
+    """Reject the run if the batch produced fewer than this many
+    relationship rows. ``0`` (default) skips the check."""
 
 
 __all__ = [

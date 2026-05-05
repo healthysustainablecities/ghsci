@@ -79,9 +79,10 @@ class GhsPopLoaderParams(BaseModel):
 
 
 class GhsPopExpectations(ExpectationSet):
-    """Validation suite. v1 ships a row-count floor; real GHS-POP
-    expectations (CRS match, NoData policy, value-range bounds) are a
-    follow-up alongside the raster path."""
+    """Validation suite. Reject runs that produce zero observations
+    (empty CSV, all rows referencing unknown cell_record_refs).
+    Real-raster expectations (CRS match, NoData policy, value-range
+    bounds) are a follow-up alongside the raster path."""
 
     expected_min_observations: int = 1
 

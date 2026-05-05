@@ -244,14 +244,22 @@ class IndicatorWorker:
         resolved_inputs: dict[str, list[Any]],
         scenario_id: ScenarioId | None,
     ) -> str:
-        """Slice-6 fingerprint: SHA-256 over (slug, version,
-        scenario_id, parameters, sorted resolved input identities).
+        """SHA-256 fingerprint per ``06_CANONICAL_DATA_MODEL.md``
+        "input_fingerprint":
 
-        The architecture's full ``input_fingerprint`` composition
-        (per ``06_CANONICAL_DATA_MODEL.md``) also includes the
-        lineage IDs of upstream ingestion_runs; that's a slice-7
-        refinement. The simpler v1 hash is sufficient for the
-        duplicate-run guard against the same project state."""
+        Composition (sorted, canonicalized JSON):
+        1. ``slug`` + ``version``
+        2. ``scenario_id`` (None for baseline)
+        3. ``params`` (sorted-keys JSON)
+        4. Per input alias: sorted (row_id, ingestion_run_id) tuples
+           of every resolved row.
+
+        Including ``ingestion_run_id`` is the slice-7 upgrade — it
+        ensures a fresh ingestion that produces *the same* row ids
+        (same identity tuple) but a *different* lineage (different
+        run id) is detected as a different fingerprint. Without
+        lineage IDs, two GhsPopLoader runs with identical CSV
+        content but different ingestion_run rows would collide."""
         payload: dict[str, Any] = {
             "slug": spec.slug,
             "version": spec.version,
@@ -260,19 +268,20 @@ class IndicatorWorker:
             "inputs": {},
         }
         for alias, rows in resolved_inputs.items():
-            ids = sorted(self._row_identity(r) for r in rows)
-            payload["inputs"][alias] = ids
+            payload["inputs"][alias] = sorted(self._row_lineage_tuple(r) for r in rows)
         serialized = json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
         return hashlib.sha256(serialized).hexdigest()
 
-    def _row_identity(self, row: Any) -> str:
-        """Stable identity for a resolved row. Features carry an
-        ``id``; observations carry both ``id`` and ``feature_id``."""
-        for attr in ("id", "feature_id"):
-            value = getattr(row, attr, None)
-            if value is not None:
-                return str(value)
-        return repr(row)
+    def _row_lineage_tuple(self, row: Any) -> tuple[str, str]:
+        """``(row_id, ingestion_run_id)`` — the per-row identity
+        carrying lineage for the fingerprint. Both fields are
+        guaranteed by FeatureRow / ObservationRow."""
+        row_id = getattr(row, "id", None)
+        ingestion_run_id = getattr(row, "ingestion_run_id", None)
+        return (
+            str(row_id) if row_id is not None else "",
+            str(ingestion_run_id) if ingestion_run_id is not None else "",
+        )
 
     def _build_context(
         self,

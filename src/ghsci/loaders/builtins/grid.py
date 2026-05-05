@@ -77,11 +77,13 @@ class GridLoaderParams(BaseModel):
 
 
 class GridExpectations(ExpectationSet):
-    """Validation suite. v1 ships only a sanity floor; the
-    validation-gate evaluator (slice 5) will reject suites where the
-    cell count falls below ``expected_min_cells``."""
+    """Validation suite. Reject runs that produce zero cells
+    (degenerate region or cell_size_deg too large for the bbox).
+    Containment edges are 1-per-cell so checking ``min_relationships``
+    is redundant — the cell-count check captures both."""
 
-    expected_min_cells: int = 1
+    expected_min_features: int = 1
+    expected_min_relationships: int = 1
 
 
 @source_loader(
