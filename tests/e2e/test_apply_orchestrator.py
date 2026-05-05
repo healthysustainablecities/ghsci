@@ -278,6 +278,76 @@ def test_apply_returns_409_when_in_flight_run_has_different_config_hash(
 
 
 @pytest.mark.e2e
+def test_apply_with_short_wait_does_not_abort_background_dispatch(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (Codex M6 review #6): when ``Prefer: wait=N``
+    times out, the API must NOT cancel the dispatch future
+    underneath the orchestrator. ``asyncio.wait_for`` on an
+    executor future cancels it on timeout — which, for an executor
+    future not yet scheduled, prevents ``orch.dispatch()`` from
+    running at all. The fix wraps the future in
+    ``asyncio.shield`` so the timeout abandons the wait_for waiter
+    but the underlying dispatch keeps its slot.
+
+    To force the timing path: monkeypatch ``Orchestrator.dispatch``
+    to sleep before delegating. With a tiny ``Prefer: wait`` the
+    handler returns ``running``; we then poll until the run
+    reaches a terminal status. Without shield, the dispatch
+    future is cancelled and the run stays ``running`` forever —
+    test would hang and time out. With shield, dispatch completes
+    and the run reaches ``succeeded`` after the artificial delay."""
+    import time as _time
+
+    from ghsci.orchestration import Orchestrator
+
+    original_dispatch = Orchestrator.dispatch
+
+    def _slow_dispatch(self):  # type: ignore[no-untyped-def]
+        _time.sleep(0.3)
+        return original_dispatch(self)
+
+    monkeypatch.setattr(Orchestrator, "dispatch", _slow_dispatch)
+
+    pid = str(uuid4())
+    csv = _csv(tmp_path)
+    response = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(csv),
+        headers={"Prefer": "wait=1"},  # less than the 0.3s sleep + dispatch work
+    )
+    assert response.status_code == 202
+    body = response.json()
+    run_id = body["run_id"]
+    # Wait may or may not have caught the terminal status depending on
+    # exact dispatch latency. The contract is: terminal status MUST be
+    # reachable shortly after via GET /runs/{id}, regardless of
+    # whether wait_for timed out.
+
+    # Poll up to 5s — well beyond the 0.3s dispatch delay. Without
+    # shield, this would never become terminal.
+    deadline = _time.time() + 5.0
+    final = None
+    while _time.time() < deadline:
+        detail = client.get(f"/api/v1/runs/{run_id}").json()
+        if detail["status"] in (
+            "succeeded",
+            "partial_success",
+            "failed",
+            "cancelled",
+        ):
+            final = detail["status"]
+            break
+        _time.sleep(0.05)
+
+    assert final is not None, (
+        "run never reached a terminal status — dispatch future was "
+        "cancelled by wait_for and orch.dispatch() never executed"
+    )
+    assert final == "succeeded"
+
+
+@pytest.mark.e2e
 def test_apply_with_unresolvable_config_returns_400_problem_json(
     client: TestClient,
 ) -> None:
