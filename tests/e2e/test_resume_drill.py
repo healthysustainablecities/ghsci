@@ -412,3 +412,25 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
     assert region_a != region_c, (
         "region loader reused prior ingestion_run despite bbox change"
     )
+
+    # Cascade check (Codex M6 review #2): when bbox changes, region
+    # gets a fresh ingestion_run AND that change must propagate
+    # through the loader DAG. Grid's own params (cell_size_deg,
+    # feature_type_id) are unchanged, but its UPSTREAM (region)
+    # produced different output → grid's idempotency_key must
+    # include the upstream's ingestion_run_id so its key changes
+    # too. Same for population (downstream of grid).
+    grid_a = next(v for k, v in a_ids.items() if "grid_cells" in k)
+    grid_c = next(v for k, v in c_ids.items() if "grid_cells" in k)
+    assert grid_a != grid_c, (
+        "grid loader reused prior ingestion_run despite upstream "
+        "(region) ingestion_run change — upstream identity is missing "
+        "from the idempotency key"
+    )
+
+    pop_a_re = next(v for k, v in a_ids.items() if "population" in k)
+    pop_c = next(v for k, v in c_ids.items() if "population" in k)
+    assert pop_a_re != pop_c, (
+        "population loader reused prior ingestion_run despite a change "
+        "two hops upstream (region → grid_cells → population)"
+    )

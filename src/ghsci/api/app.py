@@ -24,7 +24,9 @@ from pydantic import ValidationError
 
 from ghsci.api.body import JsonParseError
 from ghsci.api.errors import (
+    InFlightConfigConflictError,
     idempotency_error_handler,
+    in_flight_config_conflict_handler,
     invalid_cursor_handler,
     json_parse_error_handler,
     not_found_handler,
@@ -140,6 +142,9 @@ def create_app(backend: Any, *, cors: CorsSettings | None = None) -> FastAPI:
     app.add_exception_handler(UnknownSnapshotError, unknown_snapshot_handler)
     app.add_exception_handler(NotFoundError, not_found_handler)
     app.add_exception_handler(UnresolvableConfigError, unresolvable_config_handler)
+    app.add_exception_handler(
+        InFlightConfigConflictError, in_flight_config_conflict_handler
+    )
     app.add_exception_handler(ValidationError, validation_handler)
     app.add_exception_handler(InvalidCursorError, invalid_cursor_handler)
     app.add_exception_handler(
