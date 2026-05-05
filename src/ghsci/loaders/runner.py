@@ -177,15 +177,19 @@ class LoaderRunner:
         )
 
         # Content fingerprint of any external input the loader
-        # reads (Codex M6 review #3). Loaders that read files /
-        # fetch URLs implement ``source_fingerprint(params) -> str
-        # | None`` as a classmethod; a None return means "no
-        # external content" or "content not yet readable" and the
-        # key falls back to params + upstreams alone. Without this,
-        # mutating the bytes at a stable ``source_path`` would
-        # collide on the same idempotency key, reuse the prior
-        # succeeded ingestion_run, and silently rewrite canonical
-        # rows under stale lineage.
+        # reads (Codex M6 review #3 + tightened in #5).
+        #
+        # Contract: loaders that read files / fetch URLs declare
+        # ``source_fingerprint(params) -> str`` as a classmethod.
+        # The method must return a non-empty hash OR raise — it
+        # must NEVER return None for "content missing/unreadable",
+        # because a None return would let the idempotency key
+        # collapse to params-only and silently reuse a stale
+        # succeeded ingestion_run when the source file is now
+        # missing or otherwise inaccessible. Loaders without
+        # external content (derived loaders like Region / Grid
+        # whose inputs are project_config + upstreams) simply
+        # don't declare the method.
         fingerprint_fn = getattr(cls, "source_fingerprint", None)
         source_content_sha256 = (
             fingerprint_fn(params) if callable(fingerprint_fn) else None

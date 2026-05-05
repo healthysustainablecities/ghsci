@@ -346,6 +346,12 @@ def list_project_runs(
     ``TaskRepository`` should expose a ``count_for_run_by_status``
     aggregator that uses GROUP BY on the DB side."""
     backend = _backend(request)
-    runs = backend.run.list_for_project(ProjectId(project_id), limit=limit)
+    pid = ProjectId(project_id)
+    # 404 guard (Codex M6 review #5): without this, an unknown
+    # project_id silently returns 200 with an empty page —
+    # masking typos and weakening the project boundary semantics.
+    # Same pattern as compare endpoint.
+    backend.project_config.get_project(pid)
+    runs = backend.run.list_for_project(pid, limit=limit)
     items = [_to_run_response(r, backend.task.list_for_run(r.id)) for r in runs]
     return PageEnvelope[RunResponse](items=items, next_page_token=None)

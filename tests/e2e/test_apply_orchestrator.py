@@ -348,6 +348,61 @@ def test_apply_with_short_wait_does_not_abort_background_dispatch(
 
 
 @pytest.mark.e2e
+def test_list_project_runs_returns_404_for_unknown_project(
+    client: TestClient,
+) -> None:
+    """Regression (Codex M6 review #5): GET /projects/{id}/runs on
+    an unknown project must return 404, not 200 with an empty
+    page. Without the project_config.get_project guard, a typo or
+    deleted project silently returns success."""
+    response = client.get(f"/api/v1/projects/{uuid4()}/runs")
+    assert response.status_code == 404
+    body = response.json()
+    assert body["code"] == "not_found"
+    assert response.headers["content-type"].startswith("application/problem+json")
+
+
+@pytest.mark.e2e
+def test_external_loader_with_missing_source_path_fails_loud(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Regression (Codex M6 review #5): if an external loader's
+    source_path is missing, source_fingerprint must RAISE rather
+    than return None. Otherwise the idempotency key would fall
+    back to params-only, collide with a prior succeeded
+    ingestion_run, and silently reuse it — masking the missing-
+    file error and leaving lineage stale.
+
+    With the tightened contract, the loader runner surfaces the
+    file-missing error before any ingestion-run reuse decision is
+    made; the run fails cleanly."""
+    pid = str(uuid4())
+    bogus_csv = tmp_path / "does_not_exist.csv"
+    response = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(bogus_csv),
+        headers={"Prefer": "wait=10"},
+    )
+    assert response.status_code == 202
+    body = response.json()
+    # The run terminates as failed (the loader's fingerprint raised
+    # FileNotFoundError before _open_or_reuse_ingestion_run could
+    # decide to reuse).
+    assert body["status"] == "failed"
+
+    detail = client.get(f"/api/v1/runs/{body['run_id']}").json()
+    assert detail["status"] == "failed"
+    failed_tasks = [
+        t
+        for t in client.get(f"/api/v1/runs/{body['run_id']}/tasks").json()["items"]
+        if t["status"] == "failed"
+    ]
+    assert any("does_not_exist" in (t.get("error") or "") for t in failed_tasks), (
+        "expected the failure message to surface the missing source_path"
+    )
+
+
+@pytest.mark.e2e
 def test_apply_with_unresolvable_config_returns_400_problem_json(
     client: TestClient,
 ) -> None:
