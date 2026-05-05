@@ -102,21 +102,20 @@ class FileLineageEmitter:
     """Append-only JSONL emitter writing one event per line.
 
     Per-run isolation: each event lands in
-    ``<file_path>/<run_id>.jsonl``. The directory is created lazily
-    on first emit so a v1 deployment with no apply traffic doesn't
-    pre-create empty trees."""
+    ``<file_path>/<run_id>.jsonl``. The root directory is created
+    once at construction; per-emit syscalls are open + write +
+    close (atomic enough at v1's event volume)."""
 
     def __init__(self, root: Path) -> None:
         self._root = root
         self._lock = threading.Lock()
+        self._root.mkdir(parents=True, exist_ok=True)
 
     def emit(self, event: OpenLineageEvent) -> None:
         run_id = event.run.get("runId", "unknown")
         target = self._root / f"{run_id}.jsonl"
-        with self._lock:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with target.open("a") as fp:
-                fp.write(event.model_dump_json() + "\n")
+        with self._lock, target.open("a") as fp:
+            fp.write(event.model_dump_json() + "\n")
 
 
 class NullLineageEmitter:
