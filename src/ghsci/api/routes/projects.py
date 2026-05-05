@@ -43,7 +43,7 @@ from ghsci.code_version import code_version
 from ghsci.indicators import indicator_registry
 from ghsci.orchestration import Orchestrator, resolve_apply_args
 from ghsci.settings.serialization import project_config_json_to_yaml
-from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import ConfigSnapshot
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
@@ -71,19 +71,21 @@ class ApplyResponse(BaseModel):
     idempotent_replayed: bool = False
 
 
-def _scratch_dir_for_run(request: Request, run_id: RunId) -> Path:
-    """Per-run scratch directory under ``deployment.storage.data_dir``
-    when available, falling back to a per-process tempdir for tests
-    using ``create_app(backend)`` directly."""
+def _scratch_root(request: Request) -> Path:
+    """Parent directory under which the orchestrator materializes a
+    per-run scratch subdirectory inside ``prepare()``. Resolves to
+    ``deployment.storage.data_dir / scratch`` when a deployment is
+    bound (production), or the OS tempdir's ``ghsci-scratch`` for
+    tests that wire a backend directly via ``create_app(backend)``.
+    No filesystem I/O here — the orchestrator owns the actual
+    ``mkdir`` once the run_id exists, so we don't leak placeholder
+    subdirectories per request."""
     deployment = getattr(request.app.state, "deployment", None)
     if deployment is not None:
-        base = Path(deployment.storage.data_dir) / "scratch" / str(run_id)
-    else:
-        import tempfile
+        return Path(deployment.storage.data_dir) / "scratch"
+    import tempfile
 
-        base = Path(tempfile.gettempdir()) / "ghsci-scratch" / str(run_id)
-    base.mkdir(parents=True, exist_ok=True)
-    return base
+    return Path(tempfile.gettempdir()) / "ghsci-scratch"
 
 
 @router.post("/{project_id}", status_code=status.HTTP_200_OK)
@@ -173,7 +175,13 @@ async def apply(
 
         # Project-level apply idempotency (per 12_ORCHESTRATION.md
         # "API surface"): a second POST while one is in-flight
-        # returns the existing run.
+        # returns the existing run. v1 is single-process so the
+        # find→prepare window is closed by sequential async
+        # execution; multi-worker uvicorn would need a row-level
+        # lock or a UNIQUE INDEX on (project_id, scenario_id) WHERE
+        # status IN ('pending','running') (PostgreSQL partial index
+        # in v2; DuckDB does not support partial unique indexes in
+        # v1.x).
         in_flight = backend.run.find_in_flight(project_pid, scenario_id=None)
         if in_flight is not None:
             payload = _build_apply_payload(snapshot, in_flight.id, in_flight.status)
@@ -208,7 +216,7 @@ async def apply(
             project_backend=project_backend,
             project_id=project_pid,
             config_snapshot_id=snapshot.id,
-            scratch_dir=_scratch_dir_for_run(request, RunId(UUID(int=0))),
+            scratch_dir=_scratch_root(request),
             code_version=code_version(),
             loader_classes=args.loader_classes,
             indicator_slugs=args.indicator_slugs,
@@ -218,14 +226,19 @@ async def apply(
             trace_context=request.headers.get("traceparent"),
         )
         run_row = orch.prepare()
-        # Re-point scratch_dir now that we have the real run_id.
-        orch._scratch_dir = _scratch_dir_for_run(request, run_row.id)  # noqa: SLF001
     except Exception:
         if cache_key is not None:
             get_store(request).discard(cache_key)
         raise
 
     # Background dispatch — run sync execution off the event loop.
+    # Note: ``run_in_executor`` returns a future whose ``cancel()``
+    # cannot interrupt an already-started thread; ``wait_for``
+    # timeout below abandons the waiter but the dispatch thread
+    # continues to terminal status. That's the v1 contract — the
+    # run is reachable via GET /runs/{id} regardless of when the
+    # caller's HTTP request returns. Cooperative cancellation via
+    # POST /runs/{id}/cancel lands in slice 3.
     loop = asyncio.get_running_loop()
     dispatch_future = loop.run_in_executor(None, orch.dispatch)
 

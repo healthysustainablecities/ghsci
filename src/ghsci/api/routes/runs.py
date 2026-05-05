@@ -190,6 +190,11 @@ def list_project_runs(
     request: Request,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> PageEnvelope[RunResponse]:
+    """N+1 note: each row in the page calls ``list_for_run`` to
+    aggregate task counts. Acceptable at v1's scale (≤200 runs,
+    ≤30 tasks per run = ≤6k row reads); when run history grows,
+    ``TaskRepository`` should expose a ``count_for_run_by_status``
+    aggregator that uses GROUP BY on the DB side."""
     backend = _backend(request)
     runs = backend.run.list_for_project(ProjectId(project_id), limit=limit)
     items = [_to_run_response(r, backend.task.list_for_run(r.id)) for r in runs]
