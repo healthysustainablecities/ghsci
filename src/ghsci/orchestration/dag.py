@@ -23,7 +23,9 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci.loaders import loader_registry
 from ghsci.loaders.dag import topological_order
+from ghsci.loaders.registry import LoaderRegistry
 from ghsci.storage.ids import RunId, TaskId
 from ghsci.storage.interfaces.task import TaskKind, TaskWrite
 
@@ -57,8 +59,14 @@ def build_apply_dag(
     run_id: RunId,
     loader_classes: list[type],
     indicator_slugs: list[str],
+    registry: LoaderRegistry | None = None,
 ) -> ApplyDagPlan:
     """Build the task DAG for an apply run.
+
+    ``loader_classes`` may name only the leaf loaders (e.g.
+    ``[GhsPopLoader]``); ``topological_order`` walks ``upstream_loaders``
+    against ``registry`` to expand the closure. Pass the global
+    ``loader_registry`` (default) to resolve those upstreams.
 
     Edges (slice 1):
     - Each loader_step depends on the preceding loader_step in
@@ -69,7 +77,7 @@ def build_apply_dag(
       conservative; the per-input dependency walk lands when the
       catalog has more than one indicator.)
     """
-    ordered = topological_order(loader_classes)
+    ordered = topological_order(loader_classes, registry=registry or loader_registry)
 
     loader_task_ids = [TaskId(uuid4()) for _ in ordered]
     indicator_task_ids = [TaskId(uuid4()) for _ in indicator_slugs]
