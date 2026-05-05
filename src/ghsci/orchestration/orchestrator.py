@@ -85,13 +85,18 @@ class Orchestrator:
         self._scenario_id = scenario_id
         self._created_by = created_by
         self._trace_context = trace_context
+        self._plan: ApplyDagPlan | None = None
 
-    def run(self) -> RunRow:
-        """Execute the apply path end-to-end and return the terminal
-        run row. Exceptions during dispatch are recorded on the
-        responsible task and aggregated into a ``failed`` run; they
-        do *not* propagate to the caller (the API surface returns
-        the run row and the caller polls)."""
+    def prepare(self) -> RunRow:
+        """Open the run, build + persist the DAG, transition the run
+        row to ``running``. Returns the (now-running) run row.
+
+        Splits cleanly from ``dispatch`` so HTTP handlers can return
+        ``run_id`` to the client *before* dispatch begins. Pair with
+        ``dispatch(run_row.id, plan)`` from a background thread.
+
+        Stores the materialized plan on ``self._plan`` so the caller
+        doesn't need to round-trip it."""
         run_row = self._global.run.open_run(
             project_id=self._project_id,
             config_snapshot_id=self._config_snapshot_id,
@@ -115,16 +120,39 @@ class Orchestrator:
             indicator_slugs=self._indicator_slugs,
         )
         self._global.task.bulk_insert_tasks(plan.tasks)
-        self._global.run.mark_run_running(run_row.id, started_at=datetime.now(UTC))
+        running_row: RunRow = self._global.run.mark_run_running(
+            run_row.id, started_at=datetime.now(UTC)
+        )
+        self._plan = plan
+        return running_row
 
-        terminal_status = self._dispatch(run_row.id, plan)
+    def dispatch(self) -> RunRow:
+        """Execute the loader + indicator phases for the run prepared
+        by ``prepare()``. Idempotent assertion: ``prepare`` must have
+        been called first; otherwise raises ``RuntimeError``.
 
+        Exceptions during loader/indicator execution are caught,
+        attributed to the responsible task, and aggregated into a
+        ``failed`` / ``partial_success`` run. The method itself does
+        not raise on dispatch failures — the caller polls ``GET
+        /runs/{id}`` to learn the outcome."""
+        if self._plan is None:
+            raise RuntimeError("dispatch() requires prepare() to have run first")
+
+        terminal_status = self._dispatch(self._plan.tasks[0].run_id, self._plan)
         result: RunRow = self._global.run.complete_run(
-            run_row.id,
+            self._plan.tasks[0].run_id,
             status=terminal_status,
             completed_at=datetime.now(UTC),
         )
         return result
+
+    def run(self) -> RunRow:
+        """Synchronous shorthand: ``prepare`` then ``dispatch``. Used
+        by integration tests; production callers go through the API
+        which splits the two so the response can return early."""
+        self.prepare()
+        return self.dispatch()
 
     # ---- dispatch internals -----------------------------------------
 
