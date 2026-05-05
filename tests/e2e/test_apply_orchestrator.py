@@ -183,6 +183,39 @@ def test_apply_failed_loader_marks_run_failed_visible_via_get(
 
 
 @pytest.mark.e2e
+def test_apply_does_not_create_zero_uuid_scratch_dir(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: slice-2 originally constructed the orchestrator
+    with a placeholder ``UUID(int=0)`` and re-pointed it after
+    prepare(), but the placeholder mkdir leaked a
+    ``00000000-0000-0000-0000-000000000000`` directory under tempdir
+    on every apply. After the fix, mkdir is materialized inside
+    ``prepare()`` using the real run_id only."""
+    fake_temp = tmp_path / "fake_temp"
+    fake_temp.mkdir()
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(fake_temp))
+
+    csv = _csv(tmp_path)
+    pid = str(uuid4())
+    response = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(csv),
+        headers={"Prefer": "wait=10"},
+    )
+    assert response.status_code == 202
+    run_id = response.json()["run_id"]
+
+    scratch_root = fake_temp / "ghsci-scratch"
+    if scratch_root.exists():
+        children = sorted(p.name for p in scratch_root.iterdir())
+        # The real run_id directory may exist; the placeholder must not.
+        assert "00000000-0000-0000-0000-000000000000" not in children
+        # And the run-id dir is the only one (this fresh tempdir)
+        assert children == [run_id], f"unexpected scratch entries: {children}"
+
+
+@pytest.mark.e2e
 def test_apply_with_unresolvable_config_returns_400_problem_json(
     client: TestClient,
 ) -> None:

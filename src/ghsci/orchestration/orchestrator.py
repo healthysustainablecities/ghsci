@@ -76,7 +76,12 @@ class Orchestrator:
         self._project = project_backend
         self._project_id = project_id
         self._config_snapshot_id = config_snapshot_id
-        self._scratch_dir = scratch_dir
+        # ``scratch_dir`` is the *parent* under which a per-run
+        # subdirectory is materialized lazily inside ``prepare()``
+        # (once the real run_id is known). The constructor does no
+        # filesystem I/O so callers who never dispatch — e.g., a
+        # planner that only wants the DAG — pay nothing.
+        self._scratch_root = scratch_dir
         self._code_version = code_version
         self._loader_classes = loader_classes
         self._indicator_slugs = indicator_slugs
@@ -86,6 +91,7 @@ class Orchestrator:
         self._created_by = created_by
         self._trace_context = trace_context
         self._plan: ApplyDagPlan | None = None
+        self._scratch_dir: Path | None = None
 
     def prepare(self) -> RunRow:
         """Open the run, build + persist the DAG, transition the run
@@ -124,6 +130,11 @@ class Orchestrator:
             run_row.id, started_at=datetime.now(UTC)
         )
         self._plan = plan
+        # Materialize the per-run scratch subdirectory now that we
+        # have a real run_id. Lazy on prepare() (not __init__) so
+        # planning-only callers don't leak directories.
+        self._scratch_dir = self._scratch_root / str(run_row.id)
+        self._scratch_dir.mkdir(parents=True, exist_ok=True)
         return running_row
 
     def dispatch(self) -> RunRow:
@@ -154,6 +165,18 @@ class Orchestrator:
         self.prepare()
         return self.dispatch()
 
+    def _scratch_dir_or_raise(self) -> Path:
+        """``self._scratch_dir`` is materialized in ``prepare()``;
+        accessing it before ``prepare()`` would return ``None`` and
+        silently create a subprocess-readable junk path inside the
+        loader runtime. Fail loud instead."""
+        if self._scratch_dir is None:
+            raise RuntimeError(
+                "scratch_dir is materialized inside prepare(); "
+                "call prepare() before dispatch()"
+            )
+        return self._scratch_dir
+
     # ---- dispatch internals -----------------------------------------
 
     def _dispatch(self, run_id: RunId, plan: ApplyDagPlan) -> RunStatus:
@@ -172,7 +195,7 @@ class Orchestrator:
             project_id=self._project_id,
             config_snapshot_id=self._config_snapshot_id,
             orchestrator_run_id=run_id,
-            scratch_dir=self._scratch_dir,
+            scratch_dir=self._scratch_dir_or_raise(),
             code_version=self._code_version,
             registry=loader_registry,
         )
@@ -227,7 +250,7 @@ class Orchestrator:
             project_id=self._project_id,
             config_snapshot_id=self._config_snapshot_id,
             registry=indicator_registry,
-            scratch_dir=self._scratch_dir,
+            scratch_dir=self._scratch_dir_or_raise(),
             code_version=self._code_version,
         )
 
