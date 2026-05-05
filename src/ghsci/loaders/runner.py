@@ -26,6 +26,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from pydantic import BaseModel, ConfigDict
+
 from ghsci.loaders.dag import topological_order
 from ghsci.loaders.decorator import LoaderSpec
 from ghsci.loaders.registry import LoaderRegistry, LoaderRegistryError
@@ -39,32 +41,23 @@ from ghsci.storage.ids import (
 )
 
 
-class LoaderRunResult:
-    """Per-loader outcome of one runner invocation."""
+class LoaderRunResult(BaseModel):
+    """Per-loader outcome of one runner invocation.
 
-    def __init__(
-        self,
-        *,
-        loader_cls: type,
-        spec: LoaderSpec,
-        ingestion_run_id: IngestionRunId,
-        batch: CuratedWriteBatch,
-        applied: dict[str, list[Any]],
-    ) -> None:
-        self.loader_cls = loader_cls
-        self.spec = spec
-        self.ingestion_run_id = ingestion_run_id
-        self.batch = batch
-        self.applied = applied
+    Pydantic-modeled per the codebase's "typed everywhere" posture
+    (see CLAUDE.md "Implementation posture"). ``applied`` carries
+    backend-typed row objects; we use ``arbitrary_types_allowed``
+    + ``frozen`` so callers can rely on immutability without
+    Pydantic reflecting over the row models.
+    """
 
-    def __repr__(self) -> str:  # pragma: no cover — debug
-        return (
-            f"<LoaderRunResult provider={self.spec.provider!r} "
-            f"role={self.spec.integration_role!r} "
-            f"features={len(self.applied['features'])} "
-            f"observations={len(self.applied['observations'])} "
-            f"relationships={len(self.applied['relationships'])}>"
-        )
+    model_config = ConfigDict(extra="forbid", frozen=True, arbitrary_types_allowed=True)
+
+    loader_cls: type
+    spec: LoaderSpec
+    ingestion_run_id: IngestionRunId
+    batch: CuratedWriteBatch
+    applied: dict[str, list[Any]]
 
 
 class LoaderRunner:
@@ -131,10 +124,17 @@ class LoaderRunner:
                     "registered data_source; none provided in sources",
                 )
 
-            ingestion_run = self._open_ingestion_run(spec=spec, source_id=source_id)
+            # Validate params BEFORE opening an ingestion_run so a
+            # malformed config doesn't leave an orphan 'running' row
+            # behind. The fail-fast posture matches
+            # 09_INDICATOR_LIFECYCLE.md "Validation surfaces": surface 1
+            # (decorator) catches type errors at import; this runner-
+            # level check is surface 2 (sync/plan-time equivalent).
             params = self._validate_params(
                 spec, params_by_role.get(spec.integration_role, {})
             )
+
+            ingestion_run = self._open_ingestion_run(spec=spec, source_id=source_id)
             ctx = self._build_context(
                 spec=spec,
                 source_id=source_id,

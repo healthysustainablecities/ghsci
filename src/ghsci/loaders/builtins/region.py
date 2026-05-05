@@ -24,7 +24,6 @@ loader's output) — the "root derived" pattern documented on the
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -76,16 +75,24 @@ class RegionLoaderParams(BaseModel):
 
     @model_validator(mode="after")
     def _supported_kind(self) -> RegionLoaderParams:
+        # Pydantic v2 wraps every validator exception as
+        # ValidationError, so raising NotImplementedError here would
+        # be silently mis-typed by the time it reaches the runner.
+        # ValueError is the correct kind for "config we got is wrong"
+        # at this layer; the runner re-raises it as
+        # LoaderRegistryError uniformly.
         if self.kind != "bounds":
-            raise NotImplementedError(
+            raise ValueError(
                 f"RegionLoader v1 only supports kind='bounds'; got {self.kind!r}. "
                 "kind='file' lands when GhsPopLoader's file-IO toolchain "
-                "is wired (M5 slice 5); kind='place' needs a geocoder."
+                "is wired (M5 slice 5); kind='place' needs a geocoder "
+                "(deferred to v1.x or v2)."
             )
         if self.crs != "EPSG:4326":
-            raise NotImplementedError(
+            raise ValueError(
                 f"RegionLoader v1 requires bbox in EPSG:4326; got {self.crs!r}. "
-                "Reprojection-on-ingest lands with the file-IO toolchain."
+                "Reprojection-on-ingest lands with the file-IO toolchain "
+                "(M5 slice 5)."
             )
         lon_min, lat_min, lon_max, lat_max = self.bbox
         if not (lon_min < lon_max and lat_min < lat_max):
@@ -140,7 +147,10 @@ class RegionLoader:
                 "bbox": list(params.bbox),
                 "crs": params.crs,
             },
-            valid_from=datetime.now(ctx.started_at.tzinfo),
+            # Reuse the run's start time so feature.valid_from
+            # matches the ingestion_run's timestamp (per
+            # 06_CANONICAL_DATA_MODEL.md "valid_from").
+            valid_from=ctx.started_at,
         )
         return CuratedWriteBatch(features=[feature])
 
