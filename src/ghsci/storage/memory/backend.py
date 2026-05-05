@@ -42,9 +42,11 @@ from ghsci.storage.memory.report import (
     InMemoryReportCatalogRepository,
     InMemoryReportRunRepository,
 )
+from ghsci.storage.memory.run import InMemoryRunRepository
 from ghsci.storage.memory.scenario import InMemoryScenarioRepository
 from ghsci.storage.memory.serving import InMemoryServingRepository
 from ghsci.storage.memory.source_catalog import InMemorySourceCatalogRepository
+from ghsci.storage.memory.task import InMemoryTaskRepository
 
 # Per-project ports listed in 03_STORAGE_ABSTRACTION.md "Repository
 # ports". These all live behind the per-project backend handle.
@@ -66,7 +68,7 @@ _PROJECT_PORT_NAMES: tuple[str, ...] = (
     "scenario",
 )
 
-_GLOBAL_PORT_NAMES: tuple[str, ...] = ("project_config",)
+_GLOBAL_PORT_NAMES: tuple[str, ...] = ("project_config", "run", "task")
 
 
 class MemoryProjectBackend:
@@ -137,6 +139,8 @@ class MemoryBackend:
 
     def __init__(self) -> None:
         self.project_config: Any = InMemoryProjectConfigRepository()
+        self.run: Any = InMemoryRunRepository()
+        self.task: Any = InMemoryTaskRepository()
         self._project_backends: dict[ProjectId, MemoryProjectBackend] = {}
 
     def open_project_backend(self, project_id: ProjectId) -> MemoryProjectBackend:
