@@ -109,7 +109,7 @@ class GhsPopLoader:
     """
 
     @classmethod
-    def source_fingerprint(cls, params: dict[str, Any]) -> str | None:
+    def source_fingerprint(cls, params: dict[str, Any]) -> str:
         """Return a SHA-256 fingerprint of the loader's external
         input so the runner can extend the ingestion idempotency
         key with content identity (Codex M6 review #3).
@@ -120,18 +120,32 @@ class GhsPopLoader:
         the prior succeeded ingestion_run, and silently mutate
         canonical rows under stale lineage.
 
-        Returns ``None`` if the file isn't readable yet — the
-        runner falls back to "no content fingerprint, key is
-        path-only" and the loader's ``fetch_raw`` will surface the
-        missing-file error at dispatch time."""
+        **Contract**: external-content loaders MUST return a non-
+        ``None`` hash. Returning ``None`` would let the idempotency
+        key fall back to params-only and silently reuse a stale
+        succeeded ingestion_run when the source file is now missing
+        (Codex M6 review #5). On unreadable input we raise
+        ``FileNotFoundError`` so the apply fails loud at the
+        runner's pre-ingest validation rather than silently
+        rewriting canonical rows under the prior run's lineage."""
         from pathlib import Path as _Path
 
         try:
-            src = _Path(params["source_path"])
-        except KeyError:
-            return None
+            source_path = params["source_path"]
+        except KeyError as exc:
+            raise KeyError(
+                "GhsPopLoader.source_fingerprint: params missing 'source_path'; "
+                "the runner requires a content fingerprint for every external "
+                "loader to gate ingestion-run reuse safely."
+            ) from exc
+        src = _Path(source_path)
         if not src.exists():
-            return None
+            raise FileNotFoundError(
+                f"GhsPopLoader.source_fingerprint: source_path {src!s} does "
+                "not exist; cannot compute the content fingerprint that gates "
+                "safe ingestion-run reuse. Fix the path or remove the prior "
+                "succeeded ingestion_run before retrying."
+            )
         return hashlib.sha256(src.read_bytes()).hexdigest()
 
     def fetch_raw(self, ctx: LoaderContext) -> RawAsset:
