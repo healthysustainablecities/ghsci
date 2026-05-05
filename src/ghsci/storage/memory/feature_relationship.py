@@ -38,6 +38,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 from ghsci.storage.errors import CycleDetectedError, PreconditionFailedError
@@ -92,9 +93,16 @@ class InMemoryFeatureRelationshipRepository:
     _rows: dict[RelationshipId, RelationshipRow] = field(default_factory=dict)
     _closure: dict[UUID, _ClosureEntry] = field(default_factory=dict)
     _scenarios: ScenarioRepository | None = None
+    # Wired by MemoryProjectBackend so the FK-validation path can
+    # query curated.feature without an SQL backend (parity with the
+    # DuckDB adapter, which queries the table directly).
+    _features: Any = None  # InMemoryFeatureRepository
 
     def _bind_scenarios(self, scenarios: ScenarioRepository) -> None:
         self._scenarios = scenarios
+
+    def _bind_features(self, features: Any) -> None:
+        self._features = features
 
     def _baseline_current_of_kind(
         self, relationship_kind: RelationshipKind
@@ -112,10 +120,29 @@ class InMemoryFeatureRelationshipRepository:
     def bulk_upsert_current_relationships(
         self, relationships: Iterable[RelationshipWrite]
     ) -> list[RelationshipRow]:
+        writes = list(relationships)
+        # App-layer FK validation: parent/child feature_ids must
+        # exist in the feature repo. Parity with DuckDB adapter
+        # (where the SQL FK was dropped per migration 0003).
+        if self._features is not None:
+            from ghsci.storage.errors import NotFoundError
+
+            distinct: set[FeatureId] = set()
+            for w in writes:
+                distinct.add(w.parent_feature_id)
+                distinct.add(w.child_feature_id)
+            existing = {fid for fid in distinct if fid in self._features._rows}  # noqa: SLF001
+            missing = distinct - existing
+            if missing:
+                raise NotFoundError(
+                    f"feature_relationship references {len(missing)} unknown "
+                    f"feature_id(s); first: {next(iter(missing))!r}",
+                )
+
         inserted: list[RelationshipRow] = []
         now = datetime.now(UTC)
 
-        for write in relationships:
+        for write in writes:
             self._validate_kind(write)
             self._reject_self_loop(write)
             if _is_transitive(write.relationship_kind):
