@@ -22,6 +22,7 @@ loader invocation as a working approximation.
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -166,7 +167,7 @@ class LoaderRunner:
         # skip the data path entirely once per-loader reuse plumbing
         # lands; for now this is correctness-by-construction.
         ingestion_run, reused = self._open_or_reuse_ingestion_run(
-            spec=spec, source_id=source_id
+            spec=spec, source_id=source_id, params=params
         )
         ctx = self._build_context(
             spec=spec,
@@ -200,7 +201,11 @@ class LoaderRunner:
     # ---- internals --------------------------------------------------
 
     def _open_or_reuse_ingestion_run(
-        self, *, spec: LoaderSpec, source_id: DataSourceId
+        self,
+        *,
+        spec: LoaderSpec,
+        source_id: DataSourceId,
+        params: dict[str, Any],
     ) -> tuple[Any, bool]:
         """Open a fresh ingestion_run, or reuse a prior succeeded one
         with the same deterministic idempotency_key. Returns
@@ -241,22 +246,49 @@ class LoaderRunner:
         from ghsci.storage.errors import DuplicateIngestionError
 
         try:
-            return self._open_ingestion_run(spec=spec, source_id=source_id), False
+            return (
+                self._open_ingestion_run(spec=spec, source_id=source_id, params=params),
+                False,
+            )
         except DuplicateIngestionError:
             existing = self._backend.ingestion_run.find_by_idempotency_key(
-                self._idempotency_key(spec, source_id)
+                self._idempotency_key(spec, source_id, params)
             )
             if existing is None or existing.status != "succeeded":
                 raise
             return existing, True
 
-    def _idempotency_key(self, spec: LoaderSpec, source_id: DataSourceId) -> str:
-        """Hash the dimensions that uniquely identify the loader's
-        output: project + source + transformation steps + code
-        version. ``orchestrator_run_id`` is intentionally NOT part of
-        the key — different runs with the same inputs should collide
-        on the same idempotency_key so the second one short-circuits
-        on the first's succeeded row."""
+    def _idempotency_key(
+        self,
+        spec: LoaderSpec,
+        source_id: DataSourceId,
+        params: dict[str, Any],
+    ) -> str:
+        """Hash the full set of dimensions that uniquely identify the
+        loader's output: project + source + transformation steps +
+        code version + **validated loader params**.
+
+        ``params`` is included because user-controlled inputs (region
+        bbox, grid cell_size_deg, population source_path/year, etc.)
+        flow through ``params_by_role`` and govern the canonical
+        rows the loader produces. Excluding them would let an apply
+        with a *different* config silently reuse the prior
+        succeeded ingestion_run, leaving lineage rows that claim the
+        new run used the old logical inputs (caught by the M6
+        Codex adversarial review).
+
+        ``orchestrator_run_id`` is intentionally NOT part of the
+        key — different orchestrator runs with the same logical
+        inputs should collide so the second one short-circuits on
+        the first's succeeded row.
+
+        Params are serialized via ``json.dumps(..., sort_keys=True,
+        default=str)`` so dict ordering doesn't perturb the hash and
+        non-JSON types (Path, UUID, tuple) round-trip stably. The
+        runner already ran ``_validate_params`` (Pydantic
+        round-trip) before this point, so ``params`` is the
+        canonical model_dump form."""
+        params_canon = json.dumps(params, sort_keys=True, default=str)
         material = "|".join(
             [
                 str(self._project_id),
@@ -264,11 +296,18 @@ class LoaderRunner:
                 spec.integration_role,
                 ",".join(spec.transformation_steps),
                 self._code_version,
+                params_canon,
             ]
         )
         return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
-    def _open_ingestion_run(self, *, spec: LoaderSpec, source_id: DataSourceId) -> Any:
+    def _open_ingestion_run(
+        self,
+        *,
+        spec: LoaderSpec,
+        source_id: DataSourceId,
+        params: dict[str, Any],
+    ) -> Any:
         # One ingestion_run per loader invocation in slice 2; slice 5
         # refines this to one per transformation_step.
         #
@@ -278,7 +317,7 @@ class LoaderRunner:
         # re-run with identical inputs hits the existing succeeded
         # row (architecture's resume-after-failure model — claim 15
         # in 19_POPULATION_VERTICAL_SLICE.md).
-        idempotency_key = self._idempotency_key(spec, source_id)
+        idempotency_key = self._idempotency_key(spec, source_id, params)
         return self._backend.ingestion_run.start_ingestion_run(
             source_id=source_id,
             orchestrator="loader_runner",
@@ -287,7 +326,10 @@ class LoaderRunner:
             code_version=self._code_version,
             idempotency_key=idempotency_key,
             source_content_sha256=None,
-            parameters_json={},
+            # Persist the validated params alongside the ingestion_run so
+            # operators can see exactly what inputs produced this row
+            # (and so a follow-up audit can verify the key derivation).
+            parameters_json=params,
             config_snapshot_id=self._config_snapshot_id,
         )
 
