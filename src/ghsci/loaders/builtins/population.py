@@ -25,6 +25,7 @@ import csv
 import hashlib
 import shutil
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, model_validator
@@ -106,6 +107,32 @@ class GhsPopLoader:
     Standardized zone unchanged (a placeholder for the COG-conversion
     step), and ``to_curated`` reads it to build observation rows.
     """
+
+    @classmethod
+    def source_fingerprint(cls, params: dict[str, Any]) -> str | None:
+        """Return a SHA-256 fingerprint of the loader's external
+        input so the runner can extend the ingestion idempotency
+        key with content identity (Codex M6 review #3).
+
+        Without this, two applies that POST the same
+        ``source_path`` but where the underlying file's BYTES have
+        changed between calls would collide on the same key, reuse
+        the prior succeeded ingestion_run, and silently mutate
+        canonical rows under stale lineage.
+
+        Returns ``None`` if the file isn't readable yet — the
+        runner falls back to "no content fingerprint, key is
+        path-only" and the loader's ``fetch_raw`` will surface the
+        missing-file error at dispatch time."""
+        from pathlib import Path as _Path
+
+        try:
+            src = _Path(params["source_path"])
+        except KeyError:
+            return None
+        if not src.exists():
+            return None
+        return hashlib.sha256(src.read_bytes()).hexdigest()
 
     def fetch_raw(self, ctx: LoaderContext) -> RawAsset:
         params = GhsPopLoaderParams.model_validate(ctx.params)

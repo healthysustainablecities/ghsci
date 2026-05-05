@@ -434,3 +434,59 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
         "population loader reused prior ingestion_run despite a change "
         "two hops upstream (region → grid_cells → population)"
     )
+
+
+@pytest.mark.e2e
+def test_changed_csv_bytes_at_same_path_create_distinct_ingestion_runs(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Regression (Codex M6 review #3): if the file at
+    ``source_path`` is REWRITTEN between applies (same path,
+    different bytes), the loader's ``source_fingerprint`` must
+    extend the idempotency key with the SHA-256 of the file's
+    current contents. Without that, the second apply collides on
+    the prior key, reuses the succeeded ingestion_run, and writes
+    canonical rows under stale lineage."""
+    pid = str(uuid4())
+    csv = tmp_path / "pop.csv"
+    csv.write_text(
+        "cell_record_ref,population\n"
+        "cell_0_0,100\ncell_0_1,200\ncell_1_0,300\ncell_1_1,400\n"
+    )
+
+    def _ingestion_ids(run_id: str) -> dict[str, str]:
+        tasks = client.get(f"/api/v1/runs/{run_id}/tasks").json()["items"]
+        return {
+            t["node_ref"]: t["ingestion_run_id"]
+            for t in tasks
+            if t["kind"] == "loader_step"
+        }
+
+    a = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(csv),
+        headers={"Prefer": "wait=10"},
+    )
+    assert a.status_code == 202 and a.json()["status"] == "succeeded"
+    a_ids = _ingestion_ids(a.json()["run_id"])
+
+    # Rewrite the SAME path with DIFFERENT content.
+    csv.write_text(
+        "cell_record_ref,population\n"
+        "cell_0_0,9999\ncell_0_1,8888\ncell_1_0,7777\ncell_1_1,6666\n"
+    )
+    b = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(csv),
+        headers={"Prefer": "wait=10"},
+    )
+    assert b.status_code == 202 and b.json()["status"] == "succeeded"
+    b_ids = _ingestion_ids(b.json()["run_id"])
+
+    pop_a = next(v for k, v in a_ids.items() if "population" in k)
+    pop_b = next(v for k, v in b_ids.items() if "population" in k)
+    assert pop_a != pop_b, (
+        "population loader reused prior ingestion_run despite changed "
+        "CSV content at the same source_path — source_fingerprint not "
+        "in the idempotency key"
+    )
