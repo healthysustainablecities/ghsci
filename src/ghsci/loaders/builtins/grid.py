@@ -152,18 +152,21 @@ class GridLoader:
 
     def _pick_region(self, region_result: LoaderRunResult, record_ref: str) -> Any:
         """Return the FeatureRow for the named region from the
-        upstream's ``applied['features']``. Raises ValueError if
-        not found (clean failure rather than KeyError downstream)."""
+        upstream's ``applied['features']``. Strict match on
+        ``source_record_ref`` — no "single-feature fallback" because
+        that would silently pick the wrong region in multi-region
+        projects (e.g., upstream emits ``metro_region`` but caller
+        defaults to ``project_region``)."""
         feats = region_result.applied.get("features", [])
         for feat in feats:
             if feat.source_record_ref == record_ref:
                 return feat
-        if len(feats) == 1:
-            return feats[0]
         raise ValueError(
             f"GridLoader: region feature {record_ref!r} not found in "
             f"upstream 'region' loader's results "
-            f"(saw {[f.source_record_ref for f in feats]!r})"
+            f"(saw {[f.source_record_ref for f in feats]!r}). "
+            "Set GridLoaderParams.region_record_ref to match the "
+            "upstream region's source_record_ref."
         )
 
 

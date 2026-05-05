@@ -642,6 +642,68 @@ def test_apply_curated_write_batch_atomic_across_lists(
 
 
 @pytest.mark.contract
+def test_relationship_rejects_unknown_feature_id(
+    project_backend: tuple[Any, str],
+) -> None:
+    """``bulk_upsert_current_relationships`` mirrors
+    ``write_indicator_results``: parent/child feature_ids must exist
+    in curated.feature. The SQL FK was dropped (DuckDB v1.x
+    UPDATE-on-FK-referenced-parent blocker, migration 0003); both
+    backends enforce the integrity at the application layer."""
+    from ghsci.storage.errors import NotFoundError
+    from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
+
+    backend, _ = project_backend
+    ftype, src, run = _seed_ftype_src(backend)
+    [feat] = backend.feature.bulk_insert_features([_feat(ftype, src, run)])
+
+    # parent exists; child is a fresh (unknown) UUID.
+    bogus = FeatureId(uuid4())
+    bad = RelationshipWrite(
+        parent_feature_id=feat.id,
+        child_feature_id=bogus,
+        relationship_kind="spatial_containment",
+        derived_from_ingestion_run_id=run,
+        valid_from=datetime.now(UTC),
+    )
+    with pytest.raises(NotFoundError, match="unknown feature_id"):
+        backend.feature_relationship.bulk_upsert_current_relationships([bad])
+
+    # No relationship landed.
+    children = backend.feature_relationship.list_children_of(
+        feat.id, relationship_kind="spatial_containment"
+    )
+    assert children == []
+
+
+@pytest.mark.contract
+def test_feature_bulk_insert_rejects_duplicate_caller_ids(
+    project_backend: tuple[Any, str],
+) -> None:
+    """A caller-provided FeatureWrite.id must be unique within one
+    batch. DuckDB would reject mid-batch with a PK ConstraintException
+    (already after some rows retired); memory would silently
+    overwrite. Both backends now front-load the duplicate check and
+    raise PreconditionFailedError before any state mutation."""
+    from ghsci.storage.errors import PreconditionFailedError
+
+    backend, _ = project_backend
+    ftype, src, run = _seed_ftype_src(backend)
+
+    duplicate_id = FeatureId(uuid4())
+    a = _feat(ftype, src, run, ref="a")
+    b = _feat(ftype, src, run, ref="b")
+    a_with_id = a.model_copy(update={"id": duplicate_id})
+    b_with_id = b.model_copy(update={"id": duplicate_id})
+
+    with pytest.raises(PreconditionFailedError, match="duplicate"):
+        backend.feature.bulk_insert_features([a_with_id, b_with_id])
+
+    # No features landed (front-loaded check before any retire/insert).
+    assert backend.feature.list_current_features() == []
+
+
+@pytest.mark.contract
 def test_indicator_results_reject_unknown_feature_id(
     project_backend: tuple[Any, str],
 ) -> None:

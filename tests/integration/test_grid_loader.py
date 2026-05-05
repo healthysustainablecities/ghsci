@@ -226,6 +226,39 @@ def test_grid_loader_reapply_with_new_size_retires_prior_cells(
 
 
 @pytest.mark.integration
+def test_grid_loader_rejects_unknown_region_record_ref(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """If the upstream region's ``source_record_ref`` doesn't match
+    GridLoaderParams.region_record_ref, the loader raises rather
+    than silently picking the wrong feature. (Was previously a
+    silent fallback when exactly one upstream feature existed.)"""
+    backend, project_id = project_backend
+    region_ftype, region_src, grid_ftype, grid_src = _seed(backend)
+    runner = _build_runner(backend, project_id, tmp_path)
+
+    with pytest.raises(Exception, match="not found in upstream"):
+        runner.run(
+            [RegionLoader, GridLoader],
+            sources={"region": region_src.id, "grid_cells": grid_src.id},
+            params_by_role={
+                "region": {
+                    "bbox": (0.0, 0.0, 1.0, 1.0),
+                    "feature_type_id": str(region_ftype.id),
+                },
+                "grid_cells": {
+                    "cell_size_deg": 0.5,
+                    "feature_type_id": str(grid_ftype.id),
+                    # RegionLoader's default source_record_ref is
+                    # 'project_region'; this asks GridLoader to find
+                    # 'metro_region' which doesn't exist.
+                    "region_record_ref": "metro_region",
+                },
+            },
+        )
+
+
+@pytest.mark.integration
 def test_grid_loader_validates_cell_size(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
@@ -249,13 +282,12 @@ def test_grid_loader_validates_cell_size(
             },
         )
 
-    # The bad params on grid_cells caused the failure BEFORE region
-    # ran (params validation happens up-front in the topo-ordered
-    # loop)... wait, actually the runner validates each loader's
-    # params at the start of its iteration, not all up-front. So
-    # region runs and writes its feature, then grid_cells fails at
-    # its params-validation step. Verify: no orphan grid_cells row,
-    # but the region row IS persisted (per-loader atomicity, not
-    # cross-loader).
+    # Runner validates each loader's params at the start of its
+    # iteration (not all upfront). So region runs and writes its
+    # feature, then grid_cells fails at *its* params-validation
+    # step before any grid_cells ingestion_run is opened. Verify:
+    # no orphan grid_cell row (failure was pre-write), but the
+    # region row IS persisted (per-loader atomicity, not cross-
+    # loader rollback).
     assert backend.feature.list_current_features(feature_type_slug="grid_cell") == []
     assert len(backend.feature.list_current_features(feature_type_slug="region")) == 1
