@@ -288,3 +288,133 @@ def test_orchestrator_loader_failure_marks_run_failed_and_skips_descendants(
     assert by_role["population"].status == "failed"
     assert by_role["population_per_sqkm"].status == "skipped"
     assert "upstream task" in (by_role["population_per_sqkm"].error or "")
+
+
+@pytest.mark.integration
+def test_dag_builder_resolves_upstream_loaders_via_registry(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """Regression: build_apply_dag must pass the loader registry to
+    topological_order, so callers can name only the leaf loader and
+    have its upstream chain expanded."""
+    from ghsci.orchestration import build_apply_dag
+    from ghsci.storage.ids import RunId
+
+    plan = build_apply_dag(
+        run_id=RunId(uuid4()),
+        loader_classes=[GhsPopLoader],  # leaf only
+        indicator_slugs=["population_per_sqkm"],
+    )
+    role_order = [cls.__loader_spec__.integration_role for cls in plan.loader_classes]
+    assert role_order == ["region", "grid_cells", "population"]
+
+
+@pytest.mark.integration
+def test_bulk_insert_tasks_validates_run_id_exists(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """Regression: tasks.run_id FK was dropped in migration 0002
+    (DuckDB v1.x UPDATE-on-FK-parent limitation); the app-layer
+    must validate that run_id exists before insert."""
+    from ghsci.storage.errors import NotFoundError
+    from ghsci.storage.ids import RunId, TaskId
+    from ghsci.storage.interfaces.task import TaskWrite
+
+    global_backend, _, _ = backends
+    bogus_run_id = RunId(uuid4())
+
+    with pytest.raises(NotFoundError, match="does not exist|not found"):
+        global_backend.task.bulk_insert_tasks(
+            [
+                TaskWrite(
+                    id=TaskId(uuid4()),
+                    run_id=bogus_run_id,
+                    kind="loader_step",
+                    node_ref="x.y.z",
+                )
+            ]
+        )
+
+
+@pytest.mark.integration
+def test_mark_task_running_rejects_non_ready_state_transition(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """Regression: state machine guard. Architecture lifecycle is
+    pending → ready → running → terminal; flipping a terminal task
+    back to running is a logic bug that should raise."""
+    from ghsci.storage.errors import PreconditionFailedError
+    from ghsci.storage.ids import TaskId
+    from ghsci.storage.interfaces.task import TaskWrite
+
+    global_backend, _, project_id = backends
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+    run = global_backend.run.open_run(
+        project_id=project_id,
+        config_snapshot_id=snap.id,
+        kind="apply",
+        intent_json={},
+        scenario_id=None,
+        created_by="test",
+        code_version="test",
+    )
+    tid = TaskId(uuid4())
+    global_backend.task.bulk_insert_tasks(
+        [
+            TaskWrite(
+                id=tid,
+                run_id=run.id,
+                kind="loader_step",
+                node_ref="x.y.z",
+                status="ready",
+            )
+        ]
+    )
+    from datetime import UTC
+    from datetime import datetime as dt
+
+    global_backend.task.mark_task_running(tid, started_at=dt.now(UTC))
+    global_backend.task.complete_task(tid, status="succeeded", completed_at=dt.now(UTC))
+    with pytest.raises(PreconditionFailedError, match="cannot transition"):
+        global_backend.task.mark_task_running(tid, started_at=dt.now(UTC))
+
+
+@pytest.mark.integration
+def test_list_for_run_preserves_insertion_order(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """Regression: tasks inserted in one batch must list in
+    insertion order. Earlier code shared a single created_at across
+    the batch, leaving order undefined."""
+    from ghsci.storage.ids import TaskId
+    from ghsci.storage.interfaces.task import TaskWrite
+
+    global_backend, _, project_id = backends
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+    run = global_backend.run.open_run(
+        project_id=project_id,
+        config_snapshot_id=snap.id,
+        kind="apply",
+        intent_json={},
+        scenario_id=None,
+        created_by="test",
+        code_version="test",
+    )
+    writes = [
+        TaskWrite(
+            id=TaskId(uuid4()),
+            run_id=run.id,
+            kind="loader_step",
+            node_ref=f"node.{i}",
+        )
+        for i in range(10)
+    ]
+    global_backend.task.bulk_insert_tasks(writes)
+    listed = global_backend.task.list_for_run(run.id)
+    assert [t.node_ref for t in listed] == [f"node.{i}" for i in range(10)]

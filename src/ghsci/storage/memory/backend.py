@@ -141,6 +141,9 @@ class MemoryBackend:
         self.project_config: Any = InMemoryProjectConfigRepository()
         self.run: Any = InMemoryRunRepository()
         self.task: Any = InMemoryTaskRepository()
+        # App-layer FK: tasks.run_id → runs.id (FK was dropped in
+        # migration 0002 for DuckDB; mirror the validation here).
+        self.task._bind_runs(self.run)  # noqa: SLF001
         self._project_backends: dict[ProjectId, MemoryProjectBackend] = {}
 
     def open_project_backend(self, project_id: ProjectId) -> MemoryProjectBackend:

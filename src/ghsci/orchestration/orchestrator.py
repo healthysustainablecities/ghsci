@@ -115,13 +115,6 @@ class Orchestrator:
             indicator_slugs=self._indicator_slugs,
         )
         self._global.task.bulk_insert_tasks(plan.tasks)
-
-        # Loader tasks have no incoming edges (or only intra-chain
-        # edges that resolve linearly); promote the first one to ready
-        # immediately so the persisted DAG matches the dispatch order.
-        if plan.loader_task_ids:
-            self._global.task.transition_ready(plan.loader_task_ids[:1])
-
         self._global.run.mark_run_running(run_row.id, started_at=datetime.now(UTC))
 
         terminal_status = self._dispatch(run_row.id, plan)

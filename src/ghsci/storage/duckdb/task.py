@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import duckdb
 
 from ghsci.storage.duckdb.transactions import atomic
-from ghsci.storage.errors import NotFoundError
+from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import (
     IndicatorResultSetId,
     IngestionRunId,
@@ -57,9 +57,27 @@ class DuckdbTaskRepository:
     def bulk_insert_tasks(self, tasks: list[TaskWrite]) -> list[TaskRow]:
         if not tasks:
             return []
-        now = datetime.now(UTC)
+        # App-layer FK: tasks.run_id → runs.id (FK was dropped in
+        # migration 0002 because DuckDB v1.x blocks UPDATEs on
+        # FK-referenced parents). Validate every distinct run_id
+        # before inserting; raise NotFoundError on miss to match
+        # the M4 indicator_result.feature_id pattern.
+        run_ids = {w.run_id for w in tasks}
         with atomic(self._con):
-            for w in tasks:
+            for rid in run_ids:
+                row = self._con.execute(
+                    "SELECT 1 FROM runs WHERE id = ?", [rid]
+                ).fetchone()
+                if row is None:
+                    raise NotFoundError(
+                        f"cannot insert tasks: run {rid} does not exist"
+                    )
+            base_time = datetime.now(UTC)
+            for seq, w in enumerate(tasks):
+                # Distinct created_at per row keeps list_for_run's
+                # ORDER BY created_at deterministic within a batch.
+                # 1 microsecond resolution accommodates 1M tasks/run;
+                # v1's largest run is ~30 tasks.
                 self._con.execute(
                     "INSERT INTO tasks "
                     "(id, run_id, kind, node_ref, depends_on_task_ids, status, "
@@ -72,7 +90,7 @@ class DuckdbTaskRepository:
                         w.node_ref,
                         json.dumps([str(d) for d in w.depends_on_task_ids]),
                         w.status,
-                        now,
+                        base_time + timedelta(microseconds=seq),
                     ],
                 )
         return [self.get(w.id) for w in tasks]
@@ -93,6 +111,15 @@ class DuckdbTaskRepository:
         return _row_from_tuple(row)
 
     def mark_task_running(self, task_id: TaskId, *, started_at: datetime) -> TaskRow:
+        # State-machine guard: only transition pending|ready → running.
+        # Re-running a terminal or already-running task is a logic bug
+        # the caller should see, not silently allow.
+        existing = self.get(task_id)
+        if existing.status not in ("pending", "ready"):
+            raise PreconditionFailedError(
+                f"task {task_id} cannot transition to running from "
+                f"{existing.status!r}; expected pending|ready"
+            )
         self._con.execute(
             "UPDATE tasks SET status = 'running', started_at = ? WHERE id = ?",
             [started_at, task_id],

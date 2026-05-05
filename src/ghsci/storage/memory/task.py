@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
-from ghsci.storage.errors import NotFoundError
+from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import (
     IndicatorResultSetId,
     IngestionRunId,
@@ -18,11 +19,24 @@ from ghsci.storage.interfaces.task import TaskRow, TaskStatus, TaskWrite
 class InMemoryTaskRepository:
     def __init__(self) -> None:
         self._rows: dict[TaskId, TaskRow] = {}
+        self._runs: Any = None  # bound by MemoryBackend wiring
+
+    def _bind_runs(self, runs: Any) -> None:
+        """Wired by ``MemoryBackend`` so ``bulk_insert_tasks`` can
+        validate ``run_id`` exists (app-layer FK; the SQL FK was
+        dropped in migration 0002 because DuckDB v1.x blocks UPDATE
+        on FK-referenced parents)."""
+        self._runs = runs
 
     def bulk_insert_tasks(self, tasks: list[TaskWrite]) -> list[TaskRow]:
+        if not tasks:
+            return []
+        if self._runs is not None:
+            for rid in {w.run_id for w in tasks}:
+                self._runs.get(rid)  # raises NotFoundError on miss
         out: list[TaskRow] = []
-        now = datetime.now(UTC)
-        for write in tasks:
+        base_time = datetime.now(UTC)
+        for seq, write in enumerate(tasks):
             row = TaskRow(
                 id=write.id,
                 run_id=write.run_id,
@@ -30,7 +44,7 @@ class InMemoryTaskRepository:
                 node_ref=write.node_ref,
                 depends_on_task_ids=list(write.depends_on_task_ids),
                 status=write.status,
-                created_at=now,
+                created_at=base_time + timedelta(microseconds=seq),
             )
             self._rows[write.id] = row
             out.append(row)
@@ -49,6 +63,11 @@ class InMemoryTaskRepository:
 
     def mark_task_running(self, task_id: TaskId, *, started_at: datetime) -> TaskRow:
         row = self.get(task_id)
+        if row.status not in ("pending", "ready"):
+            raise PreconditionFailedError(
+                f"task {task_id} cannot transition to running from "
+                f"{row.status!r}; expected pending|ready"
+            )
         new = row.model_copy(update={"status": "running", "started_at": started_at})
         self._rows[task_id] = new
         return new
