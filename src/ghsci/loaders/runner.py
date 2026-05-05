@@ -1,0 +1,373 @@
+"""Loader runner.
+
+Per ``docs/architecture/05_DATA_PIPELINE.md`` "Loader contract": the
+runner instantiates a loader, invokes its declared transformation
+steps in order, and applies any ``CuratedWriteBatch`` atomically to
+the project's per-project DB via ``apply_curated_write_batch``.
+
+Slice 2 ships the **derived-loader** path end-to-end: a loader with
+``provider="derived"`` declares ``derive(ctx, upstreams)
+-> CuratedWriteBatch`` and the runner invokes it with the upstream
+results dict. External-fetch loaders (``raw_fetch`` →
+``standardize_*`` → ``to_curated``) get a stubbed path here that
+slice 5 fills in when ``GhsPopLoader`` lands; until then the runner
+raises ``NotImplementedError`` if asked to run an external loader.
+
+Per-step ingestion_run lifecycle (one ``catalog.ingestion_run`` row
+per ``transformation_step``, with idempotency-key idempotency) is
+also a slice-5 follow-up — slice 2 emits one ingestion_run per
+loader invocation as a working approximation.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict
+
+from ghsci.loaders.dag import topological_order
+from ghsci.loaders.decorator import LoaderSpec
+from ghsci.loaders.registry import LoaderRegistry, LoaderRegistryError
+from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    DataSourceId,
+    IngestionRunId,
+    ProjectId,
+    RunId,
+)
+
+
+class LoaderRunResult(BaseModel):
+    """Per-loader outcome of one runner invocation.
+
+    Pydantic-modeled per the codebase's "typed everywhere" posture
+    (see CLAUDE.md "Implementation posture"). ``applied`` carries
+    backend-typed row objects; we use ``arbitrary_types_allowed``
+    + ``frozen`` so callers can rely on immutability without
+    Pydantic reflecting over the row models.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True, arbitrary_types_allowed=True)
+
+    loader_cls: type
+    spec: LoaderSpec
+    ingestion_run_id: IngestionRunId
+    batch: CuratedWriteBatch
+    applied: dict[str, list[Any]]
+
+
+class LoaderRunner:
+    """Runs a topo-ordered chain of loaders against a project backend.
+
+    The runner is stateful per project apply: it accumulates upstream
+    results in memory so each derived loader's ``derive`` method
+    receives a ``upstreams`` dict keyed by ``integration_role``.
+    """
+
+    def __init__(
+        self,
+        *,
+        project_backend: Any,
+        project_id: ProjectId,
+        config_snapshot_id: ConfigSnapshotId,
+        orchestrator_run_id: RunId,
+        scratch_dir: Path,
+        code_version: str = "v1",
+        registry: LoaderRegistry | None = None,
+    ) -> None:
+        self._backend = project_backend
+        self._project_id = project_id
+        self._config_snapshot_id = config_snapshot_id
+        self._orchestrator_run_id = orchestrator_run_id
+        self._scratch_dir = scratch_dir
+        self._code_version = code_version
+        self._registry = registry
+
+    def run(
+        self,
+        loaders: list[type],
+        *,
+        sources: dict[str, DataSourceId] | None = None,
+        params_by_role: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, LoaderRunResult]:
+        """Run ``loaders`` in topological order; return results keyed by
+        ``integration_role``.
+
+        ``sources`` maps integration_role → already-registered
+        ``DataSourceId``. Required for any loader that writes to
+        ``catalog.data_source`` rows; if a role is missing the runner
+        raises before invoking the loader.
+
+        ``params_by_role`` maps integration_role → loader params dict
+        (the value lands on ``LoaderContext.params``). When the
+        loader declares a ``parameters`` Pydantic model on its
+        ``LoaderSpec``, the runner validates the params against it
+        and raises if validation fails (decorator-time-only typing
+        is insufficient — values come from project config at
+        runtime). When no params dict is supplied for a role, the
+        loader receives an empty params dict.
+        """
+        sources = dict(sources or {})
+        params_by_role = dict(params_by_role or {})
+        ordered = topological_order(loaders, registry=self._registry)
+        results: dict[str, LoaderRunResult] = {}
+        for cls in ordered:
+            spec: LoaderSpec = cls.__loader_spec__  # type: ignore[attr-defined]
+            source_id = sources.get(spec.integration_role)
+            if source_id is None:
+                raise LoaderRegistryError(
+                    f"loader {spec.integration_role!r} requires a "
+                    "registered data_source; none provided in sources",
+                )
+
+            # Validate params BEFORE opening an ingestion_run so a
+            # malformed config doesn't leave an orphan 'running' row
+            # behind. The fail-fast posture matches
+            # 09_INDICATOR_LIFECYCLE.md "Validation surfaces": surface 1
+            # (decorator) catches type errors at import; this runner-
+            # level check is surface 2 (sync/plan-time equivalent).
+            params = self._validate_params(
+                spec, params_by_role.get(spec.integration_role, {})
+            )
+
+            ingestion_run = self._open_ingestion_run(spec=spec, source_id=source_id)
+            ctx = self._build_context(
+                spec=spec,
+                source_id=source_id,
+                ingestion_run_id=ingestion_run.id,
+                params=params,
+            )
+
+            try:
+                batch = self._invoke_loader(cls, spec, ctx, results)
+                self._evaluate_expectations(spec, batch, ingestion_run.id)
+                applied = self._backend.apply_curated_write_batch(batch)
+                self._complete_ingestion_run(ingestion_run.id, status="succeeded")
+            except Exception:
+                self._complete_ingestion_run(ingestion_run.id, status="failed")
+                raise
+
+            results[spec.integration_role] = LoaderRunResult(
+                loader_cls=cls,
+                spec=spec,
+                ingestion_run_id=ingestion_run.id,
+                batch=batch,
+                applied=applied,
+            )
+        return results
+
+    # ---- internals --------------------------------------------------
+
+    def _open_ingestion_run(self, *, spec: LoaderSpec, source_id: DataSourceId) -> Any:
+        # One ingestion_run per loader invocation in slice 2; slice 5
+        # refines this to one per transformation_step.
+        idempotency_key = f"{spec.integration_role}:{uuid4().hex}"
+        return self._backend.ingestion_run.start_ingestion_run(
+            source_id=source_id,
+            orchestrator="loader_runner",
+            orchestrator_run_id=self._orchestrator_run_id,
+            transformation_step="|".join(spec.transformation_steps),
+            code_version=self._code_version,
+            idempotency_key=idempotency_key,
+            source_content_sha256=None,
+            parameters_json={},
+            config_snapshot_id=self._config_snapshot_id,
+        )
+
+    def _complete_ingestion_run(self, run_id: IngestionRunId, *, status: str) -> None:
+        self._backend.ingestion_run.complete_ingestion_run(
+            run_id,
+            status=status,
+            completed_at=datetime.now(UTC),
+        )
+
+    def _evaluate_expectations(
+        self,
+        spec: LoaderSpec,
+        batch: CuratedWriteBatch,
+        ingestion_run_id: IngestionRunId,
+    ) -> None:
+        """Suite-level validation gate per ``05_DATA_PIPELINE.md``
+        "Validation gate". When the loader declares an
+        ``expectation_set``, count the produced rows against the
+        declared minimums; on a violation, raise
+        ``ExpectationSuiteFailed`` with a context dict that surfaces
+        the offending counts.
+
+        v1 ships suite-level checks only; per-record quarantine
+        routing is the loader's responsibility (the loader catches
+        bad-record errors, builds ``QuarantineWrite`` rows, and
+        calls the project backend's ``ingestion_quarantine``
+        repository directly inside its ``derive`` / ``to_curated``
+        method). Slice 7 adds the write surface; loader-side
+        per-record routing is layered in as each loader needs it
+        (slice 5's ``GhsPopLoader`` skip-on-unknown-cell-ref is the
+        first candidate).
+        """
+        from ghsci.storage.errors import ExpectationSuiteFailed
+
+        if spec.expectation_set is None:
+            return
+        try:
+            expectations = spec.expectation_set()
+        except Exception:
+            # Loader bug — the expectation_set must be constructible
+            # with no required arguments. Surface as a definition
+            # error rather than a run-time gate trip.
+            raise
+
+        violations: list[str] = []
+        if len(batch.features) < expectations.expected_min_features:
+            violations.append(
+                f"features: got {len(batch.features)}, expected_min "
+                f"{expectations.expected_min_features}"
+            )
+        if len(batch.observations) < expectations.expected_min_observations:
+            violations.append(
+                f"observations: got {len(batch.observations)}, "
+                f"expected_min {expectations.expected_min_observations}"
+            )
+        if len(batch.relationships) < expectations.expected_min_relationships:
+            violations.append(
+                f"relationships: got {len(batch.relationships)}, "
+                f"expected_min {expectations.expected_min_relationships}"
+            )
+        if violations:
+            raise ExpectationSuiteFailed(
+                f"loader {spec.integration_role!r} expectation suite "
+                f"failed: {'; '.join(violations)}",
+                context={
+                    "integration_role": spec.integration_role,
+                    "ingestion_run_id": str(ingestion_run_id),
+                    "violations": violations,
+                },
+            )
+
+    def _validate_params(
+        self, spec: LoaderSpec, raw_params: dict[str, Any]
+    ) -> dict[str, Any]:
+        """If the spec declares a parameters_model, validate against
+        it and return the model_dump; otherwise return the raw dict
+        unchanged (loaders without typed params still get whatever
+        the caller passed)."""
+        if spec.parameters_model is None:
+            return dict(raw_params)
+        from pydantic import ValidationError
+
+        try:
+            model = spec.parameters_model.model_validate(raw_params)
+        except ValidationError as exc:
+            raise LoaderRegistryError(
+                f"loader {spec.integration_role!r} params failed validation: "
+                f"{exc.errors()[0]['msg'] if exc.errors() else 'invalid'}"
+            ) from exc
+        return model.model_dump(mode="json")
+
+    def _build_context(
+        self,
+        *,
+        spec: LoaderSpec,
+        source_id: DataSourceId,
+        ingestion_run_id: IngestionRunId,
+        params: dict[str, Any],
+    ) -> LoaderContext:
+        role_dir = self._scratch_dir / spec.integration_role
+        return LoaderContext(
+            project_id=self._project_id,
+            source_id=source_id,
+            ingestion_run_id=ingestion_run_id,
+            config_snapshot_id=self._config_snapshot_id,
+            scenario_id=None,
+            raw_dir=role_dir / "raw",
+            standardized_dir=role_dir / "standardized",
+            work_dir=role_dir / "work",
+            params=dict(params),
+            started_at=datetime.now(UTC),
+        )
+
+    def _invoke_loader(
+        self,
+        cls: type,
+        spec: LoaderSpec,
+        ctx: LoaderContext,
+        results: dict[str, LoaderRunResult],
+    ) -> CuratedWriteBatch:
+        """Construct the loader instance and dispatch on provider.
+
+        Two paths:
+
+        * **Derived** (``provider="derived"``) — calls
+          ``loader.derive(ctx, upstreams) -> CuratedWriteBatch``.
+        * **External-fetch** (any other provider) — calls
+          ``loader.fetch_raw(ctx) -> RawAsset`` →
+          ``loader.standardize(ctx, raw) -> StandardizedAsset`` →
+          ``loader.to_curated(ctx, std, upstreams) -> CuratedWriteBatch``.
+          Each step is an in-process Python call; per-step
+          ``ingestion_run`` lifecycle (architecture's "one
+          ingestion_run per transformation_step") is a slice-5.x
+          follow-up — for now the whole chain runs under the loader's
+          single ingestion_run.
+
+        Both paths receive ``upstreams`` (the dict of prior loaders'
+        results, keyed by ``integration_role``).
+        """
+        instance = cls()
+        upstreams = {role: results[role] for role in spec.upstream_loaders}
+        if spec.provider == "derived":
+            derive = getattr(instance, "derive", None)
+            if derive is None:
+                raise LoaderRegistryError(
+                    f"derived loader {spec.integration_role!r} must "
+                    "expose a derive(ctx, upstreams) method"
+                )
+            batch = derive(ctx, upstreams)
+        else:
+            batch = self._invoke_external(instance, spec, ctx, upstreams)
+        if not isinstance(batch, CuratedWriteBatch):
+            raise LoaderRegistryError(
+                f"{cls.__name__} loader must return a CuratedWriteBatch; "
+                f"got {type(batch).__name__}"
+            )
+        return batch
+
+    def _invoke_external(
+        self,
+        instance: Any,
+        spec: LoaderSpec,
+        ctx: LoaderContext,
+        upstreams: dict[str, LoaderRunResult],
+    ) -> CuratedWriteBatch:
+        """External-fetch chain: fetch_raw → standardize → to_curated."""
+        # Materialize the role-scoped scratch dirs lazily so loaders
+        # that don't actually use them don't pay for fs ops.
+        ctx.raw_dir.mkdir(parents=True, exist_ok=True)
+        ctx.standardized_dir.mkdir(parents=True, exist_ok=True)
+        ctx.work_dir.mkdir(parents=True, exist_ok=True)
+
+        fetch_raw = getattr(instance, "fetch_raw", None)
+        standardize = getattr(instance, "standardize", None)
+        to_curated = getattr(instance, "to_curated", None)
+        if fetch_raw is None or standardize is None or to_curated is None:
+            raise LoaderRegistryError(
+                f"external-fetch loader {spec.integration_role!r} "
+                "must expose fetch_raw, standardize, and to_curated "
+                "methods"
+            )
+
+        raw_asset = fetch_raw(ctx)
+        std_asset = standardize(ctx, raw_asset)
+        result = to_curated(ctx, std_asset, upstreams)
+        if not isinstance(result, CuratedWriteBatch):
+            raise LoaderRegistryError(
+                f"external-fetch loader {spec.integration_role!r} "
+                "to_curated() must return a CuratedWriteBatch; "
+                f"got {type(result).__name__}"
+            )
+        return result
+
+
+__all__ = ["LoaderRunResult", "LoaderRunner"]

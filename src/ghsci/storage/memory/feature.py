@@ -40,10 +40,27 @@ class InMemoryFeatureRepository:
     def bulk_insert_features(
         self, features: Iterable[FeatureWrite]
     ) -> list[FeatureRow]:
+        writes = list(features)
+        # Caller-provided ids must be unique within a batch (parity
+        # with the DuckDB adapter, where DuckDB's PK constraint
+        # would reject mid-batch — the front-loaded check turns that
+        # into a clean PreconditionFailedError).
+        provided = [w.id for w in writes if w.id is not None]
+        if provided and len(set(provided)) != len(provided):
+            from collections import Counter
+
+            from ghsci.storage.errors import PreconditionFailedError
+
+            dups = [k for k, v in Counter(provided).items() if v > 1]
+            raise PreconditionFailedError(
+                f"FeatureWrite batch has duplicate caller-provided ids: "
+                f"{[str(d) for d in dups]!r}",
+            )
+
         inserted: list[FeatureRow] = []
         now = datetime.now(UTC)
 
-        for write in features:
+        for write in writes:
             identity = self._identity(write)
 
             # Retire any existing current row with the same identity.
@@ -58,7 +75,7 @@ class InMemoryFeatureRepository:
                     )
 
             new_row = FeatureRow(
-                id=FeatureId(uuid4()),
+                id=write.id if write.id is not None else FeatureId(uuid4()),
                 feature_type_id=write.feature_type_id,
                 type_slug=write.type_slug,
                 source_id=write.source_id,

@@ -1,0 +1,198 @@
+"""Indicator IDL — Pydantic v2 single source of truth.
+
+Per ``docs/architecture/08_INDICATOR_AUTHORING.md`` "Indicator IDL":
+every typed surface (``Input`` discriminated union, parameters
+schema, result row, context) is a Pydantic v2 model. The catalog's
+JSON Schema columns are *generated* from these models;
+hand-written JSON Schema is forbidden.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    FeatureId,
+    IndicatorResultSetId,
+    ProjectId,
+    ScenarioId,
+    TaskId,
+)
+from ghsci.storage.interfaces.observation import QualityFlag, ValueType
+
+# ---- Input discriminated union --------------------------------------
+
+
+class _InputCommon(BaseModel):
+    """Fields shared by every input kind."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    required: bool = True
+    cardinality: Literal["one", "many"] = "many"
+    filters: dict[str, Any] = {}
+    grouped_by: str | None = None
+    """Cross-grain aggregation hint (transitive containment only).
+    Per ``08_INDICATOR_AUTHORING.md`` "Scope of grouped_by"; only
+    meaningful on ``ObservationInput`` / ``IndicatorResultInput``."""
+
+
+class FeatureInput(_InputCommon):
+    """Kernel needs spatial objects of a given feature type."""
+
+    input_kind: Literal["feature"] = "feature"
+    feature_type_slug: str
+
+
+class ObservationInput(_InputCommon):
+    """Kernel needs measured/derived attribute values about features."""
+
+    input_kind: Literal["observation"] = "observation"
+    attribute_key: str
+    feature_type_slug: str | None = None
+
+
+class IndicatorResultInput(_InputCommon):
+    """Kernel composes another indicator's results (composites)."""
+
+    input_kind: Literal["indicator_result"] = "indicator_result"
+    dependency_indicator_slug: str
+    weight: float | None = None
+
+
+class AssetInput(_InputCommon):
+    """Kernel needs to read a registered file asset directly."""
+
+    input_kind: Literal["asset"] = "asset"
+    asset_role: str
+    format: str | None = None
+
+
+class ParameterInput(_InputCommon):
+    """Parameter that is logically an input rather than a tuning knob."""
+
+    input_kind: Literal["parameter"] = "parameter"
+    parameter_key: str
+
+
+# Discriminated union over ``input_kind``. Pydantic resolves the
+# concrete subtype via the literal field tag.
+InputBase = Annotated[
+    FeatureInput
+    | ObservationInput
+    | IndicatorResultInput
+    | AssetInput
+    | ParameterInput,
+    Field(discriminator="input_kind"),
+]
+
+
+# ---- IndicatorContext (passed to the kernel) ------------------------
+
+
+class IndicatorContext(BaseModel):
+    """Per ``10_INDICATOR_EXECUTION.md`` "Context shape".
+
+    The kernel receives this; it does NOT receive repository ports or
+    backend-specific objects. Anything durable goes through the
+    worker.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True, arbitrary_types_allowed=True)
+
+    project_id: ProjectId
+    task_id: TaskId
+    result_set_id: IndicatorResultSetId
+    indicator_slug: str
+    code_version: str
+    config_snapshot_id: ConfigSnapshotId
+    scenario_id: ScenarioId | None = None
+    work_dir: Path
+    artifacts_dir: Path
+
+
+# ---- Kernel-yielded result row --------------------------------------
+
+
+class IndicatorResultRow(BaseModel):
+    """Kernel-shape result row.
+
+    Per ``10_INDICATOR_EXECUTION.md`` "Compute kernel contract": the
+    kernel yields ``Iterable[IndicatorResultRow]``; the worker
+    translates the single ``value`` into the correct
+    ``value_numeric`` / ``value_text`` / ``value_json`` column on
+    ``curated.indicator_result`` based on the indicator's declared
+    ``value_type``.
+
+    NB: this model is **distinct** from
+    ``ghsci.storage.interfaces.indicator_result.IndicatorResultRow``,
+    which carries the persisted shape (with the value-column-union
+    invariant). They share a name across layers per the architecture
+    docs but cross-layer imports are not legal.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    feature_id: FeatureId
+    value: float | int | bool | str | dict[str, Any] | list[Any] | None
+    quality_flag: QualityFlag = "ok"
+    confidence: float | None = None
+    lineage_json: dict[str, Any] = {}
+
+    @model_validator(mode="after")
+    def _value_or_null_quality(self) -> IndicatorResultRow:
+        """Quality flag ``null`` is the only path that allows
+        ``value=None``. The worker enforces the value-column-union
+        invariant when persisting; this guard catches the most
+        common authoring bug at the IDL boundary."""
+        if self.value is None and self.quality_flag != "null":
+            raise ValueError(
+                "value=None requires quality_flag='null' "
+                "(the no-value sentinel); otherwise populate value"
+            )
+        return self
+
+
+# Kernel-yielded result rows must be distinguishable from the
+# storage-shape ``IndicatorResultRow``. Kernel code imports from
+# ``ghsci.indicators``; storage code imports from
+# ``ghsci.storage.interfaces.indicator_result``. Cross-layer mixing
+# is rejected by code review (no test enforces it because the import
+# graphs don't naturally intersect).
+
+
+# ---- Helpers --------------------------------------------------------
+
+
+_VALUE_TYPE_TO_PY: dict[ValueType, tuple[type, ...]] = {
+    "numeric": (float, int),
+    "integer": (int,),
+    "boolean": (bool,),
+    "text": (str,),
+    "categorical": (str,),
+    "object": (dict,),
+    "array": (list,),
+}
+
+
+def value_type_python_types(value_type: ValueType) -> tuple[type, ...]:
+    """Return the Python types accepted for a given declared
+    ``value_type``. Used by sync-time IDL coherence checks."""
+    return _VALUE_TYPE_TO_PY[value_type]
+
+
+__all__ = [
+    "AssetInput",
+    "FeatureInput",
+    "IndicatorContext",
+    "IndicatorResultInput",
+    "IndicatorResultRow",
+    "InputBase",
+    "ObservationInput",
+    "ParameterInput",
+    "value_type_python_types",
+]

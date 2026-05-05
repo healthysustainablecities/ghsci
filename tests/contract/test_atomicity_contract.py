@@ -539,6 +539,171 @@ def test_closure_cross_product_retires_on_edge_removal(
 
 
 @pytest.mark.contract
+def test_nested_atomic_rolls_back_outer_on_inner_raise(
+    project_backend: tuple[Any, str],
+) -> None:
+    """Reentrant atomic(): an exception inside an inner atomic() block
+    must propagate and roll back the OUTER transaction's writes too.
+
+    Regression for the slice-2 reentrancy capability — previously
+    atomic() was "must not nest"; now nesting is supported, so a
+    failing inner block must still rollback everything since the
+    outer enter."""
+    backend, kind = project_backend
+    if kind == "memory":
+        pytest.skip("rollback semantics are duckdb-specific")
+
+    from ghsci.storage.duckdb.transactions import atomic
+
+    ftype, src, run = _seed_ftype_src(backend)
+    [seed] = backend.feature.bulk_insert_features([_feat(ftype, src, run, ref="a")])
+    assert seed.is_current is True
+
+    con = backend.feature._con  # noqa: SLF001 — atomic primitive testing
+
+    with pytest.raises(duckdb.Error):
+        with atomic(con):
+            # Outer transaction: inserts a fresh row directly.
+            con.execute(
+                "INSERT INTO curated.feature ("
+                " id, feature_type_id, type_slug, source_id, ingestion_run_id, "
+                " geometry, source_record_ref, attributes_json, valid_from, "
+                " is_current, created_at) "
+                "VALUES (gen_random_uuid(), ?, 'cell', ?, ?, "
+                "        ST_GeomFromHEXWKB(?), 'inside_outer', '{}', "
+                "        CURRENT_TIMESTAMP, TRUE, CURRENT_TIMESTAMP)",
+                [str(ftype), str(src), str(run), _POLY_WKB_HEX],
+            )
+            # Nested inner atomic — the body raises a constraint error.
+            with atomic(con):
+                con.execute(
+                    "INSERT INTO curated.feature ("
+                    " id, feature_type_id, type_slug, source_id, "
+                    " ingestion_run_id, geometry, source_record_ref, "
+                    " attributes_json, valid_from, is_current, created_at) "
+                    "VALUES (gen_random_uuid(), ?, 'cell', ?, ?, "
+                    "        ST_GeomFromHEXWKB(?), 'inside_inner', '{}', "
+                    "        CURRENT_TIMESTAMP, TRUE, CURRENT_TIMESTAMP)",
+                    [str(ftype), str(src), str(run), "00"],  # bad WKB
+                )
+
+    # The seed row from before the outer atomic survives. The outer
+    # row written before the inner-raise must NOT survive.
+    listed = backend.feature.list_current_features()
+    assert {r.source_record_ref for r in listed} == {"a"}
+
+
+@pytest.mark.contract
+def test_apply_curated_write_batch_atomic_across_lists(
+    project_backend: tuple[Any, str],
+) -> None:
+    """apply_curated_write_batch wraps features+observations+
+    relationships in one outer atomic on DuckDB; a failure in the
+    relationships pass must roll back the features and observations
+    that landed earlier in the batch."""
+    backend, kind = project_backend
+    if kind == "memory":
+        pytest.skip(
+            "memory backend has no transactional rollback — "
+            "the asymmetry is documented in src/ghsci/storage/memory/"
+            "__init__.py"
+        )
+
+    from ghsci.loaders.types import CuratedWriteBatch
+    from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
+
+    ftype, src, run = _seed_ftype_src(backend)
+    feat_a = _feat(ftype, src, run, ref="a")
+    feat_b = _feat(ftype, src, run, ref="b")
+    # Cycle-attempting self-loop on relationship triggers a runtime
+    # validation error in the relationship repo; the outer atomic
+    # block rolls back the features that were written earlier.
+    bogus_id = uuid4()
+    bad_rel = RelationshipWrite(
+        parent_feature_id=FeatureId(bogus_id),
+        child_feature_id=FeatureId(bogus_id),
+        relationship_kind="spatial_containment",
+        derived_from_ingestion_run_id=run,
+        valid_from=datetime.now(UTC),
+    )
+
+    batch = CuratedWriteBatch(
+        features=[feat_a, feat_b],
+        observations=[],
+        relationships=[bad_rel],
+    )
+    with pytest.raises(CycleDetectedError):
+        backend.apply_curated_write_batch(batch)
+
+    # Neither feat_a nor feat_b should be visible — the whole batch
+    # rolled back.
+    listed = backend.feature.list_current_features()
+    assert listed == []
+
+
+@pytest.mark.contract
+def test_relationship_rejects_unknown_feature_id(
+    project_backend: tuple[Any, str],
+) -> None:
+    """``bulk_upsert_current_relationships`` mirrors
+    ``write_indicator_results``: parent/child feature_ids must exist
+    in curated.feature. The SQL FK was dropped (DuckDB v1.x
+    UPDATE-on-FK-referenced-parent blocker, migration 0003); both
+    backends enforce the integrity at the application layer."""
+    from ghsci.storage.errors import NotFoundError
+    from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
+
+    backend, _ = project_backend
+    ftype, src, run = _seed_ftype_src(backend)
+    [feat] = backend.feature.bulk_insert_features([_feat(ftype, src, run)])
+
+    # parent exists; child is a fresh (unknown) UUID.
+    bogus = FeatureId(uuid4())
+    bad = RelationshipWrite(
+        parent_feature_id=feat.id,
+        child_feature_id=bogus,
+        relationship_kind="spatial_containment",
+        derived_from_ingestion_run_id=run,
+        valid_from=datetime.now(UTC),
+    )
+    with pytest.raises(NotFoundError, match="unknown feature_id"):
+        backend.feature_relationship.bulk_upsert_current_relationships([bad])
+
+    # No relationship landed.
+    children = backend.feature_relationship.list_children_of(
+        feat.id, relationship_kind="spatial_containment"
+    )
+    assert children == []
+
+
+@pytest.mark.contract
+def test_feature_bulk_insert_rejects_duplicate_caller_ids(
+    project_backend: tuple[Any, str],
+) -> None:
+    """A caller-provided FeatureWrite.id must be unique within one
+    batch. DuckDB would reject mid-batch with a PK ConstraintException
+    (already after some rows retired); memory would silently
+    overwrite. Both backends now front-load the duplicate check and
+    raise PreconditionFailedError before any state mutation."""
+    from ghsci.storage.errors import PreconditionFailedError
+
+    backend, _ = project_backend
+    ftype, src, run = _seed_ftype_src(backend)
+
+    duplicate_id = FeatureId(uuid4())
+    a = _feat(ftype, src, run, ref="a")
+    b = _feat(ftype, src, run, ref="b")
+    a_with_id = a.model_copy(update={"id": duplicate_id})
+    b_with_id = b.model_copy(update={"id": duplicate_id})
+
+    with pytest.raises(PreconditionFailedError, match="duplicate"):
+        backend.feature.bulk_insert_features([a_with_id, b_with_id])
+
+    # No features landed (front-loaded check before any retire/insert).
+    assert backend.feature.list_current_features() == []
+
+
+@pytest.mark.contract
 def test_indicator_results_reject_unknown_feature_id(
     project_backend: tuple[Any, str],
 ) -> None:

@@ -95,6 +95,23 @@ class DuckdbFeatureRepository:
         if not writes:
             return []
 
+        # Caller-provided ids must be unique within a batch — DuckDB
+        # rejects duplicate PKs with a ConstraintException, but the
+        # error point is mid-loop after some rows have been retired.
+        # Front-load the check so the user gets a clean error
+        # instead of a partial-batch rollback.
+        provided = [w.id for w in writes if w.id is not None]
+        if provided and len(set(provided)) != len(provided):
+            from collections import Counter
+
+            from ghsci.storage.errors import PreconditionFailedError
+
+            dups = [k for k, v in Counter(provided).items() if v > 1]
+            raise PreconditionFailedError(
+                f"FeatureWrite batch has duplicate caller-provided ids: "
+                f"{[str(d) for d in dups]!r}",
+            )
+
         now = datetime.now(UTC)
         new_ids: list[str] = []
 
@@ -113,7 +130,10 @@ class DuckdbFeatureRepository:
                     ],
                 )
 
-                new_id = uuid4()
+                # Honor caller-provided id when present (the loader-
+                # batch pattern; see FeatureWrite docstring); otherwise
+                # generate fresh.
+                new_id = write.id if write.id is not None else uuid4()
                 new_ids.append(str(new_id))
                 self._con.execute(
                     "INSERT INTO curated.feature ("
