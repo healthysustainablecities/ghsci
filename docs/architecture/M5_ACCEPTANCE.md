@@ -42,18 +42,18 @@ All M6 territory. M5 ships the underlying loader-runner + indicator-worker chain
 
 | # | Claim | Status | Where it lands |
 |---|---|---|---|
-| 13 | End-to-end apply (POST /api/v1/projects/{id}/apply → run_id) | **deferred** | M6 |
-| 14 | Task DAG construction visible at GET /runs/{id}/tasks | **deferred** | M6 |
-| 15 | Resume after partial failure (kill -9 mid-apply) | **deferred** | M6 (one of the 5 mandatory drills before merging M6's cutover PR) |
-| 16 | Cancellation transitions tasks within ≤ 10s | **deferred** | M6 |
-| 17 | OpenLineage emission (run + task level) | **deferred** | M6 |
+| 13 | End-to-end apply (POST /api/v1/projects/{id}/apply → run_id) | **closed in M6** | see `M6_ACCEPTANCE.md` |
+| 14 | Task DAG construction visible at GET /runs/{id}/tasks | **closed in M6** | see `M6_ACCEPTANCE.md` |
+| 15 | Resume after partial failure (kill -9 mid-apply) | **closed in M6** | see `M6_ACCEPTANCE.md` |
+| 16 | Cancellation transitions tasks within ≤ 10s | **closed in M6** | see `M6_ACCEPTANCE.md` |
+| 17 | OpenLineage emission (run + task level) | **closed in M6 (run-level)** | see `M6_ACCEPTANCE.md` |
 
 ## Scenario claims
 
 | # | Claim | Status | Evidence |
 |---|---|---|---|
 | 18 | Scenario apply with population override | **partial** | M4 slice 6 ships scenario overlay reads on Feature/Observation/FeatureRelationship; the apply path that exercises them via `IndicatorWorker.run_indicator(scenario_id=…)` works (`scenario_id` flows through). The end-to-end "define a scenario, apply, see different cells" test lives in M6's apply-path acceptance |
-| 19 | Comparison endpoint | **deferred** | M6 (API surface) — `serving.indicator_result_compare_v` exists in M4; HTTP wrapper is M6 |
+| 19 | Comparison endpoint | **closed in M6** | see `M6_ACCEPTANCE.md` |
 | 20 | Scenario duplicate-run guard | **passing** | M4 slice 7 + slice 6 worker — the guard's composite key includes `scenario_id` |
 | 21 | Baseline reuse under scenario (only changed inputs invalidate fingerprints) | **passing (slice 7 fingerprint)** | The fingerprint composition includes `ingestion_run.id` per resolved row; identical baselines + scenario-only changes reuse correctly |
 
