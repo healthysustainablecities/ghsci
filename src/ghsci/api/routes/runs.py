@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import queue
 from collections import Counter
 from collections.abc import AsyncIterator
 from datetime import datetime
@@ -251,10 +250,10 @@ async def stream_events(run_id: UUID, request: Request) -> StreamingResponse:
     # clean problem+json, doesn't get wrapped in SSE noise.
     backend.run.get(rid)
 
-    sq = bus.subscribe(rid)
+    loop = asyncio.get_running_loop()
+    sq = bus.subscribe(rid, loop)
 
     async def gen() -> AsyncIterator[bytes]:
-        loop = asyncio.get_running_loop()
         try:
             run = backend.run.get(rid)
             tasks = backend.task.list_for_run(rid)
@@ -273,11 +272,14 @@ async def stream_events(run_id: UUID, request: Request) -> StreamingResponse:
             while True:
                 if await request.is_disconnected():
                     return
+                # Native asyncio await — does NOT block an executor
+                # thread. Codex M6 review #4 caught the prior impl
+                # parking on ``run_in_executor(sq.get, ...)`` which
+                # competed with orchestrator dispatch for the
+                # default thread pool.
                 try:
-                    payload = await loop.run_in_executor(
-                        None, sq.get, True, _HEARTBEAT_S
-                    )
-                except queue.Empty:
+                    payload = await asyncio.wait_for(sq.get(), timeout=_HEARTBEAT_S)
+                except TimeoutError:
                     yield b": heartbeat\n\n"
                     continue
                 event_name = payload.get("event", "task_status")

@@ -24,7 +24,8 @@ asyncio.Queue cross-thread footgun.
 
 from __future__ import annotations
 
-import queue
+import asyncio
+import logging
 import threading
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -39,6 +40,8 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.run import RunStatus
 from ghsci.storage.interfaces.task import TaskKind, TaskStatus
+
+_log = logging.getLogger("ghsci.orchestration.events")
 
 EventName = Literal["run_status", "task_status", "expectation_summary"]
 
@@ -78,6 +81,25 @@ class CancellationRequested(Exception):
     to ``cancelled`` status."""
 
 
+class _Subscriber:
+    """One SSE consumer's queue + the asyncio loop it runs on.
+
+    ``publish`` is called from the dispatch THREAD (via
+    ``run_in_executor``); the queue is drained by an ASYNC handler.
+    Bridging across the thread boundary uses
+    ``loop.call_soon_threadsafe`` to schedule a ``put_nowait`` on
+    the queue's owning loop — never blocks a thread, never hands
+    cross-thread access to ``asyncio.Queue`` directly (which would
+    be unsafe). Codex M6 review #4 caught the prior implementation
+    blocking dispatch threads on idle SSE clients."""
+
+    __slots__ = ("loop", "queue")
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self.loop = loop
+        self.queue: asyncio.Queue[Any] = asyncio.Queue()
+
+
 class OrchestrationEventBus:
     """Process-singleton pub/sub keyed by ``run_id`` + per-run
     cancellation flags.
@@ -86,37 +108,62 @@ class OrchestrationEventBus:
     is constructed per-test (test harness). The Orchestrator takes
     it as a constructor argument and uses it to publish + check
     cancellation; the API endpoints subscribe + request cancel.
+
+    Cross-thread bridging (M6 slice 5.x): publishers run from
+    the orchestrator's dispatch thread, subscribers from the
+    asyncio event loop serving SSE. Each subscriber records its
+    owning loop so ``publish`` can use
+    ``loop.call_soon_threadsafe`` to schedule a non-blocking
+    ``put_nowait`` instead of having SSE handlers block executor
+    threads on ``queue.get()`` (which competes with dispatch for
+    the default thread pool).
     """
 
     def __init__(self) -> None:
-        self._subs: dict[RunId, list[queue.SimpleQueue[Any]]] = {}
+        self._subs: dict[RunId, list[_Subscriber]] = {}
         self._cancellation: dict[RunId, threading.Event] = {}
         self._lock = threading.Lock()
 
-    def subscribe(self, run_id: RunId) -> queue.SimpleQueue[Any]:
-        """Return a fresh per-subscriber queue. Caller must
-        ``unsubscribe`` to free the slot when their stream ends."""
-        sq: queue.SimpleQueue[Any] = queue.SimpleQueue()
+    def subscribe(
+        self, run_id: RunId, loop: asyncio.AbstractEventLoop
+    ) -> asyncio.Queue[Any]:
+        """Return an asyncio.Queue this subscriber will await events
+        on. ``loop`` is the event loop the queue will be drained on
+        — the caller passes ``asyncio.get_running_loop()``. Caller
+        must ``unsubscribe`` to free the slot when their stream
+        ends; the queue's bare existence keeps it alive in our
+        ``_subs`` dict."""
+        sub = _Subscriber(loop)
         with self._lock:
-            self._subs.setdefault(run_id, []).append(sq)
-        return sq
+            self._subs.setdefault(run_id, []).append(sub)
+        return sub.queue
 
-    def unsubscribe(self, run_id: RunId, sq: queue.SimpleQueue[Any]) -> None:
+    def unsubscribe(self, run_id: RunId, sq: asyncio.Queue[Any]) -> None:
         with self._lock:
             subs = self._subs.get(run_id)
-            if subs and sq in subs:
-                subs.remove(sq)
-            if subs is not None and not subs:
-                self._subs.pop(run_id, None)
+            if subs is not None:
+                self._subs[run_id] = [s for s in subs if s.queue is not sq]
+                if not self._subs[run_id]:
+                    self._subs.pop(run_id, None)
 
     def publish(self, event: OrchestrationEvent) -> None:
         with self._lock:
             subs = list(self._subs.get(event.run_id, ()))
         # Drop the lock before fanout so a slow consumer can't
-        # block other publishers.
+        # block other publishers. ``call_soon_threadsafe`` is the
+        # canonical thread → loop bridge; if a loop is closed
+        # (subscriber disconnected mid-publish), ``RuntimeError``
+        # is logged and the subscriber is left for the next
+        # ``unsubscribe`` to clean up.
         payload = event.model_dump(mode="json")
-        for sq in subs:
-            sq.put(payload)
+        for sub in subs:
+            try:
+                sub.loop.call_soon_threadsafe(sub.queue.put_nowait, payload)
+            except RuntimeError:
+                _log.debug(
+                    "subscriber loop is closed; dropping event for run %s",
+                    event.run_id,
+                )
 
     def request_cancel(self, run_id: RunId) -> None:
         """Idempotent: a second cancel request is a no-op."""

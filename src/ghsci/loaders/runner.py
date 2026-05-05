@@ -176,6 +176,21 @@ class LoaderRunner:
             if role in results
         )
 
+        # Content fingerprint of any external input the loader
+        # reads (Codex M6 review #3). Loaders that read files /
+        # fetch URLs implement ``source_fingerprint(params) -> str
+        # | None`` as a classmethod; a None return means "no
+        # external content" or "content not yet readable" and the
+        # key falls back to params + upstreams alone. Without this,
+        # mutating the bytes at a stable ``source_path`` would
+        # collide on the same idempotency key, reuse the prior
+        # succeeded ingestion_run, and silently rewrite canonical
+        # rows under stale lineage.
+        fingerprint_fn = getattr(cls, "source_fingerprint", None)
+        source_content_sha256 = (
+            fingerprint_fn(params) if callable(fingerprint_fn) else None
+        )
+
         # Open the ingestion_run; on a deterministic-key collision
         # with a prior ``succeeded`` row, reuse that row's id and
         # re-run the loader's data path against it. The canonical
@@ -188,6 +203,7 @@ class LoaderRunner:
             source_id=source_id,
             params=params,
             upstream_ingestion_run_ids=upstream_ingestion_run_ids,
+            source_content_sha256=source_content_sha256,
         )
         ctx = self._build_context(
             spec=spec,
@@ -227,6 +243,7 @@ class LoaderRunner:
         source_id: DataSourceId,
         params: dict[str, Any],
         upstream_ingestion_run_ids: list[str],
+        source_content_sha256: str | None,
     ) -> tuple[Any, bool]:
         """Open a fresh ingestion_run, or reuse a prior succeeded one
         with the same deterministic idempotency_key. Returns
@@ -273,13 +290,18 @@ class LoaderRunner:
                     source_id=source_id,
                     params=params,
                     upstream_ingestion_run_ids=upstream_ingestion_run_ids,
+                    source_content_sha256=source_content_sha256,
                 ),
                 False,
             )
         except DuplicateIngestionError:
             existing = self._backend.ingestion_run.find_by_idempotency_key(
                 self._idempotency_key(
-                    spec, source_id, params, upstream_ingestion_run_ids
+                    spec,
+                    source_id,
+                    params,
+                    upstream_ingestion_run_ids,
+                    source_content_sha256,
                 )
             )
             if existing is None or existing.status != "succeeded":
@@ -292,6 +314,7 @@ class LoaderRunner:
         source_id: DataSourceId,
         params: dict[str, Any],
         upstream_ingestion_run_ids: list[str],
+        source_content_sha256: str | None,
     ) -> str:
         """Hash the full set of dimensions that uniquely identify the
         loader's output: project + source + transformation steps +
@@ -336,6 +359,7 @@ class LoaderRunner:
                 self._code_version,
                 params_canon,
                 ",".join(upstream_ingestion_run_ids),
+                source_content_sha256 or "",
             ]
         )
         return hashlib.sha256(material.encode("utf-8")).hexdigest()
@@ -347,6 +371,7 @@ class LoaderRunner:
         source_id: DataSourceId,
         params: dict[str, Any],
         upstream_ingestion_run_ids: list[str],
+        source_content_sha256: str | None,
     ) -> Any:
         # One ingestion_run per loader invocation in slice 2; slice 5
         # refines this to one per transformation_step.
@@ -358,7 +383,11 @@ class LoaderRunner:
         # row (architecture's resume-after-failure model — claim 15
         # in 19_POPULATION_VERTICAL_SLICE.md).
         idempotency_key = self._idempotency_key(
-            spec, source_id, params, upstream_ingestion_run_ids
+            spec,
+            source_id,
+            params,
+            upstream_ingestion_run_ids,
+            source_content_sha256,
         )
         return self._backend.ingestion_run.start_ingestion_run(
             source_id=source_id,
@@ -367,7 +396,7 @@ class LoaderRunner:
             transformation_step="|".join(spec.transformation_steps),
             code_version=self._code_version,
             idempotency_key=idempotency_key,
-            source_content_sha256=None,
+            source_content_sha256=source_content_sha256,
             # Persist the validated params alongside the ingestion_run so
             # operators can see exactly what inputs produced this row
             # (and so a follow-up audit can verify the key derivation).

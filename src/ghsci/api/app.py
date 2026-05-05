@@ -93,7 +93,25 @@ _EXPOSE_HEADERS = [
 ]
 
 
-def create_app(backend: Any, *, cors: CorsSettings | None = None) -> FastAPI:
+def create_app(
+    backend: Any,
+    *,
+    cors: CorsSettings | None = None,
+    reconcile_at_startup: bool = True,
+) -> FastAPI:
+    """Build the FastAPI app over an already-opened backend.
+
+    ``reconcile_at_startup`` (default ``True``) runs the orphaned-
+    run/task cleanup pass against the global tier — correct for
+    the v1 single-process deployment model. Set to ``False`` for
+    multi-worker uvicorn or any setup where another process may
+    have legitimate in-flight rows on the same backend; in those
+    deployments the reconciliation race documented inline below
+    can clobber other workers' active work, and v1.x will replace
+    this with per-worker leases. Codex M6 review #5 surfaced the
+    risk; the knob makes the trade-off explicit instead of
+    implicit.
+    """
     app = FastAPI(
         title="GHSCI API",
         version="0.1.0",
@@ -112,14 +130,27 @@ def create_app(backend: Any, *, cors: CorsSettings | None = None) -> FastAPI:
     # states by a previous process death as ``failed``+orphaned so
     # subsequent applies aren't blocked by stale in-flight rows.
     #
-    # **Single-process v1 assumption**: this fires unconditionally
-    # at app construction. Multi-worker uvicorn or sharing one
-    # backend across N ``create_app`` calls in the same process
-    # would have a worker race over each other's in-flight rows.
-    # When v1.x adds multi-worker support, reconciliation will
-    # need a per-worker heartbeat or a "stale older than T" filter.
-    backend.run.reconcile_orphaned()
-    backend.task.reconcile_orphaned()
+    # **Single-process v1 assumption**: when this runs, no other
+    # writer should have non-terminal rows on the global tier.
+    # Multi-worker uvicorn or sharing one backend across N
+    # ``create_app`` calls in the same process would race —
+    # reconciliation cannot tell stale from in-flight without a
+    # heartbeat/lease. v1.x will add per-worker leases; until
+    # then, set ``reconcile_at_startup=False`` for any non-
+    # single-process deployment.
+    if reconcile_at_startup:
+        run_count = backend.run.reconcile_orphaned()
+        task_count = backend.task.reconcile_orphaned()
+        if run_count or task_count:
+            import logging
+
+            logging.getLogger("ghsci.api").warning(
+                "startup reconciliation marked %d runs and %d tasks "
+                "as orphaned; assuming previous process died with "
+                "in-flight work",
+                run_count,
+                task_count,
+            )
 
     # Starlette runs the *last-added* middleware outermost, so order is:
     #   1. RequestContextMiddleware (adds request_id / traceparent)
