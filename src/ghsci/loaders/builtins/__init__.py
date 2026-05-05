@@ -6,7 +6,13 @@ Importing this package eagerly imports every builtin so they are
 available to the loader DAG runner.
 """
 
-# Side-effect import: registers RegionLoader.
+# Side-effect import: registers each builtin in loader_registry.
+from ghsci.loaders.builtins.grid import GridLoader, GridLoaderParams
 from ghsci.loaders.builtins.region import RegionLoader, RegionLoaderParams
 
-__all__ = ["RegionLoader", "RegionLoaderParams"]
+__all__ = [
+    "GridLoader",
+    "GridLoaderParams",
+    "RegionLoader",
+    "RegionLoaderParams",
+]

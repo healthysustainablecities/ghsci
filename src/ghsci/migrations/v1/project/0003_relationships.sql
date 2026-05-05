@@ -14,10 +14,20 @@
 -- single-writer transaction. PostgreSQL gets the partial unique
 -- indexes from day one.
 
+-- parent_feature_id / child_feature_id reference curated.feature.id;
+-- the SQL FK is omitted because DuckDB v1.x blocks UPDATE on a parent
+-- row whose PK is referenced by a child FK (even when the updated
+-- column is unrelated to the FK). The retire-then-insert RMW on
+-- curated.feature would otherwise be unworkable once any
+-- relationship references a feature row. Integrity is enforced by
+-- FeatureRelationshipRepository.bulk_upsert_current_relationships
+-- (the only legal write path) which only accepts FeatureIds the
+-- caller is responsible for verifying — same pattern as
+-- indicator_result.feature_id (see migration 0006).
 CREATE TABLE IF NOT EXISTS curated.feature_relationship (
     id                            UUID     PRIMARY KEY,
-    parent_feature_id             UUID     NOT NULL REFERENCES curated.feature(id),
-    child_feature_id              UUID     NOT NULL REFERENCES curated.feature(id),
+    parent_feature_id             UUID     NOT NULL,
+    child_feature_id              UUID     NOT NULL,
     relationship_kind             TEXT     NOT NULL,
     relationship_metric           TEXT,
     distance_m                    DOUBLE,
@@ -70,10 +80,16 @@ CREATE INDEX IF NOT EXISTS ix_relationship_distance
 -- Maintained by FeatureRelationshipRepository.bulk_upsert_current_-
 -- relationships in the same transaction as the underlying base-row
 -- write; application code never inserts directly.
+-- ancestor_feature_id / descendant_feature_id reference
+-- curated.feature.id; the SQL FK is omitted for the same DuckDB v1.x
+-- UPDATE-on-FK-referenced-parent reason as feature_relationship
+-- above. The closure table is only ever populated by
+-- FeatureRelationshipRepository's closure-maintenance algorithm; no
+-- other write path inserts here.
 CREATE TABLE IF NOT EXISTS curated.feature_relationship_closure (
     id                       UUID     PRIMARY KEY,
-    ancestor_feature_id      UUID     NOT NULL REFERENCES curated.feature(id),
-    descendant_feature_id    UUID     NOT NULL REFERENCES curated.feature(id),
+    ancestor_feature_id      UUID     NOT NULL,
+    descendant_feature_id    UUID     NOT NULL,
     relationship_kind        TEXT     NOT NULL,
     depth                    INTEGER  NOT NULL,
     path_json                JSON     NOT NULL,

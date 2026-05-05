@@ -113,7 +113,10 @@ class DuckdbFeatureRepository:
                     ],
                 )
 
-                new_id = uuid4()
+                # Honor caller-provided id when present (the loader-
+                # batch pattern; see FeatureWrite docstring); otherwise
+                # generate fresh.
+                new_id = write.id if write.id is not None else uuid4()
                 new_ids.append(str(new_id))
                 self._con.execute(
                     "INSERT INTO curated.feature ("
