@@ -46,7 +46,7 @@ from ghsci.api.routes.catalog import router as catalog_router
 from ghsci.api.routes.config import router as config_router
 from ghsci.api.routes.projects import router as projects_router
 from ghsci.api.routes.runs import project_runs_router, runs_router
-from ghsci.orchestration import UnresolvableConfigError
+from ghsci.orchestration import OrchestrationEventBus, UnresolvableConfigError
 from ghsci.settings.deployment import CorsSettings, DeploymentConfig
 from ghsci.settings.serialization import YamlParseError
 from ghsci.storage.errors import NotFoundError
@@ -92,6 +92,7 @@ def create_app(backend: Any, *, cors: CorsSettings | None = None) -> FastAPI:
         redoc_url="/redoc",
     )
     app.state.backend = backend
+    app.state.event_bus = OrchestrationEventBus()
 
     # Starlette runs the *last-added* middleware outermost, so order is:
     #   1. RequestContextMiddleware (adds request_id / traceparent)
