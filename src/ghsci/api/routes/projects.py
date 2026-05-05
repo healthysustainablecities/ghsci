@@ -225,6 +225,7 @@ async def apply(
             created_by="api",
             trace_context=request.headers.get("traceparent"),
             event_bus=request.app.state.event_bus,
+            lineage_emitter=request.app.state.lineage_emitter,
         )
         run_row = orch.prepare()
     except Exception:

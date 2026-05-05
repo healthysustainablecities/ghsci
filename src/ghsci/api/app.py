@@ -46,7 +46,13 @@ from ghsci.api.routes.catalog import router as catalog_router
 from ghsci.api.routes.config import router as config_router
 from ghsci.api.routes.projects import router as projects_router
 from ghsci.api.routes.runs import project_runs_router, runs_router
-from ghsci.orchestration import OrchestrationEventBus, UnresolvableConfigError
+from ghsci.orchestration import (
+    FileLineageEmitter,
+    InMemoryLineageEmitter,
+    LineageEmitter,
+    OrchestrationEventBus,
+    UnresolvableConfigError,
+)
 from ghsci.settings.deployment import CorsSettings, DeploymentConfig
 from ghsci.settings.serialization import YamlParseError
 from ghsci.storage.errors import NotFoundError
@@ -93,6 +99,10 @@ def create_app(backend: Any, *, cors: CorsSettings | None = None) -> FastAPI:
     )
     app.state.backend = backend
     app.state.event_bus = OrchestrationEventBus()
+    # Default emitter: in-memory (test-friendly, zero filesystem
+    # I/O). create_app_from_deployment overwrites with a
+    # FileLineageEmitter pointed at DeploymentConfig.lineage.file_path.
+    app.state.lineage_emitter = InMemoryLineageEmitter()
     # Reconciliation pass per 12_ORCHESTRATION.md "Failure
     # propagation" + 02_DATABASE_ARCHITECTURE.md "Cross-DB references
     # and transaction policy". Marks runs/tasks left in non-terminal
@@ -178,4 +188,15 @@ def create_app_from_deployment(
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment
     app.state.storage_manager = manager
+    # Production lineage emitter: append to JSONL files under
+    # ``deployment.lineage.file_path``. HTTP transport (POST to a
+    # Marquez/etc. endpoint) is a v1.x slice — currently the
+    # ``transport`` setting is read but only ``file`` is wired.
+    file_path = deployment.lineage.file_path
+    emitter: LineageEmitter
+    if deployment.lineage.transport == "file" and file_path is not None:
+        emitter = FileLineageEmitter(file_path)
+    else:
+        emitter = app.state.lineage_emitter  # falls back to InMemory
+    app.state.lineage_emitter = emitter
     return app

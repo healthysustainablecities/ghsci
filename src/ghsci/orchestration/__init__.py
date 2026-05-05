@@ -19,6 +19,13 @@ from ghsci.orchestration.events import (
     RunStatusEvent,
     TaskStatusEvent,
 )
+from ghsci.orchestration.lineage import (
+    FileLineageEmitter,
+    InMemoryLineageEmitter,
+    LineageEmitter,
+    NullLineageEmitter,
+    OpenLineageEvent,
+)
 from ghsci.orchestration.orchestrator import Orchestrator
 from ghsci.orchestration.resolver import (
     ResolvedApplyArgs,
@@ -28,6 +35,11 @@ from ghsci.orchestration.resolver import (
 
 __all__ = [
     "ApplyDagPlan",
+    "FileLineageEmitter",
+    "InMemoryLineageEmitter",
+    "LineageEmitter",
+    "NullLineageEmitter",
+    "OpenLineageEvent",
     "Orchestrator",
     "OrchestrationEventBus",
     "ResolvedApplyArgs",
