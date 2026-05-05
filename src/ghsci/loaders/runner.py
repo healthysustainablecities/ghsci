@@ -233,14 +233,27 @@ class LoaderRunner:
         ctx: LoaderContext,
         results: dict[str, LoaderRunResult],
     ) -> CuratedWriteBatch:
-        """Construct the loader instance and call its derive method.
+        """Construct the loader instance and dispatch on provider.
 
-        Slice 2 supports the derived-loader contract:
-        ``loader.derive(ctx, upstreams) -> CuratedWriteBatch``.
-        External-fetch (raw_fetch → standardize → to_curated) lands
-        in slice 5.
+        Two paths:
+
+        * **Derived** (``provider="derived"``) — calls
+          ``loader.derive(ctx, upstreams) -> CuratedWriteBatch``.
+        * **External-fetch** (any other provider) — calls
+          ``loader.fetch_raw(ctx) -> RawAsset`` →
+          ``loader.standardize(ctx, raw) -> StandardizedAsset`` →
+          ``loader.to_curated(ctx, std, upstreams) -> CuratedWriteBatch``.
+          Each step is an in-process Python call; per-step
+          ``ingestion_run`` lifecycle (architecture's "one
+          ingestion_run per transformation_step") is a slice-5.x
+          follow-up — for now the whole chain runs under the loader's
+          single ingestion_run.
+
+        Both paths receive ``upstreams`` (the dict of prior loaders'
+        results, keyed by ``integration_role``).
         """
         instance = cls()
+        upstreams = {role: results[role] for role in spec.upstream_loaders}
         if spec.provider == "derived":
             derive = getattr(instance, "derive", None)
             if derive is None:
@@ -248,20 +261,50 @@ class LoaderRunner:
                     f"derived loader {spec.integration_role!r} must "
                     "expose a derive(ctx, upstreams) method"
                 )
-            upstreams = {role: results[role] for role in spec.upstream_loaders}
             batch = derive(ctx, upstreams)
         else:
-            raise NotImplementedError(
-                "external-fetch loaders (provider != 'derived') are "
-                "stubbed in slice 2; slice 5 (GhsPopLoader) wires the "
-                "raw_fetch → standardize → to_curated chain"
-            )
+            batch = self._invoke_external(instance, spec, ctx, upstreams)
         if not isinstance(batch, CuratedWriteBatch):
             raise LoaderRegistryError(
-                f"{cls.__name__}.derive must return a CuratedWriteBatch; "
+                f"{cls.__name__} loader must return a CuratedWriteBatch; "
                 f"got {type(batch).__name__}"
             )
         return batch
+
+    def _invoke_external(
+        self,
+        instance: Any,
+        spec: LoaderSpec,
+        ctx: LoaderContext,
+        upstreams: dict[str, LoaderRunResult],
+    ) -> CuratedWriteBatch:
+        """External-fetch chain: fetch_raw → standardize → to_curated."""
+        # Materialize the role-scoped scratch dirs lazily so loaders
+        # that don't actually use them don't pay for fs ops.
+        ctx.raw_dir.mkdir(parents=True, exist_ok=True)
+        ctx.standardized_dir.mkdir(parents=True, exist_ok=True)
+        ctx.work_dir.mkdir(parents=True, exist_ok=True)
+
+        fetch_raw = getattr(instance, "fetch_raw", None)
+        standardize = getattr(instance, "standardize", None)
+        to_curated = getattr(instance, "to_curated", None)
+        if fetch_raw is None or standardize is None or to_curated is None:
+            raise LoaderRegistryError(
+                f"external-fetch loader {spec.integration_role!r} "
+                "must expose fetch_raw, standardize, and to_curated "
+                "methods"
+            )
+
+        raw_asset = fetch_raw(ctx)
+        std_asset = standardize(ctx, raw_asset)
+        result = to_curated(ctx, std_asset, upstreams)
+        if not isinstance(result, CuratedWriteBatch):
+            raise LoaderRegistryError(
+                f"external-fetch loader {spec.integration_role!r} "
+                "to_curated() must return a CuratedWriteBatch; "
+                f"got {type(result).__name__}"
+            )
+        return result
 
 
 __all__ = ["LoaderRunResult", "LoaderRunner"]
