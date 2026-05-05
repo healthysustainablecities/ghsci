@@ -93,6 +93,14 @@ def create_app(backend: Any, *, cors: CorsSettings | None = None) -> FastAPI:
     )
     app.state.backend = backend
     app.state.event_bus = OrchestrationEventBus()
+    # Reconciliation pass per 12_ORCHESTRATION.md "Failure
+    # propagation" + 02_DATABASE_ARCHITECTURE.md "Cross-DB references
+    # and transaction policy". Marks runs/tasks left in non-terminal
+    # states by a previous process death as ``failed``+orphaned so
+    # subsequent applies aren't blocked by stale in-flight rows. No-
+    # op when there's nothing stale; idempotent.
+    backend.run.reconcile_orphaned()
+    backend.task.reconcile_orphaned()
 
     # Starlette runs the *last-added* middleware outermost, so order is:
     #   1. RequestContextMiddleware (adds request_id / traceparent)

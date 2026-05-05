@@ -160,3 +160,13 @@ class DuckdbTaskRepository:
                     "UPDATE tasks SET status = ? WHERE id = ? AND status = 'pending'",
                     [status, tid],
                 )
+
+    def reconcile_orphaned(self) -> int:
+        cur = self._con.execute(
+            "UPDATE tasks SET status = 'failed', completed_at = ?, "
+            "error = 'orphaned' "
+            "WHERE status IN ('pending', 'ready', 'running')",
+            [datetime.now(UTC)],
+        )
+        affected = getattr(cur, "rowcount", 0) or 0
+        return int(affected)

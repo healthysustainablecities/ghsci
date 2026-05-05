@@ -89,3 +89,18 @@ class InMemoryRunRepository:
         rows = [r for r in self._rows.values() if r.project_id == project_id]
         rows.sort(key=lambda r: r.created_at, reverse=True)
         return rows[:limit]
+
+    def reconcile_orphaned(self) -> int:
+        now = datetime.now(UTC)
+        count = 0
+        for run_id, row in list(self._rows.items()):
+            if row.status in ("pending", "running"):
+                self._rows[run_id] = row.model_copy(
+                    update={
+                        "status": "failed",
+                        "completed_at": now,
+                        "error": "orphaned",
+                    }
+                )
+                count += 1
+        return count

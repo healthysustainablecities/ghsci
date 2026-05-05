@@ -159,6 +159,11 @@ class MemoryBackend:
         if cached is not None:
             return cached
         backend = MemoryProjectBackend(project_id)
+        # Reconcile orphaned per-project ingestion_run rows on first
+        # open. Pairs with the global-tier reconciliation in
+        # ``api.app.create_app``: together they unblock re-applies
+        # after a process death mid-run. Idempotent.
+        backend.ingestion_run.reconcile_orphaned()
         self._project_backends[project_id] = backend
         return backend
 

@@ -197,6 +197,12 @@ class DuckdbBackend:
         con = open_connection(path, deployment=self._deployment)
         MigrationRunner(con).apply_directory(_PROJECT_MIGRATIONS)
         backend = DuckdbProjectBackend(project_id, con)
+        # Per-project ingestion_run reconciliation pairs with the
+        # global-tier pass in ``api.app.create_app``. See
+        # ``02_DATABASE_ARCHITECTURE.md`` "Cross-DB references and
+        # transaction policy". Runs once per project handle (cached);
+        # idempotent.
+        backend.ingestion_run.reconcile_orphaned()
         self._project_backends[project_id] = backend
         return backend
 

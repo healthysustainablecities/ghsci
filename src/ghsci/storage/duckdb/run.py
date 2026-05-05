@@ -137,3 +137,14 @@ class DuckdbRunRepository:
             [project_id, limit],
         ).fetchall()
         return [_row_from_tuple(r) for r in rows]
+
+    def reconcile_orphaned(self) -> int:
+        cur = self._con.execute(
+            "UPDATE runs SET status = 'failed', completed_at = ?, "
+            "error = 'orphaned' WHERE status IN ('pending', 'running')",
+            [datetime.now(UTC)],
+        )
+        # DuckDB returns the affected row count via ``rowcount`` on
+        # the cursor wrapper. Coerce to int for the Protocol.
+        affected = getattr(cur, "rowcount", 0) or 0
+        return int(affected)

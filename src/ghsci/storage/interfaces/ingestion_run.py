@@ -91,6 +91,14 @@ class IngestionRunRepository(Protocol):
     def find_by_idempotency_key(self, idempotency_key: str) -> IngestionRunRow | None:
         """Returns the active ``running``/``succeeded`` row, if any."""
 
+    def reconcile_orphaned(self) -> int:
+        """Flip every ``running`` ingestion_run to ``failed`` with
+        ``error='orphaned'``. Called when a project backend is
+        opened (per ``02_DATABASE_ARCHITECTURE.md`` "Cross-DB
+        references and transaction policy" → reconciliation pass).
+        Idempotent."""
+        ...
+
     def list_by_source(
         self,
         source_id: DataSourceId,
