@@ -1,19 +1,25 @@
 """``/api/v1/projects`` endpoints.
 
 - ``POST /api/v1/projects/{project_id}`` — save the project's intent.
-- ``POST /api/v1/projects/{project_id}/apply`` — snapshot + return id
-  (real loader/indicator dispatch lands in M5).
+- ``POST /api/v1/projects/{project_id}/apply`` — snapshot the config
+  and launch an orchestrator run; returns ``run_id`` immediately.
 - ``GET  /api/v1/projects/{project_id}/snapshots`` — cursor-paged list,
   newest-first.
 - ``GET  /api/v1/projects/{project_id}/snapshots/{snapshot_id}`` —
   single snapshot detail.
+
+Per ``12_ORCHESTRATION.md`` "API surface": apply is project-level
+idempotent — a second POST while one is in-flight returns the
+existing run rather than starting a new one.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from datetime import datetime
+from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
@@ -34,6 +40,8 @@ from ghsci.api.pagination import (
     encode_cursor,
 )
 from ghsci.code_version import code_version
+from ghsci.indicators import indicator_registry
+from ghsci.orchestration import Orchestrator, resolve_apply_args
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import ConfigSnapshot
@@ -58,7 +66,26 @@ class ApplyResponse(BaseModel):
     config_hash: str
     config_version: int
     code_version: str
-    status: Literal["queued"] = "queued"
+    run_id: UUID
+    status: Literal["pending", "running", "succeeded", "partial_success", "failed"]
+    idempotent_replayed: bool = False
+
+
+def _scratch_root(request: Request) -> Path:
+    """Parent directory under which the orchestrator materializes a
+    per-run scratch subdirectory inside ``prepare()``. Resolves to
+    ``deployment.storage.data_dir / scratch`` when a deployment is
+    bound (production), or the OS tempdir's ``ghsci-scratch`` for
+    tests that wire a backend directly via ``create_app(backend)``.
+    No filesystem I/O here — the orchestrator owns the actual
+    ``mkdir`` once the run_id exists, so we don't leak placeholder
+    subdirectories per request."""
+    deployment = getattr(request.app.state, "deployment", None)
+    if deployment is not None:
+        return Path(deployment.storage.data_dir) / "scratch"
+    import tempfile
+
+    return Path(tempfile.gettempdir()) / "ghsci-scratch"
 
 
 @router.post("/{project_id}", status_code=status.HTTP_200_OK)
@@ -77,14 +104,34 @@ async def save_intent(
     )
 
 
-def _apply_response_payload(snapshot: ConfigSnapshot) -> dict[str, object]:
+def _build_apply_payload(
+    snapshot: ConfigSnapshot, run_id: UUID, run_status: str
+) -> dict[str, object]:
     return ApplyResponse(
         project_id=snapshot.project_id,
         snapshot_id=snapshot.id,
         config_hash=snapshot.config_hash,
         config_version=snapshot.config_version,
         code_version=snapshot.code_version,
+        run_id=run_id,
+        status=run_status,  # type: ignore[arg-type]
     ).model_dump(mode="json")
+
+
+def _parse_wait_seconds(prefer: str | None) -> float:
+    """Parse the RFC 7240 ``Prefer: wait=N`` token. Returns 0.0 when
+    absent or unparseable. Used by tests to block until the run
+    terminates so polling isn't required for deterministic
+    assertions."""
+    if not prefer:
+        return 0.0
+    for tok in (t.strip() for t in prefer.split(",")):
+        if tok.startswith("wait="):
+            try:
+                return max(0.0, min(300.0, float(tok.removeprefix("wait="))))
+            except ValueError:
+                return 0.0
+    return 0.0
 
 
 @router.post("/{project_id}/apply", status_code=status.HTTP_202_ACCEPTED)
@@ -117,37 +164,116 @@ async def apply(
                 media_type=replay_headers.get("content-type", "application/json"),
             )
 
+    backend = request.app.state.backend
+    project_pid = ProjectId(project_id)
+
     try:
-        # Save intent so apply against an unknown project becomes a
-        # save + snapshot in one call. M5 splits the snapshot creation
-        # from the actual run dispatch.
-        repo.save_intent(ProjectId(project_id), config)
+        repo.save_intent(project_pid, config)
         snapshot = repo.create_snapshot(
-            ProjectId(project_id),
-            config,
-            source="api",
-            code_version=code_version(),
+            project_pid, config, source="api", code_version=code_version()
         )
+
+        # Project-level apply idempotency (per 12_ORCHESTRATION.md
+        # "API surface"): a second POST while one is in-flight
+        # returns the existing run. v1 is single-process so the
+        # find→prepare window is closed by sequential async
+        # execution; multi-worker uvicorn would need a row-level
+        # lock or a UNIQUE INDEX on (project_id, scenario_id) WHERE
+        # status IN ('pending','running') (PostgreSQL partial index
+        # in v2; DuckDB does not support partial unique indexes in
+        # v1.x).
+        in_flight = backend.run.find_in_flight(project_pid, scenario_id=None)
+        if in_flight is not None:
+            payload = _build_apply_payload(snapshot, in_flight.id, in_flight.status)
+            body = json.dumps(payload).encode("utf-8")
+            headers = {
+                "content-type": "application/json",
+                "Location": f"/api/v1/runs/{in_flight.id}",
+            }
+            response = Response(
+                content=body,
+                status_code=status.HTTP_202_ACCEPTED,
+                headers=headers,
+                media_type="application/json",
+            )
+            if cache_key is not None:
+                get_store(request).store(
+                    cache_key,
+                    CachedResponse(
+                        body=body, status=status.HTTP_202_ACCEPTED, headers=headers
+                    ),
+                )
+            return response
+
+        project_backend = backend.open_project_backend(project_pid)
+        # Idempotent on manifest_hash; safe to call on every apply so
+        # newly-shipped indicators land without an explicit sync step.
+        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+        args = resolve_apply_args(config, project_backend)
+
+        orch = Orchestrator(
+            global_backend=backend,
+            project_backend=project_backend,
+            project_id=project_pid,
+            config_snapshot_id=snapshot.id,
+            scratch_dir=_scratch_root(request),
+            code_version=code_version(),
+            loader_classes=args.loader_classes,
+            indicator_slugs=args.indicator_slugs,
+            sources=args.sources,
+            params_by_role=args.params_by_role,
+            created_by="api",
+            trace_context=request.headers.get("traceparent"),
+            event_bus=request.app.state.event_bus,
+            lineage_emitter=request.app.state.lineage_emitter,
+        )
+        run_row = orch.prepare()
     except Exception:
         if cache_key is not None:
             get_store(request).discard(cache_key)
         raise
 
-    payload = _apply_response_payload(snapshot)
+    # Background dispatch — run sync execution off the event loop.
+    # Note: ``run_in_executor`` returns a future whose ``cancel()``
+    # cannot interrupt an already-started thread; ``wait_for``
+    # timeout below abandons the waiter but the dispatch thread
+    # continues to terminal status. That's the v1 contract — the
+    # run is reachable via GET /runs/{id} regardless of when the
+    # caller's HTTP request returns. Cooperative cancellation via
+    # POST /runs/{id}/cancel lands in slice 3.
+    loop = asyncio.get_running_loop()
+    dispatch_future = loop.run_in_executor(None, orch.dispatch)
+
+    wait_s = _parse_wait_seconds(request.headers.get("prefer"))
+    final_status = run_row.status
+    if wait_s > 0:
+        try:
+            terminal = await asyncio.wait_for(dispatch_future, timeout=wait_s)
+            final_status = terminal.status
+        except TimeoutError:
+            # Run is still in flight; the response carries 'running'
+            # and the caller polls via GET /runs/{id}.
+            pass
+
+    payload = _build_apply_payload(snapshot, run_row.id, final_status)
     body = json.dumps(payload).encode("utf-8")
+    headers = {
+        "content-type": "application/json",
+        "Location": f"/api/v1/runs/{run_row.id}",
+    }
+    if wait_s > 0 and final_status != "running":
+        headers["Preference-Applied"] = f"wait={int(wait_s)}"
+
     response = Response(
         content=body,
         status_code=status.HTTP_202_ACCEPTED,
+        headers=headers,
         media_type="application/json",
     )
     if cache_key is not None:
         get_store(request).store(
             cache_key,
-            CachedResponse(
-                body=body,
-                status=status.HTTP_202_ACCEPTED,
-                headers={"content-type": "application/json"},
-            ),
+            CachedResponse(body=body, status=status.HTTP_202_ACCEPTED, headers=headers),
         )
     return response
 

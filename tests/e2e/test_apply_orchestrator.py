@@ -1,0 +1,245 @@
+"""Tier 5 — ``POST /api/v1/projects/{id}/apply`` launches an orchestrator
+run; ``GET /runs/{id}`` and ``GET /runs/{id}/tasks`` expose its state.
+
+Per ``12_ORCHESTRATION.md`` "API surface": apply is project-level
+idempotent (one in-flight run per ``(project_id, scenario_id)``) and
+returns ``run_id`` so clients can poll without re-issuing apply.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from ghsci.api import create_app
+from ghsci.storage.memory import MemoryBackend
+
+
+def _csv(tmp_path: Path) -> Path:
+    p = tmp_path / "pop.csv"
+    p.write_text(
+        "cell_record_ref,population\n"
+        "cell_0_0,100\ncell_0_1,200\ncell_1_0,300\ncell_1_1,400\n"
+    )
+    return p
+
+
+def _payload(csv_path: Path) -> dict:
+    return {
+        "name": "Mini",
+        "codename": "mini",
+        "region": {"kind": "bounds", "bbox": [0.0, 0.0, 0.2, 0.2]},
+        "metric_crs": {"id": "EPSG:32633"},
+        "target_year": 2024,
+        "country": {"code": "IT"},
+        "sources": {
+            "population": {
+                "loader": "ghs_pop_loader",
+                "preset": "ghs_pop_2023a",
+                "params": {
+                    "source_path": str(csv_path),
+                    "cell_size_deg": 0.1,
+                },
+            }
+        },
+    }
+
+
+@pytest.fixture
+def client() -> TestClient:
+    return TestClient(create_app(MemoryBackend()))
+
+
+@pytest.mark.e2e
+def test_apply_creates_run_and_returns_run_id(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Slice-2 happy path: apply with valid config + reachable
+    source CSV → orchestrator runs to completion within wait
+    budget, response carries the resolved run_id and Location
+    points at /runs/{id}."""
+    pid = str(uuid4())
+    csv = _csv(tmp_path)
+
+    response = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(csv),
+        headers={"Prefer": "wait=10"},
+    )
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["project_id"] == pid
+    assert body["status"] == "succeeded"
+    assert body["run_id"]
+    assert response.headers["Location"] == f"/api/v1/runs/{body['run_id']}"
+    assert response.headers.get("Preference-Applied") == "wait=10"
+
+    # GET /runs/{id} reflects the same terminal state.
+    detail = client.get(f"/api/v1/runs/{body['run_id']}")
+    assert detail.status_code == 200
+    detail_body = detail.json()
+    assert detail_body["status"] == "succeeded"
+    assert detail_body["task_counts"]["total"] == 4  # 3 loaders + 1 indicator
+    assert detail_body["task_counts"]["succeeded"] == 4
+    assert detail_body["duration_ms"] is not None and detail_body["duration_ms"] >= 0
+
+    # GET /runs/{id}/tasks shows individual task progression.
+    tasks = client.get(f"/api/v1/runs/{body['run_id']}/tasks").json()
+    assert len(tasks["items"]) == 4
+    statuses = [t["status"] for t in tasks["items"]]
+    assert all(s == "succeeded" for s in statuses)
+
+
+@pytest.mark.e2e
+def test_get_run_returns_404_problem_for_unknown_id(client: TestClient) -> None:
+    response = client.get(f"/api/v1/runs/{uuid4()}")
+    assert response.status_code == 404
+    body = response.json()
+    assert body["code"] == "not_found"
+    assert response.headers["content-type"].startswith("application/problem+json")
+
+
+@pytest.mark.e2e
+def test_apply_is_project_level_idempotent_returns_existing_in_flight_run(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """A second apply while the first is in-flight returns the
+    existing run id instead of starting a new one (per
+    12_ORCHESTRATION.md "API surface").
+
+    Seeds an in-flight run directly so the assertion isn't racy
+    against background dispatch timing."""
+    pid = str(uuid4())
+    csv = _csv(tmp_path)
+
+    # Seed the project + a snapshot so save_intent + create_snapshot
+    # idempotency don't intercept us.
+    client.post(f"/api/v1/projects/{pid}", json=_payload(csv))
+
+    backend = client.app.state.backend
+    from ghsci.storage.ids import ProjectId
+
+    project_pid = ProjectId(uuid4().__class__(pid))
+    # Use the snapshot just created above.
+    snapshots = backend.project_config.list_snapshots(project_pid)
+    # Snapshot only exists after first apply; seed via apply with
+    # wait=10 so the first run completes before we open a manual
+    # pending run.
+    first = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(csv),
+        headers={"Prefer": "wait=10"},
+    )
+    assert first.status_code == 202
+    snapshots = backend.project_config.list_snapshots(project_pid)
+    assert len(snapshots) >= 1
+
+    # Seed an in-flight (pending) run for this project.
+    seeded = backend.run.open_run(
+        project_id=project_pid,
+        config_snapshot_id=snapshots[0].id,
+        kind="apply",
+        intent_json={},
+        scenario_id=None,
+        created_by="seed",
+        code_version="seed",
+    )
+
+    # Next apply should return the seeded in-flight run.
+    second = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(csv),
+    )
+    assert second.status_code == 202
+    assert second.json()["run_id"] == str(seeded.id)
+    assert second.headers["Location"] == f"/api/v1/runs/{seeded.id}"
+
+
+@pytest.mark.e2e
+def test_apply_failed_loader_marks_run_failed_visible_via_get(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Apply with unreachable source_path: the run starts, the
+    population loader fails, the run aggregates to ``failed``,
+    and the failure is visible via ``GET /runs/{id}``."""
+    pid = str(uuid4())
+    bogus_csv = tmp_path / "missing.csv"
+    response = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(bogus_csv),
+        headers={"Prefer": "wait=10"},
+    )
+    assert response.status_code == 202
+    body = response.json()
+    assert body["status"] == "failed"
+
+    detail = client.get(f"/api/v1/runs/{body['run_id']}").json()
+    assert detail["status"] == "failed"
+    assert detail["task_counts"]["failed"] == 1
+    assert detail["task_counts"]["skipped"] >= 1
+
+
+@pytest.mark.e2e
+def test_apply_does_not_create_zero_uuid_scratch_dir(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: slice-2 originally constructed the orchestrator
+    with a placeholder ``UUID(int=0)`` and re-pointed it after
+    prepare(), but the placeholder mkdir leaked a
+    ``00000000-0000-0000-0000-000000000000`` directory under tempdir
+    on every apply. After the fix, mkdir is materialized inside
+    ``prepare()`` using the real run_id only."""
+    fake_temp = tmp_path / "fake_temp"
+    fake_temp.mkdir()
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(fake_temp))
+
+    csv = _csv(tmp_path)
+    pid = str(uuid4())
+    response = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(csv),
+        headers={"Prefer": "wait=10"},
+    )
+    assert response.status_code == 202
+    run_id = response.json()["run_id"]
+
+    scratch_root = fake_temp / "ghsci-scratch"
+    if scratch_root.exists():
+        children = sorted(p.name for p in scratch_root.iterdir())
+        # The real run_id directory may exist; the placeholder must not.
+        assert "00000000-0000-0000-0000-000000000000" not in children
+        # And the run-id dir is the only one (this fresh tempdir)
+        assert children == [run_id], f"unexpected scratch entries: {children}"
+
+
+@pytest.mark.e2e
+def test_apply_with_unresolvable_config_returns_400_problem_json(
+    client: TestClient,
+) -> None:
+    """v1 only resolves region.kind=bounds; place/file regions
+    map to RFC 9457 400 ``unresolvable_config`` so the frontend
+    can surface a "not yet supported" UX."""
+    pid = str(uuid4())
+    payload = {
+        "name": "X",
+        "codename": "x",
+        "region": {"kind": "place", "query": "Anywhere"},
+        "metric_crs": {"id": "EPSG:32633"},
+        "target_year": 2024,
+        "country": {"code": "IT"},
+        "sources": {
+            "population": {
+                "loader": "ghs_pop_loader",
+                "preset": "ghs_pop_2023a",
+                "params": {"source_path": "/tmp/x.csv"},
+            }
+        },
+    }
+    response = client.post(f"/api/v1/projects/{pid}/apply", json=payload)
+    assert response.status_code == 400
+    body = response.json()
+    assert body["code"] == "unresolvable_config"
+    assert response.headers["content-type"].startswith("application/problem+json")

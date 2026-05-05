@@ -180,5 +180,14 @@ class DuckdbIngestionRunRepository:
             ).fetchall()
         return [_row_from_tuple(r) for r in rows]
 
+    def reconcile_orphaned(self) -> int:
+        cur = self._con.execute(
+            "UPDATE catalog.ingestion_run SET status = 'failed', "
+            "completed_at = ?, error = 'orphaned' WHERE status = 'running'",
+            [datetime.now(UTC)],
+        )
+        affected = getattr(cur, "rowcount", 0) or 0
+        return int(affected)
+
 
 __all__ = ["DuckdbIngestionRunRepository"]

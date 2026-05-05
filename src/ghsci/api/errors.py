@@ -25,6 +25,7 @@ from ghsci.api.pagination import (
     UnsupportedCursorVersionError,
 )
 from ghsci.settings.serialization import YamlParseError
+from ghsci.storage.errors import NotFoundError
 from ghsci.storage.interfaces.project_config import (
     UnknownProjectError,
     UnknownSnapshotError,
@@ -81,6 +82,36 @@ async def unknown_project_handler(request: Request, exc: Exception) -> JSONRespo
         title="Project not found",
         detail=str(exc),
         context={"project_id": str(exc)},
+    )
+
+
+async def unresolvable_config_handler(request: Request, exc: Exception) -> JSONResponse:
+    """v1 only supports a subset of ``ProjectConfig``; the resolver
+    rejects the rest. Maps to RFC 9457 400 with a clear ``code``
+    so the SvelteKit frontend can surface a "not yet supported"
+    UX rather than treating it as an internal error."""
+    return _problem(
+        request,
+        status=400,
+        code="unresolvable_config",
+        title="Project config cannot be applied in v1",
+        detail=str(exc),
+    )
+
+
+async def not_found_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Generic 404 mapping for ``NotFoundError`` (run/task/scenario/etc.).
+    The two more-specific handlers above keep their domain-specific
+    titles for the project_config domain; everything else uses this
+    generic mapping."""
+    assert isinstance(exc, NotFoundError)
+    return _problem(
+        request,
+        status=404,
+        code="not_found",
+        title="Resource not found",
+        detail=str(exc),
+        context=getattr(exc, "context", None) or None,
     )
 
 

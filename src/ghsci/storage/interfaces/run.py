@@ -1,0 +1,109 @@
+"""``RunRepository`` — orchestration ``runs`` lifecycle.
+
+Owns the global-tier ``runs`` table per
+``docs/architecture/12_ORCHESTRATION.md`` "Run model". One row per
+``POST /api/v1/projects/{id}/apply`` invocation; status aggregates
+from child task statuses.
+
+Slice 1 surfaces the minimum needed for an end-to-end apply path:
+``open_run`` (creates a ``pending`` row), ``mark_run_running`` /
+``complete_run``, single-row reads, and ``find_in_flight`` for the
+project-level idempotency guard. Cross-DB writes that *also* touch
+per-project tables (e.g., ``ingestion_run``) live in their own
+repositories — this one only mutates the orchestration DB.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict
+
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId, ScenarioId
+
+RunKind = Literal["apply", "partial_apply", "indicator_only", "report_only"]
+RunStatus = Literal[
+    "pending",
+    "running",
+    "succeeded",
+    "partial_success",
+    "failed",
+    "cancelled",
+]
+
+
+class RunRow(BaseModel):
+    """One row from ``runs``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: RunId
+    project_id: ProjectId
+    config_snapshot_id: ConfigSnapshotId
+    kind: RunKind
+    intent_json: dict[str, Any] = {}
+    scenario_id: ScenarioId | None = None
+    status: RunStatus
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    error: str | None = None
+    created_by: str
+    code_version: str
+    trace_context: str | None = None
+    created_at: datetime
+
+
+class RunRepository(Protocol):
+    """Lifecycle for the global ``runs`` table."""
+
+    def open_run(
+        self,
+        *,
+        project_id: ProjectId,
+        config_snapshot_id: ConfigSnapshotId,
+        kind: RunKind,
+        intent_json: dict[str, Any],
+        scenario_id: ScenarioId | None,
+        created_by: str,
+        code_version: str,
+        trace_context: str | None = None,
+    ) -> RunRow:
+        """Create a ``pending`` run row and return it."""
+        ...
+
+    def mark_run_running(self, run_id: RunId, *, started_at: datetime) -> RunRow: ...
+
+    def complete_run(
+        self,
+        run_id: RunId,
+        *,
+        status: RunStatus,
+        completed_at: datetime,
+        error: str | None = None,
+    ) -> RunRow: ...
+
+    def get(self, run_id: RunId) -> RunRow:
+        """Return one row; raise ``NotFoundError`` on miss."""
+        ...
+
+    def find_in_flight(
+        self, project_id: ProjectId, scenario_id: ScenarioId | None
+    ) -> RunRow | None:
+        """Return the running/pending run for ``(project_id, scenario_id)``
+        or ``None``. Used by the project-level apply idempotency guard
+        per ``12_ORCHESTRATION.md`` "API surface"."""
+        ...
+
+    def list_for_project(
+        self, project_id: ProjectId, *, limit: int = 50
+    ) -> list[RunRow]:
+        """Newest-first."""
+        ...
+
+    def reconcile_orphaned(self) -> int:
+        """Flip every ``pending``/``running`` run to ``failed`` with
+        ``error='orphaned'``. Called on app startup to clean up
+        runs whose dispatch thread died with the process. Returns
+        the count of rows touched. Idempotent."""
+        ...

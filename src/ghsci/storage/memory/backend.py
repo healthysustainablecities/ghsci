@@ -42,9 +42,11 @@ from ghsci.storage.memory.report import (
     InMemoryReportCatalogRepository,
     InMemoryReportRunRepository,
 )
+from ghsci.storage.memory.run import InMemoryRunRepository
 from ghsci.storage.memory.scenario import InMemoryScenarioRepository
 from ghsci.storage.memory.serving import InMemoryServingRepository
 from ghsci.storage.memory.source_catalog import InMemorySourceCatalogRepository
+from ghsci.storage.memory.task import InMemoryTaskRepository
 
 # Per-project ports listed in 03_STORAGE_ABSTRACTION.md "Repository
 # ports". These all live behind the per-project backend handle.
@@ -66,7 +68,7 @@ _PROJECT_PORT_NAMES: tuple[str, ...] = (
     "scenario",
 )
 
-_GLOBAL_PORT_NAMES: tuple[str, ...] = ("project_config",)
+_GLOBAL_PORT_NAMES: tuple[str, ...] = ("project_config", "run", "task")
 
 
 class MemoryProjectBackend:
@@ -137,6 +139,11 @@ class MemoryBackend:
 
     def __init__(self) -> None:
         self.project_config: Any = InMemoryProjectConfigRepository()
+        self.run: Any = InMemoryRunRepository()
+        self.task: Any = InMemoryTaskRepository()
+        # App-layer FK: tasks.run_id → runs.id (FK was dropped in
+        # migration 0002 for DuckDB; mirror the validation here).
+        self.task._bind_runs(self.run)  # noqa: SLF001
         self._project_backends: dict[ProjectId, MemoryProjectBackend] = {}
 
     def open_project_backend(self, project_id: ProjectId) -> MemoryProjectBackend:
@@ -152,6 +159,11 @@ class MemoryBackend:
         if cached is not None:
             return cached
         backend = MemoryProjectBackend(project_id)
+        # Reconcile orphaned per-project ingestion_run rows on first
+        # open. Pairs with the global-tier reconciliation in
+        # ``api.app.create_app``: together they unblock re-applies
+        # after a process death mid-run. Idempotent.
+        backend.ingestion_run.reconcile_orphaned()
         self._project_backends[project_id] = backend
         return backend
 
