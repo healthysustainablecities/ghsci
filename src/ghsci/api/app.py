@@ -27,9 +27,11 @@ from ghsci.api.errors import (
     idempotency_error_handler,
     invalid_cursor_handler,
     json_parse_error_handler,
+    not_found_handler,
     unhandled_exception_handler,
     unknown_project_handler,
     unknown_snapshot_handler,
+    unresolvable_config_handler,
     unsupported_cursor_version_handler,
     validation_handler,
     yaml_parse_error_handler,
@@ -43,8 +45,11 @@ from ghsci.api.pagination import (
 from ghsci.api.routes.catalog import router as catalog_router
 from ghsci.api.routes.config import router as config_router
 from ghsci.api.routes.projects import router as projects_router
+from ghsci.api.routes.runs import project_runs_router, runs_router
+from ghsci.orchestration import UnresolvableConfigError
 from ghsci.settings.deployment import CorsSettings, DeploymentConfig
 from ghsci.settings.serialization import YamlParseError
+from ghsci.storage.errors import NotFoundError
 from ghsci.storage.interfaces.project_config import (
     UnknownProjectError,
     UnknownSnapshotError,
@@ -107,6 +112,8 @@ def create_app(backend: Any, *, cors: CorsSettings | None = None) -> FastAPI:
 
     app.add_exception_handler(UnknownProjectError, unknown_project_handler)
     app.add_exception_handler(UnknownSnapshotError, unknown_snapshot_handler)
+    app.add_exception_handler(NotFoundError, not_found_handler)
+    app.add_exception_handler(UnresolvableConfigError, unresolvable_config_handler)
     app.add_exception_handler(ValidationError, validation_handler)
     app.add_exception_handler(InvalidCursorError, invalid_cursor_handler)
     app.add_exception_handler(
@@ -118,6 +125,8 @@ def create_app(backend: Any, *, cors: CorsSettings | None = None) -> FastAPI:
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
     app.include_router(projects_router)
+    app.include_router(runs_router)
+    app.include_router(project_runs_router)
     app.include_router(catalog_router)
     app.include_router(config_router)
     return app
