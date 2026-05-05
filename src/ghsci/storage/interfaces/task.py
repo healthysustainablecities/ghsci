@@ -115,3 +115,10 @@ class TaskRepository(Protocol):
         """Bulk-promote pending tasks (called when their predecessors
         all reach ``succeeded``)."""
         ...
+
+    def reconcile_orphaned(self) -> int:
+        """Flip every ``pending``/``ready``/``running`` task to
+        ``failed`` with ``error='orphaned'``. Pairs with
+        ``RunRepository.reconcile_orphaned`` for app-startup cleanup
+        of runs whose dispatch thread died. Idempotent."""
+        ...

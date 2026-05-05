@@ -105,3 +105,18 @@ class InMemoryTaskRepository:
             row = self.get(tid)
             if row.status == "pending":
                 self._rows[tid] = row.model_copy(update={"status": status})
+
+    def reconcile_orphaned(self) -> int:
+        now = datetime.now(UTC)
+        count = 0
+        for tid, row in list(self._rows.items()):
+            if row.status in ("pending", "ready", "running"):
+                self._rows[tid] = row.model_copy(
+                    update={
+                        "status": "failed",
+                        "completed_at": now,
+                        "error": "orphaned",
+                    }
+                )
+                count += 1
+        return count

@@ -124,5 +124,22 @@ class InMemoryIngestionRunRepository:
             rows = [r for r in rows if r.status == status]
         return sorted(rows, key=lambda r: r.started_at, reverse=True)
 
+    def reconcile_orphaned(self) -> int:
+        from datetime import UTC, datetime
+
+        now = datetime.now(UTC)
+        count = 0
+        for run_id, row in list(self._rows.items()):
+            if row.status == "running":
+                self._rows[run_id] = row.model_copy(
+                    update={
+                        "status": "failed",
+                        "completed_at": now,
+                        "error": "orphaned",
+                    }
+                )
+                count += 1
+        return count
+
 
 __all__ = ["InMemoryIngestionRunRepository"]

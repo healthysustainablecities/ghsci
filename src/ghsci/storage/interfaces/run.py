@@ -100,3 +100,10 @@ class RunRepository(Protocol):
     ) -> list[RunRow]:
         """Newest-first."""
         ...
+
+    def reconcile_orphaned(self) -> int:
+        """Flip every ``pending``/``running`` run to ``failed`` with
+        ``error='orphaned'``. Called on app startup to clean up
+        runs whose dispatch thread died with the process. Returns
+        the count of rows touched. Idempotent."""
+        ...

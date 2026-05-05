@@ -24,7 +24,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
 
@@ -158,7 +157,16 @@ class LoaderRunner:
             spec, params_by_role.get(spec.integration_role, {})
         )
 
-        ingestion_run = self._open_ingestion_run(spec=spec, source_id=source_id)
+        # Open the ingestion_run; on a deterministic-key collision
+        # with a prior ``succeeded`` row, reuse that row's id and
+        # re-run the loader's data path against it. The canonical
+        # writes are idempotent on (source_record_ref) + retire-then-
+        # insert, so the system reaches the same end state. v1.x will
+        # skip the data path entirely once per-loader reuse plumbing
+        # lands; for now this is correctness-by-construction.
+        ingestion_run, reused = self._open_or_reuse_ingestion_run(
+            spec=spec, source_id=source_id
+        )
         ctx = self._build_context(
             spec=spec,
             source_id=source_id,
@@ -170,9 +178,11 @@ class LoaderRunner:
             batch = self._invoke_loader(cls, spec, ctx, results)
             self._evaluate_expectations(spec, batch, ingestion_run.id)
             applied = self._backend.apply_curated_write_batch(batch)
-            self._complete_ingestion_run(ingestion_run.id, status="succeeded")
+            if not reused:
+                self._complete_ingestion_run(ingestion_run.id, status="succeeded")
         except Exception:
-            self._complete_ingestion_run(ingestion_run.id, status="failed")
+            if not reused:
+                self._complete_ingestion_run(ingestion_run.id, status="failed")
             raise
 
         return {
@@ -188,10 +198,60 @@ class LoaderRunner:
 
     # ---- internals --------------------------------------------------
 
+    def _open_or_reuse_ingestion_run(
+        self, *, spec: LoaderSpec, source_id: DataSourceId
+    ) -> tuple[Any, bool]:
+        """Open a fresh ingestion_run, or reuse a prior succeeded one
+        with the same deterministic idempotency_key. Returns
+        ``(row, reused)``.
+
+        On ``running`` collision the underlying repo raises
+        ``DuplicateIngestionError`` and we propagate (single-process
+        v1 should never see a concurrent in-flight loader for the
+        same key)."""
+        from ghsci.storage.errors import DuplicateIngestionError
+
+        try:
+            return self._open_ingestion_run(spec=spec, source_id=source_id), False
+        except DuplicateIngestionError:
+            existing = self._backend.ingestion_run.find_by_idempotency_key(
+                self._idempotency_key(spec, source_id)
+            )
+            if existing is None or existing.status != "succeeded":
+                raise
+            return existing, True
+
+    def _idempotency_key(self, spec: LoaderSpec, source_id: DataSourceId) -> str:
+        """Hash the dimensions that uniquely identify the loader's
+        output: project + source + transformation steps + code
+        version. ``orchestrator_run_id`` is intentionally NOT part of
+        the key — different runs with the same inputs should collide
+        on the same idempotency_key so the second one short-circuits
+        on the first's succeeded row."""
+        import hashlib
+
+        material = "|".join(
+            [
+                str(self._project_id),
+                str(source_id),
+                spec.integration_role,
+                ",".join(spec.transformation_steps),
+                self._code_version,
+            ]
+        )
+        return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
     def _open_ingestion_run(self, *, spec: LoaderSpec, source_id: DataSourceId) -> Any:
         # One ingestion_run per loader invocation in slice 2; slice 5
         # refines this to one per transformation_step.
-        idempotency_key = f"{spec.integration_role}:{uuid4().hex}"
+        #
+        # Deterministic idempotency_key per ``06_CANONICAL_DATA_MODEL.md``
+        # "Ingestion idempotency": the key derives from the inputs
+        # that uniquely identify a successful run's outputs, so a
+        # re-run with identical inputs hits the existing succeeded
+        # row (architecture's resume-after-failure model — claim 15
+        # in 19_POPULATION_VERTICAL_SLICE.md).
+        idempotency_key = self._idempotency_key(spec, source_id)
         return self._backend.ingestion_run.start_ingestion_run(
             source_id=source_id,
             orchestrator="loader_runner",
