@@ -29,7 +29,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import numpy as np
 import pytest
@@ -222,9 +222,7 @@ def test_corrupt_crs_raster_routes_to_failed_run_with_error_code(
     # runner's error path (M5 invariant: any exception inside
     # _invoke_loader → ingestion_run.status = 'failed').
     failed_run_id = ctx["ingestion_run_id"]
-    failed_run = backend.ingestion_run.get(
-        IngestionRunId(uuid4().__class__(failed_run_id))
-    )
+    failed_run = backend.ingestion_run.get(IngestionRunId(UUID(failed_run_id)))
     assert failed_run.status == "failed"
 
 
