@@ -1439,3 +1439,177 @@ def test_fetch_raw_reads_each_tile_once_for_multi_gb_perf(
     assert open_counts == {"t0.tif": 1, "t1.tif": 1, "t2.tif": 1}, (
         f"fetch_raw read tiles more than once: {open_counts}"
     )
+
+
+@pytest.mark.unit
+def test_fetch_raw_uses_per_run_staging_dir(tmp_path: Path) -> None:
+    """Regression (M7 review round 7 #2): the staging directory
+    name MUST include the ingestion_run_id so two concurrent
+    applies on the same project don't clobber each other's
+    partial writes. Pre-fix the hardcoded ``.staging_tmp`` name
+    was a per-project shared scratch space.
+
+    Drive: call fetch_raw twice with different ctx.ingestion_run_id
+    values BUT before the moves complete (we monkeypatch shutil.move
+    to a no-op on the first call) — assert both calls use distinct
+    staging directories."""
+    import shutil as _shutil
+
+    tiles_dir = tmp_path / "tiles"
+    tiles_dir.mkdir()
+    _make_synthetic_raster(
+        tiles_dir / "t.tif",
+        pixels=np.ones((2, 2), dtype="float32"),
+    )
+
+    seen_temp_dirs: list[Path] = []
+    real_move = _shutil.move
+
+    def _spy_move(src, dst, *args, **kwargs):  # type: ignore[no-untyped-def]
+        seen_temp_dirs.append(Path(src))
+        return real_move(src, dst, *args, **kwargs)
+
+    import unittest.mock as _mock
+
+    ctx_a = _make_ctx(tmp_path / "a")
+    ctx_a.params["source_path"] = str(tiles_dir)
+    ctx_a.raw_dir.mkdir(parents=True)
+    ctx_b = _make_ctx(tmp_path / "b")
+    ctx_b.params["source_path"] = str(tiles_dir)
+    ctx_b.raw_dir.mkdir(parents=True)
+
+    with _mock.patch.object(
+        __import__("ghsci.loaders.builtins.population", fromlist=["shutil"]).shutil,
+        "move",
+        _spy_move,
+    ):
+        GhsPopLoader().fetch_raw(ctx_a)
+        GhsPopLoader().fetch_raw(ctx_b)
+
+    assert len(seen_temp_dirs) == 2
+    # Different per-run staging dir names → no collision surface.
+    assert seen_temp_dirs[0] != seen_temp_dirs[1]
+    # Per-run name encodes the ingestion_run_id.
+    assert str(ctx_a.ingestion_run_id) in seen_temp_dirs[0].name
+    assert str(ctx_b.ingestion_run_id) in seen_temp_dirs[1].name
+
+
+@pytest.mark.unit
+def test_fetch_raw_partial_tile_on_write_failure_is_cleaned_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (M7 review round 7 #3): a mid-stream write
+    failure (e.g. ENOSPC) used to leave a partially-staged tile
+    in the staging directory; the next run would silently
+    include it. The fix wraps the staging loop in a try/finally
+    that rmtree's the staging dir on exception."""
+    tiles_dir = tmp_path / "tiles"
+    tiles_dir.mkdir()
+    _make_synthetic_raster(
+        tiles_dir / "t.tif",
+        pixels=np.ones((2, 2), dtype="float32"),
+    )
+
+    # Patch Path.open's write descriptor to fail on first write call.
+    real_open = Path.open
+    raised = {"yet": False}
+
+    def _flaky_open(self, mode="r", *args, **kwargs):  # type: ignore[no-untyped-def]
+        fp = real_open(self, mode, *args, **kwargs)
+        if "w" in str(mode) and not raised["yet"] and self.suffix == ".tif":
+            raised["yet"] = True
+
+            class _FailingWriter:
+                def __init__(self, inner: object) -> None:
+                    self._inner = inner
+
+                def __enter__(self) -> object:
+                    return self
+
+                def __exit__(self, *exc) -> None:
+                    self._inner.close()
+
+                def write(self, _data) -> None:
+                    raise OSError(28, "simulated ENOSPC")
+
+            fp.close()
+            return _FailingWriter(real_open(self, mode))
+        return fp
+
+    monkeypatch.setattr(Path, "open", _flaky_open)
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(tiles_dir)
+    ctx.raw_dir.mkdir()
+
+    with pytest.raises(OSError, match="simulated ENOSPC"):
+        GhsPopLoader().fetch_raw(ctx)
+
+    # The per-run staging dir was torn down — no partial residue.
+    staging_dirs = [
+        p for p in ctx.raw_dir.iterdir() if p.name.startswith(".staging_tmp_")
+    ]
+    assert staging_dirs == [], (
+        f"staging directory leaked after mid-stream failure: {staging_dirs}"
+    )
+
+
+@pytest.mark.unit
+def test_fetch_raw_uses_shutil_move_for_cross_device_safety(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (M7 review round 7 #1): the final placement of
+    the staging directory used Path.rename, which raises EXDEV
+    if raw_dir and the source tiles are on different filesystem
+    mounts. The fix uses shutil.move which falls back to
+    copy+delete on cross-device moves.
+
+    Drive: spy on Path.rename to assert it's NOT called for the
+    staging→landing move; spy on shutil.move to assert it IS
+    called."""
+    import shutil as _shutil
+
+    tiles_dir = tmp_path / "tiles"
+    tiles_dir.mkdir()
+    _make_synthetic_raster(
+        tiles_dir / "t.tif",
+        pixels=np.ones((2, 2), dtype="float32"),
+    )
+
+    move_calls: list[tuple[str, str]] = []
+    real_move = _shutil.move
+
+    def _spy_move(src, dst, *args, **kwargs):  # type: ignore[no-untyped-def]
+        move_calls.append((str(src), str(dst)))
+        return real_move(src, dst, *args, **kwargs)
+
+    rename_calls: list[tuple[str, str]] = []
+    real_rename = Path.rename
+
+    def _spy_rename(self, target):  # type: ignore[no-untyped-def]
+        rename_calls.append((str(self), str(target)))
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", _spy_rename)
+    import unittest.mock as _mock
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(tiles_dir)
+    ctx.raw_dir.mkdir()
+    with _mock.patch.object(
+        __import__("ghsci.loaders.builtins.population", fromlist=["shutil"]).shutil,
+        "move",
+        _spy_move,
+    ):
+        GhsPopLoader().fetch_raw(ctx)
+
+    # shutil.move was called for the staging→landing placement.
+    assert any(".staging_tmp_" in src for src, _dst in move_calls), (
+        f"shutil.move not called: {move_calls}"
+    )
+    # Path.rename NOT used for the staging→landing move.
+    staging_renames = [(s, t) for s, t in rename_calls if ".staging_tmp_" in s]
+    assert staging_renames == [], (
+        f"Path.rename used for staging move (would EXDEV across mounts): "
+        f"{staging_renames}"
+    )
