@@ -222,7 +222,15 @@ def create_app_from_deployment(
                 close()
 
     cors_settings = cors if cors is not None else deployment.cors
-    app = create_app(backend, cors=cors_settings)
+    # Reconciliation-at-startup is configurable via
+    # ``DeploymentConfig.executor.reconcile_orphaned_at_startup``
+    # (default True for single-process v1; multi-worker
+    # deployments must set it False until v1.x adds leases).
+    app = create_app(
+        backend,
+        cors=cors_settings,
+        reconcile_at_startup=deployment.executor.reconcile_orphaned_at_startup,
+    )
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment
     app.state.storage_manager = manager
