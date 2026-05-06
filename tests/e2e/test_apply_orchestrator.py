@@ -1133,6 +1133,112 @@ def test_rejected_apply_does_not_create_orphan_project_db(
 
 
 @pytest.mark.e2e
+def test_uploads_dir_changed_content_does_not_replay_in_flight_run(
+    tmp_path: Path,
+) -> None:
+    """Regression (Codex M6 review #14): under ``uploads_dir``, two
+    requests with the SAME ``source_path`` but DIFFERENT file
+    bytes used to collide on the pre-staging config_hash. The
+    second request would replay the first's in-flight run even
+    though the data underneath had changed. The fix folds the
+    staged file's SHA-256 into the apply identity so the in-flight
+    comparison rejects a content change with 409.
+
+    Drive deterministically: seed an in-flight run with a known
+    identity_hash matching content A, then post with content B and
+    assert 409."""
+    from datetime import UTC
+    from datetime import datetime as _dt
+
+    from ghsci.api import create_app_from_deployment
+    from ghsci.settings import DeploymentConfig
+    from ghsci.storage.ids import ProjectId
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    csv = uploads / "pop.csv"
+    csv.write_text(
+        "cell_record_ref,population\n"
+        "cell_0_0,100\ncell_0_1,200\ncell_1_0,300\ncell_1_1,400\n"
+    )
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "g.duckdb"),
+                "project_db_dir": str(tmp_path / "p"),
+                "uploads_dir": str(uploads),
+            },
+            # Disable startup reconciliation so the seeded run
+            # stays in-flight when we re-open the app for the
+            # second post.
+            "executor": {"reconcile_orphaned_at_startup": False},
+        }
+    )
+    app = create_app_from_deployment(deployment)
+    try:
+        client = TestClient(app)
+        pid = str(uuid4())
+        # First apply creates the project + snapshot + run, lets
+        # dispatch run synchronously to terminal so we have stable
+        # state to seed against.
+        first = client.post(
+            f"/api/v1/projects/{pid}/apply",
+            json=_payload(csv),
+            headers={"Prefer": "wait=10"},
+        )
+        assert first.status_code == 202
+
+        # Seed an in-flight run for the SAME project + snapshot.
+        # ``intent_json`` carries the identity_hash of the FIRST
+        # apply's content (snapshot of the first staged file).
+        backend = app.state.backend
+        project_pid = ProjectId(uuid4().__class__(pid))
+        snap = backend.project_config.list_snapshots(project_pid)[0]
+        # Recover content hash for the file as-it-was: read it
+        # again now (test wrote it once and hasn't modified).
+        import hashlib as _h
+
+        content_hash = _h.sha256(csv.read_bytes()).hexdigest()
+        original_identity = _h.sha256(
+            f"{snap.config_hash}|{content_hash}".encode()
+        ).hexdigest()
+        seeded = backend.run.open_run(
+            project_id=project_pid,
+            config_snapshot_id=snap.id,
+            kind="apply",
+            intent_json={"source": "test", "identity_hash": original_identity},
+            scenario_id=None,
+            created_by="seed",
+            code_version="seed",
+        )
+        backend.run.mark_run_running(seeded.id, started_at=_dt.now(UTC))
+
+        # Rewrite the SAME path with different bytes.
+        csv.write_text(
+            "cell_record_ref,population\n"
+            "cell_0_0,9999\ncell_0_1,9999\ncell_1_0,9999\ncell_1_1,9999\n"
+        )
+        # Second apply: same config, different content → 409
+        # because the staged file's hash differs from the seeded
+        # in-flight run's identity_hash.
+        second = client.post(f"/api/v1/projects/{pid}/apply", json=_payload(csv))
+        assert second.status_code == 409
+        body = second.json()
+        assert body["code"] == "in_flight_config_conflict"
+        assert body["context"]["in_flight_run_id"] == str(seeded.id)
+        # The two identity hashes differ — the diagnostic surfaces
+        # that fact.
+        assert (
+            body["context"]["request_config_hash"]
+            != body["context"]["in_flight_config_hash"]
+        )
+    finally:
+        app.state.backend.close()
+
+
+@pytest.mark.e2e
 def test_apply_with_unresolvable_config_returns_400_problem_json(
     client: TestClient,
 ) -> None:

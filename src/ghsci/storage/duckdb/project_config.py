@@ -84,6 +84,17 @@ class DuckdbProjectConfigRepository:
                 name=config.name,
                 created_at=now,
             )
+        # Skip the UPDATE when nothing actually changes. DuckDB v1.x
+        # blocks UPDATE on FK-referenced parents, and ``projects``
+        # is referenced by ``project_config_snapshot.project_id`` as
+        # soon as a snapshot exists — even though we're not changing
+        # ``id`` here, the row is locked to UPDATE entirely. (Same
+        # pattern the run/task migrations 0002 documents.) Skipping
+        # the no-op UPDATE preserves DuckDB compatibility AND
+        # matches the architecture's intent: project codename/name
+        # are immutable post-creation in v1.
+        if existing.codename == config.codename and existing.name == config.name:
+            return existing
         self._con.execute(
             "UPDATE projects SET codename = ?, name = ? WHERE id = ?",
             [config.codename, config.name, str(project_id)],

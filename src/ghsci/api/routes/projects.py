@@ -141,6 +141,23 @@ def _config_hash(config: ProjectConfig) -> str:
     return hash_
 
 
+def _apply_identity(config_hash: str, content_sha256: str | None) -> str:
+    """Compose a stable identity hash for an apply request from the
+    snapshot's ``config_hash`` AND the staged source-file's content
+    fingerprint. When the sandbox is off (no content_sha256), the
+    identity equals the config_hash so existing dev-mode semantics
+    are unchanged.
+
+    Stored on ``run.intent_json.identity_hash`` so ``find_in_flight``
+    can compare full apply identity (Codex M6 review #14: two
+    requests with the same source_path but different file bytes
+    used to collide on the pre-staging config_hash and replay the
+    old run)."""
+    if content_sha256 is None:
+        return config_hash
+    return hashlib.sha256(f"{config_hash}|{content_sha256}".encode()).hexdigest()
+
+
 def _parse_wait_seconds(prefer: str | None) -> float:
     """Parse the RFC 7240 ``Prefer: wait=N`` token. Returns 0.0 when
     absent or unparseable. Used by tests to block until the run
@@ -219,39 +236,13 @@ async def apply(
         )
 
     try:
-        # ---- Phase 1: side-effect-free preflight ----------------
-        # Compute the request's config_hash WITHOUT persisting and
-        # check for an in-flight run. Doing this before any DB
-        # mutation closes the Codex M6 review #9 finding: a
-        # rejected 409 was previously preceded by save_intent +
-        # create_snapshot, leaving config drift on the project
-        # under an active run. Now a hash-mismatch in-flight run
-        # is rejected without touching project_config at all.
-        request_hash = _config_hash(config)
-        existing = backend.run.find_in_flight(project_pid, scenario_id=None)
-        if existing is not None:
-            existing_snap = repo.get_snapshot(existing.config_snapshot_id)
-            if existing_snap.config_hash != request_hash:
-                if cache_key is not None:
-                    get_store(request).discard(cache_key)
-                raise InFlightConfigConflictError(
-                    in_flight_run_id=str(existing.id),
-                    in_flight_config_hash=existing_snap.config_hash,
-                    request_config_hash=request_hash,
-                )
-            # Same config + already in-flight → return existing
-            # run, no project mutations.
-            return _existing_run_response(existing, existing_snap)
-
-        # ---- Phase 2: backend-free static validation -----------
+        # ---- Phase 1: backend-free static validation + staging ----
         # Validate region kind / source_path / sandbox BEFORE any
-        # DB mutation. Failures here surface as 4xx with zero side
-        # effects (no project row, no project DB, no snapshot).
-        # Codex M6 review #13 caught both the orphan-project-DB
-        # case (open_project_backend ran before validation) and
-        # the residual TOCTOU on path validation (now closed by
-        # staging the file into API-controlled space inside
-        # validate_static_apply_config).
+        # DB mutation. With ``uploads_dir`` set, staging the file
+        # here gives us a content fingerprint that the in-flight
+        # check below folds into the apply identity (Codex M6
+        # review #14: same path + different bytes used to collide
+        # on the pre-staging config_hash).
         deployment = getattr(request.app.state, "deployment", None)
         uploads_dir = deployment.storage.uploads_dir if deployment is not None else None
         uploads_max = (
@@ -259,9 +250,6 @@ async def apply(
             if deployment is not None
             else None
         )
-        # Staging directory: production uses data_dir/staging;
-        # tests without a deployment fall back to OS tempdir IFF
-        # the sandbox is active.
         if deployment is not None:
             staging_dir: Path | None = Path(deployment.storage.data_dir) / "staging"
         elif uploads_dir is not None:
@@ -270,12 +258,40 @@ async def apply(
             staging_dir = Path(_tempfile.gettempdir()) / "ghsci-staging"
         else:
             staging_dir = None
-        canonical_pop_params = validate_static_apply_config(
+        canonical_pop_params, content_sha256 = validate_static_apply_config(
             config,
             uploads_dir=uploads_dir,
             uploads_max_size_bytes=uploads_max,
             staging_dir=staging_dir,
         )
+
+        # Apply identity = config_hash + content_sha256. When the
+        # sandbox is off, content_sha256 is None and identity ==
+        # config_hash (existing v1 dev-mode behavior).
+        config_hash = _config_hash(config)
+        request_identity = _apply_identity(config_hash, content_sha256)
+
+        # ---- Phase 2: in-flight check on the FULL identity ----
+        # Different identity (config OR content) → 409 conflict.
+        # Same identity → idempotent retry, return existing run.
+        # Codex M6 review #9 ensured this happens before any DB
+        # mutation; review #14 ensured the comparison includes the
+        # staged file's content fingerprint.
+        existing = backend.run.find_in_flight(project_pid, scenario_id=None)
+        if existing is not None:
+            existing_snap = repo.get_snapshot(existing.config_snapshot_id)
+            existing_identity = (
+                existing.intent_json.get("identity_hash") or existing_snap.config_hash
+            )
+            if existing_identity != request_identity:
+                if cache_key is not None:
+                    get_store(request).discard(cache_key)
+                raise InFlightConfigConflictError(
+                    in_flight_run_id=str(existing.id),
+                    in_flight_config_hash=existing_identity,
+                    request_config_hash=request_identity,
+                )
+            return _existing_run_response(existing, existing_snap)
 
         # ---- Phase 3: persist intent + snapshot ----------------
         # Static validation passed → safe to record the user's
@@ -312,7 +328,7 @@ async def apply(
             project_id=project_pid,
             config_snapshot_id=snapshot.id,
             kind="apply",
-            intent_json={"source": "api"},
+            intent_json={"source": "api", "identity_hash": request_identity},
             scenario_id=None,
             created_by="api",
             code_version=code_version(),
@@ -320,13 +336,16 @@ async def apply(
         )
         if not was_opened:
             existing_snap = repo.get_snapshot(run_row.config_snapshot_id)
-            if existing_snap.config_hash != request_hash:
+            existing_identity = (
+                run_row.intent_json.get("identity_hash") or existing_snap.config_hash
+            )
+            if existing_identity != request_identity:
                 if cache_key is not None:
                     get_store(request).discard(cache_key)
                 raise InFlightConfigConflictError(
                     in_flight_run_id=str(run_row.id),
-                    in_flight_config_hash=existing_snap.config_hash,
-                    request_config_hash=request_hash,
+                    in_flight_config_hash=existing_identity,
+                    request_config_hash=request_identity,
                 )
             return _existing_run_response(run_row, existing_snap)
 
