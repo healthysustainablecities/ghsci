@@ -363,15 +363,38 @@ class GhsPopLoader:
                 "\n".join(f"{n}\t{h}" for n, h in per_tile_sha).encode("utf-8")
             ).hexdigest()
             landing_dir = ctx.raw_dir / set_sha[:8]
+            # Use ``Path.rename`` instead of ``shutil.move`` for the
+            # staging→landing placement. Both directories are
+            # children of ``raw_dir`` so they're guaranteed
+            # co-located (same filesystem) — Path.rename is atomic
+            # in that case AND raises ``FileExistsError`` /
+            # ``OSError(ENOTEMPTY)`` on directory collision rather
+            # than silently misdirecting the move INSIDE the
+            # existing target (the surprising shutil.move behavior
+            # M7 review round 8 caught).
+            #
+            # If the landing dir already exists (prior identical
+            # ingest, or a concurrent worker beat us in the same
+            # process under v1.x multi-writer scenarios) we just
+            # discard our duplicate staged copies — Raw is
+            # content-addressed by sha so the prior win is
+            # equivalent to what we would have written.
             if landing_dir.exists():
-                # Identical content already staged from a prior run;
-                # drop the duplicate writes to save disk.
                 shutil.rmtree(set_sha_temp_dir)
             else:
-                # ``shutil.move`` is cross-filesystem safe: falls
-                # back to copy+delete on EXDEV. Path.rename would
-                # raise OSError(18) and strand the staging dir.
-                shutil.move(str(set_sha_temp_dir), str(landing_dir))
+                try:
+                    set_sha_temp_dir.rename(landing_dir)
+                except (FileExistsError, OSError) as exc:
+                    # Race: another worker created landing_dir
+                    # between the existence check above and the
+                    # rename. Discard our staging copies; the
+                    # other worker's content is byte-identical
+                    # by construction (same set_sha).
+                    if landing_dir.exists():
+                        shutil.rmtree(set_sha_temp_dir, ignore_errors=True)
+                    else:
+                        # Some other rename failure — propagate.
+                        raise exc
         except Exception:
             # Mid-stream failure: tear down the partial staging
             # dir so the next run doesn't ingest a half-written
