@@ -137,12 +137,15 @@ def test_apply_is_project_level_idempotent_returns_existing_in_flight_run(
     snapshots = backend.project_config.list_snapshots(project_pid)
     assert len(snapshots) >= 1
 
-    # Seed an in-flight (pending) run for this project.
+    # Seed an in-flight (pending) run for this project. Identity
+    # hash matches what the API would compute for this payload —
+    # without uploads_dir, identity == config_hash (per
+    # ``_apply_identity``).
     seeded = backend.run.open_run(
         project_id=project_pid,
         config_snapshot_id=snapshots[0].id,
         kind="apply",
-        intent_json={},
+        intent_json={"identity_hash": snapshots[0].config_hash},
         scenario_id=None,
         created_by="seed",
         code_version="seed",
@@ -1487,6 +1490,89 @@ def test_uploads_dir_sandbox_rejects_symlinked_parent_directory(
         body = response.json()
         assert body["code"] == "unresolvable_config"
         assert "symlink" in body["detail"].lower()
+    finally:
+        app.state.backend.close()
+
+
+@pytest.mark.e2e
+def test_in_flight_run_without_identity_hash_does_not_match(
+    tmp_path: Path,
+) -> None:
+    """Regression (Codex M6 review #19): the in-flight identity check
+    used to fall back to ``existing_snap.config_hash`` when
+    ``intent_json.identity_hash`` was missing. Under ``uploads_dir``,
+    ``request_identity = sha256(config_hash | content_sha256)`` —
+    so the fallback would compare two incompatible shapes and
+    spuriously hit either replay or 409 paths.
+
+    With the fix, a missing ``identity_hash`` deliberately fails to
+    match, surfacing 409. Per CLAUDE.md ("no backwards compatibility,
+    no version skew") this is the intended strict behavior — every
+    API-opened run sets the field, so a missing value can only come
+    from a non-API direct repository caller whose identity we
+    cannot reconstruct."""
+    from datetime import UTC
+    from datetime import datetime as _dt
+
+    from ghsci.api import create_app_from_deployment
+    from ghsci.settings import DeploymentConfig
+    from ghsci.storage.ids import ProjectId
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    csv = uploads / "pop.csv"
+    csv.write_text(
+        "cell_record_ref,population\n"
+        "cell_0_0,100\ncell_0_1,200\ncell_1_0,300\ncell_1_1,400\n"
+    )
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "g.duckdb"),
+                "project_db_dir": str(tmp_path / "p"),
+                "uploads_dir": str(uploads),
+            },
+            "executor": {"reconcile_orphaned_at_startup": False},
+        }
+    )
+    app = create_app_from_deployment(deployment)
+    try:
+        client = TestClient(app)
+        pid = str(uuid4())
+        # First apply creates project + snapshot + a terminal run.
+        first = client.post(
+            f"/api/v1/projects/{pid}/apply",
+            json=_payload(csv),
+            headers={"Prefer": "wait=10"},
+        )
+        assert first.status_code == 202, first.text
+
+        backend = app.state.backend
+        project_pid = ProjectId(uuid4().__class__(pid))
+        snap = backend.project_config.list_snapshots(project_pid)[0]
+        # Seed a NEW in-flight run whose intent_json deliberately
+        # omits identity_hash (simulates a non-API direct caller).
+        seeded = backend.run.open_run(
+            project_id=project_pid,
+            config_snapshot_id=snap.id,
+            kind="apply",
+            intent_json={"source": "non-api"},
+            scenario_id=None,
+            created_by="seed",
+            code_version="seed",
+        )
+        backend.run.mark_run_running(seeded.id, started_at=_dt.now(UTC))
+
+        # The API call MUST NOT silently replay against this row.
+        # Pre-fix it would have fallen back to existing_snap.config_hash
+        # and (under uploads_dir) compared incompatible shapes.
+        response = client.post(f"/api/v1/projects/{pid}/apply", json=_payload(csv))
+        assert response.status_code == 409, response.text
+        body = response.json()
+        assert body["code"] == "in_flight_config_conflict"
+        assert body["context"]["in_flight_run_id"] == str(seeded.id)
     finally:
         app.state.backend.close()
 

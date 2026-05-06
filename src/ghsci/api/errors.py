@@ -46,16 +46,20 @@ class InFlightConfigConflictError(Exception):
         self,
         *,
         in_flight_run_id: str,
-        in_flight_config_hash: str,
+        in_flight_config_hash: str | None,
         request_config_hash: str,
     ) -> None:
         self.in_flight_run_id = in_flight_run_id
         self.in_flight_config_hash = in_flight_config_hash
         self.request_config_hash = request_config_hash
+        existing_repr = (
+            f"{in_flight_config_hash[:12]}…"
+            if in_flight_config_hash is not None
+            else "<unknown — non-API origin>"
+        )
         super().__init__(
             f"in-flight run {in_flight_run_id} has config_hash="
-            f"{in_flight_config_hash[:12]}…; request has "
-            f"{request_config_hash[:12]}…"
+            f"{existing_repr}; request has {request_config_hash[:12]}…"
         )
 
 
