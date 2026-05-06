@@ -410,10 +410,16 @@ class OsmLoader:
                 response.raise_for_status()
                 yield from response.iter_bytes(64 * 1024)
 
+        # Wrap ``_chunks`` in a zero-arg lambda for symmetry with
+        # Mode A's call shape. ``_chunks`` is a generator function;
+        # the lambda makes the callable→generator boundary
+        # explicit so a future retry path inside
+        # ``_stream_to_landing`` can re-invoke it cleanly. (M8
+        # slice 2 review round 2 #B1.)
         sha256, landing_pbf = self._stream_to_landing(
             ctx,
             file_name=file_name,
-            chunk_iter=_chunks,
+            chunk_iter=lambda: _chunks(),
         )
 
         # MD5 verification: only when the upstream gave us an
@@ -473,10 +479,20 @@ class OsmLoader:
         digest = hashlib.sha256()
         staging = ctx.raw_dir / f".staging_tmp_{ctx.ingestion_run_id}"
         staging.mkdir(parents=True, exist_ok=True)
+        # Materialize the iterator up-front so we can ``close()``
+        # it explicitly on exception. Mode B's chunk_iter wraps
+        # ``with httpx.stream(...) as response`` inside a
+        # generator; without explicit close, an exception during
+        # the write loop leaves the HTTP connection alive until
+        # generator finalization (CPython refcounting handles it,
+        # but PyPy is best-effort). Calling ``close()`` runs the
+        # generator's ``__exit__`` chain, releasing the socket
+        # immediately. (M8 slice 2 review round 2 #B2.)
+        chunks = chunk_iter()
         try:
             staged = staging / file_name
             with staged.open("wb") as fp_out:
-                for chunk in chunk_iter():
+                for chunk in chunks:
                     digest.update(chunk)
                     fp_out.write(chunk)
             sha256 = digest.hexdigest()
@@ -493,6 +509,12 @@ class OsmLoader:
                         raise exc
             return sha256, landing_dir / file_name
         except Exception:
+            close = getattr(chunks, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
             shutil.rmtree(staging, ignore_errors=True)
             raise
 
