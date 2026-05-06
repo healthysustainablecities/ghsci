@@ -862,6 +862,92 @@ def _to_config(payload: dict):  # type: ignore[no-untyped-def]
 
 
 @pytest.mark.e2e
+def test_dispatch_crash_marks_run_failed_does_not_strand(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (Codex M6 review #10, finding 2): if dispatch
+    raises something the per-task loop didn't catch (e.g. a
+    repository write failure during ``mark_task_running``), the
+    durable run row must reach ``failed``, not stay ``running``
+    forever.
+
+    Drive: monkeypatch ``TaskRepository.mark_task_running`` to
+    raise mid-dispatch. The orchestrator's terminal-state guard
+    catches it, marks the run failed, and returns the failed row
+    instead of crashing the executor future."""
+    from ghsci.indicators import indicator_registry
+    from ghsci.orchestration import Orchestrator, resolve_apply_args
+    from ghsci.settings import (
+        CountryReference,
+        CRSReference,
+        ProjectConfig,
+        ProjectSources,
+        RegionFromBounds,
+        SourceSelection,
+    )
+    from ghsci.storage.ids import ProjectId
+
+    backend = client.app.state.backend
+    project_pid = ProjectId(uuid4())
+    csv = _csv(tmp_path)
+
+    cfg = ProjectConfig(
+        name="x",
+        codename="x",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="IT"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={"source_path": str(csv), "cell_size_deg": 0.1},
+            ),
+        ),
+    )
+    backend.project_config.save_intent(project_pid, cfg)
+    snap = backend.project_config.create_snapshot(
+        project_pid, cfg, source="api", code_version="t"
+    )
+    project_backend = backend.open_project_backend(project_pid)
+    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    args = resolve_apply_args(cfg, project_backend)
+
+    # Inject a failure inside _dispatch's task transition path —
+    # something the per-task try/except doesn't cover because it's
+    # the very first state-changing call.
+    def _exploding_mark_running(_tid, **_kwargs):  # type: ignore[no-untyped-def]
+        raise RuntimeError("simulated DB outage during mark_task_running")
+
+    monkeypatch.setattr(backend.task, "mark_task_running", _exploding_mark_running)
+
+    orch = Orchestrator(
+        global_backend=backend,
+        project_backend=project_backend,
+        project_id=project_pid,
+        config_snapshot_id=snap.id,
+        scratch_dir=tmp_path / "scratch",
+        code_version="t",
+        loader_classes=args.loader_classes,
+        indicator_slugs=args.indicator_slugs,
+        sources=args.sources,
+        params_by_role=args.params_by_role,
+    )
+    orch.prepare()
+    final = orch.dispatch()  # MUST NOT RAISE — the guard catches and returns
+
+    assert final.status == "failed", (
+        f"dispatch crashed but the run row was left as {final.status!r}; "
+        "find_in_flight would block subsequent applies"
+    )
+    assert "dispatch crashed" in (final.error or "")
+    assert "simulated DB outage" in (final.error or "")
+    # ``find_in_flight`` no longer treats this run as active.
+    assert backend.run.find_in_flight(project_pid, scenario_id=None) is None
+
+
+@pytest.mark.e2e
 def test_apply_with_unresolvable_config_returns_400_problem_json(
     client: TestClient,
 ) -> None:

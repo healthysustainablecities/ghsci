@@ -206,7 +206,53 @@ class Orchestrator:
             raise RuntimeError("dispatch() requires prepare() to have run first")
 
         run_id = self._run_id
-        terminal_status = self._dispatch(run_id, self._plan)
+        # Terminal-state guard (Codex M6 review #10): the per-task
+        # loops in ``_dispatch`` catch loader/indicator failures,
+        # but a repository write failure during a task transition
+        # (or any other unexpected exception in the dispatch
+        # surface) could escape. Without this guard, the run row
+        # would stay ``running`` and ``find_in_flight`` would block
+        # subsequent applies until startup reconciliation cleaned
+        # it up. We catch any unexpected exception, mark the run
+        # ``failed`` best-effort, and never let dispatch crash
+        # without leaving the run terminal.
+        try:
+            terminal_status: RunStatus = self._dispatch(run_id, self._plan)
+        except Exception as exc:
+            _log.exception(
+                "orchestrator dispatch crashed unexpectedly for run %s; "
+                "marking failed best-effort",
+                run_id,
+            )
+            error_str = f"dispatch crashed: {type(exc).__name__}: {exc}"
+            try:
+                self._global.run.complete_run(
+                    run_id,
+                    status="failed",
+                    completed_at=datetime.now(UTC),
+                    error=error_str,
+                )
+            except Exception:
+                _log.exception(
+                    "complete_run also failed for run %s after dispatch "
+                    "crash; the row may stay non-terminal until startup "
+                    "reconciliation",
+                    run_id,
+                )
+            try:
+                self._publish_run_status(run_id, "failed")
+            except Exception:
+                _log.debug("publish_run_status post-crash failed", exc_info=True)
+            self._emit_lineage("FAIL", run_id)
+            if self._bus is not None:
+                self._bus.clear_cancellation(run_id)
+            # Return the (presumably failed) row instead of re-raising
+            # so the executor future doesn't store an unhandled
+            # exception that nobody observes. The run row is the
+            # durable record of what happened.
+            crashed_row: RunRow = self._global.run.get(run_id)
+            return crashed_row
+
         result: RunRow = self._global.run.complete_run(
             run_id,
             status=terminal_status,
