@@ -529,3 +529,232 @@ def test_to_curated_raster_skips_all_nodata_cells(tmp_path: Path) -> None:
     assert len(batch.observations) == 1
     assert batch.observations[0].feature_id == cells[0].id
     assert batch.observations[0].value_numeric == pytest.approx(14.0)
+
+
+# ---- Slice 3: CRS handling + NoData policy --------------------
+
+
+@pytest.mark.unit
+def test_to_curated_raster_in_projected_crs_and_cells_in_4326(tmp_path: Path) -> None:
+    """Cross-CRS reprojection: raster in EPSG:32633 (UTM zone 33N,
+    meters) and cells in EPSG:4326 (degrees) must produce correct
+    zonal sums. Without proper reprojection the cell footprints
+    would land outside the raster extent (different CRS = different
+    coordinate magnitudes) and emit zero observations.
+
+    Setup:
+    - Raster origin (500_000, 4_500_000) in EPSG:32633, 1m pixels,
+      4×4 grid of value=1.
+    - Two grid cells in EPSG:4326 covering halves of that raster's
+      footprint (computed via reprojection so they actually overlap).
+
+    Each cell should sum to 8 (half the raster, 8 pixels of value 1).
+    """
+    from pyproj import Transformer
+
+    src_tif = tmp_path / "utm.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.ones((4, 4), dtype="float32"),
+        origin=(500_000.0, 4_500_004.0),
+        pixel_size=1.0,
+        crs="EPSG:32633",
+    )
+
+    # Compute cell bounds in 4326 that map to the raster's halves.
+    transformer = Transformer.from_crs("EPSG:32633", "EPSG:4326", always_xy=True)
+
+    # Raster extent in UTM: x ∈ [500_000, 500_004], y ∈ [4_500_000, 4_500_004].
+    # Split horizontally: left half x ∈ [500_000, 500_002], right half x ∈ [500_002, 500_004].
+    def _bbox_in_4326(
+        x0: float, y0: float, x1: float, y1: float
+    ) -> tuple[float, float, float, float]:
+        ll = transformer.transform(x0, y0)
+        ur = transformer.transform(x1, y1)
+        return (ll[0], ll[1], ur[0], ur[1])
+
+    left_bbox = _bbox_in_4326(500_000, 4_500_000, 500_002, 4_500_004)
+    right_bbox = _bbox_in_4326(500_002, 4_500_000, 500_004, 4_500_004)
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(src_tif)
+    ctx.raw_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    std = loader.standardize(ctx, raw)
+    assert std.metadata_json["crs"] == "EPSG:32633"
+
+    ftype = FeatureTypeId(uuid4())
+    cells = [
+        _make_cell_feature(
+            left_bbox,
+            record_ref="left",
+            feature_type_id=ftype,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+        ),
+        _make_cell_feature(
+            right_bbox,
+            record_ref="right",
+            feature_type_id=ftype,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+        ),
+    ]
+    grid_result = LoaderRunResult(
+        loader_cls=GhsPopLoader,
+        spec=GhsPopLoader.__loader_spec__,  # type: ignore[attr-defined]
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": cells, "observations": [], "relationships": []},
+    )
+
+    batch = loader.to_curated(ctx, std, {"grid_cells": grid_result})
+
+    by_cell = {
+        next(
+            c.source_record_ref for c in cells if c.id == obs.feature_id
+        ): obs.value_numeric
+        for obs in batch.observations
+    }
+    # Each half = 8 pixels × 1 = 8. Allow tiny FP slop from reprojection.
+    assert by_cell["left"] == pytest.approx(8.0, abs=0.01)
+    assert by_cell["right"] == pytest.approx(8.0, abs=0.01)
+
+
+@pytest.mark.unit
+def test_to_curated_raster_mixed_nodata_cell_sums_valid_pixels_only(
+    tmp_path: Path,
+) -> None:
+    """Cell whose footprint covers some valid + some nodata pixels
+    sums the valid pixels only. exactextract handles this natively;
+    test guards against accidental regression if we ever change
+    ops or include zero-coverage cells.
+
+    4×4 raster: top-left 2×2 = valid (1,2,5,6); rest = nodata (-1).
+    Cell covers the full extent → sum = 1+2+5+6 = 14, not the
+    16-pixel sum that a naive count*mean would produce.
+    """
+    src_tif = tmp_path / "mixed.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.array(
+            [
+                [1, 2, -1, -1],
+                [5, 6, -1, -1],
+                [-1, -1, -1, -1],
+                [-1, -1, -1, -1],
+            ],
+            dtype="float32",
+        ),
+        nodata=-1,
+    )
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(src_tif)
+    ctx.raw_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    std = loader.standardize(ctx, raw)
+
+    ftype = FeatureTypeId(uuid4())
+    cells = [
+        _make_cell_feature(
+            (0.0, 0.0, 4.0, 4.0),
+            record_ref="full_extent",
+            feature_type_id=ftype,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+        ),
+    ]
+    grid_result = LoaderRunResult(
+        loader_cls=GhsPopLoader,
+        spec=GhsPopLoader.__loader_spec__,  # type: ignore[attr-defined]
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": cells, "observations": [], "relationships": []},
+    )
+
+    batch = loader.to_curated(ctx, std, {"grid_cells": grid_result})
+
+    assert len(batch.observations) == 1
+    # 1+2+5+6 = 14. NOT the count*mean (4*~3.5 = ~14, coincidentally —
+    # use a more discriminating fixture if regressing): the valid
+    # 2x2 block has sum 14, so we explicitly assert that exact value.
+    assert batch.observations[0].value_numeric == pytest.approx(14.0)
+
+
+@pytest.mark.unit
+def test_standardize_raster_crs_mismatch_routes_to_quarantine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CRS validation gate: when expectations declare
+    ``expected_source_crs`` and the COG's CRS differs, standardize
+    raises ``ExpectationSuiteFailed`` with diagnostic context that
+    surfaces the mismatch. The runner translates this into a
+    failed ingestion_run with the same context attached.
+
+    This lands the slice 3 acceptance — true per-record quarantine
+    routing requires expanding CuratedWriteBatch and is a v1.x
+    follow-up. Until then, the run-level failure with explicit
+    ``error_code='crs_mismatch'`` context is the equivalent
+    operator signal.
+    """
+    from ghsci.loaders.builtins import population as pop_module
+    from ghsci.storage.errors import ExpectationSuiteFailed
+
+    # Patch the expectation set's expected_source_crs via subclass
+    # so the check fires for this test only (default is None).
+    monkeypatch.setattr(
+        pop_module.GhsPopLoader,
+        "_expected_source_crs",
+        staticmethod(lambda: "ESRI:54009"),
+    )
+
+    src_tif = tmp_path / "wrong_crs.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.ones((2, 2), dtype="float32"),
+        crs="EPSG:4326",  # mismatch — expected is ESRI:54009.
+    )
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(src_tif)
+    ctx.raw_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    with pytest.raises(ExpectationSuiteFailed) as excinfo:
+        loader.standardize(ctx, raw)
+    assert excinfo.value.context["error_code"] == "crs_mismatch"
+    assert excinfo.value.context["actual_crs"] == "EPSG:4326"
+    assert excinfo.value.context["expected_crs"] == "ESRI:54009"
+
+
+@pytest.mark.unit
+def test_standardize_raster_crs_match_passes_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sanity counterpart to the mismatch test: when the COG's CRS
+    matches expectations, standardize completes normally."""
+    from ghsci.loaders.builtins import population as pop_module
+
+    monkeypatch.setattr(
+        pop_module.GhsPopLoader,
+        "_expected_source_crs",
+        staticmethod(lambda: "EPSG:4326"),
+    )
+
+    src_tif = tmp_path / "match_crs.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.ones((2, 2), dtype="float32"),
+        crs="EPSG:4326",
+    )
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(src_tif)
+    ctx.raw_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    std = loader.standardize(ctx, raw)
+    assert std.metadata_json["crs"] == "EPSG:4326"

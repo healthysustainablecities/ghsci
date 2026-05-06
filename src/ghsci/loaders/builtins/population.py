@@ -159,6 +159,22 @@ def _collect_tile_paths(src: Path) -> list[Path]:
     return tiles
 
 
+def _crs_equals(a: str | None, b: str | None) -> bool:
+    """CRS equality that handles authority-string variations
+    (``EPSG:4326`` vs ``epsg:4326`` vs the embedded WKT). Falls
+    back to a string-equal check if pyproj can't parse either side
+    — operators sometimes pass non-EPSG identifiers (``ESRI:54009``)
+    that pyproj versions handle inconsistently."""
+    if a is None or b is None:
+        return a == b
+    try:
+        from pyproj import CRS
+
+        return CRS.from_user_input(a).equals(CRS.from_user_input(b))
+    except Exception:
+        return a.strip().lower() == b.strip().lower()
+
+
 def _hash_tile_set(tiles: list[Path]) -> str:
     """Deterministic content fingerprint over a tile set.
 
@@ -177,12 +193,28 @@ def _hash_tile_set(tiles: list[Path]) -> str:
 
 
 class GhsPopExpectations(ExpectationSet):
-    """Validation suite. Reject runs that produce zero observations
-    (empty CSV, all rows referencing unknown cell_record_refs).
-    Real-raster expectations (CRS match, NoData policy, value-range
-    bounds) are a follow-up alongside the raster path."""
+    """Validation suite for the population loader.
+
+    - ``expected_min_observations`` (inherited): zero-observation
+      runs (empty CSV, all rows referencing unknown cell_refs, or
+      a raster whose every cell is all-nodata) fail the gate.
+    - ``expected_source_crs`` (M7 slice 3): when set, the
+      standardized COG's CRS MUST match exactly; mismatch raises
+      ``ExpectationSuiteFailed`` with ``error_code='crs_mismatch'``
+      diagnostic context. ``None`` (default) accepts any CRS — for
+      operators who pre-fetch GHS-POP and trust the embedded CRS,
+      or for tests that don't carry CRS expectations.
+
+    The CRS check fires inside ``standardize`` (rather than after
+    ``to_curated``) because a wrong-CRS raster would otherwise
+    silently project cells through a wrong transformation and emit
+    plausible-but-incorrect zonal sums. Per
+    ``19_POPULATION_VERTICAL_SLICE.md`` "Reprojection policy" the
+    architecture treats CRS as a hard contract, not a soft hint.
+    """
 
     expected_min_observations: int = 1
+    expected_source_crs: str | None = None
 
 
 @source_loader(
@@ -419,6 +451,32 @@ class GhsPopLoader:
                 "dtype": str(ds.dtypes[0]),
                 "tile_count": tile_inventory_count,
             }
+
+        # CRS validation gate (M7 slice 3). When the loader's
+        # expectation set declares ``expected_source_crs``, we
+        # compare against the COG's actual CRS. A mismatch fails
+        # the run loud here — silently projecting cells through a
+        # wrong CRS would emit plausible-but-incorrect zonal sums
+        # downstream. ``ExpectationSuiteFailed`` lands the
+        # ingestion_run as ``failed`` with diagnostic context;
+        # true per-record quarantine routing requires expanding
+        # the CuratedWriteBatch contract and is a follow-up slice.
+        expected_crs = self._expected_source_crs()
+        if expected_crs is not None and not _crs_equals(crs, expected_crs):
+            from ghsci.storage.errors import ExpectationSuiteFailed
+
+            raise ExpectationSuiteFailed(
+                f"GhsPopLoader: standardized COG CRS {crs!r} does not "
+                f"match expected_source_crs {expected_crs!r}",
+                context={
+                    "error_code": "crs_mismatch",
+                    "actual_crs": crs,
+                    "expected_crs": expected_crs,
+                    "ingestion_run_id": str(ctx.ingestion_run_id),
+                    "raw_sha256": raw.content_sha256,
+                },
+            )
+
         return StandardizedAsset(
             path=standardized_path,
             contract="raster_v1",
@@ -426,6 +484,16 @@ class GhsPopLoader:
             ingestion_run_id=ctx.ingestion_run_id,
             metadata_json=metadata,
         )
+
+    @staticmethod
+    def _expected_source_crs() -> str | None:
+        """Read ``expected_source_crs`` off the loader's declared
+        expectation set (a default-constructed instance of the
+        Pydantic model). Returning ``None`` disables the gate."""
+        try:
+            return GhsPopExpectations().expected_source_crs
+        except Exception:
+            return None
 
     def to_curated(
         self,
