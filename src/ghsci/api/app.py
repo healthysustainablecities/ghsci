@@ -209,6 +209,24 @@ def create_app_from_deployment(
     """
 
     deployment = deployment or DeploymentConfig()
+    # Production safety: require ``uploads_dir`` unless the operator
+    # has explicitly opted into unrestricted source paths
+    # (``allow_unrestricted_uploads=True``). Codex M6 review #15
+    # caught the prior default — None ``uploads_dir`` silently
+    # disabled the path sandbox at runtime, so a default-config
+    # deployment was a server-side file read + DoS surface.
+    if (
+        deployment.storage.uploads_dir is None
+        and not deployment.storage.allow_unrestricted_uploads
+    ):
+        raise ValueError(
+            "DeploymentConfig.storage.uploads_dir is required for "
+            "production API deployments. Set it to the operator-"
+            "controlled directory under which client source paths "
+            "must resolve, OR set "
+            "DeploymentConfig.storage.allow_unrestricted_uploads=True "
+            "to explicitly opt in to unsandboxed paths (dev only)."
+        )
     manager = StorageManager(deployment=deployment)
     backend = manager.open_global_backend()
 

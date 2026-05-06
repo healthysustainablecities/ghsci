@@ -271,6 +271,24 @@ async def apply(
         config_hash = _config_hash(config)
         request_identity = _apply_identity(config_hash, content_sha256)
 
+        # The Phase-1 staging may have produced a staged copy on
+        # disk. Track it so non-owner exits below (in-flight
+        # replay or 409 conflict) can unlink it instead of leaving
+        # a copy per retry. Codex M6 review #15 caught the leak.
+        staged_path_str = (
+            canonical_pop_params.get("source_path") if uploads_dir is not None else None
+        )
+
+        def _cleanup_staged_copy() -> None:
+            if staged_path_str is None:
+                return
+            try:
+                Path(staged_path_str).unlink(missing_ok=True)
+            except OSError:
+                # Best-effort — operator visibility comes through
+                # the staging dir's eventual TTL cleanup (v1.x).
+                pass
+
         # ---- Phase 2: in-flight check on the FULL identity ----
         # Different identity (config OR content) → 409 conflict.
         # Same identity → idempotent retry, return existing run.
@@ -284,6 +302,7 @@ async def apply(
                 existing.intent_json.get("identity_hash") or existing_snap.config_hash
             )
             if existing_identity != request_identity:
+                _cleanup_staged_copy()
                 if cache_key is not None:
                     get_store(request).discard(cache_key)
                 raise InFlightConfigConflictError(
@@ -291,6 +310,9 @@ async def apply(
                     in_flight_config_hash=existing_identity,
                     request_config_hash=request_identity,
                 )
+            # Same identity → replay. Drop our staged copy; the
+            # in-flight run already has its own staged file.
+            _cleanup_staged_copy()
             return _existing_run_response(existing, existing_snap)
 
         # ---- Phase 3: persist intent + snapshot ----------------
@@ -340,6 +362,7 @@ async def apply(
                 run_row.intent_json.get("identity_hash") or existing_snap.config_hash
             )
             if existing_identity != request_identity:
+                _cleanup_staged_copy()
                 if cache_key is not None:
                     get_store(request).discard(cache_key)
                 raise InFlightConfigConflictError(
@@ -347,6 +370,7 @@ async def apply(
                     in_flight_config_hash=existing_identity,
                     request_config_hash=request_identity,
                 )
+            _cleanup_staged_copy()
             return _existing_run_response(run_row, existing_snap)
 
         # was_opened=True: this request owns the new run.

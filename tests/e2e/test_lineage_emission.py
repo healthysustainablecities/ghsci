@@ -212,6 +212,10 @@ def test_create_app_from_deployment_rejects_http_transport_until_implemented(
                 "data_dir": str(tmp_path),
                 "global_db_path": str(tmp_path / "g.duckdb"),
                 "project_db_dir": str(tmp_path / "p"),
+                # Test focuses on lineage transport — opt into
+                # unrestricted uploads so the new uploads_dir
+                # safety check doesn't fire first.
+                "allow_unrestricted_uploads": True,
             },
             "lineage": {
                 "transport": "http",
@@ -239,6 +243,10 @@ def test_create_app_from_deployment_rejects_file_transport_without_path(
                 "data_dir": str(tmp_path),
                 "global_db_path": str(tmp_path / "g.duckdb"),
                 "project_db_dir": str(tmp_path / "p"),
+                # Test focuses on lineage transport — opt into
+                # unrestricted uploads so the new uploads_dir
+                # safety check doesn't fire first.
+                "allow_unrestricted_uploads": True,
             },
             "lineage": {"transport": "file", "file_path": None},
         }
