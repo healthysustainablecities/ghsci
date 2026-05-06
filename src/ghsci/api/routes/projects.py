@@ -43,7 +43,11 @@ from ghsci.api.pagination import (
 from ghsci.catalog.resolution import hash_project_config
 from ghsci.code_version import code_version
 from ghsci.indicators import indicator_registry
-from ghsci.orchestration import Orchestrator, resolve_apply_args
+from ghsci.orchestration import (
+    Orchestrator,
+    resolve_apply_args,
+    validate_static_apply_config,
+)
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
@@ -239,21 +243,15 @@ async def apply(
             # run, no project mutations.
             return _existing_run_response(existing, existing_snap)
 
-        # ---- Phase 2: resolve apply args BEFORE opening run ----
-        # Resolution failures (UnresolvableConfigError, etc.) must
-        # surface as 4xx without stranding a pending run row that
-        # blocks the project until reconciliation. Codex M6 review
-        # #9 caught the strand. open_project_backend +
-        # indicator_catalog.sync are read-mostly / hash-idempotent
-        # so they're safe to do before the snapshot lands.
-        project_backend = backend.open_project_backend(project_pid)
-        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-        # Pull the path-sandbox settings from deployment if present.
-        # Dev / test apps using ``create_app(MemoryBackend())`` have
-        # no deployment bound → uploads_dir stays None and the
-        # resolver skips validation. Production deployments set
-        # ``DeploymentConfig.storage.uploads_dir`` (Codex M6 review
-        # #11).
+        # ---- Phase 2: backend-free static validation -----------
+        # Validate region kind / source_path / sandbox BEFORE any
+        # DB mutation. Failures here surface as 4xx with zero side
+        # effects (no project row, no project DB, no snapshot).
+        # Codex M6 review #13 caught both the orphan-project-DB
+        # case (open_project_backend ran before validation) and
+        # the residual TOCTOU on path validation (now closed by
+        # staging the file into API-controlled space inside
+        # validate_static_apply_config).
         deployment = getattr(request.app.state, "deployment", None)
         uploads_dir = deployment.storage.uploads_dir if deployment is not None else None
         uploads_max = (
@@ -261,20 +259,48 @@ async def apply(
             if deployment is not None
             else None
         )
+        # Staging directory: production uses data_dir/staging;
+        # tests without a deployment fall back to OS tempdir IFF
+        # the sandbox is active.
+        if deployment is not None:
+            staging_dir: Path | None = Path(deployment.storage.data_dir) / "staging"
+        elif uploads_dir is not None:
+            import tempfile as _tempfile
+
+            staging_dir = Path(_tempfile.gettempdir()) / "ghsci-staging"
+        else:
+            staging_dir = None
+        canonical_pop_params = validate_static_apply_config(
+            config,
+            uploads_dir=uploads_dir,
+            uploads_max_size_bytes=uploads_max,
+            staging_dir=staging_dir,
+        )
+
+        # ---- Phase 3: persist intent + snapshot ----------------
+        # Static validation passed → safe to record the user's
+        # intent and create the snapshot row. Both are idempotent
+        # on hash.
+        repo.save_intent(project_pid, config)
+        snapshot = repo.create_snapshot(
+            project_pid, config, source="api", code_version=code_version()
+        )
+
+        # ---- Phase 4: open project backend + resolve args ------
+        # Per-project DB is created lazily here, AFTER the global
+        # ``projects`` row exists (set by save_intent above). This
+        # closes Codex M6 review #13's "orphan project DB" finding:
+        # a request with a random UUID + bad config used to migrate
+        # a per-project DB without ever creating the project row.
+        project_backend = backend.open_project_backend(project_pid)
+        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
         args = resolve_apply_args(
             config,
             project_backend,
             uploads_dir=uploads_dir,
             uploads_max_size_bytes=uploads_max,
-        )
-
-        # ---- Phase 3: persist intent + snapshot, atomic open ----
-        # ``save_intent`` and ``create_snapshot`` are both
-        # idempotent on hash, so they're safe to do once we know
-        # the request will be accepted.
-        repo.save_intent(project_pid, config)
-        snapshot = repo.create_snapshot(
-            project_pid, config, source="api", code_version=code_version()
+            staging_dir=staging_dir,
+            canonical_pop_params=canonical_pop_params,
         )
 
         # Atomic find-or-open. Repo transaction (DuckDB) / lock

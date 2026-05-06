@@ -1069,6 +1069,70 @@ def test_uploads_dir_sandbox_resists_symlink_toctou_swap(
 
 
 @pytest.mark.e2e
+def test_rejected_apply_does_not_create_orphan_project_db(
+    tmp_path: Path,
+) -> None:
+    """Regression (Codex M6 review #13, finding 2): a rejected
+    apply (e.g., place-region 400) used to call
+    ``open_project_backend`` BEFORE ``save_intent``, creating a
+    per-project DB file with v1 migrations applied even though no
+    project row was ever recorded. Mass spam with random UUIDs
+    could exhaust disk/inodes.
+
+    With the fix, static validation runs FIRST. A rejected request
+    returns 400 with no project DB created and no project row in
+    the global tier."""
+    from ghsci.api import create_app_from_deployment
+    from ghsci.settings import DeploymentConfig
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "g.duckdb"),
+                "project_db_dir": str(tmp_path / "projects"),
+            },
+        }
+    )
+    app = create_app_from_deployment(deployment)
+    try:
+        client = TestClient(app)
+        bogus_pid = str(uuid4())
+
+        # Place region → 400 unresolvable_config; static validation
+        # rejects before any backend mutation.
+        response = client.post(
+            f"/api/v1/projects/{bogus_pid}/apply",
+            json={
+                "name": "X",
+                "codename": "x",
+                "region": {"kind": "place", "query": "Anywhere"},
+                "metric_crs": {"id": "EPSG:32633"},
+                "target_year": 2024,
+                "country": {"code": "IT"},
+                "sources": {
+                    "population": {
+                        "loader": "ghs_pop_loader",
+                        "preset": "ghs_pop_2023a",
+                        "params": {"source_path": "/tmp/x.csv"},
+                    }
+                },
+            },
+        )
+        assert response.status_code == 400
+
+        # No project DB created on disk.
+        project_dir = tmp_path / "projects" / bogus_pid
+        assert not project_dir.exists(), (
+            f"rejected apply created an orphan project DB at "
+            f"{project_dir!s}; static validation should have refused "
+            "before open_project_backend"
+        )
+    finally:
+        app.state.backend.close()
+
+
+@pytest.mark.e2e
 def test_apply_with_unresolvable_config_returns_400_problem_json(
     client: TestClient,
 ) -> None:
