@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import shutil
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -470,7 +470,7 @@ class OsmLoader:
         ctx: LoaderContext,
         *,
         file_name: str,
-        chunk_iter: Any,
+        chunk_iter: Callable[[], Iterable[bytes]],
     ) -> tuple[str, Path]:
         """Shared staging-and-landing lifecycle for both fetch
         modes. ``chunk_iter`` is a zero-arg callable returning an
