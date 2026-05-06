@@ -162,20 +162,27 @@ class DuckdbFeatureRepository:
                     ],
                 )
 
-                # First-insert path (no prior row): honor the
-                # caller-provided id (deterministic uuid5 from
-                # M6-fix-#28-aware loaders gives stable ids the
-                # content-equality no-op above can match on
-                # re-apply). Retire-then-insert path: fresh uuid4.
-                #
-                # The retire path MUST NOT reuse the loader's
-                # deterministic id, because it would collide with
-                # the just-retired row (same source_record_ref →
-                # same uuid5) AND with any historical retired row
-                # in the table. Scenarios pointing at the old id
-                # see the retired row (existing M6 limitation,
-                # documented in ``loaders/runner.py``
-                # _open_or_reuse_ingestion_run).
+                # bulk_insert_features has three branches:
+                # 1. Existing row matches identity AND content →
+                #    no-op (handled above with ``continue``);
+                #    preserves the existing id so re-applies of
+                #    unchanged content keep scenarios stable
+                #    (M6 fix #28).
+                # 2. No existing current row: honor the caller's
+                #    id. Deterministic ids (uuid5 from
+                #    M6-fix-#28-aware loaders) flow through here
+                #    so the very-first apply gets the stable id
+                #    that the no-op path can match on re-apply.
+                # 3. Existing row matches identity, content
+                #    differs → retire + insert with FRESH uuid4.
+                #    The deterministic id MUST NOT be reused here
+                #    because it collides with the just-retired
+                #    row's id AND with any historical retired row
+                #    sharing the same identity tuple. Scenarios
+                #    pointing at the old id see the retired row
+                #    (existing M6 limitation, documented in
+                #    ``loaders/runner.py``
+                #    _open_or_reuse_ingestion_run).
                 if existing is not None:
                     new_id = uuid4()
                 else:

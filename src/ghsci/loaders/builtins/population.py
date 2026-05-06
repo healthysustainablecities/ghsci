@@ -420,6 +420,32 @@ class GhsPopLoader:
                 intermediates.append(mosaic_tmp)
                 srcs = [rasterio.open(t) for t in tiles]
                 try:
+                    # Reject heterogeneous-CRS tile sets BEFORE
+                    # merging. ``rasterio.merge.merge`` silently
+                    # warps tiles with differing CRS into the
+                    # first source's CRS — a misaligned-tile
+                    # accident would land plausible-but-wrong
+                    # zonal sums downstream with no operator
+                    # signal. Refuse the run instead.
+                    crs_set = {str(s.crs) if s.crs else None for s in srcs}
+                    if len(crs_set) > 1:
+                        from ghsci.storage.errors import (
+                            ExpectationSuiteFailed,
+                        )
+
+                        per_tile = {
+                            t.name: str(s.crs) for t, s in zip(tiles, srcs, strict=True)
+                        }
+                        raise ExpectationSuiteFailed(
+                            f"GhsPopLoader: tile set has heterogeneous "
+                            f"CRS values; multi-tile mosaic requires all "
+                            f"tiles share one CRS. Got {per_tile!r}.",
+                            context={
+                                "error_code": "crs_mismatch",
+                                "per_tile_crs": per_tile,
+                                "ingestion_run_id": str(ctx.ingestion_run_id),
+                            },
+                        )
                     mosaic_arr, mosaic_transform = rio_merge(srcs)
                     profile = srcs[0].profile.copy()
                     profile.update(
@@ -538,15 +564,32 @@ class GhsPopLoader:
         BOTH gates without drift. Returning ``None`` disables the
         gate. (M7 review #5.)
 
-        Only ``AttributeError`` (no ``__loader_spec__``) is treated
-        as "gate disabled"; failures inside ``expectation_set()``
-        propagate so misconfiguration surfaces loud (matches
-        ``LoaderRunner._evaluate_expectations`` behavior)."""
+        Failure modes:
+        - ``AttributeError`` (no ``__loader_spec__``): gate disabled.
+        - ``expectation_set()`` raises (e.g. ``pydantic.ValidationError``
+          for misconfigured fields): wrapped in
+          ``ExpectationSuiteFailed`` with ``error_code='loader_specific'``
+          so the runner's exception handling produces a structured
+          ``failed`` ingestion_run rather than an opaque traceback.
+          (M7 review round 3 #1.)"""
         try:
             spec = cls.__loader_spec__  # type: ignore[attr-defined]
         except AttributeError:
             return None
-        return spec.expectation_set().expected_source_crs
+        try:
+            return spec.expectation_set().expected_source_crs
+        except Exception as exc:
+            from ghsci.storage.errors import ExpectationSuiteFailed
+
+            raise ExpectationSuiteFailed(
+                f"GhsPopLoader: failed to construct expectation set: "
+                f"{type(exc).__name__}: {exc}",
+                context={
+                    "error_code": "loader_specific",
+                    "loader": "GhsPopLoader",
+                    "site": "_expected_source_crs",
+                },
+            ) from exc
 
     def to_curated(
         self,
@@ -759,15 +802,26 @@ class GhsPopLoader:
     @classmethod
     def _expected_min_total_population(cls) -> float:
         """Read ``expected_min_total_population`` off the loader
-        spec's declared ``expectation_set`` factory — same channel
-        as ``_expected_source_crs`` so the two gates share a single
-        configuration channel. Only ``AttributeError`` is tolerated
-        (matches ``_expected_source_crs``)."""
+        spec's declared ``expectation_set`` factory. Mirrors
+        ``_expected_source_crs`` failure-mode handling exactly."""
         try:
             spec = cls.__loader_spec__  # type: ignore[attr-defined]
         except AttributeError:
             return 0.0
-        return spec.expectation_set().expected_min_total_population
+        try:
+            return spec.expectation_set().expected_min_total_population
+        except Exception as exc:
+            from ghsci.storage.errors import ExpectationSuiteFailed
+
+            raise ExpectationSuiteFailed(
+                f"GhsPopLoader: failed to construct expectation set: "
+                f"{type(exc).__name__}: {exc}",
+                context={
+                    "error_code": "loader_specific",
+                    "loader": "GhsPopLoader",
+                    "site": "_expected_min_total_population",
+                },
+            ) from exc
 
 
 # Silence "unused" lint for IDs imported only for re-export
