@@ -256,7 +256,7 @@ def test_osm_source_fingerprint_mode_b_uses_extract_id_and_md5(
 
     calls: list[tuple] = []
 
-    def _fake_resolve(aoi_bbox, extract_source):  # type: ignore[no-untyped-def]
+    def _fake_resolve(aoi_bbox, extract_source, **_kwargs):  # type: ignore[no-untyped-def]
         calls.append((tuple(aoi_bbox), extract_source))
         return (
             "Geofabrik_monaco",
@@ -272,7 +272,7 @@ def test_osm_source_fingerprint_mode_b_uses_extract_id_and_md5(
     assert len(fp1) == 64  # sha256 hex
 
     # MD5 change → fingerprint change.
-    def _fake_resolve_changed(aoi_bbox, extract_source):  # type: ignore[no-untyped-def]
+    def _fake_resolve_changed(aoi_bbox, extract_source, **_kwargs):  # type: ignore[no-untyped-def]
         return ("Geofabrik_monaco", "https://x", "ffffffffffffffffffffffffffffffff")
 
     monkeypatch.setattr(osm_module, "_resolve_auto_extract", _fake_resolve_changed)
@@ -305,7 +305,7 @@ def test_osm_fetch_raw_mode_b_downloads_via_httpx_and_lands(
     pbf_bytes = real_pbf.read_bytes()
     real_md5 = __import__("hashlib").md5(pbf_bytes).hexdigest()
 
-    def _fake_resolve(aoi_bbox, extract_source):  # type: ignore[no-untyped-def]
+    def _fake_resolve(aoi_bbox, extract_source, **_kwargs):  # type: ignore[no-untyped-def]
         return (
             "Geofabrik_monaco",
             "https://download.geofabrik.de/europe/monaco-latest.osm.pbf",
@@ -370,7 +370,7 @@ def test_osm_fetch_raw_mode_b_md5_mismatch_raises_loud(
     _write_tiny_pbf(real_pbf)
     pbf_bytes = real_pbf.read_bytes()
 
-    def _fake_resolve(aoi_bbox, extract_source):  # type: ignore[no-untyped-def]
+    def _fake_resolve(aoi_bbox, extract_source, **_kwargs):  # type: ignore[no-untyped-def]
         return (
             "Geofabrik_monaco",
             "https://x",
@@ -409,6 +409,64 @@ def test_osm_fetch_raw_mode_b_md5_mismatch_raises_loud(
 
 
 @pytest.mark.unit
+def test_osm_fetch_raw_mode_b_md5_mismatch_purges_corrupted_landing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (M8 slice 2 review #1): when MD5 verification
+    fails AFTER the bytes have already landed in the content-
+    addressed dir, the cleanup MUST tear down the entire
+    landing dir (rmtree). Pre-fix used Path.rmdir which silently
+    fails on a non-empty directory, leaving the corrupted PBF
+    behind for the next apply to cache-hit on."""
+    from ghsci.loaders.builtins import osm as osm_module
+
+    real_pbf = tmp_path / "src" / "monaco-latest.osm.pbf"
+    real_pbf.parent.mkdir()
+    _write_tiny_pbf(real_pbf)
+    pbf_bytes = real_pbf.read_bytes()
+
+    def _fake_resolve(aoi_bbox, extract_source, **_kwargs):  # type: ignore[no-untyped-def]
+        return ("Geofabrik_monaco", "https://x", "0" * 32)
+
+    class _FakeStream:
+        def __init__(self, body: bytes) -> None:
+            self._body = body
+
+        def __enter__(self) -> _FakeStream:
+            return self
+
+        def __exit__(self, *exc) -> None:
+            return None
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def iter_bytes(self, chunk_size: int):  # type: ignore[no-untyped-def]
+            for i in range(0, len(self._body), chunk_size):
+                yield self._body[i : i + chunk_size]
+
+    monkeypatch.setattr(osm_module, "_resolve_auto_extract", _fake_resolve)
+    import httpx as _httpx
+
+    monkeypatch.setattr(_httpx, "stream", lambda *a, **k: _FakeStream(pbf_bytes))
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["aoi_bbox"] = (7.41, 43.72, 7.43, 43.74)
+    ctx.raw_dir.mkdir()
+
+    with pytest.raises(ValueError, match="MD5"):
+        OsmLoader().fetch_raw(ctx)
+
+    sha_dirs = [
+        p for p in ctx.raw_dir.iterdir() if p.is_dir() and not p.name.startswith(".")
+    ]
+    assert sha_dirs == [], (
+        f"corrupted landing dir not torn down: {sha_dirs}; "
+        "next apply would silently cache-hit on the corrupt PBF"
+    )
+
+
+@pytest.mark.unit
 def test_osm_fetch_raw_mode_b_etag_fallback_skips_md5_verify(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -424,7 +482,7 @@ def test_osm_fetch_raw_mode_b_etag_fallback_skips_md5_verify(
     _write_tiny_pbf(real_pbf)
     pbf_bytes = real_pbf.read_bytes()
 
-    def _fake_resolve(aoi_bbox, extract_source):  # type: ignore[no-untyped-def]
+    def _fake_resolve(aoi_bbox, extract_source, **_kwargs):  # type: ignore[no-untyped-def]
         # ETag-shaped value (quoted, with weak prefix), not a
         # 32-hex MD5.
         return ("Geofabrik_monaco", "https://x", 'W/"abc-123"')
