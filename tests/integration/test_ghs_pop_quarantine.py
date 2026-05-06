@@ -184,7 +184,7 @@ def test_corrupt_crs_raster_routes_to_failed_run_with_error_code(
     monkeypatch.setattr(
         pop_module.GhsPopLoader,
         "_expected_source_crs",
-        classmethod(lambda cls: "ESRI:54009"),
+        staticmethod(lambda: "ESRI:54009"),
     )
 
     raster_path = tmp_path / "wrong_crs.tif"
@@ -249,7 +249,7 @@ def test_corrupt_crs_then_corrected_re_ingest_succeeds(
     monkeypatch.setattr(
         pop_module.GhsPopLoader,
         "_expected_source_crs",
-        classmethod(lambda cls: "EPSG:4326"),
+        staticmethod(lambda: "EPSG:4326"),
     )
 
     bad = tmp_path / "wrong.tif"

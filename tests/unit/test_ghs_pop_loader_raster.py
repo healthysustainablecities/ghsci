@@ -1241,3 +1241,89 @@ def test_expected_source_crs_reads_via_loader_spec_channel() -> None:
         GhsPopLoader._expected_min_total_population()
         == expectations.expected_min_total_population
     )
+
+
+# ---- M7 review-round-3 regressions -------------------------------
+
+
+@pytest.mark.unit
+def test_standardize_raster_rejects_heterogeneous_crs_tile_set(
+    tmp_path: Path,
+) -> None:
+    """Regression (M7 review round 3 #2): rasterio.merge.merge
+    silently warps tiles whose CRS differs from the first source's
+    CRS, producing plausible-but-misaligned output. The loader now
+    detects heterogeneous-CRS tile sets BEFORE merging and raises
+    ExpectationSuiteFailed with error_code='crs_mismatch'."""
+    from ghsci.storage.errors import ExpectationSuiteFailed
+
+    tiles_dir = tmp_path / "tiles"
+    tiles_dir.mkdir()
+    _make_synthetic_raster(
+        tiles_dir / "left.tif",
+        pixels=np.array([[1, 2], [3, 4]], dtype="float32"),
+        origin=(0.0, 2.0),
+        pixel_size=1.0,
+        crs="EPSG:4326",
+    )
+    # Stray tile in a DIFFERENT CRS — would silently warp under
+    # rio_merge without the gate.
+    _make_synthetic_raster(
+        tiles_dir / "right.tif",
+        pixels=np.array([[5, 6], [7, 8]], dtype="float32"),
+        origin=(500_000.0, 4_500_002.0),
+        pixel_size=1.0,
+        crs="EPSG:32633",
+    )
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(tiles_dir)
+    ctx.raw_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    with pytest.raises(ExpectationSuiteFailed) as excinfo:
+        loader.standardize(ctx, raw)
+    assert excinfo.value.context["error_code"] == "crs_mismatch"
+    assert "per_tile_crs" in excinfo.value.context
+    assert set(excinfo.value.context["per_tile_crs"]) == {"left.tif", "right.tif"}
+
+
+@pytest.mark.unit
+def test_expected_source_crs_wraps_misconfigured_expectation_set(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Regression (M7 review round 3 #1): a failure inside
+    ``expectation_set()`` (e.g. a misconfigured Pydantic field
+    that raises ``ValidationError``) used to propagate as an
+    opaque traceback. Now it's wrapped in
+    ``ExpectationSuiteFailed`` with
+    ``error_code='loader_specific'`` so the runner produces a
+    structured failed run."""
+    from ghsci.loaders.builtins import population as pop_module
+    from ghsci.storage.errors import ExpectationSuiteFailed
+
+    class _BrokenSpec:
+        def expectation_set(self) -> object:
+            raise ValueError("simulated misconfigured expectation set")
+
+    monkeypatch.setattr(
+        pop_module.GhsPopLoader,
+        "__loader_spec__",
+        _BrokenSpec(),
+    )
+
+    src_tif = tmp_path / "src.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.ones((2, 2), dtype="float32"),
+        crs="EPSG:4326",
+    )
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(src_tif)
+    ctx.raw_dir.mkdir()
+    loader = pop_module.GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    with pytest.raises(ExpectationSuiteFailed) as excinfo:
+        loader.standardize(ctx, raw)
+    assert excinfo.value.context["error_code"] == "loader_specific"
+    assert excinfo.value.context["site"] == "_expected_source_crs"
