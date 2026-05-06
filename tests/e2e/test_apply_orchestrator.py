@@ -1003,7 +1003,11 @@ def test_uploads_dir_sandbox_rejects_source_path_outside_root(
         # for the sandbox reason.
         assert good.status_code == 202
 
-        # Symlink ESCAPE → resolves outside uploads_dir → rejected.
+        # Symlink (even one targeting an inside-the-sandbox file)
+        # is refused outright. Codex M6 review #12 caught the
+        # validate-then-read TOCTOU: any symlink pointing into the
+        # sandbox could be swapped to point outside between the
+        # validation and the loader's later read.
         sneaky = uploads / "sneaky.csv"
         sneaky.symlink_to(outside)
         sym_resp = client.post(
@@ -1011,7 +1015,55 @@ def test_uploads_dir_sandbox_rejects_source_path_outside_root(
             json=_payload(sneaky),
         )
         assert sym_resp.status_code == 400
-        assert "outside" in sym_resp.json()["detail"]
+        assert "symlink" in sym_resp.json()["detail"].lower()
+    finally:
+        app.state.backend.close()
+
+
+@pytest.mark.e2e
+def test_uploads_dir_sandbox_resists_symlink_toctou_swap(
+    tmp_path: Path,
+) -> None:
+    """Regression (Codex M6 review #12): an attacker who can write
+    inside ``uploads_dir`` could previously stage a symlink that
+    points to an inside-the-sandbox target during validation, then
+    swap it to point outside before the loader reads. The fix
+    refuses ALL symlinks in source_path, period.
+
+    Drive: place a symlink inside uploads_dir pointing to an
+    inside file. Even though the resolved target is inside the
+    sandbox at validation time, the request is rejected. (Without
+    the symlink-refusal, the test would need a real swap during a
+    race, which is timing-fragile; rejecting all symlinks closes
+    the entire window.)"""
+    from ghsci.api import create_app_from_deployment
+    from ghsci.settings import DeploymentConfig
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    inside = uploads / "real.csv"
+    inside.write_text("cell_record_ref,population\ncell_0_0,100\n")
+    link = uploads / "link.csv"
+    link.symlink_to(inside)  # points INSIDE — would have passed prior check
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "g.duckdb"),
+                "project_db_dir": str(tmp_path / "p"),
+                "uploads_dir": str(uploads),
+            },
+        }
+    )
+    app = create_app_from_deployment(deployment)
+    try:
+        client = TestClient(app)
+        response = client.post(f"/api/v1/projects/{uuid4()}/apply", json=_payload(link))
+        assert response.status_code == 400, response.text
+        body = response.json()
+        assert body["code"] == "unresolvable_config"
+        assert "symlink" in body["detail"].lower()
     finally:
         app.state.backend.close()
 
