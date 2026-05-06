@@ -1113,6 +1113,121 @@ def test_standardize_raster_nodata_override_applied_to_cog(
 
 
 @pytest.mark.unit
+def test_exactextract_band_idx_is_one_indexed_contract(tmp_path: Path) -> None:
+    """Pin the exactextract API contract we depend on:
+    ``RasterioRasterSource`` accepts ``band_idx`` as a 1-based
+    index. A future minor-version change to the Python binding
+    (e.g. adopting 0-based here) would silently flip band
+    selection by one for every multi-band ingestion. Pin the
+    expectation here so the regression surfaces at unit-test
+    time rather than at production data-corruption time."""
+    import geopandas as gpd
+    from exactextract import exact_extract
+    from exactextract.raster import RasterioRasterSource
+
+    src_tif = tmp_path / "twoband.tif"
+    transform = from_origin(0.0, 2.0, 1.0, 1.0)
+    with rasterio.open(
+        src_tif,
+        "w",
+        driver="GTiff",
+        height=2,
+        width=2,
+        count=2,
+        dtype="float32",
+        crs="EPSG:4326",
+        transform=transform,
+    ) as dst:
+        dst.write(np.full((2, 2), 1.0, dtype="float32"), 1)
+        dst.write(np.full((2, 2), 10.0, dtype="float32"), 2)
+
+    gdf = gpd.GeoDataFrame(
+        {"i": [0]}, geometry=[box(0.0, 0.0, 2.0, 2.0)], crs="EPSG:4326"
+    )
+    with rasterio.open(src_tif) as ds:
+        r1 = exact_extract(
+            rast=RasterioRasterSource(ds, band_idx=1),
+            vec=gdf,
+            ops=["sum"],
+            output="pandas",
+        )
+        r2 = exact_extract(
+            rast=RasterioRasterSource(ds, band_idx=2),
+            vec=gdf,
+            ops=["sum"],
+            output="pandas",
+        )
+    assert float(r1["sum"][0]) == pytest.approx(4.0), (
+        "exactextract RasterioRasterSource(band_idx=1) is no longer "
+        "1-indexed; GhsPopLoader's raster_band plumbing needs review"
+    )
+    assert float(r2["sum"][0]) == pytest.approx(40.0)
+
+
+@pytest.mark.unit
+def test_bulk_insert_features_collision_with_retired_uses_fresh_uuid(
+    tmp_path: Path,
+) -> None:
+    """Round-2 regression: when a deterministic id (uuid5) collides
+    with a row already in the feature table — current OR retired —
+    bulk_insert_features falls back to a fresh uuid4 for the new
+    row. Without this, DuckDB raises a PK constraint and memory
+    silently overwrites the existing row.
+
+    Drive against the memory backend: insert a row with id=X,
+    re-insert with the same identity AND id=X but different
+    content; assert the new row has id ≠ X and the prior row is
+    retired with id=X intact."""
+    from ghsci.storage.ids import (
+        DataSourceId as _DSId,
+    )
+    from ghsci.storage.ids import (
+        FeatureId as _FId,
+    )
+    from ghsci.storage.ids import (
+        FeatureTypeId as _FTId,
+    )
+    from ghsci.storage.ids import (
+        IngestionRunId as _RId,
+    )
+    from ghsci.storage.interfaces.feature import FeatureWrite
+    from ghsci.storage.memory.feature import InMemoryFeatureRepository
+
+    repo = InMemoryFeatureRepository()
+    deterministic_id = _FId(uuid4())
+    ftype = _FTId(uuid4())
+    src = _DSId(uuid4())
+
+    base = FeatureWrite(
+        id=deterministic_id,
+        feature_type_id=ftype,
+        type_slug="grid_cell",
+        source_id=src,
+        ingestion_run_id=_RId(uuid4()),
+        geometry_wkb_hex=wkb_dumps(box(0.0, 0.0, 1.0, 1.0)).hex().upper(),
+        source_record_ref="cell_0_0",
+        valid_from=datetime.now(UTC),
+    )
+    [first] = repo.bulk_insert_features([base])
+    assert first.id == deterministic_id
+    assert first.is_current
+
+    different_content = base.model_copy(
+        update={"geometry_wkb_hex": wkb_dumps(box(0.0, 0.0, 2.0, 2.0)).hex().upper()}
+    )
+    [second] = repo.bulk_insert_features([different_content])
+    assert second.id != deterministic_id, (
+        "bulk_insert_features reused the deterministic id of the just-"
+        "retired row; would PK-collide on DuckDB"
+    )
+
+    # Retired row preserved at its original id with is_current=False.
+    retired = repo._rows[deterministic_id]  # noqa: SLF001
+    assert retired.is_current is False
+    assert retired.id == deterministic_id
+
+
+@pytest.mark.unit
 def test_expected_source_crs_reads_via_loader_spec_channel() -> None:
     """Regression (M7 review #5): ``_expected_source_crs`` and
     ``_expected_min_total_population`` should read via the same

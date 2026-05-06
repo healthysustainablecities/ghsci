@@ -405,70 +405,79 @@ class GhsPopLoader:
         tiles = _collect_tile_paths(raw.path)
         ctx.standardized_dir.mkdir(parents=True, exist_ok=True)
 
-        if len(tiles) == 1:
-            cog_input = tiles[0]
-            stem = cog_input.stem
-            tile_inventory_count = 1
-        else:
-            # Mosaic into an intermediate file inside the
-            # standardized dir (deleted after cog_translate).
-            mosaic_tmp = ctx.standardized_dir / f"{raw.path.name}.mosaic_tmp.tif"
-            srcs = [rasterio.open(t) for t in tiles]
-            try:
-                mosaic_arr, mosaic_transform = rio_merge(srcs)
-                profile = srcs[0].profile.copy()
-                profile.update(
-                    driver="GTiff",
-                    height=mosaic_arr.shape[1],
-                    width=mosaic_arr.shape[2],
-                    transform=mosaic_transform,
-                )
-                if params.raster_nodata is not None:
-                    profile["nodata"] = params.raster_nodata
-                with rasterio.open(mosaic_tmp, "w", **profile) as dst:
-                    dst.write(mosaic_arr)
-            finally:
-                for s in srcs:
-                    s.close()
-            cog_input = mosaic_tmp
-            stem = f"{raw.path.name}.mosaic"
-            tile_inventory_count = len(tiles)
+        # Track every intermediate temp file we create so the
+        # cleanup below is exception-safe even if cog_translate
+        # raises. Pre-fix the cleanup only ran on happy path,
+        # leaking ``mosaic_tmp.tif`` / ``nodata_fix_tmp.tif`` into
+        # the standardized dir on failed runs.
+        intermediates: list[Path] = []
+        try:
+            if len(tiles) == 1:
+                cog_input = tiles[0]
+                stem = cog_input.stem
+            else:
+                mosaic_tmp = ctx.standardized_dir / f"{raw.path.name}.mosaic_tmp.tif"
+                intermediates.append(mosaic_tmp)
+                srcs = [rasterio.open(t) for t in tiles]
+                try:
+                    mosaic_arr, mosaic_transform = rio_merge(srcs)
+                    profile = srcs[0].profile.copy()
+                    profile.update(
+                        driver="GTiff",
+                        height=mosaic_arr.shape[1],
+                        width=mosaic_arr.shape[2],
+                        transform=mosaic_transform,
+                    )
+                    if params.raster_nodata is not None:
+                        profile["nodata"] = params.raster_nodata
+                    with rasterio.open(mosaic_tmp, "w", **profile) as dst:
+                        dst.write(mosaic_arr)
+                finally:
+                    for s in srcs:
+                        s.close()
+                cog_input = mosaic_tmp
+                stem = f"{raw.path.name}.mosaic"
 
-        # If the operator supplied a raster_nodata override AND the
-        # source COG input doesn't already carry that value, rewrite
-        # it in place before cog_translate. The override exists for
-        # legacy GHS-POP R2019 tiles whose embedded nodata metadata
-        # is wrong/missing; without the rewrite, exactextract would
-        # read the (wrong) embedded value at zonal-stats time and
-        # silently include nodata pixels in sums. (Multi-tile path
-        # already injected the override into the mosaic profile
-        # above; single-tile path needs a separate fix-up below.)
-        if params.raster_nodata is not None and tile_inventory_count == 1:
-            with rasterio.open(cog_input) as ds:
-                embedded = ds.nodata
-            if embedded != params.raster_nodata:
-                fixed_tmp = (
-                    ctx.standardized_dir / f"{cog_input.stem}.nodata_fix_tmp.tif"
-                )
-                with rasterio.open(cog_input) as src:
-                    profile = src.profile.copy()
-                    profile["nodata"] = params.raster_nodata
-                    data = src.read()
-                with rasterio.open(fixed_tmp, "w", **profile) as dst:
-                    dst.write(data)
-                cog_input = fixed_tmp
+            # Single-tile nodata-override fix-up. Multi-tile path
+            # already injected the override into the mosaic
+            # profile above. Operators set raster_nodata to work
+            # around legacy GHS-POP R2019 tiles whose embedded
+            # nodata metadata is wrong/missing; without this
+            # rewrite, exactextract reads the (wrong) embedded
+            # value at zonal-stats time.
+            if len(tiles) == 1 and params.raster_nodata is not None:
+                with rasterio.open(cog_input) as ds:
+                    embedded = ds.nodata
+                if embedded != params.raster_nodata:
+                    fixed_tmp = (
+                        ctx.standardized_dir / f"{cog_input.stem}.nodata_fix_tmp.tif"
+                    )
+                    intermediates.append(fixed_tmp)
+                    with rasterio.open(cog_input) as src:
+                        profile = src.profile.copy()
+                        profile["nodata"] = params.raster_nodata
+                        data = src.read()
+                    with rasterio.open(fixed_tmp, "w", **profile) as dst:
+                        dst.write(data)
+                    cog_input = fixed_tmp
 
-        standardized_path = ctx.standardized_dir / f"{stem}.cog.tif"
-        cog_translate(
-            str(cog_input),
-            str(standardized_path),
-            cog_profiles.get("deflate"),
-            in_memory=False,
-            quiet=True,
-        )
-        # Clean up any intermediate (mosaic_tmp / nodata_fix_tmp).
-        if cog_input != tiles[0] and cog_input.exists():
-            cog_input.unlink()
+            standardized_path = ctx.standardized_dir / f"{stem}.cog.tif"
+            cog_translate(
+                str(cog_input),
+                str(standardized_path),
+                cog_profiles.get("deflate"),
+                in_memory=False,
+                quiet=True,
+            )
+        finally:
+            for tmp in intermediates:
+                if tmp.exists():
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        # Best-effort — operator visibility is via
+                        # the standardized-dir TTL cleanup.
+                        pass
 
         with rasterio.open(standardized_path) as ds:
             crs = ds.crs.to_string() if ds.crs else None
@@ -484,7 +493,7 @@ class GhsPopLoader:
                 "width": ds.width,
                 "height": ds.height,
                 "dtype": str(ds.dtypes[0]),
-                "tile_count": tile_inventory_count,
+                "tile_count": len(tiles),
             }
 
         # CRS validation gate (M7 slice 3). When the loader's
@@ -527,12 +536,17 @@ class GhsPopLoader:
         runner gate (``LoaderRunner._evaluate_expectations``) uses,
         so any future runtime-supplied expectations propagate to
         BOTH gates without drift. Returning ``None`` disables the
-        gate. (M7 review #5.)"""
+        gate. (M7 review #5.)
+
+        Only ``AttributeError`` (no ``__loader_spec__``) is treated
+        as "gate disabled"; failures inside ``expectation_set()``
+        propagate so misconfiguration surfaces loud (matches
+        ``LoaderRunner._evaluate_expectations`` behavior)."""
         try:
             spec = cls.__loader_spec__  # type: ignore[attr-defined]
-            return spec.expectation_set().expected_source_crs
-        except Exception:
+        except AttributeError:
             return None
+        return spec.expectation_set().expected_source_crs
 
     def to_curated(
         self,
@@ -708,6 +722,7 @@ class GhsPopLoader:
                         "standardize": "rio_cogeo_v1",
                         "stats_method": "exactextract:sum",
                         "raster_crs": raster_crs_str,
+                        "raster_band": params.raster_band,
                     },
                 )
             )
@@ -746,12 +761,13 @@ class GhsPopLoader:
         """Read ``expected_min_total_population`` off the loader
         spec's declared ``expectation_set`` factory — same channel
         as ``_expected_source_crs`` so the two gates share a single
-        configuration channel."""
+        configuration channel. Only ``AttributeError`` is tolerated
+        (matches ``_expected_source_crs``)."""
         try:
             spec = cls.__loader_spec__  # type: ignore[attr-defined]
-            return spec.expectation_set().expected_min_total_population
-        except Exception:
+        except AttributeError:
             return 0.0
+        return spec.expectation_set().expected_min_total_population
 
 
 # Silence "unused" lint for IDs imported only for re-export

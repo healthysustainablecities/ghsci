@@ -39,6 +39,7 @@ from shapely.geometry import box
 from shapely.wkb import dumps as wkb_dumps
 
 from ghsci.loaders import LoaderRunner, loader_registry
+from ghsci.loaders.builtins.grid import GridLoader
 from ghsci.loaders.builtins.population import GhsPopLoader
 from ghsci.storage.errors import ExpectationSuiteFailed
 from ghsci.storage.ids import ConfigSnapshotId, IngestionRunId, ProjectId, RunId
@@ -198,8 +199,8 @@ def test_corrupt_crs_raster_routes_to_failed_run_with_error_code(
         registry=loader_registry,
     )
     grid_result = LoaderRunResult(
-        loader_cls=type("StubGridLoader", (), {}),
-        spec=GhsPopLoader.__loader_spec__,  # type: ignore[attr-defined]
+        loader_cls=GridLoader,
+        spec=GridLoader.__loader_spec__,  # type: ignore[attr-defined]
         ingestion_run_id=IngestionRunId(uuid4()),
         batch=CuratedWriteBatch(),
         applied={"features": cells, "observations": [], "relationships": []},
@@ -269,8 +270,8 @@ def test_corrupt_crs_then_corrected_re_ingest_succeeds(
 
     def _grid_result() -> LoaderRunResult:
         return LoaderRunResult(
-            loader_cls=type("StubGridLoader", (), {}),
-            spec=GhsPopLoader.__loader_spec__,  # type: ignore[attr-defined]
+            loader_cls=GridLoader,
+            spec=GridLoader.__loader_spec__,  # type: ignore[attr-defined]
             ingestion_run_id=upstream_run,
             batch=CuratedWriteBatch(),
             applied={"features": cells, "observations": [], "relationships": []},
