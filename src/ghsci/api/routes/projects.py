@@ -187,55 +187,58 @@ async def apply(
     project_pid = ProjectId(project_id)
 
     try:
-        # Project-level apply idempotency (per 12_ORCHESTRATION.md
-        # "API surface"): a second POST while one is in-flight
-        # returns the existing run. The find_in_flight check has to
-        # happen BEFORE save_intent / create_snapshot — saving first
-        # would mutate the project's saved intent to the new config
-        # and create a fresh snapshot row even though the response
-        # then advertises the in-flight run (which was started for
-        # the *prior* config). The Codex M6 adversarial review
-        # caught this misrepresentation.
-        #
-        # If the in-flight run's snapshot has the same config_hash
-        # as the request → reuse the in-flight run + its snapshot
-        # (true idempotent retry). If the hashes differ → 409
-        # ``in_flight_config_conflict`` with the in-flight run_id
-        # in context, so the client can wait or POST /cancel
-        # before retrying.
-        #
-        # v1 is single-process so the find→prepare window is closed
-        # by sequential async execution; multi-worker uvicorn would
-        # need a row-level lock or a UNIQUE INDEX on
-        # (project_id, scenario_id) WHERE status IN ('pending',
-        # 'running') (PostgreSQL partial index in v2; DuckDB does
-        # not support partial unique indexes in v1.x).
-        in_flight = backend.run.find_in_flight(project_pid, scenario_id=None)
-        if in_flight is not None:
-            in_flight_snapshot = repo.get_snapshot(in_flight.config_snapshot_id)
-            request_hash = _config_hash(config)
-            if in_flight_snapshot.config_hash != request_hash:
-                # Different config than what's currently running —
-                # don't silently swap snapshots. Raise the typed
-                # exception; the central RFC 9457 handler (in
-                # ``api/errors.py``) maps it to 409 problem+json.
+        # Commit the user's intent + create the snapshot row first.
+        # ``create_snapshot`` is idempotent on (project_id,
+        # config_hash) so concurrent applies for the same config
+        # converge on one snapshot row. The dangerous race — TWO
+        # concurrent applies opening TWO active runs — is closed
+        # below by the atomic ``open_run_if_none_in_flight``.
+        repo.save_intent(project_pid, config)
+        snapshot = repo.create_snapshot(
+            project_pid, config, source="api", code_version=code_version()
+        )
+
+        # Atomic find-or-open keyed on (project_id, scenario_id).
+        # The repo's transaction (DuckDB) / lock (memory) makes the
+        # check + insert one critical section, so concurrent
+        # ``POST /apply`` calls cannot both observe "no in-flight"
+        # and both create new runs. (Codex M6 review #8 caught the
+        # prior find-then-open sequence relying on single-event-
+        # loop atomicity that wouldn't survive multi-worker
+        # uvicorn or v2 PostgreSQL.)
+        run_row, was_opened = backend.run.open_run_if_none_in_flight(
+            project_id=project_pid,
+            config_snapshot_id=snapshot.id,
+            kind="apply",
+            intent_json={"source": "api"},
+            scenario_id=None,
+            created_by="api",
+            code_version=code_version(),
+            trace_context=request.headers.get("traceparent"),
+        )
+        if not was_opened:
+            # An existing in-flight run was returned. Compare
+            # config_hash against this request's snapshot.
+            in_flight_snapshot = repo.get_snapshot(run_row.config_snapshot_id)
+            if in_flight_snapshot.config_hash != snapshot.config_hash:
                 if cache_key is not None:
                     get_store(request).discard(cache_key)
                 raise InFlightConfigConflictError(
-                    in_flight_run_id=str(in_flight.id),
+                    in_flight_run_id=str(run_row.id),
                     in_flight_config_hash=in_flight_snapshot.config_hash,
-                    request_config_hash=request_hash,
+                    request_config_hash=snapshot.config_hash,
                 )
 
-            # Same config_hash → return the in-flight run with its
-            # ACTUAL snapshot (no new snapshot row created).
+            # Same config_hash → return the in-flight run + its
+            # actual snapshot (avoid claiming the request's
+            # snapshot when the run was opened against the prior).
             payload = _build_apply_payload(
-                in_flight_snapshot, in_flight.id, in_flight.status
+                in_flight_snapshot, run_row.id, run_row.status
             )
             body = json.dumps(payload).encode("utf-8")
             headers = {
                 "content-type": "application/json",
-                "Location": f"/api/v1/runs/{in_flight.id}",
+                "Location": f"/api/v1/runs/{run_row.id}",
             }
             response = Response(
                 content=body,
@@ -252,13 +255,8 @@ async def apply(
                 )
             return response
 
-        # No in-flight run: this is a fresh apply. Now safe to
-        # commit the user's intent + create the snapshot.
-        repo.save_intent(project_pid, config)
-        snapshot = repo.create_snapshot(
-            project_pid, config, source="api", code_version=code_version()
-        )
-
+        # was_opened=True: this request owns the new run. Build the
+        # DAG, persist tasks, materialize scratch — then dispatch.
         project_backend = backend.open_project_backend(project_pid)
         # Idempotent on manifest_hash; safe to call on every apply so
         # newly-shipped indicators land without an explicit sync step.
@@ -281,7 +279,11 @@ async def apply(
             event_bus=request.app.state.event_bus,
             lineage_emitter=request.app.state.lineage_emitter,
         )
-        run_row = orch.prepare()
+        # Pass the pre-opened run row so prepare() doesn't open a
+        # second one (and so the find-vs-open race is closed).
+        # The local ``run_row`` shadowed below points at the now-
+        # ``running`` row.
+        run_row = orch.prepare(run_row=run_row)
     except Exception:
         if cache_key is not None:
             get_store(request).discard(cache_key)

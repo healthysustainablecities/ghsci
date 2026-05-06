@@ -674,6 +674,66 @@ def test_prepare_marks_run_failed_when_scratch_mkdir_raises(
 
 
 @pytest.mark.e2e
+def test_concurrent_applies_create_at_most_one_active_run(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (Codex M6 review #8): the find-then-open window
+    must be atomic. Fire many concurrent ``POST /apply`` calls
+    against the same project from threads; assert exactly one new
+    run was created across all of them.
+
+    The earlier code path used ``find_in_flight`` then later
+    ``open_run`` with no transaction between, relying on single-
+    process single-event-loop sequential async to keep them
+    atomic. Under uvicorn ``--workers > 1`` (or any setup with
+    multiple event loops sharing one backend), two concurrent
+    calls could both observe "no in-flight" and both create
+    runs. The fix is the atomic
+    ``RunRepository.open_run_if_none_in_flight`` repository
+    method (transaction in DuckDB, lock in memory).
+
+    To force a real race (rather than racing dispatch latency),
+    monkeypatch ``Orchestrator.dispatch`` to sleep so the FIRST
+    request's run stays in-flight while the others fire. Without
+    the slowdown, the population apply terminates in <100ms and
+    later requests legitimately see "no in-flight" between waves,
+    masking the bug we're protecting against."""
+    import concurrent.futures
+    import time as _time
+
+    from ghsci.orchestration import Orchestrator
+
+    original_dispatch = Orchestrator.dispatch
+
+    def _slow_dispatch(self):  # type: ignore[no-untyped-def]
+        _time.sleep(0.5)
+        return original_dispatch(self)
+
+    monkeypatch.setattr(Orchestrator, "dispatch", _slow_dispatch)
+
+    pid = str(uuid4())
+    csv = _csv(tmp_path)
+    payload = _payload(csv)
+
+    n = 8
+
+    def _fire() -> dict:
+        return client.post(f"/api/v1/projects/{pid}/apply", json=payload).json()
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
+        bodies = list(pool.map(lambda _: _fire(), range(n)))
+
+    # All N concurrent requests must converge on ONE run_id —
+    # the first wins ``open_run_if_none_in_flight``, the rest see
+    # the in-flight row and return the same id.
+    run_ids = {b.get("run_id") for b in bodies if b.get("run_id")}
+    assert len(run_ids) == 1, (
+        f"expected all concurrent applies to converge on one run_id, "
+        f"got {len(run_ids)}: {run_ids}"
+    )
+
+
+@pytest.mark.e2e
 def test_apply_with_unresolvable_config_returns_400_problem_json(
     client: TestClient,
 ) -> None:

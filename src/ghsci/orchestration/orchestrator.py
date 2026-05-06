@@ -119,32 +119,40 @@ class Orchestrator:
         # ``app.state.lineage_emitter``.
         self._lineage: LineageEmitter = lineage_emitter or NullLineageEmitter()
 
-    def prepare(self) -> RunRow:
-        """Open the run, build + persist the DAG, transition the run
-        row to ``running``. Returns the (now-running) run row.
+    def prepare(self, run_row: RunRow | None = None) -> RunRow:
+        """Build + persist the DAG, transition the run row to
+        ``running``. Returns the (now-running) run row.
 
-        Splits cleanly from ``dispatch`` so HTTP handlers can return
-        ``run_id`` to the client *before* dispatch begins. Pair with
-        ``dispatch(run_row.id, plan)`` from a background thread.
+        ``run_row`` (default ``None``) lets the caller open the run
+        atomically (via
+        ``RunRepository.open_run_if_none_in_flight``) BEFORE
+        invoking the orchestrator. Production HTTP path passes a
+        pre-opened row so the find-vs-open race documented in
+        ``open_run_if_none_in_flight`` is closed end-to-end. Tests
+        and the synchronous ``run()`` helper let the orchestrator
+        open its own run for ergonomics — those callers don't have
+        a concurrent-apply concern.
 
-        Stores the materialized plan on ``self._plan`` so the caller
-        doesn't need to round-trip it."""
-        run_row = self._global.run.open_run(
-            project_id=self._project_id,
-            config_snapshot_id=self._config_snapshot_id,
-            kind="apply",
-            intent_json={
-                "loader_node_refs": [
-                    cls.__loader_spec__.integration_role  # type: ignore[attr-defined]
-                    for cls in self._loader_classes
-                ],
-                "indicator_slugs": list(self._indicator_slugs),
-            },
-            scenario_id=self._scenario_id,
-            created_by=self._created_by,
-            code_version=self._code_version,
-            trace_context=self._trace_context,
-        )
+        Splits cleanly from ``dispatch`` so HTTP handlers can
+        return ``run_id`` to the client *before* dispatch begins;
+        pair with ``dispatch()`` from a background thread."""
+        if run_row is None:
+            run_row = self._global.run.open_run(
+                project_id=self._project_id,
+                config_snapshot_id=self._config_snapshot_id,
+                kind="apply",
+                intent_json={
+                    "loader_node_refs": [
+                        cls.__loader_spec__.integration_role  # type: ignore[attr-defined]
+                        for cls in self._loader_classes
+                    ],
+                    "indicator_slugs": list(self._indicator_slugs),
+                },
+                scenario_id=self._scenario_id,
+                created_by=self._created_by,
+                code_version=self._code_version,
+                trace_context=self._trace_context,
+            )
 
         # All preparation steps after ``open_run`` are guarded — any
         # exception (DAG cycle, FK validation failure, scratch mkdir

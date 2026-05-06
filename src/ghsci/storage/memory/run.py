@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -14,6 +15,12 @@ from ghsci.storage.interfaces.run import RunKind, RunRow, RunStatus
 class InMemoryRunRepository:
     def __init__(self) -> None:
         self._rows: dict[RunId, RunRow] = {}
+        # Guards the find-then-insert critical section in
+        # ``open_run_if_none_in_flight`` against concurrent callers
+        # (e.g., asyncio threadpool dispatch + a request thread).
+        # The plain ``open_run`` path is unguarded because callers
+        # at that level have already done their own conflict check.
+        self._lock = threading.Lock()
 
     def open_run(
         self,
@@ -70,6 +77,51 @@ class InMemoryRunRepository:
             return self._rows[run_id]
         except KeyError:
             raise NotFoundError(f"run {run_id} not found") from None
+
+    def open_run_if_none_in_flight(
+        self,
+        *,
+        project_id: ProjectId,
+        config_snapshot_id: ConfigSnapshotId,
+        kind: RunKind,
+        intent_json: dict[str, Any],
+        scenario_id: ScenarioId | None,
+        created_by: str,
+        code_version: str,
+        trace_context: str | None = None,
+    ) -> tuple[RunRow, bool]:
+        with self._lock:
+            existing = self._find_in_flight_locked(project_id, scenario_id)
+            if existing is not None:
+                return existing, False
+            run_id = RunId(uuid4())
+            row = RunRow(
+                id=run_id,
+                project_id=project_id,
+                config_snapshot_id=config_snapshot_id,
+                kind=kind,
+                intent_json=dict(intent_json),
+                scenario_id=scenario_id,
+                status="pending",
+                created_by=created_by,
+                code_version=code_version,
+                trace_context=trace_context,
+                created_at=datetime.now(UTC),
+            )
+            self._rows[run_id] = row
+            return row, True
+
+    def _find_in_flight_locked(
+        self, project_id: ProjectId, scenario_id: ScenarioId | None
+    ) -> RunRow | None:
+        for row in self._rows.values():
+            if (
+                row.project_id == project_id
+                and row.scenario_id == scenario_id
+                and row.status in ("pending", "running")
+            ):
+                return row
+        return None
 
     def find_in_flight(
         self, project_id: ProjectId, scenario_id: ScenarioId | None
