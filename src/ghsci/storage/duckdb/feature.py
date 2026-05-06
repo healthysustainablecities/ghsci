@@ -162,22 +162,24 @@ class DuckdbFeatureRepository:
                     ],
                 )
 
-                # Honor caller-provided id when present (the loader-
-                # batch pattern; see FeatureWrite docstring); otherwise
-                # generate fresh.
+                # First-insert path (no prior row): honor the
+                # caller-provided id (deterministic uuid5 from
+                # M6-fix-#28-aware loaders gives stable ids the
+                # content-equality no-op above can match on
+                # re-apply). Retire-then-insert path: fresh uuid4.
                 #
-                # M6-fix-#28 follow-up: if the caller provides a
-                # deterministic id (uuid5) AND that id collides with
-                # the row we just retired (same source_record_ref →
-                # same uuid5), we MUST fall back to a fresh uuid4 to
-                # avoid a PK constraint violation. The retired row
-                # keeps its original id; the new row gets a fresh
-                # one. Scenarios pointing at the old id will see a
-                # retired row (existing M6 limitation, documented in
-                # ``loaders/runner.py`` _open_or_reuse_ingestion_run).
-                new_id = write.id if write.id is not None else uuid4()
-                if existing is not None and str(existing[0]) == str(new_id):
+                # The retire path MUST NOT reuse the loader's
+                # deterministic id, because it would collide with
+                # the just-retired row (same source_record_ref →
+                # same uuid5) AND with any historical retired row
+                # in the table. Scenarios pointing at the old id
+                # see the retired row (existing M6 limitation,
+                # documented in ``loaders/runner.py``
+                # _open_or_reuse_ingestion_run).
+                if existing is not None:
                     new_id = uuid4()
+                else:
+                    new_id = write.id if write.id is not None else uuid4()
                 new_ids.append(str(new_id))
                 self._con.execute(
                     "INSERT INTO curated.feature ("

@@ -37,6 +37,7 @@ from shapely.geometry import box
 from shapely.wkb import dumps as wkb_dumps
 
 from ghsci.loaders import LoaderRunner, loader_registry
+from ghsci.loaders.builtins.grid import GridLoader
 from ghsci.loaders.builtins.population import GhsPopLoader
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 
@@ -204,8 +205,8 @@ def test_ghs_pop_loader_writes_observations_per_grid_cell(
     from ghsci.storage.ids import IngestionRunId
 
     grid_result = LoaderRunResult(
-        loader_cls=type("StubGridLoader", (), {}),
-        spec=GhsPopLoader.__loader_spec__,  # type: ignore[attr-defined]
+        loader_cls=GridLoader,
+        spec=GridLoader.__loader_spec__,  # type: ignore[attr-defined]
         ingestion_run_id=IngestionRunId(uuid4()),
         batch=CuratedWriteBatch(),
         applied={"features": cells, "observations": [], "relationships": []},
@@ -263,8 +264,8 @@ def test_ghs_pop_loader_repeat_ingest_reuses_prior_run(
     # id into the deterministic-key idempotency hash. A fresh
     # uuid4() per call would (correctly) defeat reuse.
     grid_result = LoaderRunResult(
-        loader_cls=type("StubGridLoader", (), {}),
-        spec=GhsPopLoader.__loader_spec__,  # type: ignore[attr-defined]
+        loader_cls=GridLoader,
+        spec=GridLoader.__loader_spec__,  # type: ignore[attr-defined]
         ingestion_run_id=IngestionRunId(uuid4()),
         batch=CuratedWriteBatch(),
         applied={"features": cells, "observations": [], "relationships": []},
