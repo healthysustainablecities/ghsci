@@ -29,6 +29,21 @@ class StorageSettings(BaseSettings):
     data_dir: Path = Path("data")
     global_db_path: Path = Path("data/global.duckdb")
     project_db_dir: Path = Path("data/projects")
+    uploads_dir: Path | None = None
+    """Allowlist root for client-supplied file paths (e.g.,
+    ``sources.population.params.source_path``). When set, the
+    resolver rejects any source path that resolves outside this
+    root, plus symlinks that point outside, plus paths exceeding
+    ``uploads_max_size_bytes``. When ``None`` (default for dev /
+    tests), no restriction is applied — caller has full filesystem
+    access. Production deployments MUST set this. Codex M6 review
+    #11 caught the unrestricted case as a server-side file read +
+    DoS surface."""
+
+    uploads_max_size_bytes: int = 1_073_741_824
+    """1 GiB cap on each uploaded source file when ``uploads_dir``
+    is set. Files larger than this are rejected by the resolver
+    before any read happens."""
 
 
 class ExecutorSettings(BaseSettings):

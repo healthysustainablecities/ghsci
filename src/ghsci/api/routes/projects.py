@@ -248,7 +248,25 @@ async def apply(
         # so they're safe to do before the snapshot lands.
         project_backend = backend.open_project_backend(project_pid)
         project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-        args = resolve_apply_args(config, project_backend)
+        # Pull the path-sandbox settings from deployment if present.
+        # Dev / test apps using ``create_app(MemoryBackend())`` have
+        # no deployment bound → uploads_dir stays None and the
+        # resolver skips validation. Production deployments set
+        # ``DeploymentConfig.storage.uploads_dir`` (Codex M6 review
+        # #11).
+        deployment = getattr(request.app.state, "deployment", None)
+        uploads_dir = deployment.storage.uploads_dir if deployment is not None else None
+        uploads_max = (
+            deployment.storage.uploads_max_size_bytes
+            if deployment is not None
+            else None
+        )
+        args = resolve_apply_args(
+            config,
+            project_backend,
+            uploads_dir=uploads_dir,
+            uploads_max_size_bytes=uploads_max,
+        )
 
         # ---- Phase 3: persist intent + snapshot, atomic open ----
         # ``save_intent`` and ``create_snapshot`` are both
