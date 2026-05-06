@@ -374,6 +374,12 @@ async def apply(
             return _existing_run_response(run_row, existing_snap)
 
         # was_opened=True: this request owns the new run.
+        # The orchestrator owns the staged file from this point —
+        # it will unlink it when the run reaches terminal status,
+        # closing the leak path that Codex M6 review #16 caught.
+        cleanup_paths: list[Path] = []
+        if staged_path_str is not None:
+            cleanup_paths.append(Path(staged_path_str))
         orch = Orchestrator(
             global_backend=backend,
             project_backend=project_backend,
@@ -389,6 +395,7 @@ async def apply(
             trace_context=request.headers.get("traceparent"),
             event_bus=request.app.state.event_bus,
             lineage_emitter=request.app.state.lineage_emitter,
+            cleanup_paths_on_terminal=cleanup_paths,
         )
         run_row = orch.prepare(run_row=run_row)
     except Exception:
