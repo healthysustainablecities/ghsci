@@ -1,29 +1,40 @@
 """``OsmLoader`` — multi-step external loader for OpenStreetMap PBF input.
 
-Per ``docs/architecture/M8_PLAN.md`` slice 1: lands an operator-supplied
-PBF file into Standardized GeoParquet via QuackOSM (DuckDB-spatial-
-native). Downstream loaders (``PoiLoader``, ``NetworkLoader``,
+Per ``docs/architecture/M8_PLAN.md`` slices 1+2: lands a PBF file into
+Standardized GeoParquet via QuackOSM (DuckDB-spatial-native).
+Downstream loaders (``PoiLoader``, ``NetworkLoader``,
 ``OpenSpaceLoader``) consume the Standardized parquet to derive
 curated features — one ingest, many derivations, matching the
 medallion zones in ``05_DATA_PIPELINE.md``.
 
-**Slice 1 scope.**
-- Mode A: operator-supplied ``source_path`` only. Mode B (AOI-driven
-  auto-fetch from Geofabrik / AWS S3 mirror) lands in slice 2.
-- ``standardize`` runs QuackOSM with the upstream RegionLoader's bbox
-  as the geometry filter so we only persist OSM objects intersecting
-  the AOI. The raster-style "exactly one reprojection step" invariant
-  applies: the standardized GeoParquet keeps OSM's native EPSG:4326;
-  downstream loaders reproject to project metric CRS as needed.
-- ``to_curated`` returns an empty ``CuratedWriteBatch`` — slice 1 only
-  stages the Standardized asset. Curated derivations land in slices
-  3-5 as separate downstream loaders.
+**Two fetch modes.**
+- **Mode A (operator-supplied)**: ``params.source_path`` points at a
+  local PBF; ``fetch_raw`` copies + sha256-fingerprints the bytes.
+  Same lifecycle pattern as M7 ``GhsPopLoader`` (per-run staging,
+  atomic ``Path.rename`` to content-addressed landing).
+- **Mode B (AOI auto-fetch, slice 2)**: ``params.source_path`` is
+  ``None``; ``fetch_raw`` reads the AOI from ``params.aoi_bbox``,
+  uses QuackOSM's auto-region API to identify the smallest
+  containing Geofabrik (or BBBike / OSMfr) extract, downloads
+  the PBF over HTTPS, verifies against the upstream MD5
+  companion file, and lands content-addressed.
+
+**Standardize step (both modes).** Runs QuackOSM
+``convert_pbf_to_parquet`` with optional AOI clipping. The
+raster-style "exactly one reprojection step" invariant applies:
+the standardized GeoParquet keeps OSM's native EPSG:4326;
+downstream loaders reproject to project metric CRS as needed.
+
+**To-curated (slices 1+2).** Returns an empty ``CuratedWriteBatch``
+— ``OsmLoader`` only stages the Standardized asset. Curated
+derivations land in slices 3-5 as separate downstream loaders.
 """
 
 from __future__ import annotations
 
 import hashlib
 import shutil
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -41,19 +52,111 @@ from ghsci.loaders.types import (
 )
 
 
+def _file_chunks(path: Path, *, chunk_size: int = 64 * 1024) -> Iterable[bytes]:
+    """Yield ``path``'s bytes in chunks. Used by the operator-supplied
+    fetch_raw mode to stream the source PBF through the
+    chunked staging+hash pipeline."""
+    with path.open("rb") as fp:
+        while True:
+            chunk = fp.read(chunk_size)
+            if not chunk:
+                return
+            yield chunk
+
+
+def _md5_of_file(path: Path, *, chunk_size: int = 64 * 1024) -> str:
+    """MD5 hex digest of a file. Used to verify auto-fetched
+    PBFs against the upstream's ``.md5`` sidecar (Geofabrik's
+    integrity convention). MD5 is fine for transport-integrity
+    verification — not a security primitive."""
+    digest = hashlib.md5()  # noqa: S324 — transport integrity, not security
+    with path.open("rb") as fp:
+        while True:
+            chunk = fp.read(chunk_size)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _resolve_auto_extract(
+    aoi_bbox: tuple[float, float, float, float] | list[float],
+    extract_source: str = "any",
+) -> tuple[str, str, str]:
+    """Resolve an AOI bbox to a downloadable PBF extract via
+    QuackOSM's auto-region API + the upstream's MD5 sidecar.
+
+    Returns ``(extract_id, url, upstream_md5_or_etag)``. The
+    third value is the upstream's MD5 hex when a ``.md5`` sidecar
+    is published (Geofabrik pattern); otherwise the upstream's
+    HTTP ETag or Last-Modified header (best-effort fallback).
+    Raises ``ValueError`` if no containing extract is found OR
+    if the upstream provides neither MD5 nor ETag/Last-Modified.
+
+    Test seam: monkeypatch this function to return a synthetic
+    triple. Production code calls QuackOSM + httpx directly.
+    """
+    import httpx
+    import shapely.geometry
+    from quackosm.osm_extracts import find_smallest_containing_extracts
+
+    geom = shapely.geometry.box(*aoi_bbox)
+    extracts = find_smallest_containing_extracts(
+        geom, source=extract_source, allow_uncovered_geometry=True
+    )
+    if not extracts:
+        raise ValueError(
+            f"OsmLoader: no extract source covers AOI bbox "
+            f"{tuple(aoi_bbox)!r} from provider {extract_source!r}."
+        )
+    extract = extracts[0]
+    url = extract.url
+    md5_url = url + ".md5"
+    try:
+        resp = httpx.get(md5_url, follow_redirects=True, timeout=30)
+    except httpx.HTTPError as exc:
+        raise ValueError(
+            f"OsmLoader: cannot reach MD5 sidecar at {md5_url} "
+            f"({type(exc).__name__}: {exc})."
+        ) from exc
+    if resp.status_code == 200 and resp.text.strip():
+        # Geofabrik format: "<md5_hex>  <filename>"
+        md5_hex = resp.text.strip().split()[0]
+        return extract.id, url, md5_hex
+    # Fallback: HEAD the PBF for ETag / Last-Modified.
+    try:
+        head = httpx.head(url, follow_redirects=True, timeout=30)
+    except httpx.HTTPError as exc:
+        raise ValueError(
+            f"OsmLoader: upstream {url} did not expose a .md5 "
+            f"sidecar (status {resp.status_code}) AND HEAD failed "
+            f"({type(exc).__name__}: {exc}). Cannot fingerprint."
+        ) from exc
+    etag = head.headers.get("etag")
+    last_mod = head.headers.get("last-modified")
+    fallback = etag or last_mod
+    if fallback is None:
+        raise ValueError(
+            f"OsmLoader: upstream {url} exposes neither .md5 sidecar "
+            f"nor ETag/Last-Modified — cannot pin fingerprint."
+        )
+    return extract.id, url, fallback
+
+
 class OsmLoaderParams(BaseModel):
     """Validated input for ``OsmLoader``.
 
-    Slice 1 supports operator-supplied PBF only (``source_path``
-    required). Slice 2 will allow ``source_path=None`` and auto-fetch
-    from the project AOI.
+    Two modes supported (see module docstring): operator-supplied
+    PBF (``source_path`` set) or AOI-driven auto-fetch
+    (``source_path`` None + ``aoi_bbox`` set).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     source_path: str | None = None
-    """Local file path to a ``*.osm.pbf`` file. Slice 1 requires
-    this; slice 2 will support ``None`` for AOI-driven auto-fetch."""
+    """Local file path to a ``*.osm.pbf`` file. When set, takes
+    precedence over auto-fetch. When ``None``, ``aoi_bbox`` MUST
+    be set so slice-2 auto-fetch can resolve a containing extract."""
 
     tags_filter: dict[str, Any] | None = None
     """Optional tag-filter passed through to QuackOSM at standardize
@@ -72,11 +175,26 @@ class OsmLoaderParams(BaseModel):
     """``(min_lon, min_lat, max_lon, max_lat)`` in EPSG:4326. When
     set, ``standardize`` clips the PBF to this bbox via QuackOSM's
     ``geometry_filter``, bounding the Standardized parquet's
-    footprint. The orchestrator's apply layer (or operator) is
-    expected to wire this from the project's
-    ``RegionLoader.params.bbox`` so the OSM ingest matches the
-    project AOI. ``None`` keeps the entire PBF (useful for tests
-    and for operators with pre-clipped PBFs)."""
+    footprint. Auto-fetch (Mode B) uses this bbox to discover
+    the smallest containing Geofabrik / BBBike / OSMfr extract.
+    The orchestrator's apply layer (or operator) is expected to
+    wire this from the project's ``RegionLoader.params.bbox`` so
+    the OSM ingest matches the project AOI. ``None`` is only
+    valid in Mode A (operator-supplied pre-clipped PBF)."""
+
+    osm_extract_source: str = "any"
+    """Auto-fetch (Mode B) extract provider. One of: ``"any"``
+    (QuackOSM picks; default), ``"Geofabrik"``, ``"BBBike"``,
+    ``"OSMfr"``. ``"Geofabrik"`` is the production default for
+    research-grade reproducibility — they publish daily snapshots
+    with MD5 sidecars we can verify against."""
+
+    fetch_timeout_seconds: float = 600.0
+    """HTTP timeout for the auto-fetch download. Defaults to 10
+    minutes — small-country PBFs (Monaco-class) finish in
+    seconds; metropolitan / sub-national extracts can take
+    minutes on a slow link. Operators on faster networks can
+    tighten."""
 
 
 class OsmExpectations(ExpectationSet):
@@ -117,92 +235,93 @@ class OsmLoader:
 
     @classmethod
     def source_fingerprint(cls, params: dict[str, Any]) -> str | None:
-        """Return a SHA-256 fingerprint of the operator-supplied PBF
-        so the runner can fold content identity into the ingestion
+        """Return a SHA-256 fingerprint of the source PBF so the
+        runner can fold content identity into the ingestion
         idempotency key (Codex M6 review #3).
 
-        Slice 1: ``source_path`` is required for fingerprinting. When
-        slice 2's auto-fetch lands, ``source_path=None`` will defer
-        the fingerprint until ``fetch_raw`` resolves the AOI to a
-        downloaded PBF; for now we raise so a misconfigured run
-        fails loud at the runner's pre-ingest validation.
+        Mode A (``source_path`` set): hash the file bytes.
+
+        Mode B (``source_path=None``): resolve the auto-fetch URL
+        from the AOI + extract source, fetch the upstream MD5
+        sidecar (Geofabrik publishes ``<name>.osm.pbf.md5`` for
+        every extract — small + fast). Returns
+        ``sha256("<extract_id>|<upstream_md5>")`` so the
+        deterministic idempotency key changes when EITHER the
+        chosen extract OR its upstream bytes change. If the
+        upstream doesn't expose a ``.md5`` sidecar, falls back to
+        ``sha256("<extract_id>|<HEAD-etag-or-modtime>")`` for a
+        best-effort fingerprint.
         """
         source_path = params.get("source_path")
-        if source_path is None:
+        if source_path is not None:
+            src = Path(source_path)
+            if not src.exists():
+                raise FileNotFoundError(
+                    f"OsmLoader.source_fingerprint: source_path {src!s} "
+                    "does not exist; cannot compute the content "
+                    "fingerprint."
+                )
+            digest = hashlib.sha256()
+            with src.open("rb") as fp:
+                while True:
+                    chunk = fp.read(64 * 1024)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+            return digest.hexdigest()
+
+        # Mode B: AOI-driven auto-fetch.
+        aoi_bbox = params.get("aoi_bbox")
+        if aoi_bbox is None:
             raise ValueError(
-                "OsmLoader.source_fingerprint: slice 1 requires "
-                "params.source_path; AOI-driven auto-fetch lands in "
-                "slice 2."
+                "OsmLoader.source_fingerprint: Mode B (auto-fetch) "
+                "requires params.aoi_bbox. Set source_path or aoi_bbox."
             )
-        src = Path(source_path)
-        if not src.exists():
-            raise FileNotFoundError(
-                f"OsmLoader.source_fingerprint: source_path {src!s} does "
-                "not exist; cannot compute the content fingerprint."
-            )
-        digest = hashlib.sha256()
-        with src.open("rb") as fp:
-            while True:
-                chunk = fp.read(64 * 1024)
-                if not chunk:
-                    break
-                digest.update(chunk)
-        return digest.hexdigest()
+        extract_source = params.get("osm_extract_source", "any")
+        extract_id, _url, upstream_md5 = _resolve_auto_extract(aoi_bbox, extract_source)
+        material = f"{extract_id}|{upstream_md5}"
+        return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
     def fetch_raw(self, ctx: LoaderContext) -> RawAsset:
-        """Stage the operator-supplied PBF under the content-
-        addressed Raw zone. Streams chunks through a sha256 hasher
-        and the destination file in one pass — same pattern as
-        M7's GhsPopLoader fetch.
+        """Stage the source PBF under the content-addressed Raw
+        zone. Mode A streams from a local operator-supplied path;
+        Mode B downloads from an auto-resolved Geofabrik (or
+        BBBike / OSMfr) extract URL discovered from the AOI.
+
+        Both modes use the same hardened staging lifecycle (M7
+        round-7+8 pattern): per-run staging dir, chunked
+        read+hash pipeline, atomic ``Path.rename`` to
+        content-addressed landing under ``raw_dir``,
+        exception-safe cleanup of partial staging on failure.
         """
         params = OsmLoaderParams.model_validate(ctx.params)
-        if params.source_path is None:
+        ctx.raw_dir.mkdir(parents=True, exist_ok=True)
+
+        if params.source_path is not None:
+            return self._fetch_raw_operator(ctx, params)
+        if params.aoi_bbox is None:
             raise ValueError(
-                "OsmLoader.fetch_raw: slice 1 requires "
-                "params.source_path. AOI auto-fetch lands in slice 2."
+                "OsmLoader.fetch_raw: when params.source_path is "
+                "None, params.aoi_bbox is required for AOI-driven "
+                "auto-fetch."
             )
+        return self._fetch_raw_auto(ctx, params)
+
+    def _fetch_raw_operator(
+        self, ctx: LoaderContext, params: OsmLoaderParams
+    ) -> RawAsset:
+        """Mode A: stream the operator-supplied PBF into the Raw
+        zone via the M7 staging-dir lifecycle."""
+        assert params.source_path is not None  # noqa: S101 — runtime-checked above
         src = Path(params.source_path)
         if not src.exists():
             raise FileNotFoundError(f"OsmLoader: source_path {src!s} does not exist")
 
-        digest = hashlib.sha256()
-        # Stream into a per-run staging file, then atomically
-        # rename to the content-addressed final path. Mirrors M7
-        # round-7+8 hardened lifecycle: per-run staging name
-        # (no cross-apply collision), atomic Path.rename
-        # placement (same-filesystem guaranteed since both paths
-        # live under raw_dir), exception-safe cleanup.
-        ctx.raw_dir.mkdir(parents=True, exist_ok=True)
-        staging = ctx.raw_dir / f".staging_tmp_{ctx.ingestion_run_id}"
-        staging.mkdir(parents=True, exist_ok=True)
-        try:
-            staged_pbf = staging / src.name
-            with src.open("rb") as fp_in, staged_pbf.open("wb") as fp_out:
-                while True:
-                    chunk = fp_in.read(64 * 1024)
-                    if not chunk:
-                        break
-                    digest.update(chunk)
-                    fp_out.write(chunk)
-            sha256 = digest.hexdigest()
-            landing_dir = ctx.raw_dir / sha256[:8]
-            if landing_dir.exists():
-                # Identical content already staged from a prior
-                # run; discard the duplicate. Same-content reuse.
-                shutil.rmtree(staging)
-            else:
-                try:
-                    staging.rename(landing_dir)
-                except (FileExistsError, OSError) as exc:
-                    if landing_dir.exists():
-                        shutil.rmtree(staging, ignore_errors=True)
-                    else:
-                        raise exc
-            landing_pbf = landing_dir / src.name
-        except Exception:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise
-
+        sha256, landing_pbf = self._stream_to_landing(
+            ctx,
+            file_name=src.name,
+            chunk_iter=lambda: _file_chunks(src),
+        )
         return RawAsset(
             path=landing_pbf,
             content_sha256=sha256,
@@ -215,6 +334,123 @@ class OsmLoader:
                 "fetch_mode": "operator",
             },
         )
+
+    def _fetch_raw_auto(self, ctx: LoaderContext, params: OsmLoaderParams) -> RawAsset:
+        """Mode B (slice 2): resolve the AOI to a Geofabrik (or
+        BBBike / OSMfr) extract URL, download via httpx, verify
+        against the upstream MD5 sidecar, land content-addressed
+        under ``raw_dir`` via the same staging-dir lifecycle.
+        """
+        import httpx
+
+        assert params.aoi_bbox is not None  # noqa: S101 — runtime-checked above
+        extract_id, url, upstream_md5_or_etag = _resolve_auto_extract(
+            params.aoi_bbox, params.osm_extract_source
+        )
+        # Local file name preserves the upstream's filename so
+        # operator-eyeballing the staged Raw zone is intuitive.
+        file_name = url.rsplit("/", 1)[-1]
+
+        # Stream the download through the same chunked landing
+        # pipeline. The MD5 returned by ``_resolve_auto_extract``
+        # is the upstream's MD5 of the FULL file; we verify
+        # against it post-download. Fingerprint key is
+        # ``sha256("<extract_id>|<upstream_md5>")`` per
+        # ``source_fingerprint`` — the actual bytes' sha256 is
+        # captured separately as ``content_sha256`` in RawAsset.
+        def _chunks() -> Iterable[bytes]:
+            with httpx.stream(
+                "GET",
+                url,
+                follow_redirects=True,
+                timeout=params.fetch_timeout_seconds,
+            ) as response:
+                response.raise_for_status()
+                yield from response.iter_bytes(64 * 1024)
+
+        sha256, landing_pbf = self._stream_to_landing(
+            ctx,
+            file_name=file_name,
+            chunk_iter=_chunks,
+        )
+
+        # MD5 verification: only when the upstream gave us an
+        # actual MD5 hex (32 hex chars). The ETag fallback is
+        # not guaranteed to be MD5-shaped; skip verify in that
+        # case (the .md5 sidecar is the strict path).
+        verified_md5 = False
+        if len(upstream_md5_or_etag) == 32 and all(
+            c in "0123456789abcdefABCDEF" for c in upstream_md5_or_etag
+        ):
+            actual_md5 = _md5_of_file(landing_pbf)
+            if actual_md5.lower() != upstream_md5_or_etag.lower():
+                # Tear down the corrupt download and raise loud.
+                try:
+                    landing_pbf.parent.rmdir()
+                except OSError:
+                    pass
+                raise ValueError(
+                    f"OsmLoader: downloaded PBF {landing_pbf!s} MD5 "
+                    f"{actual_md5} does not match upstream "
+                    f"{upstream_md5_or_etag} (extract_id={extract_id!r}). "
+                    "Treat as transient corruption — rerun the apply."
+                )
+            verified_md5 = True
+
+        return RawAsset(
+            path=landing_pbf,
+            content_sha256=sha256,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+            original_name=file_name,
+            metadata_json={
+                "format": "osm.pbf",
+                "fetched_from": url,
+                "fetch_mode": "auto",
+                "extract_id": extract_id,
+                "extract_source": params.osm_extract_source,
+                "upstream_md5_or_etag": upstream_md5_or_etag,
+                "verified_md5": verified_md5,
+                "aoi_bbox": list(params.aoi_bbox),
+            },
+        )
+
+    def _stream_to_landing(
+        self,
+        ctx: LoaderContext,
+        *,
+        file_name: str,
+        chunk_iter: Any,
+    ) -> tuple[str, Path]:
+        """Shared staging-and-landing lifecycle for both fetch
+        modes. ``chunk_iter`` is a zero-arg callable returning an
+        iterable of bytes (operator: file-stream; auto: httpx
+        stream). Returns ``(sha256_hex, landing_path)``."""
+        digest = hashlib.sha256()
+        staging = ctx.raw_dir / f".staging_tmp_{ctx.ingestion_run_id}"
+        staging.mkdir(parents=True, exist_ok=True)
+        try:
+            staged = staging / file_name
+            with staged.open("wb") as fp_out:
+                for chunk in chunk_iter():
+                    digest.update(chunk)
+                    fp_out.write(chunk)
+            sha256 = digest.hexdigest()
+            landing_dir = ctx.raw_dir / sha256[:8]
+            if landing_dir.exists():
+                shutil.rmtree(staging)
+            else:
+                try:
+                    staging.rename(landing_dir)
+                except (FileExistsError, OSError) as exc:
+                    if landing_dir.exists():
+                        shutil.rmtree(staging, ignore_errors=True)
+                    else:
+                        raise exc
+            return sha256, landing_dir / file_name
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
 
     def standardize(self, ctx: LoaderContext, raw: RawAsset) -> StandardizedAsset:
         """Convert the raw PBF to a Standardized GeoParquet via

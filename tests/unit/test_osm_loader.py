@@ -1,10 +1,14 @@
-"""Tier 2 — ``OsmLoader`` slice 1 unit tests (M8).
+"""Tier 2 — ``OsmLoader`` slice 1+2 unit tests (M8).
 
-Per ``docs/architecture/M8_PLAN.md`` slice 1: validate the
-operator-supplied PBF path through ``fetch_raw`` (chunked sha256
-+ atomic landing) and ``standardize`` (QuackOSM PBF→GeoParquet,
-CRS gate, expectations validation). ``to_curated`` returns an
-empty batch in slice 1 — derivations land in slices 3–5.
+Per ``docs/architecture/M8_PLAN.md`` slices 1 and 2:
+- Slice 1 (Mode A): operator-supplied PBF → ``fetch_raw`` (chunked
+  sha256 + atomic landing) → ``standardize`` (QuackOSM
+  PBF→GeoParquet, CRS gate, expectations validation).
+- Slice 2 (Mode B): AOI-driven auto-fetch → resolve smallest
+  containing extract via QuackOSM → download via httpx → verify
+  upstream MD5 → land content-addressed.
+- ``to_curated`` returns an empty batch in slices 1+2 —
+  derivations land in slices 3–5.
 """
 
 from __future__ import annotations
@@ -43,11 +47,12 @@ def _make_ctx(tmp_path: Path) -> LoaderContext:
 
 
 @pytest.mark.unit
-def test_osm_params_require_source_path_in_slice_1() -> None:
-    """Slice 1 requires ``source_path``. The fingerprint hook
-    raises a clear error when it's missing — slice 2 will accept
-    None for AOI-driven auto-fetch."""
-    with pytest.raises(ValueError, match="source_path"):
+def test_osm_source_fingerprint_no_source_path_no_aoi_raises() -> None:
+    """Mode A vs Mode B selection requires EITHER
+    ``params.source_path`` (operator-supplied PBF) OR
+    ``params.aoi_bbox`` (auto-fetch). Both absent → fail loud at
+    the runner's pre-ingest validation rather than silently."""
+    with pytest.raises(ValueError, match="aoi_bbox"):
         OsmLoader.source_fingerprint({})
 
 
@@ -235,3 +240,231 @@ def test_osmium_round_trip_smoke(tmp_path: Path) -> None:
     # Pin "at least one row" since the exact row count is a
     # QuackOSM internal detail we don't want to over-assert.
     assert pq.read_metadata(out).num_rows >= 1
+
+
+# ---- Slice 2: AOI-driven auto-fetch (Mode B) ----------------------
+
+
+@pytest.mark.unit
+def test_osm_source_fingerprint_mode_b_uses_extract_id_and_md5(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mode B fingerprint = sha256("<extract_id>|<upstream_md5>").
+    Same AOI + same upstream MD5 → same fingerprint (stable
+    M6 idempotency key); MD5 change → fingerprint change."""
+    from ghsci.loaders.builtins import osm as osm_module
+
+    calls: list[tuple] = []
+
+    def _fake_resolve(aoi_bbox, extract_source):  # type: ignore[no-untyped-def]
+        calls.append((tuple(aoi_bbox), extract_source))
+        return (
+            "Geofabrik_monaco",
+            "https://download.geofabrik.de/europe/monaco-latest.osm.pbf",
+            "460b75f1dd46bc03d3855d8f0c01a885",
+        )
+
+    monkeypatch.setattr(osm_module, "_resolve_auto_extract", _fake_resolve)
+
+    fp1 = OsmLoader.source_fingerprint({"aoi_bbox": (7.41, 43.72, 7.43, 43.74)})
+    fp2 = OsmLoader.source_fingerprint({"aoi_bbox": (7.41, 43.72, 7.43, 43.74)})
+    assert fp1 == fp2
+    assert len(fp1) == 64  # sha256 hex
+
+    # MD5 change → fingerprint change.
+    def _fake_resolve_changed(aoi_bbox, extract_source):  # type: ignore[no-untyped-def]
+        return ("Geofabrik_monaco", "https://x", "ffffffffffffffffffffffffffffffff")
+
+    monkeypatch.setattr(osm_module, "_resolve_auto_extract", _fake_resolve_changed)
+    fp3 = OsmLoader.source_fingerprint({"aoi_bbox": (7.41, 43.72, 7.43, 43.74)})
+    assert fp3 != fp1
+
+
+@pytest.mark.unit
+def test_osm_source_fingerprint_mode_b_requires_aoi_bbox() -> None:
+    """Mode B selection is by absence of ``source_path``; the
+    runner needs a clear error when ``aoi_bbox`` is also missing."""
+    with pytest.raises(ValueError, match="aoi_bbox"):
+        OsmLoader.source_fingerprint({})
+
+
+@pytest.mark.unit
+def test_osm_fetch_raw_mode_b_downloads_via_httpx_and_lands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``fetch_raw`` Mode B: fakes the auto-resolve + httpx stream,
+    asserts the PBF lands at the content-addressed path, MD5
+    verification fires, and metadata captures auto-fetch lineage."""
+    from ghsci.loaders.builtins import osm as osm_module
+
+    # Build a real tiny PBF and serve its bytes through a fake
+    # httpx.stream context manager.
+    real_pbf = tmp_path / "src" / "monaco-latest.osm.pbf"
+    real_pbf.parent.mkdir()
+    _write_tiny_pbf(real_pbf)
+    pbf_bytes = real_pbf.read_bytes()
+    real_md5 = __import__("hashlib").md5(pbf_bytes).hexdigest()
+
+    def _fake_resolve(aoi_bbox, extract_source):  # type: ignore[no-untyped-def]
+        return (
+            "Geofabrik_monaco",
+            "https://download.geofabrik.de/europe/monaco-latest.osm.pbf",
+            real_md5,
+        )
+
+    class _FakeStream:
+        def __init__(self, body: bytes) -> None:
+            self._body = body
+
+        def __enter__(self) -> _FakeStream:
+            return self
+
+        def __exit__(self, *exc) -> None:
+            return None
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def iter_bytes(self, chunk_size: int):  # type: ignore[no-untyped-def]
+            for i in range(0, len(self._body), chunk_size):
+                yield self._body[i : i + chunk_size]
+
+    def _fake_httpx_stream(method: str, url: str, **kwargs):  # type: ignore[no-untyped-def]
+        return _FakeStream(pbf_bytes)
+
+    monkeypatch.setattr(osm_module, "_resolve_auto_extract", _fake_resolve)
+    import httpx as _httpx
+
+    monkeypatch.setattr(_httpx, "stream", _fake_httpx_stream)
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["aoi_bbox"] = (7.41, 43.72, 7.43, 43.74)
+    ctx.raw_dir.mkdir()
+
+    raw = OsmLoader().fetch_raw(ctx)
+
+    assert raw.path.exists()
+    assert raw.path.name == "monaco-latest.osm.pbf"
+    assert raw.path.parent.parent == ctx.raw_dir
+    assert len(raw.path.parent.name) == 8
+    assert raw.metadata_json["fetch_mode"] == "auto"
+    assert raw.metadata_json["extract_id"] == "Geofabrik_monaco"
+    assert raw.metadata_json["upstream_md5_or_etag"] == real_md5
+    assert raw.metadata_json["verified_md5"] is True
+    assert raw.metadata_json["aoi_bbox"] == [7.41, 43.72, 7.43, 43.74]
+    leftover = list(ctx.raw_dir.glob(".staging_tmp_*"))
+    assert leftover == [], f"staging dir leaked: {leftover}"
+
+
+@pytest.mark.unit
+def test_osm_fetch_raw_mode_b_md5_mismatch_raises_loud(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If the downloaded PBF's MD5 doesn't match the upstream
+    sidecar, fetch_raw raises ValueError so the runner marks
+    the ingestion_run failed (transient corruption signal)."""
+    from ghsci.loaders.builtins import osm as osm_module
+
+    real_pbf = tmp_path / "src" / "monaco-latest.osm.pbf"
+    real_pbf.parent.mkdir()
+    _write_tiny_pbf(real_pbf)
+    pbf_bytes = real_pbf.read_bytes()
+
+    def _fake_resolve(aoi_bbox, extract_source):  # type: ignore[no-untyped-def]
+        return (
+            "Geofabrik_monaco",
+            "https://x",
+            # Wrong upstream MD5 — provoke mismatch.
+            "0" * 32,
+        )
+
+    class _FakeStream:
+        def __init__(self, body: bytes) -> None:
+            self._body = body
+
+        def __enter__(self) -> _FakeStream:
+            return self
+
+        def __exit__(self, *exc) -> None:
+            return None
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def iter_bytes(self, chunk_size: int):  # type: ignore[no-untyped-def]
+            for i in range(0, len(self._body), chunk_size):
+                yield self._body[i : i + chunk_size]
+
+    monkeypatch.setattr(osm_module, "_resolve_auto_extract", _fake_resolve)
+    import httpx as _httpx
+
+    monkeypatch.setattr(_httpx, "stream", lambda *a, **k: _FakeStream(pbf_bytes))
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["aoi_bbox"] = (7.41, 43.72, 7.43, 43.74)
+    ctx.raw_dir.mkdir()
+
+    with pytest.raises(ValueError, match="MD5"):
+        OsmLoader().fetch_raw(ctx)
+
+
+@pytest.mark.unit
+def test_osm_fetch_raw_mode_b_etag_fallback_skips_md5_verify(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the upstream provides only an ETag/Last-Modified
+    fallback (not a 32-hex MD5 sidecar), fetch_raw skips the
+    MD5 verification step. ``verified_md5=False`` in metadata
+    documents the weaker integrity guarantee for downstream
+    audit."""
+    from ghsci.loaders.builtins import osm as osm_module
+
+    real_pbf = tmp_path / "src" / "monaco-latest.osm.pbf"
+    real_pbf.parent.mkdir()
+    _write_tiny_pbf(real_pbf)
+    pbf_bytes = real_pbf.read_bytes()
+
+    def _fake_resolve(aoi_bbox, extract_source):  # type: ignore[no-untyped-def]
+        # ETag-shaped value (quoted, with weak prefix), not a
+        # 32-hex MD5.
+        return ("Geofabrik_monaco", "https://x", 'W/"abc-123"')
+
+    class _FakeStream:
+        def __init__(self, body: bytes) -> None:
+            self._body = body
+
+        def __enter__(self) -> _FakeStream:
+            return self
+
+        def __exit__(self, *exc) -> None:
+            return None
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def iter_bytes(self, chunk_size: int):  # type: ignore[no-untyped-def]
+            for i in range(0, len(self._body), chunk_size):
+                yield self._body[i : i + chunk_size]
+
+    monkeypatch.setattr(osm_module, "_resolve_auto_extract", _fake_resolve)
+    import httpx as _httpx
+
+    monkeypatch.setattr(_httpx, "stream", lambda *a, **k: _FakeStream(pbf_bytes))
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["aoi_bbox"] = (7.41, 43.72, 7.43, 43.74)
+    ctx.raw_dir.mkdir()
+
+    raw = OsmLoader().fetch_raw(ctx)
+    assert raw.metadata_json["verified_md5"] is False
+    assert raw.metadata_json["upstream_md5_or_etag"] == 'W/"abc-123"'
+
+
+@pytest.mark.unit
+def test_osm_fetch_raw_no_source_path_no_aoi_raises(tmp_path: Path) -> None:
+    """When neither source_path nor aoi_bbox is supplied,
+    fetch_raw raises a clear error."""
+    ctx = _make_ctx(tmp_path)
+    ctx.raw_dir.mkdir()
+    with pytest.raises(ValueError, match="aoi_bbox"):
+        OsmLoader().fetch_raw(ctx)
