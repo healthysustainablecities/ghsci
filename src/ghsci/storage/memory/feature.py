@@ -67,6 +67,14 @@ class InMemoryFeatureRepository:
             # this write's content (geometry/attrs/type/name), no-op
             # — preserve its feature_id so re-applies of unchanged
             # content stay stable for scenario consumers.
+            #
+            # The "at most one current row per identity" invariant
+            # is enforced by the retire loop below, NOT by an
+            # early ``break`` here — using ``break`` to short-
+            # circuit could mask an invariant violation if two
+            # current rows ever existed for the same identity.
+            # (M7 review round 4 #2.) Iterate to completion; the
+            # first content match wins.
             new_attrs = dict(write.attributes_json or {})
             existing_match: FeatureRow | None = None
             for row in self._rows.values():
@@ -85,7 +93,7 @@ class InMemoryFeatureRepository:
                     and row.geometry_wkb_hex.upper() == write.geometry_wkb_hex.upper()
                 ):
                     existing_match = row
-                break
+                    break
             if existing_match is not None:
                 inserted.append(existing_match)
                 continue
