@@ -118,47 +118,114 @@ def _stage_source_file(
     root = _Path(uploads_dir).resolve(strict=False)
     candidate = _Path(source_path)
 
-    # O_NOFOLLOW refuses to open a symlink at the leaf. Symlinks in
-    # parent directories aren't blocked by NOFOLLOW alone, so we
-    # also resolve the candidate's parent and check it's under
-    # ``root`` BEFORE the open — defense in depth.
+    # Compute the relative path of ``candidate`` under ``root`` WITHOUT
+    # resolving the candidate's leaf — otherwise a leaf symlink would
+    # be silently followed and we'd walk the symlink TARGET's name
+    # instead of the original. Try lexical first; if that fails (e.g.
+    # macOS ``/var`` vs ``/private/var`` aliasing), fall back to a
+    # parent-only resolve so we keep the leaf name as-typed.
     try:
-        parent_resolved = candidate.parent.resolve(strict=True)
-    except FileNotFoundError as exc:
+        relative = candidate.relative_to(root)
+    except ValueError:
+        try:
+            parent_canonical = candidate.parent.resolve(strict=False)
+            relative = (parent_canonical / candidate.name).relative_to(root)
+        except ValueError as exc:
+            raise UnresolvableConfigError(
+                f"sources.population.params.source_path resolves outside "
+                f"the configured uploads directory ({root!s})."
+            ) from exc
+
+    parts = relative.parts
+    if not parts:
         raise UnresolvableConfigError(
-            f"sources.population.params.source_path {source_path!r} "
-            f"parent does not exist"
-        ) from exc
+            "sources.population.params.source_path resolves to the "
+            "uploads directory itself; expected a file under it."
+        )
+
+    # Pre-walk lstat: refuse if any component on the candidate's
+    # path is a symlink. ``is_symlink`` uses lstat (does not
+    # follow), so this catches inside-symlinks (link → another
+    # in-sandbox file) that the openat NOFOLLOW walk below also
+    # catches but with a less actionable error. Operators who
+    # need linked-in uploads should resolve them at upload time.
+    walk_path = root
+    for part in parts:
+        walk_path = walk_path / part
+        try:
+            if walk_path.is_symlink():
+                raise UnresolvableConfigError(
+                    f"sources.population.params.source_path "
+                    f"{source_path!r} traverses a symlink at "
+                    f"{walk_path!s}; the uploads sandbox refuses "
+                    "symlinks anywhere on the path to close the "
+                    "validate-vs-read TOCTOU window."
+                )
+        except OSError as exc:
+            raise UnresolvableConfigError(
+                f"could not stat {walk_path!s}: {exc}"
+            ) from exc
+
+    # Walk the path one component at a time using ``dir_fd``-relative
+    # opens, each with ``O_NOFOLLOW``. This makes EVERY component
+    # symlink-safe — even a parent-dir swap between validation and
+    # open can't redirect the read, because we navigate through
+    # already-opened directory file descriptors rather than
+    # re-walking the path string. Codex M6 review #17 caught the
+    # parent-swap TOCTOU that the prior leaf-only NOFOLLOW left
+    # exposed.
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
     try:
-        parent_resolved.relative_to(root)
-    except ValueError as exc:
+        cur_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as exc:
         raise UnresolvableConfigError(
-            f"sources.population.params.source_path resolves through "
-            f"{parent_resolved!s} which is outside the configured "
-            f"uploads directory ({root!s})."
+            f"could not open uploads_dir {root!s}: {exc}"
         ) from exc
 
-    # Open with NOFOLLOW so a leaf symlink swap is refused.
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    src_fd: int | None = None
     try:
-        src_fd = os.open(candidate, flags)
-    except FileNotFoundError as exc:
+        for idx, part in enumerate(parts):
+            is_leaf = idx == len(parts) - 1
+            flags = os.O_RDONLY | nofollow
+            if not is_leaf:
+                flags |= os.O_DIRECTORY
+            try:
+                next_fd = os.open(part, flags, dir_fd=cur_fd)
+            except FileNotFoundError as exc:
+                raise UnresolvableConfigError(
+                    f"sources.population.params.source_path "
+                    f"{source_path!r} does not exist"
+                ) from exc
+            except OSError as exc:
+                if exc.errno in (40, 62):
+                    raise UnresolvableConfigError(
+                        f"sources.population.params.source_path "
+                        f"{source_path!r} traverses a symlink at "
+                        f"{part!r}; the uploads sandbox refuses "
+                        "symlinks anywhere on the path to close the "
+                        "validate-vs-read TOCTOU window."
+                    ) from exc
+                raise UnresolvableConfigError(
+                    f"could not open path component {part!r} under {root!s}: {exc}"
+                ) from exc
+            os.close(cur_fd)
+            cur_fd = next_fd
+        # ``cur_fd`` now points at the leaf file via the
+        # symlink-free chain.
+        src_fd = cur_fd
+        cur_fd = -1
+    finally:
+        if cur_fd >= 0:
+            try:
+                os.close(cur_fd)
+            except OSError:
+                pass
+
+    if src_fd is None:
+        # Defensive — control flow above always assigns or raises.
         raise UnresolvableConfigError(
-            f"sources.population.params.source_path {source_path!r} does not exist"
-        ) from exc
-    except OSError as exc:
-        # ELOOP (errno 40 on Linux, 62 on macOS) is the canonical
-        # signal "the leaf is a symlink and NOFOLLOW refused to
-        # follow it". Translate to a clean diagnostic so callers
-        # get a stable "symlink rejected" message regardless of
-        # platform.
-        if exc.errno in (40, 62):
-            raise UnresolvableConfigError(
-                f"sources.population.params.source_path {source_path!r} "
-                "is a symlink; the uploads sandbox refuses symlinks to "
-                "close the validate-vs-read TOCTOU window."
-            ) from exc
-        raise UnresolvableConfigError(f"could not open {source_path!r}: {exc}") from exc
+            f"could not open {source_path!r}: walk completed without leaf fd"
+        )
 
     try:
         stat_result = os.fstat(src_fd)
