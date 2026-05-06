@@ -317,6 +317,19 @@ class OsmLoader:
             contract="vector_v1",
             source_id=ctx.source_id,
             ingestion_run_id=ctx.ingestion_run_id,
+            # SLICE3-NOTE: ``metadata_json["crs"]`` is ``None`` when
+            # PROJJSON extraction from the parquet failed (M8 slice 1
+            # review #1). Downstream consumers (PoiLoader,
+            # NetworkLoader, OpenSpaceLoader in slices 3-5) MUST
+            # guard ``crs is None`` and refuse to reproject /
+            # compute distances rather than silently assuming
+            # ``EPSG:4326``. The CRS gate at standardize-time will
+            # also fire ``ExpectationSuiteFailed`` whenever
+            # ``expected_source_crs`` is set AND the parquet's CRS
+            # is non-None and disagrees — so the only path to a
+            # ``crs=None`` Standardized asset is operator opt-out
+            # (``expected_source_crs=None``) plus a parquet without
+            # PROJJSON metadata.
             metadata_json={
                 "format": "geoparquet",
                 "source_format": "osm.pbf",
@@ -325,11 +338,6 @@ class OsmLoader:
                 "record_count": record_count,
                 "tags_filter": params.tags_filter,
                 "aoi_bbox": list(params.aoi_bbox) if params.aoi_bbox else None,
-                # NOTE: when crs_string is None (PROJJSON extraction
-                # failed), we record None — NOT a guessed default.
-                # Downstream consumers MUST treat None as "unknown"
-                # rather than assuming EPSG:4326. (M8 slice 1
-                # review #1.)
             },
         )
 

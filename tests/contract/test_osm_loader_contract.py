@@ -24,40 +24,14 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-import osmium
 import pyarrow.parquet as pq
 import pytest
-from osmium import SimpleWriter
-from osmium.osm.mutable import Node, Way
 
 from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.loaders.builtins.osm import OsmLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
-
-
-def _write_tiny_pbf(path: Path) -> None:
-    """Synthesize a small valid OSM PBF: 4 nodes (2 amenity-tagged),
-    1 way (footway). ~280 bytes; enough for QuackOSM to land
-    valid GeoParquet records."""
-    with SimpleWriter(str(path)) as w:
-        w.add_node(
-            Node(
-                id=1,
-                location=(7.4200, 43.7300),
-                tags={"amenity": "cafe", "name": "TestCafe"},
-            )
-        )
-        w.add_node(
-            Node(
-                id=2,
-                location=(7.4210, 43.7310),
-                tags={"amenity": "school"},
-            )
-        )
-        w.add_node(Node(id=3, location=(7.4205, 43.7305)))
-        w.add_node(Node(id=4, location=(7.4215, 43.7315)))
-        w.add_way(Way(id=10, nodes=[3, 4], tags={"highway": "footway"}))
+from tests.fixtures.osm_fixtures import write_tiny_pbf as _write_tiny_pbf
 
 
 @pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
@@ -235,9 +209,3 @@ def test_osm_loader_repeat_ingest_reuses_prior_run(
         "OsmLoader did not reuse the prior succeeded ingestion_run for "
         "identical PBF content"
     )
-
-
-# Suppress unused-import lint: osmium symbols are used via
-# SimpleWriter / Node / Way at module import time.
-assert callable(SimpleWriter)
-assert osmium is not None

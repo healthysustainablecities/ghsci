@@ -13,11 +13,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-import osmium
 import pyarrow.parquet as pq
 import pytest
-from osmium import SimpleWriter
-from osmium.osm.mutable import Node, Way
 
 from ghsci.loaders.builtins.osm import OsmLoader, OsmLoaderParams
 from ghsci.loaders.types import LoaderContext
@@ -28,29 +25,7 @@ from ghsci.storage.ids import (
     IngestionRunId,
     ProjectId,
 )
-
-
-def _write_tiny_pbf(path: Path) -> None:
-    """Synthesize a small valid OSM PBF: 4 nodes (2 amenity-tagged),
-    1 way (footway). Total ~280 bytes."""
-    with SimpleWriter(str(path)) as w:
-        w.add_node(
-            Node(
-                id=1,
-                location=(7.4200, 43.7300),
-                tags={"amenity": "cafe", "name": "TestCafe"},
-            )
-        )
-        w.add_node(
-            Node(
-                id=2,
-                location=(7.4210, 43.7310),
-                tags={"amenity": "school"},
-            )
-        )
-        w.add_node(Node(id=3, location=(7.4205, 43.7305)))
-        w.add_node(Node(id=4, location=(7.4215, 43.7315)))
-        w.add_way(Way(id=10, nodes=[3, 4], tags={"highway": "footway"}))
+from tests.fixtures.osm_fixtures import write_tiny_pbf as _write_tiny_pbf
 
 
 def _make_ctx(tmp_path: Path) -> LoaderContext:
@@ -260,7 +235,3 @@ def test_osmium_round_trip_smoke(tmp_path: Path) -> None:
     # Pin "at least one row" since the exact row count is a
     # QuackOSM internal detail we don't want to over-assert.
     assert pq.read_metadata(out).num_rows >= 1
-    # Suppress unused-import lint: osmium symbols are used via
-    # SimpleWriter / Node / Way at module import time.
-    assert callable(SimpleWriter)
-    assert osmium is not None
