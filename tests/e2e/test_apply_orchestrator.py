@@ -1728,6 +1728,58 @@ def test_uploads_dir_sandbox_rejects_symlinked_parent_directory(
 
 
 @pytest.mark.e2e
+def test_uploads_dir_sandbox_rejects_parent_traversal_in_source_path(
+    tmp_path: Path,
+) -> None:
+    """Regression (Codex M6 review #26, CRITICAL): ``Path.relative_to``
+    is purely lexical, so ``/uploads/../outside.csv`` was accepted as
+    relative parts ``('..', 'outside.csv')`` — the subsequent
+    openat-walk would then ``os.open('..', dir_fd=uploads_fd)``,
+    escape the sandbox, and stage a file outside ``uploads_dir``.
+
+    Verifies multiple traversal variants are all rejected with 400."""
+    from ghsci.api import create_app_from_deployment
+    from ghsci.settings import DeploymentConfig
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    # Plant a target OUTSIDE uploads_dir that the traversal would
+    # otherwise reach.
+    outside = tmp_path / "outside.csv"
+    outside.write_text("cell_record_ref,population\ncell_0_0,42\n")
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "g.duckdb"),
+                "project_db_dir": str(tmp_path / "p"),
+                "uploads_dir": str(uploads),
+            },
+        }
+    )
+    app = create_app_from_deployment(deployment)
+    try:
+        client = TestClient(app)
+        for traversal in [
+            uploads / ".." / "outside.csv",
+            uploads / "sub" / ".." / ".." / "outside.csv",
+            uploads / "." / ".." / "outside.csv",
+        ]:
+            response = client.post(
+                f"/api/v1/projects/{uuid4()}/apply",
+                json=_payload(traversal),
+            )
+            assert response.status_code == 400, (
+                f"traversal {traversal!s} not rejected: {response.text}"
+            )
+            body = response.json()
+            assert body["code"] == "unresolvable_config"
+    finally:
+        app.state.backend.close()
+
+
+@pytest.mark.e2e
 def test_uploads_dir_sandbox_rejects_directory_source_path(
     tmp_path: Path,
 ) -> None:

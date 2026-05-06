@@ -143,6 +143,21 @@ def _stage_source_file(
             "uploads directory itself; expected a file under it."
         )
 
+    # Codex M6 review #26: ``Path.relative_to`` is purely lexical;
+    # ``/uploads/../outside.csv`` resolves to relative parts
+    # ``('..', 'outside.csv')`` and the openat walk below would then
+    # open ``..`` with ``dir_fd=uploads_fd``, escaping the sandbox.
+    # Refuse any traversal component outright. The candidate must
+    # name a file *inside* uploads_dir directly; clients that need
+    # legitimate `..` semantics should normalize before sending.
+    for part in parts:
+        if part in ("..", "."):
+            raise UnresolvableConfigError(
+                f"sources.population.params.source_path "
+                f"{source_path!r} contains a {part!r} traversal "
+                "component; the uploads sandbox refuses traversal."
+            )
+
     # Pre-walk lstat: refuse if any component on the candidate's
     # path is a symlink. ``is_symlink`` uses lstat (does not
     # follow), so this catches inside-symlinks (link → another
