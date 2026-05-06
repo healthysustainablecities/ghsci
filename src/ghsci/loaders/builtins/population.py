@@ -319,21 +319,50 @@ class GhsPopLoader:
         # tile under raw_dir/<set_sha_prefix>/ preserving names.
         # RawAsset.path points at that staging directory; standardize
         # walks it to mosaic. (M7 slice 2.)
+        #
+        # Read each tile EXACTLY ONCE in this method: stream the
+        # bytes through (a) a per-tile sha256 hasher AND (b) a
+        # parallel write to the staging file in 64 KiB chunks. The
+        # set sha is then composed from the per-tile shas without
+        # re-reading. Pre-fix this method called _hash_tile_set
+        # (reads all tiles), then re-hashed each tile inline to
+        # build the inventory — three full sequential reads per
+        # ingest on multi-GB GHS-POP tile sets.
+        # (M7 review round 6 #B1.)
         tiles = _collect_tile_paths(src)
-        set_sha = _hash_tile_set(tiles)
-        landing_dir = ctx.raw_dir / set_sha[:8]
-        landing_dir.mkdir(parents=True, exist_ok=True)
-        tile_inventory: list[dict[str, str]] = []
+        per_tile_sha: list[tuple[str, str]] = []
+        set_sha_temp_dir = ctx.raw_dir / ".staging_tmp"
+        set_sha_temp_dir.mkdir(parents=True, exist_ok=True)
         for tile in tiles:
-            target = landing_dir / tile.name
-            if not target.exists():
-                shutil.copyfile(tile, target)
-            tile_inventory.append(
-                {
-                    "name": tile.name,
-                    "sha256": hashlib.sha256(tile.read_bytes()).hexdigest(),
-                }
-            )
+            tmp_target = set_sha_temp_dir / tile.name
+            digest = hashlib.sha256()
+            with tile.open("rb") as fp_in, tmp_target.open("wb") as fp_out:
+                while True:
+                    chunk = fp_in.read(64 * 1024)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+                    fp_out.write(chunk)
+            per_tile_sha.append((tile.name, digest.hexdigest()))
+        set_sha = hashlib.sha256(
+            "\n".join(f"{n}\t{h}" for n, h in per_tile_sha).encode("utf-8")
+        ).hexdigest()
+        # Move the staged tiles to their content-addressed home now
+        # that we know the set sha. If the destination already
+        # exists (re-fetch of identical bytes), drop the staged
+        # copies to avoid disk waste.
+        landing_dir = ctx.raw_dir / set_sha[:8]
+        if landing_dir.exists():
+            for tile in tiles:
+                staged = set_sha_temp_dir / tile.name
+                if staged.exists():
+                    staged.unlink()
+            set_sha_temp_dir.rmdir()
+        else:
+            set_sha_temp_dir.rename(landing_dir)
+        tile_inventory: list[dict[str, str]] = [
+            {"name": name, "sha256": sha} for name, sha in per_tile_sha
+        ]
         return RawAsset(
             path=landing_dir,
             content_sha256=set_sha,
