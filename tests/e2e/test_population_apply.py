@@ -317,12 +317,79 @@ def test_openlineage_emission() -> None:
 
 
 @pytest.mark.e2e
-def test_real_ghs_pop_raster_path() -> None:
-    pytest.skip(
-        "Real GHS-POP raster fetch (rasterio + rio-cogeo + exactextract) "
-        "is M7 territory. M5 ships GhsPopLoader against a CSV-backed "
-        "format; the loader contract is unchanged across the swap."
+def test_real_ghs_pop_raster_path(
+    project_apply: tuple[Any, ProjectId, ConfigSnapshotId, dict[str, Any], Path],
+    tmp_path: Path,
+) -> None:
+    """M7 slice 1 — replace the CSV input with a synthetic GeoTIFF
+    and run the full Region → Grid → GhsPop → indicator chain.
+    Asserts the loader contract (fetch_raw / standardize / to_curated)
+    swaps under the same DAG without changing observation shape."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    backend, project_id, snapshot_id, seeded, _csv = project_apply
+
+    # Synthesize a 10x10 raster covering the project's (0,0,1,1)
+    # bbox at 0.1° pixels. Cell size is 0.5° (per _run_full_apply
+    # below), so each grid cell contains 5x5=25 raster pixels.
+    # Pixel value = 100 → each cell sum = 100*25 = 2500.
+    raster_path = tmp_path / "ghs_pop.tif"
+    pixels = np.full((10, 10), 100.0, dtype="float32")
+    with rasterio.open(
+        raster_path,
+        "w",
+        driver="GTiff",
+        height=10,
+        width=10,
+        count=1,
+        dtype=pixels.dtype,
+        crs="EPSG:4326",
+        transform=from_origin(0.0, 1.0, 0.1, 0.1),
+        nodata=-1,
+    ) as dst:
+        dst.write(pixels, 1)
+
+    runner = LoaderRunner(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=snapshot_id,
+        orchestrator_run_id=RunId(uuid4()),
+        scratch_dir=tmp_path / "scratch",
+        registry=loader_registry,
     )
+    runner.run(
+        [RegionLoader, GridLoader, GhsPopLoader],
+        sources={
+            "region": seeded["region_src"],
+            "grid_cells": seeded["grid_src"],
+            "population": seeded["pop_src"],
+        },
+        params_by_role={
+            "region": {
+                "bbox": (0.0, 0.0, 1.0, 1.0),
+                "feature_type_id": str(seeded["region_ftype"]),
+            },
+            "grid_cells": {
+                "cell_size_deg": 0.5,
+                "feature_type_id": str(seeded["grid_ftype"]),
+            },
+            "population": {"source_path": str(raster_path)},
+        },
+    )
+
+    grid_features = backend.feature.list_current_features(feature_type_slug="grid_cell")
+    assert len(grid_features) == 4
+    for cell in grid_features:
+        obs = backend.observation.list_for_feature(cell.id)
+        assert len(obs) == 1, f"cell {cell.source_record_ref} missing observation"
+        assert obs[0].attribute_key == "population_total"
+        # Each cell covers 25 pixels of value 100 = 2500.
+        assert obs[0].value_numeric == pytest.approx(2500.0)
+        # Lineage records the standardize/stats method swap.
+        assert obs[0].lineage_json["standardize"] == "rio_cogeo_v1"
+        assert obs[0].lineage_json["stats_method"] == "exactextract:sum"
 
 
 @pytest.mark.e2e

@@ -5,14 +5,17 @@ and ``05_DATA_PIPELINE.md`` "Multi-step external loader (GhsPopLoader)":
 the loader fetches population data, standardizes it, and writes
 per-grid_cell observations.
 
-**v1 input format**: CSV with two columns ``cell_record_ref,population``
-where ``cell_record_ref`` matches a grid_cell's ``source_record_ref``
-(e.g. ``cell_0_0``). The architecture target is the GHS-POP raster
-(GeoTIFF in Mollweide, zonal-stats via exactextract). v1 ships a
-CSV-driven path so the population vertical slice can run without the
-rasterio + rio-cogeo + exactextract toolchain; the raster path is a
-follow-up slice that swaps the ``standardize`` and ``to_curated``
-implementations without changing the loader contract.
+**Supported input formats** (auto-detected by extension; override with
+``format`` param):
+- ``csv`` (M5 path; columns ``cell_record_ref,population``) — kept for
+  test fixtures that don't carry a raster toolchain.
+- ``raster`` (M7 path; GeoTIFF GHS-POP product) — standardize emits a
+  validated COG via rio-cogeo; ``to_curated`` runs exactextract zonal
+  stats per grid cell. CRS handling: the raster keeps its source CRS
+  (typically ESRI:54009 Mollweide for GHS-POP); cells are reprojected
+  to the raster CRS at the zonal-stats step per
+  ``19_POPULATION_VERTICAL_SLICE.md`` claim 11 ("reprojection happens
+  at exactly one step").
 
 The loader produces ``observation`` rows on grid_cell features with
 ``attribute_key="population_total"`` and ``unit="people"`` per the
@@ -52,14 +55,16 @@ class GhsPopLoaderParams(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     source_path: str
-    """Local file path to the source CSV. v1 supports local files
-    only; HTTP fetch via httpx + ETag/Last-Modified caching is a
-    follow-up. The runner verifies the file exists at fetch time."""
+    """Local file path to the source file (CSV or GeoTIFF). v1
+    supports local files only; HTTP fetch via httpx + ETag/Last-
+    Modified caching is a follow-up. The runner verifies the file
+    exists at fetch time."""
 
-    format: str = "csv"
-    """Currently the only supported format. v1.x adds ``raster``
-    (COG via rasterio + zonal-stats via exactextract). Validated
-    against a closed enum below."""
+    format: str | None = None
+    """``"csv"`` or ``"raster"``. ``None`` (default) auto-detects
+    from the file extension: ``.csv`` → csv, ``.tif``/``.tiff`` →
+    raster. Explicit override wins. Validated against a closed
+    enum below."""
 
     attribute_key: str = "population_total"
     """Observation ``attribute_key`` produced for each grid_cell.
@@ -68,15 +73,41 @@ class GhsPopLoaderParams(BaseModel):
 
     unit: str = "people"
 
+    raster_band: int = 1
+    """1-indexed band carrying the population count. GHS-POP is
+    single-band; this knob exists for products that pack
+    sub-population strata into multiple bands."""
+
+    raster_nodata: float | None = None
+    """Override the raster's embedded NoData value. Most products
+    embed it correctly; the operator-supplied override is for the
+    rare case where the file is malformed (e.g. legacy GHS-POP
+    R2019 tiles with missing nodata metadata). exactextract
+    natively skips nodata pixels."""
+
     @model_validator(mode="after")
     def _supported_format(self) -> GhsPopLoaderParams:
-        if self.format != "csv":
+        if self.format is not None and self.format not in ("csv", "raster"):
             raise ValueError(
-                f"GhsPopLoader v1 only supports format='csv'; got "
-                f"{self.format!r}. format='raster' lands when the "
-                "rasterio + exactextract toolchain is wired."
+                f"GhsPopLoader: unsupported format={self.format!r}; "
+                "expected 'csv' or 'raster' (or None to auto-detect)."
             )
         return self
+
+    def resolved_format(self) -> str:
+        """Auto-detect from extension if ``format`` is None."""
+        if self.format is not None:
+            return self.format
+        suffix = Path(self.source_path).suffix.lower()
+        if suffix == ".csv":
+            return "csv"
+        if suffix in (".tif", ".tiff"):
+            return "raster"
+        raise ValueError(
+            f"GhsPopLoader: cannot auto-detect format from "
+            f"{self.source_path!r} (extension={suffix!r}). Set "
+            "params.format explicitly to 'csv' or 'raster'."
+        )
 
 
 class GhsPopExpectations(ExpectationSet):
@@ -168,27 +199,89 @@ class GhsPopLoader:
             source_id=ctx.source_id,
             ingestion_run_id=ctx.ingestion_run_id,
             original_name=src.name,
-            metadata_json={"format": "csv", "fetched_from": str(src)},
+            metadata_json={
+                "format": params.resolved_format(),
+                "fetched_from": str(src),
+            },
         )
 
     def standardize(self, ctx: LoaderContext, raw: RawAsset) -> StandardizedAsset:
-        # v1 CSV path: copy raw into the Standardized zone unchanged.
-        # (Real GHS-POP raster: rasterio + rio-cogeo would convert to
-        # a validated COG here; this placeholder keeps the loader
-        # contract intact while the toolchain isn't wired.)
+        params = GhsPopLoaderParams.model_validate(ctx.params)
+        fmt = params.resolved_format()
+        if fmt == "csv":
+            return self._standardize_csv(ctx, raw)
+        return self._standardize_raster(ctx, raw, params)
+
+    def _standardize_csv(self, ctx: LoaderContext, raw: RawAsset) -> StandardizedAsset:
+        """CSV passthrough. Pre-M7 path; kept for tests that don't
+        carry the raster toolchain."""
         standardized_path = ctx.standardized_dir / raw.path.name
         standardized_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(raw.path, standardized_path)
         return StandardizedAsset(
             path=standardized_path,
-            contract="raster_v1",  # nominal; v1 carries CSV bytes
+            contract="raster_v1",  # nominal; csv carries no spatial CRS
             source_id=ctx.source_id,
             ingestion_run_id=ctx.ingestion_run_id,
             metadata_json={
                 "format": "csv",
-                "v1_note": "CSV placeholder; real raster_v1 lands with rasterio",
                 "raw_sha256": raw.content_sha256,
             },
+        )
+
+    def _standardize_raster(
+        self,
+        ctx: LoaderContext,
+        raw: RawAsset,
+        params: GhsPopLoaderParams,
+    ) -> StandardizedAsset:
+        """COG-ify the input GeoTIFF via rio-cogeo. Records CRS,
+        nodata, band/dimension metadata. The raster keeps its source
+        CRS — reprojection happens once, at ``to_curated`` (per
+        ``19_POPULATION_VERTICAL_SLICE.md`` claim 11)."""
+        import rasterio
+        from rio_cogeo.cogeo import cog_translate
+        from rio_cogeo.profiles import cog_profiles
+
+        standardized_path = (
+            ctx.standardized_dir / f"{raw.path.stem}.cog{raw.path.suffix}"
+        )
+        standardized_path.parent.mkdir(parents=True, exist_ok=True)
+
+        # rio-cogeo deflate profile = lossless, broad reader support.
+        # The COG output enables HTTP range reads + windowed access
+        # (``05_DATA_PIPELINE.md`` "Large-raster reading pattern"),
+        # which downstream zonal stats can exploit when the asset is
+        # remote.
+        cog_translate(
+            str(raw.path),
+            str(standardized_path),
+            cog_profiles.get("deflate"),
+            in_memory=False,
+            quiet=True,
+        )
+
+        with rasterio.open(standardized_path) as ds:
+            crs = ds.crs.to_string() if ds.crs else None
+            nodata = (
+                params.raster_nodata if params.raster_nodata is not None else ds.nodata
+            )
+            metadata = {
+                "format": "raster",
+                "raw_sha256": raw.content_sha256,
+                "crs": crs,
+                "nodata": float(nodata) if nodata is not None else None,
+                "band_count": ds.count,
+                "width": ds.width,
+                "height": ds.height,
+                "dtype": str(ds.dtypes[0]),
+            }
+        return StandardizedAsset(
+            path=standardized_path,
+            contract="raster_v1",
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+            metadata_json=metadata,
         )
 
     def to_curated(
@@ -202,7 +295,17 @@ class GhsPopLoader:
         if grid_result is None:
             raise ValueError("GhsPopLoader.to_curated: 'grid_cells' upstream missing")
 
-        # source_record_ref → grid_cell FeatureRow lookup.
+        if params.resolved_format() == "csv":
+            return self._curated_from_csv(ctx, std, grid_result, params)
+        return self._curated_from_raster(ctx, std, grid_result, params)
+
+    def _curated_from_csv(
+        self,
+        ctx: LoaderContext,
+        std: StandardizedAsset,
+        grid_result: LoaderRunResult,
+        params: GhsPopLoaderParams,
+    ) -> CuratedWriteBatch:
         cells_by_ref = {f.source_record_ref: f for f in grid_result.applied["features"]}
 
         observations: list[ObservationWrite] = []
@@ -215,12 +318,9 @@ class GhsPopLoader:
                     continue
                 cell = cells_by_ref.get(cell_ref)
                 if cell is None:
-                    # The architecture quarantines records that
-                    # don't map to a known feature. Slice 5 doesn't
-                    # have the quarantine evaluator yet — skip
-                    # silently and emit zero observations for those
-                    # cells. Slice 5.x wires
-                    # catalog.ingestion_quarantine routing.
+                    # Architecture quarantines unmatched records; the
+                    # quarantine evaluator wiring is a follow-up
+                    # slice. Skip silently for now.
                     continue
                 observations.append(
                     ObservationWrite(
@@ -238,6 +338,105 @@ class GhsPopLoader:
                         },
                     )
                 )
+
+        return CuratedWriteBatch(observations=observations)
+
+    def _curated_from_raster(
+        self,
+        ctx: LoaderContext,
+        std: StandardizedAsset,
+        grid_result: LoaderRunResult,
+        params: GhsPopLoaderParams,
+    ) -> CuratedWriteBatch:
+        """Run exactextract ``sum`` zonal stats per grid cell.
+
+        Per ``05_DATA_PIPELINE.md`` "Tooling": exactextract gives
+        pixel-area-weighted overlap (the geospatial standard for
+        accurate raster-vector aggregation), avoiding centroid-only
+        / pixel-count errors.
+
+        Per ``19_POPULATION_VERTICAL_SLICE.md`` claim 11: this is the
+        single reprojection step in the pipeline — cell geometries
+        are reprojected to the raster CRS for the overlay; the
+        raster is NOT reprojected.
+
+        NoData policy: cells whose intersected pixels are ALL nodata
+        produce NO observation row (not a zero-valued one). Mixed
+        cells sum the valid pixels only. exactextract handles both
+        natively.
+        """
+        import geopandas as gpd
+        import shapely.wkb
+        from exactextract import exact_extract
+
+        cells = list(grid_result.applied["features"])
+        if not cells:
+            return CuratedWriteBatch(observations=[])
+
+        raster_crs_str = std.metadata_json.get("crs")
+        if raster_crs_str is None:
+            raise ValueError(
+                "GhsPopLoader._curated_from_raster: standardized COG "
+                "has no CRS metadata; cannot project cell geometries "
+                "for zonal stats. Re-fetch the source raster."
+            )
+
+        # Build a GeoDataFrame in cell-native CRS (EPSG:4326 per
+        # ``05_DATA_PIPELINE.md`` "Standardized" — vectors land in
+        # WGS84) and reproject to the raster CRS for the overlay.
+        # exactextract takes a FeatureSource OR a GeoDataFrame and
+        # iterates feature-sequentially. Reprojecting on our side
+        # keeps the architecture's "exactly one reprojection step"
+        # invariant clear (Codex M6 + 19_POPULATION_VERTICAL_SLICE.md
+        # claim 11).
+        geoms_4326 = [
+            shapely.wkb.loads(bytes.fromhex(c.geometry_wkb_hex)) for c in cells
+        ]
+        gdf = gpd.GeoDataFrame(
+            {"_cell_index": list(range(len(cells)))},
+            geometry=geoms_4326,
+            crs="EPSG:4326",
+        )
+        if str(gdf.crs) != raster_crs_str:
+            gdf = gdf.to_crs(raster_crs_str)
+
+        # ``ops="sum"`` → area-weighted sum of pop pixels per cell;
+        # nodata pixels skipped natively. ``count`` lets us detect
+        # all-nodata cells and skip emitting an observation row
+        # (M7_PLAN.md slice 1 NoData policy).
+        results = exact_extract(
+            rast=str(std.path),
+            vec=gdf,
+            ops=["sum", "count"],
+            output="pandas",
+        )
+
+        observations: list[ObservationWrite] = []
+        for cell, (_, row) in zip(cells, results.iterrows(), strict=True):
+            pixel_count = float(row.get("count", 0) or 0)
+            # All-nodata or zero-coverage cell → emit nothing. Per
+            # M7_PLAN.md slice 1 NoData policy.
+            if pixel_count == 0:
+                continue
+            value = float(row.get("sum", 0.0) or 0.0)
+            observations.append(
+                ObservationWrite(
+                    feature_id=cell.id,
+                    source_id=ctx.source_id,
+                    ingestion_run_id=ctx.ingestion_run_id,
+                    attribute_key=params.attribute_key,
+                    value_type="numeric",
+                    value_numeric=float(value),
+                    unit=params.unit,
+                    valid_from=ctx.started_at,
+                    lineage_json={
+                        "raw_sha256": std.metadata_json.get("raw_sha256"),
+                        "standardize": "rio_cogeo_v1",
+                        "stats_method": "exactextract:sum",
+                        "raster_crs": raster_crs_str,
+                    },
+                )
+            )
 
         return CuratedWriteBatch(observations=observations)
 

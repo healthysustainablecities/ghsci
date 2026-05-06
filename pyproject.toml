@@ -32,6 +32,7 @@ dependencies = [
     "pyarrow>=20.0.0",                 # M3 GeoParquet (>=20 for compat with rasterio etc.)
     "rasterio>=1.5.0",                 # M5 raster I/O
     "rio-cogeo>=7.0.0",                # M5 COG production + validation
+    "exactextract>=0.2.0",             # M7 zonal statistics (pixel-area-weighted)
     "osmnx>=2.1.0",                    # M7 OSM pedestrian-network
     "rustworkx>=0.17.0",               # M7 graph algorithms
     "numpy>=2.3.0",                    # everywhere geospatial
