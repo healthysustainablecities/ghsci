@@ -426,15 +426,27 @@ class GhsPopLoader:
                     # first source's CRS — a misaligned-tile
                     # accident would land plausible-but-wrong
                     # zonal sums downstream with no operator
-                    # signal. Refuse the run instead.
-                    crs_set = {str(s.crs) if s.crs else None for s in srcs}
-                    if len(crs_set) > 1:
+                    # signal. Use ``_crs_equals`` for pairwise
+                    # comparison instead of raw string-set
+                    # membership so two tiles tagged ``EPSG:4326``
+                    # but differing in embedded WKT (e.g. across
+                    # GDAL minor versions) reconcile correctly —
+                    # pure string-equal would false-positive on
+                    # legitimately homogeneous tile sets. (M7
+                    # review round 4 #1.)
+                    ref_crs = str(srcs[0].crs) if srcs[0].crs else None
+                    has_mismatch = any(
+                        not _crs_equals(str(s.crs) if s.crs else None, ref_crs)
+                        for s in srcs
+                    )
+                    if has_mismatch:
                         from ghsci.storage.errors import (
                             ExpectationSuiteFailed,
                         )
 
                         per_tile = {
-                            t.name: str(s.crs) for t, s in zip(tiles, srcs, strict=True)
+                            t.name: str(s.crs) if s.crs else None
+                            for t, s in zip(tiles, srcs, strict=True)
                         }
                         raise ExpectationSuiteFailed(
                             f"GhsPopLoader: tile set has heterogeneous "
