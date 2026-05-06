@@ -423,6 +423,8 @@ class GhsPopLoader:
                     width=mosaic_arr.shape[2],
                     transform=mosaic_transform,
                 )
+                if params.raster_nodata is not None:
+                    profile["nodata"] = params.raster_nodata
                 with rasterio.open(mosaic_tmp, "w", **profile) as dst:
                     dst.write(mosaic_arr)
             finally:
@@ -432,6 +434,30 @@ class GhsPopLoader:
             stem = f"{raw.path.name}.mosaic"
             tile_inventory_count = len(tiles)
 
+        # If the operator supplied a raster_nodata override AND the
+        # source COG input doesn't already carry that value, rewrite
+        # it in place before cog_translate. The override exists for
+        # legacy GHS-POP R2019 tiles whose embedded nodata metadata
+        # is wrong/missing; without the rewrite, exactextract would
+        # read the (wrong) embedded value at zonal-stats time and
+        # silently include nodata pixels in sums. (Multi-tile path
+        # already injected the override into the mosaic profile
+        # above; single-tile path needs a separate fix-up below.)
+        if params.raster_nodata is not None and tile_inventory_count == 1:
+            with rasterio.open(cog_input) as ds:
+                embedded = ds.nodata
+            if embedded != params.raster_nodata:
+                fixed_tmp = (
+                    ctx.standardized_dir / f"{cog_input.stem}.nodata_fix_tmp.tif"
+                )
+                with rasterio.open(cog_input) as src:
+                    profile = src.profile.copy()
+                    profile["nodata"] = params.raster_nodata
+                    data = src.read()
+                with rasterio.open(fixed_tmp, "w", **profile) as dst:
+                    dst.write(data)
+                cog_input = fixed_tmp
+
         standardized_path = ctx.standardized_dir / f"{stem}.cog.tif"
         cog_translate(
             str(cog_input),
@@ -440,6 +466,7 @@ class GhsPopLoader:
             in_memory=False,
             quiet=True,
         )
+        # Clean up any intermediate (mosaic_tmp / nodata_fix_tmp).
         if cog_input != tiles[0] and cog_input.exists():
             cog_input.unlink()
 
@@ -493,13 +520,17 @@ class GhsPopLoader:
             metadata_json=metadata,
         )
 
-    @staticmethod
-    def _expected_source_crs() -> str | None:
-        """Read ``expected_source_crs`` off the loader's declared
-        expectation set (a default-constructed instance of the
-        Pydantic model). Returning ``None`` disables the gate."""
+    @classmethod
+    def _expected_source_crs(cls) -> str | None:
+        """Read ``expected_source_crs`` off the loader spec's
+        declared ``expectation_set`` factory — same channel the
+        runner gate (``LoaderRunner._evaluate_expectations``) uses,
+        so any future runtime-supplied expectations propagate to
+        BOTH gates without drift. Returning ``None`` disables the
+        gate. (M7 review #5.)"""
         try:
-            return GhsPopExpectations().expected_source_crs
+            spec = cls.__loader_spec__  # type: ignore[attr-defined]
+            return spec.expectation_set().expected_source_crs
         except Exception:
             return None
 
@@ -616,19 +647,41 @@ class GhsPopLoader:
             geometry=geoms_4326,
             crs="EPSG:4326",
         )
-        if str(gdf.crs) != raster_crs_str:
+        # Use _crs_equals (slice 3 helper) instead of raw string
+        # equality. ``str(gdf.crs)`` and ``raster_crs_str`` may
+        # differ in authority casing or WKT formatting even when
+        # they represent the same CRS — raw string-equal would
+        # then trigger a no-op reprojection at best, or skip a
+        # required reprojection at worst.
+        if not _crs_equals(str(gdf.crs), raster_crs_str):
             gdf = gdf.to_crs(raster_crs_str)
 
-        # ``ops="sum"`` → area-weighted sum of pop pixels per cell;
-        # nodata pixels skipped natively. ``count`` lets us detect
-        # all-nodata cells and skip emitting an observation row
-        # (M7_PLAN.md slice 1 NoData policy).
-        results = exact_extract(
-            rast=str(std.path),
-            vec=gdf,
-            ops=["sum", "count"],
-            output="pandas",
-        )
+        # Open the raster explicitly so we can select the
+        # operator-configured band (``raster_band`` defaults to 1
+        # for GHS-POP single-band products, but operators ingesting
+        # multi-band rasters can target a specific stratum). Without
+        # this exact_extract always reads band 1 regardless of param,
+        # silently producing wrong results for multi-band inputs.
+        import rasterio as _rio
+        from exactextract.raster import RasterioRasterSource
+
+        with _rio.open(std.path) as ds:
+            if not 1 <= params.raster_band <= ds.count:
+                raise ValueError(
+                    f"GhsPopLoader: raster_band={params.raster_band} is "
+                    f"out of range for {std.path!s} (band_count={ds.count})."
+                )
+            raster_src = RasterioRasterSource(ds, band_idx=params.raster_band)
+            # ``ops="sum"`` → area-weighted sum of pop pixels per cell;
+            # nodata pixels skipped natively. ``count`` lets us detect
+            # all-nodata cells and skip emitting an observation row
+            # (M7_PLAN.md slice 1 NoData policy).
+            results = exact_extract(
+                rast=raster_src,
+                vec=gdf,
+                ops=["sum", "count"],
+                output="pandas",
+            )
 
         observations: list[ObservationWrite] = []
         total_population = 0.0
@@ -688,12 +741,15 @@ class GhsPopLoader:
 
         return CuratedWriteBatch(observations=observations)
 
-    @staticmethod
-    def _expected_min_total_population() -> float:
-        """Read the loader's declared expectation. Test seam mirroring
-        ``_expected_source_crs`` (slice 3)."""
+    @classmethod
+    def _expected_min_total_population(cls) -> float:
+        """Read ``expected_min_total_population`` off the loader
+        spec's declared ``expectation_set`` factory — same channel
+        as ``_expected_source_crs`` so the two gates share a single
+        configuration channel."""
         try:
-            return GhsPopExpectations().expected_min_total_population
+            spec = cls.__loader_spec__  # type: ignore[attr-defined]
+            return spec.expectation_set().expected_min_total_population
         except Exception:
             return 0.0
 

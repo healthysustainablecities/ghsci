@@ -872,3 +872,257 @@ def test_to_curated_raster_zero_sum_aggregate_raises_value_out_of_range(
     batch = loader.to_curated(ctx, std, {"grid_cells": grid_result})
     assert len(batch.observations) == 1
     assert batch.observations[0].value_numeric == pytest.approx(0.0)
+
+
+# ---- M7 review-round-1 regressions -------------------------------
+
+
+@pytest.mark.unit
+def test_curated_from_raster_uses_crs_equals_helper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (M7 review #1): the CRS reprojection guard used
+    raw string equality before fix #1. With ``str(gdf.crs)`` and
+    ``raster_crs_str`` differing in capitalisation/format for the
+    same logical CRS, the cells would either be needlessly
+    reprojected (waste) or skip a required reprojection (silent
+    wrong sums).
+
+    Drive: monkeypatch _crs_equals to record its call args, run the
+    raster path with cells in the same CRS as the raster, and
+    assert _crs_equals was called with both strings (not bypassed
+    by raw equality)."""
+    from ghsci.loaders.builtins import population as pop_module
+
+    captured: list[tuple[str | None, str | None]] = []
+    real = pop_module._crs_equals
+
+    def _spy(a: str | None, b: str | None) -> bool:
+        captured.append((a, b))
+        return real(a, b)
+
+    monkeypatch.setattr(pop_module, "_crs_equals", _spy)
+
+    src_tif = tmp_path / "src.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.ones((2, 2), dtype="float32"),
+        crs="EPSG:4326",
+    )
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(src_tif)
+    ctx.raw_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    std = loader.standardize(ctx, raw)
+
+    ftype = FeatureTypeId(uuid4())
+    cells = [
+        _make_cell_feature(
+            (0.0, 0.0, 2.0, 2.0),
+            record_ref="c",
+            feature_type_id=ftype,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+        ),
+    ]
+    grid_result = LoaderRunResult(
+        loader_cls=GhsPopLoader,
+        spec=GhsPopLoader.__loader_spec__,  # type: ignore[attr-defined]
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": cells, "observations": [], "relationships": []},
+    )
+    loader.to_curated(ctx, std, {"grid_cells": grid_result})
+
+    assert captured, (
+        "_crs_equals was not invoked from _curated_from_raster; "
+        "the CRS reprojection guard fell back to raw string equality"
+    )
+
+
+@pytest.mark.unit
+def test_to_curated_raster_band_param_selects_correct_band(
+    tmp_path: Path,
+) -> None:
+    """Regression (M7 review #2): ``raster_band`` param was
+    declared but never plumbed into exact_extract — multi-band
+    inputs silently always read band 1.
+
+    Drive: write a 2-band raster (band 1 = ones, band 2 = tens),
+    run zonal stats over a single cell with raster_band=2, assert
+    the sum matches the band-2 values."""
+    src_tif = tmp_path / "twoband.tif"
+    transform = from_origin(0.0, 2.0, 1.0, 1.0)
+    band1 = np.ones((2, 2), dtype="float32")
+    band2 = np.full((2, 2), 10.0, dtype="float32")
+    with rasterio.open(
+        src_tif,
+        "w",
+        driver="GTiff",
+        height=2,
+        width=2,
+        count=2,
+        dtype=band1.dtype,
+        crs="EPSG:4326",
+        transform=transform,
+    ) as dst:
+        dst.write(band1, 1)
+        dst.write(band2, 2)
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(src_tif)
+    ctx.params["raster_band"] = 2
+    ctx.raw_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    std = loader.standardize(ctx, raw)
+    assert std.metadata_json["band_count"] == 2
+
+    ftype = FeatureTypeId(uuid4())
+    cells = [
+        _make_cell_feature(
+            (0.0, 0.0, 2.0, 2.0),
+            record_ref="c",
+            feature_type_id=ftype,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+        ),
+    ]
+    grid_result = LoaderRunResult(
+        loader_cls=GhsPopLoader,
+        spec=GhsPopLoader.__loader_spec__,  # type: ignore[attr-defined]
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": cells, "observations": [], "relationships": []},
+    )
+    batch = loader.to_curated(ctx, std, {"grid_cells": grid_result})
+    assert len(batch.observations) == 1
+    # 4 band-2 pixels of value 10 → sum = 40.
+    assert batch.observations[0].value_numeric == pytest.approx(40.0)
+
+
+@pytest.mark.unit
+def test_to_curated_raster_band_param_out_of_range_raises(
+    tmp_path: Path,
+) -> None:
+    """Operator-supplied ``raster_band`` outside the file's actual
+    band count fails loud with a clear diagnostic, rather than
+    silently propagating an exactextract internal error."""
+    src_tif = tmp_path / "single.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.ones((2, 2), dtype="float32"),
+    )
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(src_tif)
+    ctx.params["raster_band"] = 5
+    ctx.raw_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    std = loader.standardize(ctx, raw)
+
+    ftype = FeatureTypeId(uuid4())
+    cells = [
+        _make_cell_feature(
+            (0.0, 0.0, 2.0, 2.0),
+            record_ref="c",
+            feature_type_id=ftype,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+        ),
+    ]
+    grid_result = LoaderRunResult(
+        loader_cls=GhsPopLoader,
+        spec=GhsPopLoader.__loader_spec__,  # type: ignore[attr-defined]
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": cells, "observations": [], "relationships": []},
+    )
+    with pytest.raises(ValueError, match="raster_band=5"):
+        loader.to_curated(ctx, std, {"grid_cells": grid_result})
+
+
+@pytest.mark.unit
+def test_standardize_raster_nodata_override_applied_to_cog(
+    tmp_path: Path,
+) -> None:
+    """Regression (M7 review #4): operator-supplied
+    ``raster_nodata`` was being recorded in metadata but NOT
+    written into the COG, so exactextract still saw the (wrong)
+    embedded nodata. Fix: override is rewritten into the source
+    before cog_translate.
+
+    Drive: write a raster with nodata=999 embedded but the value
+    -1 actually present in some pixels; set raster_nodata=-1 to
+    override; assert the standardized COG carries -1 (and
+    downstream zonal stats correctly skip the -1 pixels)."""
+    src_tif = tmp_path / "wrong_embedded.tif"
+    pixels = np.array(
+        [[1.0, 2.0], [-1.0, -1.0]],
+        dtype="float32",
+    )
+    transform = from_origin(0.0, 2.0, 1.0, 1.0)
+    with rasterio.open(
+        src_tif,
+        "w",
+        driver="GTiff",
+        height=2,
+        width=2,
+        count=1,
+        dtype=pixels.dtype,
+        crs="EPSG:4326",
+        transform=transform,
+        nodata=999.0,  # wrong — actual nodata sentinel in data is -1.
+    ) as dst:
+        dst.write(pixels, 1)
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(src_tif)
+    ctx.params["raster_nodata"] = -1.0
+    ctx.raw_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    std = loader.standardize(ctx, raw)
+
+    # COG carries the override, not the wrong embedded value.
+    with rasterio.open(std.path) as ds:
+        assert ds.nodata == -1.0
+
+    ftype = FeatureTypeId(uuid4())
+    cells = [
+        _make_cell_feature(
+            (0.0, 0.0, 2.0, 2.0),
+            record_ref="c",
+            feature_type_id=ftype,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+        ),
+    ]
+    grid_result = LoaderRunResult(
+        loader_cls=GhsPopLoader,
+        spec=GhsPopLoader.__loader_spec__,  # type: ignore[attr-defined]
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": cells, "observations": [], "relationships": []},
+    )
+    batch = loader.to_curated(ctx, std, {"grid_cells": grid_result})
+    # Only the 2 valid pixels (1+2) contribute; the two -1 cells
+    # are now correctly classified as nodata.
+    assert batch.observations[0].value_numeric == pytest.approx(3.0)
+
+
+@pytest.mark.unit
+def test_expected_source_crs_reads_via_loader_spec_channel() -> None:
+    """Regression (M7 review #5): ``_expected_source_crs`` and
+    ``_expected_min_total_population`` should read via the same
+    ``spec.expectation_set()`` channel the runner gate uses, so
+    customised expectations propagate to BOTH gates without
+    drift."""
+    spec = GhsPopLoader.__loader_spec__  # type: ignore[attr-defined]
+    expectations = spec.expectation_set()
+    assert GhsPopLoader._expected_source_crs() == expectations.expected_source_crs
+    assert (
+        GhsPopLoader._expected_min_total_population()
+        == expectations.expected_min_total_population
+    )
