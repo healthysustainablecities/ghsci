@@ -88,6 +88,7 @@ class Orchestrator:
         trace_context: str | None = None,
         event_bus: OrchestrationEventBus | None = None,
         lineage_emitter: LineageEmitter | None = None,
+        cleanup_paths_on_terminal: list[Path] | None = None,
     ) -> None:
         self._global = global_backend
         self._project = project_backend
@@ -118,6 +119,15 @@ class Orchestrator:
         # path is branch-free; production wires File/HTTP emitter via
         # ``app.state.lineage_emitter``.
         self._lineage: LineageEmitter = lineage_emitter or NullLineageEmitter()
+        # Files to unlink in the terminal handler regardless of run
+        # outcome. Codex M6 review #16: the API's staged source
+        # copies were leaking on the OWNER path (successful applies)
+        # because cleanup only fired on replay / 409 exits. Now the
+        # orchestrator owns the file's lifetime: stage handed in
+        # here, unlinked when the run reaches terminal.
+        self._cleanup_paths_on_terminal: list[Path] = list(
+            cleanup_paths_on_terminal or []
+        )
 
     def prepare(self, run_row: RunRow | None = None) -> RunRow:
         """Build + persist the DAG, transition the run row to
@@ -251,6 +261,7 @@ class Orchestrator:
             # exception that nobody observes. The run row is the
             # durable record of what happened.
             crashed_row: RunRow = self._global.run.get(run_id)
+            self._cleanup_terminal_paths()
             return crashed_row
 
         result: RunRow = self._global.run.complete_run(
@@ -262,6 +273,7 @@ class Orchestrator:
         self._emit_lineage(event_type_for_status(terminal_status), run_id)
         if self._bus is not None:
             self._bus.clear_cancellation(run_id)
+        self._cleanup_terminal_paths()
         return result
 
     def run(self) -> RunRow:
@@ -394,6 +406,19 @@ class Orchestrator:
     def _publish_run_status(self, run_id: RunId, status: RunStatus) -> None:
         if self._bus is not None:
             self._bus.publish(make_run_status_event(run_id, status))
+
+    def _cleanup_terminal_paths(self) -> None:
+        """Unlink every path in ``cleanup_paths_on_terminal`` once
+        the run reaches a terminal status (succeeded, failed,
+        cancelled, partial_success). Best-effort: failures are
+        logged but don't propagate (the run row is already
+        durable). Codex M6 review #16 caught the staged-source
+        leak that this closes."""
+        for path in self._cleanup_paths_on_terminal:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                _log.debug("post-terminal cleanup of %s failed", path, exc_info=True)
 
     def _emit_lineage(self, event_type: Any, run_id: RunId) -> None:
         """Emit a run-level OpenLineage event. Lineage is

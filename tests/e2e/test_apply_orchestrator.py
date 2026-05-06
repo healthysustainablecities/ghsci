@@ -1366,6 +1366,75 @@ def test_in_flight_replay_does_not_leak_staged_copies(tmp_path: Path) -> None:
 
 
 @pytest.mark.e2e
+def test_owner_path_does_not_leak_staged_copies_per_run(
+    tmp_path: Path,
+) -> None:
+    """Regression (Codex M6 review #16): on the OWNER path
+    (request opened a fresh run), the orchestrator must unlink
+    the staged copy when dispatch reaches terminal status.
+    Otherwise every successful apply leaves a staged file on
+    disk, filling ``data_dir/staging`` over time."""
+    from ghsci.api import create_app_from_deployment
+    from ghsci.settings import DeploymentConfig
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    csv = uploads / "pop.csv"
+    csv.write_text(
+        "cell_record_ref,population\n"
+        "cell_0_0,100\ncell_0_1,200\ncell_1_0,300\ncell_1_1,400\n"
+    )
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "g.duckdb"),
+                "project_db_dir": str(tmp_path / "p"),
+                "uploads_dir": str(uploads),
+            },
+        }
+    )
+    app = create_app_from_deployment(deployment)
+    try:
+        client = TestClient(app)
+        staging_root = tmp_path / "staging"
+
+        # Drive 3 successful applies against fresh project ids.
+        # Each opens a fresh run (no in-flight conflict). After
+        # each terminal dispatch, the staged copy must be gone.
+        # ``codename`` has a UNIQUE constraint, so vary it per
+        # iteration.
+        for i in range(3):
+            pid = str(uuid4())
+            payload = _payload(csv)
+            payload["codename"] = f"proj-{i}"
+            payload["name"] = f"Project {i}"
+            response = client.post(
+                f"/api/v1/projects/{pid}/apply",
+                json=payload,
+                headers={"Prefer": "wait=10"},
+            )
+            assert response.status_code == 202
+
+        # All staged copies should be unlinked. The directory
+        # itself may still exist (created at first stage); allow
+        # zero remaining staged files. (Some other run-id-prefixed
+        # files might exist from earlier-in-test setup, but with
+        # this fresh deployment under tmp_path there should be
+        # nothing.)
+        if staging_root.exists():
+            stragglers = sorted(
+                p.name for p in staging_root.iterdir() if p.name.startswith("staged_")
+            )
+            assert stragglers == [], (
+                f"owner-path applies leaked staged copies: {stragglers}"
+            )
+    finally:
+        app.state.backend.close()
+
+
+@pytest.mark.e2e
 def test_apply_with_unresolvable_config_returns_400_problem_json(
     client: TestClient,
 ) -> None:
