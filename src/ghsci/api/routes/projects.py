@@ -48,6 +48,7 @@ from ghsci.orchestration import (
     resolve_apply_args,
     validate_static_apply_config,
 )
+from ghsci.orchestration.resolver import UnresolvableConfigError
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
@@ -289,7 +290,39 @@ async def apply(
                 # the staging dir's eventual TTL cleanup (v1.x).
                 pass
 
-        # ---- Phase 2: in-flight check on the FULL identity ----
+        # ---- Phase 2a: project identity immutability check -----
+        # Per architecture "project codename/name are immutable
+        # post-creation in v1" + DuckDB v1.x's UPDATE-on-FK-
+        # referenced-parent block, codename/name CANNOT be changed
+        # after a project has snapshots. Codex M6 review #27 caught
+        # the prior layout: the API silently accepted a rename
+        # request, opened a snapshot+run via open_apply_atomic, and
+        # only failed in Phase 5's save_intent — stranding a run
+        # that would never dispatch successfully on retry.
+        # Now we reject up-front with 400, before any DB mutation.
+        from ghsci.storage.interfaces.project_config import UnknownProjectError
+
+        try:
+            existing_project = repo.get_project(project_pid)
+            if (
+                existing_project.codename != config.codename
+                or existing_project.name != config.name
+            ):
+                _cleanup_staged_copy()
+                if cache_key is not None:
+                    get_store(request).discard(cache_key)
+                raise UnresolvableConfigError(
+                    f"project {project_pid} already exists with "
+                    f"codename={existing_project.codename!r} "
+                    f"name={existing_project.name!r}; v1 treats these as "
+                    "immutable post-creation. Reapply with the existing "
+                    "values or create a new project."
+                )
+        except UnknownProjectError:
+            # Brand-new project — open_apply_atomic will insert it.
+            pass
+
+        # ---- Phase 2b: in-flight check on the FULL identity ----
         # Different identity (config OR content) → 409 conflict.
         # Same identity → idempotent retry, return existing run.
         # Codex M6 review #9 ensured this happens before any DB
@@ -357,17 +390,18 @@ async def apply(
             return _existing_run_response(run_row, existing_snap)
 
         # ---- Phase 5: persist intent + open project backend ----
-        # was_opened=True: this request owns the new run. Only now
-        # do we touch the per-project DB AND persist the user's
-        # intent to the global project row. Persisting intent here
-        # (rather than in Phase 3) ensures race-losers cannot
-        # drift the project's current name/codename — Codex M6
-        # review #22.
+        # was_opened=True: this request owns the new run. Project
+        # identity (codename/name) was inserted INSIDE the gate by
+        # ``open_apply_atomic`` for new projects and validated as
+        # immutable in Phase 2a for existing ones — there is no
+        # further intent persistence to do here. (Codex M6 review
+        # #27 removed the redundant Phase 5 save_intent that would
+        # otherwise hit DuckDB's UPDATE-on-FK-referenced-parent
+        # block on rename attempts.)
         # If anything below fails before ``orch.prepare()`` (which
         # owns its own failure guard per review #7), we mark the
         # opened run failed inline so it doesn't strand pending.
         try:
-            repo.save_intent(project_pid, config)
             project_backend = backend.open_project_backend(project_pid)
             project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
             args = resolve_apply_args(

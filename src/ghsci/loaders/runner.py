@@ -199,9 +199,28 @@ class LoaderRunner:
         # with a prior ``succeeded`` row, reuse that row's id and
         # re-run the loader's data path against it. The canonical
         # writes are idempotent on (source_record_ref) + retire-then-
-        # insert, so the system reaches the same end state. v1.x will
-        # skip the data path entirely once per-loader reuse plumbing
-        # lands; for now this is correctness-by-construction.
+        # insert, so the system reaches the same end state.
+        #
+        # Known limitation (Codex M6 review #27, finding 2):
+        # ``bulk_insert_features`` allocates a fresh ``feature_id``
+        # for every retire-then-insert pair, so re-applying the
+        # same config retires the old current rows and produces
+        # replacement rows with NEW feature_ids. Scenarios that
+        # reference baseline features by ``feature_id`` (the
+        # ``scenario.target_feature_id`` column on
+        # ``feature_remove`` / ``observation_set`` deltas) will
+        # therefore stop matching the new baseline after a re-apply
+        # — the prior baseline rows are now retired and the
+        # current rows have different ids.
+        #
+        # The architecture-aligned fix is to skip the data path
+        # entirely on reuse (true read-back) AND/OR make feature
+        # IDs deterministic so retire-then-insert collapses to a
+        # no-op. Both are v1.x slices — the per-loader read-back
+        # plumbing isn't in v1, and changing feature ID semantics
+        # touches the canonical schema. v1 callers should treat
+        # scenarios as bound to one apply lineage; recreate the
+        # scenario after a re-apply.
         ingestion_run, reused = self._open_or_reuse_ingestion_run(
             spec=spec,
             source_id=source_id,

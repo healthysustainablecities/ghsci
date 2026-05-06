@@ -838,16 +838,17 @@ def test_in_flight_config_conflict_does_not_save_intent_or_snapshot(
     # Snapshot count for this project before the rejected B request.
     snaps_before = len(backend.project_config.list_snapshots(project_pid))
 
-    # Now post config B with a different bbox + name + codename.
+    # Now post config B with a different bbox (codename/name stay
+    # the same — those are immutable post-creation per Codex M6
+    # review #27 and the apply path now rejects identity changes
+    # with 400 BEFORE the in-flight gate, separate from this test).
     config_b = _payload(csv)
     config_b["region"]["bbox"] = [0.0, 0.0, 0.5, 0.5]
-    config_b["name"] = "Different"
-    config_b["codename"] = "different"
     response = client.post(f"/api/v1/projects/{pid}/apply", json=config_b)
     assert response.status_code == 409
     assert response.json()["code"] == "in_flight_config_conflict"
 
-    # Project's saved intent must NOT have shifted to B.
+    # Project's saved intent must NOT have shifted.
     project_record = backend.project_config.get_project(project_pid)
     assert project_record.codename == "mini"
     assert project_record.name == "Mini"
@@ -1084,22 +1085,20 @@ def test_rejected_concurrent_apply_does_not_drift_project_intent(
     )
     backend.run.mark_run_running(seeded.id, started_at=datetime.now(UTC))
 
-    # Loser request: SAME project_id, DIFFERENT codename/name.
+    # Loser request: SAME project_id, DIFFERENT bbox (codename/name
+    # stay unchanged — those are immutable post-creation per Codex
+    # M6 review #27 and would 400-reject before the in-flight gate
+    # even fires. We exercise the in-flight gate's drift surface
+    # via a benign mutable-field difference.).
     drifted_payload = _payload(csv)
-    drifted_payload["codename"] = "drifted-codename"
-    drifted_payload["name"] = "Drifted Name"
+    drifted_payload["region"]["bbox"] = [0.0, 0.0, 0.5, 0.5]
     response = client.post(f"/api/v1/projects/{pid}/apply", json=drifted_payload)
     assert response.status_code == 409, response.text
 
     # The rejected request MUST NOT have rewritten codename/name.
     after = backend.project_config.get_project(project_pid)
-    assert after.codename == original.codename, (
-        f"rejected concurrent apply drifted codename: "
-        f"{original.codename!r} -> {after.codename!r}"
-    )
-    assert after.name == original.name, (
-        f"rejected concurrent apply drifted name: {original.name!r} -> {after.name!r}"
-    )
+    assert after.codename == original.codename
+    assert after.name == original.name
 
 
 @pytest.mark.e2e
@@ -1896,6 +1895,62 @@ def test_rejected_concurrent_apply_does_not_mutate_project_db(
         "rejected concurrent apply opened the project backend, "
         "leaking per-project mutations on the 409 path"
     )
+
+
+@pytest.mark.e2e
+def test_rename_request_rejected_400_before_any_db_mutation(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Regression (Codex M6 review #27): codename/name are immutable
+    post-creation in v1 (DuckDB v1.x blocks UPDATE on FK-referenced
+    parents; architecture treats them as identity). A request that
+    tries to rename an existing project used to silently pass
+    Phase 2, open a snapshot+run via open_apply_atomic, and then
+    fail in Phase 5's save_intent — stranding a run that would
+    never dispatch successfully on retry.
+
+    The API now rejects rename attempts up-front with 400 before
+    any DB mutation."""
+    from ghsci.storage.ids import ProjectId
+
+    backend = client.app.state.backend
+    pid = str(uuid4())
+    project_pid = ProjectId(uuid4().__class__(pid))
+    csv = _csv(tmp_path)
+
+    first = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(csv),
+        headers={"Prefer": "wait=10"},
+    )
+    assert first.status_code == 202
+    snaps_before = len(backend.project_config.list_snapshots(project_pid))
+    runs_before = len(backend.run.list_for_project(project_pid))
+
+    # Rename attempt: same content, DIFFERENT codename/name.
+    rename = _payload(csv)
+    rename["codename"] = "renamed"
+    rename["name"] = "Renamed"
+    response = client.post(f"/api/v1/projects/{pid}/apply", json=rename)
+    assert response.status_code == 400, response.text
+    body = response.json()
+    assert body["code"] == "unresolvable_config"
+    assert "immutable" in body["detail"].lower()
+
+    # No new snapshot or run was opened by the rejected request.
+    snaps_after = len(backend.project_config.list_snapshots(project_pid))
+    runs_after = len(backend.run.list_for_project(project_pid))
+    assert snaps_after == snaps_before, (
+        f"rejected rename inserted snapshot: {snaps_before} -> {snaps_after}"
+    )
+    assert runs_after == runs_before, (
+        f"rejected rename opened run: {runs_before} -> {runs_after}"
+    )
+
+    # Project identity unchanged.
+    project_record = backend.project_config.get_project(project_pid)
+    assert project_record.codename == "mini"
+    assert project_record.name == "Mini"
 
 
 @pytest.mark.e2e
