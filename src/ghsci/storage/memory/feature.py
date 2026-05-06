@@ -91,6 +91,7 @@ class InMemoryFeatureRepository:
                 continue
 
             # Retire any existing current row with the same identity.
+            retired_ids: set[FeatureId] = set()
             for row_id, row in list(self._rows.items()):
                 if (
                     row.is_current
@@ -100,9 +101,22 @@ class InMemoryFeatureRepository:
                     self._rows[row_id] = row.model_copy(
                         update={"valid_to": now, "is_current": False}
                     )
+                    retired_ids.add(row_id)
+
+            # M6-fix-#28 follow-up (parity with DuckDB adapter):
+            # if the caller provides a deterministic id that
+            # collides with the just-retired row's id, fall back to
+            # uuid4. Without this the dict[id]=row write would
+            # OVERWRITE the retired row in memory (silently
+            # erasing its valid_to / is_current = False markers),
+            # diverging from DuckDB where the same case raises a
+            # PK constraint error.
+            new_id_raw = write.id if write.id is not None else FeatureId(uuid4())
+            if new_id_raw in retired_ids:
+                new_id_raw = FeatureId(uuid4())
 
             new_row = FeatureRow(
-                id=write.id if write.id is not None else FeatureId(uuid4()),
+                id=new_id_raw,
                 feature_type_id=write.feature_type_id,
                 type_slug=write.type_slug,
                 source_id=write.source_id,

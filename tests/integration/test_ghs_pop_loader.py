@@ -325,13 +325,21 @@ def test_ghs_pop_loader_validates_source_exists(
 def test_ghs_pop_loader_rejects_unsupported_format(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
+    """``GhsPopLoaderParams`` validates ``format`` against a closed
+    enum: csv, raster, or None (auto-detect). Other values fail
+    loud at the validator layer rather than silently producing
+    wrong results downstream.
+
+    M7 expanded the supported set to include ``raster``; this test
+    ensures the validator still rejects truly-unsupported formats
+    (was: explicit ``raster`` on a CSV, now: actually unsupported)."""
     backend, project_id = project_backend
     seeded = _seed_full_chain(backend)
     csv_path = tmp_path / "pop.csv"
     _write_pop_csv(csv_path, [("cell_0_0", 100.0)])
 
     runner = _build_runner(backend, project_id, tmp_path)
-    with pytest.raises(LoaderRegistryError, match="csv"):
+    with pytest.raises(LoaderRegistryError, match="unsupported format"):
         runner.run(
             [RegionLoader, GridLoader, GhsPopLoader],
             sources={
@@ -348,6 +356,6 @@ def test_ghs_pop_loader_rejects_unsupported_format(
                     "cell_size_deg": 0.5,
                     "feature_type_id": str(seeded["grid_ftype"].id),
                 },
-                "population": {"source_path": str(csv_path), "format": "raster"},
+                "population": {"source_path": str(csv_path), "format": "netcdf"},
             },
         )
