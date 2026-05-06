@@ -67,7 +67,7 @@ def test_global_backend_exposes_global_ports() -> None:
     backend = MemoryBackend()
     actual = {name for name in dir(backend) if not name.startswith("_")}
     # ``port_names``, ``open_project_backend`` are allowed alongside ports.
-    actual -= {"port_names", "open_project_backend"}
+    actual -= {"port_names", "open_project_backend", "open_apply_atomic"}
     assert actual == expected, (
         f"global port surface drift; "
         f"missing={expected - actual} extra={actual - expected}"
