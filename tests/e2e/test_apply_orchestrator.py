@@ -403,6 +403,182 @@ def test_external_loader_with_missing_source_path_fails_loud(
 
 
 @pytest.mark.e2e
+def test_create_app_from_deployment_honors_reconcile_at_startup_setting(
+    tmp_path: Path,
+) -> None:
+    """Regression (Codex M6 review #6): the production factory must
+    forward ``DeploymentConfig.executor.reconcile_orphaned_at_startup``
+    to ``create_app``. Without this, multi-worker deployments couldn't
+    disable the destructive startup reconciliation pass.
+
+    Drive: seed a backend with an active run, then construct an app
+    via ``create_app_from_deployment`` with the setting turned OFF.
+    The active run must NOT be reconciled."""
+    from datetime import UTC
+    from datetime import datetime as _dt
+
+    from ghsci.api import create_app_from_deployment
+    from ghsci.settings import (
+        CountryReference,
+        CRSReference,
+        DeploymentConfig,
+        ProjectConfig,
+        ProjectSources,
+        RegionFromBounds,
+        SourceSelection,
+    )
+    from ghsci.storage.duckdb import DuckdbBackend
+    from ghsci.storage.ids import ProjectId
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "g.duckdb"),
+                "project_db_dir": str(tmp_path / "p"),
+            },
+            "executor": {"reconcile_orphaned_at_startup": False},
+        }
+    )
+
+    # Seed a "live" run via a separate backend handle (simulating
+    # another worker's in-flight write) and close it BEFORE creating
+    # the app — DuckDB is single-writer, so we can't hold both
+    # simultaneously, but the run row persists across handles.
+    seed_backend = DuckdbBackend(deployment)
+    try:
+        cfg = ProjectConfig(
+            name="x",
+            codename="x",
+            region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
+            metric_crs=CRSReference(id="EPSG:32633"),
+            target_year=2024,
+            country=CountryReference(code="IT"),
+            sources=ProjectSources(
+                population=SourceSelection(
+                    loader="ghs_pop_loader", preset="ghs_pop_2023a"
+                )
+            ),
+        )
+        pid = ProjectId(uuid4())
+        seed_backend.project_config.save_intent(pid, cfg)
+        snap = seed_backend.project_config.create_snapshot(
+            pid, cfg, source="api", code_version="t"
+        )
+        live = seed_backend.run.open_run(
+            project_id=pid,
+            config_snapshot_id=snap.id,
+            kind="apply",
+            intent_json={},
+            scenario_id=None,
+            created_by="t",
+            code_version="t",
+        )
+        seed_backend.run.mark_run_running(live.id, started_at=_dt.now(UTC))
+    finally:
+        seed_backend.close()
+
+    # Now construct the app — reconciliation should NOT fire because
+    # the deployment setting is False. The live run stays running.
+    app = create_app_from_deployment(deployment)
+    try:
+        after = app.state.backend.run.get(live.id)
+        assert after.status == "running"
+        assert after.error is None
+    finally:
+        app.state.backend.close()
+
+
+@pytest.mark.e2e
+def test_prepare_marks_run_failed_when_scratch_mkdir_raises(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Regression (Codex M6 review #6): if scratch_dir creation
+    fails (full disk, bad path, permission error), the durable run
+    row must NOT be left in ``running`` state. Previously, prepare()
+    marked the run running BEFORE mkdir, so a mkdir failure
+    stranded the run forever and blocked subsequent applies via
+    find_in_flight.
+
+    Drive: hand the orchestrator a scratch_root that's an existing
+    FILE (not a directory) — mkdir fails with NotADirectoryError.
+    The run row must end as ``failed`` with the diagnostic in
+    ``error``."""
+    from ghsci.indicators import indicator_registry
+    from ghsci.orchestration import Orchestrator, resolve_apply_args
+    from ghsci.settings import (
+        CountryReference,
+        CRSReference,
+        ProjectConfig,
+        ProjectSources,
+        RegionFromBounds,
+        SourceSelection,
+    )
+    from ghsci.storage.ids import ProjectId
+
+    backend = client.app.state.backend
+    project_pid = ProjectId(uuid4())
+    csv = _csv(tmp_path)
+
+    cfg = ProjectConfig(
+        name="x",
+        codename="x",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="IT"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={"source_path": str(csv), "cell_size_deg": 0.1},
+            ),
+        ),
+    )
+    backend.project_config.save_intent(project_pid, cfg)
+    snap = backend.project_config.create_snapshot(
+        project_pid, cfg, source="api", code_version="t"
+    )
+    project_backend = backend.open_project_backend(project_pid)
+    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    args = resolve_apply_args(cfg, project_backend)
+
+    # scratch_root that's actually a FILE → child mkdir(parents=True)
+    # tries to create a directory inside a non-directory and fails
+    # with NotADirectoryError.
+    blocker = tmp_path / "this_is_a_file"
+    blocker.write_text("not a directory")
+
+    orch = Orchestrator(
+        global_backend=backend,
+        project_backend=project_backend,
+        project_id=project_pid,
+        config_snapshot_id=snap.id,
+        scratch_dir=blocker,  # parent is a file, not a directory
+        code_version="t",
+        loader_classes=args.loader_classes,
+        indicator_slugs=args.indicator_slugs,
+        sources=args.sources,
+        params_by_role=args.params_by_role,
+    )
+
+    with pytest.raises((OSError, NotADirectoryError, FileExistsError)):
+        orch.prepare()
+
+    # Find the run that prepare() opened (and should have marked
+    # failed) by asking the backend for runs in this project.
+    runs = backend.run.list_for_project(project_pid)
+    # Pick the most recent run (newest-first per repo contract).
+    assert runs, "prepare() should have opened a run row before failing"
+    failed_run = runs[0]
+    assert failed_run.status == "failed", (
+        f"expected run status='failed', got {failed_run.status!r} — "
+        "prepare() left a strand-able non-terminal run"
+    )
+    assert "scratch_dir" in (failed_run.error or "")
+
+
+@pytest.mark.e2e
 def test_apply_with_unresolvable_config_returns_400_problem_json(
     client: TestClient,
 ) -> None:

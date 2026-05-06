@@ -152,16 +152,32 @@ class Orchestrator:
             indicator_slugs=self._indicator_slugs,
         )
         self._global.task.bulk_insert_tasks(plan.tasks)
+
+        # Materialize the per-run scratch subdirectory BEFORE
+        # transitioning the run to ``running``. If mkdir fails (full
+        # disk, bad permissions, deployment misconfiguration), we
+        # mark the still-pending run failed and re-raise — otherwise
+        # the run would sit ``pending`` forever, blocking subsequent
+        # applies via ``find_in_flight`` until startup reconciliation
+        # orphaned it. (Codex M6 review #6 caught the strand.)
+        scratch_dir = self._scratch_root / str(run_row.id)
+        try:
+            scratch_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            self._global.run.complete_run(
+                run_row.id,
+                status="failed",
+                completed_at=datetime.now(UTC),
+                error=f"scratch_dir mkdir failed: {exc}",
+            )
+            raise
+        self._scratch_dir = scratch_dir
+
         running_row: RunRow = self._global.run.mark_run_running(
             run_row.id, started_at=datetime.now(UTC)
         )
         self._plan = plan
         self._run_id = run_row.id
-        # Materialize the per-run scratch subdirectory now that we
-        # have a real run_id. Lazy on prepare() (not __init__) so
-        # planning-only callers don't leak directories.
-        self._scratch_dir = self._scratch_root / str(run_row.id)
-        self._scratch_dir.mkdir(parents=True, exist_ok=True)
         self._publish_run_status(running_row.id, "running")
         self._emit_lineage("START", running_row.id)
         return running_row

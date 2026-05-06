@@ -37,6 +37,21 @@ class ExecutorSettings(BaseSettings):
     cpu_workers: int = Field(default_factory=lambda: max(1, (os.cpu_count() or 2) - 1))
     io_concurrency: int = 16
     apply_concurrency_per_project: int = 1
+    reconcile_orphaned_at_startup: bool = True
+    """Run the global-tier reconciliation pass on app construction.
+
+    Default ``True`` is correct for v1's single-process single-machine
+    deployment model — the new process knows any non-terminal rows
+    are stale from a prior crashed process.
+
+    Set to ``False`` for multi-worker uvicorn or any deployment where
+    another process may legitimately have non-terminal rows on the
+    same backend. Without leases, a later worker startup can mark
+    another worker's active runs/tasks as ``failed``+orphaned mid-
+    write, creating split-brain between orchestration rows and
+    per-project canonical writes. v1.x will replace this knob with
+    per-worker leases (Codex M6 review #6 caught the production
+    factory not exposing the underlying ``create_app`` parameter)."""
 
 
 class ServerSettings(BaseSettings):
