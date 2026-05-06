@@ -14,6 +14,8 @@ per ``project_id`` to enforce DuckDB's single-writer semantics.
 
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -232,6 +234,68 @@ class DuckdbBackend:
             backend.ingestion_run.reconcile_orphaned()
         self._project_backends[project_id] = backend
         return backend
+
+    def open_apply_atomic(
+        self,
+        project_id: ProjectId,
+        config: Any,
+        *,
+        intent_json: dict[str, Any],
+        scenario_id: Any,
+        created_by: str,
+        code_version: str,
+        trace_context: str | None,
+    ) -> tuple[Any, Any, bool]:
+        """Atomically: check for in-flight + (if none) create snapshot
+        + open run. Returns ``(run_row, snapshot, was_opened)``.
+
+        Codex M6 review #23: previously snapshot creation happened
+        before the ownership gate. A race-loser inserted a snapshot
+        for a config it never owned, polluting history and consuming
+        ``config_version``. Folding both writes into one transaction
+        means a 409 path inserts NOTHING — neither snapshot nor run.
+
+        On the in-flight branch, the existing run's snapshot is
+        returned so callers can still produce the replay/conflict
+        response without a follow-up read.
+        """
+        from uuid import uuid4
+
+        from ghsci.storage.duckdb.transactions import atomic
+        from ghsci.storage.ids import RunId
+
+        with atomic(self._global_con):
+            existing = self.run.find_in_flight(project_id, scenario_id)
+            if existing is not None:
+                existing_snap = self.project_config.get_snapshot(
+                    existing.config_snapshot_id
+                )
+                return existing, existing_snap, False
+            snapshot = self.project_config.create_snapshot(
+                project_id, config, source="api", code_version=code_version
+            )
+            run_id = uuid4()
+            now = datetime.now(UTC)
+            self._global_con.execute(
+                "INSERT INTO runs "
+                "(id, project_id, config_snapshot_id, kind, intent_json, "
+                " scenario_id, status, created_by, code_version, "
+                " trace_context, created_at) "
+                "VALUES (?, ?, ?, 'apply', ?, ?, 'pending', ?, ?, ?, ?)",
+                [
+                    run_id,
+                    project_id,
+                    snapshot.id,
+                    json.dumps(intent_json),
+                    scenario_id,
+                    created_by,
+                    code_version,
+                    trace_context,
+                    now,
+                ],
+            )
+        run_row = self.run.get(RunId(run_id))
+        return run_row, snapshot, True
 
     def close(self) -> None:
         """Close the global connection + every cached per-project handle."""

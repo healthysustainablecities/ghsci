@@ -177,6 +177,46 @@ class MemoryBackend:
         self._project_backends[project_id] = backend
         return backend
 
+    def open_apply_atomic(
+        self,
+        project_id: ProjectId,
+        config: Any,
+        *,
+        intent_json: dict[str, Any],
+        scenario_id: Any,
+        created_by: str,
+        code_version: str,
+        trace_context: str | None,
+    ) -> tuple[Any, Any, bool]:
+        """Atomic find-or-create-snapshot-and-run. Mirrors
+        ``DuckdbBackend.open_apply_atomic`` (Codex M6 review #23):
+        the gate must reject without inserting a snapshot when an
+        in-flight run already exists, otherwise race-losers
+        accumulate snapshot rows for configs they never owned."""
+        with self.run._lock:  # noqa: SLF001 — share the gate's lock
+            existing = self.run._find_in_flight_locked(  # noqa: SLF001
+                project_id, scenario_id
+            )
+            if existing is not None:
+                existing_snap = self.project_config.get_snapshot(
+                    existing.config_snapshot_id
+                )
+                return existing, existing_snap, False
+            snapshot = self.project_config.create_snapshot(
+                project_id, config, source="api", code_version=code_version
+            )
+            run_row = self.run.open_run(
+                project_id=project_id,
+                config_snapshot_id=snapshot.id,
+                kind="apply",
+                intent_json=intent_json,
+                scenario_id=scenario_id,
+                created_by=created_by,
+                code_version=code_version,
+                trace_context=trace_context,
+            )
+        return run_row, snapshot, True
+
     @classmethod
     def port_names(cls) -> tuple[str, ...]:
         """v1 global port inventory."""

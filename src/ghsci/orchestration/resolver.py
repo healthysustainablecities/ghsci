@@ -227,8 +227,22 @@ def _stage_source_file(
             f"could not open {source_path!r}: walk completed without leaf fd"
         )
 
+    import stat as _stat
+
     try:
         stat_result = os.fstat(src_fd)
+        # Codex M6 review #23: refuse non-regular files BEFORE creating
+        # the staged tempfile. A directory under uploads_dir would
+        # otherwise pass fstat sizing, get a NamedTemporaryFile created
+        # for it, and only fail on the read loop — surfacing as a
+        # generic 500 AND leaving the empty staged file behind. Same
+        # surface for FIFOs/sockets/devices: not legitimate sources.
+        if not _stat.S_ISREG(stat_result.st_mode):
+            raise UnresolvableConfigError(
+                f"sources.population.params.source_path is not a regular "
+                f"file (mode {oct(stat_result.st_mode)}); the uploads "
+                f"sandbox accepts regular files only."
+            )
         if max_size_bytes is not None and stat_result.st_size > max_size_bytes:
             raise UnresolvableConfigError(
                 f"sources.population.params.source_path is "
@@ -239,27 +253,40 @@ def _stage_source_file(
         staging_root = _Path(staging_dir)
         staging_root.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha256()
-        with tempfile.NamedTemporaryFile(
-            dir=staging_root,
-            prefix="staged_",
-            suffix=candidate.suffix or "",
-            delete=False,
-        ) as out:
-            # Manual loop (rather than shutil.copyfileobj) so we can
-            # update the digest from the same byte stream we copy.
-            with os.fdopen(src_fd, "rb", closefd=False) as fp:
-                while True:
-                    buf = fp.read(64 * 1024)
-                    if not buf:
-                        break
-                    digest.update(buf)
-                    out.write(buf)
-            staged_path = _Path(out.name)
+        # Track the staged path so we can unlink it on read errors —
+        # Codex M6 review #23 caught a leak path where a copy/read
+        # exception after NamedTemporaryFile(delete=False) left the
+        # empty/partial staged file behind.
+        staged_path: _Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=staging_root,
+                prefix="staged_",
+                suffix=candidate.suffix or "",
+                delete=False,
+            ) as out:
+                staged_path = _Path(out.name)
+                with os.fdopen(src_fd, "rb", closefd=False) as fp:
+                    while True:
+                        buf = fp.read(64 * 1024)
+                        if not buf:
+                            break
+                        digest.update(buf)
+                        out.write(buf)
+        except Exception:
+            if staged_path is not None:
+                try:
+                    staged_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
     finally:
         try:
             os.close(src_fd)
         except OSError:
             pass
+
+    assert staged_path is not None  # noqa: S101  control flow above always sets
 
     return str(staged_path), digest.hexdigest()
 

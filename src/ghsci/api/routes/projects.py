@@ -321,38 +321,31 @@ async def apply(
             _cleanup_staged_copy()
             return _existing_run_response(existing, existing_snap)
 
-        # ---- Phase 3: ensure project + create snapshot ---------
-        # Snapshot creation requires the project row to exist (FK).
-        # For brand-new projects we insert via ``save_intent`` once;
-        # for existing projects we DO NOT call save_intent here —
-        # a race-loser whose request has different codename/name
-        # would otherwise drift the project's current intent before
-        # learning it lost the ownership gate. The full save_intent
-        # call is deferred to the winner branch below.
-        # (Codex M6 review #22.)
-        from ghsci.storage.interfaces.project_config import UnknownProjectError
-
+        # ---- Phase 3: ensure project row exists -----------------
+        # ``open_apply_atomic`` (Phase 4) does the snapshot insert
+        # itself, but it requires the project row to exist (FK). We
+        # save_intent here only for brand-new projects (caught via
+        # an idempotent identity probe); existing-project codename/
+        # name updates stay deferred to the winner branch so race-
+        # losers cannot drift the project's current intent (Codex
+        # M6 review #22).
         try:
-            snapshot = repo.create_snapshot(
-                project_pid, config, source="api", code_version=code_version()
-            )
-        except UnknownProjectError:
+            repo.get_project(project_pid)
+        except Exception:  # UnknownProjectError or any error → try insert
             repo.save_intent(project_pid, config)
-            snapshot = repo.create_snapshot(
-                project_pid, config, source="api", code_version=code_version()
-            )
 
-        # ---- Phase 4: atomic ownership gate ---------------------
-        # Open-or-find the apply run BEFORE any per-project DB
-        # mutations. If a concurrent applier already owns this
-        # project, ``was_opened`` returns False and we exit
-        # without touching the per-project catalog/feature/source
-        # tables — the rejected path leaves zero durable state on
-        # the project DB. (Codex M6 review #20.)
-        run_row, was_opened = backend.run.open_run_if_none_in_flight(
-            project_id=project_pid,
-            config_snapshot_id=snapshot.id,
-            kind="apply",
+        # ---- Phase 4: atomic snapshot + ownership gate ----------
+        # ``open_apply_atomic`` folds find_in_flight, create_snapshot,
+        # and the run INSERT into a single repository transaction.
+        # If a concurrent applier already owns this project,
+        # ``was_opened`` returns False AND no new snapshot is
+        # written — Codex M6 review #23 caught the prior layout
+        # where rejected race-losers persisted snapshot rows for
+        # configs they never owned, polluting history and
+        # consuming ``config_version`` unboundedly.
+        run_row, snapshot, was_opened = backend.open_apply_atomic(
+            project_pid,
+            config,
             intent_json={"source": "api", "identity_hash": request_identity},
             scenario_id=None,
             created_by="api",
@@ -360,7 +353,7 @@ async def apply(
             trace_context=request.headers.get("traceparent"),
         )
         if not was_opened:
-            existing_snap = repo.get_snapshot(run_row.config_snapshot_id)
+            existing_snap = snapshot
             # See Phase-2 note: missing ``identity_hash`` never matches
             # a request_identity, by design.
             existing_identity = run_row.intent_json.get("identity_hash")

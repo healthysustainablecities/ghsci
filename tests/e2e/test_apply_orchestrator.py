@@ -1728,6 +1728,59 @@ def test_uploads_dir_sandbox_rejects_symlinked_parent_directory(
 
 
 @pytest.mark.e2e
+def test_uploads_dir_sandbox_rejects_directory_source_path(
+    tmp_path: Path,
+) -> None:
+    """Regression (Codex M6 review #23): a directory under
+    ``uploads_dir`` used to slip past the leaf NOFOLLOW open and
+    fstat sizing, only failing on the read loop with a 500 — and
+    the staged tempfile created up-front leaked. The sandbox now
+    refuses non-regular files (S_ISREG check) BEFORE the staged
+    file is created, surfacing 400 ``unresolvable_config``.
+
+    Verifies both the 400 surface AND that no staged file is left
+    behind in ``staging_dir``."""
+    from ghsci.api import create_app_from_deployment
+    from ghsci.settings import DeploymentConfig
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    # A directory under uploads_dir — the candidate "source path".
+    bad = uploads / "not_a_file"
+    bad.mkdir()
+    staging = tmp_path / "staging"
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "g.duckdb"),
+                "project_db_dir": str(tmp_path / "p"),
+                "uploads_dir": str(uploads),
+            },
+        }
+    )
+    app = create_app_from_deployment(deployment)
+    try:
+        client = TestClient(app)
+        response = client.post(
+            f"/api/v1/projects/{uuid4()}/apply",
+            json=_payload(bad),
+        )
+        assert response.status_code == 400, response.text
+        body = response.json()
+        assert body["code"] == "unresolvable_config"
+        assert "regular file" in body["detail"].lower()
+
+        # No staged tempfile leaked into the staging directory.
+        if staging.exists():
+            leaked = list(staging.glob("staged_*"))
+            assert leaked == [], f"staged temp leaked: {leaked}"
+    finally:
+        app.state.backend.close()
+
+
+@pytest.mark.e2e
 def test_rejected_concurrent_apply_does_not_mutate_project_db(
     client: TestClient, tmp_path: Path
 ) -> None:
@@ -1790,6 +1843,59 @@ def test_rejected_concurrent_apply_does_not_mutate_project_db(
     assert project_pid not in backend._project_backends, (
         "rejected concurrent apply opened the project backend, "
         "leaking per-project mutations on the 409 path"
+    )
+
+
+@pytest.mark.e2e
+def test_rejected_concurrent_apply_does_not_persist_snapshot(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Regression (Codex M6 review #23): a request that loses the
+    ownership gate must NOT have already inserted a snapshot for
+    the rejected config. Pre-fix, ``create_snapshot`` ran in
+    Phase 3 (before the atomic gate); a 409 reply still polluted
+    snapshot history with rejected configs and consumed
+    ``config_version`` unboundedly under repeated races."""
+    from datetime import UTC, datetime
+
+    from ghsci.storage.ids import ProjectId
+
+    backend = client.app.state.backend
+    pid = str(uuid4())
+    project_pid = ProjectId(uuid4().__class__(pid))
+    csv = _csv(tmp_path)
+
+    first = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(csv),
+        headers={"Prefer": "wait=10"},
+    )
+    assert first.status_code == 202
+    snapshots_before = backend.project_config.list_snapshots(project_pid)
+    assert len(snapshots_before) == 1
+
+    seeded = backend.run.open_run(
+        project_id=project_pid,
+        config_snapshot_id=snapshots_before[0].id,
+        kind="apply",
+        intent_json={"source": "race", "identity_hash": "sentinel-other"},
+        scenario_id=None,
+        created_by="seed",
+        code_version="seed",
+    )
+    backend.run.mark_run_running(seeded.id, started_at=datetime.now(UTC))
+
+    # Loser request: SAME project_id, DIFFERENT config (different
+    # bbox → different config_hash → would be a NEW snapshot row).
+    drifted_payload = _payload(csv)
+    drifted_payload["region"] = {"kind": "bounds", "bbox": [0.0, 0.0, 0.5, 0.5]}
+    response = client.post(f"/api/v1/projects/{pid}/apply", json=drifted_payload)
+    assert response.status_code == 409, response.text
+
+    snapshots_after = backend.project_config.list_snapshots(project_pid)
+    assert len(snapshots_after) == len(snapshots_before), (
+        f"rejected concurrent apply persisted a snapshot it didn't own: "
+        f"{len(snapshots_before)} -> {len(snapshots_after)}"
     )
 
 
