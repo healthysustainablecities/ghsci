@@ -73,26 +73,50 @@ def _validate_sandboxed_source_path(
     *,
     uploads_dir: Any,
     max_size_bytes: int | None,
-) -> None:
+) -> str:
     """Validate ``source_path`` under the operator-controlled
-    ``uploads_dir`` allowlist. Raises ``UnresolvableConfigError``
-    on:
+    ``uploads_dir`` allowlist. Returns the **canonicalized** path
+    string so callers can replace the request's value with one that
+    can't be redirected by a later symlink swap (Codex M6 review
+    #12 caught the TOCTOU: validate then read the original path
+    let an attacker swap symlinks between check and use).
 
-    - Path that resolves outside ``uploads_dir`` (parent traversal,
-      absolute path elsewhere)
-    - Symlink that points outside ``uploads_dir``
-    - File missing (caught here loud rather than later in
-      fetch_raw — keeps the sandbox check coherent with file
-      existence)
-    - File size > ``max_size_bytes``
+    Raises ``UnresolvableConfigError`` on:
+    - Path containing any symlink (in the candidate or anywhere on
+      the path to it). Symlinks are refused outright; the
+      operator-controlled uploads_dir is the only sanctioned root,
+      and binding through symlinks creates a TOCTOU surface that's
+      hard to seal without file-handle plumbing.
+    - Resolved path outside ``uploads_dir`` (parent traversal,
+      absolute elsewhere).
+    - File missing.
+    - File size > ``max_size_bytes``.
 
-    Pure validation — does NOT read the file. Called from
+    Pure validation — does NOT read file contents. Called from
     ``resolve_apply_args`` BEFORE the orchestrator opens any run
     so a bad path returns 4xx without DB mutation."""
     from pathlib import Path as _Path
 
     root = _Path(uploads_dir).resolve(strict=False)
     candidate = _Path(source_path)
+
+    # Refuse symlinks anywhere on the candidate path. ``is_symlink``
+    # checks just the leaf; walk the parents too to catch
+    # ``uploads_dir/symlink_subdir/file.csv``-style escapes.
+    for component in [candidate] + list(candidate.parents):
+        try:
+            if component.exists() and component.is_symlink():
+                raise UnresolvableConfigError(
+                    f"sources.population.params.source_path {source_path!r} "
+                    f"traverses a symlink at {component!s}; symlinks are "
+                    "rejected by the uploads sandbox to close the "
+                    "validate-vs-read TOCTOU window."
+                )
+        except OSError as exc:
+            raise UnresolvableConfigError(
+                f"could not stat {component!s}: {exc}"
+            ) from exc
+
     try:
         resolved = candidate.resolve(strict=True)
     except FileNotFoundError as exc:
@@ -128,6 +152,8 @@ def _validate_sandboxed_source_path(
                 f"sources.population.params.source_path is "
                 f"{size:_} bytes; max permitted is {max_size_bytes:_}."
             )
+
+    return str(resolved)
 
 
 _DEFAULT_CELL_SIZE_DEG = 0.1
@@ -190,7 +216,10 @@ def resolve_apply_args(
         )
 
     if uploads_dir is not None:
-        _validate_sandboxed_source_path(
+        # Validate AND canonicalize. Replace the request-supplied
+        # source_path with the resolved, symlink-free path so the
+        # later loader read can't be redirected by a TOCTOU swap.
+        pop_params["source_path"] = _validate_sandboxed_source_path(
             pop_params["source_path"],
             uploads_dir=uploads_dir,
             max_size_bytes=uploads_max_size_bytes,
