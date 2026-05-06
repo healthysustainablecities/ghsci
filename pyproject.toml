@@ -33,6 +33,7 @@ dependencies = [
     "rasterio>=1.5.0",                 # M5 raster I/O
     "rio-cogeo>=7.0.0",                # M5 COG production + validation
     "exactextract>=0.2.0",             # M7 zonal statistics (pixel-area-weighted)
+    "quackosm>=0.17.0",                # M8 PBF -> GeoParquet via DuckDB-spatial
     "osmnx>=2.1.0",                    # M7 OSM pedestrian-network
     "rustworkx>=0.17.0",               # M7 graph algorithms
     "numpy>=2.3.0",                    # everywhere geospatial
@@ -53,6 +54,7 @@ test = [
     "ruff>=0.15.0",
     "mypy>=1.20.0",
     "types-PyYAML>=6.0.12",
+    "osmium>=4.3",                     # M8 OsmLoader test fixtures (synth PBF)
 ]
 
 [tool.setuptools.packages.find]
