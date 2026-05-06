@@ -63,6 +63,33 @@ class InMemoryFeatureRepository:
         for write in writes:
             identity = self._identity(write)
 
+            # Codex M6 review #28: if an existing current row matches
+            # this write's content (geometry/attrs/type/name), no-op
+            # — preserve its feature_id so re-applies of unchanged
+            # content stay stable for scenario consumers.
+            new_attrs = dict(write.attributes_json or {})
+            existing_match: FeatureRow | None = None
+            for row in self._rows.values():
+                if not row.is_current:
+                    continue
+                if (
+                    row.feature_type_id,
+                    row.source_id,
+                    row.source_record_ref,
+                ) != identity:
+                    continue
+                if (
+                    row.type_slug == write.type_slug
+                    and row.name == write.name
+                    and row.attributes_json == new_attrs
+                    and row.geometry_wkb_hex.upper() == write.geometry_wkb_hex.upper()
+                ):
+                    existing_match = row
+                break
+            if existing_match is not None:
+                inserted.append(existing_match)
+                continue
+
             # Retire any existing current row with the same identity.
             for row_id, row in list(self._rows.items()):
                 if (

@@ -154,19 +154,37 @@ def test_bulk_insert_features_returns_current_rows(project_backend: Any) -> None
 
 @pytest.mark.contract
 def test_bulk_insert_features_retires_prior_current(project_backend: Any) -> None:
-    """The architectural invariant: only ONE current row per identity."""
+    """Architectural invariant: only ONE current row per identity.
+
+    Codex M6 review #28 added a content-equality optimization:
+    re-inserting the SAME content (same identity tuple AND same
+    geometry/attrs/type/name) is a no-op that preserves the prior
+    feature_id. Different content still triggers retire-then-insert.
+    """
+    import shapely.geometry
+    import shapely.wkb
+
     ftype, src, run = _seed(project_backend)
+    other_wkb = (
+        shapely.wkb.dumps(shapely.geometry.box(2.0, 2.0, 3.0, 3.0)).hex().upper()
+    )
 
     [first] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
     )
-    [second] = project_backend.feature.bulk_insert_features(
+
+    # Same content again → no-op, preserves the existing id.
+    [same] = project_backend.feature.bulk_insert_features(
         [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
     )
+    assert same.id == first.id
 
-    # Two distinct rows.
-    assert first.id != second.id
-    # Only ``second`` is current.
+    # Different content (new geometry) → retire-then-insert, new id.
+    different = _feature_write(ftype_id=ftype, src_id=src, run_id=run)
+    different = different.model_copy(update={"geometry_wkb_hex": other_wkb})
+    [second] = project_backend.feature.bulk_insert_features([different])
+
+    assert second.id != first.id
     listed = project_backend.feature.list_current_features(
         feature_type_slug="grid_cell"
     )
