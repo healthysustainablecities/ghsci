@@ -279,6 +279,193 @@ def test_to_curated_raster_zonal_sum_per_cell(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_format_resolves_directory_as_raster(tmp_path: Path) -> None:
+    """A directory of GeoTIFFs auto-detects as ``raster``."""
+    tiles_dir = tmp_path / "tiles"
+    tiles_dir.mkdir()
+    p = GhsPopLoaderParams(source_path=str(tiles_dir))
+    assert p.resolved_format() == "raster"
+
+
+@pytest.mark.unit
+def test_source_fingerprint_directory_changes_with_any_tile(tmp_path: Path) -> None:
+    """``source_fingerprint`` over a tile directory MUST change when
+    any tile's bytes change. Without this, a re-apply with one
+    swapped tile would silently reuse a stale ingestion_run."""
+    tiles_dir = tmp_path / "tiles"
+    tiles_dir.mkdir()
+    _make_synthetic_raster(
+        tiles_dir / "left.tif",
+        pixels=np.array([[1, 2], [3, 4]], dtype="float32"),
+        origin=(0.0, 2.0),
+        pixel_size=1.0,
+    )
+    _make_synthetic_raster(
+        tiles_dir / "right.tif",
+        pixels=np.array([[5, 6], [7, 8]], dtype="float32"),
+        origin=(2.0, 2.0),
+        pixel_size=1.0,
+    )
+
+    fp1 = GhsPopLoader.source_fingerprint({"source_path": str(tiles_dir)})
+    fp1_again = GhsPopLoader.source_fingerprint({"source_path": str(tiles_dir)})
+    assert fp1 == fp1_again
+
+    _make_synthetic_raster(
+        tiles_dir / "right.tif",
+        pixels=np.array([[5, 6], [7, 99]], dtype="float32"),
+        origin=(2.0, 2.0),
+        pixel_size=1.0,
+    )
+    fp2 = GhsPopLoader.source_fingerprint({"source_path": str(tiles_dir)})
+    assert fp1 != fp2
+
+
+@pytest.mark.unit
+def test_source_fingerprint_directory_rejects_empty_dir(tmp_path: Path) -> None:
+    """Empty directory → loud ``FileNotFoundError`` from
+    ``_collect_tile_paths`` (reraised through source_fingerprint)."""
+    tiles_dir = tmp_path / "tiles"
+    tiles_dir.mkdir()
+    with pytest.raises(FileNotFoundError, match="no .tif"):
+        GhsPopLoader.source_fingerprint({"source_path": str(tiles_dir)})
+
+
+@pytest.mark.unit
+def test_standardize_mosaics_two_horizontal_tiles(tmp_path: Path) -> None:
+    """Two side-by-side 2×2 tiles produce a standardized COG whose
+    extent is the union and whose pixel values match concatenation.
+
+    Layout (each tile 2×2 pixels of pixel_size=1.0):
+        Left  origin (x=0, y=2): [[1,2],[3,4]]    extent (0,0)-(2,2)
+        Right origin (x=2, y=2): [[5,6],[7,8]]    extent (2,0)-(4,2)
+        Mosaic                 : [[1,2,5,6],[3,4,7,8]]  (0,0)-(4,2)
+    """
+    tiles_dir = tmp_path / "tiles"
+    tiles_dir.mkdir()
+    _make_synthetic_raster(
+        tiles_dir / "left.tif",
+        pixels=np.array([[1, 2], [3, 4]], dtype="float32"),
+        origin=(0.0, 2.0),
+        pixel_size=1.0,
+    )
+    _make_synthetic_raster(
+        tiles_dir / "right.tif",
+        pixels=np.array([[5, 6], [7, 8]], dtype="float32"),
+        origin=(2.0, 2.0),
+        pixel_size=1.0,
+    )
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(tiles_dir)
+    ctx.raw_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    assert raw.metadata_json["tile_count"] == 2
+    assert {t["name"] for t in raw.metadata_json["tiles"]} == {
+        "left.tif",
+        "right.tif",
+    }
+
+    std = loader.standardize(ctx, raw)
+    assert std.metadata_json["tile_count"] == 2
+    assert std.metadata_json["width"] == 4
+    assert std.metadata_json["height"] == 2
+
+    with rasterio.open(std.path) as ds:
+        arr = ds.read(1)
+    expected = np.array([[1, 2, 5, 6], [3, 4, 7, 8]], dtype="float32")
+    np.testing.assert_array_equal(arr, expected)
+    assert not list(ctx.standardized_dir.glob("*.mosaic_tmp.tif"))
+
+
+@pytest.mark.unit
+def test_to_curated_mosaic_zonal_stats_match_pre_merged(tmp_path: Path) -> None:
+    """A mosaic input produces the same observations as the
+    equivalent pre-merged single raster — proves the mosaic step
+    doesn't introduce drift in zonal stats.
+
+    Reuses the slice-1 4×4 layout split into two horizontal halves;
+    expected sums {nw:14, ne:22, sw:46, se:54}.
+    """
+    tiles_dir = tmp_path / "tiles"
+    tiles_dir.mkdir()
+    _make_synthetic_raster(
+        tiles_dir / "left.tif",
+        pixels=np.array([[1, 2], [5, 6], [9, 10], [13, 14]], dtype="float32"),
+        origin=(0.0, 4.0),
+        pixel_size=1.0,
+    )
+    _make_synthetic_raster(
+        tiles_dir / "right.tif",
+        pixels=np.array([[3, 4], [7, 8], [11, 12], [15, 16]], dtype="float32"),
+        origin=(2.0, 4.0),
+        pixel_size=1.0,
+    )
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(tiles_dir)
+    ctx.raw_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    std = loader.standardize(ctx, raw)
+
+    ftype = FeatureTypeId(uuid4())
+    cells = [
+        _make_cell_feature(
+            (0.0, 2.0, 2.0, 4.0),
+            record_ref="nw",
+            feature_type_id=ftype,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+        ),
+        _make_cell_feature(
+            (2.0, 2.0, 4.0, 4.0),
+            record_ref="ne",
+            feature_type_id=ftype,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+        ),
+        _make_cell_feature(
+            (0.0, 0.0, 2.0, 2.0),
+            record_ref="sw",
+            feature_type_id=ftype,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+        ),
+        _make_cell_feature(
+            (2.0, 0.0, 4.0, 2.0),
+            record_ref="se",
+            feature_type_id=ftype,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+        ),
+    ]
+    grid_result = LoaderRunResult(
+        loader_cls=GhsPopLoader,
+        spec=GhsPopLoader.__loader_spec__,  # type: ignore[attr-defined]
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": cells, "observations": [], "relationships": []},
+    )
+
+    batch = loader.to_curated(ctx, std, {"grid_cells": grid_result})
+
+    by_cell = {
+        next(c.source_record_ref for c in cells if c.id == obs.feature_id): (
+            obs.value_numeric
+        )
+        for obs in batch.observations
+    }
+    assert by_cell == {
+        "nw": pytest.approx(14.0),
+        "ne": pytest.approx(22.0),
+        "sw": pytest.approx(46.0),
+        "se": pytest.approx(54.0),
+    }
+
+
+@pytest.mark.unit
 def test_to_curated_raster_skips_all_nodata_cells(tmp_path: Path) -> None:
     """Per M7_PLAN.md slice 1 NoData policy: cells whose intersected
     pixels are ALL nodata produce NO observation row.

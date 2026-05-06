@@ -17,6 +17,14 @@ per-grid_cell observations.
   ``19_POPULATION_VERTICAL_SLICE.md`` claim 11 ("reprojection happens
   at exactly one step").
 
+**Multi-tile inputs (M7 slice 2).** ``source_path`` may also point
+at a directory containing ``*.tif`` / ``*.tiff`` tiles (the legacy
+GHS-POP distribution format — e.g. ``GHS_POP_E2020_GLOBE_R2022A_*``
+files split by row/column). In that case standardize mosaics the
+tiles into a single COG before downstream consumers see it; raw and
+standardized lineage carry the tile inventory (per-tile sha + name)
+so the deterministic idempotency key catches changes to ANY tile.
+
 The loader produces ``observation`` rows on grid_cell features with
 ``attribute_key="population_total"`` and ``unit="people"`` per the
 architecture's recommended observation key naming.
@@ -95,10 +103,18 @@ class GhsPopLoaderParams(BaseModel):
         return self
 
     def resolved_format(self) -> str:
-        """Auto-detect from extension if ``format`` is None."""
+        """Auto-detect from extension if ``format`` is None.
+
+        For directory inputs (M7 slice 2 multi-tile mosaic), the
+        format is always ``raster`` — a directory of CSVs has no
+        useful semantic for this loader.
+        """
         if self.format is not None:
             return self.format
-        suffix = Path(self.source_path).suffix.lower()
+        path = Path(self.source_path)
+        if path.is_dir():
+            return "raster"
+        suffix = path.suffix.lower()
         if suffix == ".csv":
             return "csv"
         if suffix in (".tif", ".tiff"):
@@ -108,6 +124,56 @@ class GhsPopLoaderParams(BaseModel):
             f"{self.source_path!r} (extension={suffix!r}). Set "
             "params.format explicitly to 'csv' or 'raster'."
         )
+
+
+_TIFF_SUFFIXES = (".tif", ".tiff", ".TIF", ".TIFF")
+
+
+def _collect_tile_paths(src: Path) -> list[Path]:
+    """Return the list of GeoTIFF tiles to ingest, sorted by name.
+
+    - Single file → ``[src]``.
+    - Directory → every ``*.tif`` / ``*.tiff`` immediately inside,
+      sorted by name. Raises ``FileNotFoundError`` if zero tiles
+      are found (likely a misconfiguration).
+
+    Sub-directories are NOT recursed in slice 2 — the legacy
+    distribution puts all tiles at one level. Recursive discovery
+    is a v1.x extension if a deeper layout shows up.
+    """
+    if src.is_file():
+        return [src]
+    if not src.is_dir():
+        raise FileNotFoundError(
+            f"GhsPopLoader: source_path {src!s} is neither file nor directory"
+        )
+    tiles = sorted(
+        p for p in src.iterdir() if p.is_file() and p.suffix in _TIFF_SUFFIXES
+    )
+    if not tiles:
+        raise FileNotFoundError(
+            f"GhsPopLoader: source_path {src!s} is a directory but contains "
+            f"no .tif / .tiff tiles. Multi-tile mosaic input requires at "
+            "least one tile."
+        )
+    return tiles
+
+
+def _hash_tile_set(tiles: list[Path]) -> str:
+    """Deterministic content fingerprint over a tile set.
+
+    Hashes ``\\n``-joined ``"<name>\\t<sha256(file)>"`` rows, sorted
+    by name. The same set of tile bytes always produces the same
+    hash; renaming a tile or replacing any tile's content changes
+    the hash. Single-file inputs: equivalent to ``sha256(content)``
+    when the set has one entry, but not byte-equivalent — the
+    name+sha framing is consistent for both branches.
+    """
+    parts: list[str] = []
+    for tile in tiles:
+        h = hashlib.sha256(tile.read_bytes()).hexdigest()
+        parts.append(f"{tile.name}\t{h}")
+    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
 
 class GhsPopExpectations(ExpectationSet):
@@ -177,7 +243,13 @@ class GhsPopLoader:
                 "safe ingestion-run reuse. Fix the path or remove the prior "
                 "succeeded ingestion_run before retrying."
             )
-        return hashlib.sha256(src.read_bytes()).hexdigest()
+        # Single CSV: hash the bytes (preserves M5 fingerprint shape).
+        # Single GeoTIFF or directory of tiles (M7 slice 2): hash the
+        # ordered (name, sha) tile set so any tile change invalidates
+        # the key.
+        if src.is_file() and src.suffix.lower() == ".csv":
+            return hashlib.sha256(src.read_bytes()).hexdigest()
+        return _hash_tile_set(_collect_tile_paths(src))
 
     def fetch_raw(self, ctx: LoaderContext) -> RawAsset:
         params = GhsPopLoaderParams.model_validate(ctx.params)
@@ -185,23 +257,54 @@ class GhsPopLoader:
         if not src.exists():
             raise FileNotFoundError(f"GhsPopLoader: source_path {src!s} does not exist")
 
-        sha256 = hashlib.sha256(src.read_bytes()).hexdigest()
-        # Per 05_DATA_PIPELINE.md "Raw" — content-addressed path
-        # under raw_dir, keyed by the sha256 prefix so identical
-        # content lands in the same place on re-fetch.
-        landing = ctx.raw_dir / sha256[:8] / src.name
-        landing.parent.mkdir(parents=True, exist_ok=True)
-        if not landing.exists():
-            shutil.copyfile(src, landing)
+        fmt = params.resolved_format()
+
+        # Single CSV: legacy fast path — hash bytes, copy file.
+        if src.is_file() and fmt == "csv":
+            sha256 = hashlib.sha256(src.read_bytes()).hexdigest()
+            landing = ctx.raw_dir / sha256[:8] / src.name
+            landing.parent.mkdir(parents=True, exist_ok=True)
+            if not landing.exists():
+                shutil.copyfile(src, landing)
+            return RawAsset(
+                path=landing,
+                content_sha256=sha256,
+                source_id=ctx.source_id,
+                ingestion_run_id=ctx.ingestion_run_id,
+                original_name=src.name,
+                metadata_json={"format": "csv", "fetched_from": str(src)},
+            )
+
+        # Raster: single tile or multi-tile directory. Stage every
+        # tile under raw_dir/<set_sha_prefix>/ preserving names.
+        # RawAsset.path points at that staging directory; standardize
+        # walks it to mosaic. (M7 slice 2.)
+        tiles = _collect_tile_paths(src)
+        set_sha = _hash_tile_set(tiles)
+        landing_dir = ctx.raw_dir / set_sha[:8]
+        landing_dir.mkdir(parents=True, exist_ok=True)
+        tile_inventory: list[dict[str, str]] = []
+        for tile in tiles:
+            target = landing_dir / tile.name
+            if not target.exists():
+                shutil.copyfile(tile, target)
+            tile_inventory.append(
+                {
+                    "name": tile.name,
+                    "sha256": hashlib.sha256(tile.read_bytes()).hexdigest(),
+                }
+            )
         return RawAsset(
-            path=landing,
-            content_sha256=sha256,
+            path=landing_dir,
+            content_sha256=set_sha,
             source_id=ctx.source_id,
             ingestion_run_id=ctx.ingestion_run_id,
             original_name=src.name,
             metadata_json={
-                "format": params.resolved_format(),
+                "format": "raster",
                 "fetched_from": str(src),
+                "tile_count": len(tiles),
+                "tiles": tile_inventory,
             },
         )
 
@@ -235,31 +338,70 @@ class GhsPopLoader:
         raw: RawAsset,
         params: GhsPopLoaderParams,
     ) -> StandardizedAsset:
-        """COG-ify the input GeoTIFF via rio-cogeo. Records CRS,
-        nodata, band/dimension metadata. The raster keeps its source
-        CRS — reprojection happens once, at ``to_curated`` (per
-        ``19_POPULATION_VERTICAL_SLICE.md`` claim 11)."""
+        """COG-ify the input GeoTIFF(s) via rio-cogeo. Single-tile
+        inputs translate directly. Multi-tile (directory) inputs
+        are mosaicked first (M7 slice 2), then translated. Records
+        CRS, nodata, band/dimension metadata + tile count.
+
+        The raster keeps its source CRS — reprojection happens
+        once, at ``to_curated`` (per
+        ``19_POPULATION_VERTICAL_SLICE.md`` claim 11).
+
+        Mosaic note: ``rasterio.merge.merge`` loads the raster
+        windows into memory for the merge. Globally that would
+        OOM; v1 documents the per-project bbox-windowing pattern
+        in ``05_DATA_PIPELINE.md:48`` for the read step. Slice 2
+        merges the full tile set up-front (operator-supplied tile
+        sets are typically already pre-clipped to the project AOI);
+        bbox-window-aware mosaicking is a v1.x optimization.
+        """
         import rasterio
+        from rasterio.merge import merge as rio_merge
         from rio_cogeo.cogeo import cog_translate
         from rio_cogeo.profiles import cog_profiles
 
-        standardized_path = (
-            ctx.standardized_dir / f"{raw.path.stem}.cog{raw.path.suffix}"
-        )
-        standardized_path.parent.mkdir(parents=True, exist_ok=True)
+        # Discover tiles. raw.path may be a single file (M7 slice 1)
+        # or a staging directory (slice 2 multi-tile).
+        tiles = _collect_tile_paths(raw.path)
+        ctx.standardized_dir.mkdir(parents=True, exist_ok=True)
 
-        # rio-cogeo deflate profile = lossless, broad reader support.
-        # The COG output enables HTTP range reads + windowed access
-        # (``05_DATA_PIPELINE.md`` "Large-raster reading pattern"),
-        # which downstream zonal stats can exploit when the asset is
-        # remote.
+        if len(tiles) == 1:
+            cog_input = tiles[0]
+            stem = cog_input.stem
+            tile_inventory_count = 1
+        else:
+            # Mosaic into an intermediate file inside the
+            # standardized dir (deleted after cog_translate).
+            mosaic_tmp = ctx.standardized_dir / f"{raw.path.name}.mosaic_tmp.tif"
+            srcs = [rasterio.open(t) for t in tiles]
+            try:
+                mosaic_arr, mosaic_transform = rio_merge(srcs)
+                profile = srcs[0].profile.copy()
+                profile.update(
+                    driver="GTiff",
+                    height=mosaic_arr.shape[1],
+                    width=mosaic_arr.shape[2],
+                    transform=mosaic_transform,
+                )
+                with rasterio.open(mosaic_tmp, "w", **profile) as dst:
+                    dst.write(mosaic_arr)
+            finally:
+                for s in srcs:
+                    s.close()
+            cog_input = mosaic_tmp
+            stem = f"{raw.path.name}.mosaic"
+            tile_inventory_count = len(tiles)
+
+        standardized_path = ctx.standardized_dir / f"{stem}.cog.tif"
         cog_translate(
-            str(raw.path),
+            str(cog_input),
             str(standardized_path),
             cog_profiles.get("deflate"),
             in_memory=False,
             quiet=True,
         )
+        if cog_input != tiles[0] and cog_input.exists():
+            cog_input.unlink()
 
         with rasterio.open(standardized_path) as ds:
             crs = ds.crs.to_string() if ds.crs else None
@@ -275,6 +417,7 @@ class GhsPopLoader:
                 "width": ds.width,
                 "height": ds.height,
                 "dtype": str(ds.dtypes[0]),
+                "tile_count": tile_inventory_count,
             }
         return StandardizedAsset(
             path=standardized_path,
