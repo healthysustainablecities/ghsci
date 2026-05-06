@@ -137,7 +137,14 @@ class MemoryBackend:
     out per-project ports via ``open_project_backend(project_id)``.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, reconcile_orphaned_at_startup: bool = True) -> None:
+        """``reconcile_orphaned_at_startup`` (default True) gates the
+        per-project ingestion_run reconciliation that fires on first
+        ``open_project_backend``. Mirrors the same-named setting on
+        ``DeploymentConfig.executor`` so multi-worker / shared-
+        backend setups can opt out at both tiers (Codex M6 review
+        #10 caught the per-project tier still firing
+        unconditionally)."""
         self.project_config: Any = InMemoryProjectConfigRepository()
         self.run: Any = InMemoryRunRepository()
         self.task: Any = InMemoryTaskRepository()
@@ -145,6 +152,7 @@ class MemoryBackend:
         # migration 0002 for DuckDB; mirror the validation here).
         self.task._bind_runs(self.run)  # noqa: SLF001
         self._project_backends: dict[ProjectId, MemoryProjectBackend] = {}
+        self._reconcile_at_startup: bool = reconcile_orphaned_at_startup
 
     def open_project_backend(self, project_id: ProjectId) -> MemoryProjectBackend:
         """Return a project-scoped backend.
@@ -159,11 +167,13 @@ class MemoryBackend:
         if cached is not None:
             return cached
         backend = MemoryProjectBackend(project_id)
-        # Reconcile orphaned per-project ingestion_run rows on first
-        # open. Pairs with the global-tier reconciliation in
-        # ``api.app.create_app``: together they unblock re-applies
-        # after a process death mid-run. Idempotent.
-        backend.ingestion_run.reconcile_orphaned()
+        # Per-project ingestion_run reconciliation gated on the same
+        # ``reconcile_orphaned_at_startup`` knob the global tier
+        # uses. Codex M6 review #10 caught the per-project pass
+        # firing unconditionally — multi-worker deployments now
+        # opt out at both tiers consistently.
+        if self._reconcile_at_startup:
+            backend.ingestion_run.reconcile_orphaned()
         self._project_backends[project_id] = backend
         return backend
 
