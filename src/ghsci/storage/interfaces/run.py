@@ -72,6 +72,35 @@ class RunRepository(Protocol):
         """Create a ``pending`` run row and return it."""
         ...
 
+    def open_run_if_none_in_flight(
+        self,
+        *,
+        project_id: ProjectId,
+        config_snapshot_id: ConfigSnapshotId,
+        kind: RunKind,
+        intent_json: dict[str, Any],
+        scenario_id: ScenarioId | None,
+        created_by: str,
+        code_version: str,
+        trace_context: str | None = None,
+    ) -> tuple[RunRow, bool]:
+        """Atomic find-or-open keyed on ``(project_id, scenario_id)``.
+
+        Returns ``(row, was_opened)``:
+        - If no ``pending``/``running`` run exists for the project +
+          scenario: open a new ``pending`` row, ``was_opened=True``.
+        - Otherwise: return the existing in-flight row,
+          ``was_opened=False``.
+
+        The check + insert run inside one transaction (DuckDB) or
+        under one lock (memory) so concurrent ``POST /apply`` calls
+        cannot both observe "no in-flight" and both create new
+        runs. Codex M6 review #8 caught the prior find-then-open
+        sequence relying on single-process-single-event-loop
+        invariants that wouldn't hold under multi-worker uvicorn
+        or v2 PostgreSQL."""
+        ...
+
     def mark_run_running(self, run_id: RunId, *, started_at: datetime) -> RunRow: ...
 
     def complete_run(

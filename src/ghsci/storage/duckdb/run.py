@@ -109,6 +109,47 @@ class DuckdbRunRepository:
             raise NotFoundError(f"run {run_id} not found")
         return _row_from_tuple(row)
 
+    def open_run_if_none_in_flight(
+        self,
+        *,
+        project_id: ProjectId,
+        config_snapshot_id: ConfigSnapshotId,
+        kind: RunKind,
+        intent_json: dict[str, Any],
+        scenario_id: ScenarioId | None,
+        created_by: str,
+        code_version: str,
+        trace_context: str | None = None,
+    ) -> tuple[RunRow, bool]:
+        from ghsci.storage.duckdb.transactions import atomic
+
+        with atomic(self._con):
+            existing = self.find_in_flight(project_id, scenario_id)
+            if existing is not None:
+                return existing, False
+            run_id = uuid4()
+            now = datetime.now(UTC)
+            self._con.execute(
+                "INSERT INTO runs "
+                "(id, project_id, config_snapshot_id, kind, intent_json, "
+                " scenario_id, status, created_by, code_version, "
+                " trace_context, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)",
+                [
+                    run_id,
+                    project_id,
+                    config_snapshot_id,
+                    kind,
+                    json.dumps(intent_json),
+                    scenario_id,
+                    created_by,
+                    code_version,
+                    trace_context,
+                    now,
+                ],
+            )
+        return self.get(RunId(run_id)), True
+
     def find_in_flight(
         self, project_id: ProjectId, scenario_id: ScenarioId | None
     ) -> RunRow | None:
