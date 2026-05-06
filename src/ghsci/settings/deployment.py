@@ -34,16 +34,28 @@ class StorageSettings(BaseSettings):
     ``sources.population.params.source_path``). When set, the
     resolver rejects any source path that resolves outside this
     root, plus symlinks that point outside, plus paths exceeding
-    ``uploads_max_size_bytes``. When ``None`` (default for dev /
-    tests), no restriction is applied — caller has full filesystem
-    access. Production deployments MUST set this. Codex M6 review
-    #11 caught the unrestricted case as a server-side file read +
-    DoS surface."""
+    ``uploads_max_size_bytes``. When ``None`` (default), no
+    restriction is applied — caller has full filesystem access.
+
+    Production deployments (``create_app_from_deployment``) MUST
+    set this UNLESS ``allow_unrestricted_uploads=True`` is also
+    set explicitly. Codex M6 reviews #11 / #15 caught the
+    unrestricted default as a server-side file read + DoS surface;
+    the runtime now refuses to start an API process bound to a
+    deployment that hasn't made an explicit choice."""
 
     uploads_max_size_bytes: int = 1_073_741_824
     """1 GiB cap on each uploaded source file when ``uploads_dir``
     is set. Files larger than this are rejected by the resolver
     before any read happens."""
+
+    allow_unrestricted_uploads: bool = False
+    """Explicit operator opt-in to "no source-path sandbox" for
+    ``create_app_from_deployment``. Default False — the runtime
+    refuses to start unless ``uploads_dir`` is set. Set this to
+    ``True`` only for development setups where the API process
+    runs as a trusted local user and unsandboxed paths are
+    intentional."""
 
 
 class ExecutorSettings(BaseSettings):

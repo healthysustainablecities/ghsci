@@ -436,6 +436,12 @@ def test_create_app_from_deployment_honors_reconcile_at_startup_setting(
                 "data_dir": str(tmp_path),
                 "global_db_path": str(tmp_path / "g.duckdb"),
                 "project_db_dir": str(tmp_path / "p"),
+                # Production parity: when uploads_dir is unset the
+                # runtime would refuse to start. We don't need
+                # the sandbox here (this test seeds runs
+                # directly), so opt into unrestricted dev mode
+                # explicitly.
+                "allow_unrestricted_uploads": True,
             },
             "executor": {"reconcile_orphaned_at_startup": False},
         }
@@ -1091,6 +1097,10 @@ def test_rejected_apply_does_not_create_orphan_project_db(
                 "data_dir": str(tmp_path),
                 "global_db_path": str(tmp_path / "g.duckdb"),
                 "project_db_dir": str(tmp_path / "projects"),
+                # Explicit dev-mode opt-in — production deployments
+                # MUST set uploads_dir, but this test is verifying
+                # the orphan-DB property unrelated to the sandbox.
+                "allow_unrestricted_uploads": True,
             },
         }
     )
@@ -1174,6 +1184,10 @@ def test_uploads_dir_changed_content_does_not_replay_in_flight_run(
             # stays in-flight when we re-open the app for the
             # second post.
             "executor": {"reconcile_orphaned_at_startup": False},
+            # Production parity: when uploads_dir is unset the
+            # runtime would refuse to start. We don't need the
+            # sandbox here (this test seeds runs directly), so
+            # opt into unrestricted dev mode explicitly.
         }
     )
     app = create_app_from_deployment(deployment)
@@ -1233,6 +1247,119 @@ def test_uploads_dir_changed_content_does_not_replay_in_flight_run(
         assert (
             body["context"]["request_config_hash"]
             != body["context"]["in_flight_config_hash"]
+        )
+    finally:
+        app.state.backend.close()
+
+
+@pytest.mark.e2e
+def test_create_app_from_deployment_refuses_default_uploads(
+    tmp_path: Path,
+) -> None:
+    """Regression (Codex M6 review #15): default deployment with
+    no ``uploads_dir`` and no explicit
+    ``allow_unrestricted_uploads`` opt-in must FAIL at startup,
+    not silently expose unsandboxed source paths."""
+    from ghsci.api import create_app_from_deployment
+    from ghsci.settings import DeploymentConfig
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "g.duckdb"),
+                "project_db_dir": str(tmp_path / "p"),
+                # uploads_dir intentionally unset, allow flag default False
+            },
+        }
+    )
+    with pytest.raises(ValueError, match="uploads_dir is required"):
+        create_app_from_deployment(deployment)
+
+
+@pytest.mark.e2e
+def test_in_flight_replay_does_not_leak_staged_copies(tmp_path: Path) -> None:
+    """Regression (Codex M6 review #15): repeated POST /apply
+    against the same in-flight run must NOT pile staged copies
+    in ``staging_dir`` (one per retry would let a slow client
+    fill disk under normal retry behavior). The handler unlinks
+    the staged copy on the in-flight replay path before returning
+    the existing run."""
+    from datetime import UTC
+    from datetime import datetime as _dt
+
+    from ghsci.api import create_app_from_deployment
+    from ghsci.settings import DeploymentConfig
+    from ghsci.storage.ids import ProjectId
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    csv = uploads / "pop.csv"
+    csv.write_text("cell_record_ref,population\ncell_0_0,100\n")
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "g.duckdb"),
+                "project_db_dir": str(tmp_path / "p"),
+                "uploads_dir": str(uploads),
+            },
+            "executor": {"reconcile_orphaned_at_startup": False},
+        }
+    )
+    app = create_app_from_deployment(deployment)
+    try:
+        client = TestClient(app)
+        pid = str(uuid4())
+
+        # Drive the first apply to a known terminal state, then
+        # seed a fresh in-flight run so we have a stable target.
+        first = client.post(
+            f"/api/v1/projects/{pid}/apply",
+            json=_payload(csv),
+            headers={"Prefer": "wait=10"},
+        )
+        assert first.status_code == 202
+
+        backend = app.state.backend
+        project_pid = ProjectId(uuid4().__class__(pid))
+        snap = backend.project_config.list_snapshots(project_pid)[0]
+        import hashlib as _h
+
+        content_hash = _h.sha256(csv.read_bytes()).hexdigest()
+        identity = _h.sha256(f"{snap.config_hash}|{content_hash}".encode()).hexdigest()
+        seeded = backend.run.open_run(
+            project_id=project_pid,
+            config_snapshot_id=snap.id,
+            kind="apply",
+            intent_json={"source": "test", "identity_hash": identity},
+            scenario_id=None,
+            created_by="seed",
+            code_version="seed",
+        )
+        backend.run.mark_run_running(seeded.id, started_at=_dt.now(UTC))
+
+        # Count staged files BEFORE the retry burst.
+        staging_root = tmp_path / "staging"
+        staging_root.mkdir(exist_ok=True)
+        before = sorted(staging_root.iterdir())
+
+        # Issue 5 retries against the in-flight run. Each request
+        # restages the file (computes content hash) and returns
+        # the existing run. The staged copies should NOT pile up.
+        for _ in range(5):
+            r = client.post(f"/api/v1/projects/{pid}/apply", json=_payload(csv))
+            assert r.status_code == 202
+            assert r.json()["run_id"] == str(seeded.id)
+
+        after = sorted(staging_root.iterdir())
+        # Allow a small headroom for the first apply's staged
+        # file (which legitimately belongs to that run) — assert
+        # we didn't add 5 new stragglers.
+        assert len(after) - len(before) <= 1, (
+            f"in-flight replay leaked staged copies: before={len(before)} "
+            f"after={len(after)} ({[p.name for p in after]})"
         )
     finally:
         app.state.backend.close()
