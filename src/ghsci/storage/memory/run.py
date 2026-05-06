@@ -18,9 +18,13 @@ class InMemoryRunRepository:
         # Guards the find-then-insert critical section in
         # ``open_run_if_none_in_flight`` against concurrent callers
         # (e.g., asyncio threadpool dispatch + a request thread).
-        # The plain ``open_run`` path is unguarded because callers
-        # at that level have already done their own conflict check.
-        self._lock = threading.Lock()
+        # ``RLock`` (re-entrant) so backend-level composers like
+        # ``MemoryBackend.open_apply_atomic`` can hold the gate's
+        # lock and still call other repo methods on this same
+        # instance without deadlocking — Codex M6 review #24
+        # flagged the (theoretical) deadlock surface even though
+        # current callers don't actually re-enter.
+        self._lock = threading.RLock()
 
     def open_run(
         self,

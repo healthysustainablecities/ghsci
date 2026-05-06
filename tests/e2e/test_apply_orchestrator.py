@@ -1847,6 +1847,79 @@ def test_rejected_concurrent_apply_does_not_mutate_project_db(
 
 
 @pytest.mark.e2e
+def test_open_apply_atomic_winner_path_does_not_deadlock(
+    tmp_path: Path,
+) -> None:
+    """Regression (Codex M6 review #24): the winner path calls
+    ``self.run.open_run`` from inside ``self.run._lock``. With a
+    plain ``threading.Lock`` and any future re-entry on that lock
+    the call would block forever. ``RLock`` keeps the path safe
+    against drift.
+
+    Drive: call ``open_apply_atomic`` directly from the main
+    thread with a watchdog timer. If the call ever takes more
+    than a couple of seconds we fail loud rather than waiting
+    for the test runner timeout."""
+    import threading
+
+    from ghsci.settings import (
+        CountryReference,
+        CRSReference,
+        ProjectConfig,
+        ProjectSources,
+        RegionFromBounds,
+        SourceSelection,
+    )
+    from ghsci.storage.ids import ProjectId
+    from ghsci.storage.memory import MemoryBackend
+
+    backend = MemoryBackend()
+    project_pid = ProjectId(uuid4())
+    csv = tmp_path / "pop.csv"
+    csv.write_text("cell_record_ref,population\ncell_0_0,1\n")
+    cfg = ProjectConfig(
+        name="x",
+        codename="x",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="IT"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={"source_path": str(csv), "cell_size_deg": 0.1},
+            ),
+        ),
+    )
+    backend.project_config.save_intent(project_pid, cfg)
+
+    result: dict[str, object] = {}
+
+    def _winner_call() -> None:
+        run_row, snapshot, was_opened = backend.open_apply_atomic(
+            project_pid,
+            cfg,
+            intent_json={"source": "test", "identity_hash": "h"},
+            scenario_id=None,
+            created_by="test",
+            code_version="t",
+            trace_context=None,
+        )
+        result["was_opened"] = was_opened
+        result["run_id"] = run_row.id
+        result["snapshot_id"] = snapshot.id
+
+    t = threading.Thread(target=_winner_call)
+    t.start()
+    t.join(timeout=2.0)
+    assert not t.is_alive(), "open_apply_atomic deadlocked on the winner path"
+    assert result.get("was_opened") is True
+    assert result.get("run_id") is not None
+    assert result.get("snapshot_id") is not None
+
+
+@pytest.mark.e2e
 def test_rejected_concurrent_apply_does_not_persist_snapshot(
     client: TestClient, tmp_path: Path
 ) -> None:
