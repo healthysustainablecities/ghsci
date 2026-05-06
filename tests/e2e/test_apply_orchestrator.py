@@ -1495,6 +1495,72 @@ def test_uploads_dir_sandbox_rejects_symlinked_parent_directory(
 
 
 @pytest.mark.e2e
+def test_rejected_concurrent_apply_does_not_mutate_project_db(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Regression (Codex M6 review #20): a request that loses the
+    ``open_run_if_none_in_flight`` race must NOT have already
+    opened the project backend, synced the indicator catalog, or
+    upserted feature_type/data_source rows. Pre-fix, all three
+    happened BEFORE the atomic ownership gate, so a 409 reply
+    still left durable per-project state corresponding to no
+    accepted run."""
+    from datetime import UTC, datetime
+
+    from ghsci.storage.ids import ProjectId
+
+    backend = client.app.state.backend
+    pid = str(uuid4())
+    project_pid = ProjectId(uuid4().__class__(pid))
+    csv = _csv(tmp_path)
+
+    # First apply creates project + snapshot + a terminal run.
+    first = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(csv),
+        headers={"Prefer": "wait=10"},
+    )
+    assert first.status_code == 202
+    # The accepted apply legitimately opened the project backend.
+    assert project_pid in backend._project_backends
+    # Snapshot from the legitimate apply.
+    snap = backend.project_config.list_snapshots(project_pid)[0]
+
+    # Discard the cached project backend so we can prove the
+    # rejected request below does NOT recreate it.
+    del backend._project_backends[project_pid]
+
+    # Seed a NEW in-flight run with a DIFFERENT identity hash, so
+    # the next apply request loses the race AND gets a 409
+    # (different identity → conflict path, not replay).
+    seeded = backend.run.open_run(
+        project_id=project_pid,
+        config_snapshot_id=snap.id,
+        kind="apply",
+        intent_json={"source": "race", "identity_hash": "different-identity"},
+        scenario_id=None,
+        created_by="seed",
+        code_version="seed",
+    )
+    backend.run.mark_run_running(seeded.id, started_at=datetime.now(UTC))
+
+    # Second apply: same payload as the first, distinct identity
+    # from the seeded in-flight row → 409 in_flight_config_conflict.
+    response = client.post(f"/api/v1/projects/{pid}/apply", json=_payload(csv))
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "in_flight_config_conflict"
+
+    # The rejected request MUST NOT have opened the project backend
+    # (no indicator_catalog.sync, no feature_type upsert, no
+    # data_source register). Pre-fix, all three happened above the
+    # ownership gate.
+    assert project_pid not in backend._project_backends, (
+        "rejected concurrent apply opened the project backend, "
+        "leaking per-project mutations on the 409 path"
+    )
+
+
+@pytest.mark.e2e
 def test_in_flight_run_without_identity_hash_does_not_match(
     tmp_path: Path,
 ) -> None:
