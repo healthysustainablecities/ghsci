@@ -758,3 +758,117 @@ def test_standardize_raster_crs_match_passes_gate(
     raw = loader.fetch_raw(ctx)
     std = loader.standardize(ctx, raw)
     assert std.metadata_json["crs"] == "EPSG:4326"
+
+
+# ---- Slice 4: robustness gates -------------------------------------
+
+
+@pytest.mark.unit
+def test_to_curated_raster_empty_observations_does_not_trip_sum_gate(
+    tmp_path: Path,
+) -> None:
+    """All-nodata raster (project bbox over open ocean) → 0
+    observations. The sum-gate is skipped (the runner's
+    ``expected_min_observations=1`` catches the empty case);
+    ensures we don't double-fail or mis-attribute an empty-
+    observation run as a sum-gate violation."""
+    src_tif = tmp_path / "ocean.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.full((4, 4), -1, dtype="float32"),
+        nodata=-1,
+    )
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(src_tif)
+    ctx.raw_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    std = loader.standardize(ctx, raw)
+
+    ftype = FeatureTypeId(uuid4())
+    cells = [
+        _make_cell_feature(
+            (0.0, 0.0, 4.0, 4.0),
+            record_ref="ocean_cell",
+            feature_type_id=ftype,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+        ),
+    ]
+    grid_result = LoaderRunResult(
+        loader_cls=GhsPopLoader,
+        spec=GhsPopLoader.__loader_spec__,  # type: ignore[attr-defined]
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": cells, "observations": [], "relationships": []},
+    )
+
+    # MUST NOT raise — the runner's min_observations gate is
+    # responsible for the empty-result failure.
+    batch = loader.to_curated(ctx, std, {"grid_cells": grid_result})
+    assert batch.observations == []
+
+
+@pytest.mark.unit
+def test_to_curated_raster_zero_sum_aggregate_raises_value_out_of_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If the loader produces observations but their sum is non-
+    positive, ``ExpectationSuiteFailed`` fires with
+    ``error_code='value_out_of_range'``. Mirrors the legacy sanity
+    gate that exits when ``population_grid.pop_est.sum() <= 0``."""
+    from ghsci.loaders.builtins import population as pop_module
+    from ghsci.storage.errors import ExpectationSuiteFailed
+
+    # Default min is 0.0 (must be strictly positive). Synthesize an
+    # all-zero raster (valid pixels but value=0) so observations
+    # exist but their sum is exactly 0.
+    src_tif = tmp_path / "all_zero.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.zeros((4, 4), dtype="float32"),
+    )
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(src_tif)
+    ctx.raw_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    std = loader.standardize(ctx, raw)
+
+    ftype = FeatureTypeId(uuid4())
+    cells = [
+        _make_cell_feature(
+            (0.0, 0.0, 4.0, 4.0),
+            record_ref="zero",
+            feature_type_id=ftype,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+        ),
+    ]
+    grid_result = LoaderRunResult(
+        loader_cls=GhsPopLoader,
+        spec=GhsPopLoader.__loader_spec__,  # type: ignore[attr-defined]
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": cells, "observations": [], "relationships": []},
+    )
+
+    with pytest.raises(ExpectationSuiteFailed) as excinfo:
+        loader.to_curated(ctx, std, {"grid_cells": grid_result})
+    assert excinfo.value.context["error_code"] == "value_out_of_range"
+    assert excinfo.value.context["total_population"] == pytest.approx(0.0)
+    assert excinfo.value.context["expected_min_total_population"] == pytest.approx(0.0)
+    assert excinfo.value.context["observation_count"] == 1
+
+    # Disable the gate (negative threshold) and verify the same
+    # input now passes — proves the gate is configurable.
+    monkeypatch.setattr(
+        pop_module.GhsPopLoader,
+        "_expected_min_total_population",
+        staticmethod(lambda: -1.0),
+    )
+    batch = loader.to_curated(ctx, std, {"grid_cells": grid_result})
+    assert len(batch.observations) == 1
+    assert batch.observations[0].value_numeric == pytest.approx(0.0)
