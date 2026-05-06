@@ -321,14 +321,26 @@ async def apply(
             _cleanup_staged_copy()
             return _existing_run_response(existing, existing_snap)
 
-        # ---- Phase 3: persist intent + snapshot ----------------
-        # Static validation passed → safe to record the user's
-        # intent and create the snapshot row. Both are idempotent
-        # on hash.
-        repo.save_intent(project_pid, config)
-        snapshot = repo.create_snapshot(
-            project_pid, config, source="api", code_version=code_version()
-        )
+        # ---- Phase 3: ensure project + create snapshot ---------
+        # Snapshot creation requires the project row to exist (FK).
+        # For brand-new projects we insert via ``save_intent`` once;
+        # for existing projects we DO NOT call save_intent here —
+        # a race-loser whose request has different codename/name
+        # would otherwise drift the project's current intent before
+        # learning it lost the ownership gate. The full save_intent
+        # call is deferred to the winner branch below.
+        # (Codex M6 review #22.)
+        from ghsci.storage.interfaces.project_config import UnknownProjectError
+
+        try:
+            snapshot = repo.create_snapshot(
+                project_pid, config, source="api", code_version=code_version()
+            )
+        except UnknownProjectError:
+            repo.save_intent(project_pid, config)
+            snapshot = repo.create_snapshot(
+                project_pid, config, source="api", code_version=code_version()
+            )
 
         # ---- Phase 4: atomic ownership gate ---------------------
         # Open-or-find the apply run BEFORE any per-project DB
@@ -364,16 +376,18 @@ async def apply(
             _cleanup_staged_copy()
             return _existing_run_response(run_row, existing_snap)
 
-        # ---- Phase 5: open project backend + resolve args ------
+        # ---- Phase 5: persist intent + open project backend ----
         # was_opened=True: this request owns the new run. Only now
-        # do we touch the per-project DB (lazy creation, catalog
-        # sync, source-row upserts via resolve_apply_args). Codex
-        # M6 review #13's "orphan project DB" stays closed because
-        # the global ``projects`` row was set by save_intent above.
+        # do we touch the per-project DB AND persist the user's
+        # intent to the global project row. Persisting intent here
+        # (rather than in Phase 3) ensures race-losers cannot
+        # drift the project's current name/codename — Codex M6
+        # review #22.
         # If anything below fails before ``orch.prepare()`` (which
         # owns its own failure guard per review #7), we mark the
         # opened run failed inline so it doesn't strand pending.
         try:
+            repo.save_intent(project_pid, config)
             project_backend = backend.open_project_backend(project_pid)
             project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
             args = resolve_apply_args(
