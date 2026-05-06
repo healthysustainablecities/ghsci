@@ -82,6 +82,8 @@ def _md5_of_file(path: Path, *, chunk_size: int = 64 * 1024) -> str:
 def _resolve_auto_extract(
     aoi_bbox: tuple[float, float, float, float] | list[float],
     extract_source: str = "any",
+    *,
+    sidecar_timeout_seconds: float = 30.0,
 ) -> tuple[str, str, str]:
     """Resolve an AOI bbox to a downloadable PBF extract via
     QuackOSM's auto-region API + the upstream's MD5 sidecar.
@@ -93,9 +95,22 @@ def _resolve_auto_extract(
     Raises ``ValueError`` if no containing extract is found OR
     if the upstream provides neither MD5 nor ETag/Last-Modified.
 
+    Reproducibility note: when ``find_smallest_containing_extracts``
+    returns multiple candidates with similar IoU scores, the
+    ``[0]`` pick may vary across QuackOSM versions / index
+    refreshes, breaking the M6 idempotency contract. We log a
+    structured warning whenever ``len(extracts) > 1`` so
+    operators can see the ambiguous case. For
+    reproducibility-sensitive projects, set
+    ``osm_extract_source="Geofabrik"`` (NOT ``"any"``) to shrink
+    the candidate pool to a single deterministic provider.
+    (M8 slice 2 review #3.)
+
     Test seam: monkeypatch this function to return a synthetic
     triple. Production code calls QuackOSM + httpx directly.
     """
+    import logging
+
     import httpx
     import shapely.geometry
     from quackosm.osm_extracts import find_smallest_containing_extracts
@@ -109,11 +124,23 @@ def _resolve_auto_extract(
             f"OsmLoader: no extract source covers AOI bbox "
             f"{tuple(aoi_bbox)!r} from provider {extract_source!r}."
         )
+    if len(extracts) > 1:
+        logging.getLogger("ghsci.loaders.osm").warning(
+            "OsmLoader: %d candidate extracts cover AOI %r from %r; "
+            "picking %r. Reproducibility-sensitive projects should "
+            "narrow the provider via osm_extract_source.",
+            len(extracts),
+            tuple(aoi_bbox),
+            extract_source,
+            extracts[0].id,
+        )
     extract = extracts[0]
     url = extract.url
     md5_url = url + ".md5"
     try:
-        resp = httpx.get(md5_url, follow_redirects=True, timeout=30)
+        resp = httpx.get(
+            md5_url, follow_redirects=True, timeout=sidecar_timeout_seconds
+        )
     except httpx.HTTPError as exc:
         raise ValueError(
             f"OsmLoader: cannot reach MD5 sidecar at {md5_url} "
@@ -125,7 +152,7 @@ def _resolve_auto_extract(
         return extract.id, url, md5_hex
     # Fallback: HEAD the PBF for ETag / Last-Modified.
     try:
-        head = httpx.head(url, follow_redirects=True, timeout=30)
+        head = httpx.head(url, follow_redirects=True, timeout=sidecar_timeout_seconds)
     except httpx.HTTPError as exc:
         raise ValueError(
             f"OsmLoader: upstream {url} did not expose a .md5 "
@@ -190,11 +217,19 @@ class OsmLoaderParams(BaseModel):
     with MD5 sidecars we can verify against."""
 
     fetch_timeout_seconds: float = 600.0
-    """HTTP timeout for the auto-fetch download. Defaults to 10
-    minutes — small-country PBFs (Monaco-class) finish in
+    """HTTP timeout for the auto-fetch PBF download. Defaults to
+    10 minutes — small-country PBFs (Monaco-class) finish in
     seconds; metropolitan / sub-national extracts can take
     minutes on a slow link. Operators on faster networks can
     tighten."""
+
+    sidecar_timeout_seconds: float = 30.0
+    """HTTP timeout for the lightweight ``.md5`` sidecar GET +
+    HEAD fallback used by auto-fetch fingerprinting. Default
+    30s suits Geofabrik's CDN; raise if operating against a
+    slow upstream that occasionally throttles the sidecar
+    while keeping the main PBF stream healthy. (M8 slice 2
+    review #4.)"""
 
 
 class OsmExpectations(ExpectationSet):
@@ -278,7 +313,12 @@ class OsmLoader:
                 "requires params.aoi_bbox. Set source_path or aoi_bbox."
             )
         extract_source = params.get("osm_extract_source", "any")
-        extract_id, _url, upstream_md5 = _resolve_auto_extract(aoi_bbox, extract_source)
+        sidecar_timeout = float(params.get("sidecar_timeout_seconds", 30.0))
+        extract_id, _url, upstream_md5 = _resolve_auto_extract(
+            aoi_bbox,
+            extract_source,
+            sidecar_timeout_seconds=sidecar_timeout,
+        )
         material = f"{extract_id}|{upstream_md5}"
         return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
@@ -345,7 +385,9 @@ class OsmLoader:
 
         assert params.aoi_bbox is not None  # noqa: S101 — runtime-checked above
         extract_id, url, upstream_md5_or_etag = _resolve_auto_extract(
-            params.aoi_bbox, params.osm_extract_source
+            params.aoi_bbox,
+            params.osm_extract_source,
+            sidecar_timeout_seconds=params.sidecar_timeout_seconds,
         )
         # Local file name preserves the upstream's filename so
         # operator-eyeballing the staged Raw zone is intuitive.
@@ -384,11 +426,13 @@ class OsmLoader:
         ):
             actual_md5 = _md5_of_file(landing_pbf)
             if actual_md5.lower() != upstream_md5_or_etag.lower():
-                # Tear down the corrupt download and raise loud.
-                try:
-                    landing_pbf.parent.rmdir()
-                except OSError:
-                    pass
+                # Tear down the corrupt download via rmtree (NOT
+                # rmdir — the landing dir contains the just-
+                # downloaded file at this point, so rmdir would
+                # fail with ENOTEMPTY and silently leave the
+                # corrupted PBF behind for the next apply to
+                # cache-hit on). M8 slice 2 review #1.
+                shutil.rmtree(landing_pbf.parent, ignore_errors=True)
                 raise ValueError(
                     f"OsmLoader: downloaded PBF {landing_pbf!s} MD5 "
                     f"{actual_md5} does not match upstream "
