@@ -954,6 +954,155 @@ def test_dispatch_crash_marks_run_failed_does_not_strand(
 
 
 @pytest.mark.e2e
+def test_terminal_complete_run_failure_does_not_strand_run(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (Codex M6 review #22, finding 2): the terminal
+    ``complete_run`` + cleanup block sat outside the dispatch crash
+    guard. A repo-write failure on the FINAL state transition left
+    the run ``running`` forever, ``find_in_flight`` blocked future
+    applies, lineage was silent, and staged paths leaked.
+
+    Drive: monkeypatch ``RunRepository.complete_run`` to raise on
+    its first call (the terminal success write), succeed on retry
+    (the failed-state recovery write). Assert dispatch returns a
+    terminal row, not a stranded ``running`` row."""
+    from ghsci.indicators import indicator_registry
+    from ghsci.orchestration import Orchestrator, resolve_apply_args
+    from ghsci.settings import (
+        CountryReference,
+        CRSReference,
+        ProjectConfig,
+        ProjectSources,
+        RegionFromBounds,
+        SourceSelection,
+    )
+    from ghsci.storage.ids import ProjectId
+
+    backend = client.app.state.backend
+    project_pid = ProjectId(uuid4())
+    csv = _csv(tmp_path)
+
+    cfg = ProjectConfig(
+        name="x",
+        codename="x",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="IT"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={"source_path": str(csv), "cell_size_deg": 0.1},
+            ),
+        ),
+    )
+    backend.project_config.save_intent(project_pid, cfg)
+    snap = backend.project_config.create_snapshot(
+        project_pid, cfg, source="api", code_version="t"
+    )
+    project_backend = backend.open_project_backend(project_pid)
+    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    args = resolve_apply_args(cfg, project_backend)
+
+    real_complete_run = backend.run.complete_run
+    call_count = {"n": 0}
+
+    def _flaky_complete_run(run_id, **kwargs):  # type: ignore[no-untyped-def]
+        call_count["n"] += 1
+        if call_count["n"] == 1:
+            raise RuntimeError("simulated DB outage on terminal complete_run")
+        return real_complete_run(run_id, **kwargs)
+
+    monkeypatch.setattr(backend.run, "complete_run", _flaky_complete_run)
+
+    orch = Orchestrator(
+        global_backend=backend,
+        project_backend=project_backend,
+        project_id=project_pid,
+        config_snapshot_id=snap.id,
+        scratch_dir=tmp_path / "scratch",
+        code_version="t",
+        loader_classes=args.loader_classes,
+        indicator_slugs=args.indicator_slugs,
+        sources=args.sources,
+        params_by_role=args.params_by_role,
+    )
+    orch.prepare()
+    final = orch.dispatch()
+
+    # The first complete_run failed; the recovery write succeeded.
+    # The run reaches a terminal status, find_in_flight clears.
+    assert final.status in ("failed", "succeeded"), (
+        f"complete_run failure left run as {final.status!r}; "
+        "find_in_flight would block subsequent applies"
+    )
+    assert backend.run.find_in_flight(project_pid, scenario_id=None) is None
+
+
+@pytest.mark.e2e
+def test_rejected_concurrent_apply_does_not_drift_project_intent(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Regression (Codex M6 review #22, finding 1): a request that
+    loses the ownership gate must NOT have already rewritten the
+    project's saved intent (codename/name) before learning it
+    lost. Pre-fix, ``save_intent`` ran in Phase 3 (before the
+    atomic gate); a 409 reply could leave the project's current
+    intent reflecting the rejected config."""
+    from datetime import UTC, datetime
+
+    from ghsci.storage.ids import ProjectId
+
+    backend = client.app.state.backend
+    pid = str(uuid4())
+    project_pid = ProjectId(uuid4().__class__(pid))
+    csv = _csv(tmp_path)
+
+    # Establish project + a terminal run with the canonical config.
+    first = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(csv),
+        headers={"Prefer": "wait=10"},
+    )
+    assert first.status_code == 202
+    original = backend.project_config.get_project(project_pid)
+
+    # Seed a NEW in-flight run with an arbitrary identity (not
+    # matching anything the API would compute), so the next apply
+    # request loses on the ownership gate.
+    snap = backend.project_config.list_snapshots(project_pid)[0]
+    seeded = backend.run.open_run(
+        project_id=project_pid,
+        config_snapshot_id=snap.id,
+        kind="apply",
+        intent_json={"source": "race", "identity_hash": "sentinel-other"},
+        scenario_id=None,
+        created_by="seed",
+        code_version="seed",
+    )
+    backend.run.mark_run_running(seeded.id, started_at=datetime.now(UTC))
+
+    # Loser request: SAME project_id, DIFFERENT codename/name.
+    drifted_payload = _payload(csv)
+    drifted_payload["codename"] = "drifted-codename"
+    drifted_payload["name"] = "Drifted Name"
+    response = client.post(f"/api/v1/projects/{pid}/apply", json=drifted_payload)
+    assert response.status_code == 409, response.text
+
+    # The rejected request MUST NOT have rewritten codename/name.
+    after = backend.project_config.get_project(project_pid)
+    assert after.codename == original.codename, (
+        f"rejected concurrent apply drifted codename: "
+        f"{original.codename!r} -> {after.codename!r}"
+    )
+    assert after.name == original.name, (
+        f"rejected concurrent apply drifted name: {original.name!r} -> {after.name!r}"
+    )
+
+
+@pytest.mark.e2e
 def test_prepare_mark_running_failure_does_not_strand_run(
     client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

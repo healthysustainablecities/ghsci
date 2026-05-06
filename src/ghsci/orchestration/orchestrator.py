@@ -269,15 +269,68 @@ class Orchestrator:
             self._cleanup_terminal_paths()
             return crashed_row
 
-        result: RunRow = self._global.run.complete_run(
-            run_id,
-            status=terminal_status,
-            completed_at=datetime.now(UTC),
-        )
-        self._publish_run_status(run_id, terminal_status)
-        self._emit_lineage(event_type_for_status(terminal_status), run_id)
+        # Codex M6 review #22: the terminal complete_run + cleanup
+        # block sat outside the dispatch crash guard. A failure on
+        # the final repo write left the run ``running``, lineage
+        # silent, and staged paths leaked. Wrap the same way the
+        # crash branch does so any failure here still leaves the
+        # run terminal and cleans up best-effort.
+        try:
+            result: RunRow = self._global.run.complete_run(
+                run_id,
+                status=terminal_status,
+                completed_at=datetime.now(UTC),
+            )
+        except Exception as exc:
+            _log.exception(
+                "complete_run failed for run %s after terminal dispatch; "
+                "marking failed best-effort",
+                run_id,
+            )
+            try:
+                self._global.run.complete_run(
+                    run_id,
+                    status="failed",
+                    completed_at=datetime.now(UTC),
+                    error=f"complete_run failed: {type(exc).__name__}: {exc}",
+                )
+            except Exception:
+                _log.exception(
+                    "second complete_run also failed for run %s; the row "
+                    "may stay non-terminal until startup reconciliation",
+                    run_id,
+                )
+            try:
+                self._publish_run_status(run_id, "failed")
+            except Exception:
+                _log.debug(
+                    "publish_run_status post complete_run failure", exc_info=True
+                )
+            try:
+                self._emit_lineage("FAIL", run_id)
+            except Exception:
+                _log.debug("lineage emission post complete_run failure", exc_info=True)
+            if self._bus is not None:
+                try:
+                    self._bus.clear_cancellation(run_id)
+                except Exception:
+                    _log.debug("clear_cancellation failed", exc_info=True)
+            self._cleanup_terminal_paths()
+            return self._global.run.get(run_id)
+
+        try:
+            self._publish_run_status(run_id, terminal_status)
+        except Exception:
+            _log.debug("publish_run_status failed", exc_info=True)
+        try:
+            self._emit_lineage(event_type_for_status(terminal_status), run_id)
+        except Exception:
+            _log.debug("lineage emission failed", exc_info=True)
         if self._bus is not None:
-            self._bus.clear_cancellation(run_id)
+            try:
+                self._bus.clear_cancellation(run_id)
+            except Exception:
+                _log.debug("clear_cancellation failed", exc_info=True)
         self._cleanup_terminal_paths()
         return result
 
