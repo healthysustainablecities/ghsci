@@ -117,6 +117,38 @@ class DuckdbFeatureRepository:
 
         with atomic(self._con):
             for write in writes:
+                # Codex M6 review #28: before retire-then-insert,
+                # check if an existing current row already matches
+                # this write's content (same identity tuple AND
+                # same geometry/attrs/type/name). If so, leave it
+                # alone — no retire, no insert, preserve the
+                # existing feature_id. This makes re-applies of
+                # unchanged content stable for downstream consumers
+                # (notably scenarios that reference baseline
+                # features by ``target_feature_id``).
+                existing = self._con.execute(
+                    "SELECT id, type_slug, name, attributes_json, "
+                    "ST_AsHEXWKB(geometry) "
+                    "FROM curated.feature "
+                    "WHERE feature_type_id = ? AND source_id = ? "
+                    "AND source_record_ref = ? AND is_current = TRUE",
+                    [
+                        str(write.feature_type_id),
+                        str(write.source_id),
+                        write.source_record_ref,
+                    ],
+                ).fetchone()
+                new_attrs = write.attributes_json or {}
+                if (
+                    existing is not None
+                    and existing[1] == write.type_slug
+                    and existing[2] == write.name
+                    and json.loads(existing[3] or "{}") == new_attrs
+                    and (existing[4] or "").upper() == write.geometry_wkb_hex.upper()
+                ):
+                    new_ids.append(str(existing[0]))
+                    continue
+
                 # Retire any existing current row with this identity tuple.
                 self._con.execute(
                     "UPDATE curated.feature SET valid_to = ?, is_current = FALSE "

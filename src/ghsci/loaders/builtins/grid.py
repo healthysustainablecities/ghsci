@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_DNS, UUID, uuid5
 
 import shapely.geometry  # type: ignore[import-untyped]
 import shapely.wkb  # type: ignore[import-untyped]
@@ -121,7 +121,21 @@ class GridLoader:
         for index_x, index_y, cell_polygon in _walk_grid(
             region_polygon, params.cell_size_deg
         ):
-            cell_id = FeatureId(uuid4())
+            # Codex M6 review #28: deterministic feature IDs so
+            # re-applies of the same config produce the same ids.
+            # Pairs with bulk_insert_features's content-equality
+            # no-op: same id + same content → no churn → scenarios
+            # that reference baseline cells by feature_id stay valid.
+            cell_record_ref_for_id = (
+                f"{params.source_record_ref_prefix}_{index_x}_{index_y}"
+            )
+            cell_id = FeatureId(
+                uuid5(
+                    NAMESPACE_DNS,
+                    f"ghsci.feature|{feature_type_id}|"
+                    f"{ctx.source_id}|{cell_record_ref_for_id}",
+                )
+            )
             wkb_hex = shapely.wkb.dumps(cell_polygon).hex().upper()
             cell_record_ref = f"{params.source_record_ref_prefix}_{index_x}_{index_y}"
             cells.append(

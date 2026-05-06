@@ -493,6 +493,61 @@ def test_changed_csv_bytes_at_same_path_create_distinct_ingestion_runs(
 
 
 @pytest.mark.e2e
+def test_re_apply_preserves_feature_ids_for_scenario_stability(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Regression (Codex M6 review #28): re-applying the same
+    config used to generate fresh ``feature_id`` values for every
+    cell, breaking scenarios that reference baseline features by
+    ``target_feature_id``. The fix:
+
+    1. Loaders that pre-allocate ids (GridLoader) use ``uuid5``
+       over the identity tuple (feature_type, source, record_ref)
+       so the SAME logical row gets the SAME id across applies.
+    2. ``bulk_insert_features`` no-ops when an existing current
+       row already matches the write's content, preserving the
+       prior id for loaders that don't pre-allocate ids
+       (RegionLoader).
+    """
+    from ghsci.storage.ids import ProjectId
+
+    backend = client.app.state.backend
+    pid = str(uuid4())
+    project_pid = ProjectId(uuid4().__class__(pid))
+    csv = _csv(tmp_path)
+
+    a = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(csv),
+        headers={"Prefer": "wait=10"},
+    )
+    assert a.status_code == 202
+    pb = backend.open_project_backend(project_pid)
+    ids_a = {
+        (f.type_slug, f.source_record_ref): f.id
+        for f in pb.feature.list_current_features()
+    }
+    assert len(ids_a) >= 5
+
+    b = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        json=_payload(csv),
+        headers={"Prefer": "wait=10"},
+    )
+    assert b.status_code == 202
+    assert b.json()["status"] == "succeeded"
+    ids_b = {
+        (f.type_slug, f.source_record_ref): f.id
+        for f in pb.feature.list_current_features()
+    }
+
+    assert ids_b == ids_a, (
+        "re-apply changed feature_ids — scenarios pointing at "
+        f"baseline features would break.\nbefore={ids_a}\nafter={ids_b}"
+    )
+
+
+@pytest.mark.e2e
 def test_uploads_dir_reuse_uses_same_ingestion_run_id_across_applies(
     tmp_path: Path,
 ) -> None:
