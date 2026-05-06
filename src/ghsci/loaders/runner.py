@@ -352,8 +352,18 @@ class LoaderRunner:
         non-JSON types (Path, UUID, tuple) round-trip stably. The
         runner already ran ``_validate_params`` (Pydantic
         round-trip) before this point, so ``params`` is the
-        canonical model_dump form."""
-        params_canon = json.dumps(params, sort_keys=True, default=str)
+        canonical model_dump form.
+
+        ``source_path`` is excluded from the hash because the API
+        stages every uploaded file into a fresh temp path per
+        request (TOCTOU defense), so identical applies of the same
+        bytes would otherwise get distinct keys and never reuse
+        the prior succeeded ingestion_run. Logical content identity
+        is already covered by ``source_content_sha256``; the staged
+        path is purely an execution/read detail. (Codex M6 review
+        #18.)"""
+        params_for_key = {k: v for k, v in params.items() if k != "source_path"}
+        params_canon = json.dumps(params_for_key, sort_keys=True, default=str)
         material = "|".join(
             [
                 str(self._project_id),
