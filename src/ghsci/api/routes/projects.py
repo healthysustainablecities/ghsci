@@ -330,28 +330,13 @@ async def apply(
             project_pid, config, source="api", code_version=code_version()
         )
 
-        # ---- Phase 4: open project backend + resolve args ------
-        # Per-project DB is created lazily here, AFTER the global
-        # ``projects`` row exists (set by save_intent above). This
-        # closes Codex M6 review #13's "orphan project DB" finding:
-        # a request with a random UUID + bad config used to migrate
-        # a per-project DB without ever creating the project row.
-        project_backend = backend.open_project_backend(project_pid)
-        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-        args = resolve_apply_args(
-            config,
-            project_backend,
-            uploads_dir=uploads_dir,
-            uploads_max_size_bytes=uploads_max,
-            staging_dir=staging_dir,
-            canonical_pop_params=canonical_pop_params,
-        )
-
-        # Atomic find-or-open. Repo transaction (DuckDB) / lock
-        # (memory) makes the check + insert one critical section.
-        # If a concurrent applier raced between Phase-1's
-        # ``find_in_flight`` and here, ``was_opened`` will be False
-        # and we recheck the hash on the fly.
+        # ---- Phase 4: atomic ownership gate ---------------------
+        # Open-or-find the apply run BEFORE any per-project DB
+        # mutations. If a concurrent applier already owns this
+        # project, ``was_opened`` returns False and we exit
+        # without touching the per-project catalog/feature/source
+        # tables — the rejected path leaves zero durable state on
+        # the project DB. (Codex M6 review #20.)
         run_row, was_opened = backend.run.open_run_if_none_in_flight(
             project_id=project_pid,
             config_snapshot_id=snapshot.id,
@@ -379,7 +364,41 @@ async def apply(
             _cleanup_staged_copy()
             return _existing_run_response(run_row, existing_snap)
 
-        # was_opened=True: this request owns the new run.
+        # ---- Phase 5: open project backend + resolve args ------
+        # was_opened=True: this request owns the new run. Only now
+        # do we touch the per-project DB (lazy creation, catalog
+        # sync, source-row upserts via resolve_apply_args). Codex
+        # M6 review #13's "orphan project DB" stays closed because
+        # the global ``projects`` row was set by save_intent above.
+        # If anything below fails before ``orch.prepare()`` (which
+        # owns its own failure guard per review #7), we mark the
+        # opened run failed inline so it doesn't strand pending.
+        try:
+            project_backend = backend.open_project_backend(project_pid)
+            project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+            args = resolve_apply_args(
+                config,
+                project_backend,
+                uploads_dir=uploads_dir,
+                uploads_max_size_bytes=uploads_max,
+                staging_dir=staging_dir,
+                canonical_pop_params=canonical_pop_params,
+            )
+        except Exception as exc:
+            from datetime import UTC
+            from datetime import datetime as _dt
+
+            try:
+                backend.run.complete_run(
+                    run_row.id,
+                    status="failed",
+                    completed_at=_dt.now(UTC),
+                    error=f"phase5_setup: {type(exc).__name__}: {exc}",
+                )
+            except Exception:
+                pass
+            _cleanup_staged_copy()
+            raise
         # The orchestrator owns the staged file from this point —
         # it will unlink it when the run reaches terminal status,
         # closing the leak path that Codex M6 review #16 caught.
