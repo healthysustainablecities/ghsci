@@ -490,3 +490,74 @@ def test_changed_csv_bytes_at_same_path_create_distinct_ingestion_runs(
         "CSV content at the same source_path — source_fingerprint not "
         "in the idempotency key"
     )
+
+
+@pytest.mark.e2e
+def test_uploads_dir_reuse_uses_same_ingestion_run_id_across_applies(
+    tmp_path: Path,
+) -> None:
+    """Regression (Codex M6 review #18): under production
+    ``uploads_dir`` the API stages every uploaded file into a fresh
+    temp path per request. The idempotency key must NOT include
+    that staged path or identical applies of unchanged bytes would
+    create distinct ingestion_run rows on every retry, defeating the
+    reuse contract this whole subsystem rests on. Logical content
+    identity is covered by ``source_content_sha256``."""
+    from ghsci.api import create_app_from_deployment
+    from ghsci.settings import DeploymentConfig
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    csv = uploads / "pop.csv"
+    csv.write_text(
+        "cell_record_ref,population\n"
+        "cell_0_0,100\ncell_0_1,200\ncell_1_0,300\ncell_1_1,400\n"
+    )
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "g.duckdb"),
+                "project_db_dir": str(tmp_path / "p"),
+                "uploads_dir": str(uploads),
+            },
+        }
+    )
+    app = create_app_from_deployment(deployment)
+    try:
+        client = TestClient(app)
+        pid = str(uuid4())
+        a = client.post(
+            f"/api/v1/projects/{pid}/apply",
+            json=_payload(csv),
+            headers={"Prefer": "wait=10"},
+        )
+        assert a.status_code == 202, a.text
+        assert a.json()["status"] == "succeeded"
+        run_a = a.json()["run_id"]
+
+        b = client.post(
+            f"/api/v1/projects/{pid}/apply",
+            json=_payload(csv),
+            headers={"Prefer": "wait=10"},
+        )
+        assert b.status_code == 202, b.text
+        assert b.json()["status"] == "succeeded"
+        run_b = b.json()["run_id"]
+        assert run_b != run_a
+
+        tasks_a = client.get(f"/api/v1/runs/{run_a}/tasks").json()["items"]
+        tasks_b = client.get(f"/api/v1/runs/{run_b}/tasks").json()["items"]
+        by_node_a = {t["node_ref"]: t for t in tasks_a if t["kind"] == "loader_step"}
+        by_node_b = {t["node_ref"]: t for t in tasks_b if t["kind"] == "loader_step"}
+        for node_ref, task_a in by_node_a.items():
+            task_b = by_node_b[node_ref]
+            assert task_a["ingestion_run_id"] is not None
+            assert task_a["ingestion_run_id"] == task_b["ingestion_run_id"], (
+                f"loader {node_ref} did not reuse the prior ingestion_run "
+                f"under uploads_dir staging "
+                f"({task_a['ingestion_run_id']} vs {task_b['ingestion_run_id']})"
+            )
+    finally:
+        app.state.backend.close()
