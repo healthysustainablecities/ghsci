@@ -324,42 +324,60 @@ class GhsPopLoader:
         # bytes through (a) a per-tile sha256 hasher AND (b) a
         # parallel write to the staging file in 64 KiB chunks. The
         # set sha is then composed from the per-tile shas without
-        # re-reading. Pre-fix this method called _hash_tile_set
-        # (reads all tiles), then re-hashed each tile inline to
-        # build the inventory — three full sequential reads per
-        # ingest on multi-GB GHS-POP tile sets.
+        # re-reading. Pre-fix (M5/M6) this method called
+        # _hash_tile_set (reads all tiles), then re-hashed each tile
+        # inline to build the inventory — three full sequential
+        # reads per ingest on multi-GB GHS-POP tile sets.
         # (M7 review round 6 #B1.)
+        #
+        # Staging-directory hardening (M7 review round 7):
+        # - Per-ingestion-run staging dir name so two concurrent
+        #   applies on the same project don't clobber each other's
+        #   partial writes (the v1 single-writer-per-project rule
+        #   gives belt-and-suspenders here).
+        # - try/finally wraps the read-write pipeline so a mid-
+        #   stream failure (ENOSPC, IOError) doesn't leak a
+        #   partially-staged tile that future runs would silently
+        #   include in their hash + mosaic.
+        # - shutil.move (not Path.rename) for the final placement so
+        #   raw_dir on a different filesystem mount than the source
+        #   tiles falls back to copy+delete instead of raising
+        #   EXDEV.
         tiles = _collect_tile_paths(src)
         per_tile_sha: list[tuple[str, str]] = []
-        set_sha_temp_dir = ctx.raw_dir / ".staging_tmp"
+        set_sha_temp_dir = ctx.raw_dir / f".staging_tmp_{ctx.ingestion_run_id}"
         set_sha_temp_dir.mkdir(parents=True, exist_ok=True)
-        for tile in tiles:
-            tmp_target = set_sha_temp_dir / tile.name
-            digest = hashlib.sha256()
-            with tile.open("rb") as fp_in, tmp_target.open("wb") as fp_out:
-                while True:
-                    chunk = fp_in.read(64 * 1024)
-                    if not chunk:
-                        break
-                    digest.update(chunk)
-                    fp_out.write(chunk)
-            per_tile_sha.append((tile.name, digest.hexdigest()))
-        set_sha = hashlib.sha256(
-            "\n".join(f"{n}\t{h}" for n, h in per_tile_sha).encode("utf-8")
-        ).hexdigest()
-        # Move the staged tiles to their content-addressed home now
-        # that we know the set sha. If the destination already
-        # exists (re-fetch of identical bytes), drop the staged
-        # copies to avoid disk waste.
-        landing_dir = ctx.raw_dir / set_sha[:8]
-        if landing_dir.exists():
+        try:
             for tile in tiles:
-                staged = set_sha_temp_dir / tile.name
-                if staged.exists():
-                    staged.unlink()
-            set_sha_temp_dir.rmdir()
-        else:
-            set_sha_temp_dir.rename(landing_dir)
+                tmp_target = set_sha_temp_dir / tile.name
+                digest = hashlib.sha256()
+                with tile.open("rb") as fp_in, tmp_target.open("wb") as fp_out:
+                    while True:
+                        chunk = fp_in.read(64 * 1024)
+                        if not chunk:
+                            break
+                        digest.update(chunk)
+                        fp_out.write(chunk)
+                per_tile_sha.append((tile.name, digest.hexdigest()))
+            set_sha = hashlib.sha256(
+                "\n".join(f"{n}\t{h}" for n, h in per_tile_sha).encode("utf-8")
+            ).hexdigest()
+            landing_dir = ctx.raw_dir / set_sha[:8]
+            if landing_dir.exists():
+                # Identical content already staged from a prior run;
+                # drop the duplicate writes to save disk.
+                shutil.rmtree(set_sha_temp_dir)
+            else:
+                # ``shutil.move`` is cross-filesystem safe: falls
+                # back to copy+delete on EXDEV. Path.rename would
+                # raise OSError(18) and strand the staging dir.
+                shutil.move(str(set_sha_temp_dir), str(landing_dir))
+        except Exception:
+            # Mid-stream failure: tear down the partial staging
+            # dir so the next run doesn't ingest a half-written
+            # tile under the wrong sha.
+            shutil.rmtree(set_sha_temp_dir, ignore_errors=True)
+            raise
         tile_inventory: list[dict[str, str]] = [
             {"name": name, "sha256": sha} for name, sha in per_tile_sha
         ]
