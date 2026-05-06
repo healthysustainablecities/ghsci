@@ -216,6 +216,14 @@ class GhsPopExpectations(ExpectationSet):
     expected_min_observations: int = 1
     expected_source_crs: str | None = None
 
+    expected_min_total_population: float = 0.0
+    """Reject runs whose summed ``population_total`` observations
+    are not strictly greater than this value. Default ``0.0`` means
+    "the run must produce a positive aggregate" (legacy
+    ``_04_create_population_grid.py:148-154`` sanity gate). Set to a
+    higher floor for projects with known-large populations to
+    catch silently-degraded data; set negative to disable."""
+
 
 @source_loader(
     provider="GHS-POP",
@@ -623,6 +631,7 @@ class GhsPopLoader:
         )
 
         observations: list[ObservationWrite] = []
+        total_population = 0.0
         for cell, (_, row) in zip(cells, results.iterrows(), strict=True):
             pixel_count = float(row.get("count", 0) or 0)
             # All-nodata or zero-coverage cell → emit nothing. Per
@@ -630,6 +639,7 @@ class GhsPopLoader:
             if pixel_count == 0:
                 continue
             value = float(row.get("sum", 0.0) or 0.0)
+            total_population += value
             observations.append(
                 ObservationWrite(
                     feature_id=cell.id,
@@ -649,7 +659,43 @@ class GhsPopLoader:
                 )
             )
 
+        # Aggregate sanity gate (M7 slice 4). Mirrors the legacy
+        # _04_create_population_grid.py:148-154 check: if the run
+        # produced observations but their sum is non-positive, the
+        # data is likely corrupted (e.g. all-zero pixel values) and
+        # downstream indicators would silently divide by zero. Fail
+        # loud here. The empty-observations case is caught by the
+        # runner's expected_min_observations gate; this complements
+        # it for non-empty-but-zero-sum runs.
+        if observations:
+            min_total = self._expected_min_total_population()
+            if total_population <= min_total:
+                from ghsci.storage.errors import ExpectationSuiteFailed
+
+                raise ExpectationSuiteFailed(
+                    f"GhsPopLoader: total population aggregate "
+                    f"{total_population!r} <= expected_min_total_population "
+                    f"{min_total!r}; refusing to commit a run with "
+                    "non-positive aggregate (likely corrupted source).",
+                    context={
+                        "error_code": "value_out_of_range",
+                        "total_population": total_population,
+                        "expected_min_total_population": min_total,
+                        "observation_count": len(observations),
+                        "ingestion_run_id": str(ctx.ingestion_run_id),
+                    },
+                )
+
         return CuratedWriteBatch(observations=observations)
+
+    @staticmethod
+    def _expected_min_total_population() -> float:
+        """Read the loader's declared expectation. Test seam mirroring
+        ``_expected_source_crs`` (slice 3)."""
+        try:
+            return GhsPopExpectations().expected_min_total_population
+        except Exception:
+            return 0.0
 
 
 # Silence "unused" lint for IDs imported only for re-export
