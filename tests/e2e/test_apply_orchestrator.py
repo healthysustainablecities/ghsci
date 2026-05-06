@@ -490,6 +490,98 @@ def test_create_app_from_deployment_honors_reconcile_at_startup_setting(
 
 
 @pytest.mark.e2e
+def test_prepare_marks_run_failed_when_bulk_insert_tasks_raises(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (Codex M6 review #7): if ANY preparation step
+    after ``open_run`` raises (DAG construction, task persistence,
+    scratch mkdir), the durable run row must be marked ``failed``
+    before the exception propagates. Otherwise the run stays
+    ``pending``, ``find_in_flight`` blocks subsequent applies, and
+    recovery requires a process restart's reconciliation pass.
+
+    This test forces ``bulk_insert_tasks`` to raise — covering the
+    DAG-then-persist failure mode that the earlier mkdir-only
+    guard didn't address."""
+    from ghsci.indicators import indicator_registry
+    from ghsci.orchestration import Orchestrator, resolve_apply_args
+    from ghsci.settings import (
+        CountryReference,
+        CRSReference,
+        ProjectConfig,
+        ProjectSources,
+        RegionFromBounds,
+        SourceSelection,
+    )
+    from ghsci.storage.ids import ProjectId
+
+    backend = client.app.state.backend
+    project_pid = ProjectId(uuid4())
+    csv = _csv(tmp_path)
+
+    cfg = ProjectConfig(
+        name="x",
+        codename="x",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="IT"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={"source_path": str(csv), "cell_size_deg": 0.1},
+            ),
+        ),
+    )
+    backend.project_config.save_intent(project_pid, cfg)
+    snap = backend.project_config.create_snapshot(
+        project_pid, cfg, source="api", code_version="t"
+    )
+    project_backend = backend.open_project_backend(project_pid)
+    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    args = resolve_apply_args(cfg, project_backend)
+
+    # Inject a failure in bulk_insert_tasks AFTER open_run runs.
+    original = backend.task.bulk_insert_tasks
+
+    def _exploding_insert(_tasks):  # type: ignore[no-untyped-def]
+        raise RuntimeError("simulated DB outage during task persistence")
+
+    monkeypatch.setattr(backend.task, "bulk_insert_tasks", _exploding_insert)
+
+    orch = Orchestrator(
+        global_backend=backend,
+        project_backend=project_backend,
+        project_id=project_pid,
+        config_snapshot_id=snap.id,
+        scratch_dir=tmp_path / "scratch",
+        code_version="t",
+        loader_classes=args.loader_classes,
+        indicator_slugs=args.indicator_slugs,
+        sources=args.sources,
+        params_by_role=args.params_by_role,
+    )
+
+    with pytest.raises(RuntimeError, match="simulated DB outage"):
+        orch.prepare()
+
+    # Restore so we can read run state cleanly.
+    monkeypatch.setattr(backend.task, "bulk_insert_tasks", original)
+
+    runs = backend.run.list_for_project(project_pid)
+    assert runs, "open_run should have written a row before the failure"
+    failed = runs[0]
+    assert failed.status == "failed", (
+        f"expected status='failed', got {failed.status!r} — prepare() "
+        "left a non-terminal run after a post-open failure"
+    )
+    assert "simulated DB outage" in (failed.error or "")
+    # ``find_in_flight`` must NOT see this run anymore.
+    assert backend.run.find_in_flight(project_pid, scenario_id=None) is None
+
+
+@pytest.mark.e2e
 def test_prepare_marks_run_failed_when_scratch_mkdir_raises(
     client: TestClient, tmp_path: Path
 ) -> None:
@@ -575,7 +667,10 @@ def test_prepare_marks_run_failed_when_scratch_mkdir_raises(
         f"expected run status='failed', got {failed_run.status!r} — "
         "prepare() left a strand-able non-terminal run"
     )
-    assert "scratch_dir" in (failed_run.error or "")
+    # Error message wraps the underlying OSError under the unified
+    # "prepare failed:" prefix (review #7's broader guard).
+    assert "prepare failed" in (failed_run.error or "")
+    assert "NotADirectoryError" in (failed_run.error or "")
 
 
 @pytest.mark.e2e

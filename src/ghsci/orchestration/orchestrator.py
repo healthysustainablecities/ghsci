@@ -146,32 +146,34 @@ class Orchestrator:
             trace_context=self._trace_context,
         )
 
-        plan = build_apply_dag(
-            run_id=run_row.id,
-            loader_classes=self._loader_classes,
-            indicator_slugs=self._indicator_slugs,
-        )
-        self._global.task.bulk_insert_tasks(plan.tasks)
-
-        # Materialize the per-run scratch subdirectory BEFORE
-        # transitioning the run to ``running``. If mkdir fails (full
-        # disk, bad permissions, deployment misconfiguration), we
-        # mark the still-pending run failed and re-raise — otherwise
-        # the run would sit ``pending`` forever, blocking subsequent
-        # applies via ``find_in_flight`` until startup reconciliation
-        # orphaned it. (Codex M6 review #6 caught the strand.)
-        scratch_dir = self._scratch_root / str(run_row.id)
+        # All preparation steps after ``open_run`` are guarded — any
+        # exception (DAG cycle, FK validation failure, scratch mkdir
+        # error, ANY unanticipated error) must mark the durable run
+        # ``failed`` before propagating. Otherwise the row sits
+        # ``pending``, ``find_in_flight`` keeps treating it as
+        # active, and subsequent applies are blocked until process
+        # restart reconciliation. Codex M6 reviews #6 (mkdir) and #7
+        # (DAG/task persistence) flagged narrower variants of this
+        # invariant; the unified guard closes both.
         try:
+            plan = build_apply_dag(
+                run_id=run_row.id,
+                loader_classes=self._loader_classes,
+                indicator_slugs=self._indicator_slugs,
+            )
+            self._global.task.bulk_insert_tasks(plan.tasks)
+
+            scratch_dir = self._scratch_root / str(run_row.id)
             scratch_dir.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
+            self._scratch_dir = scratch_dir
+        except Exception as exc:
             self._global.run.complete_run(
                 run_row.id,
                 status="failed",
                 completed_at=datetime.now(UTC),
-                error=f"scratch_dir mkdir failed: {exc}",
+                error=f"prepare failed: {type(exc).__name__}: {exc}",
             )
             raise
-        self._scratch_dir = scratch_dir
 
         running_row: RunRow = self._global.run.mark_run_running(
             run_row.id, started_at=datetime.now(UTC)
