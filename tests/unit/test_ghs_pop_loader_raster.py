@@ -1327,3 +1327,42 @@ def test_expected_source_crs_wraps_misconfigured_expectation_set(
         loader.standardize(ctx, raw)
     assert excinfo.value.context["error_code"] == "loader_specific"
     assert excinfo.value.context["site"] == "_expected_source_crs"
+
+
+@pytest.mark.unit
+def test_standardize_raster_rejects_crs_less_tile_set(tmp_path: Path) -> None:
+    """Regression (M7 review round 5 #B1): a tile set with no CRS
+    metadata at all (every tile's ``ds.crs`` is None) used to
+    silently pass the heterogeneous-CRS gate because
+    ``_crs_equals(None, None)`` returns True. The gate now
+    rejects up-front."""
+    from ghsci.storage.errors import ExpectationSuiteFailed
+
+    tiles_dir = tmp_path / "tiles"
+    tiles_dir.mkdir()
+    # Write GeoTIFFs WITHOUT CRS metadata.
+    for name, origin_x in (("left.tif", 0.0), ("right.tif", 2.0)):
+        path = tiles_dir / name
+        with rasterio.open(
+            path,
+            "w",
+            driver="GTiff",
+            height=2,
+            width=2,
+            count=1,
+            dtype="float32",
+            transform=from_origin(origin_x, 2.0, 1.0, 1.0),
+            # crs deliberately omitted
+        ) as dst:
+            dst.write(np.ones((2, 2), dtype="float32"), 1)
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(tiles_dir)
+    ctx.raw_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    with pytest.raises(ExpectationSuiteFailed) as excinfo:
+        loader.standardize(ctx, raw)
+    assert excinfo.value.context["error_code"] == "crs_mismatch"
+    assert excinfo.value.context["reference_tile"] == "left.tif"
+    assert "no CRS metadata" in str(excinfo.value)

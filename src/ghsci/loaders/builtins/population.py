@@ -418,7 +418,19 @@ class GhsPopLoader:
             else:
                 mosaic_tmp = ctx.standardized_dir / f"{raw.path.name}.mosaic_tmp.tif"
                 intermediates.append(mosaic_tmp)
-                srcs = [rasterio.open(t) for t in tiles]
+                # Open tiles defensively so a mid-list failure
+                # (e.g. tile 3 of 6 is corrupt) doesn't leak the
+                # already-opened handles. List comprehension
+                # would raise atomically and lose the partial
+                # references. (M7 review round 5 #B2.)
+                srcs: list[Any] = []
+                try:
+                    for t in tiles:
+                        srcs.append(rasterio.open(t))
+                except Exception:
+                    for s in srcs:
+                        s.close()
+                    raise
                 try:
                     # Reject heterogeneous-CRS tile sets BEFORE
                     # merging. ``rasterio.merge.merge`` silently
@@ -435,6 +447,26 @@ class GhsPopLoader:
                     # legitimately homogeneous tile sets. (M7
                     # review round 4 #1.)
                     ref_crs = str(srcs[0].crs) if srcs[0].crs else None
+                    # Reject CRS-less tile sets up-front. _crs_equals
+                    # treats (None, None) as equal, so without this
+                    # check a malformed tile set with no CRS at all
+                    # would silently mosaic and emit zonal sums with
+                    # no spatial reference. (M7 review round 5 #B1.)
+                    if ref_crs is None:
+                        from ghsci.storage.errors import (
+                            ExpectationSuiteFailed,
+                        )
+
+                        raise ExpectationSuiteFailed(
+                            "GhsPopLoader: tile set has no CRS metadata "
+                            "on the reference tile; multi-tile mosaic "
+                            "requires every tile carry a CRS.",
+                            context={
+                                "error_code": "crs_mismatch",
+                                "reference_tile": tiles[0].name,
+                                "ingestion_run_id": str(ctx.ingestion_run_id),
+                            },
+                        )
                     has_mismatch = any(
                         not _crs_equals(str(s.crs) if s.crs else None, ref_crs)
                         for s in srcs
