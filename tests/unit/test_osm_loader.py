@@ -236,6 +236,7 @@ def test_osm_params_default_keep_all_tags_true() -> None:
     assert p.tags_filter is None
 
 
+@pytest.mark.unit
 def test_osmium_round_trip_smoke(tmp_path: Path) -> None:
     """Sanity: pyosmium SimpleWriter + QuackOSM
     convert_pbf_to_parquet round-trip yields the expected row

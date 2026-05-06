@@ -29,6 +29,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci.loaders.crs import crs_equals
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
 from ghsci.loaders.types import (
@@ -38,26 +39,6 @@ from ghsci.loaders.types import (
     RawAsset,
     StandardizedAsset,
 )
-
-
-def _pyproj_crs_equals(a: str, b: str) -> bool:
-    """Same shape as ``population._crs_equals``: pyproj-backed
-    semantic equality with a lowercase string fallback for the
-    pyproj-can't-parse case.
-
-    Uses ``ignore_axis_order=True`` so ``OGC:CRS84`` (lon, lat axis
-    order — what QuackOSM writes for OSM data) reconciles with
-    ``EPSG:4326`` (lat, lon axis order). For an OSM-canonical
-    coordinate system the axis order is a transport detail, not a
-    semantic difference."""
-    try:
-        from pyproj import CRS
-
-        return CRS.from_user_input(a).equals(
-            CRS.from_user_input(b), ignore_axis_order=True
-        )
-    except Exception:
-        return a.strip().lower() == b.strip().lower()
 
 
 class OsmLoaderParams(BaseModel):
@@ -315,7 +296,7 @@ class OsmLoader:
         if (
             expected_crs is not None
             and crs_string is not None
-            and not _pyproj_crs_equals(crs_string, expected_crs)
+            and not crs_equals(crs_string, expected_crs, ignore_axis_order=True)
         ):
             from ghsci.storage.errors import ExpectationSuiteFailed
 
@@ -340,10 +321,15 @@ class OsmLoader:
                 "format": "geoparquet",
                 "source_format": "osm.pbf",
                 "raw_sha256": raw.content_sha256,
-                "crs": crs_string or "EPSG:4326",
+                "crs": crs_string,
                 "record_count": record_count,
                 "tags_filter": params.tags_filter,
                 "aoi_bbox": list(params.aoi_bbox) if params.aoi_bbox else None,
+                # NOTE: when crs_string is None (PROJJSON extraction
+                # failed), we record None — NOT a guessed default.
+                # Downstream consumers MUST treat None as "unknown"
+                # rather than assuming EPSG:4326. (M8 slice 1
+                # review #1.)
             },
         )
 

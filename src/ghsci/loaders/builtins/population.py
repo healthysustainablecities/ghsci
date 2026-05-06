@@ -41,6 +41,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from ghsci.loaders.crs import crs_equals as _crs_equals_shared
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
 from ghsci.loaders.types import (
@@ -160,19 +161,18 @@ def _collect_tile_paths(src: Path) -> list[Path]:
 
 
 def _crs_equals(a: str | None, b: str | None) -> bool:
-    """CRS equality that handles authority-string variations
-    (``EPSG:4326`` vs ``epsg:4326`` vs the embedded WKT). Falls
-    back to a string-equal check if pyproj can't parse either side
-    — operators sometimes pass non-EPSG identifiers (``ESRI:54009``)
-    that pyproj versions handle inconsistently."""
-    if a is None or b is None:
-        return a == b
-    try:
-        from pyproj import CRS
+    """Strict (axis-order-aware) CRS equality for raster pipelines.
 
-        return CRS.from_user_input(a).equals(CRS.from_user_input(b))
-    except Exception:
-        return a.strip().lower() == b.strip().lower()
+    Thin wrapper over ``ghsci.loaders.crs.crs_equals`` with
+    ``ignore_axis_order=False`` so a raster declared in
+    ``EPSG:4326`` (lat/lon) and one declared in ``OGC:CRS84``
+    (lon/lat) are treated as DIFFERENT — for raster zonal stats
+    against grid-cell vectors the axis order is a real
+    correctness concern. Reuses the shared helper so the
+    parsing/fallback semantics stay consistent with
+    ``OsmLoader._curated_from_raster``'s axis-order-agnostic
+    counterpart."""
+    return _crs_equals_shared(a, b, ignore_axis_order=False)
 
 
 def _hash_tile_set(tiles: list[Path]) -> str:
