@@ -734,6 +734,134 @@ def test_concurrent_applies_create_at_most_one_active_run(
 
 
 @pytest.mark.e2e
+def test_unresolvable_config_apply_does_not_strand_a_pending_run(
+    client: TestClient,
+) -> None:
+    """Regression (Codex M6 review #9, finding 1): if
+    ``resolve_apply_args`` raises (e.g., region.kind='place' which
+    v1 rejects), the apply must NOT have already opened a durable
+    pending run. Previously the run was opened BEFORE resolve, so
+    a 4xx response left the project blocked by an in-flight row
+    until startup reconciliation.
+
+    Drive: post a config with a place region (unsupported in v1) →
+    expect 400. Then check ``find_in_flight`` for the project —
+    must be None (no stranded pending row)."""
+    pid = str(uuid4())
+    payload = {
+        "name": "X",
+        "codename": "x",
+        "region": {"kind": "place", "query": "Atlas"},
+        "metric_crs": {"id": "EPSG:32633"},
+        "target_year": 2024,
+        "country": {"code": "IT"},
+        "sources": {
+            "population": {
+                "loader": "ghs_pop_loader",
+                "preset": "ghs_pop_2023a",
+                "params": {"source_path": "/tmp/x.csv"},
+            }
+        },
+    }
+    response = client.post(f"/api/v1/projects/{pid}/apply", json=payload)
+    assert response.status_code == 400
+    assert response.json()["code"] == "unresolvable_config"
+
+    # No stranded pending run for this project.
+    from ghsci.storage.ids import ProjectId
+
+    backend = client.app.state.backend
+    project_pid = ProjectId(uuid4().__class__(pid))
+    in_flight = backend.run.find_in_flight(project_pid, scenario_id=None)
+    assert in_flight is None, (
+        f"unresolvable apply stranded a {in_flight.status if in_flight else '?'} "
+        "run; subsequent applies for this project would be blocked"
+    )
+
+
+@pytest.mark.e2e
+def test_in_flight_config_conflict_does_not_save_intent_or_snapshot(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Regression (Codex M6 review #9, finding 2): a 409 conflict
+    (different config than what's currently in flight) must NOT
+    have already saved the new config's intent OR created a new
+    snapshot row. Previously save_intent + create_snapshot ran
+    before the hash check, so a rejected request still mutated
+    the project's name/codename and added a snapshot.
+
+    Drive: seed a project with config A, mark a run in flight,
+    then post config B (different bbox + name + codename). Expect
+    409. Verify the project's name + codename are still A's, and
+    no new snapshot row exists for B's config_hash."""
+    from datetime import UTC, datetime
+
+    from ghsci.storage.ids import ProjectId
+
+    pid = str(uuid4())
+    csv = _csv(tmp_path)
+    config_a = _payload(csv)
+
+    # Save A + create its snapshot via the normal apply path; let
+    # it run to terminal so we can re-open a pending run cleanly.
+    save_a = client.post(f"/api/v1/projects/{pid}", json=config_a)
+    assert save_a.status_code == 200
+    assert save_a.json()["codename"] == "mini"
+
+    backend = client.app.state.backend
+    project_pid = ProjectId(uuid4().__class__(pid))
+    snap_a = backend.project_config.create_snapshot(
+        project_pid, _to_config(config_a), source="api", code_version="t"
+    )
+
+    # Seed an in-flight run for snapshot A.
+    seeded = backend.run.open_run(
+        project_id=project_pid,
+        config_snapshot_id=snap_a.id,
+        kind="apply",
+        intent_json={},
+        scenario_id=None,
+        created_by="seed",
+        code_version="seed",
+    )
+    backend.run.mark_run_running(seeded.id, started_at=datetime.now(UTC))
+
+    # Snapshot count for this project before the rejected B request.
+    snaps_before = len(backend.project_config.list_snapshots(project_pid))
+
+    # Now post config B with a different bbox + name + codename.
+    config_b = _payload(csv)
+    config_b["region"]["bbox"] = [0.0, 0.0, 0.5, 0.5]
+    config_b["name"] = "Different"
+    config_b["codename"] = "different"
+    response = client.post(f"/api/v1/projects/{pid}/apply", json=config_b)
+    assert response.status_code == 409
+    assert response.json()["code"] == "in_flight_config_conflict"
+
+    # Project's saved intent must NOT have shifted to B.
+    project_record = backend.project_config.get_project(project_pid)
+    assert project_record.codename == "mini"
+    assert project_record.name == "Mini"
+
+    # No new snapshot row for B's config_hash.
+    snaps_after = len(backend.project_config.list_snapshots(project_pid))
+    assert snaps_after == snaps_before, (
+        f"rejected 409 still created a snapshot row "
+        f"(before={snaps_before}, after={snaps_after}) — "
+        "config drift on a rejected request"
+    )
+
+
+def _to_config(payload: dict):  # type: ignore[no-untyped-def]
+    """Helper: hydrate a JSON payload back into a ProjectConfig
+    so we can call repo.create_snapshot directly. Mirrors the
+    parse path in api.body."""
+    from ghsci.settings import ProjectConfig
+
+    return ProjectConfig.model_validate(payload)
+
+
+@pytest.mark.e2e
 def test_apply_with_unresolvable_config_returns_400_problem_json(
     client: TestClient,
 ) -> None:
