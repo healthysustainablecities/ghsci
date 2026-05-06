@@ -74,7 +74,7 @@ def _stage_source_file(
     uploads_dir: Any,
     staging_dir: Any,
     max_size_bytes: int | None,
-) -> str:
+) -> tuple[str, str]:
     """Validate ``source_path`` AND stage a copy into the API-
     controlled ``staging_dir``. Returns the staged copy's path so
     every downstream read (loader fingerprint + fetch_raw) operates
@@ -103,9 +103,15 @@ def _stage_source_file(
     Subsequent reads use the staged copy — an attacker mutating
     ``uploads_dir`` after this returns can't redirect them. The
     staged copy is left for the run's lifetime (cleanup is a
-    follow-up alongside scratch_dir TTL)."""
+    follow-up alongside scratch_dir TTL).
+
+    Returns ``(staged_path, content_sha256)``. The content hash is
+    computed in-stream during the copy so the API handler can
+    fold it into the apply identity (Codex M6 review #14: same
+    path + different file bytes used to collide on the
+    pre-staging config_hash)."""
+    import hashlib
     import os
-    import shutil
     import tempfile
     from pathlib import Path as _Path
 
@@ -165,14 +171,22 @@ def _stage_source_file(
 
         staging_root = _Path(staging_dir)
         staging_root.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256()
         with tempfile.NamedTemporaryFile(
             dir=staging_root,
             prefix="staged_",
             suffix=candidate.suffix or "",
             delete=False,
         ) as out:
+            # Manual loop (rather than shutil.copyfileobj) so we can
+            # update the digest from the same byte stream we copy.
             with os.fdopen(src_fd, "rb", closefd=False) as fp:
-                shutil.copyfileobj(fp, out, length=64 * 1024)
+                while True:
+                    buf = fp.read(64 * 1024)
+                    if not buf:
+                        break
+                    digest.update(buf)
+                    out.write(buf)
             staged_path = _Path(out.name)
     finally:
         try:
@@ -180,7 +194,7 @@ def _stage_source_file(
         except OSError:
             pass
 
-    return str(staged_path)
+    return str(staged_path), digest.hexdigest()
 
 
 def _validate_sandboxed_source_path(
@@ -294,13 +308,20 @@ def validate_static_apply_config(
     uploads_dir: Any | None = None,
     uploads_max_size_bytes: int | None = None,
     staging_dir: Any | None = None,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], str | None]:
     """Backend-free apply-config validation. Run BEFORE
     ``save_intent`` / ``open_project_backend`` so a rejected config
     doesn't create a stranded project DB on disk (Codex M6 review
-    #13). Returns the canonicalized ``population`` params dict
-    (with ``source_path`` replaced by a staged copy when
-    ``uploads_dir`` is set).
+    #13). Returns ``(canonical_pop_params, content_sha256)``:
+
+    - ``canonical_pop_params``: the population params dict with
+      ``source_path`` replaced by a staged copy when ``uploads_dir``
+      is set.
+    - ``content_sha256``: SHA-256 of the staged file's bytes when
+      ``uploads_dir`` is set, ``None`` otherwise. The caller folds
+      this into the apply identity so two requests with the SAME
+      ``source_path`` but DIFFERENT bytes don't collide on the
+      pre-staging config_hash (Codex M6 review #14).
 
     Raises ``UnresolvableConfigError`` on any v1-unsupported config
     shape or sandbox violation."""
@@ -317,6 +338,7 @@ def validate_static_apply_config(
             "(local CSV); the HTTP-fetch raster path lands with the "
             "rasterio toolchain."
         )
+    content_sha256: str | None = None
     if uploads_dir is not None:
         if staging_dir is None:
             raise UnresolvableConfigError(
@@ -326,13 +348,14 @@ def validate_static_apply_config(
         # Stage a copy under API-controlled space and replace the
         # request-supplied path. Subsequent reads use the staged
         # copy → no validate-vs-read TOCTOU.
-        pop_params["source_path"] = _stage_source_file(
+        staged_path, content_sha256 = _stage_source_file(
             pop_params["source_path"],
             uploads_dir=uploads_dir,
             staging_dir=staging_dir,
             max_size_bytes=uploads_max_size_bytes,
         )
-    return pop_params
+        pop_params["source_path"] = staged_path
+    return pop_params, content_sha256
 
 
 def resolve_apply_args(
@@ -369,7 +392,7 @@ def resolve_apply_args(
     # the static validation (e.g., direct unit tests), fall through
     # to it here.
     if canonical_pop_params is None:
-        pop_params = validate_static_apply_config(
+        pop_params, _ = validate_static_apply_config(
             project_config,
             uploads_dir=uploads_dir,
             uploads_max_size_bytes=uploads_max_size_bytes,
