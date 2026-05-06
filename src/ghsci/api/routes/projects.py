@@ -298,9 +298,15 @@ async def apply(
         existing = backend.run.find_in_flight(project_pid, scenario_id=None)
         if existing is not None:
             existing_snap = repo.get_snapshot(existing.config_snapshot_id)
-            existing_identity = (
-                existing.intent_json.get("identity_hash") or existing_snap.config_hash
-            )
+            # Every API-opened run writes ``identity_hash`` into
+            # ``intent_json``; a missing field can only come from a
+            # non-API direct repository caller and we have no way to
+            # prove identity equivalence, so we deliberately let the
+            # comparison miss and surface a 409. The project's
+            # "no backwards compatibility / no version skew" posture
+            # (CLAUDE.md) means there is no legacy in-flight row
+            # shape we need to coddle. (Codex M6 review #19.)
+            existing_identity = existing.intent_json.get("identity_hash")
             if existing_identity != request_identity:
                 _cleanup_staged_copy()
                 if cache_key is not None:
@@ -358,9 +364,9 @@ async def apply(
         )
         if not was_opened:
             existing_snap = repo.get_snapshot(run_row.config_snapshot_id)
-            existing_identity = (
-                run_row.intent_json.get("identity_hash") or existing_snap.config_hash
-            )
+            # See Phase-2 note: missing ``identity_hash`` never matches
+            # a request_identity, by design.
+            existing_identity = run_row.intent_json.get("identity_hash")
             if existing_identity != request_identity:
                 _cleanup_staged_copy()
                 if cache_key is not None:
