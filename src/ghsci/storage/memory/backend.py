@@ -193,6 +193,8 @@ class MemoryBackend:
         the gate must reject without inserting a snapshot when an
         in-flight run already exists, otherwise race-losers
         accumulate snapshot rows for configs they never owned."""
+        from ghsci.storage.interfaces.project_config import UnknownProjectError
+
         with self.run._lock:  # noqa: SLF001 — share the gate's lock
             existing = self.run._find_in_flight_locked(  # noqa: SLF001
                 project_id, scenario_id
@@ -202,6 +204,13 @@ class MemoryBackend:
                     existing.config_snapshot_id
                 )
                 return existing, existing_snap, False
+            # Codex M6 review #25: project-row insert moved INSIDE
+            # the gate so race-losers cannot mutate project intent
+            # before learning they lost.
+            try:
+                self.project_config.get_project(project_id)
+            except UnknownProjectError:
+                self.project_config.save_intent(project_id, config)
             snapshot = self.project_config.create_snapshot(
                 project_id, config, source="api", code_version=code_version
             )

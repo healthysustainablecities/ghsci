@@ -321,20 +321,7 @@ async def apply(
             _cleanup_staged_copy()
             return _existing_run_response(existing, existing_snap)
 
-        # ---- Phase 3: ensure project row exists -----------------
-        # ``open_apply_atomic`` (Phase 4) does the snapshot insert
-        # itself, but it requires the project row to exist (FK). We
-        # save_intent here only for brand-new projects (caught via
-        # an idempotent identity probe); existing-project codename/
-        # name updates stay deferred to the winner branch so race-
-        # losers cannot drift the project's current intent (Codex
-        # M6 review #22).
-        try:
-            repo.get_project(project_pid)
-        except Exception:  # UnknownProjectError or any error → try insert
-            repo.save_intent(project_pid, config)
-
-        # ---- Phase 4: atomic snapshot + ownership gate ----------
+        # ---- Phase 3+4: atomic project + snapshot + ownership gate
         # ``open_apply_atomic`` folds find_in_flight, create_snapshot,
         # and the run INSERT into a single repository transaction.
         # If a concurrent applier already owns this project,

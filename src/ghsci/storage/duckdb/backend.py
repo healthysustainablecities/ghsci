@@ -263,6 +263,7 @@ class DuckdbBackend:
 
         from ghsci.storage.duckdb.transactions import atomic
         from ghsci.storage.ids import RunId
+        from ghsci.storage.interfaces.project_config import UnknownProjectError
 
         with atomic(self._global_con):
             existing = self.run.find_in_flight(project_id, scenario_id)
@@ -271,6 +272,16 @@ class DuckdbBackend:
                     existing.config_snapshot_id
                 )
                 return existing, existing_snap, False
+            # Codex M6 review #25: project-row insert moved INSIDE
+            # the gate so race-losers cannot mutate project intent
+            # before learning they lost. Idempotent on project_id;
+            # ``save_intent`` is a no-op when codename/name are
+            # unchanged. For the first apply only the gate winner
+            # gets to write the project row.
+            try:
+                self.project_config.get_project(project_id)
+            except UnknownProjectError:
+                self.project_config.save_intent(project_id, config)
             snapshot = self.project_config.create_snapshot(
                 project_id, config, source="api", code_version=code_version
             )

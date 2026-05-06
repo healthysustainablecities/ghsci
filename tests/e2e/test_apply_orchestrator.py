@@ -1847,6 +1847,95 @@ def test_rejected_concurrent_apply_does_not_mutate_project_db(
 
 
 @pytest.mark.e2e
+def test_concurrent_first_apply_only_one_winner_writes_project_intent(
+    tmp_path: Path,
+) -> None:
+    """Regression (Codex M6 review #25, finding 2): under
+    concurrent first applies for the SAME ``project_id``, only
+    the gate winner may write the project row. Pre-fix, the API
+    did ``save_intent`` BEFORE the atomic gate when the project
+    didn't yet exist, so a loser could have already inserted
+    (and then lose, returning 409) — leaving project intent
+    inconsistent with the accepted snapshot/run history.
+
+    Drive: spawn N threads racing into ``open_apply_atomic`` with
+    DIFFERENT codename/name configs against a brand-new project_id.
+    Exactly one must report ``was_opened=True``; the persisted
+    project row must reflect the winner's codename/name."""
+    import threading
+
+    from ghsci.settings import (
+        CountryReference,
+        CRSReference,
+        ProjectConfig,
+        ProjectSources,
+        RegionFromBounds,
+        SourceSelection,
+    )
+    from ghsci.storage.ids import ProjectId
+    from ghsci.storage.memory import MemoryBackend
+
+    backend = MemoryBackend()
+    project_pid = ProjectId(uuid4())
+    csv = tmp_path / "pop.csv"
+    csv.write_text("cell_record_ref,population\ncell_0_0,1\n")
+
+    def _cfg(codename: str, name: str) -> ProjectConfig:
+        return ProjectConfig(
+            name=name,
+            codename=codename,
+            region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
+            metric_crs=CRSReference(id="EPSG:32633"),
+            target_year=2024,
+            country=CountryReference(code="IT"),
+            sources=ProjectSources(
+                population=SourceSelection(
+                    loader="ghs_pop_loader",
+                    preset="ghs_pop_2023a",
+                    params={"source_path": str(csv), "cell_size_deg": 0.1},
+                ),
+            ),
+        )
+
+    n = 8
+    barrier = threading.Barrier(n)
+    results: list[tuple[str, bool]] = []
+    results_lock = threading.Lock()
+
+    def _race(idx: int) -> None:
+        cfg = _cfg(codename=f"r{idx}", name=f"R{idx}")
+        barrier.wait()
+        _, _, was_opened = backend.open_apply_atomic(
+            project_pid,
+            cfg,
+            intent_json={"source": "test", "identity_hash": f"id-{idx}"},
+            scenario_id=None,
+            created_by="test",
+            code_version="t",
+            trace_context=None,
+        )
+        with results_lock:
+            results.append((cfg.codename, was_opened))
+
+    threads = [threading.Thread(target=_race, args=(i,)) for i in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5.0)
+    assert all(not t.is_alive() for t in threads), "open_apply_atomic deadlocked"
+
+    winners = [c for (c, won) in results if won]
+    assert len(winners) == 1, f"expected exactly one winner, got {winners}"
+    winner_codename = winners[0]
+
+    persisted = backend.project_config.get_project(project_pid)
+    assert persisted.codename == winner_codename, (
+        f"project intent does not match the gate winner: "
+        f"persisted={persisted.codename!r} winner={winner_codename!r}"
+    )
+
+
+@pytest.mark.e2e
 def test_open_apply_atomic_winner_path_does_not_deadlock(
     tmp_path: Path,
 ) -> None:

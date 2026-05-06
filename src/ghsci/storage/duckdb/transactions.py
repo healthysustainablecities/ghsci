@@ -15,31 +15,54 @@ hand.
 
 from __future__ import annotations
 
+import threading
 import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
 
 import duckdb
 
-# DuckDB connections don't permit attribute assignment, so we track
-# "is this connection currently inside an atomic block?" via a
-# module-level WeakSet so the entry disappears when the connection
-# is garbage-collected.
-_IN_ATOMIC: weakref.WeakSet[duckdb.DuckDBPyConnection] = weakref.WeakSet()
+# Per-connection RLock that serializes ``atomic()`` blocks across
+# threads. Codex M6 review #25 caught the prior shape (a process-
+# wide WeakSet with no synchronization): two threads racing into
+# ``atomic(con)`` at the same time would have one thread BEGIN a
+# transaction while the other observed the WeakSet membership and
+# yielded WITHOUT its own BEGIN — silently running its SQL inside
+# the first thread's transaction and breaking the gate's
+# concurrency contract.
+#
+# RLock is reentrant on the same thread, so nested ``atomic()``
+# calls (e.g. composer methods that wrap repo methods which each
+# use ``atomic()``) don't deadlock.
+_LOCKS: weakref.WeakKeyDictionary[duckdb.DuckDBPyConnection, threading.RLock] = (
+    weakref.WeakKeyDictionary()
+)
+_LOCKS_GUARD = threading.Lock()
+
+# Per-thread depth counter, keyed on ``id(con)``. The connection
+# itself is held by the calling code for the duration of the
+# atomic block, so the id is stable across the block.
+_local = threading.local()
+
+
+def _lock_for(con: duckdb.DuckDBPyConnection) -> threading.RLock:
+    with _LOCKS_GUARD:
+        existing = _LOCKS.get(con)
+        if existing is not None:
+            return existing
+        new_lock = threading.RLock()
+        _LOCKS[con] = new_lock
+        return new_lock
 
 
 @contextmanager
 def atomic(con: duckdb.DuckDBPyConnection) -> Iterator[None]:
     """Run a block atomically on a DuckDB connection.
 
-    **Reentrant**: nested ``atomic()`` calls on the same connection
-    yield without opening a new transaction. The outermost block
-    commits on success or rolls back on any exception; intermediate
-    blocks are no-ops. This lets composer code (e.g. the loader DAG
-    runner's ``apply_curated_write_batch``) wrap multiple repo
-    methods — each of which independently uses ``atomic()`` to
-    guarantee its own integrity — in one outer transaction without
-    fighting the inner blocks.
+    **Thread-serialized**: a per-connection ``threading.RLock``
+    serializes outer ``atomic()`` blocks across threads. Reentrant
+    on the same thread for composer-style usage (a method that
+    wraps repo methods which each use ``atomic()``).
 
     Defensively rolls back any dangling transaction first — DuckDB
     allows one transaction per connection; a leaked ``BEGIN`` from
@@ -47,32 +70,48 @@ def atomic(con: duckdb.DuckDBPyConnection) -> Iterator[None]:
 
     On success the outermost block is COMMITted. On any exception
     the outermost block is ROLLed back and the exception re-raised
-    (inner blocks just propagate the exception; they do not roll
-    back themselves).
+    (inner blocks just propagate; they do not roll back themselves).
     """
 
-    if con in _IN_ATOMIC:
-        # Already inside an outer atomic; this block becomes a no-op.
-        # The outer block owns commit/rollback; an exception here
-        # propagates and the outer block rolls back.
-        yield
-        return
+    lock = _lock_for(con)
+    if not hasattr(_local, "depth"):
+        _local.depth = {}
+    cid = id(con)
 
+    lock.acquire()
     try:
-        con.execute("ROLLBACK")
-    except duckdb.Error:
-        # No transaction was active — expected; ignore.
-        pass
-    con.execute("BEGIN")
-    _IN_ATOMIC.add(con)
-    try:
-        yield
-        con.execute("COMMIT")
-    except Exception:
-        con.execute("ROLLBACK")
-        raise
+        depth = _local.depth.get(cid, 0)
+        is_outer = depth == 0
+        _local.depth[cid] = depth + 1
+        try:
+            if is_outer:
+                try:
+                    con.execute("ROLLBACK")
+                except duckdb.Error:
+                    # No transaction was active — expected; ignore.
+                    pass
+                con.execute("BEGIN")
+            try:
+                yield
+                if is_outer:
+                    con.execute("COMMIT")
+            except Exception:
+                if is_outer:
+                    try:
+                        con.execute("ROLLBACK")
+                    except duckdb.Error:
+                        # Best-effort — connection state is the caller's
+                        # problem at this point; raising the original
+                        # exception is more useful than masking it.
+                        pass
+                raise
+        finally:
+            if depth == 0:
+                _local.depth.pop(cid, None)
+            else:
+                _local.depth[cid] = depth
     finally:
-        _IN_ATOMIC.discard(con)
+        lock.release()
 
 
 __all__ = ["atomic"]
