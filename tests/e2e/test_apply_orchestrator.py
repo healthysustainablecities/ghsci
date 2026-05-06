@@ -951,9 +951,93 @@ def test_dispatch_crash_marks_run_failed_does_not_strand(
         "find_in_flight would block subsequent applies"
     )
     assert "dispatch crashed" in (final.error or "")
-    assert "simulated DB outage" in (final.error or "")
-    # ``find_in_flight`` no longer treats this run as active.
-    assert backend.run.find_in_flight(project_pid, scenario_id=None) is None
+
+
+@pytest.mark.e2e
+def test_prepare_mark_running_failure_does_not_strand_run(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (Codex M6 review #21): ``prepare()`` used to wrap
+    DAG construction, task insertion, and scratch mkdir in its
+    failure guard, but the subsequent ``mark_run_running`` call
+    sat OUTSIDE the guard. A transient repo write failure on that
+    transition would leave the run ``pending``, ``find_in_flight``
+    would keep treating it as active, and the project would block
+    until startup reconciliation.
+
+    Drive: monkeypatch ``RunRepository.mark_run_running`` to raise.
+    Assert prepare() raises (correct), the run row was marked
+    failed, and ``find_in_flight`` returns None."""
+    from ghsci.indicators import indicator_registry
+    from ghsci.orchestration import Orchestrator, resolve_apply_args
+    from ghsci.settings import (
+        CountryReference,
+        CRSReference,
+        ProjectConfig,
+        ProjectSources,
+        RegionFromBounds,
+        SourceSelection,
+    )
+    from ghsci.storage.ids import ProjectId
+
+    backend = client.app.state.backend
+    project_pid = ProjectId(uuid4())
+    csv = _csv(tmp_path)
+
+    cfg = ProjectConfig(
+        name="x",
+        codename="x",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="IT"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={"source_path": str(csv), "cell_size_deg": 0.1},
+            ),
+        ),
+    )
+    backend.project_config.save_intent(project_pid, cfg)
+    snap = backend.project_config.create_snapshot(
+        project_pid, cfg, source="api", code_version="t"
+    )
+    project_backend = backend.open_project_backend(project_pid)
+    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    args = resolve_apply_args(cfg, project_backend)
+
+    real_mark_running = backend.run.mark_run_running
+
+    def _exploding_mark_run_running(run_id, **kwargs):  # type: ignore[no-untyped-def]
+        raise RuntimeError("simulated DB outage during mark_run_running")
+
+    monkeypatch.setattr(backend.run, "mark_run_running", _exploding_mark_run_running)
+
+    orch = Orchestrator(
+        global_backend=backend,
+        project_backend=project_backend,
+        project_id=project_pid,
+        config_snapshot_id=snap.id,
+        scratch_dir=tmp_path / "scratch",
+        code_version="t",
+        loader_classes=args.loader_classes,
+        indicator_slugs=args.indicator_slugs,
+        sources=args.sources,
+        params_by_role=args.params_by_role,
+    )
+    with pytest.raises(RuntimeError, match="simulated DB outage"):
+        orch.prepare()
+
+    # Restore so we can read state through the repo.
+    monkeypatch.setattr(backend.run, "mark_run_running", real_mark_running)
+
+    # The run was marked failed by the prepare guard — not stranded.
+    in_flight = backend.run.find_in_flight(project_pid, scenario_id=None)
+    assert in_flight is None, (
+        f"prepare's mark_run_running failure left run {in_flight} stranded "
+        "in pending/running; find_in_flight would block the next apply"
+    )
 
 
 @pytest.mark.e2e

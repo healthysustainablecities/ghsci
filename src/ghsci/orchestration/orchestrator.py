@@ -184,6 +184,15 @@ class Orchestrator:
             scratch_dir = self._scratch_root / str(run_row.id)
             scratch_dir.mkdir(parents=True, exist_ok=True)
             self._scratch_dir = scratch_dir
+
+            # Codex M6 review #21: ``mark_run_running`` was outside
+            # the guard, so a transient repo write failure between
+            # tasks-inserted and run-marked-running stranded the run
+            # in ``pending`` and blocked the project until startup
+            # reconciliation. Folded into the same critical section.
+            running_row: RunRow = self._global.run.mark_run_running(
+                run_row.id, started_at=datetime.now(UTC)
+            )
         except Exception as exc:
             self._global.run.complete_run(
                 run_row.id,
@@ -192,10 +201,6 @@ class Orchestrator:
                 error=f"prepare failed: {type(exc).__name__}: {exc}",
             )
             raise
-
-        running_row: RunRow = self._global.run.mark_run_running(
-            run_row.id, started_at=datetime.now(UTC)
-        )
         self._plan = plan
         self._run_id = run_row.id
         self._publish_run_status(running_row.id, "running")
