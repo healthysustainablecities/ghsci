@@ -1442,7 +1442,9 @@ def test_fetch_raw_reads_each_tile_once_for_multi_gb_perf(
 
 
 @pytest.mark.unit
-def test_fetch_raw_uses_per_run_staging_dir(tmp_path: Path) -> None:
+def test_fetch_raw_uses_per_run_staging_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Regression (M7 review round 7 #2): the staging directory
     name MUST include the ingestion_run_id so two concurrent
     applies on the same project don't clobber each other's
@@ -1450,11 +1452,8 @@ def test_fetch_raw_uses_per_run_staging_dir(tmp_path: Path) -> None:
     was a per-project shared scratch space.
 
     Drive: call fetch_raw twice with different ctx.ingestion_run_id
-    values BUT before the moves complete (we monkeypatch shutil.move
-    to a no-op on the first call) — assert both calls use distinct
-    staging directories."""
-    import shutil as _shutil
-
+    values; assert both invocations use distinct staging dir names
+    that encode the ingestion_run_id."""
     tiles_dir = tmp_path / "tiles"
     tiles_dir.mkdir()
     _make_synthetic_raster(
@@ -1463,13 +1462,14 @@ def test_fetch_raw_uses_per_run_staging_dir(tmp_path: Path) -> None:
     )
 
     seen_temp_dirs: list[Path] = []
-    real_move = _shutil.move
+    real_rename = Path.rename
 
-    def _spy_move(src, dst, *args, **kwargs):  # type: ignore[no-untyped-def]
-        seen_temp_dirs.append(Path(src))
-        return real_move(src, dst, *args, **kwargs)
+    def _spy_rename(self, target):  # type: ignore[no-untyped-def]
+        if ".staging_tmp_" in str(self):
+            seen_temp_dirs.append(self)
+        return real_rename(self, target)
 
-    import unittest.mock as _mock
+    monkeypatch.setattr(Path, "rename", _spy_rename)
 
     ctx_a = _make_ctx(tmp_path / "a")
     ctx_a.params["source_path"] = str(tiles_dir)
@@ -1478,17 +1478,12 @@ def test_fetch_raw_uses_per_run_staging_dir(tmp_path: Path) -> None:
     ctx_b.params["source_path"] = str(tiles_dir)
     ctx_b.raw_dir.mkdir(parents=True)
 
-    with _mock.patch.object(
-        __import__("ghsci.loaders.builtins.population", fromlist=["shutil"]).shutil,
-        "move",
-        _spy_move,
-    ):
-        GhsPopLoader().fetch_raw(ctx_a)
-        GhsPopLoader().fetch_raw(ctx_b)
+    GhsPopLoader().fetch_raw(ctx_a)
+    GhsPopLoader().fetch_raw(ctx_b)
 
     assert len(seen_temp_dirs) == 2
     # Different per-run staging dir names → no collision surface.
-    assert seen_temp_dirs[0] != seen_temp_dirs[1]
+    assert seen_temp_dirs[0].name != seen_temp_dirs[1].name
     # Per-run name encodes the ingestion_run_id.
     assert str(ctx_a.ingestion_run_id) in seen_temp_dirs[0].name
     assert str(ctx_b.ingestion_run_id) in seen_temp_dirs[1].name
@@ -1555,20 +1550,21 @@ def test_fetch_raw_partial_tile_on_write_failure_is_cleaned_up(
 
 
 @pytest.mark.unit
-def test_fetch_raw_uses_shutil_move_for_cross_device_safety(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_fetch_raw_landing_dir_collision_handled_by_rename_check(
+    tmp_path: Path,
 ) -> None:
-    """Regression (M7 review round 7 #1): the final placement of
-    the staging directory used Path.rename, which raises EXDEV
-    if raw_dir and the source tiles are on different filesystem
-    mounts. The fix uses shutil.move which falls back to
-    copy+delete on cross-device moves.
+    """Regression (M7 review round 8): if ``landing_dir`` already
+    exists when ``fetch_raw`` reaches the placement step, the
+    code MUST NOT silently misdirect the move INSIDE the existing
+    target (the surprising shutil.move behavior). Pre-fix
+    ``shutil.move(staging, existing_landing_dir)`` would create
+    ``existing_landing_dir/staging_basename/`` instead of
+    failing or short-circuiting.
 
-    Drive: spy on Path.rename to assert it's NOT called for the
-    staging→landing move; spy on shutil.move to assert it IS
-    called."""
-    import shutil as _shutil
-
+    Drive: pre-create a landing_dir with the SAME sha-prefix the
+    upcoming fetch will compute; assert the staging copies are
+    discarded (not nested) and RawAsset.path points at the
+    pre-existing landing."""
     tiles_dir = tmp_path / "tiles"
     tiles_dir.mkdir()
     _make_synthetic_raster(
@@ -1576,12 +1572,47 @@ def test_fetch_raw_uses_shutil_move_for_cross_device_safety(
         pixels=np.ones((2, 2), dtype="float32"),
     )
 
-    move_calls: list[tuple[str, str]] = []
-    real_move = _shutil.move
+    # First fetch establishes the landing dir.
+    ctx_a = _make_ctx(tmp_path / "a")
+    ctx_a.params["source_path"] = str(tiles_dir)
+    ctx_a.raw_dir.mkdir(parents=True)
+    raw_a = GhsPopLoader().fetch_raw(ctx_a)
+    landing_a = raw_a.path
+    assert landing_a.exists()
 
-    def _spy_move(src, dst, *args, **kwargs):  # type: ignore[no-untyped-def]
-        move_calls.append((str(src), str(dst)))
-        return real_move(src, dst, *args, **kwargs)
+    # Second fetch with same source content (same sha) under the
+    # SAME raw_dir. The landing dir already exists from fetch_a.
+    ctx_b = _make_ctx(tmp_path / "a")  # same raw_dir base
+    ctx_b.params["source_path"] = str(tiles_dir)
+    raw_b = GhsPopLoader().fetch_raw(ctx_b)
+    # Both fetches landed at the same content-addressed path.
+    assert raw_b.path == landing_a
+    # No nested ``staging_tmp_xxx`` subdirectory under landing_a.
+    nested = list(landing_a.glob(".staging_tmp_*"))
+    assert nested == [], f"staging dir nested under landing: {nested}"
+    # No leftover staging dir at top level either.
+    leftover = list(ctx_b.raw_dir.glob(".staging_tmp_*"))
+    assert leftover == [], f"staging dir leaked: {leftover}"
+
+
+@pytest.mark.unit
+def test_fetch_raw_uses_path_rename_not_shutil_move(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (M7 review round 8): staging and landing dirs
+    are both children of ``raw_dir`` — same filesystem — so
+    ``Path.rename`` is safe (atomic) and ``shutil.move`` is the
+    wrong primitive (it silently misdirects the move INSIDE an
+    existing target dir).
+
+    Drive: spy on Path.rename to assert it's used for the
+    staging→landing placement."""
+    tiles_dir = tmp_path / "tiles"
+    tiles_dir.mkdir()
+    _make_synthetic_raster(
+        tiles_dir / "t.tif",
+        pixels=np.ones((2, 2), dtype="float32"),
+    )
 
     rename_calls: list[tuple[str, str]] = []
     real_rename = Path.rename
@@ -1591,25 +1622,13 @@ def test_fetch_raw_uses_shutil_move_for_cross_device_safety(
         return real_rename(self, target)
 
     monkeypatch.setattr(Path, "rename", _spy_rename)
-    import unittest.mock as _mock
 
     ctx = _make_ctx(tmp_path)
     ctx.params["source_path"] = str(tiles_dir)
     ctx.raw_dir.mkdir()
-    with _mock.patch.object(
-        __import__("ghsci.loaders.builtins.population", fromlist=["shutil"]).shutil,
-        "move",
-        _spy_move,
-    ):
-        GhsPopLoader().fetch_raw(ctx)
+    GhsPopLoader().fetch_raw(ctx)
 
-    # shutil.move was called for the staging→landing placement.
-    assert any(".staging_tmp_" in src for src, _dst in move_calls), (
-        f"shutil.move not called: {move_calls}"
-    )
-    # Path.rename NOT used for the staging→landing move.
     staging_renames = [(s, t) for s, t in rename_calls if ".staging_tmp_" in s]
-    assert staging_renames == [], (
-        f"Path.rename used for staging move (would EXDEV across mounts): "
-        f"{staging_renames}"
+    assert len(staging_renames) == 1, (
+        f"expected one Path.rename for staging→landing; got {rename_calls}"
     )
