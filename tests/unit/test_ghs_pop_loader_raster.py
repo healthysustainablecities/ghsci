@@ -1366,3 +1366,76 @@ def test_standardize_raster_rejects_crs_less_tile_set(tmp_path: Path) -> None:
     assert excinfo.value.context["error_code"] == "crs_mismatch"
     assert excinfo.value.context["reference_tile"] == "left.tif"
     assert "no CRS metadata" in str(excinfo.value)
+
+
+@pytest.mark.unit
+def test_crs_equals_handles_esri_authority_string() -> None:
+    """Pin the pyproj API contract that ``ESRI:54009`` (Mollweide,
+    the GHS-POP product CRS) parses cleanly. M7 review round 6
+    flagged this as a fallback-path concern under stripped pyproj
+    installations; we pin pyproj>=3.7.2 so the path works, but
+    test it explicitly so a future requirements bump catches the
+    regression here rather than at production CRS-gate time."""
+    from ghsci.loaders.builtins.population import _crs_equals
+
+    assert _crs_equals("ESRI:54009", "ESRI:54009") is True
+    assert _crs_equals("EPSG:4326", "ESRI:54009") is False
+    assert _crs_equals("ESRI:54009", "esri:54009") is True
+
+
+@pytest.mark.unit
+def test_fetch_raw_reads_each_tile_once_for_multi_gb_perf(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (M7 review round 6 #B1): fetch_raw used to call
+    _hash_tile_set (one full read per tile) AND re-hash inline for
+    the inventory (a second full read per tile) AND the runner
+    invokes source_fingerprint beforehand (a third). On multi-GB
+    GHS-POP tile sets that's 3× the necessary I/O.
+
+    Now fetch_raw streams each tile through the hasher and the
+    staging-file writer in one pass; the set sha is composed from
+    the per-tile shas without re-reading. Test pins by counting
+    Path.read_bytes calls on tile files: must be 0 (we use chunked
+    reads) and the count of open() calls in 'rb' mode must be 1
+    per tile. Track open() since read_bytes isn't used."""
+    tiles_dir = tmp_path / "tiles"
+    tiles_dir.mkdir()
+    for i in range(3):
+        _make_synthetic_raster(
+            tiles_dir / f"t{i}.tif",
+            pixels=np.full((4, 4), float(i + 1), dtype="float32"),
+            origin=(float(i * 4), 4.0),
+            pixel_size=1.0,
+        )
+
+    # Spy on Path.open via monkeypatch.
+    open_counts: dict[str, int] = {}
+    real_open = Path.open
+    src_parent = str(tiles_dir)
+
+    def _spy_open(self, mode="r", *args, **kwargs):  # type: ignore[no-untyped-def]
+        # Only count READS of the SOURCE tile-directory tiles.
+        # Destination opens (writes to staged copies under raw_dir)
+        # don't count.
+        if (
+            "r" in str(mode)
+            and "b" in str(mode)
+            and str(self.parent) == src_parent
+            and self.suffix in (".tif", ".tiff")
+        ):
+            open_counts[self.name] = open_counts.get(self.name, 0) + 1
+        return real_open(self, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", _spy_open)
+
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(tiles_dir)
+    ctx.raw_dir.mkdir()
+    GhsPopLoader().fetch_raw(ctx)
+
+    # Each tile opened exactly once in 'rb' for the
+    # hash-and-stream pass.
+    assert open_counts == {"t0.tif": 1, "t1.tif": 1, "t2.tif": 1}, (
+        f"fetch_raw read tiles more than once: {open_counts}"
+    )
