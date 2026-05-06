@@ -1435,6 +1435,63 @@ def test_owner_path_does_not_leak_staged_copies_per_run(
 
 
 @pytest.mark.e2e
+def test_uploads_dir_sandbox_rejects_symlinked_parent_directory(
+    tmp_path: Path,
+) -> None:
+    """Regression (Codex M6 review #17): leaf-only NOFOLLOW left
+    parent directories vulnerable. A writable parent under
+    ``uploads_dir`` could be replaced with a symlink that
+    redirects the staged read outside the sandbox.
+
+    Drive: place a symlinked subdirectory under ``uploads_dir``
+    that points to an external location; the candidate walks
+    through that symlink. The sandbox refuses ALL symlinks on
+    the path, so the request is rejected with 400 and a
+    "symlink" diagnostic — even though the target file exists
+    and the operator never realized the symlink had been
+    swapped."""
+    from ghsci.api import create_app_from_deployment
+    from ghsci.settings import DeploymentConfig
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    # An "external" directory and target file outside uploads_dir.
+    external = tmp_path / "external"
+    external.mkdir()
+    target = external / "secret.csv"
+    target.write_text("cell_record_ref,population\ncell_0_0,42\n")
+    # Place a symlink under uploads_dir pointing to the external
+    # directory. The candidate path walks through this symlink.
+    sub = uploads / "sub"
+    sub.symlink_to(external)
+    candidate = sub / "secret.csv"
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "g.duckdb"),
+                "project_db_dir": str(tmp_path / "p"),
+                "uploads_dir": str(uploads),
+            },
+        }
+    )
+    app = create_app_from_deployment(deployment)
+    try:
+        client = TestClient(app)
+        response = client.post(
+            f"/api/v1/projects/{uuid4()}/apply",
+            json=_payload(candidate),
+        )
+        assert response.status_code == 400, response.text
+        body = response.json()
+        assert body["code"] == "unresolvable_config"
+        assert "symlink" in body["detail"].lower()
+    finally:
+        app.state.backend.close()
+
+
+@pytest.mark.e2e
 def test_apply_with_unresolvable_config_returns_400_problem_json(
     client: TestClient,
 ) -> None:
