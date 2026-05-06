@@ -171,6 +171,29 @@ class DuckdbBackend:
     enforces them: only one ``DuckdbProjectBackend`` instance per
     ``project_id`` exists in the cache, matching DuckDB's single-
     writer-per-file constraint.
+
+    **Threading caveat (Codex M6 review #11)**: this backend caches
+    one ``duckdb.DuckDBPyConnection`` per global / per-project DB
+    file. DuckDB connections are NOT thread-safe; concurrent
+    ``execute()`` calls on the same connection from different
+    threads can race on cursor state.
+
+    v1 lives within this constraint by relying on the architecture's
+    single-user single-process deployment shape: the only realistic
+    cross-thread concurrency in v1 is "API request thread + one
+    dispatch thread for the active run". Atomic
+    ``open_run_if_none_in_flight`` + ``apply_concurrency_per_project=1``
+    serialize concurrent applies at the DB level. Concurrent reads
+    (``GET /runs/{id}`` etc.) on the same connection while the
+    dispatch thread writes are tolerated as a v1 accepted risk;
+    the architecture's single-tenant single-machine v1 framing
+    expects negligible concurrent traffic.
+
+    v1.x will move dispatch onto its own per-thread connections so
+    the surface is hardened before opening v2 multi-user. That
+    refactor touches every adapter and is intentionally deferred —
+    Codex round 11 surfaced the risk; the architecture's deployment
+    framing accepts it for v1.
     """
 
     def __init__(self, deployment: DeploymentConfig) -> None:

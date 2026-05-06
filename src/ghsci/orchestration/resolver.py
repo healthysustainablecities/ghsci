@@ -68,6 +68,68 @@ class ResolvedApplyArgs(BaseModel):
     params_by_role: dict[str, dict[str, Any]]
 
 
+def _validate_sandboxed_source_path(
+    source_path: Any,
+    *,
+    uploads_dir: Any,
+    max_size_bytes: int | None,
+) -> None:
+    """Validate ``source_path`` under the operator-controlled
+    ``uploads_dir`` allowlist. Raises ``UnresolvableConfigError``
+    on:
+
+    - Path that resolves outside ``uploads_dir`` (parent traversal,
+      absolute path elsewhere)
+    - Symlink that points outside ``uploads_dir``
+    - File missing (caught here loud rather than later in
+      fetch_raw — keeps the sandbox check coherent with file
+      existence)
+    - File size > ``max_size_bytes``
+
+    Pure validation — does NOT read the file. Called from
+    ``resolve_apply_args`` BEFORE the orchestrator opens any run
+    so a bad path returns 4xx without DB mutation."""
+    from pathlib import Path as _Path
+
+    root = _Path(uploads_dir).resolve(strict=False)
+    candidate = _Path(source_path)
+    try:
+        resolved = candidate.resolve(strict=True)
+    except FileNotFoundError as exc:
+        raise UnresolvableConfigError(
+            f"sources.population.params.source_path {source_path!r} does not exist"
+        ) from exc
+    except OSError as exc:
+        raise UnresolvableConfigError(
+            f"sources.population.params.source_path {source_path!r} "
+            f"could not be resolved: {exc}"
+        ) from exc
+
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise UnresolvableConfigError(
+            f"sources.population.params.source_path resolves to "
+            f"{resolved!s} which is outside the configured uploads "
+            f"directory ({root!s}). Place the file under the uploads "
+            f"directory or set DeploymentConfig.storage.uploads_dir "
+            f"to a parent."
+        ) from exc
+
+    if max_size_bytes is not None:
+        try:
+            size = resolved.stat().st_size
+        except OSError as exc:
+            raise UnresolvableConfigError(
+                f"could not stat {resolved!s}: {exc}"
+            ) from exc
+        if size > max_size_bytes:
+            raise UnresolvableConfigError(
+                f"sources.population.params.source_path is "
+                f"{size:_} bytes; max permitted is {max_size_bytes:_}."
+            )
+
+
 _DEFAULT_CELL_SIZE_DEG = 0.1
 """Cell edge length used when the project config doesn't override.
 0.1° ≈ 11 km at the equator. Conservative fallback that keeps
@@ -88,6 +150,9 @@ _CITATION_FALLBACK = {
 def resolve_apply_args(
     project_config: ProjectConfig,
     project_backend: Any,
+    *,
+    uploads_dir: Any | None = None,
+    uploads_max_size_bytes: int | None = None,
 ) -> ResolvedApplyArgs:
     """Map a project config to orchestrator arguments.
 
@@ -96,6 +161,17 @@ def resolve_apply_args(
 
     - Upserts ``feature_type`` rows for ``region`` and ``grid_cell``.
     - Registers ``data_source`` rows for the loader chain.
+
+    Path-sandbox parameters (Codex M6 review #11): when
+    ``uploads_dir`` is provided, every client-supplied file path
+    in the project config (currently ``sources.population.params.
+    source_path``) is validated to resolve under that directory.
+    Symlink escapes, parent traversal (``..``), and files larger
+    than ``uploads_max_size_bytes`` are rejected with
+    ``UnresolvableConfigError``. When ``uploads_dir`` is ``None``
+    (dev / tests) no restriction applies. Production deployments
+    set both via ``DeploymentConfig.storage.uploads_dir`` /
+    ``uploads_max_size_bytes``.
     """
     if not isinstance(project_config.region, RegionFromBounds):
         raise UnresolvableConfigError(
@@ -111,6 +187,13 @@ def resolve_apply_args(
             "v1 apply requires sources.population.params.source_path "
             "(local CSV); the HTTP-fetch raster path lands with the "
             "rasterio toolchain."
+        )
+
+    if uploads_dir is not None:
+        _validate_sandboxed_source_path(
+            pop_params["source_path"],
+            uploads_dir=uploads_dir,
+            max_size_bytes=uploads_max_size_bytes,
         )
 
     region_ftype = project_backend.feature_type.upsert_feature_type(

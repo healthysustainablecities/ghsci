@@ -948,6 +948,75 @@ def test_dispatch_crash_marks_run_failed_does_not_strand(
 
 
 @pytest.mark.e2e
+def test_uploads_dir_sandbox_rejects_source_path_outside_root(
+    tmp_path: Path,
+) -> None:
+    """Regression (Codex M6 review #11, finding 2): when
+    ``DeploymentConfig.storage.uploads_dir`` is set, source paths
+    that resolve outside that root are rejected with 400
+    ``unresolvable_config``. Symlink escape is also rejected. When
+    the setting is None (dev / tests), no validation runs."""
+    from ghsci.api import create_app_from_deployment
+    from ghsci.settings import DeploymentConfig
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    inside = uploads / "ok.csv"
+    inside.write_text("cell_record_ref,population\ncell_0_0,100\n")
+
+    outside = tmp_path / "outside.csv"
+    outside.write_text("cell_record_ref,population\ncell_0_0,999\n")
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "g.duckdb"),
+                "project_db_dir": str(tmp_path / "p"),
+                "uploads_dir": str(uploads),
+            },
+        }
+    )
+    app = create_app_from_deployment(deployment)
+    try:
+        client = TestClient(app)
+        pid = str(uuid4())
+
+        # source_path OUTSIDE uploads_dir → 400.
+        bad = client.post(
+            f"/api/v1/projects/{pid}/apply",
+            json=_payload(outside),
+        )
+        assert bad.status_code == 400
+        assert bad.json()["code"] == "unresolvable_config"
+        assert "outside the configured uploads" in bad.json()["detail"]
+
+        # source_path INSIDE uploads_dir → resolves and dispatches
+        # (the dispatch may itself fail because the CSV is minimal
+        # — but at least the sandbox check passed).
+        good = client.post(
+            f"/api/v1/projects/{pid}/apply",
+            json=_payload(inside),
+            headers={"Prefer": "wait=10"},
+        )
+        # Either succeeds or fails downstream — must NOT be 400
+        # for the sandbox reason.
+        assert good.status_code == 202
+
+        # Symlink ESCAPE → resolves outside uploads_dir → rejected.
+        sneaky = uploads / "sneaky.csv"
+        sneaky.symlink_to(outside)
+        sym_resp = client.post(
+            f"/api/v1/projects/{pid}/apply",
+            json=_payload(sneaky),
+        )
+        assert sym_resp.status_code == 400
+        assert "outside" in sym_resp.json()["detail"]
+    finally:
+        app.state.backend.close()
+
+
+@pytest.mark.e2e
 def test_apply_with_unresolvable_config_returns_400_problem_json(
     client: TestClient,
 ) -> None:
