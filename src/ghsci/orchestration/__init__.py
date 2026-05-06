@@ -31,6 +31,7 @@ from ghsci.orchestration.resolver import (
     ResolvedApplyArgs,
     UnresolvableConfigError,
     resolve_apply_args,
+    validate_static_apply_config,
 )
 
 __all__ = [
@@ -48,4 +49,5 @@ __all__ = [
     "UnresolvableConfigError",
     "build_apply_dag",
     "resolve_apply_args",
+    "validate_static_apply_config",
 ]

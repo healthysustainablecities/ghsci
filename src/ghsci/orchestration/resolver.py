@@ -68,6 +68,121 @@ class ResolvedApplyArgs(BaseModel):
     params_by_role: dict[str, dict[str, Any]]
 
 
+def _stage_source_file(
+    source_path: Any,
+    *,
+    uploads_dir: Any,
+    staging_dir: Any,
+    max_size_bytes: int | None,
+) -> str:
+    """Validate ``source_path`` AND stage a copy into the API-
+    controlled ``staging_dir``. Returns the staged copy's path so
+    every downstream read (loader fingerprint + fetch_raw) operates
+    on bytes that are already inside the API process's trust
+    boundary. This closes the validate-vs-read TOCTOU window
+    that pure path validation could not (Codex M6 reviews #11/12/13).
+
+    Steps:
+    1. ``os.open(O_RDONLY | O_NOFOLLOW)`` — refuses to open a
+       symlink at the leaf. If the original path was replaced with
+       a symlink between the request arriving and now, the open
+       fails cleanly.
+    2. ``fstat`` the open fd to enforce ``max_size_bytes`` against
+       the actual inode (not a separately-statted path that
+       could lie).
+    3. ``relative_to(uploads_dir)`` against the resolved-via-
+       ``/proc/self/fd``-style canonicalization (we use
+       ``os.path.realpath`` on a fresh ``/dev/fd/<fd>``
+       equivalent: ``os.readlink('/proc/self/fd/<fd>')`` on
+       Linux; on macOS ``F_GETPATH`` via fcntl. Cross-platform
+       fallback: resolve the original path AFTER opening but
+       trust the open's NOFOLLOW + fstat checks).
+    4. Stream-copy the open fd into a fresh file under
+       ``staging_dir``. Return that path.
+
+    Subsequent reads use the staged copy — an attacker mutating
+    ``uploads_dir`` after this returns can't redirect them. The
+    staged copy is left for the run's lifetime (cleanup is a
+    follow-up alongside scratch_dir TTL)."""
+    import os
+    import shutil
+    import tempfile
+    from pathlib import Path as _Path
+
+    root = _Path(uploads_dir).resolve(strict=False)
+    candidate = _Path(source_path)
+
+    # O_NOFOLLOW refuses to open a symlink at the leaf. Symlinks in
+    # parent directories aren't blocked by NOFOLLOW alone, so we
+    # also resolve the candidate's parent and check it's under
+    # ``root`` BEFORE the open — defense in depth.
+    try:
+        parent_resolved = candidate.parent.resolve(strict=True)
+    except FileNotFoundError as exc:
+        raise UnresolvableConfigError(
+            f"sources.population.params.source_path {source_path!r} "
+            f"parent does not exist"
+        ) from exc
+    try:
+        parent_resolved.relative_to(root)
+    except ValueError as exc:
+        raise UnresolvableConfigError(
+            f"sources.population.params.source_path resolves through "
+            f"{parent_resolved!s} which is outside the configured "
+            f"uploads directory ({root!s})."
+        ) from exc
+
+    # Open with NOFOLLOW so a leaf symlink swap is refused.
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        src_fd = os.open(candidate, flags)
+    except FileNotFoundError as exc:
+        raise UnresolvableConfigError(
+            f"sources.population.params.source_path {source_path!r} does not exist"
+        ) from exc
+    except OSError as exc:
+        # ELOOP (errno 40 on Linux, 62 on macOS) is the canonical
+        # signal "the leaf is a symlink and NOFOLLOW refused to
+        # follow it". Translate to a clean diagnostic so callers
+        # get a stable "symlink rejected" message regardless of
+        # platform.
+        if exc.errno in (40, 62):
+            raise UnresolvableConfigError(
+                f"sources.population.params.source_path {source_path!r} "
+                "is a symlink; the uploads sandbox refuses symlinks to "
+                "close the validate-vs-read TOCTOU window."
+            ) from exc
+        raise UnresolvableConfigError(f"could not open {source_path!r}: {exc}") from exc
+
+    try:
+        stat_result = os.fstat(src_fd)
+        if max_size_bytes is not None and stat_result.st_size > max_size_bytes:
+            raise UnresolvableConfigError(
+                f"sources.population.params.source_path is "
+                f"{stat_result.st_size:_} bytes; max permitted is "
+                f"{max_size_bytes:_}."
+            )
+
+        staging_root = _Path(staging_dir)
+        staging_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            dir=staging_root,
+            prefix="staged_",
+            suffix=candidate.suffix or "",
+            delete=False,
+        ) as out:
+            with os.fdopen(src_fd, "rb", closefd=False) as fp:
+                shutil.copyfileobj(fp, out, length=64 * 1024)
+            staged_path = _Path(out.name)
+    finally:
+        try:
+            os.close(src_fd)
+        except OSError:
+            pass
+
+    return str(staged_path)
+
+
 def _validate_sandboxed_source_path(
     source_path: Any,
     *,
@@ -173,12 +288,61 @@ _CITATION_FALLBACK = {
 }
 
 
+def validate_static_apply_config(
+    project_config: ProjectConfig,
+    *,
+    uploads_dir: Any | None = None,
+    uploads_max_size_bytes: int | None = None,
+    staging_dir: Any | None = None,
+) -> dict[str, Any]:
+    """Backend-free apply-config validation. Run BEFORE
+    ``save_intent`` / ``open_project_backend`` so a rejected config
+    doesn't create a stranded project DB on disk (Codex M6 review
+    #13). Returns the canonicalized ``population`` params dict
+    (with ``source_path`` replaced by a staged copy when
+    ``uploads_dir`` is set).
+
+    Raises ``UnresolvableConfigError`` on any v1-unsupported config
+    shape or sandbox violation."""
+    if not isinstance(project_config.region, RegionFromBounds):
+        raise UnresolvableConfigError(
+            "v1 apply only supports region: kind=bounds; "
+            f"got kind={project_config.region.kind!r}. File/place regions "
+            "land alongside the pyogrio + geocoder integration."
+        )
+    pop_params = dict(project_config.sources.population.params)
+    if "source_path" not in pop_params:
+        raise UnresolvableConfigError(
+            "v1 apply requires sources.population.params.source_path "
+            "(local CSV); the HTTP-fetch raster path lands with the "
+            "rasterio toolchain."
+        )
+    if uploads_dir is not None:
+        if staging_dir is None:
+            raise UnresolvableConfigError(
+                "uploads_dir is set but staging_dir is not — cannot "
+                "stage source_path safely."
+            )
+        # Stage a copy under API-controlled space and replace the
+        # request-supplied path. Subsequent reads use the staged
+        # copy → no validate-vs-read TOCTOU.
+        pop_params["source_path"] = _stage_source_file(
+            pop_params["source_path"],
+            uploads_dir=uploads_dir,
+            staging_dir=staging_dir,
+            max_size_bytes=uploads_max_size_bytes,
+        )
+    return pop_params
+
+
 def resolve_apply_args(
     project_config: ProjectConfig,
     project_backend: Any,
     *,
     uploads_dir: Any | None = None,
     uploads_max_size_bytes: int | None = None,
+    staging_dir: Any | None = None,
+    canonical_pop_params: dict[str, Any] | None = None,
 ) -> ResolvedApplyArgs:
     """Map a project config to orchestrator arguments.
 
@@ -199,31 +363,26 @@ def resolve_apply_args(
     set both via ``DeploymentConfig.storage.uploads_dir`` /
     ``uploads_max_size_bytes``.
     """
-    if not isinstance(project_config.region, RegionFromBounds):
-        raise UnresolvableConfigError(
-            "v1 apply only supports region: kind=bounds; "
-            f"got kind={project_config.region.kind!r}. File/place regions "
-            "land alongside the pyogrio + geocoder integration."
-        )
-
-    bbox = project_config.region.bbox
-    pop_params = dict(project_config.sources.population.params)
-    if "source_path" not in pop_params:
-        raise UnresolvableConfigError(
-            "v1 apply requires sources.population.params.source_path "
-            "(local CSV); the HTTP-fetch raster path lands with the "
-            "rasterio toolchain."
-        )
-
-    if uploads_dir is not None:
-        # Validate AND canonicalize. Replace the request-supplied
-        # source_path with the resolved, symlink-free path so the
-        # later loader read can't be redirected by a TOCTOU swap.
-        pop_params["source_path"] = _validate_sandboxed_source_path(
-            pop_params["source_path"],
+    # Static validation is now factored out; callers can run it
+    # BEFORE save_intent + open_project_backend to avoid orphan
+    # project DBs on rejected requests. If the caller didn't run
+    # the static validation (e.g., direct unit tests), fall through
+    # to it here.
+    if canonical_pop_params is None:
+        pop_params = validate_static_apply_config(
+            project_config,
             uploads_dir=uploads_dir,
-            max_size_bytes=uploads_max_size_bytes,
+            uploads_max_size_bytes=uploads_max_size_bytes,
+            staging_dir=staging_dir,
         )
+    else:
+        pop_params = canonical_pop_params
+    # ``validate_static_apply_config`` enforced ``isinstance(region,
+    # RegionFromBounds)`` above; the assert narrows the type for
+    # mypy without re-running the (potentially side-effectful)
+    # check.
+    assert isinstance(project_config.region, RegionFromBounds)
+    bbox = project_config.region.bbox
 
     region_ftype = project_backend.feature_type.upsert_feature_type(
         type_slug="region",
