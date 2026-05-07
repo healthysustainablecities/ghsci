@@ -80,11 +80,14 @@ def _seed_synthetic_osm(con: Any, parquet_path: Path) -> None:
              'POINT (12.5000 45.0000)'),
             -- A supermarket node + a polygon way for the SAME supermarket
             -- ~5 m apart → dedup should collapse to the polygon
-            -- (fresh_food_market sets prefer=polygon).
+            -- (fresh_food_market sets prefer=polygon). The way is a
+            -- REAL polygon — codex slice-3 review #1 caught that the
+            -- prior version of this fixture used a POINT for `way/3`
+            -- and silently masked the polygon-emitted-as-polygon bug.
             ('node/2', MAP(['shop', 'name'], ['supermarket', 'Coop']),
              'POINT (12.5010 45.0000)'),
             ('way/3', MAP(['shop', 'name'], ['supermarket', 'Coop']),
-             'POINT (12.50105 45.0000)'),
+             'POLYGON ((12.501 45.0, 12.5012 45.0, 12.5012 45.0001, 12.501 45.0001, 12.501 45.0))'),
             -- A bus stop (node) — pt_any
             ('node/4', MAP(['highway', 'name'], ['bus_stop', 'Stop A']),
              'POINT (12.5020 45.0000)'),
@@ -312,3 +315,121 @@ def test_poi_loader_round_trips_through_backend(
         "pt_any",
         "pub",
     }
+
+
+@pytest.mark.contract
+def test_poi_loader_emits_point_wkb_even_for_polygon_sources(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """Codex slice-3 review #1 (HIGH): the POI feature_type is
+    geometry_family=point, so polygon ways/relations matching a
+    category MUST be normalized to a point. Every emitted feature's
+    geometry_wkb_hex decodes to a shapely Point — no Polygon /
+    MultiPolygon allowed through, regardless of OSM element type."""
+    import shapely.geometry as sg
+    import shapely.wkb as swkb
+
+    backend, project_id = project_backend
+    parquet_path = tmp_path / "osm.parquet"
+    _make_synthetic_osm_parquet(parquet_path)
+
+    region_upstream = _make_region_upstream(backend)
+    osm_upstream = _make_osm_upstream(parquet_path)
+    poi_ftype, poi_source = _seed_poi_feature_type_and_source(backend)
+    ctx = LoaderContext(
+        project_id=project_id,
+        source_id=poi_source.id,
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=PoiLoaderParams(feature_type_id=str(poi_ftype.id)).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    batch = PoiLoader().derive(ctx, {"region": region_upstream, "osm": osm_upstream})
+
+    # The fresh_food_market POI is sourced from a POLYGON way (way/3)
+    # — verify it lands as a Point.
+    fresh_food = next(
+        f
+        for f in batch.features
+        if f.attributes_json["category_id"] == "fresh_food_market"
+    )
+    assert fresh_food.attributes_json["osm_element_type"] == "way"
+    geom = swkb.loads(bytes.fromhex(fresh_food.geometry_wkb_hex))
+    assert isinstance(geom, sg.Point), (
+        f"polygon source way/3 emitted as {type(geom).__name__}, not Point — "
+        "PoiLoader must normalize via ST_PointOnSurface for the point "
+        "feature_type contract."
+    )
+
+    # Every POI in the batch is a Point — uniform contract, no
+    # downstream consumer needs to branch on geometry kind.
+    for feat in batch.features:
+        g = swkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
+        assert isinstance(g, sg.Point), (
+            f"category={feat.attributes_json['category_id']} emitted as "
+            f"{type(g).__name__}; expected Point for the POI feature_type."
+        )
+
+
+@pytest.mark.contract
+def test_poi_loader_keeps_boundary_crossing_polygon_with_centroid_outside(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """Codex slice-3 review #2 (MEDIUM): a polygon POI whose source
+    geometry intersects the AOI but whose CENTROID falls outside the
+    AOI must still be kept. The previous centroid-based clip silently
+    dropped these — common near boundaries for large supermarkets /
+    schools / parks straddling the project edge."""
+    from ghsci.storage.duckdb.spatial_session import spatial_session
+
+    backend, project_id = project_backend
+    parquet_path = tmp_path / "osm.parquet"
+
+    # AOI bounding box (from _AOI_WKB_HEX above): 12.49..12.51 lon ×
+    # 44.99..45.01 lat. Synthesize a single polygon supermarket whose
+    # bbox is 12.508..12.520 × 45.000..45.002. The polygon STRADDLES
+    # the AOI east edge (12.51): the western part is INSIDE, the
+    # eastern part is OUTSIDE, and the centroid (~12.514) is outside.
+    with spatial_session() as con:
+        con.execute(
+            """
+            CREATE TABLE osm_features AS
+            SELECT
+                feature_id::VARCHAR AS feature_id,
+                tags::MAP(VARCHAR, VARCHAR) AS tags,
+                ST_GeomFromText(wkt) AS geometry
+            FROM (VALUES
+                ('way/100', MAP(['shop', 'name'], ['supermarket', 'BoundaryMart']),
+                 'POLYGON ((12.508 45.000, 12.520 45.000, 12.520 45.002, 12.508 45.002, 12.508 45.000))')
+            ) AS t(feature_id, tags, wkt)
+            """
+        )
+        con.execute(f"COPY osm_features TO '{parquet_path}' (FORMAT 'parquet')")
+
+    region_upstream = _make_region_upstream(backend)
+    osm_upstream = _make_osm_upstream(parquet_path)
+    poi_ftype, poi_source = _seed_poi_feature_type_and_source(backend)
+    ctx = LoaderContext(
+        project_id=project_id,
+        source_id=poi_source.id,
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=PoiLoaderParams(feature_type_id=str(poi_ftype.id)).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    batch = PoiLoader().derive(ctx, {"region": region_upstream, "osm": osm_upstream})
+
+    cats = [f.attributes_json["category_id"] for f in batch.features]
+    assert cats == ["fresh_food_market"], (
+        f"boundary-crossing polygon dropped: got {cats!r}. PoiLoader's AOI "
+        "filter must use ST_Intersects on the full geometry, not "
+        "centroid-in-AOI."
+    )

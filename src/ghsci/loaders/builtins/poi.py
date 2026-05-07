@@ -524,32 +524,49 @@ class PoiLoader:
             key_clause = "TRUE"
             binds = []
 
-        # AOI bbox push-down. We compare against the geometry's
-        # envelope so cheap rejection happens before the expensive
-        # contains-check; the Python side does an authoritative
-        # shapely intersection.
-        min_x, min_y, max_x, max_y = aoi_polygon.bounds
+        # Geometry contract:
+        # - The POI feature_type is registered as ``geometry_family=
+        #   "point"`` (POIs are addresses on the map, not extents).
+        #   So we MUST emit point WKB regardless of whether the
+        #   source OSM object is a node or a way/relation polygon.
+        #   ``ST_PointOnSurface`` is preferred over ``ST_Centroid``
+        #   for polygons because it guarantees a point INSIDE the
+        #   geometry (matters for L-shaped buildings and concave
+        #   parcels where the centroid falls outside). For point
+        #   inputs, the ``CASE`` short-circuits so we don't pay for
+        #   a no-op transform.
+        # - The AOI clip uses ``ST_Intersects`` on the FULL source
+        #   geometry, NOT the centroid. A large supermarket polygon
+        #   that crosses the project boundary with its centroid
+        #   outside the AOI still intersects the region — those are
+        #   real POIs that the centroid filter would silently drop.
+        #   (Codex slice-3 review #2.)
+        aoi_wkb_hex = aoi_polygon.wkb_hex.upper()
 
         sql = f"""
             SELECT
                 feature_id,
                 tags,
-                ST_AsHEXWKB(geometry) AS geom_hex,
+                ST_AsHEXWKB(
+                    CASE WHEN ST_GeometryType(geometry) = 'POINT'
+                         THEN geometry
+                         ELSE ST_PointOnSurface(geometry)
+                    END
+                ) AS point_hex,
                 ST_X(ST_Centroid(geometry)) AS lon,
                 ST_Y(ST_Centroid(geometry)) AS lat
             FROM read_parquet(?)
             WHERE
                 tags IS NOT NULL
                 AND ({key_clause})
-                AND ST_X(ST_Centroid(geometry)) BETWEEN ? AND ?
-                AND ST_Y(ST_Centroid(geometry)) BETWEEN ? AND ?
+                AND ST_Intersects(geometry, ST_GeomFromHEXWKB(?))
         """
-        all_binds = [str(parquet_path), *binds, min_x, max_x, min_y, max_y]
+        all_binds = [str(parquet_path), *binds, aoi_wkb_hex]
 
         with spatial_session() as con:
             cursor = con.execute(sql, all_binds)
             for row in cursor.fetchall():
-                feature_id, tags_map, geom_hex, lon, lat = row
+                feature_id, tags_map, point_hex, lon, lat = row
                 # QuackOSM's `feature_id` is composite like
                 # "node/12345" or "way/67890"; split on "/".
                 element_type, _, element_id = str(feature_id).partition("/")
@@ -557,14 +574,11 @@ class PoiLoader:
                     # Defensive: row without the canonical OSM id
                     # shape — skip rather than emit a malformed POI.
                     continue
-                centroid = shapely.geometry.Point(lon, lat)
-                if not aoi_polygon.intersects(centroid):
-                    continue
                 yield OsmRecord(
                     element_type=element_type,
                     element_id=element_id,
                     tags=dict(tags_map) if tags_map else {},
-                    geometry_wkb_hex=str(geom_hex).upper(),
+                    geometry_wkb_hex=str(point_hex).upper(),
                     centroid_lon=float(lon),
                     centroid_lat=float(lat),
                 )
