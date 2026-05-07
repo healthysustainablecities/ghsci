@@ -1,0 +1,388 @@
+"""``NetworkLoader`` — derives a routable pedestrian street network
+from OsmLoader's raw PBF (M8 slice 4).
+
+Per ``docs/architecture/M8_PLAN.md`` slice 4: street-network
+derivation for accessibility computations. The legacy v0
+(``process/subprocesses/_03_create_network_resources.py``) used
+``osmnx.graph_from_polygon`` against Overpass at runtime, pinned
+to the OSM publication date via ``ox.settings.overpass_settings``.
+That breaks reproducibility (Overpass mirrors flake; airgapped
+deploys impossible) and ties the loader to a network call.
+
+v2 sources the OSM bytes from OsmLoader's already-fetched Raw
+PBF — ``upstreams["osm"].raw_asset.path`` — and reads the
+pedestrian network out via ``pyrosm`` (offline PBF reader; no
+Overpass dependency). The returned nodes + edges
+``GeoDataFrame``\\s feed ``osmnx.graph_from_gdfs`` so the rest of
+the OSMnx pipeline (``project_graph``, ``consolidate_intersections``,
+``compose`` for multi-polygon AOIs, weakly-connected-component
+pruning) stays unchanged from legacy.
+
+**Output**: a serialized NetworkX graph artifact (pickle) under
+``ctx.work_dir`` referenced from a single sentinel ``network``
+feature in ``CuratedWriteBatch``. The sentinel's
+``attributes_json`` carries the artifact path + summary stats
+(``n_nodes``, ``n_edges``, ``target_crs``,
+``intersection_tolerance_m``, ``connection_threshold``,
+``network_type``, ``retain_all``) so downstream accessibility
+indicators (slice 7+) can locate and load the graph + audit how
+it was built without re-running NetworkLoader. The sentinel
+feature is the architectural anchor: it has lifecycle (current /
+retired), lineage, and a stable ``source_record_ref`` so re-
+applies retire-and-replace cleanly.
+
+**Persistence format** (v1): pickle. Fastest round-trip; we
+control both the writer (here) and the reader (slice-7
+accessibility kernels). GraphML is portable across tooling
+ecosystems but ~10× larger and slower to read; deferred to v1.x
+if a need surfaces.
+
+**No PostGIS / pgRouting**: per the plan's "single-tenant
+single-machine v1" posture (``16_SECURITY_AND_DEPLOYMENT.md``).
+The graph lives on disk; routing happens in-process via NetworkX
+or rustworkx (M7 dep already vendored).
+"""
+
+from __future__ import annotations
+
+import pickle
+from pathlib import Path
+from typing import Any
+from uuid import NAMESPACE_DNS, UUID, uuid5
+
+import shapely.geometry
+import shapely.wkb
+from pydantic import BaseModel, ConfigDict, model_validator
+
+from ghsci.loaders.decorator import source_loader
+from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.types import (
+    CuratedWriteBatch,
+    ExpectationSet,
+    LoaderContext,
+)
+from ghsci.storage.ids import FeatureId, FeatureTypeId
+from ghsci.storage.interfaces.feature import FeatureWrite
+
+
+class NetworkLoaderParams(BaseModel):
+    """Validated input for ``NetworkLoader``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    feature_type_id: str
+    """Pre-registered ``feature_type.id`` for the ``network`` sentinel
+    feature. Caller is responsible for upserting the feature_type
+    (``geometry_family="polygon"`` — the sentinel carries the AOI
+    polygon as its geometry)."""
+
+    region_record_ref: str = "project_region"
+    """Source-record-ref of the upstream RegionLoader feature whose
+    bbox bounds the pyrosm extraction. Same convention as
+    ``GridLoader.region_record_ref``."""
+
+    network_type: str = "walking"
+    """pyrosm network_type filter. ``walking`` matches OSMnx's
+    ``walk`` filter (footways, paths, residential roads, etc.).
+    Other supported values per pyrosm: ``driving``, ``cycling``,
+    ``walking+cycling``, ``all``. v1 indicators are pedestrian-
+    centric so ``walking`` is the production default."""
+
+    retain_all: bool = False
+    """When ``False`` (default), drop everything except the largest
+    weakly-connected component — the legacy v0 default. When
+    ``True``, keep every island (legitimate islands like Hong
+    Kong's outlying districts; tradeoff: includes mapping-error
+    isolates that may snap origin/destination samples to broken
+    networks)."""
+
+    intersection_tolerance_m: float | None = 10.0
+    """Pass to ``osmnx.consolidate_intersections``: merge nodes
+    within ``tolerance_m`` of each other (legacy default 10 m;
+    typical urban range 5–20 m). Set ``None`` to skip
+    consolidation entirely (raw OSMnx graph is preserved).
+    Consolidation runs AFTER projection so the tolerance is
+    metric, not degrees."""
+
+    connection_threshold: int | None = None
+    """When set, drop weakly-connected components whose node count
+    falls below the threshold. ``None`` (default) keeps every
+    component the largest-component / retain_all logic produced.
+    Legacy used a threshold-by-distance; node-count is the v2
+    simplification — a future v1.x can add edge-length-based
+    pruning if needed."""
+
+    target_crs: str = "EPSG:3857"
+    """Metric CRS for ``project_graph``. EPSG:3857 (WebMercator) is
+    the legacy v0 default for the global benchmark; projects in
+    high-latitude or polar regions should override with a local
+    UTM zone. Required to be metric — consolidate_intersections
+    + edge-length-based indicators all assume metres."""
+
+    @model_validator(mode="after")
+    def _consistent_consolidation(self) -> NetworkLoaderParams:
+        if (
+            self.intersection_tolerance_m is not None
+            and self.intersection_tolerance_m <= 0
+        ):
+            raise ValueError(
+                f"intersection_tolerance_m must be > 0; "
+                f"got {self.intersection_tolerance_m!r}"
+            )
+        if self.connection_threshold is not None and self.connection_threshold < 1:
+            raise ValueError(
+                f"connection_threshold must be >= 1; got {self.connection_threshold!r}"
+            )
+        return self
+
+
+class NetworkExpectations(ExpectationSet):
+    """Validation suite for ``NetworkLoader``.
+
+    The sentinel feature itself doesn't carry the routability — its
+    payload (graph artifact + counts) does. We assert minimum graph
+    size via a custom check inside ``derive`` rather than via
+    ``expected_min_features`` (which would always be 1 here)."""
+
+    expected_min_features: int = 1
+    expected_min_nodes: int = 1
+    expected_min_edges: int = 1
+
+
+@source_loader(
+    provider="derived",
+    integration_role="network",
+    upstream_loaders=["region", "osm"],
+    transformation_steps=["derive"],
+    standardized_contract="network_v1",
+    produces_feature_types=["network"],
+    parameters=NetworkLoaderParams,
+    expectation_set=NetworkExpectations,
+)
+class NetworkLoader:
+    """Derives a routable pedestrian network from the upstream OsmLoader's
+    raw PBF, persists it as a pickle artifact, emits a single sentinel
+    feature carrying the artifact reference + summary stats."""
+
+    def derive(
+        self, ctx: LoaderContext, upstreams: dict[str, Any]
+    ) -> CuratedWriteBatch:
+        params = NetworkLoaderParams.model_validate(ctx.params)
+        feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
+
+        osm_result: LoaderRunResult = upstreams["osm"]
+        if osm_result.raw_asset is None:
+            raise ValueError(
+                "NetworkLoader: upstream 'osm' loader did not propagate "
+                "a raw_asset. Verify OsmLoader's fetch_raw step ran "
+                "(it should always — file a bug if you see this)."
+            )
+        pbf_path = Path(osm_result.raw_asset.path)
+        if not pbf_path.exists():
+            raise FileNotFoundError(
+                f"NetworkLoader: upstream OSM raw PBF {pbf_path!s} not "
+                "found on disk. Either the Raw zone was cleaned between "
+                "loaders (don't do that) or the apply pipeline is "
+                "skipping the OsmLoader fetch_raw step (file a bug)."
+            )
+
+        region_result: LoaderRunResult = upstreams["region"]
+        region_polygon = self._region_polygon(region_result, params.region_record_ref)
+
+        graph = self._build_graph(
+            pbf_path=pbf_path,
+            region_polygon=region_polygon,
+            params=params,
+        )
+
+        # Persist BEFORE building the FeatureWrite so the sentinel's
+        # attributes_json points at a path that's actually on disk.
+        ctx.work_dir.mkdir(parents=True, exist_ok=True)
+        artifact_path = ctx.work_dir / "network.pickle"
+        with artifact_path.open("wb") as fp:
+            pickle.dump(graph, fp, protocol=pickle.HIGHEST_PROTOCOL)
+
+        n_nodes = graph.number_of_nodes()
+        n_edges = graph.number_of_edges()
+        # Loud guard: empty / near-empty graphs almost always indicate
+        # a misconfig (wrong AOI, wrong network_type, PBF doesn't cover
+        # the region) and should fail the run rather than land a useless
+        # artifact on disk.
+        if n_nodes < 1 or n_edges < 1:
+            from ghsci.storage.errors import ExpectationSuiteFailed
+
+            raise ExpectationSuiteFailed(
+                f"NetworkLoader: built graph has {n_nodes} nodes and "
+                f"{n_edges} edges — at least one of each is required. "
+                "Check params.network_type matches your PBF's tagging "
+                "and params.region_record_ref points at the right AOI.",
+                context={
+                    "error_code": "value_out_of_range",
+                    "n_nodes": n_nodes,
+                    "n_edges": n_edges,
+                    "ingestion_run_id": str(ctx.ingestion_run_id),
+                },
+            )
+
+        # The sentinel carries the AOI polygon as its geometry — the
+        # network IS scoped to that polygon, so the natural
+        # representative geometry is the polygon itself. Keeps
+        # spatial joins on the network sentinel meaningful (e.g.
+        # "which network is project X using?" → ``ST_Intersects``).
+        source_record_ref = "network"
+        feature_id = FeatureId(
+            uuid5(
+                NAMESPACE_DNS,
+                f"ghsci.feature|{feature_type_id}|{ctx.source_id}|{source_record_ref}",
+            )
+        )
+        feature = FeatureWrite(
+            id=feature_id,
+            feature_type_id=feature_type_id,
+            type_slug="network",
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+            geometry_wkb_hex=shapely.wkb.dumps(region_polygon).hex().upper(),
+            name=None,
+            source_record_ref=source_record_ref,
+            attributes_json={
+                "artifact_path": str(artifact_path),
+                "artifact_format": "pickle",
+                "n_nodes": n_nodes,
+                "n_edges": n_edges,
+                "target_crs": params.target_crs,
+                "network_type": params.network_type,
+                "retain_all": params.retain_all,
+                "intersection_tolerance_m": params.intersection_tolerance_m,
+                "connection_threshold": params.connection_threshold,
+            },
+            valid_from=ctx.started_at,
+        )
+        return CuratedWriteBatch(features=[feature])
+
+    def _region_polygon(self, region_result: LoaderRunResult, record_ref: str) -> Any:
+        """Load the AOI polygon from upstream RegionLoader. Strict
+        match on ``source_record_ref`` (same posture as PoiLoader /
+        GridLoader)."""
+        feats = region_result.applied.get("features", [])
+        for feat in feats:
+            if feat.source_record_ref == record_ref:
+                return shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
+        raise ValueError(
+            f"NetworkLoader: region feature {record_ref!r} not found in "
+            f"upstream 'region' loader's results "
+            f"(saw {[f.source_record_ref for f in feats]!r})."
+        )
+
+    def _build_graph(
+        self,
+        *,
+        pbf_path: Path,
+        region_polygon: Any,
+        params: NetworkLoaderParams,
+    ) -> Any:
+        """Read the pedestrian network from ``pbf_path`` clipped to
+        ``region_polygon``; build a routable OSMnx graph; apply the
+        configured prune/consolidate/project pipeline; return the
+        graph.
+
+        Multi-polygon handling: legacy v0 iterated each component
+        polygon and ``nx.compose``-d the per-polygon graphs (Hong
+        Kong-style island regions). pyrosm accepts a multi-polygon
+        bounding_box directly so we let it handle the AOI clip
+        natively — the resulting nodes_gdf already covers all
+        components in one read, no compose loop needed.
+
+        Test seam: subclasses / monkeypatching can replace
+        ``self._read_pbf_to_gdfs`` (returns ``(nodes_gdf, edges_gdf)``
+        for a given PBF path + bounding polygon) without rebuilding
+        the consolidate/prune/project pipeline."""
+        import networkx as nx
+        import osmnx as ox
+
+        nodes_gdf, edges_gdf = self._read_pbf_to_gdfs(
+            pbf_path=pbf_path,
+            region_polygon=region_polygon,
+            network_type=params.network_type,
+        )
+        graph = ox.graph_from_gdfs(nodes_gdf, edges_gdf)
+
+        # Short-circuit on empty input — neither the prune nor the
+        # consolidate pathways are well-defined on an empty graph
+        # (``max()`` over no components raises). The empty-graph
+        # gate at the end of ``derive`` will raise
+        # ``ExpectationSuiteFailed`` with a structured error_code,
+        # which is the right surface for "your AOI doesn't intersect
+        # any pedestrian streets".
+        if graph.number_of_nodes() == 0:
+            return graph
+
+        if not params.retain_all:
+            # Keep only the largest weakly-connected component.
+            # ``weakly_connected_components`` is the right primitive
+            # for a directed graph that we'll later treat as
+            # undirected for pedestrian routing — the legacy v0
+            # uses the same call.
+            largest = max(nx.weakly_connected_components(graph), key=len)
+            graph = graph.subgraph(largest).copy()
+
+        if params.connection_threshold is not None:
+            kept_nodes: set[Any] = set()
+            for component in nx.weakly_connected_components(graph):
+                if len(component) >= params.connection_threshold:
+                    kept_nodes.update(component)
+            graph = graph.subgraph(kept_nodes).copy()
+
+        # Project to metric CRS BEFORE consolidation — the
+        # tolerance is in metres, so it'd be incorrect to
+        # consolidate first (degree-units would warp non-uniformly
+        # by latitude).
+        graph = ox.project_graph(graph, to_crs=params.target_crs)
+
+        if params.intersection_tolerance_m is not None:
+            graph = ox.consolidate_intersections(
+                graph,
+                tolerance=params.intersection_tolerance_m,
+                rebuild_graph=True,
+                dead_ends=False,
+            )
+        return graph
+
+    def _read_pbf_to_gdfs(
+        self,
+        *,
+        pbf_path: Path,
+        region_polygon: Any,
+        network_type: str,
+    ) -> tuple[Any, Any]:
+        """Read ``pbf_path`` clipped to ``region_polygon`` via pyrosm;
+        return ``(nodes_gdf, edges_gdf)`` ready for
+        ``osmnx.graph_from_gdfs``.
+
+        Held in its own method as a test seam: unit tests
+        monkeypatch this to return synthetic GeoDataFrames so the
+        consolidate / prune / project pipeline can be exercised
+        without a real PBF on disk."""
+        from pyrosm import OSM
+
+        # pyrosm's bounding_box accepts shapely geometries directly,
+        # including MultiPolygons — no compose loop needed for
+        # multi-component AOIs.
+        osm = OSM(str(pbf_path), bounding_box=region_polygon)
+        nodes_gdf, edges_gdf = osm.get_network(network_type=network_type, nodes=True)
+        if nodes_gdf is None or edges_gdf is None:
+            raise ValueError(
+                f"NetworkLoader: pyrosm returned no network for "
+                f"network_type={network_type!r} on {pbf_path!s}. "
+                "Likely causes: PBF doesn't intersect the AOI, or "
+                "the AOI has no streets matching the requested "
+                "network type (water-only / desert AOI?)."
+            )
+        return nodes_gdf, edges_gdf
+
+
+__all__ = [
+    "NetworkExpectations",
+    "NetworkLoader",
+    "NetworkLoaderParams",
+]
