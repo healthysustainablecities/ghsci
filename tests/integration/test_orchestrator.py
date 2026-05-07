@@ -418,3 +418,113 @@ def test_list_for_run_preserves_insertion_order(
     global_backend.task.bulk_insert_tasks(writes)
     listed = global_backend.task.list_for_run(run.id)
     assert [t.node_ref for t in listed] == [f"node.{i}" for i in range(10)]
+
+
+@pytest.mark.integration
+def test_orchestrator_plumbs_artifact_dir_to_loader_runner(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """Codex slice-4 review round 3 #1 (HIGH): the durable artifact_dir
+    must reach LoaderContext via the production path
+    (API -> Orchestrator -> LoaderRunner -> _build_context). A loader
+    that emits durable side-artifacts (NetworkLoader; future analogues)
+    will silently fail at apply time if any link in this chain drops
+    the field.
+
+    This test wires a fixture loader that asserts ``ctx.artifact_dir
+    is not None`` from inside ``derive()``. If the orchestrator,
+    runner, or context-builder ever drops the field, the loader's
+    apply will raise and the run will end ``failed`` — surfaced
+    here as the run status assertion."""
+    global_backend, project_backend, project_id = backends
+
+    from ghsci.loaders import loader_registry, source_loader
+    from ghsci.loaders.builtins.region import RegionLoader
+    from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
+
+    captured_artifact_dir: list[Path | None] = []
+
+    # Snapshot the registry so the fixture loader's registration
+    # under a unique role doesn't pollute later tests.
+    saved_loaders = dict(loader_registry._loaders)  # noqa: SLF001
+    role_name = f"artifact_sentinel_test_{uuid4().hex[:8]}"
+
+    @source_loader(
+        provider="derived",
+        integration_role=role_name,
+        upstream_loaders=["region"],
+        transformation_steps=["derive"],
+        standardized_contract="vector_v1",
+    )
+    class _ArtifactSentinelLoader:
+        def derive(
+            self, ctx: LoaderContext, upstreams: dict[str, Any]
+        ) -> CuratedWriteBatch:
+            captured_artifact_dir.append(ctx.artifact_dir)
+            assert ctx.artifact_dir is not None, (
+                "Orchestrator must thread artifact_dir into LoaderContext."
+            )
+            return CuratedWriteBatch()
+
+    try:
+        seeded = _seed_project_backend(project_backend)
+        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+        global_backend.project_config.save_intent(project_id, _project_config())
+        snap = global_backend.project_config.create_snapshot(
+            project_id, _project_config(), source="api", code_version="test"
+        )
+
+        custom_src = project_backend.source_catalog.register_or_get_source(
+            slot_name=role_name,
+            provider="custom",
+            storage_type="vector",
+            integration_role="custom",
+            loader="custom",
+            upstream_version="v1",
+            preset_id=None,
+            citation={
+                "title": "x",
+                "attribution": "x",
+                "license": "CC0-1.0",
+                "citations": ["x"],
+            },
+        )
+
+        artifact_root = tmp_path / "durable-artifacts" / str(project_id)
+        orch = Orchestrator(
+            global_backend=global_backend,
+            project_backend=project_backend,
+            project_id=project_id,
+            config_snapshot_id=snap.id,
+            scratch_dir=tmp_path / "scratch",
+            artifact_dir=artifact_root,
+            code_version="test",
+            loader_classes=[RegionLoader, _ArtifactSentinelLoader],
+            indicator_slugs=[],
+            sources={"region": seeded["region_src"], role_name: custom_src.id},
+            params_by_role={
+                "region": {
+                    "bbox": (0.0, 0.0, 1.0, 1.0),
+                    "feature_type_id": str(seeded["region_ftype"]),
+                },
+            },
+        )
+
+        final = orch.run()
+        assert final.status == "succeeded", (
+            f"orchestrated apply with artifact_dir failed: {final.status_reason!r}"
+        )
+    finally:
+        loader_registry._loaders.clear()  # noqa: SLF001
+        loader_registry._loaders.update(saved_loaders)  # noqa: SLF001
+    # The fixture loader saw artifact_dir threaded all the way through.
+    assert len(captured_artifact_dir) == 1
+    captured = captured_artifact_dir[0]
+    assert captured is not None
+    # And the captured path is under the durable root we passed —
+    # it's `artifact_root / <integration_role>` because the runner
+    # splits per-role to mirror the scratch-dir layout.
+    assert captured.is_relative_to(artifact_root), (
+        f"captured artifact_dir {captured!s} is not under durable root "
+        f"{artifact_root!s} — orchestrator dropped or rewrote the path."
+    )

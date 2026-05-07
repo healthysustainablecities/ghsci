@@ -78,6 +78,7 @@ class Orchestrator:
         project_id: ProjectId,
         config_snapshot_id: ConfigSnapshotId,
         scratch_dir: Path,
+        artifact_dir: Path | None = None,
         code_version: str,
         loader_classes: list[type],
         indicator_slugs: list[str],
@@ -100,6 +101,16 @@ class Orchestrator:
         # filesystem I/O so callers who never dispatch — e.g., a
         # planner that only wants the DAG — pay nothing.
         self._scratch_root = scratch_dir
+        self._artifact_root = artifact_dir
+        """Durable per-project artifact root, threaded into
+        ``LoaderRunner.artifact_dir`` so loaders that produce
+        durable side-artifacts referenced from canonical rows
+        (NetworkLoader's pickled graph; future analogues) write
+        outside the per-run scratch tree. Production callers
+        derive this from ``deployment.storage.data_dir / 'artifacts'
+        / <project_id>``; ``None`` is allowed (e.g. legacy tests
+        without NetworkLoader in the plan), and the loader itself
+        raises loud if it needs the root but doesn't have one."""
         self._code_version = code_version
         self._loader_classes = loader_classes
         self._indicator_slugs = indicator_slugs
@@ -377,6 +388,7 @@ class Orchestrator:
             config_snapshot_id=self._config_snapshot_id,
             orchestrator_run_id=run_id,
             scratch_dir=self._scratch_dir_or_raise(),
+            artifact_dir=self._artifact_root,
             code_version=self._code_version,
             registry=loader_registry,
         )

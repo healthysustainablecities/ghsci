@@ -103,6 +103,26 @@ def _scratch_root(request: Request) -> Path:
     return Path(tempfile.gettempdir()) / "ghsci-scratch"
 
 
+def _artifact_root(request: Request, project_id: ProjectId) -> Path:
+    """Durable per-project artifact root for loaders that emit files
+    referenced from canonical ``curated.feature`` rows
+    (e.g. NetworkLoader's pickled graph). Distinct from scratch:
+    survives operator/TTL cleanup of the scratch tree so historical
+    sentinel rows keep their on-disk references valid.
+
+    Resolves to ``deployment.storage.data_dir / artifacts / <project_id>``
+    when a deployment is bound (production), or the OS tempdir's
+    ``ghsci-artifacts/<project_id>`` for tests that wire a backend
+    directly via ``create_app(backend)``. Codex slice-4 review round 3 #1.
+    """
+    deployment = getattr(request.app.state, "deployment", None)
+    if deployment is not None:
+        return Path(deployment.storage.data_dir) / "artifacts" / str(project_id)
+    import tempfile
+
+    return Path(tempfile.gettempdir()) / "ghsci-artifacts" / str(project_id)
+
+
 @router.post("/{project_id}", status_code=status.HTTP_200_OK)
 async def save_intent(
     project_id: UUID,
@@ -439,6 +459,7 @@ async def apply(
             project_id=project_pid,
             config_snapshot_id=snapshot.id,
             scratch_dir=_scratch_root(request),
+            artifact_dir=_artifact_root(request, project_pid),
             code_version=code_version(),
             loader_classes=args.loader_classes,
             indicator_slugs=args.indicator_slugs,
