@@ -34,6 +34,7 @@ dependencies = [
     "rio-cogeo>=7.0.0",                # M5 COG production + validation
     "exactextract>=0.2.0",             # M7 zonal statistics (pixel-area-weighted)
     "quackosm>=0.17.0",                # M8 PBF -> GeoParquet via DuckDB-spatial
+    "pyrosm>=0.6.2",                   # M8 NetworkLoader: PBF -> nodes/edges GDFs (offline, no Overpass)
     "osmnx>=2.1.0",                    # M7 OSM pedestrian-network
     "rustworkx>=0.17.0",               # M7 graph algorithms
     "numpy>=2.3.0",                    # everywhere geospatial
