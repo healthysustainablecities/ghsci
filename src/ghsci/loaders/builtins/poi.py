@@ -527,41 +527,51 @@ class PoiLoader:
         # Geometry contract:
         # - The POI feature_type is registered as ``geometry_family=
         #   "point"`` (POIs are addresses on the map, not extents).
-        #   So we MUST emit point WKB regardless of whether the
-        #   source OSM object is a node or a way/relation polygon.
-        #   ``ST_PointOnSurface`` is preferred over ``ST_Centroid``
-        #   for polygons because it guarantees a point INSIDE the
-        #   geometry (matters for L-shaped buildings and concave
-        #   parcels where the centroid falls outside). For point
-        #   inputs, the ``CASE`` short-circuits so we don't pay for
-        #   a no-op transform.
-        # - The AOI clip uses ``ST_Intersects`` on the FULL source
-        #   geometry, NOT the centroid. A large supermarket polygon
-        #   that crosses the project boundary with its centroid
-        #   outside the AOI still intersects the region — those are
-        #   real POIs that the centroid filter would silently drop.
-        #   (Codex slice-3 review #2.)
+        #   We MUST emit point WKB regardless of whether the source
+        #   OSM object is a node or a way/relation polygon.
+        # - For non-point sources, the representative point is
+        #   ``ST_PointOnSurface(ST_Intersection(geometry, aoi))`` —
+        #   NOT just ``ST_PointOnSurface(geometry)``. The clipped
+        #   intersection guarantees the point lies inside the AOI
+        #   even for boundary-crossing polygons (e.g. a supermarket
+        #   straddling the project edge whose centroid is outside).
+        #   Without the clip, round-1's "keep boundary-crossing
+        #   polygons" fix would silently emit POIs at points outside
+        #   the project region. (Codex slice-3 review round 2 #1.)
+        # - For point sources, the WHERE-clause ``ST_Intersects``
+        #   already guarantees the point is inside the AOI, so the
+        #   ``CASE`` passes the geometry through unchanged.
+        # - ``lon`` / ``lat`` are derived from the SAME representative
+        #   point so dedup distance and emitted geometry stay
+        #   consistent.
         aoi_wkb_hex = aoi_polygon.wkb_hex.upper()
 
         sql = f"""
             SELECT
                 feature_id,
                 tags,
-                ST_AsHEXWKB(
-                    CASE WHEN ST_GeometryType(geometry) = 'POINT'
-                         THEN geometry
-                         ELSE ST_PointOnSurface(geometry)
-                    END
-                ) AS point_hex,
-                ST_X(ST_Centroid(geometry)) AS lon,
-                ST_Y(ST_Centroid(geometry)) AS lat
-            FROM read_parquet(?)
-            WHERE
-                tags IS NOT NULL
-                AND ({key_clause})
-                AND ST_Intersects(geometry, ST_GeomFromHEXWKB(?))
+                ST_AsHEXWKB(point_geom) AS point_hex,
+                ST_X(point_geom) AS lon,
+                ST_Y(point_geom) AS lat
+            FROM (
+                SELECT
+                    feature_id,
+                    tags,
+                    CASE
+                        WHEN ST_GeometryType(geometry) = 'POINT'
+                            THEN geometry
+                        ELSE ST_PointOnSurface(
+                            ST_Intersection(geometry, ST_GeomFromHEXWKB(?))
+                        )
+                    END AS point_geom
+                FROM read_parquet(?)
+                WHERE
+                    tags IS NOT NULL
+                    AND ({key_clause})
+                    AND ST_Intersects(geometry, ST_GeomFromHEXWKB(?))
+            ) sub
         """
-        all_binds = [str(parquet_path), *binds, aoi_wkb_hex]
+        all_binds = [aoi_wkb_hex, str(parquet_path), *binds, aoi_wkb_hex]
 
         with spatial_session() as con:
             cursor = con.execute(sql, all_binds)

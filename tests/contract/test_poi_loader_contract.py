@@ -433,3 +433,21 @@ def test_poi_loader_keeps_boundary_crossing_polygon_with_centroid_outside(
         "filter must use ST_Intersects on the full geometry, not "
         "centroid-in-AOI."
     )
+
+    # Codex slice-3 review round 2 #1: the emitted representative
+    # point MUST lie inside the AOI. A naive ST_PointOnSurface(full
+    # geometry) would put the point near the polygon's geometric
+    # centre (~12.514 lon) — OUTSIDE the AOI east edge (12.51).
+    # The clipped variant ST_PointOnSurface(ST_Intersection(geom,
+    # aoi)) guarantees the point is inside.
+    import shapely.wkb as swkb
+
+    aoi_geom = swkb.loads(bytes.fromhex(_AOI_WKB_HEX))
+    [poi] = batch.features
+    point = swkb.loads(bytes.fromhex(poi.geometry_wkb_hex))
+    assert aoi_geom.intersects(point), (
+        f"emitted POI point at {point.wkt} falls OUTSIDE the AOI. "
+        "PoiLoader must compute the representative point from "
+        "ST_PointOnSurface(ST_Intersection(geometry, aoi)) for "
+        "non-point sources, not from the full source geometry."
+    )
