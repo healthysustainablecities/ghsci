@@ -45,6 +45,7 @@ or rustworkx (M7 dep already vendored).
 
 from __future__ import annotations
 
+import hashlib
 import pickle
 from pathlib import Path
 from typing import Any
@@ -195,19 +196,15 @@ class NetworkLoader:
             params=params,
         )
 
-        # Persist BEFORE building the FeatureWrite so the sentinel's
-        # attributes_json points at a path that's actually on disk.
-        ctx.work_dir.mkdir(parents=True, exist_ok=True)
-        artifact_path = ctx.work_dir / "network.pickle"
-        with artifact_path.open("wb") as fp:
-            pickle.dump(graph, fp, protocol=pickle.HIGHEST_PROTOCOL)
-
         n_nodes = graph.number_of_nodes()
         n_edges = graph.number_of_edges()
-        # Loud guard: empty / near-empty graphs almost always indicate
+        # Validate FIRST — empty / near-empty graphs are almost always
         # a misconfig (wrong AOI, wrong network_type, PBF doesn't cover
-        # the region) and should fail the run rather than land a useless
-        # artifact on disk.
+        # the region) and we must fail the run BEFORE any artifact
+        # lands on disk. Codex slice-4 review #1: the prior order
+        # (write-then-validate) could leave a useless pickle in
+        # ``work_dir`` even on rejection, and a downstream sentinel
+        # that survived would point at potentially-corrupt bytes.
         if n_nodes < 1 or n_edges < 1:
             from ghsci.storage.errors import ExpectationSuiteFailed
 
@@ -223,6 +220,16 @@ class NetworkLoader:
                     "ingestion_run_id": str(ctx.ingestion_run_id),
                 },
             )
+
+        # Pickle to a per-run staging file under work_dir, hash the
+        # bytes, then atomically promote to a content-addressed
+        # durable path under ``standardized_dir / <sha[:8]> /
+        # network.pickle``. Same-content re-applies land at the same
+        # path → no churn, no overwrite of the file referenced by
+        # any historical retired sentinel; different-content runs
+        # land at distinct paths. Mirrors OsmLoader's content-
+        # addressed Raw zone landing pattern (Codex slice-4 review #1).
+        artifact_path, content_sha256 = self._persist_graph(graph, ctx)
 
         # The sentinel carries the AOI polygon as its geometry — the
         # network IS scoped to that polygon, so the natural
@@ -248,6 +255,7 @@ class NetworkLoader:
             attributes_json={
                 "artifact_path": str(artifact_path),
                 "artifact_format": "pickle",
+                "artifact_sha256": content_sha256,
                 "n_nodes": n_nodes,
                 "n_edges": n_edges,
                 "target_crs": params.target_crs,
@@ -259,6 +267,60 @@ class NetworkLoader:
             valid_from=ctx.started_at,
         )
         return CuratedWriteBatch(features=[feature])
+
+    def _persist_graph(self, graph: Any, ctx: LoaderContext) -> tuple[Path, str]:
+        """Pickle ``graph`` to a per-run staging file, hash the bytes,
+        then atomically promote to a content-addressed durable path
+        under ``ctx.standardized_dir / <sha[:8]> / network.pickle``.
+
+        Returns ``(landing_path, content_sha256_hex)``. Same content
+        produces the same landing path (no overwrite); different
+        content lands at a distinct path so historical retired
+        sentinels referencing prior bytes stay valid even after a
+        re-apply produces new bytes. Mirrors the M7 OsmLoader
+        staging+rename lifecycle (per ``05_DATA_PIPELINE.md`` "Raw
+        zone is content-addressed"; same posture applies to derived
+        artifacts that participate in the curated lineage).
+
+        Cleanup: on exception during hashing / promotion, the
+        staging file is removed before re-raising so a failed
+        derive() never leaves a half-written orphan in work_dir.
+        """
+        ctx.work_dir.mkdir(parents=True, exist_ok=True)
+        ctx.standardized_dir.mkdir(parents=True, exist_ok=True)
+
+        staging_path = ctx.work_dir / f".staging_network_{ctx.ingestion_run_id}.pickle"
+        digest = hashlib.sha256()
+        try:
+            with staging_path.open("wb") as fp:
+                pickle.dump(graph, fp, protocol=pickle.HIGHEST_PROTOCOL)
+            with staging_path.open("rb") as fp:
+                while True:
+                    chunk = fp.read(64 * 1024)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+            content_sha256 = digest.hexdigest()
+            landing_dir = ctx.standardized_dir / content_sha256[:8]
+            landing_dir.mkdir(parents=True, exist_ok=True)
+            landing_path = landing_dir / "network.pickle"
+            if landing_path.exists():
+                # Same content already on disk (idempotent re-apply
+                # or hash collision on the prefix; the full sha256
+                # is still recorded on the sentinel so the consumer
+                # can verify). Drop the staging file rather than
+                # overwriting the durable landing — overwriting
+                # would briefly leave callers with partial bytes.
+                staging_path.unlink(missing_ok=True)
+            else:
+                # Atomic rename within the same filesystem moves the
+                # staging bytes into the durable location in one
+                # syscall — no torn read possible.
+                staging_path.rename(landing_path)
+            return landing_path, content_sha256
+        except Exception:
+            staging_path.unlink(missing_ok=True)
+            raise
 
     def _region_polygon(self, region_result: LoaderRunResult, record_ref: str) -> Any:
         """Load the AOI polygon from upstream RegionLoader. Strict

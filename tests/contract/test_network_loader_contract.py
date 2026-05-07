@@ -344,14 +344,23 @@ def test_network_loader_reapply_retires_prior_sentinel(
     # Exactly ONE current sentinel — the prior one is retired.
     current = backend.feature.list_current_features(feature_type_slug="network")
     assert len(current) == 1
-    # The current row is the SECOND apply's (its artifact_path
-    # points at apply2/work, not apply1/work).
-    assert current[0].attributes_json["artifact_path"] != first_artifact
+    # The synthetic graph fixture produces identical bytes across
+    # applies → identical content hash → the apply2 sentinel's
+    # artifact_path lives under apply2/std/<sha>/... and matches
+    # apply1's hash. Codex slice-4 review #1: artifacts are now
+    # content-addressed under standardized_dir, NOT scratch
+    # work_dir, so the apply1 artifact stays on disk and any
+    # historical (retired) sentinel that references it still loads.
+    assert current[0].attributes_json["artifact_path"].endswith("network.pickle")
     assert (
-        current[0]
-        .attributes_json["artifact_path"]
-        .endswith("apply2/work/network.pickle")
+        current[0].attributes_json["artifact_sha256"]
+        == first_sentinel.attributes_json["artifact_sha256"]
     )
+    # The apply1 artifact file still exists — re-apply did NOT
+    # overwrite or remove the prior bytes (the durable landing path
+    # is content-addressed; same content lands at a deterministic
+    # path that the prior sentinel can keep referencing).
+    assert Path(first_artifact).is_file()
 
 
 @pytest.mark.contract
@@ -404,3 +413,144 @@ def test_network_loader_reapply_with_identical_content_is_no_op(
     assert second_sentinel.id == first_sentinel.id
     current = backend.feature.list_current_features(feature_type_slug="network")
     assert len(current) == 1
+
+
+@pytest.mark.contract
+def test_network_artifact_lives_under_standardized_dir_not_scratch(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """Codex slice-4 review #1 (HIGH): the artifact_path on the
+    sentinel must reference a durable location under
+    ``ctx.standardized_dir``, NOT the scratch ``ctx.work_dir`` that
+    orchestrators may clean between runs."""
+    backend, project_id = project_backend
+    region_upstream = _make_region_upstream(backend)
+    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
+    net_ftype, net_source = _seed_network_feature_type_and_source(backend)
+
+    ctx = _make_ctx(
+        project_id=project_id,
+        source_id=net_source.id,
+        work_root=tmp_path,
+        params=NetworkLoaderParams(
+            feature_type_id=str(net_ftype.id),
+            retain_all=False,
+            intersection_tolerance_m=None,
+        ).model_dump(),
+    )
+    batch = NetworkLoader().derive(
+        ctx, {"region": region_upstream, "osm": osm_upstream}
+    )
+    [sentinel] = batch.features
+    artifact = Path(sentinel.attributes_json["artifact_path"])
+
+    # The artifact is under standardized_dir/<sha[:8]>/network.pickle.
+    assert artifact.is_relative_to(ctx.standardized_dir), (
+        f"artifact {artifact!s} lives outside standardized_dir "
+        f"{ctx.standardized_dir!s} — durable contract violated."
+    )
+    assert not artifact.is_relative_to(ctx.work_dir), (
+        f"artifact {artifact!s} lives under work_dir — would be "
+        "lost when scratch is cleaned."
+    )
+
+
+@pytest.mark.contract
+def test_network_artifact_path_is_content_addressed_with_recorded_sha(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """The sentinel records the artifact's full sha256, AND the
+    artifact's parent directory carries the sha256 prefix. Both
+    invariants together let downstream consumers verify they
+    loaded the bytes the sentinel describes."""
+    import hashlib
+
+    backend, project_id = project_backend
+    region_upstream = _make_region_upstream(backend)
+    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
+    net_ftype, net_source = _seed_network_feature_type_and_source(backend)
+
+    ctx = _make_ctx(
+        project_id=project_id,
+        source_id=net_source.id,
+        work_root=tmp_path,
+        params=NetworkLoaderParams(
+            feature_type_id=str(net_ftype.id),
+            retain_all=False,
+            intersection_tolerance_m=None,
+        ).model_dump(),
+    )
+    batch = NetworkLoader().derive(
+        ctx, {"region": region_upstream, "osm": osm_upstream}
+    )
+    [sentinel] = batch.features
+    artifact = Path(sentinel.attributes_json["artifact_path"])
+    recorded_sha = sentinel.attributes_json["artifact_sha256"]
+
+    # Verify the recorded hash matches the bytes on disk.
+    actual = hashlib.sha256(artifact.read_bytes()).hexdigest()
+    assert actual == recorded_sha
+    # The 8-char prefix matches the parent dir name.
+    assert artifact.parent.name == recorded_sha[:8]
+
+
+@pytest.mark.contract
+def test_network_loader_failed_run_leaves_no_orphan_in_work_dir(
+    project_backend: tuple[Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex slice-4 review #1: a failed derive() (e.g. empty graph
+    after build) must NOT leave a half-written orphan in work_dir.
+    Validation runs BEFORE staging, AND any exception during
+    promotion cleans up the staging file."""
+    import geopandas as gpd
+    import pandas as pd
+
+    backend, project_id = project_backend
+    region_upstream = _make_region_upstream(backend)
+    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
+    net_ftype, net_source = _seed_network_feature_type_and_source(backend)
+
+    # Force the build to return an empty graph (AOI doesn't intersect
+    # any streets).
+    def _empty_read(
+        self: NetworkLoader, **_: Any
+    ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
+        empty_nodes = gpd.GeoDataFrame(
+            pd.DataFrame(columns=["osmid", "x", "y", "geometry", "street_count"]),
+            geometry="geometry",
+            crs="EPSG:4326",
+        ).set_index("osmid")
+        empty_edges = gpd.GeoDataFrame(
+            pd.DataFrame(columns=["u", "v", "key", "osmid", "geometry", "length"]),
+            geometry="geometry",
+            crs="EPSG:4326",
+        ).set_index(["u", "v", "key"])
+        return empty_nodes, empty_edges
+
+    monkeypatch.setattr(NetworkLoader, "_read_pbf_to_gdfs", _empty_read)
+
+    ctx = _make_ctx(
+        project_id=project_id,
+        source_id=net_source.id,
+        work_root=tmp_path,
+        params=NetworkLoaderParams(
+            feature_type_id=str(net_ftype.id),
+            intersection_tolerance_m=None,
+        ).model_dump(),
+    )
+    from ghsci.storage.errors import ExpectationSuiteFailed
+
+    with pytest.raises(ExpectationSuiteFailed):
+        NetworkLoader().derive(ctx, {"region": region_upstream, "osm": osm_upstream})
+
+    # No staging or landing pickle anywhere — failed run is hermetic.
+    work_pickles = list(ctx.work_dir.rglob("*.pickle")) if ctx.work_dir.exists() else []
+    std_pickles = (
+        list(ctx.standardized_dir.rglob("*.pickle"))
+        if ctx.standardized_dir.exists()
+        else []
+    )
+    assert work_pickles == [], f"failed derive() left orphan: {work_pickles!r}"
+    assert std_pickles == [], f"failed derive() promoted artifact: {std_pickles!r}"
