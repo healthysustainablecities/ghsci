@@ -223,12 +223,14 @@ class NetworkLoader:
 
         # Pickle to a per-run staging file under work_dir, hash the
         # bytes, then atomically promote to a content-addressed
-        # durable path under ``standardized_dir / <sha[:8]> /
-        # network.pickle``. Same-content re-applies land at the same
-        # path → no churn, no overwrite of the file referenced by
-        # any historical retired sentinel; different-content runs
-        # land at distinct paths. Mirrors OsmLoader's content-
-        # addressed Raw zone landing pattern (Codex slice-4 review #1).
+        # durable path under ``ctx.artifact_dir / <sha[:8]> /
+        # network.pickle``. ``artifact_dir`` is the deployment-level
+        # durable root, distinct from scratch-scoped ``work_dir`` /
+        # ``standardized_dir`` (Codex slice-4 review round 2 #1).
+        # Same-content re-applies land at the same path → no churn,
+        # no overwrite of the file referenced by any historical
+        # retired sentinel; different-content runs land at distinct
+        # paths. Mirrors OsmLoader's M7 staging+rename pattern.
         artifact_path, content_sha256 = self._persist_graph(graph, ctx)
 
         # The sentinel carries the AOI polygon as its geometry — the
@@ -271,7 +273,7 @@ class NetworkLoader:
     def _persist_graph(self, graph: Any, ctx: LoaderContext) -> tuple[Path, str]:
         """Pickle ``graph`` to a per-run staging file, hash the bytes,
         then atomically promote to a content-addressed durable path
-        under ``ctx.standardized_dir / <sha[:8]> / network.pickle``.
+        under ``ctx.artifact_dir / <sha[:8]> / network.pickle``.
 
         Returns ``(landing_path, content_sha256_hex)``. Same content
         produces the same landing path (no overwrite); different
@@ -282,12 +284,31 @@ class NetworkLoader:
         zone is content-addressed"; same posture applies to derived
         artifacts that participate in the curated lineage).
 
+        Codex slice-4 review round 2 #1: ``ctx.artifact_dir`` is the
+        deployment-level durable root, distinct from
+        ``ctx.standardized_dir`` / ``ctx.work_dir`` (which both live
+        under the per-run scratch tree and are vulnerable to TTL
+        cleanup). Loaders that produce durable side-artifacts
+        referenced from canonical rows MUST land them under
+        ``artifact_dir``; ``None`` here is a deployment misconfig
+        for any apply that includes NetworkLoader.
+
         Cleanup: on exception during hashing / promotion, the
         staging file is removed before re-raising so a failed
         derive() never leaves a half-written orphan in work_dir.
         """
+        if ctx.artifact_dir is None:
+            raise ValueError(
+                "NetworkLoader: ctx.artifact_dir is None. The pickled "
+                "graph artifact must land in a durable per-project "
+                "directory outside the per-run scratch tree (which "
+                "operators may clean by TTL). Configure the runner "
+                "with `artifact_dir=<deployment.storage.data_dir>/"
+                "artifacts/<project_id>` (or analogous) before applying "
+                "this loader."
+            )
         ctx.work_dir.mkdir(parents=True, exist_ok=True)
-        ctx.standardized_dir.mkdir(parents=True, exist_ok=True)
+        ctx.artifact_dir.mkdir(parents=True, exist_ok=True)
 
         staging_path = ctx.work_dir / f".staging_network_{ctx.ingestion_run_id}.pickle"
         digest = hashlib.sha256()
@@ -301,7 +322,7 @@ class NetworkLoader:
                         break
                     digest.update(chunk)
             content_sha256 = digest.hexdigest()
-            landing_dir = ctx.standardized_dir / content_sha256[:8]
+            landing_dir = ctx.artifact_dir / content_sha256[:8]
             landing_dir.mkdir(parents=True, exist_ok=True)
             landing_path = landing_dir / "network.pickle"
             if landing_path.exists():

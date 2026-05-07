@@ -99,12 +99,26 @@ class LoaderContext(BaseModel):
     config_snapshot_id: ConfigSnapshotId
     scenario_id: ScenarioId | None = None
 
-    # Filesystem scratch paths. ``raw_dir`` is content-addressed
-    # (sha256-prefixed); ``standardized_dir`` holds the
-    # Standardized-zone artifacts.
+    # Filesystem scratch paths — these live under the
+    # orchestrator-supplied ``scratch_dir`` and are NOT durable.
+    # Operators or TTL/cleanup may reclaim them between runs.
+    # ``raw_dir`` is content-addressed (sha256-prefixed);
+    # ``standardized_dir`` holds the Standardized-zone artifacts;
+    # ``work_dir`` is per-run scratch for temp files.
     raw_dir: Path
     standardized_dir: Path
     work_dir: Path
+
+    # Durable per-project artifact root. Survives scratch cleanup;
+    # used by loaders that emit files referenced from canonical
+    # ``curated.feature`` rows (e.g. ``NetworkLoader``'s pickled
+    # graph). Loaders that don't emit such artifacts ignore this.
+    # Populated by the runner from a deployment-level durable root
+    # parallel to ``scratch_dir``. ``None`` is supported for
+    # legacy callers that don't yet plumb a durable root —
+    # consumers of the artifact must raise loud if they need it
+    # but it isn't set, never silently fall back to scratch.
+    artifact_dir: Path | None = None
 
     # Resolved loader parameters (Pydantic model dump from the
     # ``ProjectConfig.sources.<slot>.params`` after preset merging).

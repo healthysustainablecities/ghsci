@@ -244,6 +244,7 @@ def _make_ctx(
         raw_dir=work_root / "raw",
         standardized_dir=work_root / "std",
         work_dir=work_root / "work",
+        artifact_dir=work_root / "artifacts",
         params=params,
         started_at=datetime.now(UTC),
     )
@@ -416,13 +417,14 @@ def test_network_loader_reapply_with_identical_content_is_no_op(
 
 
 @pytest.mark.contract
-def test_network_artifact_lives_under_standardized_dir_not_scratch(
+def test_network_artifact_lives_under_artifact_dir_not_scratch(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
-    """Codex slice-4 review #1 (HIGH): the artifact_path on the
-    sentinel must reference a durable location under
-    ``ctx.standardized_dir``, NOT the scratch ``ctx.work_dir`` that
-    orchestrators may clean between runs."""
+    """Codex slice-4 review round 2 #1 (HIGH): the artifact_path on
+    the sentinel must reference a durable location under
+    ``ctx.artifact_dir`` — NOT the scratch ``ctx.standardized_dir`` /
+    ``ctx.work_dir``, both of which live under the orchestrator's
+    per-run scratch tree and are vulnerable to TTL cleanup."""
     backend, project_id = project_backend
     region_upstream = _make_region_upstream(backend)
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
@@ -444,15 +446,120 @@ def test_network_artifact_lives_under_standardized_dir_not_scratch(
     [sentinel] = batch.features
     artifact = Path(sentinel.attributes_json["artifact_path"])
 
-    # The artifact is under standardized_dir/<sha[:8]>/network.pickle.
-    assert artifact.is_relative_to(ctx.standardized_dir), (
-        f"artifact {artifact!s} lives outside standardized_dir "
-        f"{ctx.standardized_dir!s} — durable contract violated."
+    # The artifact is under artifact_dir/<sha[:8]>/network.pickle.
+    assert ctx.artifact_dir is not None
+    assert artifact.is_relative_to(ctx.artifact_dir), (
+        f"artifact {artifact!s} lives outside artifact_dir "
+        f"{ctx.artifact_dir!s} — durable contract violated."
     )
+    # And explicitly outside both scratch-scoped dirs.
     assert not artifact.is_relative_to(ctx.work_dir), (
         f"artifact {artifact!s} lives under work_dir — would be "
         "lost when scratch is cleaned."
     )
+    assert not artifact.is_relative_to(ctx.standardized_dir), (
+        f"artifact {artifact!s} lives under standardized_dir, which is "
+        "scratch-scoped (scratch_root/<role>/standardized) — would be "
+        "lost when scratch is cleaned. Codex slice-4 review round 2 #1."
+    )
+
+
+@pytest.mark.contract
+def test_network_artifact_survives_scratch_cleanup(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """The codex finding's recommended regression: simulate scratch
+    cleanup AFTER a successful apply (operator TTL maintenance,
+    deployment rotation, etc.) and verify the sentinel's
+    artifact_path still resolves to a readable file."""
+    import shutil
+
+    backend, project_id = project_backend
+    region_upstream = _make_region_upstream(backend)
+    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
+    net_ftype, net_source = _seed_network_feature_type_and_source(backend)
+
+    # Place scratch under a subdir we can blow away; artifact_dir
+    # under a SIBLING subdir that survives.
+    scratch_root = tmp_path / "scratch"
+    artifact_root = tmp_path / "durable"
+    artifact_root.mkdir()
+
+    ctx = LoaderContext(
+        project_id=project_id,
+        source_id=net_source.id,
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=scratch_root / "raw",
+        standardized_dir=scratch_root / "std",
+        work_dir=scratch_root / "work",
+        artifact_dir=artifact_root,
+        params=NetworkLoaderParams(
+            feature_type_id=str(net_ftype.id),
+            retain_all=False,
+            intersection_tolerance_m=None,
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    batch = NetworkLoader().derive(
+        ctx, {"region": region_upstream, "osm": osm_upstream}
+    )
+    backend.apply_curated_write_batch(batch)
+    [sentinel] = backend.feature.list_current_features(feature_type_slug="network")
+    artifact = Path(sentinel.attributes_json["artifact_path"])
+    assert artifact.is_file(), "precondition: artifact exists post-apply"
+
+    # Simulate operator/TTL cleanup of the per-run scratch tree.
+    shutil.rmtree(scratch_root, ignore_errors=True)
+
+    # The durable artifact MUST still be readable — the sentinel's
+    # artifact_path keeps resolving even after scratch is gone.
+    assert artifact.is_file(), (
+        "scratch cleanup nuked the artifact — the durable contract "
+        "is broken (the sentinel reference is now dangling)."
+    )
+    # And the bytes round-trip the same hash.
+    import hashlib
+
+    assert (
+        hashlib.sha256(artifact.read_bytes()).hexdigest()
+        == sentinel.attributes_json["artifact_sha256"]
+    )
+
+
+@pytest.mark.contract
+def test_network_loader_raises_clear_error_when_artifact_dir_unset(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """When the runner wasn't configured with a durable artifact
+    root, NetworkLoader refuses loud — never silently falls back
+    to writing under scratch_dir (which would re-introduce the
+    codex slice-4 finding)."""
+    backend, project_id = project_backend
+    region_upstream = _make_region_upstream(backend)
+    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
+    net_ftype, net_source = _seed_network_feature_type_and_source(backend)
+
+    ctx = LoaderContext(
+        project_id=project_id,
+        source_id=net_source.id,
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        artifact_dir=None,  # NOT configured
+        params=NetworkLoaderParams(
+            feature_type_id=str(net_ftype.id),
+            retain_all=False,
+            intersection_tolerance_m=None,
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    with pytest.raises(ValueError, match="artifact_dir"):
+        NetworkLoader().derive(ctx, {"region": region_upstream, "osm": osm_upstream})
 
 
 @pytest.mark.contract
