@@ -50,6 +50,11 @@ data/*.tar.gz
 data/*.tif
 data/*.tiff
 data/*.zip
+# Packaged loader-side data assets (vendored taxonomies, default
+# YAML configs) ARE source code — un-ignore the in-package data
+# directory so they ship with the wheel and stay version-tracked.
+!src/ghsci/loaders/data/
+!src/ghsci/loaders/data/**
 db/
 db/*.db
 db/*.duckdb

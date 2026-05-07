@@ -59,6 +59,15 @@ class LoaderRunResult(BaseModel):
     ingestion_run_id: IngestionRunId
     batch: CuratedWriteBatch
     applied: dict[str, list[Any]]
+    standardized_asset: Any | None = None
+    """The ``StandardizedAsset`` produced by this loader's ``standardize``
+    step, when applicable. Populated for external-fetch loaders so
+    derived downstream loaders can read the Standardized parquet via
+    DuckDB-spatial / pyogrio without re-deriving the path from a private
+    convention. ``None`` for derived loaders (they emit Curated rows
+    directly with no Standardized intermediate). Typed as ``Any`` to
+    avoid a Pydantic-on-Pydantic field reflection cost — runtime is
+    always a ``ghsci.loaders.types.StandardizedAsset``."""
 
 
 class LoaderRunner:
@@ -236,7 +245,7 @@ class LoaderRunner:
         )
 
         try:
-            batch = self._invoke_loader(cls, spec, ctx, results)
+            batch, std_asset = self._invoke_loader(cls, spec, ctx, results)
             self._evaluate_expectations(spec, batch, ingestion_run.id)
             applied = self._backend.apply_curated_write_batch(batch)
             if not reused:
@@ -254,6 +263,7 @@ class LoaderRunner:
                 ingestion_run_id=ingestion_run.id,
                 batch=batch,
                 applied=applied,
+                standardized_asset=std_asset,
             ),
         }
 
@@ -554,7 +564,7 @@ class LoaderRunner:
         spec: LoaderSpec,
         ctx: LoaderContext,
         results: dict[str, LoaderRunResult],
-    ) -> CuratedWriteBatch:
+    ) -> tuple[CuratedWriteBatch, Any | None]:
         """Construct the loader instance and dispatch on provider.
 
         Two paths:
@@ -576,6 +586,7 @@ class LoaderRunner:
         """
         instance = cls()
         upstreams = {role: results[role] for role in spec.upstream_loaders}
+        std_asset: Any | None = None
         if spec.provider == "derived":
             derive = getattr(instance, "derive", None)
             if derive is None:
@@ -585,13 +596,13 @@ class LoaderRunner:
                 )
             batch = derive(ctx, upstreams)
         else:
-            batch = self._invoke_external(instance, spec, ctx, upstreams)
+            batch, std_asset = self._invoke_external(instance, spec, ctx, upstreams)
         if not isinstance(batch, CuratedWriteBatch):
             raise LoaderRegistryError(
                 f"{cls.__name__} loader must return a CuratedWriteBatch; "
                 f"got {type(batch).__name__}"
             )
-        return batch
+        return batch, std_asset
 
     def _invoke_external(
         self,
@@ -599,8 +610,14 @@ class LoaderRunner:
         spec: LoaderSpec,
         ctx: LoaderContext,
         upstreams: dict[str, LoaderRunResult],
-    ) -> CuratedWriteBatch:
-        """External-fetch chain: fetch_raw → standardize → to_curated."""
+    ) -> tuple[CuratedWriteBatch, Any]:
+        """External-fetch chain: fetch_raw → standardize → to_curated.
+
+        Returns ``(batch, standardized_asset)`` so the caller can
+        propagate the Standardized handle into ``LoaderRunResult``
+        — derived downstream loaders consume it via
+        ``upstreams[<role>].standardized_asset.path`` instead of
+        re-deriving the file path from a private convention."""
         # Materialize the role-scoped scratch dirs lazily so loaders
         # that don't actually use them don't pay for fs ops.
         ctx.raw_dir.mkdir(parents=True, exist_ok=True)
@@ -626,7 +643,7 @@ class LoaderRunner:
                 "to_curated() must return a CuratedWriteBatch; "
                 f"got {type(result).__name__}"
             )
-        return result
+        return result, std_asset
 
 
 __all__ = ["LoaderRunResult", "LoaderRunner"]
