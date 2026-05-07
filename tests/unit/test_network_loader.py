@@ -107,6 +107,7 @@ def _make_ctx(*, work_dir: Path, params_dict: dict[str, Any]) -> LoaderContext:
         raw_dir=work_dir / "raw",
         standardized_dir=work_dir / "std",
         work_dir=work_dir / "work",
+        artifact_dir=work_dir / "artifacts",
         params=params_dict,
         started_at=datetime.now(UTC),
     )

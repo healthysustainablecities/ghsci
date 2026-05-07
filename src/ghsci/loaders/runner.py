@@ -97,6 +97,7 @@ class LoaderRunner:
         config_snapshot_id: ConfigSnapshotId,
         orchestrator_run_id: RunId,
         scratch_dir: Path,
+        artifact_dir: Path | None = None,
         code_version: str = "v1",
         registry: LoaderRegistry | None = None,
     ) -> None:
@@ -105,6 +106,15 @@ class LoaderRunner:
         self._config_snapshot_id = config_snapshot_id
         self._orchestrator_run_id = orchestrator_run_id
         self._scratch_dir = scratch_dir
+        self._artifact_dir = artifact_dir
+        """Durable per-project artifact root (default ``None``).
+        Threaded into ``LoaderContext.artifact_dir`` so loaders that
+        emit durable side-artifacts referenced from canonical rows
+        (e.g. ``NetworkLoader``'s pickled graph) write outside
+        ``scratch_dir``. The orchestrator typically passes
+        ``deployment.storage.data_dir / "artifacts" / <project_id>``;
+        leaving ``None`` means loaders that need a durable root
+        will raise loud rather than silently fall back to scratch."""
         self._code_version = code_version
         self._registry = registry
 
@@ -557,6 +567,9 @@ class LoaderRunner:
         params: dict[str, Any],
     ) -> LoaderContext:
         role_dir = self._scratch_dir / spec.integration_role
+        artifact_dir: Path | None = None
+        if self._artifact_dir is not None:
+            artifact_dir = self._artifact_dir / spec.integration_role
         return LoaderContext(
             project_id=self._project_id,
             source_id=source_id,
@@ -566,6 +579,7 @@ class LoaderRunner:
             raw_dir=role_dir / "raw",
             standardized_dir=role_dir / "standardized",
             work_dir=role_dir / "work",
+            artifact_dir=artifact_dir,
             params=dict(params),
             started_at=datetime.now(UTC),
         )
