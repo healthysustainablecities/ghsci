@@ -38,26 +38,39 @@ from ghsci.storage.ids import (
 # ---------------------------------------------------------------------
 
 
+_ALL_CRS_4326 = {
+    "poi_crs": "EPSG:4326",
+    "open_space_crs": "EPSG:4326",
+    "gtfs_crs": "EPSG:4326",
+}
+
+
 @pytest.mark.unit
 def test_params_reject_zero_or_negative_distance() -> None:
     with pytest.raises(ValidationError):
-        AccessibilityLoaderParams(grid_crs="EPSG:4326", accessibility_distance_m=0)
+        AccessibilityLoaderParams(**_ALL_CRS_4326, accessibility_distance_m=0)
     with pytest.raises(ValidationError):
-        AccessibilityLoaderParams(grid_crs="EPSG:4326", accessibility_distance_m=-1)
+        AccessibilityLoaderParams(**_ALL_CRS_4326, accessibility_distance_m=-1)
 
 
 @pytest.mark.unit
 def test_params_default_distance_is_1500m() -> None:
-    p = AccessibilityLoaderParams(grid_crs="EPSG:4326")
+    p = AccessibilityLoaderParams(**_ALL_CRS_4326)
     assert p.accessibility_distance_m == 1500.0
 
 
 @pytest.mark.unit
-def test_params_require_explicit_grid_crs() -> None:
-    """Same posture as SamplePointLoader: grid_crs must be explicit
-    (no silent default) so a mismatched upstream loader fails loud."""
+def test_params_require_explicit_per_upstream_crs() -> None:
+    """Codex slice-10.2 round-1 #1: each destination upstream's
+    CRS is a separate REQUIRED Pydantic param (no defaults, no
+    single ``grid_crs``). Pydantic rejects partial config — operator
+    must set all 3 explicitly so a divergent upstream variant
+    fails loud."""
     with pytest.raises(ValidationError):
         AccessibilityLoaderParams()
+    # Missing one of the three should also fail.
+    with pytest.raises(ValidationError):
+        AccessibilityLoaderParams(poi_crs="EPSG:4326", open_space_crs="EPSG:4326")
 
 
 # ---------------------------------------------------------------------
@@ -356,7 +369,11 @@ def _make_ctx(*, tmp_path: Path) -> LoaderContext:
         raw_dir=tmp_path / "raw",
         standardized_dir=tmp_path / "std",
         work_dir=tmp_path / "work",
-        params=AccessibilityLoaderParams(grid_crs="EPSG:3857").model_dump(),
+        params=AccessibilityLoaderParams(
+            poi_crs="EPSG:3857",
+            open_space_crs="EPSG:3857",
+            gtfs_crs="EPSG:3857",
+        ).model_dump(),
         started_at=datetime.now(UTC),
     )
 
