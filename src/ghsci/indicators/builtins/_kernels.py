@@ -1,0 +1,401 @@
+"""Shared kernel helpers for the v1 builtin indicators.
+
+Per ``docs/architecture/M10_INDICATOR_DESIGN.md`` §5: the 25 catalog
+indicators decompose into seven recurring pure-functional patterns.
+Each pattern is implemented here once; per-indicator decorator
+declarations in ``access_scores.py`` / ``density.py`` /
+``composites.py`` / ``grid_aggregations.py`` / ``city_aggregations.py``
+wire their inputs to the corresponding helper.
+
+These helpers are pure: no I/O, no repository access, deterministic
+output for given inputs. Tested in isolation against hand-computed
+expected values (``tests/unit/test_indicator_kernels.py``).
+
+Imports the existing ``IndicatorResultRow`` from the IDL — every
+helper yields these rows so the worker's bulk-write path is
+unchanged.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable
+from typing import Any
+
+from ghsci.indicators.idl import IndicatorResultRow
+
+# ---- Pattern A: soft-threshold score (Family 1) ---------------------
+
+
+def soft_threshold_score(
+    distance_m: float | None,
+    *,
+    threshold_m: float,
+    slope: float,
+) -> float:
+    """Soft-threshold accessibility score per Higgs et al. 2019.
+
+    ``score = 1 / (1 + exp(slope * (d - T) / T))``
+
+    - At ``d == 0`` → ~1.0 (full access).
+    - At ``d == threshold_m`` → 0.5.
+    - At ``d == 2 * threshold_m`` → ~0.007 with slope=5.
+    - ``None`` / non-finite (``NaN``, ``+Inf``, ``-Inf``) distance
+      → 0.0. Non-finite is treated as data corruption / "feature
+      unreachable" rather than allowed into the formula, where
+      ``-Inf`` would otherwise yield perfect access — the worst
+      possible failure mode for corrupted distance data.
+
+    Defaults in ``AccessScoreParams`` (``threshold_m=500``,
+    ``slope=5.0``) match the legacy GHSCI v0 catalog.
+
+    8 callers (Family 1: every sample-point access score).
+    """
+    if distance_m is None:
+        return 0.0
+    d = float(distance_m)
+    if not math.isfinite(d) or d < 0:
+        # Negative distance is physically impossible; treat as
+        # corrupted data and fail closed (0.0). Without this guard,
+        # a corrupted value like -1e9 would pass the finite check
+        # and produce ~1.0 (full access), the same failure mode as
+        # the -Inf bypass that triggered the round-3 fix.
+        return 0.0
+    exponent = slope * (d - threshold_m) / threshold_m
+    # exp() can overflow for very large positive exponents; clamp
+    # the score numerically rather than letting it raise.
+    if exponent > 700:
+        return 0.0
+    return 1.0 / (1.0 + math.exp(exponent))
+
+
+# ---- Pattern B: pass-through observation (Family 2 + Family 2-gc) ---
+
+
+def passthrough_obs(
+    obs_iter: Iterable[Any],
+) -> Iterable[IndicatorResultRow]:
+    """Emit one ``IndicatorResultRow`` per observation, copying
+    ``value_numeric`` through unchanged.
+
+    Skips rows where ``value_numeric is None`` or non-finite
+    (NaN/Inf). Non-finite upstream values are treated as data
+    corruption — passing them through would poison aggregations
+    downstream — so they're dropped silently here. Authors who need
+    non-finite handling should declare an explicit ``quality_flag``
+    in a custom kernel.
+
+    Grain-agnostic: works for sample_point pass-through (Family 2)
+    AND grid_cell pass-through (Family 2-gc). 4 callers.
+    """
+    for obs in obs_iter:
+        v = obs.value_numeric
+        if v is None:
+            continue
+        fv = float(v)
+        if not math.isfinite(fv):
+            continue
+        yield IndicatorResultRow(
+            feature_id=obs.feature_id,
+            value=fv,
+        )
+
+
+# ---- Pattern C: element-wise composition (Family 3.1, 3.2) ---------
+
+
+def _index_by_feature(
+    input_rows_by_alias: dict[str, list[Any]],
+) -> dict[Any, dict[str, float]]:
+    """Build ``{feature_id: {alias: numeric_value}}`` across all
+    inputs. Rows with ``value_numeric is None`` or non-finite
+    (NaN/Inf) are skipped — letting them through would poison
+    composite indicators silently (max/sum/weighted-mean of a NaN
+    produces NaN downstream). Alignment is done at the consuming
+    caller (rows appear in the result only if EVERY alias
+    contributed a finite value)."""
+    by_feature: dict[Any, dict[str, float]] = {}
+    for alias, rows in input_rows_by_alias.items():
+        for r in rows:
+            v = r.value_numeric
+            if v is None:
+                continue
+            fv = float(v)
+            if not math.isfinite(fv):
+                continue
+            by_feature.setdefault(r.feature_id, {})[alias] = fv
+    return by_feature
+
+
+def element_wise_max(
+    input_rows_by_alias: dict[str, list[Any]],
+) -> Iterable[IndicatorResultRow]:
+    """Per ``feature_id`` present in EVERY input alias, emit
+    ``max(values)``.
+
+    Features that are missing from any one alias are dropped (the
+    composite cannot report a maximum if a component is absent).
+
+    1 caller: Family 3.1 ``sp_access_pt_any_score`` (max of OSM-PT
+    access score and GTFS-PT access score per sample point).
+    """
+    n_aliases = len(input_rows_by_alias)
+    by_feature = _index_by_feature(input_rows_by_alias)
+    for feature_id, alias_values in by_feature.items():
+        if len(alias_values) < n_aliases:
+            continue
+        yield IndicatorResultRow(
+            feature_id=feature_id,
+            value=max(alias_values.values()),
+        )
+
+
+def element_wise_weighted_mean(
+    input_rows_by_alias: dict[str, list[Any]],
+    *,
+    weights: dict[str, float],
+) -> Iterable[IndicatorResultRow]:
+    """Per ``feature_id`` present in EVERY input alias, emit the
+    weighted mean ``sum(w[a] * v[a]) / sum(w[a])`` over aliases.
+
+    Validates that ``weights`` covers exactly the input aliases
+    (extra/missing weights are an authoring error). Weights must be
+    non-negative; ``sum(weights) > 0`` is required.
+
+    1 caller: Family 3.2 ``sp_daily_living_score`` (weighted mean of
+    fresh_food_market / convenience / pt_any / open_space access
+    scores; default = equal weights = 0.25 each).
+    """
+    if set(weights.keys()) != set(input_rows_by_alias.keys()):
+        raise ValueError(
+            "element_wise_weighted_mean: weights keys "
+            f"{sorted(weights.keys())!r} must match input aliases "
+            f"{sorted(input_rows_by_alias.keys())!r}"
+        )
+    for w in weights.values():
+        if not math.isfinite(w) or w < 0:
+            raise ValueError(
+                "element_wise_weighted_mean: weights must be finite "
+                f"and non-negative, got {w}"
+            )
+    total_weight = sum(weights.values())
+    if total_weight <= 0:
+        raise ValueError("element_wise_weighted_mean: sum(weights) must be positive")
+
+    n_aliases = len(input_rows_by_alias)
+    by_feature = _index_by_feature(input_rows_by_alias)
+    for feature_id, alias_values in by_feature.items():
+        if len(alias_values) < n_aliases:
+            continue
+        numerator = sum(weights[a] * alias_values[a] for a in alias_values)
+        yield IndicatorResultRow(
+            feature_id=feature_id,
+            value=numerator / total_weight,
+        )
+
+
+# ---- Pattern D: z-score sum vs benchmark (Family 3.3) --------------
+
+
+def z_score_sum_against_benchmark(
+    input_rows_by_alias: dict[str, list[Any]],
+    *,
+    benchmark_obs: list[Any],
+    benchmark_attribute_prefix: str,
+    component_aliases: dict[str, str],
+) -> Iterable[IndicatorResultRow]:
+    """Per ``feature_id`` present in EVERY component, emit the sum
+    of z-scores ``Σ_i (v_i − μ_i) / σ_i``.
+
+    The boundary between catalog component names and per-decorator
+    input aliases is explicit: ``component_aliases`` maps
+    ``{component_name: input_alias}``. Benchmark stats are looked up
+    by component name (matching the bundled reference dataset's
+    attribute keys); values come from
+    ``input_rows_by_alias[component_aliases[component]]``.
+
+    Benchmark stats live in ``benchmark_obs`` at attribute_keys
+    ``f"{benchmark_attribute_prefix}_{component_name}_mean"`` and
+    ``..._sd``. Non-finite benchmark values are dropped at parse
+    time. Missing or non-positive sd raises ``ValueError``;
+    non-finite values in the input rows are dropped (per
+    ``_index_by_feature``).
+
+    1 caller: Family 3.3 ``sp_walkability_index`` — components are
+    pop_density, intersection_density, daily_living; benchmark is
+    the bundled 25-city Liu et al. reference.
+    """
+    if not component_aliases:
+        raise ValueError(
+            "z_score_sum_against_benchmark: component_aliases must not be empty"
+        )
+    missing_aliases = [
+        alias
+        for alias in component_aliases.values()
+        if alias not in input_rows_by_alias
+    ]
+    if missing_aliases:
+        raise ValueError(
+            f"z_score_sum_against_benchmark: component_aliases values "
+            f"{sorted(set(missing_aliases))!r} are not present as input "
+            f"aliases ({sorted(input_rows_by_alias.keys())!r})"
+        )
+
+    bench: dict[str, dict[str, float]] = {}
+    for obs in benchmark_obs:
+        key = obs.attribute_key
+        if not key.startswith(benchmark_attribute_prefix + "_"):
+            continue
+        rest = key[len(benchmark_attribute_prefix) + 1 :]
+        if obs.value_numeric is None:
+            continue
+        v = float(obs.value_numeric)
+        if not math.isfinite(v):
+            continue
+        if rest.endswith("_mean"):
+            comp = rest[: -len("_mean")]
+            bench.setdefault(comp, {})["mean"] = v
+        elif rest.endswith("_sd"):
+            comp = rest[: -len("_sd")]
+            bench.setdefault(comp, {})["sd"] = v
+
+    for component in component_aliases:
+        stats = bench.get(component)
+        if stats is None or "mean" not in stats or "sd" not in stats:
+            raise ValueError(
+                f"z_score_sum_against_benchmark: benchmark missing "
+                f"mean+sd for component={component!r} "
+                f"(expected attribute_keys "
+                f"{benchmark_attribute_prefix}_{component}_mean and _sd)"
+            )
+        if stats["sd"] <= 0:
+            raise ValueError(
+                f"z_score_sum_against_benchmark: benchmark sd for "
+                f"component={component!r} must be positive, got {stats['sd']}"
+            )
+
+    n_components = len(component_aliases)
+    component_input_rows = {
+        alias: input_rows_by_alias[alias] for alias in component_aliases.values()
+    }
+    by_feature = _index_by_feature(component_input_rows)
+    for feature_id, alias_values in by_feature.items():
+        if len(alias_values) < n_components:
+            continue
+        z_sum = sum(
+            (alias_values[component_aliases[component]] - bench[component]["mean"])
+            / bench[component]["sd"]
+            for component in component_aliases
+        )
+        yield IndicatorResultRow(feature_id=feature_id, value=z_sum)
+
+
+# ---- Pattern E: group-and-mean (Family 4) ---------------------------
+
+
+def grouped_mean(
+    grouped_rows: dict[Any, list[Any]],
+) -> Iterable[IndicatorResultRow]:
+    """Per group_id (parent feature_id), emit the mean of
+    ``value_numeric`` over the children.
+
+    The worker has already done the parent-relationship grouping;
+    this kernel just averages each group. Groups whose values are
+    all None are skipped.
+
+    5 callers: Family 4 ``pct_access_500m_*_score`` and
+    ``local_walkability``.
+    """
+    for parent_id, rows in grouped_rows.items():
+        values: list[float] = []
+        for r in rows:
+            if r.value_numeric is None:
+                continue
+            fv = float(r.value_numeric)
+            if not math.isfinite(fv):
+                continue
+            values.append(fv)
+        if not values:
+            continue
+        yield IndicatorResultRow(
+            feature_id=parent_id,
+            value=sum(values) / len(values),
+        )
+
+
+# ---- Pattern F: group-and-population-weighted-mean (Family 5) ------
+
+
+def grouped_population_weighted_mean(
+    value_grouped: dict[Any, list[Any]],
+    weight_grouped: dict[Any, list[Any]],
+) -> Iterable[IndicatorResultRow]:
+    """Per group_id present in BOTH dicts, emit the
+    population-weighted mean ``Σ(v · w) / Σw``.
+
+    The two grouped inputs share the same grouping key (e.g. region
+    id). Within each group, values and weights are aligned by their
+    ``feature_id`` (e.g. grid_cell id). Pairs missing from either
+    side are dropped from the sum.
+
+    Numeric corruption guard: weights that are negative, NaN, or Inf
+    are rejected as data corruption (a population count cannot be
+    negative or non-finite). Values that are non-finite are dropped
+    silently — they would otherwise poison the regional mean.
+
+    5 callers: Family 5 ``pop_pct_access_*`` and ``pop_walkability``
+    (city-grain population-weighted aggregations of grid-cell
+    indicators, weighted by ``population_total_<year>``).
+    """
+    for group_id, value_rows in value_grouped.items():
+        weight_rows = weight_grouped.get(group_id, [])
+        weight_by_feature: dict[Any, float] = {}
+        for w in weight_rows:
+            v = w.value_numeric
+            if v is None:
+                continue
+            fv = float(v)
+            if not math.isfinite(fv):
+                raise ValueError(
+                    f"grouped_population_weighted_mean: non-finite "
+                    f"weight {fv!r} for feature_id={w.feature_id!r} "
+                    f"in group_id={group_id!r} (population weights "
+                    "must be finite)"
+                )
+            if fv < 0:
+                raise ValueError(
+                    f"grouped_population_weighted_mean: negative "
+                    f"weight {fv!r} for feature_id={w.feature_id!r} "
+                    f"in group_id={group_id!r} (population weights "
+                    "must be non-negative)"
+                )
+            weight_by_feature[w.feature_id] = fv
+        numerator = 0.0
+        denominator = 0.0
+        for v_row in value_rows:
+            if v_row.value_numeric is None:
+                continue
+            fv = float(v_row.value_numeric)
+            if not math.isfinite(fv):
+                continue
+            w = weight_by_feature.get(v_row.feature_id)
+            if w is None:
+                continue
+            numerator += fv * w
+            denominator += w
+        if denominator > 0:
+            yield IndicatorResultRow(
+                feature_id=group_id,
+                value=numerator / denominator,
+            )
+
+
+__all__ = [
+    "element_wise_max",
+    "element_wise_weighted_mean",
+    "grouped_mean",
+    "grouped_population_weighted_mean",
+    "passthrough_obs",
+    "soft_threshold_score",
+    "z_score_sum_against_benchmark",
+]
