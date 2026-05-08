@@ -8,10 +8,29 @@ walks back to the loaders that produce their inputs, and prepares
 Slice-2 scope (matching the M5 acceptance ledger — population
 vertical slice only):
 
-- The indicator selection is the entire registered catalog (v1 has
-  one indicator: ``population_per_sqkm``). Per-indicator selection
-  via ``ApplyRequest.indicator_selection`` lands when the catalog
-  carries more than one indicator.
+- The indicator selection is **filtered by feasibility against the
+  loader chain in this apply** (per the architecture's planner
+  contract: read-only metadata work, no canonical I/O). An
+  indicator is schedulable iff every declared input
+  (``FeatureInput`` / ``ObservationInput`` / ``IndicatorResultInput``)
+  can be satisfied by:
+
+    1. A loader in this apply (via its ``LoaderSpec.produces_*``
+       declarations), OR
+    2. Existing project state (features / observations / current
+       succeeded indicator result_sets from prior applies), OR
+    3. Another indicator that is itself schedulable (transitive,
+       with cycle detection).
+
+  Composite indicators (Family 3 / Family 4 / Family 5) are
+  satisfiable only when their full upstream chain bottoms out in
+  loader-produced or already-present data. This closes the M10.4
+  regression where 25 newly-registered indicators were auto-
+  scheduled by every apply, failing because their leaf inputs
+  (sample_point distances, AccessibilityLoader densities) weren't
+  produced by the population apply's loader chain. Per-indicator
+  override via ``ApplyRequest.indicator_selection`` lands when the
+  API surface needs to subset further.
 - The loader chain is the topological closure of the indicator's
   inputs — for ``population_per_sqkm`` this is ``[RegionLoader,
   GridLoader, GhsPopLoader]``, resolved by ``build_apply_dag``.
@@ -66,6 +85,206 @@ class ResolvedApplyArgs(BaseModel):
     indicator_slugs: list[str]
     sources: dict[str, DataSourceId]
     params_by_role: dict[str, dict[str, Any]]
+
+
+def _resolve_schedulable_indicator_slugs(
+    *,
+    loader_classes: list[type],
+    project_backend: Any,
+) -> list[str]:
+    """Filter the registered indicator catalog to those whose
+    declared inputs are satisfiable in this apply.
+
+    Per ``10_INDICATOR_EXECUTION.md`` "Planner contract": this is
+    pure read-only metadata work — the function inspects each
+    indicator's ``inputs`` and decides whether they can be
+    satisfied by (a) a loader in this apply that declares the
+    matching ``produces_*``, (b) data already present in the
+    project from prior applies, or (c) another schedulable
+    indicator (transitive, cycle-safe).
+
+    Returns slugs in topological order so the orchestrator can
+    schedule composites strictly after their dependencies.
+
+    Indicators whose inputs cannot be satisfied are omitted (not
+    failed): per the architecture's planner contract, scheduling
+    an unrunnable indicator is a planner error to be avoided, not
+    a worker error to be reported. The caller can still request
+    those indicators explicitly (future
+    ``ApplyRequest.indicator_selection``); when explicitly
+    requested, the planner instead emits a ``block`` decision so
+    the API can return a clear 4xx.
+    """
+    from ghsci.indicators.idl import (
+        AssetInput,
+        FeatureInput,
+        IndicatorResultInput,
+        ObservationInput,
+        ParameterInput,
+    )
+
+    # ---- 1. Gather producer/availability sets ---------------------
+
+    produced_feature_types: set[str] = set()
+    produced_observation_keys: set[str] = set()
+    for cls in loader_classes:
+        spec = getattr(cls, "__loader_spec__", None)
+        if spec is None:
+            continue
+        produced_feature_types.update(spec.produces_feature_types)
+        produced_observation_keys.update(spec.produces_observation_keys)
+
+    # Project state from prior applies. Reads are best-effort —
+    # missing list/list_attribute_keys methods are treated as
+    # "nothing prior" rather than blocking the resolver.
+    available_feature_types: set[str] = set()
+    try:
+        for ft in project_backend.feature_type.list():
+            available_feature_types.add(ft.type_slug)
+    except (AttributeError, NotImplementedError):
+        pass
+
+    # Per-ObservationInput / per-IndicatorResultInput lookups
+    # against prior project state are issued lazily inside the
+    # feasibility loop below — one short query per declared input
+    # via the protocol's existing read methods
+    # (``list_current_observations`` / ``find_current_succeeded_result_set``).
+    # Bulk pre-enumeration would require a new repository
+    # capability and is unnecessary at the catalog sizes the v1
+    # planner sees (≤ ~30 indicators × ≤ 4 inputs each).
+
+    # ---- 2. Topo-sort indicator specs by IndicatorResultInput edges -
+
+    specs_by_slug = {s.slug: s for s in indicator_registry.all_specs()}
+
+    def _deps(slug: str) -> list[str]:
+        spec = specs_by_slug[slug]
+        return [
+            inp.dependency_indicator_slug
+            for inp in spec.inputs.values()
+            if isinstance(inp, IndicatorResultInput)
+        ]
+
+    ordered: list[str] = []
+    visited: dict[str, str] = {}  # slug -> "visiting" | "done"
+    for slug in specs_by_slug:
+        # Iterative DFS to avoid recursion limits on large catalogs
+        # AND to detect cycles cleanly (cycles raise; sync-time
+        # validation should already have rejected them, but defend
+        # in depth).
+        stack = [(slug, iter(_deps(slug)))]
+        while stack:
+            cur, it = stack[-1]
+            if visited.get(cur) == "done":
+                stack.pop()
+                continue
+            visited.setdefault(cur, "visiting")
+            try:
+                nxt = next(it)
+                if nxt not in specs_by_slug:
+                    continue  # dependency not registered; will fail below
+                if visited.get(nxt) == "visiting":
+                    raise UnresolvableConfigError(
+                        f"indicator dependency cycle detected: {nxt!r} "
+                        f"is reachable from itself via {cur!r}"
+                    )
+                if visited.get(nxt) != "done":
+                    stack.append((nxt, iter(_deps(nxt))))
+            except StopIteration:
+                visited[cur] = "done"
+                ordered.append(cur)
+                stack.pop()
+
+    # ---- 3. Feasibility pass (in topo order) ----------------------
+
+    schedulable: set[str] = set()
+
+    def _feature_input_ok(inp: FeatureInput) -> bool:
+        return (
+            inp.feature_type_slug in produced_feature_types
+            or inp.feature_type_slug in available_feature_types
+        )
+
+    def _observation_present_in_prior_state(
+        attribute_key: str, feature_type_slug: str
+    ) -> bool:
+        """Probe whether at least one current observation exists
+        in the project for this (attribute_key, feature_type_slug).
+
+        Uses ``list_current_observations`` (the existing protocol
+        method); short-circuits on the first row. Treats repository
+        errors as "not present" — better to under-schedule than to
+        crash the planner on a transient backend issue.
+        """
+        try:
+            rows = project_backend.observation.list_current_observations(
+                attribute_key=attribute_key,
+                feature_type_slug=feature_type_slug,
+                scenario_id=None,
+            )
+        except (AttributeError, NotImplementedError):
+            return False
+        return bool(rows)
+
+    def _observation_input_ok(inp: ObservationInput) -> bool:
+        if inp.feature_type_slug is None:
+            return False
+        if inp.attribute_key in produced_observation_keys:
+            # Loader-side declaration matches; assume it lands on
+            # the right feature type (loader spec doesn't carry
+            # per-attribute feature_type pinning today).
+            return True
+        return _observation_present_in_prior_state(
+            inp.attribute_key, inp.feature_type_slug
+        )
+
+    def _upstream_result_present_in_prior_state(slug: str) -> bool:
+        """Probe whether the upstream indicator has a current
+        succeeded result_set in the project — matches the worker's
+        own resolution path for ``IndicatorResultInput`` (per
+        ``10_INDICATOR_EXECUTION.md`` "Worker contract" item 2).
+        """
+        try:
+            rs = project_backend.indicator_result.find_current_succeeded_result_set(
+                indicator_slug=slug,
+                scenario_id=None,
+            )
+        except (AttributeError, NotImplementedError):
+            return False
+        return rs is not None
+
+    def _result_input_ok(inp: IndicatorResultInput) -> bool:
+        # Either the upstream is scheduled to run in this apply
+        # (clause c — transitive feasibility), OR a current
+        # succeeded result_set already exists from a prior apply
+        # (clause b — prior project state).
+        if inp.dependency_indicator_slug in schedulable:
+            return True
+        return _upstream_result_present_in_prior_state(inp.dependency_indicator_slug)
+
+    for slug in ordered:
+        spec = specs_by_slug[slug]
+        ok = True
+        for inp in spec.inputs.values():
+            if isinstance(inp, FeatureInput):
+                ok = _feature_input_ok(inp)
+            elif isinstance(inp, ObservationInput):
+                ok = _observation_input_ok(inp)
+            elif isinstance(inp, IndicatorResultInput):
+                ok = _result_input_ok(inp)
+            elif isinstance(inp, AssetInput | ParameterInput):
+                # AssetInput / ParameterInput are not yet supported
+                # by the v1 worker (see worker.py docstring); treat
+                # as not-satisfiable so we don't schedule something
+                # the worker can't run.
+                ok = False
+            if not ok:
+                break
+        if ok:
+            schedulable.add(slug)
+
+    # Return in topo order so composites schedule after deps.
+    return [s for s in ordered if s in schedulable]
 
 
 def _stage_source_file(
@@ -573,9 +792,13 @@ def resolve_apply_args(
 
     cell_size_deg = float(pop_params.pop("cell_size_deg", _DEFAULT_CELL_SIZE_DEG))
 
+    loader_classes: list[type] = [RegionLoader, GridLoader, GhsPopLoader]
     return ResolvedApplyArgs(
-        loader_classes=[RegionLoader, GridLoader, GhsPopLoader],
-        indicator_slugs=[s.slug for s in indicator_registry.all_specs()],
+        loader_classes=loader_classes,
+        indicator_slugs=_resolve_schedulable_indicator_slugs(
+            loader_classes=loader_classes,
+            project_backend=project_backend,
+        ),
         sources={
             "region": region_src.id,
             "grid_cells": grid_src.id,
