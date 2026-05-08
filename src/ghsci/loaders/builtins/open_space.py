@@ -458,17 +458,26 @@ def _stage_clustering(
 
         for indices in component_indices:
             # Stable identity across re-applies regardless of input
-            # order: pick the absorbing member by lowest
-            # (element_type, element_id) tuple — full OSM identity,
-            # not just element_id. Codex slice-5 round-3 #1: a
-            # ``way/123`` and ``relation/123`` cluster would
-            # otherwise tie on element_id alone, and Python's
-            # stable sort would fall back to incoming-order, so
-            # the absorbing flips when the upstream parquet's row
-            # order changes (legitimate in practice — QuackOSM's
-            # output order isn't a stable contract).
+            # order. Sort key is ``(element_id, element_type)`` —
+            # element_id PRIMARY, element_type only as the tie-break.
+            #
+            # Why not the other way around (element_type primary):
+            # codex slice-5 round-4 #1 caught that
+            # ``(element_type, element_id)`` re-keys legitimate
+            # mixed-type clusters even when ids don't collide. E.g.
+            # ``way/1`` + ``relation/999`` would have flipped its
+            # absorbing from way/1 (lowest element_id) to
+            # relation/999 (element_type 'relation' < 'way'),
+            # which is gratuitous identity churn for any v0 →
+            # v1 migration.
+            #
+            # The element_type tie-break ONLY breaks the
+            # ``way/123`` vs ``relation/123`` collision Codex
+            # round-3 was about — and there it picks the same
+            # winner deterministically regardless of input order.
             indices = sorted(
-                indices, key=lambda i: (members[i].element_type, members[i].element_id)
+                indices,
+                key=lambda i: (members[i].element_id, members[i].element_type),
             )
             absorbing = members[indices[0]]
             if len(indices) == 1:
