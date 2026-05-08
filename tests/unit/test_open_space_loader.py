@@ -535,3 +535,80 @@ def test_water_subtraction_recomputes_area_ha() -> None:
     )
     # 1.0 ha − 0.25 ha = 0.75 ha after clip.
     assert out.attributes["area_ha"] == pytest.approx(0.75, rel=0.01)
+
+
+# ---------------------------------------------------------------------
+# Codex slice-5 review round 2 regressions.
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_eps_cluster_with_disconnected_originals_emits_one_multipolygon() -> None:
+    """Codex slice-5 round 2 #1 (HIGH): when eps_m bridges two
+    polygons that don't actually touch, the cluster MUST emit ONE
+    feature with a multipart geometry — NOT two features sharing
+    the same element_id (which corrupts source_record_ref /
+    feature_id and breaks the writer's identity contract)."""
+    deg_per_10m = 10.0 / 111_320.0
+    deg_per_5m = 5.0 / 111_320.0
+    a = sg.box(0, 0, deg_per_10m, deg_per_10m)
+    b = sg.box(deg_per_10m + deg_per_5m, 0, 2 * deg_per_10m + deg_per_5m, deg_per_10m)
+    cand_a = _cand(element_id="A", tags={"leisure": "park"}, geom=a)
+    cand_b = _cand(element_id="B", tags={"leisure": "park"}, geom=b)
+    cand_a.pub_access = "OA"
+    cand_b.pub_access = "OA"
+    cfg = _ClusteringConfig(method="cluster_within", eps_m=10.0, group_by=[])
+    out = _stage_clustering([cand_a, cand_b], cfg)
+
+    assert len(out) == 1, (
+        f"eps cluster of disconnected originals must emit ONE feature "
+        f"(not {len(out)} with duplicate element_ids)"
+    )
+    # Geometry is multipart since originals don't touch.
+    assert out[0].geometry.geom_type in ("MultiPolygon", "GeometryCollection")
+    # Identity is deterministic — lowest element_id wins.
+    assert out[0].element_id == "A"
+
+
+@pytest.mark.unit
+def test_clustering_picks_absorbing_member_by_lowest_element_id() -> None:
+    """Cluster identity (and therefore source_record_ref + feature_id)
+    must be deterministic across re-applies regardless of input order."""
+    a = sg.box(0, 0, 1, 1)
+    b = sg.box(1, 0, 2, 1)  # touches a
+    # Insert in `b, a` order — the chosen absorbing must still be `a`
+    # because it has the lower element_id.
+    cand_b = _cand(element_id="b_id", tags={"leisure": "park"}, geom=b)
+    cand_a = _cand(element_id="a_id", tags={"leisure": "park"}, geom=a)
+    cand_a.pub_access = cand_b.pub_access = "OA"
+    cfg = _ClusteringConfig(method="cluster_within", eps_m=0.0, group_by=[])
+    out = _stage_clustering([cand_b, cand_a], cfg)
+    assert len(out) == 1
+    assert out[0].element_id == "a_id"
+
+
+@pytest.mark.unit
+def test_connected_components_scales_to_thousands_of_disjoint_polygons() -> None:
+    """Codex slice-5 round 2 #2 (HIGH): the all-pairs O(n²) connectivity
+    check would hang at city scale (50k polygons → 1.25B predicates).
+    With the STRtree spatial index, 1k disjoint polygons must complete
+    in well under a second."""
+    import time
+
+    from ghsci.loaders.builtins.open_space import _connected_components
+
+    # 1000 disjoint 1×1 squares in a 32×32 grid (each at integer
+    # offsets so none touch).
+    geoms = [
+        sg.box(x * 2, y * 2, x * 2 + 1, y * 2 + 1) for x in range(32) for y in range(32)
+    ][:1000]
+
+    start = time.perf_counter()
+    components = _connected_components(geoms)
+    elapsed = time.perf_counter() - start
+
+    assert len(components) == 1000  # all disjoint → 1000 components
+    assert elapsed < 2.0, (
+        f"_connected_components took {elapsed:.2f}s on 1000 disjoint "
+        "polygons — STRtree index regressed to O(n²)?"
+    )
