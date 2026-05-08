@@ -205,6 +205,31 @@ class AccessibilityLoaderParams(BaseModel):
     """CRS of upstream GtfsLoader features. v1 emits EPSG:4326
     (raw lat/lon from stops.txt). Same posture."""
 
+    grid_cells_crs: str | None = None
+    """CRS of upstream GridLoader features. Required when slice-10.3
+    density emission is active (target_year is set). Defaults to
+    ``None`` — when None, density observations are skipped entirely.
+    Same explicit-no-default posture as the destination CRS params
+    once activated."""
+
+    density_buffer_m: float = 1000.0
+    """Network-buffer radius for the population + intersection
+    density observations (slice 10.3, Family 2 indicator inputs).
+    Default 1000 m matches GHSCI v0 + Higgs et al. 2019 *Urban
+    Liveability Index*. The accessibility radius
+    (``accessibility_distance_m``) is INDEPENDENT of this — they
+    measure different things (nearest-destination vs neighbourhood
+    population)."""
+
+    target_year: int | None = None
+    """The year of GhsPopLoader's population observations to read,
+    used to construct the attribute key
+    ``population_total_<target_year>``. ``None`` skips density
+    emission entirely (Family 2 indicators won't have observations
+    to read; useful for projects that don't want population-aware
+    indicators). When set, must match the year GhsPopLoader was
+    configured with at the project level."""
+
     @field_validator("accessibility_distance_m")
     @classmethod
     def _positive(cls, value: float) -> float:
@@ -332,6 +357,31 @@ class AccessibilityLoader:
                             },
                         )
                     )
+
+        # ----------------------------------------------------------
+        # Slice 10.3 — density observations (population, intersection).
+        # ----------------------------------------------------------
+        # Two more observations per sample point land here:
+        # - ``population_within_1000m_network_per_sqkm``
+        # - ``intersection_density_within_1000m_network_per_sqkm``
+        # Each computed via a bounded multi-source Dijkstra from the
+        # sample point's snapped node, summing per-node attributes
+        # over the reachable subgraph and dividing by the buffer area
+        # (legacy convention: π × buffer_km² for the disc area;
+        # matches pandana's disc-buffer normalization).
+        if params.target_year is not None and params.grid_cells_crs is not None:
+            density_obs = self._compute_density_observations(
+                ctx=ctx,
+                rx_graph=rx_graph,
+                kdtree=kdtree,
+                sample_node_pairs=sp_node_ids,
+                grid_upstream=upstreams.get("grid_cells"),
+                target_year=params.target_year,
+                buffer_m=params.density_buffer_m,
+                grid_cells_crs=params.grid_cells_crs,
+                network_crs=network_crs,
+            )
+            observations.extend(density_obs)
 
         return CuratedWriteBatch(observations=observations)
 
@@ -584,6 +634,218 @@ class AccessibilityLoader:
         visitor.distances.pop(super_idx, None)
         return visitor.distances
 
+    # ------------------------------------------------------------------
+    # Slice 10.3 — density observations (population, intersection).
+    # ------------------------------------------------------------------
+
+    def _compute_density_observations(
+        self,
+        *,
+        ctx: LoaderContext,
+        rx_graph: Any,
+        kdtree: Any,
+        sample_node_pairs: list[tuple[Any, int]],
+        grid_upstream: LoaderRunResult | None,
+        target_year: int,
+        buffer_m: float,
+        grid_cells_crs: str,
+        network_crs: str,
+    ) -> list[ObservationWrite]:
+        """Per sample point, compute neighborhood population +
+        intersection density within ``buffer_m`` network distance.
+        Returns ObservationWrites for both
+        ``population_within_<buffer_m>m_network_per_sqkm`` and
+        ``intersection_density_within_<buffer_m>m_network_per_sqkm``.
+
+        Algorithm (matches pandana's ``aggregate(distance, type)`` /
+        legacy v0 / Higgs et al. 2019):
+        1. Pre-compute per-node population share by spatial-joining
+           grid_cells (carrying ``population_total_<year>`` obs)
+           against the network nodes; each cell's population is
+           split equally across the network nodes that fall within
+           it. Total population is preserved.
+        2. Pre-compute per-node intersection flag (1 iff degree ≥ 3,
+           else 0) — degree counted on the original undirected
+           PyGraph.
+        3. For each sample point: bounded Dijkstra from the snapped
+           network node (cutoff = buffer_m). Sum population shares
+           and intersection flags over the reachable node set.
+        4. Divide by disc-buffer area (π × buffer_km²) to get
+           density per km² — the Family 2 indicator-input shape.
+
+        When grid_upstream is missing or empty, returns empty list
+        (the indicator-side gate handles missing observations as
+        score=0 / passes_threshold=False)."""
+        if grid_upstream is None:
+            return []
+        pop_per_node, int_flag_per_node = self._build_density_node_attrs(
+            rx_graph=rx_graph,
+            kdtree=kdtree,
+            grid_upstream=grid_upstream,
+            target_year=target_year,
+            grid_cells_crs=grid_cells_crs,
+            network_crs=network_crs,
+        )
+        # Disc-buffer area in km² — matches pandana convention.
+        buffer_km = buffer_m / 1000.0
+        buffer_area_sqkm = math.pi * buffer_km * buffer_km
+        pop_attribute_key = f"population_within_{int(buffer_m)}m_network_per_sqkm"
+        int_attribute_key = (
+            f"intersection_density_within_{int(buffer_m)}m_network_per_sqkm"
+        )
+
+        out: list[ObservationWrite] = []
+        for sp_id, source_node in sample_node_pairs:
+            reachable = self._reachable_nodes(
+                rx_graph, source_node, max_distance_m=buffer_m
+            )
+            pop_sum = sum(pop_per_node.get(n, 0.0) for n in reachable)
+            int_count = sum(int_flag_per_node.get(n, 0) for n in reachable)
+            out.append(
+                ObservationWrite(
+                    feature_id=sp_id,
+                    source_id=ctx.source_id,
+                    ingestion_run_id=ctx.ingestion_run_id,
+                    attribute_key=pop_attribute_key,
+                    value_type="numeric",
+                    value_numeric=float(pop_sum / buffer_area_sqkm),
+                    unit="people_per_sqkm",
+                    quality_flag="ok",
+                    valid_from=ctx.started_at,
+                    lineage_json={
+                        "buffer_m": buffer_m,
+                        "buffer_area_sqkm": buffer_area_sqkm,
+                        "target_year": target_year,
+                    },
+                )
+            )
+            out.append(
+                ObservationWrite(
+                    feature_id=sp_id,
+                    source_id=ctx.source_id,
+                    ingestion_run_id=ctx.ingestion_run_id,
+                    attribute_key=int_attribute_key,
+                    value_type="numeric",
+                    value_numeric=float(int_count / buffer_area_sqkm),
+                    unit="intersections_per_sqkm",
+                    quality_flag="ok",
+                    valid_from=ctx.started_at,
+                    lineage_json={
+                        "buffer_m": buffer_m,
+                        "buffer_area_sqkm": buffer_area_sqkm,
+                    },
+                )
+            )
+        return out
+
+    def _build_density_node_attrs(
+        self,
+        *,
+        rx_graph: Any,
+        kdtree: Any,
+        grid_upstream: LoaderRunResult,
+        target_year: int,
+        grid_cells_crs: str,
+        network_crs: str,
+    ) -> tuple[dict[int, float], dict[int, int]]:
+        """Pre-compute per-network-node population + intersection-
+        flag attribute maps, indexed by rustworkx node index.
+
+        Population: each grid_cell's ``population_total_<year>``
+        observation is split equally across the network nodes that
+        fall within the cell's polygon (population-preserving:
+        sum(pop_per_node) == sum(pop_total)). Cells with NO network
+        nodes inside contribute zero to any sample point's density —
+        they're effectively unreachable from the network. Acceptable
+        for v1 city-scale runs (every populated cell typically has
+        many nodes).
+
+        Intersection flag: 1 iff node has degree ≥ 3 in the
+        undirected PyGraph; else 0."""
+        pop_per_node: dict[int, float] = {}
+        int_flag_per_node: dict[int, int] = {
+            int(idx): (1 if rx_graph.degree(idx) >= 3 else 0)
+            for idx in rx_graph.node_indices()
+        }
+
+        # Fast lookup: population per grid_cell feature_id (from the
+        # observations carried on the grid_upstream's applied dict).
+        target_attribute = f"population_total_{target_year}"
+        cell_pop: dict[Any, float] = {}
+        for obs in grid_upstream.applied.get("observations", []):
+            if (
+                getattr(obs, "attribute_key", None) == target_attribute
+                and getattr(obs, "value_numeric", None) is not None
+            ):
+                cell_pop[obs.feature_id] = float(obs.value_numeric)
+        if not cell_pop:
+            return pop_per_node, int_flag_per_node
+
+        # For each grid_cell: reproject to network CRS, find nodes
+        # whose coords fall inside its polygon, distribute pop.
+        # KDTree gives us O(log n) nearest-node lookup; for in-cell
+        # we use a simple scan over candidates whose KDTree-bbox
+        # overlaps the cell. For typical 500 m cells with ~1-100
+        # nodes each this is fast enough.
+        from shapely.strtree import STRtree
+
+        # STRtree of network-node points for fast cell-vs-points join.
+        node_indices = list(rx_graph.node_indices())
+        node_points = [
+            shapely.geometry.Point(*kdtree.data[idx]) for idx in node_indices
+        ]
+        node_tree = STRtree(node_points)
+
+        for feat in grid_upstream.applied.get("features", []):
+            if getattr(feat, "type_slug", None) != "grid_cell":
+                continue
+            cell_id = feat.id
+            pop = cell_pop.get(cell_id)
+            if pop is None:
+                continue
+            polygon = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
+            polygon = _reproject_polygon(
+                polygon, src_crs=grid_cells_crs, dst_crs=network_crs
+            )
+            # Query candidates by bbox-overlap, then strict intersect.
+            candidate_idxs = node_tree.query(polygon, predicate="intersects")
+            in_cell_node_idxs = [
+                node_indices[int(ci)]
+                for ci in candidate_idxs
+                if polygon.covers(node_points[int(ci)])
+            ]
+            if not in_cell_node_idxs:
+                continue
+            share = pop / len(in_cell_node_idxs)
+            for nidx in in_cell_node_idxs:
+                pop_per_node[int(nidx)] = pop_per_node.get(int(nidx), 0.0) + share
+
+        return pop_per_node, int_flag_per_node
+
+    def _reachable_nodes(
+        self, rx_graph: Any, source_node: int, max_distance_m: float
+    ) -> set[int]:
+        """Bounded single-source Dijkstra from ``source_node``;
+        returns the set of node indices reachable within
+        ``max_distance_m`` (inclusive). Same PruneSearch visitor
+        pattern as ``_batch_nearest_distance``."""
+        import rustworkx as rx
+        from rustworkx.visit import DijkstraVisitor, PruneSearch
+
+        class _ReachVisitor(DijkstraVisitor):
+            def __init__(self, cutoff: float) -> None:
+                self.cutoff = cutoff
+                self.reached: set[int] = set()
+
+            def discover_vertex(self, v: int, distance: float) -> None:
+                if distance > self.cutoff:
+                    raise PruneSearch
+                self.reached.add(int(v))
+
+        visitor = _ReachVisitor(cutoff=max_distance_m)
+        rx.dijkstra_search(rx_graph, [source_node], lambda w: float(w), visitor)
+        return visitor.reached
+
     def _null_observation(
         self, ctx: LoaderContext, sp_id: Any, attribute_key: str
     ) -> ObservationWrite:
@@ -626,6 +888,21 @@ def _reproject_point(
     transformer = Transformer.from_crs(src_crs, dst_crs, always_xy=True)
     x, y = transformer.transform(geom.x, geom.y)
     return shapely.geometry.Point(x, y)
+
+
+def _reproject_polygon(
+    geom: BaseGeometry, *, src_crs: str, dst_crs: str
+) -> BaseGeometry:
+    """Reproject any shapely geometry via shapely.ops.transform +
+    pyproj. Used for grid_cell polygons in slice 10.3 density math
+    (their polygons must come into the network CRS so we can
+    intersect with metric-CRS network nodes)."""
+    if src_crs == dst_crs:
+        return geom
+    from pyproj import Transformer
+
+    transformer = Transformer.from_crs(src_crs, dst_crs, always_xy=True)
+    return shapely.ops.transform(transformer.transform, geom)
 
 
 __all__ = [
