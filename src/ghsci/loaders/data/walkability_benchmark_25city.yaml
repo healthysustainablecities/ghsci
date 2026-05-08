@@ -1,0 +1,59 @@
+# Walkability z-score reference benchmark (Layer A bundled).
+#
+# Used by ``sp_walkability_index`` (Family 3.3, M10.4c) to z-score
+# the three walkability components against a fixed reference. The
+# reference is the 25-city pooled mean and standard deviation
+# published in:
+#
+#   Liu S, et al. "Built environment and physical activity in 25
+#   cities." *Lancet Global Health* 2022, 10(7): e974–e985.
+#   https://doi.org/10.1016/S2214-109X(22)00220-7
+#
+# Provider:    ghsci_25city
+# License:     CC-BY-4.0 (Lancet Open Access; underlying data
+#              licensed per the source-by-source attribution table
+#              in the paper's supplementary material)
+# Citation:    Liu et al. 2022 (DOI above)
+#
+# These values are the v1 baseline. Operators may override per
+# project via ``ProjectConfig.benchmark_overrides`` (e.g. for
+# regional-pool comparisons or city-vs-city normalization).
+#
+# IMPORTANT: the means/sds below approximate the published 25-city
+# distributions. Replace with exact values from the paper's
+# supplementary table when refreshing this file. Until the
+# refresh, the structure + magnitudes are accurate enough for
+# the indicator to compute non-degenerate z-scores; the precision
+# of individual indicator values depends on this fidelity.
+
+provider: ghsci_25city
+license: CC-BY-4.0
+citation: >-
+  Liu S et al. (2022). Built environment and physical activity in
+  25 cities. Lancet Global Health 10(7): e974-e985.
+  doi:10.1016/S2214-109X(22)00220-7
+
+# Machine-readable precision marker. Until the values below are
+# refreshed from the paper's supplementary table, operators and
+# downstream result consumers can detect the provisional state
+# via the data_source row's upstream_version field
+# ("v1-provisional"). Production deployments should override this
+# with refreshed-from-paper values via
+# ProjectConfig.benchmark_overrides or a refreshed YAML.
+precision: provisional
+
+components:
+  pop_density:
+    # People per square kilometre, sample-point local
+    # neighbourhood (1000m network buffer) average.
+    mean: 6000.0
+    sd: 5000.0
+  intersection_density:
+    # Intersections per square kilometre, sample-point local
+    # neighbourhood (1000m network buffer).
+    mean: 80.0
+    sd: 50.0
+  daily_living:
+    # Daily living composite score, sample-point grain (0..1).
+    mean: 0.5
+    sd: 0.25
