@@ -957,3 +957,52 @@ def test_density_intersection_flag_uses_degree_ge_3() -> None:
     assert int_flags[osmnx_to_rx[1]] == 0
     assert int_flags[osmnx_to_rx[2]] == 0
     assert int_flags[osmnx_to_rx[3]] == 0
+
+
+# ---------------------------------------------------------------------
+# Codex slice-10.3 review regressions.
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_params_reject_zero_or_negative_density_buffer() -> None:
+    """Codex slice-10.3 review #1 (HIGH): density_buffer_m=0 makes
+    the disc-buffer area zero → div-by-zero crash on first sample
+    point. Negative values silently emit zero-valued densities
+    with a negative radius in lineage. Pydantic rejects both at
+    param-parse time."""
+    with pytest.raises(ValidationError):
+        AccessibilityLoaderParams(**_ALL_CRS_4326, density_buffer_m=0)
+    with pytest.raises(ValidationError):
+        AccessibilityLoaderParams(**_ALL_CRS_4326, density_buffer_m=-100)
+
+
+@pytest.mark.unit
+def test_params_reject_target_year_without_grid_cells_crs() -> None:
+    """Codex slice-10.3 review #2 (MEDIUM): density emission is
+    all-or-nothing. ``target_year`` set with ``grid_cells_crs=None``
+    is a partial config that would silently skip density
+    observations — the indicator side then scores 0 with no signal.
+    Pydantic rejects the partial config at param-parse time."""
+    with pytest.raises(ValidationError):
+        AccessibilityLoaderParams(**_ALL_CRS_4326, target_year=2020)
+
+
+@pytest.mark.unit
+def test_params_accept_target_year_with_grid_cells_crs() -> None:
+    """Density emission with full config is valid."""
+    p = AccessibilityLoaderParams(
+        **_ALL_CRS_4326,
+        target_year=2020,
+        grid_cells_crs="EPSG:4326",
+    )
+    assert p.target_year == 2020
+    assert p.grid_cells_crs == "EPSG:4326"
+
+
+@pytest.mark.unit
+def test_params_accept_target_year_none_with_grid_cells_crs_none() -> None:
+    """Density emission disabled (default): both params None is OK."""
+    p = AccessibilityLoaderParams(**_ALL_CRS_4326)
+    assert p.target_year is None
+    assert p.grid_cells_crs is None
