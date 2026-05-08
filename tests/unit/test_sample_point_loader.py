@@ -481,3 +481,107 @@ def test_derive_raises_when_network_artifact_missing(tmp_path: Path) -> None:
                 "grid_cells": grid_upstream,
             },
         )
+
+
+# ---------------------------------------------------------------------
+# Codex slice-10.1 review #1 regression: mixed-CRS containment.
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_derive_handles_mixed_crs_metric_network_4326_grid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex slice-10.1 review #1 (HIGH): the network is in metric
+    CRS (EPSG:3857) but GridLoader writes EPSG:4326 (degrees).
+    Without explicit reprojection, containment would compare
+    metres-vs-degrees and produce ZERO relationships, leaving
+    every emitted sample_point orphaned and the indicator-Family-5
+    region->grid_cell->sample_point closure walk empty.
+
+    This regression sets up the realistic mixed-CRS case and
+    asserts every sample point still gets a parent."""
+    # Metric network: 100m square in EPSG:3857 metric CRS.
+    # An EPSG:3857 location at (0, 0) corresponds to lon=0, lat=0
+    # in EPSG:4326 — useful for mental arithmetic. 100m at the
+    # equator in 3857 ≈ 0.000898° in 4326 (1° ≈ 111,320m at lat=0,
+    # but EPSG:3857 expansion factor is exactly 1 at lat=0).
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:3857"  # metric — what NetworkLoader sets
+    for nid, x, y in [(1, 0, 0), (2, 100, 0), (3, 100, 100), (4, 0, 100)]:
+        graph.add_node(nid, x=x, y=y)
+    for u, v in [(1, 2), (2, 3), (3, 4), (4, 1)]:
+        graph.add_edge(u, v, key=0)
+
+    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
+
+    # 4326 grid: a single cell covering 0..0.01 lon × 0..0.01 lat
+    # (which in metric ≈ 0..1100m × 0..1100m, easily covering the
+    # 100m square network). GridLoader v0/v1 emits cells in 4326.
+    from ghsci.loaders.decorator import LoaderSpec
+    from ghsci.storage.interfaces.feature import FeatureRow
+
+    cell_4326 = sg.box(-0.005, -0.005, 0.01, 0.01)
+    cell_feat = FeatureRow(
+        id=uuid4(),
+        feature_type_id=FeatureTypeId(uuid4()),
+        type_slug="grid_cell",
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        geometry_wkb_hex=shapely.wkb.dumps(cell_4326).hex().upper(),
+        name=None,
+        source_record_ref="cell_only",
+        attributes_json={},
+        valid_from=datetime.now(UTC),
+        valid_to=None,
+        is_current=True,
+        created_at=datetime.now(UTC),
+    )
+    grid_upstream = LoaderRunResult(
+        loader_cls=type("FakeGrid", (), {}),
+        spec=LoaderSpec(
+            provider="derived",
+            integration_role="grid_cells",
+            transformation_steps=["derive"],
+            standardized_contract="vector_v1",
+        ),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": [cell_feat]},
+    )
+
+    region_upstream = _make_region_upstream()
+    network_upstream = _make_network_upstream(graph, tmp_path)
+
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()), interval_m=30.0
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+
+    batch = SamplePointLoader().derive(
+        ctx,
+        {
+            "region": region_upstream,
+            "network": network_upstream,
+            "grid_cells": grid_upstream,
+        },
+    )
+
+    # Without reprojection: 16 features, 0 relationships (orphaned).
+    # With reprojection: 16 features, 16 relationships.
+    assert len(batch.features) == 16
+    assert len(batch.relationships) == 16, (
+        f"mixed-CRS containment produced {len(batch.relationships)} "
+        f"relationships for 16 sample points; reprojection must run "
+        "before _find_container or every point is orphaned."
+    )
