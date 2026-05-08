@@ -331,55 +331,48 @@ class GtfsLoader:
                 f"{exc}"
             ) from exc
 
-        # Per-direction split → aggregate to one row per stop.
-        # - mean_headway: take MIN across directions (Conveyal R5 /
-        #   OpenTripPlanner convention: a stop's headway is its
-        #   best-served direction).
-        # - num_trips: SUM across directions (a stop with 4 inbound
-        #   + 4 outbound trips has 8 total trips, not 4).
-        # Codex M9 review #2 (MEDIUM): the prior aggregation dropped
-        # num_trips entirely, leaving every emitted feature claiming
-        # num_trips=0 even when stats correctly reported >0.
+        # Per-direction split → aggregate mean_headway to one row per
+        # stop by taking MIN across directions (Conveyal R5 /
+        # OpenTripPlanner convention).
         if not params.legacy_no_direction_split and "direction_id" in stats.columns:
             stats = stats.groupby("stop_id", as_index=False).agg(
                 mean_headway=("mean_headway", "min"),
-                num_trips=("num_trips", "sum"),
             )
+        elif "mean_headway" in stats.columns:
+            stats = stats[["stop_id", "mean_headway"]].copy()
         else:
-            keep_cols = [
-                c
-                for c in ("stop_id", "mean_headway", "num_trips")
-                if c in stats.columns
-            ]
-            if "stop_id" not in keep_cols:
-                stats = stats.assign(
-                    stop_id=stats.index, mean_headway=None, num_trips=0
-                )
-                stats = stats[["stop_id", "mean_headway", "num_trips"]]
-            else:
-                if "mean_headway" not in keep_cols:
-                    stats = stats.assign(mean_headway=None)
-                if "num_trips" not in keep_cols:
-                    stats = stats.assign(num_trips=0)
-                stats = stats[["stop_id", "mean_headway", "num_trips"]]
+            stats = stats.assign(mean_headway=None)[["stop_id", "mean_headway"]]
+
+        # Codex M9 review round 2 #1 (MEDIUM): gtfs-kit's
+        # ``num_trips`` from compute_stop_stats counts all-day
+        # trips, NOT trips within the headway window. So a stop
+        # with only midday service would get num_trips > 0 but
+        # mean_headway=None — the served_stops gate must NOT
+        # rely on that count or it leaks out-of-window-only stops
+        # back into the curated layer. Compute the in-window count
+        # ourselves: stop_times rows whose trip is active on the
+        # representative_date AND whose departure_time falls within
+        # the configured window. This becomes BOTH the served_stops
+        # gate AND the emitted ``num_trips`` value (the indicator-
+        # relevant count, not gtfs-kit's all-day reading).
+        in_window_counts = _compute_in_window_trip_counts(
+            feed=feed,
+            representative_date=params.representative_date,
+            time_start=time_start,
+            time_end=time_end,
+        )
 
         # Build the (stop_id → route_types, agency_ids) lookup once
         # so each per-stop record carries the metadata indicators
         # may want to filter on.
         stop_routes = _per_stop_route_metadata(feed)
 
-        # Codex M9 review #1 (HIGH): only emit stops that have AT
-        # LEAST ONE trip remaining after the operator's route_type /
-        # agency_id filters. Otherwise the curated pt_stop layer
-        # leaks every stop in the feed even when the operator
-        # explicitly excluded its mode (e.g., route_types=[1]
-        # subway-only on an all-bus feed would still emit the bus
-        # stops with headway_min=None — corrupting any consumer
-        # that treats feature_type='pt_stop' as the public-transport
-        # inventory).
-        served_stops = set(
-            stats.loc[stats["num_trips"] > 0, "stop_id"].astype(str).tolist()
-        )
+        # Codex M9 review #1 (HIGH): only emit stops with at least
+        # one IN-WINDOW trip after the operator's filters. The
+        # served_stops gate uses the in-window count, NOT the
+        # gtfs-kit all-day num_trips that would over-include
+        # out-of-window-only service.
+        served_stops = {sid for sid, count in in_window_counts.items() if count > 0}
 
         # Build stop point geometries from feed.stops directly.
         # gtfs-kit's geometrize_stops has been flaky across versions;
@@ -397,12 +390,14 @@ class GtfsLoader:
             namespaced = f"{feed_id}:{stop_id}"
             stop_stats_row = stats[stats["stop_id"].astype(str) == stop_id]
             headway_min: float | None = None
-            num_trips = 0
             if not stop_stats_row.empty:
                 hw = stop_stats_row["mean_headway"].iloc[0]
                 if hw == hw:  # not NaN
                     headway_min = float(hw)
-                num_trips = int(stop_stats_row["num_trips"].iloc[0])
+            # num_trips is the IN-WINDOW count we computed above —
+            # NOT gtfs-kit's all-day reading. Indicator-relevant
+            # semantics; matches the headway window.
+            num_trips = in_window_counts.get(stop_id, 0)
             meta = stop_routes.get(stop_id, {"route_types": [], "agency_ids": []})
             yield _StopRecord(
                 namespaced_stop_id=namespaced,
@@ -415,6 +410,81 @@ class GtfsLoader:
                 agency_ids=sorted(meta["agency_ids"]),
                 interpolated=interpolated,
             )
+
+
+def _compute_in_window_trip_counts(
+    *,
+    feed: Any,
+    representative_date: str,
+    time_start: str,
+    time_end: str,
+) -> dict[str, int]:
+    """Per-stop count of trips whose service is active on
+    ``representative_date`` AND whose departure_time at the stop
+    falls within ``[time_start, time_end)``.
+
+    Distinct from gtfs-kit's ``compute_stop_stats(...).num_trips``,
+    which counts all-day trips on the date and would over-include
+    out-of-window-only service if used as the served_stops gate
+    or the indicator's per-stop trip count (Codex M9 round-2 #1).
+
+    Implementation: filter stop_times to active-on-date trips, then
+    string-compare departure_time to the window. GTFS uses HH:MM:SS
+    (with possible >24h for cross-midnight trips); lexicographic
+    comparison on those zero-padded strings is order-correct
+    within a single day.
+    """
+    try:
+        active_services = feed.get_active_services(representative_date)
+    except Exception:
+        # Fallback: union calendar + calendar_dates manually.
+        active_services = _active_services_fallback(feed, representative_date)
+    if active_services is None or len(active_services) == 0:
+        return {}
+    trips_today = feed.trips[feed.trips["service_id"].isin(active_services)]
+    if trips_today.empty:
+        return {}
+    st = feed.stop_times[feed.stop_times["trip_id"].isin(trips_today["trip_id"])]
+    if st.empty:
+        return {}
+    in_window = st[
+        (st["departure_time"] >= time_start) & (st["departure_time"] < time_end)
+    ]
+    if in_window.empty:
+        return {}
+    counts = in_window.groupby("stop_id").size()
+    return {str(sid): int(count) for sid, count in counts.items()}
+
+
+def _active_services_fallback(feed: Any, date: str) -> list[str]:
+    """Compute active service_ids on ``date`` (YYYYMMDD) when
+    ``feed.get_active_services`` isn't available. Honors both
+    ``calendar.txt`` (weekday flags + start_date/end_date range)
+    and ``calendar_dates.txt`` (date-specific add/remove via
+    exception_type 1/2)."""
+    from datetime import datetime
+
+    services: set[str] = set()
+    target = datetime.strptime(date, "%Y%m%d")
+    weekday = target.strftime("%A").lower()
+    cal = getattr(feed, "calendar", None)
+    if cal is not None and not cal.empty and weekday in cal.columns:
+        active = cal[
+            (cal[weekday] == 1)
+            & (cal["start_date"].astype(str) <= date)
+            & (cal["end_date"].astype(str) >= date)
+        ]
+        services.update(active["service_id"].astype(str).tolist())
+    cal_dates = getattr(feed, "calendar_dates", None)
+    if cal_dates is not None and not cal_dates.empty:
+        on_date = cal_dates[cal_dates["date"].astype(str) == date]
+        for _, row in on_date.iterrows():
+            sid = str(row["service_id"])
+            if int(row["exception_type"]) == 1:
+                services.add(sid)
+            elif int(row["exception_type"]) == 2:
+                services.discard(sid)
+    return list(services)
 
 
 def _interpolate_stop_times(feed: Any) -> tuple[Any, bool]:
