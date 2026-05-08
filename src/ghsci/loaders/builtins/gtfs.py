@@ -306,10 +306,19 @@ class GtfsLoader:
         if params.agency_ids is not None and "agency_id" in feed.routes.columns:
             feed = feed.restrict_to_agencies(agency_ids=params.agency_ids)
 
-        # Optional stop_times interpolation. gtfs-kit doesn't
-        # bundle a direct helper; we apply the standard linear
-        # interpolation when nulls are present and the operator
-        # opted in.
+        # GTFS-spec arrival↔departure fallback fill. UNCONDITIONAL —
+        # the spec says these are equivalent when one is missing, and
+        # gtfs-kit's compute_stop_stats only consults departure_time
+        # for headway math. Without this, arrival-only feeds produce
+        # NaN headways (and therefore fail the threshold gate even
+        # for legitimately frequent service). Codex M9 round-4 #1.
+        feed = _fill_arrival_departure_fallback(feed)
+
+        # Optional stop_times interpolation. Distinct from the
+        # spec-mandated fallback fill above: this is the opt-in
+        # linear interpolation between known timepoints in the same
+        # trip, for feeds that have both columns blank for some
+        # intermediate stops.
         interpolated = False
         if params.interpolate_stop_times:
             feed, interpolated = _interpolate_stop_times(feed)
@@ -410,6 +419,38 @@ class GtfsLoader:
                 agency_ids=sorted(meta["agency_ids"]),
                 interpolated=interpolated,
             )
+
+
+def _fill_arrival_departure_fallback(feed: Any) -> Any:
+    """GTFS spec: ``arrival_time`` and ``departure_time`` are
+    equivalent fallbacks when one is missing. gtfs-kit's
+    ``compute_stop_stats`` only consults ``departure_time`` for
+    headway calculations, so an arrival-only feed produces NaN
+    headways (every stop fails the threshold gate, even when
+    service is genuinely frequent). Apply the spec fallback to a
+    copy of the feed BEFORE calling ``compute_stop_stats`` so the
+    headway numbers reflect actual in-window service.
+
+    Distinct from ``_interpolate_stop_times``: this fill is
+    UNCONDITIONAL (it's the spec-mandated fallback semantics),
+    while the linear interpolation is opt-in for feeds with both
+    columns blank at intermediate stops. Idempotent — re-running
+    on a feed that already has both columns populated is a no-op.
+    Codex M9 round-4 #1.
+    """
+    st = getattr(feed, "stop_times", None)
+    if st is None or st.empty:
+        return feed
+    has_arrival_null = st["arrival_time"].isna().any()
+    has_departure_null = st["departure_time"].isna().any()
+    if not (has_arrival_null or has_departure_null):
+        return feed
+    new_st = st.copy()
+    new_st["departure_time"] = new_st["departure_time"].fillna(new_st["arrival_time"])
+    new_st["arrival_time"] = new_st["arrival_time"].fillna(new_st["departure_time"])
+    new_feed = feed.copy()
+    new_feed.stop_times = new_st
+    return new_feed
 
 
 def _compute_in_window_trip_counts(
