@@ -331,21 +331,55 @@ class GtfsLoader:
                 f"{exc}"
             ) from exc
 
-        # Per-direction split → aggregate to one row per stop by
-        # taking MIN(mean_headway) across directions. Conveyal R5
-        # / OpenTripPlanner convention: a stop's headway is its
-        # best-served direction.
+        # Per-direction split → aggregate to one row per stop.
+        # - mean_headway: take MIN across directions (Conveyal R5 /
+        #   OpenTripPlanner convention: a stop's headway is its
+        #   best-served direction).
+        # - num_trips: SUM across directions (a stop with 4 inbound
+        #   + 4 outbound trips has 8 total trips, not 4).
+        # Codex M9 review #2 (MEDIUM): the prior aggregation dropped
+        # num_trips entirely, leaving every emitted feature claiming
+        # num_trips=0 even when stats correctly reported >0.
         if not params.legacy_no_direction_split and "direction_id" in stats.columns:
-            stats = stats.groupby("stop_id", as_index=False)["mean_headway"].min()
-        elif "mean_headway" in stats.columns:
-            stats = stats[["stop_id", "mean_headway"]]
+            stats = stats.groupby("stop_id", as_index=False).agg(
+                mean_headway=("mean_headway", "min"),
+                num_trips=("num_trips", "sum"),
+            )
         else:
-            stats = stats.assign(mean_headway=None)[["stop_id", "mean_headway"]]
+            keep_cols = [
+                c
+                for c in ("stop_id", "mean_headway", "num_trips")
+                if c in stats.columns
+            ]
+            if "stop_id" not in keep_cols:
+                stats = stats.assign(
+                    stop_id=stats.index, mean_headway=None, num_trips=0
+                )
+                stats = stats[["stop_id", "mean_headway", "num_trips"]]
+            else:
+                if "mean_headway" not in keep_cols:
+                    stats = stats.assign(mean_headway=None)
+                if "num_trips" not in keep_cols:
+                    stats = stats.assign(num_trips=0)
+                stats = stats[["stop_id", "mean_headway", "num_trips"]]
 
         # Build the (stop_id → route_types, agency_ids) lookup once
         # so each per-stop record carries the metadata indicators
         # may want to filter on.
         stop_routes = _per_stop_route_metadata(feed)
+
+        # Codex M9 review #1 (HIGH): only emit stops that have AT
+        # LEAST ONE trip remaining after the operator's route_type /
+        # agency_id filters. Otherwise the curated pt_stop layer
+        # leaks every stop in the feed even when the operator
+        # explicitly excluded its mode (e.g., route_types=[1]
+        # subway-only on an all-bus feed would still emit the bus
+        # stops with headway_min=None — corrupting any consumer
+        # that treats feature_type='pt_stop' as the public-transport
+        # inventory).
+        served_stops = set(
+            stats.loc[stats["num_trips"] > 0, "stop_id"].astype(str).tolist()
+        )
 
         # Build stop point geometries from feed.stops directly.
         # gtfs-kit's geometrize_stops has been flaky across versions;
@@ -354,26 +388,26 @@ class GtfsLoader:
         # directly is more robust.
         stops_df = feed.stops
         for _, row in stops_df.iterrows():
+            stop_id = str(row["stop_id"])
+            if stop_id not in served_stops:
+                continue
             geom = shapely.geometry.Point(row["stop_lon"], row["stop_lat"])
             if not region_polygon.intersects(geom):
                 continue
-            stop_id = row["stop_id"]
             namespaced = f"{feed_id}:{stop_id}"
-            stop_stats_row = stats[stats["stop_id"] == stop_id]
+            stop_stats_row = stats[stats["stop_id"].astype(str) == stop_id]
             headway_min: float | None = None
             num_trips = 0
             if not stop_stats_row.empty:
                 hw = stop_stats_row["mean_headway"].iloc[0]
                 if hw == hw:  # not NaN
                     headway_min = float(hw)
-                # num_trips isn't always carried after the
-                # group-by; accept 0 when missing rather than
-                # synthesizing a wrong value.
+                num_trips = int(stop_stats_row["num_trips"].iloc[0])
             meta = stop_routes.get(stop_id, {"route_types": [], "agency_ids": []})
             yield _StopRecord(
                 namespaced_stop_id=namespaced,
                 feed_id=feed_id,
-                raw_stop_id=str(stop_id),
+                raw_stop_id=stop_id,
                 geometry=geom,
                 headway_min=headway_min,
                 num_trips=num_trips,

@@ -367,13 +367,16 @@ def test_gtfs_loader_legacy_v0_parity_via_two_param_overrides(
 
 
 @pytest.mark.contract
-def test_gtfs_loader_route_types_filter_excludes_non_matching_modes(
+def test_gtfs_loader_route_types_filter_emits_zero_features_when_no_match(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
-    """The synthetic feed has only route_type=3 (Bus). Restricting
-    to route_types=[1] (Subway only) excludes everything → zero
-    pt_stop features (the loader still emits stop rows, but each
-    has headway_min=None because no in-window trips remain)."""
+    """Codex M9 review #1 (HIGH): the synthetic feed has only
+    route_type=3 (Bus). Restricting to route_types=[1] (Subway
+    only) leaves no service for any stop; the loader MUST emit
+    ZERO pt_stop features rather than emitting every stop with
+    headway_min=None — otherwise consumers that treat
+    feature_type='pt_stop' as the inventory of public-transport
+    stops will count stops the operator explicitly excluded."""
     backend, project_id = project_backend
     feed_path = tmp_path / "test_feed.zip"
     _build_minimal_gtfs_zip(feed_path)
@@ -388,9 +391,45 @@ def test_gtfs_loader_route_types_filter_excludes_non_matching_modes(
         route_types=[1],  # Subway only — feed has Bus only.
     )
     batch = GtfsLoader().derive(ctx, {"region": region_upstream})
-    # No stops have any trips after subway-only filter; either
-    # zero features emitted (if gtfs-kit drops empty stops) or
-    # all features have headway_min=None.
+    assert len(batch.features) == 0, (
+        f"route_type filter excluded all service but loader still "
+        f"emitted {len(batch.features)} pt_stop features. The pt_stop "
+        "layer must be the inventory of stops with retained service, "
+        "not every stop in the feed."
+    )
+
+
+@pytest.mark.contract
+def test_gtfs_loader_emits_num_trips_greater_than_zero_for_real_service(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """Codex M9 review #2 (MEDIUM): the synthetic feed has 4 trips
+    visiting each stop in the AM peak window, so num_trips MUST
+    appear as 4 in attributes_json (or 8 with split_directions on a
+    bidirectional feed; this fixture is single-direction so it's 4).
+    Prior version always reported 0 because the stats aggregation
+    discarded the column."""
+    backend, project_id = project_backend
+    feed_path = tmp_path / "test_feed.zip"
+    _build_minimal_gtfs_zip(feed_path)
+    region_upstream = _make_region_upstream(backend)
+    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
+    ctx = _make_ctx(
+        project_id=project_id,
+        source_id=source.id,
+        work_root=tmp_path,
+        feed_path=feed_path,
+        feature_type_id=str(ftype.id),
+    )
+    batch = GtfsLoader().derive(ctx, {"region": region_upstream})
+    assert len(batch.features) == 3
     for feat in batch.features:
-        assert feat.attributes_json["headway_min"] is None
-        assert feat.attributes_json["passes_threshold"] is False
+        nt = feat.attributes_json["num_trips"]
+        assert nt > 0, (
+            f"stop {feat.attributes_json['stop_id']} reports "
+            f"num_trips={nt}; gtfs-kit's stats showed real trips so "
+            "the aggregation must preserve the column."
+        )
+        # The fixture has exactly 4 trips per stop in-window
+        # (single direction → split-directions sum is just 4).
+        assert nt == 4
