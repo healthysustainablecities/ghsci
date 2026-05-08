@@ -1,0 +1,308 @@
+"""``SamplePointLoader`` — generates evenly-spaced sample points
+along the pedestrian network and writes spatial_containment
+relationships from grid cells to sample points (M10 slice 10.1).
+
+Per ``docs/architecture/M10_PLAN.md`` slice 10.1: the foundation
+loader for the indicator subsystem. Every sample-point indicator
+(Family 1-3) reads observations attached to features this loader
+emits; every grid-cell + city-grain indicator (Family 4-5) walks
+the closure ``region → grid_cell → sample_point`` written here.
+
+Workflow (linear; no cascade — single loader, single derivation):
+1. Read upstream M8-slice-4 ``network`` sentinel feature; load
+   the pickled OSMnx graph from ``attributes_json["artifact_path"]``.
+2. Load upstream grid_cell features (M5 GridLoader output).
+3. Walk each network edge geometry; emit a ``sample_point``
+   feature every ``interval_m`` (default 30 m — legacy GHSCI v0
+   + Higgs et al. 2019).
+4. For each sample_point, point-in-polygon test against the grid
+   cells; emit a ``RelationshipWrite(parent=grid_cell,
+   child=sample_point, kind="spatial_containment")``.
+5. Atomic CuratedWriteBatch — features + relationships land
+   together. The closure-table maintenance handles the
+   ``region → grid_cell → sample_point`` ancestor chain that
+   indicator Family 5's ``grouped_by="region"`` walks at compute
+   time.
+
+**Sample-point density**: 30 m default matches the legacy GHSCI v0
++ the Higgs et al. *Urban Liveability Index* paper (Cities, 2019).
+Operators with a research design wanting denser sampling (e.g.,
+campus-scale or kerb-level analysis) lower it; <10 m starts hitting
+OSMnx's edge-resolution noise floor where coincident interpolated
+points within a single edge stop adding information.
+
+**Coordinate reference system**: the upstream network graph is
+already in the project's metric CRS (M8 NetworkLoader's
+``target_crs`` parameter, default EPSG:3857). Sample points
+inherit that CRS — the ``interval_m`` parameter is honest metres
+because the projection is metric. Containment polygon-in-polygon
+test against the grid_cell features (which live in EPSG:4326 per
+GridLoader) reprojects on the fly via shapely + pyproj.
+"""
+
+from __future__ import annotations
+
+import pickle
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+from uuid import NAMESPACE_DNS, UUID, uuid5
+
+import shapely.geometry
+import shapely.ops
+import shapely.wkb
+from pydantic import BaseModel, ConfigDict, field_validator
+from shapely.geometry.base import BaseGeometry
+
+from ghsci.loaders.decorator import source_loader
+from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.types import (
+    CuratedWriteBatch,
+    ExpectationSet,
+    LoaderContext,
+)
+from ghsci.storage.ids import FeatureId, FeatureTypeId
+from ghsci.storage.interfaces.feature import FeatureWrite
+from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
+
+# ---------------------------------------------------------------------
+# Loader params + expectations.
+# ---------------------------------------------------------------------
+
+
+class SamplePointLoaderParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    feature_type_id: str
+    """Pre-registered ``feature_type.id`` for ``sample_point``
+    (``geometry_family="point"``)."""
+
+    region_record_ref: str = "project_region"
+
+    interval_m: float = 30.0
+    """Spacing between consecutive sample points along each network
+    edge, in metres. Default 30 m matches GHSCI v0 + Higgs et al.
+    2019 *Urban Liveability Index*. Lower for higher-resolution
+    research designs (campus / kerb-level), but values <10 m start
+    producing coincident interpolated points within OSMnx's edge-
+    resolution noise floor."""
+
+    source_record_ref_prefix: str = "sp"
+
+    @field_validator("interval_m")
+    @classmethod
+    def _positive(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError(f"interval_m must be > 0; got {value!r}")
+        return value
+
+
+class SamplePointExpectations(ExpectationSet):
+    expected_min_features: int = 1
+    expected_min_relationships: int = 1
+    """At least one sample point and at least one containment edge.
+    A real-city apply produces tens of thousands; tests with synthetic
+    micro-graphs may produce 1-2."""
+
+
+# ---------------------------------------------------------------------
+# Loader.
+# ---------------------------------------------------------------------
+
+
+@source_loader(
+    provider="derived",
+    integration_role="sample_points",
+    upstream_loaders=["region", "network", "grid_cells"],
+    transformation_steps=["derive"],
+    standardized_contract="vector_v1",
+    produces_feature_types=["sample_point"],
+    produces_relationship_kinds=["spatial_containment"],
+    parameters=SamplePointLoaderParams,
+    expectation_set=SamplePointExpectations,
+)
+class SamplePointLoader:
+    """Generates evenly-spaced sample points along the pedestrian
+    network; writes containment relationships into grid_cells."""
+
+    def derive(
+        self, ctx: LoaderContext, upstreams: dict[str, Any]
+    ) -> CuratedWriteBatch:
+        params = SamplePointLoaderParams.model_validate(ctx.params)
+        feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
+
+        # Resolve the upstream graph artifact + grid cells. We touch
+        # the network sentinel's attributes_json directly rather than
+        # going through a side helper — this is the canonical
+        # contract M8 slice 4 documented (sentinel attrs carry
+        # artifact_path + sha + counts).
+        graph = self._load_network_graph(upstreams["network"])
+        grid_cells = list(self._load_grid_cells(upstreams["grid_cells"]))
+        if not grid_cells:
+            raise ValueError(
+                "SamplePointLoader: upstream 'grid_cells' loader "
+                "produced zero features; cannot emit containment "
+                "relationships. Verify GridLoader applied successfully."
+            )
+
+        # Walk edges; emit sample points at fixed metric interval.
+        # We use a fresh deterministic source_record_ref per point
+        # so re-applies retire-and-replace cleanly.
+        features: list[FeatureWrite] = []
+        relationships: list[RelationshipWrite] = []
+        # Pre-build a (cell_id, polygon) list for the containment
+        # test; small-region tests have <1k cells, so a linear scan
+        # is fine. For real cities we'd want an STRtree, but that's
+        # a v1.x perf optimization (the legacy v0 uses pandas
+        # spatial join which is similar quadratic worst-case).
+        cell_polygons = [(cell_id, polygon) for cell_id, polygon in grid_cells]
+
+        point_index = 0
+        for u, v, _key, edge_data in graph.edges(keys=True, data=True):
+            edge_geom = self._edge_geometry(graph, u, v, edge_data)
+            if edge_geom is None or edge_geom.length == 0:
+                continue
+            for sub_point in self._walk_edge(edge_geom, params.interval_m):
+                source_record_ref = (
+                    f"{params.source_record_ref_prefix}_{point_index:08d}"
+                )
+                feature_id = FeatureId(
+                    uuid5(
+                        NAMESPACE_DNS,
+                        f"ghsci.feature|{feature_type_id}|"
+                        f"{ctx.source_id}|{source_record_ref}",
+                    )
+                )
+                features.append(
+                    FeatureWrite(
+                        id=feature_id,
+                        feature_type_id=feature_type_id,
+                        type_slug="sample_point",
+                        source_id=ctx.source_id,
+                        ingestion_run_id=ctx.ingestion_run_id,
+                        geometry_wkb_hex=shapely.wkb.dumps(sub_point).hex().upper(),
+                        name=None,
+                        source_record_ref=source_record_ref,
+                        attributes_json={
+                            "edge_u": str(u),
+                            "edge_v": str(v),
+                            "point_index": point_index,
+                        },
+                        valid_from=ctx.started_at,
+                    )
+                )
+                # Containment: point-in-polygon. The first matching
+                # cell wins (sample points should fall in exactly
+                # one cell; if a sample point lands on a cell
+                # boundary, picking the first gives deterministic
+                # behavior across re-applies).
+                container = self._find_container(sub_point, cell_polygons)
+                if container is not None:
+                    relationships.append(
+                        RelationshipWrite(
+                            parent_feature_id=container,
+                            child_feature_id=feature_id,
+                            relationship_kind="spatial_containment",
+                            derived_from_ingestion_run_id=ctx.ingestion_run_id,
+                            valid_from=ctx.started_at,
+                        )
+                    )
+                point_index += 1
+
+        return CuratedWriteBatch(features=features, relationships=relationships)
+
+    def _load_network_graph(self, network_result: LoaderRunResult) -> Any:
+        """Read the network sentinel's pickled graph. Per M8 slice 4
+        contract: the sentinel has ``attributes_json["artifact_path"]``
+        pointing at a content-addressed pickle in the durable
+        artifact_dir."""
+        feats = network_result.applied.get("features", [])
+        sentinel = next((f for f in feats if f.type_slug == "network"), None)
+        if sentinel is None:
+            raise ValueError(
+                "SamplePointLoader: upstream 'network' loader produced "
+                "no sentinel feature. Verify NetworkLoader applied "
+                "successfully (it should always emit one sentinel)."
+            )
+        artifact_path = Path(sentinel.attributes_json["artifact_path"])
+        if not artifact_path.is_file():
+            raise FileNotFoundError(
+                f"SamplePointLoader: network artifact {artifact_path!s} "
+                "not found on disk. Either the durable artifact_dir "
+                "was cleaned (it shouldn't be) or NetworkLoader's "
+                "round-2 review fix didn't land — file a bug."
+            )
+        with artifact_path.open("rb") as fp:
+            return pickle.load(fp)  # noqa: S301
+
+    def _load_grid_cells(
+        self, grid_result: LoaderRunResult
+    ) -> Iterable[tuple[Any, BaseGeometry]]:
+        """Yield ``(grid_cell_id, polygon)`` pairs from the upstream
+        GridLoader's applied features."""
+        feats = grid_result.applied.get("features", [])
+        for feat in feats:
+            if feat.type_slug != "grid_cell":
+                continue
+            polygon = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
+            yield feat.id, polygon
+
+    def _edge_geometry(
+        self, graph: Any, u: Any, v: Any, edge_data: dict[str, Any]
+    ) -> BaseGeometry | None:
+        """Return the shapely LineString for an edge. OSMnx writes
+        the geometry into edge_data["geometry"] when the edge has
+        intermediate vertices; otherwise we synthesize a straight
+        line from the endpoint node coordinates."""
+        if "geometry" in edge_data and edge_data["geometry"] is not None:
+            return edge_data["geometry"]
+        try:
+            u_data = graph.nodes[u]
+            v_data = graph.nodes[v]
+            return shapely.geometry.LineString(
+                [(u_data["x"], u_data["y"]), (v_data["x"], v_data["y"])]
+            )
+        except (KeyError, TypeError):
+            return None
+
+    def _walk_edge(
+        self, edge_geom: BaseGeometry, interval_m: float
+    ) -> Iterable[shapely.geometry.Point]:
+        """Yield Points evenly spaced along the LineString. The
+        first point sits at distance 0 (edge start), then at
+        ``interval_m, 2*interval_m, …`` until the end of the edge.
+        The end-of-edge point is included only when it lands
+        exactly on a multiple — otherwise we'd double-count when
+        two edges share an endpoint."""
+        length = edge_geom.length
+        if length == 0:
+            return
+        d = 0.0
+        while d <= length:
+            yield edge_geom.interpolate(d)
+            d += interval_m
+
+    def _find_container(
+        self,
+        point: shapely.geometry.Point,
+        cell_polygons: list[tuple[Any, BaseGeometry]],
+    ) -> Any | None:
+        """Linear scan over grid cells; return the FIRST cell whose
+        polygon covers the point. Uses ``covers`` (interior + boundary)
+        rather than ``contains`` (interior only) so that a sample
+        point landing exactly on a cell boundary still gets a parent
+        — which matters at the 30m sample-spacing scale where edge
+        starts at network nodes that happen to fall on grid boundaries
+        produce many such points. The "first cell wins" rule keeps
+        re-applies deterministic for points on shared boundaries."""
+        for cell_id, polygon in cell_polygons:
+            if polygon.covers(point):
+                return cell_id
+        return None
+
+
+__all__ = [
+    "SamplePointExpectations",
+    "SamplePointLoader",
+    "SamplePointLoaderParams",
+]

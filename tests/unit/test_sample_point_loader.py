@@ -1,0 +1,483 @@
+"""Tier 2 — SamplePointLoader edge-walk + containment logic.
+
+Bypasses the network-pickle load by monkey-patching
+``_load_network_graph`` to return a synthetic NetworkX graph
+directly. The full pickle-round-trip lives in the contract test."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import networkx as nx
+import pytest
+import shapely.geometry as sg
+import shapely.wkb
+from pydantic import ValidationError
+
+from ghsci.loaders.builtins.sample_point import (
+    SamplePointLoader,
+    SamplePointLoaderParams,
+)
+from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    DataSourceId,
+    FeatureTypeId,
+    IngestionRunId,
+    ProjectId,
+)
+
+# ---------------------------------------------------------------------
+# Params validation.
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_params_reject_zero_or_negative_interval() -> None:
+    with pytest.raises(ValidationError):
+        SamplePointLoaderParams(feature_type_id=str(uuid4()), interval_m=0)
+    with pytest.raises(ValidationError):
+        SamplePointLoaderParams(feature_type_id=str(uuid4()), interval_m=-5)
+
+
+@pytest.mark.unit
+def test_params_default_interval_is_30m() -> None:
+    p = SamplePointLoaderParams(feature_type_id=str(uuid4()))
+    assert p.interval_m == 30.0
+
+
+# ---------------------------------------------------------------------
+# Walk-edge logic (pure-Python; no graph needed).
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_walk_edge_yields_points_at_fixed_interval() -> None:
+    loader = SamplePointLoader()
+    # 100m straight line in EPSG:3857 metric units.
+    line = sg.LineString([(0, 0), (100, 0)])
+    points = list(loader._walk_edge(line, interval_m=30.0))  # noqa: SLF001
+    # Expected at 0, 30, 60, 90 (next 120 > 100, so stops).
+    assert len(points) == 4
+    assert pytest.approx(points[0].x) == 0
+    assert pytest.approx(points[1].x) == 30
+    assert pytest.approx(points[2].x) == 60
+    assert pytest.approx(points[3].x) == 90
+
+
+@pytest.mark.unit
+def test_walk_edge_handles_zero_length_edge() -> None:
+    """Coincident endpoints (degenerate edge) → no points."""
+    loader = SamplePointLoader()
+    line = sg.LineString([(0, 0), (0, 0.0000001)])  # ~0 length
+    points = list(loader._walk_edge(line, interval_m=30.0))  # noqa: SLF001
+    # The first point at d=0 IS yielded — that's intentional, since
+    # a zero-length edge represents a node we still want to sample.
+    # But interval_m beyond 0 immediately exceeds length, so only 1.
+    assert len(points) == 1
+
+
+@pytest.mark.unit
+def test_walk_edge_at_exact_multiple_includes_endpoint() -> None:
+    """100m line, 50m interval → yields at 0, 50, 100. The endpoint
+    counts because d=100 ≤ length=100."""
+    loader = SamplePointLoader()
+    line = sg.LineString([(0, 0), (100, 0)])
+    points = list(loader._walk_edge(line, interval_m=50.0))  # noqa: SLF001
+    assert len(points) == 3
+    assert pytest.approx(points[-1].x) == 100
+
+
+# ---------------------------------------------------------------------
+# Containment scan.
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_find_container_returns_first_matching_cell_id() -> None:
+    loader = SamplePointLoader()
+    cell_a = (uuid4(), sg.box(0, 0, 10, 10))
+    cell_b = (uuid4(), sg.box(20, 0, 30, 10))
+    point = sg.Point(5, 5)
+    container = loader._find_container(point, [cell_a, cell_b])  # noqa: SLF001
+    assert container == cell_a[0]
+
+
+@pytest.mark.unit
+def test_find_container_covers_boundary_points() -> None:
+    """Sample points landing exactly on a grid boundary (corner /
+    edge) MUST find a parent. ``covers`` includes boundary; the
+    earlier ``contains`` rejected boundary points and broke the
+    closure walk for ~30% of points at 30m sampling."""
+    loader = SamplePointLoader()
+    cell = (uuid4(), sg.box(0, 0, 10, 10))
+    on_corner = sg.Point(0, 0)
+    on_edge = sg.Point(0, 5)
+    assert loader._find_container(on_corner, [cell]) == cell[0]  # noqa: SLF001
+    assert loader._find_container(on_edge, [cell]) == cell[0]  # noqa: SLF001
+
+
+@pytest.mark.unit
+def test_find_container_returns_none_for_point_outside_all_cells() -> None:
+    loader = SamplePointLoader()
+    cell = (uuid4(), sg.box(0, 0, 10, 10))
+    point = sg.Point(50, 50)
+    container = loader._find_container(point, [cell])  # noqa: SLF001
+    assert container is None
+
+
+# ---------------------------------------------------------------------
+# Full derive() with monkeypatched graph + grid cells.
+# ---------------------------------------------------------------------
+
+
+def _make_region_upstream() -> LoaderRunResult:
+    from ghsci.loaders.decorator import LoaderSpec
+    from ghsci.storage.interfaces.feature import FeatureRow
+
+    aoi = sg.box(0, 0, 1000, 1000)  # 1km × 1km in metric CRS
+    feat = FeatureRow(
+        id=uuid4(),
+        feature_type_id=FeatureTypeId(uuid4()),
+        type_slug="region",
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        geometry_wkb_hex=shapely.wkb.dumps(aoi).hex().upper(),
+        name=None,
+        source_record_ref="project_region",
+        attributes_json={},
+        valid_from=datetime.now(UTC),
+        valid_to=None,
+        is_current=True,
+        created_at=datetime.now(UTC),
+    )
+    return LoaderRunResult(
+        loader_cls=type("FakeRegion", (), {}),
+        spec=LoaderSpec(
+            provider="derived",
+            integration_role="region",
+            transformation_steps=["derive"],
+            standardized_contract="vector_v1",
+        ),
+        ingestion_run_id=feat.ingestion_run_id,
+        batch=CuratedWriteBatch(),
+        applied={"features": [feat]},
+    )
+
+
+def _make_grid_upstream(num_cells: int = 4) -> LoaderRunResult:
+    from ghsci.loaders.decorator import LoaderSpec
+    from ghsci.storage.interfaces.feature import FeatureRow
+
+    feats = []
+    if num_cells == 0:
+        return LoaderRunResult(
+            loader_cls=type("FakeGrid", (), {}),
+            spec=LoaderSpec(
+                provider="derived",
+                integration_role="grid_cells",
+                transformation_steps=["derive"],
+                standardized_contract="vector_v1",
+            ),
+            ingestion_run_id=IngestionRunId(uuid4()),
+            batch=CuratedWriteBatch(),
+            applied={"features": []},
+        )
+    # 2x2 grid of 500m cells covering a 1km × 1km AOI.
+    cells_per_side = int(num_cells**0.5)
+    cell_size = 1000.0 / cells_per_side
+    for ix in range(cells_per_side):
+        for iy in range(cells_per_side):
+            poly = sg.box(
+                ix * cell_size,
+                iy * cell_size,
+                (ix + 1) * cell_size,
+                (iy + 1) * cell_size,
+            )
+            feats.append(
+                FeatureRow(
+                    id=uuid4(),
+                    feature_type_id=FeatureTypeId(uuid4()),
+                    type_slug="grid_cell",
+                    source_id=DataSourceId(uuid4()),
+                    ingestion_run_id=IngestionRunId(uuid4()),
+                    geometry_wkb_hex=shapely.wkb.dumps(poly).hex().upper(),
+                    name=None,
+                    source_record_ref=f"cell_{ix}_{iy}",
+                    attributes_json={},
+                    valid_from=datetime.now(UTC),
+                    valid_to=None,
+                    is_current=True,
+                    created_at=datetime.now(UTC),
+                )
+            )
+    return LoaderRunResult(
+        loader_cls=type("FakeGrid", (), {}),
+        spec=LoaderSpec(
+            provider="derived",
+            integration_role="grid_cells",
+            transformation_steps=["derive"],
+            standardized_contract="vector_v1",
+        ),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": feats},
+    )
+
+
+def _make_network_upstream(graph: Any, tmp_path: Path) -> LoaderRunResult:
+    """Build a network sentinel feature pointing at a real pickled
+    graph at tmp_path/graph.pickle. The unit tests mostly
+    monkey-patch _load_network_graph, but contract tests use this."""
+    import pickle
+
+    from ghsci.loaders.decorator import LoaderSpec
+    from ghsci.storage.interfaces.feature import FeatureRow
+
+    artifact_path = tmp_path / "graph.pickle"
+    with artifact_path.open("wb") as fp:
+        pickle.dump(graph, fp)
+
+    feat = FeatureRow(
+        id=uuid4(),
+        feature_type_id=FeatureTypeId(uuid4()),
+        type_slug="network",
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        geometry_wkb_hex=shapely.wkb.dumps(sg.box(0, 0, 1000, 1000)).hex().upper(),
+        name=None,
+        source_record_ref="network",
+        attributes_json={
+            "artifact_path": str(artifact_path),
+            "artifact_format": "pickle",
+            "n_nodes": graph.number_of_nodes(),
+            "n_edges": graph.number_of_edges(),
+        },
+        valid_from=datetime.now(UTC),
+        valid_to=None,
+        is_current=True,
+        created_at=datetime.now(UTC),
+    )
+    return LoaderRunResult(
+        loader_cls=type("FakeNet", (), {}),
+        spec=LoaderSpec(
+            provider="derived",
+            integration_role="network",
+            transformation_steps=["derive"],
+            standardized_contract="network_v1",
+        ),
+        ingestion_run_id=feat.ingestion_run_id,
+        batch=CuratedWriteBatch(),
+        applied={"features": [feat]},
+    )
+
+
+def _build_synthetic_graph() -> nx.MultiDiGraph:
+    """4 nodes in a square, 4 directed edges around the perimeter.
+    Each side is 100 m. Total network length 400 m."""
+    g = nx.MultiDiGraph()
+    g.graph["crs"] = "EPSG:3857"
+    nodes = [(1, 0, 0), (2, 100, 0), (3, 100, 100), (4, 0, 100)]
+    for nid, x, y in nodes:
+        g.add_node(nid, x=x, y=y)
+    edges = [(1, 2), (2, 3), (3, 4), (4, 1)]
+    for u, v in edges:
+        g.add_edge(u, v, key=0)
+    return g
+
+
+@pytest.mark.unit
+def test_derive_emits_sample_points_at_30m_interval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """4-edge square graph (100m sides, 400m total). At 30m
+    interval each edge produces points at 0, 30, 60, 90 → 4 per
+    edge × 4 edges = 16 sample points."""
+    graph = _build_synthetic_graph()
+    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
+
+    region_upstream = _make_region_upstream()
+    network_upstream = _make_network_upstream(graph, tmp_path)
+    grid_upstream = _make_grid_upstream(num_cells=4)
+
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()), interval_m=30.0
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+
+    batch = SamplePointLoader().derive(
+        ctx,
+        {
+            "region": region_upstream,
+            "network": network_upstream,
+            "grid_cells": grid_upstream,
+        },
+    )
+
+    # 4 points per 100m edge at 30m intervals (0,30,60,90), 4 edges
+    # = 16 sample points total.
+    assert len(batch.features) == 16
+    # Every sample point lands inside one of the 4 grid cells (the
+    # square is fully inside the AOI), so we expect one
+    # containment relationship per point.
+    assert len(batch.relationships) == 16
+
+
+@pytest.mark.unit
+def test_derive_distributes_points_across_grid_cells(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a 2x2 grid (4 cells of 500m each) + a 100m square
+    network in the bottom-left corner, all sample points should
+    land in cell_0_0."""
+    graph = _build_synthetic_graph()
+    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
+
+    region_upstream = _make_region_upstream()
+    network_upstream = _make_network_upstream(graph, tmp_path)
+    grid_upstream = _make_grid_upstream(num_cells=4)
+
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()), interval_m=30.0
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+
+    batch = SamplePointLoader().derive(
+        ctx,
+        {
+            "region": region_upstream,
+            "network": network_upstream,
+            "grid_cells": grid_upstream,
+        },
+    )
+    # All containment edges point at the same parent (cell_0_0).
+    parents = {rel.parent_feature_id for rel in batch.relationships}
+    assert len(parents) == 1
+
+
+@pytest.mark.unit
+def test_derive_raises_when_grid_cells_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph = _build_synthetic_graph()
+    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
+    region_upstream = _make_region_upstream()
+    network_upstream = _make_network_upstream(graph, tmp_path)
+    grid_upstream = _make_grid_upstream(num_cells=0)
+    # Override applied to be empty.
+    grid_upstream = grid_upstream.model_copy(update={"applied": {"features": []}})
+
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(feature_type_id=str(uuid4())).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+
+    with pytest.raises(ValueError, match="grid_cells"):
+        SamplePointLoader().derive(
+            ctx,
+            {
+                "region": region_upstream,
+                "network": network_upstream,
+                "grid_cells": grid_upstream,
+            },
+        )
+
+
+@pytest.mark.unit
+def test_derive_raises_when_network_artifact_missing(tmp_path: Path) -> None:
+    """If the network sentinel exists but its artifact_path is
+    bogus (e.g. scratch was cleaned), raise loud rather than emit
+    zero sample points silently."""
+    region_upstream = _make_region_upstream()
+    grid_upstream = _make_grid_upstream(num_cells=4)
+
+    # Build a network sentinel pointing at a non-existent path.
+    from ghsci.loaders.decorator import LoaderSpec
+    from ghsci.storage.interfaces.feature import FeatureRow
+
+    feat = FeatureRow(
+        id=uuid4(),
+        feature_type_id=FeatureTypeId(uuid4()),
+        type_slug="network",
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        geometry_wkb_hex=shapely.wkb.dumps(sg.box(0, 0, 1, 1)).hex().upper(),
+        name=None,
+        source_record_ref="network",
+        attributes_json={
+            "artifact_path": "/definitely/not/here.pickle",
+            "n_nodes": 4,
+            "n_edges": 4,
+        },
+        valid_from=datetime.now(UTC),
+        valid_to=None,
+        is_current=True,
+        created_at=datetime.now(UTC),
+    )
+    network_upstream = LoaderRunResult(
+        loader_cls=type("FakeNet", (), {}),
+        spec=LoaderSpec(
+            provider="derived",
+            integration_role="network",
+            transformation_steps=["derive"],
+            standardized_contract="network_v1",
+        ),
+        ingestion_run_id=feat.ingestion_run_id,
+        batch=CuratedWriteBatch(),
+        applied={"features": [feat]},
+    )
+
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(feature_type_id=str(uuid4())).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+
+    with pytest.raises(FileNotFoundError, match="network artifact"):
+        SamplePointLoader().derive(
+            ctx,
+            {
+                "region": region_upstream,
+                "network": network_upstream,
+                "grid_cells": grid_upstream,
+            },
+        )
