@@ -456,3 +456,158 @@ def test_derive_emits_null_observations_when_no_destinations(
         assert obs.quality_flag == "null"
         assert obs.attribute_key.startswith("distance_to_nearest_")
         assert obs.attribute_key.endswith("_m")
+
+
+# ---------------------------------------------------------------------
+# rustworkx multi-source Dijkstra (post-pandana swap).
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_batch_nearest_distance_uses_multi_source_dijkstra(
+    tmp_path: Path,
+) -> None:
+    """The rustworkx-backed batch query must match the same
+    "distance-to-nearest-source" semantics pandana provided. Build
+    a tiny 4-node line graph in metric CRS, place 1 POI at node 3,
+    verify the loader's _batch_nearest_distance returns the
+    cumulative shortest-path distance from node 3 along the line
+    (NOT just euclidean nearest)."""
+    import networkx as nx
+
+    # 4 nodes on a line, 100m apart. Edges 1-2, 2-3, 3-4.
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:3857"
+    coords = {1: (0, 0), 2: (100, 0), 3: (200, 0), 4: (300, 0)}
+    for nid, (x, y) in coords.items():
+        graph.add_node(nid, x=x, y=y)
+    for u, v in [(1, 2), (2, 3), (3, 4)]:
+        graph.add_edge(u, v, length=100.0)
+
+    loader = AccessibilityLoader()
+    rx_graph, _, kdtree = loader._build_rx_network(graph)
+
+    # POI exactly at node 3's coords.
+    distances = loader._batch_nearest_distance(
+        rx_graph=rx_graph,
+        kdtree=kdtree,
+        destinations=[sg.Point(200, 0)],
+        max_distance_m=1500,
+    )
+    # POI snaps to node 3. From node 3, network distances:
+    #   node 1: 200m (1→2→3)
+    #   node 2: 100m
+    #   node 3: 0m
+    #   node 4: 100m
+    # The mapping uses rustworkx node indices, not osmnx ids; we
+    # look those up via the graph.nodes dict.
+    osmnx_to_rx = {rx_graph[idx]["osmnx_id"]: idx for idx in rx_graph.node_indices()}
+    assert distances[osmnx_to_rx[1]] == pytest.approx(200.0)
+    assert distances[osmnx_to_rx[2]] == pytest.approx(100.0)
+    assert distances[osmnx_to_rx[3]] == pytest.approx(0.0)
+    assert distances[osmnx_to_rx[4]] == pytest.approx(100.0)
+
+
+@pytest.mark.unit
+def test_batch_nearest_distance_returns_min_across_multiple_sources(
+    tmp_path: Path,
+) -> None:
+    """With 2 POIs, every node's distance must be the MIN across
+    the two — that's the multi-source-dijkstra semantic."""
+    import networkx as nx
+
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:3857"
+    # 5 nodes in a line: 1→2→3→4→5, 50m each.
+    for nid, x in [(1, 0), (2, 50), (3, 100), (4, 150), (5, 200)]:
+        graph.add_node(nid, x=x, y=0)
+    for u, v in [(1, 2), (2, 3), (3, 4), (4, 5)]:
+        graph.add_edge(u, v, length=50.0)
+
+    loader = AccessibilityLoader()
+    rx_graph, _, kdtree = loader._build_rx_network(graph)
+    # POIs at endpoints (node 1 and node 5).
+    distances = loader._batch_nearest_distance(
+        rx_graph=rx_graph,
+        kdtree=kdtree,
+        destinations=[sg.Point(0, 0), sg.Point(200, 0)],
+        max_distance_m=500,
+    )
+    osmnx_to_rx = {rx_graph[idx]["osmnx_id"]: idx for idx in rx_graph.node_indices()}
+    # Node 3 is equidistant (100m to either POI) → min = 100m.
+    assert distances[osmnx_to_rx[3]] == pytest.approx(100.0)
+    # Node 2 is 50m from node 1, 150m from node 5 → min = 50m.
+    assert distances[osmnx_to_rx[2]] == pytest.approx(50.0)
+    # Endpoints land at their own POI.
+    assert distances[osmnx_to_rx[1]] == pytest.approx(0.0)
+    assert distances[osmnx_to_rx[5]] == pytest.approx(0.0)
+
+
+@pytest.mark.unit
+def test_batch_nearest_distance_respects_max_distance_cutoff() -> None:
+    """Nodes beyond max_distance_m don't appear in the result —
+    matching pandana's behavior + the indicator's "score → 0
+    beyond threshold" semantic."""
+    import networkx as nx
+
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:3857"
+    # 1→2→3→4→5 with 200m edges.
+    for nid, x in [(1, 0), (2, 200), (3, 400), (4, 600), (5, 800)]:
+        graph.add_node(nid, x=x, y=0)
+    for u, v in [(1, 2), (2, 3), (3, 4), (4, 5)]:
+        graph.add_edge(u, v, length=200.0)
+
+    loader = AccessibilityLoader()
+    rx_graph, _, kdtree = loader._build_rx_network(graph)
+    # POI at node 1; cutoff at 500m.
+    distances = loader._batch_nearest_distance(
+        rx_graph=rx_graph,
+        kdtree=kdtree,
+        destinations=[sg.Point(0, 0)],
+        max_distance_m=500,
+    )
+    osmnx_to_rx = {rx_graph[idx]["osmnx_id"]: idx for idx in rx_graph.node_indices()}
+    # Within cutoff: node 1 (0m), node 2 (200m), node 3 (400m).
+    assert osmnx_to_rx[1] in distances
+    assert osmnx_to_rx[2] in distances
+    assert osmnx_to_rx[3] in distances
+    # Beyond cutoff: node 4 (600m), node 5 (800m) → not present.
+    assert osmnx_to_rx[4] not in distances
+    assert osmnx_to_rx[5] not in distances
+
+
+@pytest.mark.unit
+def test_batch_nearest_distance_restores_graph_between_categories() -> None:
+    """The mutate-restore super-source pattern MUST leave the graph
+    in its original state between category queries — otherwise the
+    second category's dijkstra sees a polluted graph and returns
+    garbage. Critical because we reuse the same rx_graph across
+    all 8 categories in the production derive() loop."""
+    import networkx as nx
+
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:3857"
+    for nid, x in [(1, 0), (2, 100), (3, 200)]:
+        graph.add_node(nid, x=x, y=0)
+    for u, v in [(1, 2), (2, 3)]:
+        graph.add_edge(u, v, length=100.0)
+
+    loader = AccessibilityLoader()
+    rx_graph, _, kdtree = loader._build_rx_network(graph)
+
+    n_nodes_before = rx_graph.num_nodes()
+    n_edges_before = rx_graph.num_edges()
+
+    # Run the batch query 3 times in succession.
+    for _ in range(3):
+        loader._batch_nearest_distance(
+            rx_graph=rx_graph,
+            kdtree=kdtree,
+            destinations=[sg.Point(0, 0)],
+            max_distance_m=500,
+        )
+
+    # Graph state is identical after the 3 queries.
+    assert rx_graph.num_nodes() == n_nodes_before
+    assert rx_graph.num_edges() == n_edges_before
