@@ -33,27 +33,30 @@ citation: >-
   25 cities. Lancet Global Health 10(7): e974-e985.
   doi:10.1016/S2214-109X(22)00220-7
 
-# Machine-readable precision marker. Until the values below are
-# refreshed from the paper's supplementary table, operators and
-# downstream result consumers can detect the provisional state
-# via the data_source row's upstream_version field
-# ("v1-provisional"). Production deployments should override this
-# with refreshed-from-paper values via
-# ProjectConfig.benchmark_overrides or a refreshed YAML.
-precision: provisional
+# Machine-readable precision marker. These values were sourced
+# directly from the legacy GHSCI v0 reference configuration
+# (process/configuration/templates/indicators.yml under
+# `report.walkability.ghscic_reference`), which carries the
+# 25-city analysis dated 21 June 2021 used by the Lancet Global
+# Health series on Urban Design, Transport and Health (Liu et al.
+# 2022). Operators may override per project via
+# ProjectConfig.benchmark_overrides for regional pools or
+# alternative reference sets.
+precision: exact
 
 components:
   pop_density:
-    # People per square kilometre, sample-point local
-    # neighbourhood (1000m network buffer) average.
-    mean: 6000.0
-    sd: 5000.0
+    # People per square kilometre, local neighbourhood (1000m
+    # network buffer) statistics from the 25-city analysis.
+    mean: 11093.1
+    sd: 13637.9
   intersection_density:
-    # Intersections per square kilometre, sample-point local
-    # neighbourhood (1000m network buffer).
-    mean: 80.0
-    sd: 50.0
+    # Intersections per square kilometre, local neighbourhood.
+    mean: 98.44
+    sd: 36.96
   daily_living:
-    # Daily living composite score, sample-point grain (0..1).
-    mean: 0.5
-    sd: 0.25
+    # Daily living composite score (range typically 0..3 in the
+    # legacy formulation; legacy v0 used `local_daily_living` mean
+    # and sd from the 25-city analysis).
+    mean: 1.028
+    sd: 0.915
