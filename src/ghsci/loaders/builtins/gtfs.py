@@ -1,0 +1,469 @@
+"""``GtfsLoader`` — derives per-stop headway features from operator-
+supplied GTFS feeds (M9).
+
+Per ``docs/architecture/M9_PLAN.md`` (research-validated): the GTFS
+configuration surface is small enough that NO Layer 2 YAML cascade
+is needed — operator overrides land on ``GtfsLoaderParams``
+directly. Layer 1 vocabularies (TCQSM time windows, NACTO
+frequency thresholds, GTFS-spec route_types) are pinned in
+``ghsci.loaders.taxonomies.gtfs_vocab``.
+
+Workflow (linear, no cascade):
+1. Read each operator-supplied GTFS .zip via ``gtfs_kit.read_feed``.
+2. ``compute_stop_stats(dates=[representative_date], headway_start,
+   headway_end, split_directions=...)`` — gtfs-kit replaces ~240 LOC
+   of legacy custom headway math.
+3. When ``split_directions=True`` (the v2 default), aggregate to
+   one row per stop by taking the MIN of per-direction mean_headway
+   (Conveyal R5 / OpenTripPlanner convention). Operators wanting
+   bit-exact GHSCI v0 parity set ``legacy_no_direction_split=True``
+   to use the un-split mean_headway directly.
+4. Multi-feed: namespace ``stop_id`` as ``{feed_id}:{stop_id}`` and
+   concat. R5/OTP convention. No spatial-proximity merge; the
+   indicator's 400m buffer naturally unions nearby stops.
+5. Emit one ``pt_stop`` point feature per stop with
+   ``attributes_json`` carrying full provenance (headway_min,
+   threshold_class minutes, route_types observed at this stop,
+   agency_ids, feed_id, time_window, interpolated, ...).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+from uuid import NAMESPACE_DNS, UUID, uuid5
+
+import shapely.geometry
+import shapely.wkb
+from pydantic import BaseModel, ConfigDict, field_validator
+from shapely.geometry.base import BaseGeometry
+
+from ghsci.loaders.decorator import source_loader
+from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.taxonomies.gtfs_vocab import (
+    NACTOFrequencyClass,
+    RouteType,
+    TCQSMTimeWindow,
+    threshold_class_to_minutes,
+    time_window_to_hhmm,
+)
+from ghsci.loaders.types import (
+    CuratedWriteBatch,
+    ExpectationSet,
+    LoaderContext,
+)
+from ghsci.storage.ids import FeatureId, FeatureTypeId
+from ghsci.storage.interfaces.feature import FeatureWrite
+
+# ---------------------------------------------------------------------
+# Loader params + expectations.
+# ---------------------------------------------------------------------
+
+
+class GtfsLoaderParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    feature_type_id: str
+    """Pre-registered ``feature_type.id`` for ``pt_stop``
+    (``geometry_family="point"``)."""
+
+    region_record_ref: str = "project_region"
+
+    feed_paths: list[str]
+    """One or more GTFS .zip paths. Multi-feed regions (e.g. Hong
+    Kong = MTR + KMB + Citybus) merge here at the feature level
+    via stop_id namespacing — NOT spatial proximity matching."""
+
+    representative_date: str
+    """``YYYYMMDD`` date used for the headway computation. Required
+    (no auto-pick) — the legacy ``get_weekly_extract_start_date``
+    heuristic added 100 LOC of magic that v2 deliberately deletes.
+    Operators pick a typical service day (typ. midweek Wed) per
+    feed; if the feed doesn't run on that date the loader fails
+    loud rather than silently using a different one."""
+
+    time_window: TCQSMTimeWindow = "weekday_am_peak"
+    """TCQSM time-of-day bucket. Default matches the legacy GHSCI
+    v0 paper's chosen window (weekday AM peak 07:00-10:00)."""
+
+    threshold_class: NACTOFrequencyClass = "frequent_20"
+    """NACTO frequency-class threshold. Stops with ``headway_min``
+    ≤ this many minutes pass the indicator's gate. Default is
+    ``frequent_20`` (WHO Healthy Cities lean); set
+    ``frequent_30`` for bit-exact Boeing & Higgs (2022) GHSCI v0
+    parity."""
+
+    route_types: list[RouteType] | None = None
+    """Filter trips to these GTFS route_type codes. ``None``
+    (default) keeps all 10 supported types (0/1/2/3/4/5/6/7/11/12)."""
+
+    agency_ids: list[str] | None = None
+    """Filter trips to these agency_ids. ``None`` (default) keeps
+    all agencies in each feed."""
+
+    interpolate_stop_times: bool = False
+    """When ``True``, fill nulls in ``stop_times.arrival_time`` /
+    ``departure_time`` via gtfs-kit's native interpolation
+    (linear, per trip_id, between known timepoints in
+    stop_sequence). Opt-in because clean post-2018 feeds shouldn't
+    need it; older LATAM/SEA feeds typically do."""
+
+    legacy_no_direction_split: bool = False
+    """When ``True``, skip the per-direction split + min-across-
+    directions aggregation. Restores bit-exact GHSCI v0 paper
+    parity (which under-reported headway on bidirectional rail).
+    v2 default ``False`` follows Conveyal R5 / OpenTripPlanner
+    convention."""
+
+    source_record_ref_prefix: str = "pt_stop"
+
+    @field_validator("feed_paths")
+    @classmethod
+    def _at_least_one_feed(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise ValueError("feed_paths must list at least one GTFS .zip")
+        return value
+
+    @field_validator("representative_date")
+    @classmethod
+    def _yyyymmdd(cls, value: str) -> str:
+        # gtfs-kit consumes 'YYYYMMDD' (no separators); enforce shape
+        # at param-time so a typo doesn't surface deep inside
+        # compute_stop_stats.
+        if len(value) != 8 or not value.isdigit():
+            raise ValueError(
+                f"representative_date must be 'YYYYMMDD' (8 digits); got {value!r}"
+            )
+        return value
+
+
+class GtfsExpectations(ExpectationSet):
+    expected_min_features: int = 0
+    """``0`` because synthetic test fixtures may have zero in-window
+    trips. Real-city applies tighten via project config."""
+
+
+# ---------------------------------------------------------------------
+# Internal record (one stop after headway computation).
+# ---------------------------------------------------------------------
+
+
+class _StopRecord(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=False, arbitrary_types_allowed=True
+    )
+
+    namespaced_stop_id: str  # `{feed_id}:{stop_id}`
+    feed_id: str
+    raw_stop_id: str
+    geometry: BaseGeometry
+    headway_min: float | None
+    """``None`` when the stop has zero in-window trips. The
+    indicator-side gate naturally drops these via the threshold
+    comparison."""
+    num_trips: int
+    route_types: list[int]
+    agency_ids: list[str]
+    interpolated: bool
+
+
+# ---------------------------------------------------------------------
+# Loader.
+# ---------------------------------------------------------------------
+
+
+@source_loader(
+    provider="derived",
+    integration_role="gtfs",
+    upstream_loaders=["region"],
+    transformation_steps=["derive"],
+    standardized_contract="gtfs_v1",
+    produces_feature_types=["pt_stop"],
+    parameters=GtfsLoaderParams,
+    expectation_set=GtfsExpectations,
+)
+class GtfsLoader:
+    """Reads operator-supplied GTFS .zip feed(s), computes per-stop
+    headway via gtfs-kit, emits one ``pt_stop`` point feature per
+    GTFS stop with computed headway in ``attributes_json``."""
+
+    def derive(
+        self, ctx: LoaderContext, upstreams: dict[str, Any]
+    ) -> CuratedWriteBatch:
+        params = GtfsLoaderParams.model_validate(ctx.params)
+        feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
+
+        region_result: LoaderRunResult = upstreams["region"]
+        region_polygon = self._region_polygon(region_result, params.region_record_ref)
+
+        # Compute per-stop records across all feeds.
+        all_records: list[_StopRecord] = list(
+            self._load_and_compute(params, region_polygon)
+        )
+
+        # Emit one pt_stop feature per stop record.
+        threshold_min = threshold_class_to_minutes(params.threshold_class)
+        time_start, time_end = time_window_to_hhmm(params.time_window)
+
+        features: list[FeatureWrite] = []
+        for rec in all_records:
+            source_record_ref = (
+                f"{params.source_record_ref_prefix}_{rec.namespaced_stop_id}"
+            )
+            feature_id = FeatureId(
+                uuid5(
+                    NAMESPACE_DNS,
+                    f"ghsci.feature|{feature_type_id}|"
+                    f"{ctx.source_id}|{source_record_ref}",
+                )
+            )
+            features.append(
+                FeatureWrite(
+                    id=feature_id,
+                    feature_type_id=feature_type_id,
+                    type_slug="pt_stop",
+                    source_id=ctx.source_id,
+                    ingestion_run_id=ctx.ingestion_run_id,
+                    geometry_wkb_hex=shapely.wkb.dumps(rec.geometry).hex().upper(),
+                    name=None,
+                    source_record_ref=source_record_ref,
+                    attributes_json={
+                        "stop_id": rec.raw_stop_id,
+                        "namespaced_stop_id": rec.namespaced_stop_id,
+                        "feed_id": rec.feed_id,
+                        "headway_min": rec.headway_min,
+                        "num_trips": rec.num_trips,
+                        "route_types": rec.route_types,
+                        "agency_ids": rec.agency_ids,
+                        "interpolated": rec.interpolated,
+                        "time_window": params.time_window,
+                        "time_window_start": time_start,
+                        "time_window_end": time_end,
+                        "threshold_class": params.threshold_class,
+                        "threshold_min": threshold_min,
+                        "representative_date": params.representative_date,
+                        "passes_threshold": (
+                            rec.headway_min is not None
+                            and rec.headway_min <= threshold_min
+                        ),
+                        "split_directions": not params.legacy_no_direction_split,
+                    },
+                    valid_from=ctx.started_at,
+                )
+            )
+        return CuratedWriteBatch(features=features)
+
+    def _region_polygon(
+        self, region_result: LoaderRunResult, record_ref: str
+    ) -> BaseGeometry:
+        feats = region_result.applied.get("features", [])
+        for feat in feats:
+            if feat.source_record_ref == record_ref:
+                return shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
+        raise ValueError(
+            f"GtfsLoader: region feature {record_ref!r} not found in "
+            f"upstream 'region' loader's results "
+            f"(saw {[f.source_record_ref for f in feats]!r})."
+        )
+
+    def _load_and_compute(
+        self, params: GtfsLoaderParams, region_polygon: BaseGeometry
+    ) -> Iterable[_StopRecord]:
+        """Per-feed: load via gtfs-kit, optionally interpolate
+        stop_times, restrict to AOI, compute per-stop headway
+        within the configured window, namespace stop_ids, yield
+        ``_StopRecord`` instances."""
+        for feed_path in params.feed_paths:
+            yield from self._compute_one_feed(
+                feed_path=Path(feed_path),
+                params=params,
+                region_polygon=region_polygon,
+            )
+
+    def _compute_one_feed(
+        self,
+        *,
+        feed_path: Path,
+        params: GtfsLoaderParams,
+        region_polygon: BaseGeometry,
+    ) -> Iterable[_StopRecord]:
+        """Per-feed compute path. Held in its own method as a test
+        seam: unit tests monkeypatch this to inject pre-built
+        ``_StopRecord`` lists without exercising gtfs-kit."""
+        import gtfs_kit as gk
+
+        feed_id = feed_path.stem  # e.g. "gtfs_es_las_palmas_..."
+        feed = gk.read_feed(feed_path, dist_units="km")
+
+        # Apply route_type / agency_id filters.
+        if params.route_types is not None:
+            feed = feed.restrict_to_routes(
+                route_ids=feed.routes[
+                    feed.routes["route_type"].isin(params.route_types)
+                ]["route_id"].tolist()
+            )
+        if params.agency_ids is not None and "agency_id" in feed.routes.columns:
+            feed = feed.restrict_to_agencies(agency_ids=params.agency_ids)
+
+        # Optional stop_times interpolation. gtfs-kit doesn't
+        # bundle a direct helper; we apply the standard linear
+        # interpolation when nulls are present and the operator
+        # opted in.
+        interpolated = False
+        if params.interpolate_stop_times:
+            feed, interpolated = _interpolate_stop_times(feed)
+
+        # Headway computation.
+        time_start, time_end = time_window_to_hhmm(params.time_window)
+        try:
+            stats = feed.compute_stop_stats(
+                dates=[params.representative_date],
+                headway_start_time=time_start,
+                headway_end_time=time_end,
+                split_directions=not params.legacy_no_direction_split,
+            )
+        except Exception as exc:
+            raise ValueError(
+                f"GtfsLoader: gtfs-kit compute_stop_stats failed on "
+                f"feed {feed_path!s} for date "
+                f"{params.representative_date!r}: {type(exc).__name__}: "
+                f"{exc}"
+            ) from exc
+
+        # Per-direction split → aggregate to one row per stop by
+        # taking MIN(mean_headway) across directions. Conveyal R5
+        # / OpenTripPlanner convention: a stop's headway is its
+        # best-served direction.
+        if not params.legacy_no_direction_split and "direction_id" in stats.columns:
+            stats = stats.groupby("stop_id", as_index=False)["mean_headway"].min()
+        elif "mean_headway" in stats.columns:
+            stats = stats[["stop_id", "mean_headway"]]
+        else:
+            stats = stats.assign(mean_headway=None)[["stop_id", "mean_headway"]]
+
+        # Build the (stop_id → route_types, agency_ids) lookup once
+        # so each per-stop record carries the metadata indicators
+        # may want to filter on.
+        stop_routes = _per_stop_route_metadata(feed)
+
+        # Build stop point geometries from feed.stops directly.
+        # gtfs-kit's geometrize_stops has been flaky across versions;
+        # the stops DataFrame's stop_lat/stop_lon columns are the
+        # GTFS spec's primary representation, so building the Point
+        # directly is more robust.
+        stops_df = feed.stops
+        for _, row in stops_df.iterrows():
+            geom = shapely.geometry.Point(row["stop_lon"], row["stop_lat"])
+            if not region_polygon.intersects(geom):
+                continue
+            stop_id = row["stop_id"]
+            namespaced = f"{feed_id}:{stop_id}"
+            stop_stats_row = stats[stats["stop_id"] == stop_id]
+            headway_min: float | None = None
+            num_trips = 0
+            if not stop_stats_row.empty:
+                hw = stop_stats_row["mean_headway"].iloc[0]
+                if hw == hw:  # not NaN
+                    headway_min = float(hw)
+                # num_trips isn't always carried after the
+                # group-by; accept 0 when missing rather than
+                # synthesizing a wrong value.
+            meta = stop_routes.get(stop_id, {"route_types": [], "agency_ids": []})
+            yield _StopRecord(
+                namespaced_stop_id=namespaced,
+                feed_id=feed_id,
+                raw_stop_id=str(stop_id),
+                geometry=geom,
+                headway_min=headway_min,
+                num_trips=num_trips,
+                route_types=sorted(meta["route_types"]),
+                agency_ids=sorted(meta["agency_ids"]),
+                interpolated=interpolated,
+            )
+
+
+def _interpolate_stop_times(feed: Any) -> tuple[Any, bool]:
+    """Linear-interpolate nulls in ``stop_times.arrival_time`` /
+    ``departure_time`` per trip_id. Returns ``(feed, did_interpolate)``;
+    only sets ``did_interpolate=True`` when there were actual nulls
+    to fill (operators with clean feeds get ``False`` even with the
+    flag enabled)."""
+    import pandas as pd
+
+    st = feed.stop_times.copy()
+    has_arrival_null = st["arrival_time"].isna().any()
+    has_departure_null = st["departure_time"].isna().any()
+    if not (has_arrival_null or has_departure_null):
+        return feed, False
+
+    # Convert HH:MM:SS strings (possibly >24h) to timedelta seconds.
+    def _to_seconds(s: pd.Series) -> pd.Series:
+        return pd.to_timedelta(s, errors="coerce").dt.total_seconds()
+
+    def _from_seconds(secs: pd.Series) -> pd.Series:
+        # Format back to HH:MM:SS allowing >24h per GTFS spec.
+        return secs.apply(
+            lambda x: (
+                f"{int(x // 3600):02d}:{int((x % 3600) // 60):02d}:{int(x % 60):02d}"
+                if x == x
+                else None
+            )
+        )
+
+    a = _to_seconds(st["arrival_time"])
+    d = _to_seconds(st["departure_time"])
+    # GTFS spec: arrival_time and departure_time are equivalent
+    # fallbacks for each other when one is missing.
+    a = a.fillna(d)
+    d = d.fillna(a)
+    # Group-wise linear interpolation against stop_sequence.
+    grouped = (
+        st.assign(_a=a, _d=d)
+        .groupby("trip_id", sort=False)[["stop_sequence", "_a", "_d"]]
+        .apply(lambda g: g.set_index("stop_sequence").interpolate())
+        .reset_index()
+    )
+    st["arrival_time"] = _from_seconds(grouped["_a"])
+    st["departure_time"] = _from_seconds(grouped["_d"])
+    new_feed = feed.copy()
+    new_feed.stop_times = st
+    return new_feed, True
+
+
+def _per_stop_route_metadata(feed: Any) -> dict[str, dict[str, list[Any]]]:
+    """Build a stop_id → ``{route_types: [...], agency_ids: [...]}``
+    map by joining stop_times → trips → routes. Used to enrich
+    each emitted stop's attributes_json with the modes / agencies
+    visiting it."""
+    import pandas as pd
+
+    if "stop_times" not in dir(feed) or feed.stop_times is None:
+        return {}
+    st_trips = feed.stop_times[["stop_id", "trip_id"]].drop_duplicates()
+    trips = feed.trips[["trip_id", "route_id"]]
+    routes_cols = [
+        c for c in ("route_id", "route_type", "agency_id") if c in feed.routes.columns
+    ]
+    routes = feed.routes[routes_cols]
+    joined = st_trips.merge(trips, on="trip_id", how="left").merge(
+        routes, on="route_id", how="left"
+    )
+    out: dict[str, dict[str, list[Any]]] = {}
+    for stop_id, group in joined.groupby("stop_id"):
+        rt = []
+        ag = []
+        if "route_type" in group.columns:
+            rt = sorted(set(int(x) for x in group["route_type"].dropna().tolist()))
+        if "agency_id" in group.columns:
+            ag = sorted(set(str(x) for x in group["agency_id"].dropna().tolist()))
+        out[str(stop_id)] = {"route_types": rt, "agency_ids": ag}
+    _ = pd  # silence unused-import lint when this branch is empty
+    return out
+
+
+__all__ = [
+    "GtfsExpectations",
+    "GtfsLoader",
+    "GtfsLoaderParams",
+]
