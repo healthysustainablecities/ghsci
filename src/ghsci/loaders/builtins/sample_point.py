@@ -145,17 +145,30 @@ class SamplePointLoader:
                 "relationships. Verify GridLoader applied successfully."
             )
 
+        # Codex slice-10.1 review #1 (HIGH): the network is in the
+        # project's metric CRS (NetworkLoader's target_crs, default
+        # EPSG:3857) but GridLoader writes EPSG:4326 (degree space).
+        # Containment compares geometries directly — without explicit
+        # reprojection, sample points (in metres) and grid cells
+        # (in degrees) live in different coordinate spaces and the
+        # ``covers`` predicate returns no matches. Reproject the
+        # grid cells INTO the network's CRS so the test runs in
+        # consistent metric space (we do points-stay-where-they-are
+        # because the sample-point geometries themselves get written
+        # to curated.feature in the same metric CRS the network
+        # uses, matching downstream indicator expectations of
+        # metric-space sample points).
+        network_crs = self._network_crs(graph)
+        cell_polygons = [
+            (cell_id, _reproject_to(polygon, src_crs="EPSG:4326", dst_crs=network_crs))
+            for cell_id, polygon in grid_cells
+        ]
+
         # Walk edges; emit sample points at fixed metric interval.
         # We use a fresh deterministic source_record_ref per point
         # so re-applies retire-and-replace cleanly.
         features: list[FeatureWrite] = []
         relationships: list[RelationshipWrite] = []
-        # Pre-build a (cell_id, polygon) list for the containment
-        # test; small-region tests have <1k cells, so a linear scan
-        # is fine. For real cities we'd want an STRtree, but that's
-        # a v1.x perf optimization (the legacy v0 uses pandas
-        # spatial join which is similar quadratic worst-case).
-        cell_polygons = [(cell_id, polygon) for cell_id, polygon in grid_cells]
 
         point_index = 0
         for u, v, _key, edge_data in graph.edges(keys=True, data=True):
@@ -282,6 +295,22 @@ class SamplePointLoader:
             yield edge_geom.interpolate(d)
             d += interval_m
 
+    def _network_crs(self, graph: Any) -> str:
+        """Read the CRS the network graph was projected to. OSMnx
+        stamps it on ``graph.graph['crs']`` (NetworkLoader sets this
+        explicitly via ``ox.project_graph(to_crs=...)``). Default to
+        the v1 architectural choice (EPSG:3857) if the attr is
+        somehow missing — better than raising on something operators
+        could legitimately omit, but the M8 NetworkLoader always
+        sets it."""
+        crs = graph.graph.get("crs") if hasattr(graph, "graph") else None
+        if crs is None:
+            return "EPSG:3857"
+        if isinstance(crs, str):
+            return crs
+        # pyproj.CRS or osmnx-style dict — coerce via str()
+        return str(crs)
+
     def _find_container(
         self,
         point: shapely.geometry.Point,
@@ -299,6 +328,25 @@ class SamplePointLoader:
             if polygon.covers(point):
                 return cell_id
         return None
+
+
+# ---------------------------------------------------------------------
+# CRS reprojection helper.
+# ---------------------------------------------------------------------
+
+
+def _reproject_to(geom: BaseGeometry, *, src_crs: str, dst_crs: str) -> BaseGeometry:
+    """Reproject a shapely geometry from src_crs to dst_crs via
+    pyproj. No-op when the two CRSes are the same string. Cheap to
+    call — pyproj caches the Transformer; small-region tests with
+    a single transform per grid cell pay zero perf overhead in
+    practice."""
+    if src_crs == dst_crs:
+        return geom
+    from pyproj import Transformer
+
+    transformer = Transformer.from_crs(src_crs, dst_crs, always_xy=True)
+    return shapely.ops.transform(transformer.transform, geom)
 
 
 __all__ = [
