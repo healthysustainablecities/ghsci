@@ -646,3 +646,19 @@ def test_gtfs_loader_uses_arrival_time_fallback_when_departure_blank(
     [feat] = batch.features
     assert feat.attributes_json["stop_id"] == "S1"
     assert feat.attributes_json["num_trips"] == 4
+    # Codex M9 round-4 #1: the fallback must also populate
+    # headway_min (gtfs-kit's compute_stop_stats only looks at
+    # departure_time, so without normalization the stop would
+    # appear as num_trips=4 / headway_min=None / passes_threshold=
+    # False — frequent service silently mis-classified as not
+    # frequent).
+    assert feat.attributes_json["headway_min"] is not None, (
+        "arrival-only fixture produced num_trips=4 but "
+        "headway_min=None; the spec fallback must be applied to "
+        "feed.stop_times BEFORE compute_stop_stats so gtfs-kit "
+        "sees the in-window service."
+    )
+    # 4 trips at 15-min spacing → ~15 min mean headway.
+    assert 14.0 <= feat.attributes_json["headway_min"] <= 16.0
+    # Passes the default frequent_20 (≤20 min) threshold.
+    assert feat.attributes_json["passes_threshold"] is True
