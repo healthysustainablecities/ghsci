@@ -433,3 +433,144 @@ def test_gtfs_loader_emits_num_trips_greater_than_zero_for_real_service(
         # The fixture has exactly 4 trips per stop in-window
         # (single direction → split-directions sum is just 4).
         assert nt == 4
+
+
+def _build_midday_only_gtfs_zip(zip_path: Path) -> None:
+    """Variant of the synthetic feed where ALL trips run at midday
+    (12:00, 12:15, 12:30, 12:45) — entirely OUTSIDE the AM peak
+    window 07:00–10:00. Used to verify the served_stops gate uses
+    the IN-WINDOW count, not gtfs-kit's all-day num_trips."""
+    files: dict[str, str] = {}
+    files["agency.txt"] = (
+        "agency_id,agency_name,agency_url,agency_timezone\n"
+        "agency_1,Test Agency,https://example.com,UTC\n"
+    )
+    files["routes.txt"] = (
+        "route_id,agency_id,route_short_name,route_long_name,route_type\n"
+        "R1,agency_1,1,Test Bus Line 1,3\n"
+    )
+    files["stops.txt"] = (
+        "stop_id,stop_name,stop_lat,stop_lon\nS1,First Stop,45.0000,12.5000\n"
+    )
+    files["trips.txt"] = (
+        "route_id,service_id,trip_id,direction_id\n"
+        "R1,WKDY,T1,0\n"
+        "R1,WKDY,T2,0\n"
+        "R1,WKDY,T3,0\n"
+        "R1,WKDY,T4,0\n"
+    )
+    # All trips at midday, OUTSIDE the AM-peak window.
+    files["stop_times.txt"] = (
+        "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
+        "T1,12:00:00,12:00:00,S1,1\n"
+        "T2,12:15:00,12:15:00,S1,1\n"
+        "T3,12:30:00,12:30:00,S1,1\n"
+        "T4,12:45:00,12:45:00,S1,1\n"
+    )
+    files["calendar.txt"] = (
+        "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,"
+        "start_date,end_date\n"
+        "WKDY,1,1,1,1,1,0,0,20240101,20241231\n"
+    )
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, content in files.items():
+            zf.writestr(name, content)
+
+
+@pytest.mark.contract
+def test_gtfs_loader_excludes_stops_with_only_out_of_window_service(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """Codex M9 round-2 #1 (MEDIUM): a stop served ONLY at midday
+    (12:00–12:45) must NOT pass the served_stops gate when the
+    operator's window is weekday_am_peak (07:00–10:00). gtfs-kit's
+    all-day num_trips would say 4 here; the in-window count is 0,
+    so the loader must emit ZERO pt_stop features."""
+    backend, project_id = project_backend
+    feed_path = tmp_path / "midday_only.zip"
+    _build_midday_only_gtfs_zip(feed_path)
+    region_upstream = _make_region_upstream(backend)
+    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
+    ctx = _make_ctx(
+        project_id=project_id,
+        source_id=source.id,
+        work_root=tmp_path,
+        feed_path=feed_path,
+        feature_type_id=str(ftype.id),
+    )
+    batch = GtfsLoader().derive(ctx, {"region": region_upstream})
+    assert len(batch.features) == 0, (
+        f"midday-only feed produced {len(batch.features)} pt_stop "
+        "features under the AM-peak window; the served_stops gate "
+        "must use the IN-WINDOW trip count, not gtfs-kit's all-day "
+        "reading."
+    )
+
+
+@pytest.mark.contract
+def test_gtfs_loader_num_trips_reflects_in_window_count_only(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """The synthetic 4-in-window feed reports num_trips=4. If we
+    extend it with out-of-window trips, num_trips should STILL be
+    4 — the emitted attribute is the in-window count, not all-day."""
+    backend, project_id = project_backend
+    feed_path = tmp_path / "mixed_window.zip"
+    # 4 trips in-window (07:00..07:45) + 4 trips out-of-window
+    # (12:00..12:45). All-day num_trips would be 8; in-window is 4.
+    files = {
+        "agency.txt": (
+            "agency_id,agency_name,agency_url,agency_timezone\n"
+            "agency_1,Test Agency,https://example.com,UTC\n"
+        ),
+        "routes.txt": (
+            "route_id,agency_id,route_short_name,route_long_name,route_type\n"
+            "R1,agency_1,1,Test Bus,3\n"
+        ),
+        "stops.txt": (
+            "stop_id,stop_name,stop_lat,stop_lon\nS1,First Stop,45.0000,12.5000\n"
+        ),
+        "trips.txt": (
+            "route_id,service_id,trip_id,direction_id\n"
+            "R1,WKDY,T1,0\nR1,WKDY,T2,0\nR1,WKDY,T3,0\nR1,WKDY,T4,0\n"
+            "R1,WKDY,T5,0\nR1,WKDY,T6,0\nR1,WKDY,T7,0\nR1,WKDY,T8,0\n"
+        ),
+        "stop_times.txt": (
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
+            # In-window:
+            "T1,07:00:00,07:00:00,S1,1\n"
+            "T2,07:15:00,07:15:00,S1,1\n"
+            "T3,07:30:00,07:30:00,S1,1\n"
+            "T4,07:45:00,07:45:00,S1,1\n"
+            # Out-of-window:
+            "T5,12:00:00,12:00:00,S1,1\n"
+            "T6,12:15:00,12:15:00,S1,1\n"
+            "T7,12:30:00,12:30:00,S1,1\n"
+            "T8,12:45:00,12:45:00,S1,1\n"
+        ),
+        "calendar.txt": (
+            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,"
+            "start_date,end_date\n"
+            "WKDY,1,1,1,1,1,0,0,20240101,20241231\n"
+        ),
+    }
+    with zipfile.ZipFile(feed_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, content in files.items():
+            zf.writestr(name, content)
+
+    region_upstream = _make_region_upstream(backend)
+    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
+    ctx = _make_ctx(
+        project_id=project_id,
+        source_id=source.id,
+        work_root=tmp_path,
+        feed_path=feed_path,
+        feature_type_id=str(ftype.id),
+    )
+    [feat] = GtfsLoader().derive(ctx, {"region": region_upstream}).features
+    # 4 in-window trips, NOT 8 all-day.
+    assert feat.attributes_json["num_trips"] == 4, (
+        f"num_trips={feat.attributes_json['num_trips']} on a 4-in-window "
+        f"+ 4-out-of-window fixture; must be the in-window count, not "
+        "all-day."
+    )
