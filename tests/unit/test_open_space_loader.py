@@ -612,3 +612,35 @@ def test_connected_components_scales_to_thousands_of_disjoint_polygons() -> None
         f"_connected_components took {elapsed:.2f}s on 1000 disjoint "
         "polygons — STRtree index regressed to O(n²)?"
     )
+
+
+@pytest.mark.unit
+def test_clustering_deterministic_under_namespace_collision() -> None:
+    """Codex slice-5 round-3 #1 (MEDIUM): a ``way/123`` and a
+    ``relation/123`` clustering together must select a deterministic
+    absorbing regardless of input order — sorting by element_id
+    alone ties on the numeric "123" and falls back to input order.
+    Sort key must be the full ``(element_type, element_id)``."""
+    a = sg.box(0, 0, 1, 1)
+    b = sg.box(1, 0, 2, 1)  # touches a
+    way_member = _cand(
+        element_id="123", tags={"leisure": "park"}, geom=a, element_type="way"
+    )
+    relation_member = _cand(
+        element_id="123", tags={"leisure": "park"}, geom=b, element_type="relation"
+    )
+    way_member.pub_access = relation_member.pub_access = "OA"
+    cfg = _ClusteringConfig(method="cluster_within", eps_m=0.0, group_by=[])
+
+    # Forward order — way comes first.
+    out_fwd = _stage_clustering([way_member, relation_member], cfg)
+    # Reversed order — relation comes first.
+    out_rev = _stage_clustering([relation_member, way_member], cfg)
+
+    # Both must pick the same absorbing — the lexicographically
+    # smaller (element_type, element_id) tuple, which is
+    # ("relation", "123") < ("way", "123").
+    assert len(out_fwd) == 1
+    assert len(out_rev) == 1
+    assert out_fwd[0].element_type == out_rev[0].element_type == "relation"
+    assert out_fwd[0].element_id == out_rev[0].element_id == "123"

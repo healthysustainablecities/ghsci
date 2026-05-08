@@ -458,12 +458,18 @@ def _stage_clustering(
 
         for indices in component_indices:
             # Stable identity across re-applies regardless of input
-            # order: pick the absorbing member by lowest element_id
-            # (deterministic) rather than first-by-iteration. The
-            # cluster's source_record_ref / feature_id thus stay
-            # the same when re-running the same OSM input through
-            # the same cascade.
-            indices = sorted(indices, key=lambda i: members[i].element_id)
+            # order: pick the absorbing member by lowest
+            # (element_type, element_id) tuple — full OSM identity,
+            # not just element_id. Codex slice-5 round-3 #1: a
+            # ``way/123`` and ``relation/123`` cluster would
+            # otherwise tie on element_id alone, and Python's
+            # stable sort would fall back to incoming-order, so
+            # the absorbing flips when the upstream parquet's row
+            # order changes (legitimate in practice — QuackOSM's
+            # output order isn't a stable contract).
+            indices = sorted(
+                indices, key=lambda i: (members[i].element_type, members[i].element_id)
+            )
             absorbing = members[indices[0]]
             if len(indices) == 1:
                 out.append(absorbing)
