@@ -8,17 +8,20 @@ The catalog is the v1 reference set carried over from the legacy GHSCI methodolo
 
 ## Catalog at a glance
 
-23 indicators across five families:
+25 indicators across six rosters (5 families + 1 grid-cell direct sub-roster):
 
 | # | Family | Count | `result_grain` | Reads from |
 |---|---|---|---|---|
 | 1 | Direct sample-point access scores | 8 | `sample_point` | observations precomputed by `AccessibilityLoader` / `GtfsLoader` |
 | 2 | Local-neighbourhood densities | 2 | `sample_point` | observations precomputed by `AccessibilityLoader` |
+| 2-gc | Grid-cell direct densities | 2 | `grid_cell` | observations on the grid_cell directly (`GhsPopLoader` population, `AccessibilityLoader`-derived intersection counts) — pass-through, no aggregation |
 | 3 | Composite sample-point scores | 3 | `sample_point` | other indicators' results (`computation_kind="composite"`) |
-| 4 | Grid-cell aggregations | 5 | `grid_cell` | sample-point indicator results via `grouped_by="grid_cell"` |
-| 5 | City-grain aggregations | 5 | `region` | grid-cell indicator results via `grouped_by="region"` (closure walk) |
+| 4 | Grid-cell aggregations | 5 | `grid_cell` | sample-point indicator results via `grouped_by="grid_cell"` (direct parent relationship) |
+| 5 | City-grain aggregations | 5 | `region` | grid-cell indicator results via `grouped_by="region"` (direct parent — `grid_cell.parent_type_slug='region'`) |
 
 All sample-point and grid-cell indicators are reusable across cities; city-grain indicators are population-weighted means.
+
+`grouped_by` resolution for Family 4 + 5 is a **direct** parent-relationship lookup (one closure level), not a transitive closure walk: `sample_point.parent_type_slug='grid_cell'` and `grid_cell.parent_type_slug='region'`. The transitive closure-walk primitive in `10_INDICATOR_EXECUTION.md` §"`grouped_by` resolution" is implemented for spec completeness but no v1 indicator currently uses it.
 
 ## Family 1 — Direct sample-point access scores (8)
 
@@ -70,6 +73,21 @@ Pass-through of pre-computed sample-point neighbourhood-density observations (de
 
 Both have `computation_kind="direct"`, `aggregation_method="mean"`. Radius is a parameter (`neighbourhood_distance_m`, default 1000) supplied by `AccessibilityLoader` parameters; the indicator simply names the corresponding observation.
 
+## Family 2-gc — Grid-cell direct densities (2)
+
+Pass-through of grid-cell-grain observations. No aggregation, no
+formula — these are aliases of upstream observations exposed as
+indicators so that Family 5.3 + 5.4 (`pop_nh_pop_density`,
+`pop_nh_intersection_density`) can read them via
+`IndicatorResultInput` and inherit fingerprint reuse.
+
+| # | Slug | `value_type` | Reads observation (produced by) |
+|---|---|---|---|
+| 2-gc.1 | `local_nh_population_density` | `numeric` (people/km²) | `population_total_<year>` per grid_cell + grid_cell area, surfaced as `population_per_sqkm` (`GhsPopLoader` zonal-stats step) |
+| 2-gc.2 | `local_nh_intersection_density` | `numeric` (intersections/km²) | `intersection_count` per grid_cell + grid_cell area, surfaced as `intersection_density_per_sqkm` (`AccessibilityLoader` derives intersections as nodes of degree ≥ 3 and aggregates per containing grid_cell) |
+
+Both have `computation_kind="direct"`, `result_grain="grid_cell"`, `aggregation_method="mean"`. They share Pattern B's `passthrough_obs` kernel helper with Family 2 — the helper is grain-agnostic.
+
 ## Family 3 — Composite sample-point scores (3)
 
 `computation_kind="composite"`. Read upstream `IndicatorResult`s and combine.
@@ -120,13 +138,11 @@ The `benchmark` feature_type is a synthetic single-feature row created at app in
 | 4.4 | `pct_access_500m_public_open_space_any_score` | `sp_access_public_open_space_any_score` | mean |
 | 4.5 | `local_walkability` | `sp_walkability_index` | mean |
 
-Two additional grid-cell density indicators (`local_nh_population_density`, `local_nh_intersection_density`) are aliases of the population observations on the grid cell directly (no aggregation needed); they are exposed as `computation_kind="direct"` indicators reading the population zonal observations and the intersection-count observations on the grid_cell, not via grouping. Counted in Family 5 below as part of city-grain aggregations.
-
-(So Family 4 ships exactly 5 indicators as listed.)
+Family 4 ships exactly 5 grouped-mean indicators. The two grid-cell direct densities (`local_nh_population_density`, `local_nh_intersection_density`) are now their own roster (Family 2-gc above); they are NOT counted in Family 4 because Family 4 is `grouped_by` aggregations of sample-point indicator results.
 
 ## Family 5 — City-grain aggregations (5)
 
-`grouped_by="region"` on a grid-cell indicator-result input. Because `region` is a transitive ancestor of `sample_point` (sample_point → grid_cell → region in the closure table), the worker walks `feature_relationship_closure` to produce `dict[region_id, list[ResultRow]]`.
+`grouped_by="region"` on a grid-cell indicator-result input. Because `grid_cell.parent_type_slug='region'`, this is a **direct** parent relationship lookup (depth=1) — the worker reads current relationships from `curated.feature_relationship` for kind=`spatial_containment`, child_type_slug=`grid_cell`, and groups by `parent_feature_id`. No closure walk is required.
 
 All five are **population-weighted means** — the kernel weights each grid cell's value by its `population_total_<year>` observation. The population observation is read as a sibling `ObservationInput` keyed by the same grid_cell id.
 
@@ -151,7 +167,7 @@ All five are **population-weighted means** — the kernel weights each grid cell
     inputs={
       "cell_walkability": IndicatorResultInput(
           dependency_indicator_slug="local_walkability",
-          grouped_by="region",            # closure walk
+          grouped_by="region",            # direct parent relationship (grid_cell.parent_type_slug='region')
       ),
       "cell_population": ObservationInput(
           attribute_key="population_total_2020",

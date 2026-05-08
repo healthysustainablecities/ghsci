@@ -143,6 +143,21 @@ class IndicatorResultRepository(Protocol):
     ) -> IndicatorResultSetRow | None:
         """Returns the active ``running``/``succeeded`` row, if any."""
 
+    def find_current_succeeded_result_set(
+        self,
+        *,
+        indicator_slug: str,
+        scenario_id: ScenarioId | None,
+    ) -> IndicatorResultSetRow | None:
+        """Most-recently-completed ``succeeded`` result_set for
+        ``(indicator_slug, scenario_id)``, by ``completed_at`` desc.
+
+        Used by ``IndicatorResultInput`` resolution in the worker:
+        composite indicators read the *current* upstream output for the
+        same scenario. Returns ``None`` if no successful result_set
+        exists yet — the caller then knows the upstream has not run.
+        """
+
     def list_results(
         self,
         result_set_id: IndicatorResultSetId,

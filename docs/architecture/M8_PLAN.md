@@ -44,7 +44,7 @@ Industry-aligned design (Pelias categories, OpenPOIService `categories.yml`, Ope
 - `addr:*` flattened to a single `address` struct on the curated row.
 
 **Deferred to v1.x (documented):**
-- `opening_hours` parsing (non-trivial DSL; none of the 23 v1 indicators read it).
+- `opening_hours` parsing (non-trivial DSL; none of the 25 v1 indicators read it).
 - Wikipedia / Wikidata link resolution (network dependency; defer to enrichment).
 - Overture Maps Places + Foursquare Open Source Places as ENRICHMENT sources via separate loaders (`OvertureLoader`, `FoursquareLoader`) feeding the same curated POI table with a `source` column. License heterogeneity (Overture: CDLA-Permissive 2.0; OSM: ODbL; FSQ OS: Apache-2.0) means don't couple them to v1 PoiLoader.
 
