@@ -1006,3 +1006,71 @@ def test_params_accept_target_year_none_with_grid_cells_crs_none() -> None:
     p = AccessibilityLoaderParams(**_ALL_CRS_4326)
     assert p.target_year is None
     assert p.grid_cells_crs is None
+
+
+@pytest.mark.unit
+def test_density_enabled_raises_loud_when_grid_cells_upstream_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex slice-10.3 round-2 #1 (HIGH): when density emission is
+    enabled (target_year + grid_cells_crs both set per the param
+    validator) but the orchestrator fails to wire ``grid_cells``
+    into the upstreams dict, the loader MUST fail loud. The prior
+    silent-skip path turned an orchestration contract bug into
+    zero observations + indicator-side score=0 with no signal."""
+    import networkx as nx
+
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:3857"
+    graph.add_node(1, x=0, y=0)
+    graph.add_node(2, x=100, y=0)
+    graph.add_edge(1, 2, length=100.0)
+
+    monkeypatch.setattr(
+        AccessibilityLoader,
+        "_load_network_graph",
+        lambda self, _: graph,
+    )
+
+    sample_points = [(uuid4(), sg.Point(0, 0))]
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=AccessibilityLoaderParams(
+            poi_crs="EPSG:3857",
+            open_space_crs="EPSG:3857",
+            gtfs_crs="EPSG:3857",
+            grid_cells_crs="EPSG:3857",
+            target_year=2020,  # density enabled
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    # Build upstreams DELIBERATELY without grid_cells.
+    upstreams = {
+        "region": _make_region_upstream(),
+        "network": _make_network_upstream(graph, tmp_path),
+        "sample_points": _make_sample_point_upstream(points=sample_points),
+        "poi": _empty_upstream("poi"),
+        "open_space": _empty_upstream("open_space"),
+        "gtfs": _empty_upstream("gtfs"),
+        # grid_cells deliberately omitted to simulate orchestration bug.
+    }
+    with pytest.raises(ValueError, match="grid_cells"):
+        AccessibilityLoader().derive(ctx, upstreams)
+
+
+@pytest.mark.unit
+def test_loader_spec_declares_grid_cells_upstream() -> None:
+    """The runner builds the ``upstreams`` dict from the loader
+    spec's declared ``upstream_loaders``. ``grid_cells`` MUST be
+    in the list so density-enabled applies get the upstream
+    wired in. (Without this declaration, the runtime check above
+    would always fire on density-enabled configs.)"""
+    spec = AccessibilityLoader.__loader_spec__  # type: ignore[attr-defined]
+    assert "grid_cells" in spec.upstream_loaders

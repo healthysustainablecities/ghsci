@@ -294,6 +294,15 @@ class AccessibilityExpectations(ExpectationSet):
         "poi",
         "open_space",
         "gtfs",
+        # Codex slice-10.3 round-2 #1: grid_cells is declared even
+        # though it's only consumed by density emission (slice 10.3,
+        # opt-in via target_year). The runner uses this list to
+        # build the ``upstreams`` dict; without ``grid_cells`` here,
+        # density-enabled params would still get
+        # ``upstreams["grid_cells"] is None`` and silently skip the
+        # density path. The runtime guard below (in derive) raises
+        # loud if the upstream is absent at apply time.
+        "grid_cells",
     ],
     transformation_steps=["derive"],
     standardized_contract="vector_v1",
@@ -405,12 +414,33 @@ class AccessibilityLoader:
         # (legacy convention: π × buffer_km² for the disc area;
         # matches pandana's disc-buffer normalization).
         if params.target_year is not None and params.grid_cells_crs is not None:
+            grid_upstream = upstreams.get("grid_cells")
+            # Codex slice-10.3 round-2 #1 (HIGH): the param-validator
+            # enforces "target_year set ⇒ grid_cells_crs set" at
+            # config-parse time, but the loader STILL needs the
+            # grid_cells UPSTREAM to be wired in by the orchestrator
+            # at apply time. Without grid_cells in upstreams, the
+            # density path would silently emit zero observations
+            # (the very failure mode the validator was trying to
+            # prevent). Fail loud instead — this is an orchestration
+            # contract bug, not a config typo.
+            if grid_upstream is None:
+                raise ValueError(
+                    "AccessibilityLoader: density emission is enabled "
+                    "(target_year + grid_cells_crs both set), but the "
+                    "'grid_cells' upstream is missing from the apply "
+                    "graph. Verify the orchestrator wires GridLoader "
+                    "ahead of AccessibilityLoader (it should — the "
+                    "@source_loader spec declares 'grid_cells' as an "
+                    "upstream dependency). File a bug if this is "
+                    "reached through normal apply paths."
+                )
             density_obs = self._compute_density_observations(
                 ctx=ctx,
                 rx_graph=rx_graph,
                 kdtree=kdtree,
                 sample_node_pairs=sp_node_ids,
-                grid_upstream=upstreams.get("grid_cells"),
+                grid_upstream=grid_upstream,
                 target_year=params.target_year,
                 buffer_m=params.density_buffer_m,
                 grid_cells_crs=params.grid_cells_crs,
