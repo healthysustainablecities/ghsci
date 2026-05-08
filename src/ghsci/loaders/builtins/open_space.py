@@ -347,7 +347,13 @@ def _stage_water_subtraction(
         if clipped.is_empty:
             # The whole polygon was water — drop entirely.
             continue
-        c.geometry = clipped
+        if not clipped.equals(c.geometry):
+            # Geometry changed; any pre-stage area_ha / roundness /
+            # min_bounding_circle_area attributes are now stale.
+            # Same staleness invariant as clustering (codex slice-5
+            # review #2): refresh in place.
+            c.geometry = clipped
+            _refresh_geometry_attributes(c)
         out.append(c)
     return out
 
@@ -436,34 +442,85 @@ def _stage_clustering(
         if len(members) == 1:
             out.extend(members)
             continue
-        # Buffer for `eps_m > 0` so near-adjacent polygons cluster.
+        # Determine connectivity (which members cluster together).
+        # Codex slice-5 review #1 (HIGH): when ``eps_m > 0`` the
+        # buffered union must NOT be the emitted geometry — that
+        # inflates every clustered polygon by ~eps_m on all sides,
+        # corrupting area-dependent indicators. Use the buffer ONLY
+        # to identify connected components; emit the union of the
+        # ORIGINAL (un-buffered) member geometries.
         if cfg.eps_m > 0:
-            # eps is metres; we operate in degree-space here but
-            # buffer with the metres-to-degrees approximation good
-            # enough for the touching-polygons-with-small-gap case.
             eps_deg = cfg.eps_m / 111_320.0
-            geoms = [m.geometry.buffer(eps_deg) for m in members]
+            connectivity_geoms = [m.geometry.buffer(eps_deg) for m in members]
         else:
-            geoms = [m.geometry for m in members]
-        merged_geom = shapely.ops.unary_union(geoms)
-        if hasattr(merged_geom, "geoms"):
-            sub_geoms = list(merged_geom.geoms)
-        else:
-            sub_geoms = [merged_geom]
-        # Each output polygon inherits the tags + attributes of the
-        # first member it absorbed (deterministic; tests rely on it).
-        for sub in sub_geoms:
-            absorbing: _Candidate | None = None
-            for m in members:
-                if sub.intersects(m.geometry):
-                    absorbing = m
-                    break
-            if absorbing is None:
+            connectivity_geoms = [m.geometry for m in members]
+        component_indices = _connected_components(connectivity_geoms)
+
+        for indices in component_indices:
+            absorbing = members[indices[0]]
+            if len(indices) == 1:
+                out.append(absorbing)
                 continue
-            absorbed = absorbing.model_copy()
-            absorbed.geometry = sub
-            out.append(absorbed)
+            # Union of ORIGINAL geometries — never inflated.
+            merged_geom = shapely.ops.unary_union(
+                [members[i].geometry for i in indices]
+            )
+            if hasattr(merged_geom, "geoms"):
+                sub_geoms = list(merged_geom.geoms)
+            else:
+                sub_geoms = [merged_geom]
+            # Each output polygon inherits the tags / pub_access from
+            # the first absorbed member, but geometry-derived
+            # attributes are RECOMPUTED against the post-cluster
+            # geometry (codex slice-5 review #2 HIGH: stale
+            # pre-cluster area_ha bleeding into a clustered row
+            # under-counts ≥1.5 ha gates).
+            for sub in sub_geoms:
+                absorbed = absorbing.model_copy()
+                absorbed.geometry = sub
+                _refresh_geometry_attributes(absorbed)
+                out.append(absorbed)
     return out
+
+
+def _connected_components(geoms: list[BaseGeometry]) -> list[list[int]]:
+    """Group indices of ``geoms`` into connected components by
+    pairwise intersection. O(n²) — fine for in-AOI POS counts (typ.
+    < 10k). Returns one list of indices per component."""
+    n = len(geoms)
+    parent = list(range(n))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(i: int, j: int) -> None:
+        ri, rj = find(i), find(j)
+        if ri != rj:
+            parent[ri] = rj
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            if geoms[i].intersects(geoms[j]):
+                union(i, j)
+    components: dict[int, list[int]] = {}
+    for i in range(n):
+        components.setdefault(find(i), []).append(i)
+    return list(components.values())
+
+
+def _refresh_geometry_attributes(c: _Candidate) -> None:
+    """After a geometry-changing stage (clustering, water subtraction
+    when it actually clipped), recompute geometry-derived attributes
+    in place. Tag-derived attributes (water_feature) are unaffected."""
+    if "area_ha" in c.attributes:
+        c.attributes["area_ha"] = _area_hectares(c.geometry)
+    if "roundness" in c.attributes:
+        c.attributes["roundness"] = _roundness(c.geometry)
+    if "min_bounding_circle_area_ha" in c.attributes:
+        c.attributes["min_bounding_circle_area_ha"] = _mbc_area_hectares(c.geometry)
 
 
 _STAGE_HELPERS: dict[str, Callable[..., list[_Candidate]]] = {
