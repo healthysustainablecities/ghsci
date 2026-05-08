@@ -441,13 +441,36 @@ def _fill_arrival_departure_fallback(feed: Any) -> Any:
     st = getattr(feed, "stop_times", None)
     if st is None or st.empty:
         return feed
-    has_arrival_null = st["arrival_time"].isna().any()
-    has_departure_null = st["departure_time"].isna().any()
-    if not (has_arrival_null or has_departure_null):
+    has_arrival = "arrival_time" in st.columns
+    has_departure = "departure_time" in st.columns
+    # Codex M9 round-5 #1 (MEDIUM): real-world feeds sometimes drop
+    # one of the optional time columns entirely (schema drift on
+    # older or hand-curated feeds). Guard column-existence before
+    # indexing — without this, ``st["arrival_time"]`` raises
+    # KeyError and turns a degraded feed into a hard import
+    # failure instead of degrading gracefully.
+    if not has_arrival and not has_departure:
+        # Truly malformed feed (no time columns at all). Let
+        # downstream gtfs-kit raise its own error rather than
+        # synthesizing values.
         return feed
     new_st = st.copy()
-    new_st["departure_time"] = new_st["departure_time"].fillna(new_st["arrival_time"])
-    new_st["arrival_time"] = new_st["arrival_time"].fillna(new_st["departure_time"])
+    if has_arrival and has_departure:
+        if (
+            not new_st["arrival_time"].isna().any()
+            and not new_st["departure_time"].isna().any()
+        ):
+            return feed  # nothing to fill
+        new_st["departure_time"] = new_st["departure_time"].fillna(
+            new_st["arrival_time"]
+        )
+        new_st["arrival_time"] = new_st["arrival_time"].fillna(new_st["departure_time"])
+    elif has_arrival:
+        # departure_time column missing → mirror arrival_time into it.
+        new_st["departure_time"] = new_st["arrival_time"]
+    else:
+        # arrival_time column missing → mirror departure_time into it.
+        new_st["arrival_time"] = new_st["departure_time"]
     new_feed = feed.copy()
     new_feed.stop_times = new_st
     return new_feed

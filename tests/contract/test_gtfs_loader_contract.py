@@ -662,3 +662,66 @@ def test_gtfs_loader_uses_arrival_time_fallback_when_departure_blank(
     assert 14.0 <= feat.attributes_json["headway_min"] <= 16.0
     # Passes the default frequent_20 (≤20 min) threshold.
     assert feat.attributes_json["passes_threshold"] is True
+
+
+@pytest.mark.contract
+def test_gtfs_loader_handles_missing_departure_time_column(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """Codex M9 round-5 #1 (MEDIUM): real-world feeds sometimes
+    omit one of the optional time columns entirely (schema drift
+    on older / hand-curated feeds). The loader must NOT crash
+    with KeyError — degrade gracefully by mirroring the present
+    column into the missing one."""
+    backend, project_id = project_backend
+    feed_path = tmp_path / "no_departure_col.zip"
+    files = {
+        "agency.txt": (
+            "agency_id,agency_name,agency_url,agency_timezone\n"
+            "agency_1,Test Agency,https://example.com,UTC\n"
+        ),
+        "routes.txt": (
+            "route_id,agency_id,route_short_name,route_long_name,route_type\n"
+            "R1,agency_1,1,Test Bus,3\n"
+        ),
+        "stops.txt": (
+            "stop_id,stop_name,stop_lat,stop_lon\nS1,First Stop,45.0000,12.5000\n"
+        ),
+        "trips.txt": (
+            "route_id,service_id,trip_id,direction_id\n"
+            "R1,WKDY,T1,0\nR1,WKDY,T2,0\nR1,WKDY,T3,0\nR1,WKDY,T4,0\n"
+        ),
+        # NO departure_time column at all — only arrival_time.
+        "stop_times.txt": (
+            "trip_id,arrival_time,stop_id,stop_sequence\n"
+            "T1,07:00:00,S1,1\n"
+            "T2,07:15:00,S1,1\n"
+            "T3,07:30:00,S1,1\n"
+            "T4,07:45:00,S1,1\n"
+        ),
+        "calendar.txt": (
+            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,"
+            "start_date,end_date\n"
+            "WKDY,1,1,1,1,1,0,0,20240101,20241231\n"
+        ),
+    }
+    with zipfile.ZipFile(feed_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, content in files.items():
+            zf.writestr(name, content)
+
+    region_upstream = _make_region_upstream(backend)
+    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
+    ctx = _make_ctx(
+        project_id=project_id,
+        source_id=source.id,
+        work_root=tmp_path,
+        feed_path=feed_path,
+        feature_type_id=str(ftype.id),
+    )
+    # Must not raise KeyError. The loader mirrors arrival_time
+    # into a synthesized departure_time column and proceeds.
+    batch = GtfsLoader().derive(ctx, {"region": region_upstream})
+    assert len(batch.features) == 1
+    [feat] = batch.features
+    assert feat.attributes_json["headway_min"] is not None
+    assert feat.attributes_json["num_trips"] == 4
