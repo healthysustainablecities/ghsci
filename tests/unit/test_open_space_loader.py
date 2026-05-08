@@ -440,3 +440,98 @@ def test_legacy_replication_preserves_30_line_public_access_cascade() -> None:
     )
     # 10 tag_not_in + 1 tag_not_present = 11 sub-clauses.
     assert len(open_access.clauses) == 11
+
+
+# ---------------------------------------------------------------------
+# Codex slice-5 review #1 + #2 regressions.
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_clustering_with_eps_does_not_inflate_geometry_area() -> None:
+    """Codex slice-5 review #1 (HIGH): when ``eps_m > 0`` is used to
+    catch near-adjacent polygons, the buffer must NOT inflate the
+    emitted geometry. Two polygons separated by a 5 m gap should
+    cluster (because eps_m=10 catches them) but the merged area
+    must equal the sum of the originals — NOT sum + 4×eps×perimeter."""
+    # 10m × 10m squares at lat=0, separated by 5m on the x-axis.
+    deg_per_10m = 10.0 / 111_320.0
+    deg_per_5m = 5.0 / 111_320.0
+    a = sg.box(0, 0, deg_per_10m, deg_per_10m)
+    b = sg.box(deg_per_10m + deg_per_5m, 0, 2 * deg_per_10m + deg_per_5m, deg_per_10m)
+
+    cand_a = _cand(element_id="A", tags={"leisure": "park"}, geom=a)
+    cand_b = _cand(element_id="B", tags={"leisure": "park"}, geom=b)
+    cand_a.pub_access = "OA"
+    cand_b.pub_access = "OA"
+
+    # eps_m=10 catches the 5m gap — without inflation the merged
+    # geometry should be a MultiPolygon (the un-buffered originals
+    # don't actually touch).
+    cfg = _ClusteringConfig(method="cluster_within", eps_m=10.0, group_by=[])
+    out = _stage_clustering([cand_a, cand_b], cfg)
+
+    # The merged output's total area equals the sum of the
+    # originals — proves no inflation. Sum is 200 m² ≈ 0.02 ha.
+    total_area = sum(_area_hectares(c.geometry) for c in out)
+    expected = _area_hectares(a) + _area_hectares(b)
+    assert total_area == pytest.approx(expected, rel=0.01), (
+        f"clustering inflated geometry area: got {total_area} ha, "
+        f"expected {expected} ha. eps_m must only drive connectivity, "
+        "not inflate the emitted geometry."
+    )
+
+
+@pytest.mark.unit
+def test_clustering_recomputes_area_ha_after_merge() -> None:
+    """Codex slice-5 review #2 (HIGH): when two adjacent parks both
+    pre-computed area_ha = 1.0 then cluster, the merged row's
+    area_ha MUST equal the merged geometry's area (~2.0), NOT the
+    first member's pre-merge value (1.0). Stale attributes would
+    cause downstream ≥1.5 ha gates to drop a valid 2.0 ha cluster."""
+    # Two ~1 ha squares touching along x=deg_per_100m.
+    deg_per_100m = 100.0 / 111_320.0
+    a = sg.box(0, 0, deg_per_100m, deg_per_100m)
+    b = sg.box(deg_per_100m, 0, 2 * deg_per_100m, deg_per_100m)
+    cand_a = _cand(element_id="A", tags={"leisure": "park"}, geom=a)
+    cand_a.pub_access = "OA"
+    cand_a.attributes = {"area_ha": _area_hectares(a)}
+    cand_b = _cand(element_id="B", tags={"leisure": "park"}, geom=b)
+    cand_b.pub_access = "OA"
+    cand_b.attributes = {"area_ha": _area_hectares(b)}
+
+    # Sanity: pre-cluster, each is ~1 ha.
+    assert cand_a.attributes["area_ha"] == pytest.approx(1.0, rel=0.01)
+
+    cfg = _ClusteringConfig(method="cluster_within", eps_m=0.0, group_by=[])
+    out = _stage_clustering([cand_a, cand_b], cfg)
+
+    # 1 cluster (touching merge), and its area_ha is the post-merge
+    # value (~2 ha), not the pre-merge first-member value (~1 ha).
+    assert len(out) == 1
+    merged_area = out[0].attributes["area_ha"]
+    assert merged_area == pytest.approx(2.0, rel=0.01), (
+        f"clustered row carries stale pre-cluster area_ha={merged_area}; "
+        "must recompute against the post-merge geometry."
+    )
+
+
+@pytest.mark.unit
+def test_water_subtraction_recomputes_area_ha() -> None:
+    """Same staleness invariant as clustering: water_subtraction
+    that actually clips a polygon must refresh area_ha so the
+    indicator gate reads the post-clip value."""
+    # 100m × 100m park, 50m × 50m lake bottom-left = 25% water.
+    deg_per_100m = 100.0 / 111_320.0
+    deg_per_50m = 50.0 / 111_320.0
+    park = sg.box(0, 0, deg_per_100m, deg_per_100m)
+    lake = sg.box(0, 0, deg_per_50m, deg_per_50m)
+    park_cand = _cand(element_id="P", tags={"leisure": "park"}, geom=park)
+    park_cand.attributes = {"area_ha": _area_hectares(park)}  # pre-clip ~1.0
+    lake_cand = _cand(element_id="L", tags={"natural": "water"}, geom=lake)
+    cfg = _WaterSubtractionConfig(tags={"natural": ["water"]})
+    [out] = _stage_water_subtraction(
+        [park_cand], cfg, all_features=[park_cand, lake_cand]
+    )
+    # 1.0 ha − 0.25 ha = 0.75 ha after clip.
+    assert out.attributes["area_ha"] == pytest.approx(0.75, rel=0.01)
