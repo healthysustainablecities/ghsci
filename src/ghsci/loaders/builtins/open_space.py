@@ -457,6 +457,13 @@ def _stage_clustering(
         component_indices = _connected_components(connectivity_geoms)
 
         for indices in component_indices:
+            # Stable identity across re-applies regardless of input
+            # order: pick the absorbing member by lowest element_id
+            # (deterministic) rather than first-by-iteration. The
+            # cluster's source_record_ref / feature_id thus stay
+            # the same when re-running the same OSM input through
+            # the same cascade.
+            indices = sorted(indices, key=lambda i: members[i].element_id)
             absorbing = members[indices[0]]
             if len(indices) == 1:
                 out.append(absorbing)
@@ -465,29 +472,37 @@ def _stage_clustering(
             merged_geom = shapely.ops.unary_union(
                 [members[i].geometry for i in indices]
             )
-            if hasattr(merged_geom, "geoms"):
-                sub_geoms = list(merged_geom.geoms)
-            else:
-                sub_geoms = [merged_geom]
-            # Each output polygon inherits the tags / pub_access from
-            # the first absorbed member, but geometry-derived
-            # attributes are RECOMPUTED against the post-cluster
-            # geometry (codex slice-5 review #2 HIGH: stale
-            # pre-cluster area_ha bleeding into a clustered row
-            # under-counts ≥1.5 ha gates).
-            for sub in sub_geoms:
-                absorbed = absorbing.model_copy()
-                absorbed.geometry = sub
-                _refresh_geometry_attributes(absorbed)
-                out.append(absorbed)
+            # Codex slice-5 review round 2 #1 (HIGH): if originals
+            # are connected via the eps_m buffer but DON'T touch in
+            # reality, ``unary_union`` returns a MultiPolygon. The
+            # prior code split it into sub-geoms and copied the
+            # absorbing's element_id onto each — producing
+            # DUPLICATE source_record_refs and feature_ids for
+            # distinct geometries (the de-dup writer would either
+            # collapse them or raise). Fix: emit ONE candidate per
+            # connected component with the full multipart geometry.
+            # Curated.feature stores WKB; MultiPolygon is a legal
+            # WKB type (and is what indicators want — "this cluster
+            # is one POS regardless of whether it's contiguous").
+            absorbed = absorbing.model_copy()
+            absorbed.geometry = merged_geom
+            _refresh_geometry_attributes(absorbed)
+            out.append(absorbed)
     return out
 
 
 def _connected_components(geoms: list[BaseGeometry]) -> list[list[int]]:
     """Group indices of ``geoms`` into connected components by
-    pairwise intersection. O(n²) — fine for in-AOI POS counts (typ.
-    < 10k). Returns one list of indices per component."""
+    intersection. Uses ``shapely.STRtree`` for an O(n log n)
+    bounding-box prefilter rather than O(n²) pairwise checks
+    (codex slice-5 review round 2 #2 HIGH: a 50k-polygon city in
+    legacy mode with ``group_by=[]`` would be 1.25B pairwise
+    predicates without the index)."""
+    from shapely.strtree import STRtree
+
     n = len(geoms)
+    if n == 0:
+        return []
     parent = list(range(n))
 
     def find(i: int) -> int:
@@ -501,10 +516,16 @@ def _connected_components(geoms: list[BaseGeometry]) -> list[list[int]]:
         if ri != rj:
             parent[ri] = rj
 
-    for i in range(n):
-        for j in range(i + 1, n):
-            if geoms[i].intersects(geoms[j]):
-                union(i, j)
+    tree = STRtree(geoms)
+    for i, geom in enumerate(geoms):
+        # ``predicate='intersects'`` makes STRtree return only the
+        # geometries that actually intersect (not just bbox-overlap),
+        # so we don't need a second pairwise check.
+        for j in tree.query(geom, predicate="intersects"):
+            j_int = int(j)
+            if j_int <= i:
+                continue
+            union(i, j_int)
     components: dict[int, list[int]] = {}
     for i in range(n):
         components.setdefault(find(i), []).append(i)
