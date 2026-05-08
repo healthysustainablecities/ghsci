@@ -611,3 +611,85 @@ def test_batch_nearest_distance_restores_graph_between_categories() -> None:
     # Graph state is identical after the 3 queries.
     assert rx_graph.num_nodes() == n_nodes_before
     assert rx_graph.num_edges() == n_edges_before
+
+
+@pytest.mark.unit
+def test_batch_nearest_distance_dijkstra_is_bounded_not_post_filtered() -> None:
+    """Codex slice-10.2 round-2 #1 (HIGH): the Dijkstra traversal
+    itself must be bounded by max_distance_m — NOT just the result
+    filtered post-hoc. On large city networks, full single-source
+    Dijkstra over the entire connected component is wasted work
+    when only nodes within the accessibility radius are usable.
+
+    Counts ``edge_cost_fn`` calls. With bounded search, the call
+    count is roughly proportional to the cutoff radius worth of
+    nodes traversed; without bound it scales with the full
+    component. We build a long chain (50 nodes, 100m each → 5000m
+    total) with one POI at node 0 and a 200m cutoff; the bounded
+    search should examine only ~3-4 edges (to nodes 0, 1, 2, 3),
+    not 50."""
+    import networkx as nx
+
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:3857"
+    for i in range(50):
+        graph.add_node(i, x=i * 100, y=0)
+    for i in range(49):
+        graph.add_edge(i, i + 1, length=100.0)
+
+    loader = AccessibilityLoader()
+    rx_graph, _, kdtree = loader._build_rx_network(graph)
+
+    # Wrap the rx_graph's edge-cost lookup to count calls.
+    edge_cost_calls = {"n": 0}
+    original_method = loader._batch_nearest_distance
+
+    def _counting_method(*args: Any, **kwargs: Any) -> Any:
+        # Intercept the edge_cost_fn lambda inside _batch_nearest_distance
+        # by patching rustworkx.dijkstra_search at module level.
+        import rustworkx as rx_mod
+
+        original_search = rx_mod.dijkstra_search
+
+        def traced_search(g: Any, srcs: Any, fn: Any, vis: Any) -> Any:
+            def counting_fn(w: Any) -> float:
+                edge_cost_calls["n"] += 1
+                return float(fn(w))
+
+            return original_search(g, srcs, counting_fn, vis)
+
+        rx_mod.dijkstra_search = traced_search
+        try:
+            return original_method(*args, **kwargs)
+        finally:
+            rx_mod.dijkstra_search = original_search
+
+    loader._batch_nearest_distance = _counting_method  # type: ignore[method-assign]
+
+    # POI at node 0; cutoff at 200m on a 5000m chain.
+    distances = loader._batch_nearest_distance(
+        rx_graph=rx_graph,
+        kdtree=kdtree,
+        destinations=[sg.Point(0, 0)],
+        max_distance_m=200,
+    )
+
+    # Bounded result — only nodes 0,1,2 within 200m.
+    assert len(distances) == 3
+    osmnx_to_rx = {rx_graph[idx]["osmnx_id"]: idx for idx in rx_graph.node_indices()}
+    assert all(
+        rx_idx in distances
+        for rx_idx in (osmnx_to_rx[0], osmnx_to_rx[1], osmnx_to_rx[2])
+    )
+
+    # Bounded traversal: edge_cost_fn is called for examined edges
+    # only. With bounded search on a 50-node chain + 200m cutoff,
+    # we expect a small number of calls — definitely well under
+    # the unbounded ~50+ that would happen without PruneSearch.
+    # Allow generous slack (10) since rustworkx may examine each
+    # edge once per direction; the key assertion is "way under 50".
+    assert edge_cost_calls["n"] < 15, (
+        f"edge_cost_fn called {edge_cost_calls['n']} times on a "
+        "50-node chain with a 200m cutoff — Dijkstra is not bounded "
+        "by max_distance_m."
+    )

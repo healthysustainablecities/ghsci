@@ -524,47 +524,65 @@ class AccessibilityLoader:
         Returns ``{node_idx: distance_to_nearest_POI_m}`` for every
         node within ``max_distance_m`` of any POI.
 
-        Implementation uses the standard "virtual super-source"
-        pattern: add a temporary node connected to every POI node
-        with zero-weight edges, run single-source Dijkstra from
-        that super-source, drop the super-source from the result.
+        Uses the standard "virtual super-source" pattern: add a
+        temporary node connected to every POI node with zero-weight
+        edges, run bounded single-source Dijkstra from that
+        super-source, drop the super-source from the result.
         Distance from super-source to any node = distance from
-        nearest POI to that node (because the super-source's
-        cheapest path always traverses one zero-weight edge).
-        Matches the algorithm pandana / R5 / OpenTripPlanner all
-        use under the hood; equivalent O((V+E) log V) complexity."""
+        nearest POI to that node (the super-source's cheapest path
+        always traverses one zero-weight edge).
+
+        The traversal is BOUNDED by ``max_distance_m`` via
+        ``rustworkx.dijkstra_search`` + a cutoff visitor that
+        raises ``PruneSearch`` once a vertex's finalized distance
+        exceeds the radius — preventing wasted expansion across
+        the rest of the connected component (codex slice-10.2
+        round-2 #1 fix). Same bounded-search behavior pandana's
+        ``nearest_pois(distance=max_distance_m)`` provides."""
         import rustworkx as rx
+        from rustworkx.visit import DijkstraVisitor, PruneSearch
 
         # Snap each destination to its nearest network node.
         poi_node_idxs = self._snap_points_to_nodes(kdtree, destinations)
         if not poi_node_idxs:
             return {}
 
+        class _CutoffVisitor(DijkstraVisitor):
+            """Records vertex distances until they exceed
+            ``cutoff``, then prunes that branch. Vertices beyond
+            the cutoff are NOT recorded; the search ends naturally
+            when no queued vertex remains under cutoff."""
+
+            def __init__(self, cutoff: float) -> None:
+                self.cutoff = cutoff
+                self.distances: dict[int, float] = {}
+
+            def discover_vertex(self, v: int, distance: float) -> None:
+                if distance > self.cutoff:
+                    raise PruneSearch
+                self.distances[v] = float(distance)
+
         # Mutate-then-restore: add the virtual super-source +
-        # zero-weight edges to all POI nodes, run dijkstra, then
-        # remove the super-source so the graph is reusable across
-        # categories.
+        # zero-weight edges to all POI nodes, run bounded dijkstra,
+        # then remove the super-source so the graph is reusable
+        # across categories.
         super_idx = rx_graph.add_node({"super_source": True})
         super_edge_indices: list[int] = []
         for poi_idx in set(poi_node_idxs):
             edge_idx = rx_graph.add_edge(super_idx, poi_idx, 0.0)
             super_edge_indices.append(edge_idx)
+        visitor = _CutoffVisitor(cutoff=max_distance_m)
         try:
-            lengths = rx.dijkstra_shortest_path_lengths(
-                rx_graph, super_idx, edge_cost_fn=lambda w: float(w)
-            )
+            rx.dijkstra_search(rx_graph, [super_idx], lambda w: float(w), visitor)
         finally:
-            # Always restore the graph, even if dijkstra raised.
             for eidx in super_edge_indices:
                 rx_graph.remove_edge_from_index(eidx)
             rx_graph.remove_node(super_idx)
 
-        # Filter by max_distance and return.
-        return {
-            int(node_idx): float(d)
-            for node_idx, d in lengths.items()
-            if d <= max_distance_m
-        }
+        # Drop the super-source itself from the result; it was
+        # discovered at distance 0.
+        visitor.distances.pop(super_idx, None)
+        return visitor.distances
 
     def _null_observation(
         self, ctx: LoaderContext, sp_id: Any, attribute_key: str
