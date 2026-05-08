@@ -574,3 +574,75 @@ def test_gtfs_loader_num_trips_reflects_in_window_count_only(
         f"+ 4-out-of-window fixture; must be the in-window count, not "
         "all-day."
     )
+
+
+@pytest.mark.contract
+def test_gtfs_loader_uses_arrival_time_fallback_when_departure_blank(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """Codex M9 round-3 #1 (MEDIUM): GTFS spec defines arrival_time
+    and departure_time as equivalent fallbacks for each other when
+    one is missing. The in-window gate must respect that — a feed
+    that populates arrival_time but leaves departure_time blank
+    must NOT be silently excluded from the served_stops set.
+
+    Synthetic fixture: 4 trips with arrival_time in 07:00-07:45
+    range but DEPARTURE_TIME blank (allowed per spec; rare but
+    real)."""
+    backend, project_id = project_backend
+    feed_path = tmp_path / "arrival_only.zip"
+    files = {
+        "agency.txt": (
+            "agency_id,agency_name,agency_url,agency_timezone\n"
+            "agency_1,Test Agency,https://example.com,UTC\n"
+        ),
+        "routes.txt": (
+            "route_id,agency_id,route_short_name,route_long_name,route_type\n"
+            "R1,agency_1,1,Test Bus,3\n"
+        ),
+        "stops.txt": (
+            "stop_id,stop_name,stop_lat,stop_lon\nS1,First Stop,45.0000,12.5000\n"
+        ),
+        "trips.txt": (
+            "route_id,service_id,trip_id,direction_id\n"
+            "R1,WKDY,T1,0\nR1,WKDY,T2,0\nR1,WKDY,T3,0\nR1,WKDY,T4,0\n"
+        ),
+        # arrival_time populated, departure_time blank — legal GTFS.
+        "stop_times.txt": (
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
+            "T1,07:00:00,,S1,1\n"
+            "T2,07:15:00,,S1,1\n"
+            "T3,07:30:00,,S1,1\n"
+            "T4,07:45:00,,S1,1\n"
+        ),
+        "calendar.txt": (
+            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,"
+            "start_date,end_date\n"
+            "WKDY,1,1,1,1,1,0,0,20240101,20241231\n"
+        ),
+    }
+    with zipfile.ZipFile(feed_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, content in files.items():
+            zf.writestr(name, content)
+
+    region_upstream = _make_region_upstream(backend)
+    ftype, source = _seed_pt_stop_feature_type_and_source(backend)
+    ctx = _make_ctx(
+        project_id=project_id,
+        source_id=source.id,
+        work_root=tmp_path,
+        feed_path=feed_path,
+        feature_type_id=str(ftype.id),
+    )
+    batch = GtfsLoader().derive(ctx, {"region": region_upstream})
+
+    # MUST emit one feature for S1 — the arrival_time fallback
+    # makes those 4 trips count as in-window.
+    assert len(batch.features) == 1, (
+        f"feed with arrival_time-only stop_times produced "
+        f"{len(batch.features)} features; expected 1 (the spec-"
+        "mandated arrival↔departure fallback was ignored)"
+    )
+    [feat] = batch.features
+    assert feat.attributes_json["stop_id"] == "S1"
+    assert feat.attributes_json["num_trips"] == 4

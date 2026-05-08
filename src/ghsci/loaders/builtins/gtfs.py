@@ -447,9 +447,17 @@ def _compute_in_window_trip_counts(
     st = feed.stop_times[feed.stop_times["trip_id"].isin(trips_today["trip_id"])]
     if st.empty:
         return {}
-    in_window = st[
-        (st["departure_time"] >= time_start) & (st["departure_time"] < time_end)
-    ]
+    # GTFS spec: ``departure_time`` and ``arrival_time`` are equivalent
+    # fallbacks for each other when one is missing. The window
+    # filter must respect that or it silently drops stops where the
+    # feed populated ``arrival_time`` but left ``departure_time``
+    # blank (legitimate per spec; common in older feeds). Codex
+    # M9 round-3 #1 (MEDIUM): the prior version filtered only on
+    # ``departure_time`` and would have under-reported transit
+    # inventory on such feeds. ``compute_stop_stats`` already does
+    # the right thing internally; this helper must match.
+    effective_time = st["departure_time"].fillna(st["arrival_time"])
+    in_window = st[(effective_time >= time_start) & (effective_time < time_end)]
     if in_window.empty:
         return {}
     counts = in_window.groupby("stop_id").size()
