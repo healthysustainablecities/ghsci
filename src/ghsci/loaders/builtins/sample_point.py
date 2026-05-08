@@ -87,20 +87,24 @@ class SamplePointLoaderParams(BaseModel):
     producing coincident interpolated points within OSMnx's edge-
     resolution noise floor."""
 
-    grid_crs: str = "EPSG:4326"
+    grid_crs: str
     """Coordinate reference system the upstream GridLoader writes
-    its grid_cell polygons in. v1 GridLoader operates in degree
-    space → ``"EPSG:4326"`` (the default). Codex slice-10.1 round-2
-    review #1: this MUST be explicit — a silent assumption was
-    correct for v1 but couldn't be validated against the upstream
-    contract, leaving room for skew (e.g., a future GridLoader
-    variant that ships metric polygons would silently corrupt
-    containment relationships). Operators running a non-default
-    GridLoader override here. Containment runs in metric space:
-    the loader reprojects each grid cell from ``grid_crs`` into
-    the network's CRS (read from ``graph.graph['crs']``) before
-    the ``covers()`` test. When the two CRSes match, reprojection
-    is a no-op."""
+    its grid_cell polygons in. **REQUIRED** — no default.
+
+    Codex slice-10.1 round-3 review #1: a default is a silent
+    assumption that can drift if a future GridLoader variant (or
+    an operator's custom loader) ships polygons in a different
+    CRS. Even if that default is correct for v1 GridLoader today,
+    making it implicit hides the contract from the operator and
+    makes drift undetectable.
+
+    For v1 ``GridLoader`` (per ``loaders/builtins/grid.py``):
+    operates in degree space → set ``grid_crs="EPSG:4326"``.
+
+    Containment runs in metric space: the loader reprojects each
+    grid cell from ``grid_crs`` into the network's CRS (read from
+    ``graph.graph['crs']``) before the ``covers()`` test. When
+    the two CRSes match, reprojection is a no-op."""
 
     source_record_ref_prefix: str = "sp"
 

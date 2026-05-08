@@ -39,15 +39,28 @@ from ghsci.storage.ids import (
 @pytest.mark.unit
 def test_params_reject_zero_or_negative_interval() -> None:
     with pytest.raises(ValidationError):
-        SamplePointLoaderParams(feature_type_id=str(uuid4()), interval_m=0)
+        SamplePointLoaderParams(
+            feature_type_id=str(uuid4()), grid_crs="EPSG:4326", interval_m=0
+        )
     with pytest.raises(ValidationError):
-        SamplePointLoaderParams(feature_type_id=str(uuid4()), interval_m=-5)
+        SamplePointLoaderParams(
+            feature_type_id=str(uuid4()), grid_crs="EPSG:4326", interval_m=-5
+        )
 
 
 @pytest.mark.unit
 def test_params_default_interval_is_30m() -> None:
-    p = SamplePointLoaderParams(feature_type_id=str(uuid4()))
+    p = SamplePointLoaderParams(feature_type_id=str(uuid4()), grid_crs="EPSG:4326")
     assert p.interval_m == 30.0
+
+
+@pytest.mark.unit
+def test_params_require_grid_crs_explicitly() -> None:
+    """Codex slice-10.1 round-3 #1 (HIGH): grid_crs MUST be explicit
+    -- omitting it is a config bug, not a "use a default" — so the
+    Pydantic model rejects the missing field at construction."""
+    with pytest.raises(ValidationError):
+        SamplePointLoaderParams(feature_type_id=str(uuid4()))
 
 
 # ---------------------------------------------------------------------
@@ -412,7 +425,9 @@ def test_derive_raises_when_grid_cells_empty(
         raw_dir=tmp_path / "raw",
         standardized_dir=tmp_path / "std",
         work_dir=tmp_path / "work",
-        params=SamplePointLoaderParams(feature_type_id=str(uuid4())).model_dump(),
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()), grid_crs="EPSG:4326"
+        ).model_dump(),
         started_at=datetime.now(UTC),
     )
 
@@ -480,7 +495,9 @@ def test_derive_raises_when_network_artifact_missing(tmp_path: Path) -> None:
         raw_dir=tmp_path / "raw",
         standardized_dir=tmp_path / "std",
         work_dir=tmp_path / "work",
-        params=SamplePointLoaderParams(feature_type_id=str(uuid4())).model_dump(),
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()), grid_crs="EPSG:4326"
+        ).model_dump(),
         started_at=datetime.now(UTC),
     )
 
@@ -577,9 +594,10 @@ def test_derive_handles_mixed_crs_metric_network_4326_grid(
         params=SamplePointLoaderParams(
             feature_type_id=str(uuid4()),
             interval_m=30.0,
-            # Mixed-CRS regression: the grid IS in EPSG:4326 (the
-            # default), the network is in EPSG:3857 → reprojection
-            # MUST run for containment to find any matches.
+            # Mixed-CRS regression: grid is in EPSG:4326, network is
+            # in EPSG:3857 → reprojection MUST run for containment
+            # to find any matches.
+            grid_crs="EPSG:4326",
         ).model_dump(),
         started_at=datetime.now(UTC),
     )
