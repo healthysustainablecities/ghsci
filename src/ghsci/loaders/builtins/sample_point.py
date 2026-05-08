@@ -183,6 +183,15 @@ class SamplePointLoader:
             )
             for cell_id, polygon in grid_cells
         ]
+        # Build an STRtree over the reprojected cell polygons for
+        # fast O(log n) point-in-polygon queries. Replaces the
+        # previous O(n × m) linear scan: a typical city has ~1M
+        # sample points × ~10k grid cells = 10B containment ops
+        # without the index; with STRtree it drops to ~10M ops
+        # (~1000× speedup at city scale, negligible difference at
+        # the test scale). Same primitive M8 slice 5 OpenSpaceLoader
+        # uses for cluster connectivity.
+        cell_tree = self._build_cell_tree(cell_polygons)
 
         # Walk edges; emit sample points at fixed metric interval.
         # We use a fresh deterministic source_record_ref per point
@@ -224,12 +233,14 @@ class SamplePointLoader:
                         valid_from=ctx.started_at,
                     )
                 )
-                # Containment: point-in-polygon. The first matching
-                # cell wins (sample points should fall in exactly
-                # one cell; if a sample point lands on a cell
-                # boundary, picking the first gives deterministic
-                # behavior across re-applies).
-                container = self._find_container(sub_point, cell_polygons)
+                # Containment: point-in-polygon via the STRtree.
+                # First matching cell wins (sample points should
+                # fall in exactly one cell; on a shared boundary
+                # the lowest-index match is deterministic across
+                # re-applies given fixed input ordering).
+                container = self._find_container_via_tree(
+                    sub_point, cell_tree, cell_polygons
+                )
                 if container is not None:
                     relationships.append(
                         RelationshipWrite(
@@ -343,8 +354,62 @@ class SamplePointLoader:
         — which matters at the 30m sample-spacing scale where edge
         starts at network nodes that happen to fall on grid boundaries
         produce many such points. The "first cell wins" rule keeps
-        re-applies deterministic for points on shared boundaries."""
+        re-applies deterministic for points on shared boundaries.
+
+        O(n) scan kept for unit-test convenience; the production
+        path (``derive``) uses the STRtree-backed ``_find_container_via_tree``.
+        """
         for cell_id, polygon in cell_polygons:
+            if polygon.covers(point):
+                return cell_id
+        return None
+
+    def _build_cell_tree(
+        self,
+        cell_polygons: list[tuple[Any, BaseGeometry]],
+    ) -> Any:
+        """Build a shapely STRtree over the reprojected cell polygons
+        for fast O(log n) containment queries during the per-sample-
+        point loop. Returns the tree; caller passes it alongside the
+        original ``cell_polygons`` list (the tree's index order matches
+        the list's insertion order, so we recover ``cell_id`` by
+        index)."""
+        from shapely.strtree import STRtree
+
+        return STRtree([polygon for _, polygon in cell_polygons])
+
+    def _find_container_via_tree(
+        self,
+        point: shapely.geometry.Point,
+        cell_tree: Any,
+        cell_polygons: list[tuple[Any, BaseGeometry]],
+    ) -> Any | None:
+        """STRtree-backed containment query. Returns the cell_id of
+        the lowest-index polygon that ``covers`` the point, or
+        ``None`` when no cell covers it.
+
+        Implementation note on shapely's STRtree predicate
+        semantics: ``tree.query(geom, predicate=p)`` evaluates
+        ``geom.p(tree_geom)``, NOT ``tree_geom.p(geom)``. So
+        ``predicate='covers'`` asks "does the point cover the
+        polygon?" (always False) — wrong direction for our use.
+        ``predicate='intersects'`` is symmetric and works as a fast
+        bbox+strict-intersect filter; we then run the authoritative
+        ``polygon.covers(point)`` test on the (typically very few)
+        intersecting candidates to handle the boundary-inclusive
+        case (matches the linear-scan ``_find_container`` semantics).
+
+        When multiple cells cover the point (boundary case), picks
+        the lowest tree-index match — deterministic "first cell wins"
+        across re-applies given fixed input ordering.
+        """
+        candidates = cell_tree.query(point, predicate="intersects")
+        if len(candidates) == 0:
+            return None
+        # Sort to make "lowest index wins" deterministic regardless
+        # of STRtree's internal order.
+        for idx in sorted(int(c) for c in candidates):
+            cell_id, polygon = cell_polygons[idx]
             if polygon.covers(point):
                 return cell_id
         return None
