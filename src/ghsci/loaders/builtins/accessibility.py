@@ -180,14 +180,24 @@ class AccessibilityLoaderParams(BaseModel):
     1500 m balances research validity vs compute on city-scale
     networks."""
 
-    grid_crs: str
-    """Coordinate reference system of the upstream destination
-    feature polygons. v1 PoiLoader / OpenSpaceLoader / GtfsLoader
-    write in EPSG:4326; the network is in metric (typ. EPSG:3857).
-    Operators set this explicitly so a CRS skew (e.g., a custom
-    upstream loader emitting metric polygons) fails loud rather
-    than silently corrupting the distance math. Same posture as
-    SamplePointLoader.grid_crs."""
+    poi_crs: str
+    """CRS of upstream PoiLoader features. v1 PoiLoader writes
+    EPSG:4326; operators MUST set explicitly (no default).
+    Codex slice-10.2 round-1 review #1: a single ``grid_crs``
+    covering all 3 destination upstreams couldn't validate per-
+    upstream consistency — a custom variant of one loader
+    emitting a different CRS would silently corrupt distance math
+    on its category. Splitting into per-upstream CRS params is
+    the only way to catch divergent variants at param-validation
+    time."""
+
+    open_space_crs: str
+    """CRS of upstream OpenSpaceLoader features. v1 emits
+    EPSG:4326. Same explicit-no-default posture as ``poi_crs``."""
+
+    gtfs_crs: str
+    """CRS of upstream GtfsLoader features. v1 emits EPSG:4326
+    (raw lat/lon from stops.txt). Same posture."""
 
     @field_validator("accessibility_distance_m")
     @classmethod
@@ -252,7 +262,14 @@ class AccessibilityLoader:
 
         # Group destinations by upstream_role so we filter from each
         # role's `applied['features']` once, then partition by
-        # category criterion.
+        # category criterion. Each upstream has its own CRS param
+        # (codex slice-10.2 round-1 #1: per-upstream CRSes catch
+        # divergence at param-validation time).
+        upstream_crs_for_role = {
+            "poi": params.poi_crs,
+            "open_space": params.open_space_crs,
+            "gtfs": params.gtfs_crs,
+        }
         observations: list[ObservationWrite] = []
         for dest in DESTINATION_CATEGORIES:
             upstream_result = upstreams.get(dest.upstream_role)
@@ -261,10 +278,9 @@ class AccessibilityLoader:
                 # a project without GTFS); skip gracefully rather
                 # than fail.
                 continue
+            src_crs = upstream_crs_for_role[dest.upstream_role]
             destinations = list(
-                self._filter_destinations(
-                    upstream_result, dest, params.grid_crs, network_crs
-                )
+                self._filter_destinations(upstream_result, dest, src_crs, network_crs)
             )
             if not destinations:
                 # No destinations of this kind in the AOI → emit
