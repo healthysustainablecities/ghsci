@@ -644,3 +644,37 @@ def test_clustering_deterministic_under_namespace_collision() -> None:
     assert len(out_rev) == 1
     assert out_fwd[0].element_type == out_rev[0].element_type == "relation"
     assert out_fwd[0].element_id == out_rev[0].element_id == "123"
+
+
+@pytest.mark.unit
+def test_clustering_mixed_type_no_id_collision_keeps_lower_element_id() -> None:
+    """Codex slice-5 round-4 #1 (MEDIUM): when element_ids DON'T
+    collide (e.g. way/1 + relation/999), the cluster's absorbing
+    should be the lower element_id (way/1) — element_type must
+    only be used as a tie-break, not the primary sort key.
+    Otherwise mixed-type clusters from v0 migrations get
+    gratuitously re-keyed (different source_record_ref +
+    feature_id from any prior apply)."""
+    a = sg.box(0, 0, 1, 1)
+    b = sg.box(1, 0, 2, 1)  # touches a
+    way_member = _cand(
+        element_id="1", tags={"leisure": "park"}, geom=a, element_type="way"
+    )
+    relation_member = _cand(
+        element_id="999",
+        tags={"leisure": "park"},
+        geom=b,
+        element_type="relation",
+    )
+    way_member.pub_access = relation_member.pub_access = "OA"
+    cfg = _ClusteringConfig(method="cluster_within", eps_m=0.0, group_by=[])
+
+    # Both insertion orders pick way/1 because "1" < "999" (lex).
+    for inputs in ([way_member, relation_member], [relation_member, way_member]):
+        out = _stage_clustering(inputs, cfg)
+        assert len(out) == 1
+        assert out[0].element_type == "way", (
+            "mixed-type cluster with non-colliding ids must pick by "
+            "element_id, not element_type — element_type is tie-break only"
+        )
+        assert out[0].element_id == "1"
