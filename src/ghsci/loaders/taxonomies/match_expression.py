@@ -85,6 +85,45 @@ class TagPresent(_BaseExpr):
         return f"{alias}.tags[?] IS NOT NULL", [self.key]
 
 
+class TagNotIn(_BaseExpr):
+    """``tags.get(key) NOT IN values`` (with NULL counting as "not in" —
+    matches the SQL semantics used in the GHSCI v0 public-access
+    cascade where ``"amenity" IS NULL OR "amenity" NOT IN (...)`` is
+    written as a single conjunctive clause). The "or NULL" branch is
+    folded in here so YAML rules don't have to spell it out — the
+    overwhelmingly common reading of "this tag must NOT be one of
+    these values" includes the absent-tag case."""
+
+    type: Literal["tag_not_in"] = "tag_not_in"
+    key: str
+    values: list[str]
+
+    def matches(self, tags: dict[str, Any]) -> bool:
+        v = tags.get(self.key)
+        return v is None or v not in self.values
+
+    def to_sql_clause(self, alias: str) -> tuple[str, list[Any]]:
+        placeholders = ",".join(["?"] * len(self.values))
+        return (
+            f"({alias}.tags[?] IS NULL OR {alias}.tags[?] NOT IN ({placeholders}))",
+            [self.key, self.key, *self.values],
+        )
+
+
+class TagNotPresent(_BaseExpr):
+    """``key NOT IN tags`` (absence check). Cleaner YAML for "the
+    feature must NOT carry this tag at all" than nesting ``Not(TagPresent)``."""
+
+    type: Literal["tag_not_present"] = "tag_not_present"
+    key: str
+
+    def matches(self, tags: dict[str, Any]) -> bool:
+        return self.key not in tags or tags[self.key] is None
+
+    def to_sql_clause(self, alias: str) -> tuple[str, list[Any]]:
+        return f"{alias}.tags[?] IS NULL", [self.key]
+
+
 class TagMatches(_BaseExpr):
     """``re.fullmatch(pattern, tags[key])``. Small escape hatch
     for stable regex needs (e.g. matching a family of related
@@ -194,7 +233,16 @@ class Not(_BaseExpr):
 # literal at validation time so YAML rules like
 # ``{type: "and", clauses: [...]}`` parse into the right class.
 MatchExpression = Annotated[
-    TagEq | TagIn | TagPresent | TagMatches | SelectPreset | And | Or | Not,
+    TagEq
+    | TagIn
+    | TagPresent
+    | TagMatches
+    | TagNotIn
+    | TagNotPresent
+    | SelectPreset
+    | And
+    | Or
+    | Not,
     Field(discriminator="type"),
 ]
 
@@ -215,5 +263,7 @@ __all__ = [
     "TagEq",
     "TagIn",
     "TagMatches",
+    "TagNotIn",
+    "TagNotPresent",
     "TagPresent",
 ]

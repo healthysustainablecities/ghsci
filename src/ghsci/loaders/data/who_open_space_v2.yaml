@@ -1,0 +1,230 @@
+# Public Open Space (POS) taxonomy — recommended v2 (M8 slice 5).
+#
+# This is the v2 packaged base YAML for OpenSpaceLoader. Operators
+# extend via `<project>/open_space_overlay.yaml`; do NOT edit this
+# file in-tree.
+#
+# Vocabularies (Layer 1, pinned in
+# `src/ghsci/loaders/taxonomies/open_space_vocab.py`):
+# - `function`   = UK Ordnance Survey Open Greenspace enum (10 classes)
+# - `pub_access` = USGS PAD-US Pub_Access enum (OA/RA/XA/UK)
+#
+# Cascade stages (each a Pydantic-validated, declarative rule):
+# - inclusion              : tag-based candidate selection
+# - hard_exclusion         : tag-based reject (military/private/etc)
+# - public_access_cascade  : tag-based pub_access classification
+# - water_subtraction      : ST_Difference of water-feature polygons
+# - linear_feature_filter  : drop accidentally-polygonized riverbanks
+# - attributes             : compute area_ha / roundness / water_feature
+# - clustering             : merge touching/adjacent polygons
+#
+# Each stage can be disabled per-kind via `enabled: false` in an
+# overlay. `stage_order` makes the pipeline order explicit; the v2
+# default puts attributes BEFORE clustering so a small public park
+# glued to a private golf course doesn't inherit the cluster's
+# pub_access flag (codex slice-5 review #5).
+
+schema_version: "1.0"
+taxonomy: os-open-greenspace + pad-us
+stage_order:
+  - inclusion
+  - hard_exclusion
+  - public_access_cascade
+  - water_subtraction
+  - linear_feature_filter
+  - attributes
+  - clustering
+
+kinds:
+  # ------------------------------------------------------------------
+  # Public parks & gardens — the WHO indicator's primary destination.
+  # ------------------------------------------------------------------
+  - id: public_park_or_garden
+    label: Public park or garden
+    inclusion:
+      type: or
+      clauses:
+        # `leisure=*` and `beach=*` are the classic OSM tags for
+        # "an outdoor recreational space"; both are presence-checks
+        # because leisure has many subvalues that should all qualify.
+        - {type: tag_present, key: leisure}
+        - {type: tag_present, key: beach}
+        # Squares (typically pedestrian) and pedestrian streets count
+        # as POS in the WHO definition.
+        - {type: tag_eq, key: place, value: square}
+        - {type: tag_eq, key: highway, value: pedestrian}
+
+    hard_exclusion:
+      type: or
+      clauses:
+        # Military / agricultural / forestry are explicitly out per
+        # the WHO Healthy Cities definition.
+        - {type: tag_present, key: military}
+        - {type: tag_present, key: agricultural}
+        - {type: tag_present, key: forestry}
+        # access tag explicitly closing the space to the public.
+        - {type: tag_in, key: access, values: [employee, "no", private, privates, staff]}
+        # landuse explicitly non-public.
+        - {type: tag_in, key: landuse, values: [military, industrial]}
+
+    public_access_cascade:
+      # Each rule REJECTS pub_access=OA (open) and downgrades to RA
+      # (restricted) or XA (closed). The default if no rule trips is
+      # OA. Adopted from PAD-US; partial NOT-IN list from legacy
+      # GHSCI v0 with a positive enum where possible.
+      open_access:
+        # All these MUST be true for pub_access=OA. Each is an
+        # individual filter — typed as `tag_not_in` so the YAML
+        # reads as "amenity must NOT be one of these institutional
+        # uses".
+        type: and
+        clauses:
+          - type: tag_not_in
+            key: amenity
+            values:
+              - aged_care
+              - allotments
+              - animal_boarding
+              - bank
+              - bar
+              - biergarten
+              - boatyard
+              - carpark
+              - casino
+              - childcare
+              - church
+              - club
+              - club_house
+              - college
+              - conference_centre
+              - embassy
+              - fast_food
+              - garden_centre
+              - grave_yard
+              - gym
+              - hospital
+              - kindergarten
+              - monastery
+              - motel
+              - nursing_home
+              - parking
+              - parking_space
+              - prison
+              - retirement
+              - retirement_home
+              - retirement_village
+              - school
+              - scout_hut
+              - university
+          - type: tag_not_in
+            key: leisure
+            values:
+              - garden
+              - golf_course
+              - horse_riding
+              - pitch
+              - racetrack
+              - sports_centre
+              - sports_club
+              - stadium
+              - summer_camp
+          - type: tag_not_in
+            key: tourism
+            values:
+              - alpine_hut
+              - apartment
+              - aquarium
+              - bed_and_breakfast
+              - caravan_site
+              - chalet
+              - gallery
+              - guest_house
+              - hostel
+              - hotel
+              - information
+              - motel
+              - museum
+              - theme_park
+              - zoo
+          - type: tag_not_in
+            key: garden:type
+            values: [residential, residental, private, commercial, pub, school, roof_garden]
+          - type: tag_not_in
+            key: building
+            values: ["yes"]
+
+      restricted_access:
+        # Tags that imply "open with conditions" — daylight-only,
+        # entrance fee, members. Trips to pub_access=RA when
+        # open_access also fails its positive test.
+        type: or
+        clauses:
+          - type: tag_in
+            key: access
+            values: [permissive, customers]
+          - type: tag_in
+            key: leisure
+            values: [garden]
+          - type: tag_present
+            key: fee
+      # Fallback when neither open_access nor restricted_access matches: pub_access=XA.
+
+    water_subtraction:
+      # ST_Difference each candidate polygon with the union of these
+      # water-feature sub-polygons. A 3-ha park containing a 2-ha
+      # lake should report area_ha=1.0 for the WHO ≥1.5-ha gate.
+      tags:
+        natural: [bay, coastline, glacier, hot_spring, lake, marsh, oasis,
+                  peninsula, pond, river, riverbank, riverbed, shoal, spring,
+                  strait, stream, swamp, water, waterfall, waterhole, wetland]
+        landuse: [reservoir, basin, salt_pond]
+        leisure: [swimming_pool, water_park]
+
+    linear_feature_filter:
+      # Drop polygons that are long+thin AND tagged as a linear water
+      # feature — these are accidentally-polygonized riverbanks that
+      # shouldn't be "parks". GHSCI-specific heuristic; threshold
+      # values from Higgs et al. 2019.
+      area_ha_threshold: 0.5
+      roundness_threshold: 0.25
+      tags:
+        type: or
+        clauses:
+          - type: tag_in
+            key: waterway
+            values: [river, riverbank, riverbed, stream, ditch, drain, canal,
+                     rapids, drystream, brook, derelict_canal]
+          - type: tag_in
+            key: natural
+            values: [strait, fairway]
+
+    attributes:
+      compute:
+        - area_ha
+        - roundness
+        - min_bounding_circle_area
+        - water_feature_flag
+
+    clustering:
+      # Merge polygons that share a boundary or overlap. v2 default
+      # ONLY clusters polygons of the same pub_access — see codex
+      # review #5 (avoid private-glued-to-public elevation).
+      method: cluster_within
+      eps_m: 0.0          # touching/overlapping only
+      group_by: [pub_access]
+
+  # ------------------------------------------------------------------
+  # Other OS Open Greenspace classes (operators uncomment / extend
+  # via overlay; v1 OpenSpaceLoader ships only `public_park_or_garden`
+  # active by default).
+  # ------------------------------------------------------------------
+
+  # - id: play_space
+  # - id: playing_field
+  # - id: cemetery
+  # - id: allotments_or_community_growing_spaces
+  # - id: golf_course
+  # - id: other_sports_facility
+  # - id: tennis_court
+  # - id: bowling_green
+  # - id: religious_grounds
