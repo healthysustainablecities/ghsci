@@ -598,7 +598,7 @@ What this example demonstrates:
 - Quality semantics surfacing through `confidence` (count of contributing children) and `quality_flag = "low_coverage"` (controlled vocabulary from `06_CANONICAL_DATA_MODEL.md`).
 - Caching: changing the relationship state (e.g. a new sample-point loader run) automatically invalidates this indicator's `input_fingerprint` because relationships flow through repository reads — no special handling required.
 
-The same `grouped_by` pattern produces every other grid-cell aggregation in the reference catalog (`local_nh_population_density`, `local_nh_intersection_density`, `local_daily_living`, `local_walkability`) and every city-grain aggregation (with `grouped_by="region"` instead of `grouped_by="grid_cell"`).
+The same `grouped_by` pattern produces every grouped grid-cell aggregation in the reference catalog (`local_daily_living`, `local_walkability`, etc.) and every city-grain aggregation (with `grouped_by="region"` instead of `grouped_by="grid_cell"` — both resolve via direct parent relationships, not transitive closure). The two grid-cell direct densities `local_nh_population_density` and `local_nh_intersection_density` are different: they are pass-through `computation_kind="direct"` indicators reading observations on the grid_cell directly (Family 2-gc in `11_INDICATOR_CATALOG.md`), not `grouped_by` aggregations.
 
 ## Authoring checklist
 

@@ -3,13 +3,13 @@
 **Goal.** Land the indicator subsystem against the M7-M9 curated
 features. Two new loaders (`SamplePointLoader`,
 `AccessibilityLoader`) produce the per-sample-point observations
-that the 23 indicators in
+that the 25 indicators in
 [`11_INDICATOR_CATALOG.md`](11_INDICATOR_CATALOG.md) read.
 
 **Scale honestly.** Legacy v0 was ~954 LOC across 4 files
 (`setup_sp.py` 542 + `_07_*` 221 + `_11_*` 359 + `_12_*` 374,
 already-counted overlaps elided). v2 lands in ~800 LOC of loader
-code + ~300 LOC of indicator decorators (5-20 LOC each × 23
+code + ~300 LOC of indicator decorators (5-20 LOC each × 25
 indicators) + ~150 LOC of bundled reference data. The framework's
 planner/worker (M5/M6) absorbs the legacy aggregation boilerplate.
 
@@ -22,8 +22,15 @@ independently shippable and codex-reviewed:
 
 **Scope.** Generate evenly-spaced sample points along the
 pedestrian network and write spatial_containment relationships
-into `feature_relationship` (so the closure walk for indicator
-families 4-5 sees `region → grid_cell → sample_point`).
+into `feature_relationship` (each row stored as
+`parent_feature_id=grid_cell, child_feature_id=sample_point`).
+Family 4 then reads these rows via `child_type_slug='sample_point'`
+and groups by `parent_feature_id` (the grid_cell). Family 5
+reads the GridLoader-emitted rows
+`(parent_feature_id=region, child_feature_id=grid_cell)` the
+same way. Closure maintenance still backs the data model in
+case a future v1.x indicator needs the transitive walk; no v1
+indicator does.
 
 - Derived loader, upstream `["region", "network", "grid_cells"]`.
 - Reads the network graph from the upstream `network` sentinel's
@@ -42,8 +49,10 @@ Files:
 
 Acceptance: Tier 2 unit (synthetic 4-edge graph + 1 grid cell →
 expected sample point count + containment count). Tier 3 contract
-(round-trip both backends; closure walk reaches sample_point from
-region).
+(round-trip both backends; closure-table query reaches
+sample_point from region — verifying the closure is still
+maintained correctly even though no v1 indicator uses the
+transitive walk).
 
 ### Slice 10.2 — `AccessibilityLoader` part 1: distances
 
@@ -99,32 +108,44 @@ Acceptance: Tier 2 unit (4-cell synthetic grid with known
 population, ground-truth pop density per sample point). Tier 3
 end-to-end on both backends.
 
-### Slice 10.4 — 23 indicators (Families 1-5)
+### Slice 10.4 — 25 indicators (Families 1-5 + Family 2-gc)
 
 **Scope.** Author every catalog indicator as a decorated function.
+Per `11_INDICATOR_CATALOG.md` (current roster) and
+`M10_INDICATOR_DESIGN.md` (kernel-pattern decomposition):
 
 - **Family 1 (8)**: each is ~10 LOC — read one observation, run
   the soft-threshold formula, emit one indicator_result per
   sample_point. Shared `AccessScoreParams` Pydantic model.
-- **Family 2 (2)**: pass-through observation reads. ~5 LOC each.
+- **Family 2 (2)**: pass-through sample-point density observations.
+  ~5 LOC each.
+- **Family 2-gc (2)**: pass-through grid-cell direct densities
+  (`local_nh_population_density`, `local_nh_intersection_density`)
+  read by Family 5.3/5.4. Same `passthrough_obs` helper as
+  Family 2 (the helper is grain-agnostic). ~5 LOC each.
 - **Family 3 (3)**: composite indicators reading other indicators'
   results. `daily_living` is a weighted mean (4 inputs);
   `walkability_index` is a z-score sum against the
   reference_benchmark observation (slice 10.5 lands the benchmark).
   `pt_any_score` is element-wise max of two upstreams.
 - **Family 4 (5)**: grid-cell aggregations via
-  `grouped_by="grid_cell"`. ~10 LOC each — kernel just calls
-  `mean()` on the grouped results dict.
+  `grouped_by="grid_cell"` (direct parent relationship — depth=1).
+  ~10 LOC each — kernel just calls `mean()` on the grouped
+  results dict.
 - **Family 5 (5)**: city-grain population-weighted aggregations
-  via `grouped_by="region"` (closure walk). Kernel zips the
-  cell_value + cell_population aligned dicts and computes
-  `sum(v*w)/sum(w)`. ~15 LOC each.
+  via `grouped_by="region"` — also a **direct parent
+  relationship** because `grid_cell.parent_type_slug='region'`,
+  NOT a closure walk. Kernel zips the cell_value + cell_population
+  aligned dicts and computes `sum(v*w)/sum(w)`. ~15 LOC each.
 
 Files:
+- `src/ghsci/indicators/builtins/_kernels.py` (shared helpers)
+- `src/ghsci/indicators/builtins/_params.py` (shared Pydantic param models)
 - `src/ghsci/indicators/builtins/access_scores.py` (Family 1)
-- `src/ghsci/indicators/builtins/density.py` (Family 2)
+- `src/ghsci/indicators/builtins/density.py` (Family 2 + Family 2-gc — 4 pass-through declarations total)
 - `src/ghsci/indicators/builtins/composites.py` (Family 3)
-- `src/ghsci/indicators/builtins/aggregations.py` (Families 4+5)
+- `src/ghsci/indicators/builtins/grid_aggregations.py` (Family 4)
+- `src/ghsci/indicators/builtins/city_aggregations.py` (Family 5)
 - `tests/unit/test_indicator_kernels.py` (one test per indicator)
 - `tests/contract/test_indicator_pipeline_contract.py`
   (full chain end-to-end)

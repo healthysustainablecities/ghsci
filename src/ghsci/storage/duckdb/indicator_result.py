@@ -295,6 +295,30 @@ class DuckdbIndicatorResultRepository:
             ).fetchone()
         return _set_from_row(row) if row is not None else None
 
+    def find_current_succeeded_result_set(
+        self,
+        *,
+        indicator_slug: str,
+        scenario_id: ScenarioId | None,
+    ) -> IndicatorResultSetRow | None:
+        if scenario_id is None:
+            row = self._con.execute(
+                f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
+                "WHERE indicator_slug = ? AND scenario_id IS NULL "
+                "AND status = 'succeeded' "
+                "ORDER BY completed_at DESC NULLS LAST LIMIT 1",
+                [indicator_slug],
+            ).fetchone()
+        else:
+            row = self._con.execute(
+                f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
+                "WHERE indicator_slug = ? AND scenario_id = ? "
+                "AND status = 'succeeded' "
+                "ORDER BY completed_at DESC NULLS LAST LIMIT 1",
+                [indicator_slug, str(scenario_id)],
+            ).fetchone()
+        return _set_from_row(row) if row is not None else None
+
     def list_results(
         self,
         result_set_id: IndicatorResultSetId,

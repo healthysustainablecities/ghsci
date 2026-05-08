@@ -2,14 +2,14 @@
 
 Per CLAUDE.md "Per-milestone legacy audit" rule. M10 ships the
 indicator subsystem against the M7-M9 curated features:
-SamplePointLoader, AccessibilityLoader, and the 23 indicators in
+SamplePointLoader, AccessibilityLoader, and the 25 indicators in
 [`11_INDICATOR_CATALOG.md`](11_INDICATOR_CATALOG.md).
 
 **Reference repo:** https://github.com/healthysustainablecities/global-indicators (legacy v0).
 
 This is a **concept inventory**, not a file-by-file copy. The v2
 architecture splits the legacy ~954 LOC across three files into
-two new loaders (in `loaders/builtins/`) plus 23 declarative
+two new loaders (in `loaders/builtins/`) plus 25 declarative
 `@indicator`-decorated functions (mostly 5-20 LOC each).
 
 ## Legacy v0 surface
@@ -36,10 +36,16 @@ pedestrian network's edges and emits sample points at every
 - Walks each edge geometry; emits a `sample_point` feature every
   `interval_m` (default 30) along.
 - Emits `feature_relationship_kind="spatial_containment"` rows
-  `grid_cell → sample_point` (point_in_polygon test).
-- Closure table `region → grid_cell → sample_point` is then
-  walkable, which is what indicator-Family-5 grouped_by="region"
-  closure walks rely on.
+  with `parent_feature_id=grid_cell, child_feature_id=sample_point`
+  (point_in_polygon test).
+- These rows (plus the GridLoader-emitted
+  `parent_feature_id=region, child_feature_id=grid_cell` rows)
+  are what indicator Families 4-5 read for `grouped_by`
+  resolution — both lookups are `child_type_slug=...`-filtered
+  reads grouped by `parent_feature_id` (depth=1, direct parent;
+  not transitive closure). The closure table is still
+  maintained on top of them but no v1 indicator currently
+  consumes the transitive walk.
 
 Default 30 m matches GHSCI v0 + Higgs et al. 2019. Operators on
 high-resolution work (campus accessibility, kerb-level analysis)
@@ -148,11 +154,16 @@ keyed `walkability_z_reference` carrying mean/sd per component.
 For city-grain, population-weighted using grid-cell
 `population_total_<year>`.
 
-**v2 mapping**: 5 grid-cell + 5 city-grain indicator decorators.
-The `grouped_by="grid_cell"` kwarg on the indicator's input lets the
-worker resolve the closure walk + hand the kernel
-`dict[group_id, list[ResultRow]]`. The 374 LOC of legacy aggregation
-boilerplate disappears — the framework owns it.
+**v2 mapping**: 5 grid-cell + 5 city-grain indicator decorators
+(plus 2 grid-cell direct pass-throughs in Family 2-gc, read by
+Family 5.3/5.4). The `grouped_by="grid_cell"` (Family 4) and
+`grouped_by="region"` (Family 5) kwargs on the indicator's input
+let the worker resolve the **direct parent relationship** lookup
+(depth=1, not a transitive closure walk because both
+sample_point→grid_cell and grid_cell→region are direct parents)
+and hand the kernel `dict[group_id, list[ResultRow]]`. The 374 LOC
+of legacy aggregation boilerplate disappears — the framework
+owns it.
 
 ## Reference benchmark (z-score for walkability_index)
 
@@ -182,7 +193,7 @@ app catalog init (Layer A per `04_CONFIGURATION_MANAGEMENT.md`).
 
 - The 374 LOC of `_12_aggregation.py` collapses into 10
   decorator-driven kernels. The framework's planner + worker
-  (M5 + M6) handles the groupby + closure walk + result_set
+  (M5 + M6 + M10.4a) handles the direct parent-relationship lookup + groupby + result_set
   lifecycle.
 - The hardcoded 25-city benchmark dict moves to a queryable
   reference observation (operators can override per-project for

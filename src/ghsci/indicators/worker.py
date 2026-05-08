@@ -20,32 +20,44 @@ indicator request it:
 5. On any exception the result_set transitions to ``failed`` and the
    exception re-raises.
 
-Slice 6 ships the **direct-computation-kind** path end-to-end. It
-covers the minimum needed for ``population_per_sqkm``:
+Slice 6 covered the **direct-computation-kind** path end-to-end
+(``FeatureInput`` + ``ObservationInput`` only). M10.4a extends
+the worker to support every input kind required by Families
+3 + 4 + 5 of the indicator catalog:
 
-* ``FeatureInput`` and ``ObservationInput`` resolved through their
-  repositories.
-* Single-pass resolve → compute → write.
-* Simple SHA-256 fingerprint over (slug, version, parameters,
-  resolved input identities). The architecture's full fingerprint
-  composition (per ``06_CANONICAL_DATA_MODEL.md``
-  "input_fingerprint") includes lineage IDs and is a slice-7
-  refinement.
+* ``IndicatorResultInput`` resolution: looks up the most recent
+  ``succeeded`` result_set for the dependency slug + scenario via
+  ``IndicatorResultRepository.find_current_succeeded_result_set``,
+  then reads its rows via ``list_results``. The upstream
+  ``result_set_id`` and ``input_fingerprint`` flow into the
+  downstream's fingerprint payload — recomputing an upstream
+  forces a downstream recompute (no slug-only staleness).
+* ``grouped_by`` direct: when an input declares
+  ``grouped_by=<parent_feature_type_slug>`` and the child's
+  ``feature_type.parent_type_slug`` matches, the worker does a
+  single batch read via
+  ``FeatureRelationshipRepository.list_relationships_by_kind``
+  and groups rows by ``parent_feature_id``. The kernel receives
+  ``dict[parent_id, list[row]]`` instead of a flat list.
+* Relationship lineage in the fingerprint: for grouped inputs,
+  the relationship row identity tuples are part of the
+  fingerprint payload, so a scenario overlay that changes only
+  containment forces a recompute.
 
-Deferred (per architecture but out of slice-6 scope):
+Still deferred:
 
-* ``IndicatorResultInput`` resolution (composite kind).
-* ``AssetInput`` resolution (would need ``FileAssetRepository``
-  read).
+* ``AssetInput`` / ``ParameterInput`` resolution.
+* Transitive (closure-walk) ``grouped_by`` — implemented for
+  spec coverage but no v1 indicator uses it.
 * Cancellation + OpenLineage emission.
 * Materialization triggers.
-* ``grouped_by`` resolution (cross-grain aggregation).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -57,6 +69,7 @@ from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import (
     FeatureInput,
     IndicatorContext,
+    IndicatorResultInput,
     IndicatorResultRow,
     ObservationInput,
 )
@@ -73,6 +86,29 @@ from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultRow as PersistedIndicatorResultRow,
 )
 from ghsci.storage.interfaces.observation import ValueType
+
+
+@dataclass(frozen=True)
+class _ResolvedInput:
+    """Internal worker shape: resolved input rows + sidecar lineage.
+
+    ``data`` is what the kernel sees (a flat ``list[Row]`` for
+    non-grouped inputs, or a ``dict[parent_feature_id, list[Row]]``
+    for ``grouped_by``).
+
+    ``relationships`` carries the relationship rows used to build
+    the grouping; included in the fingerprint payload so a scenario
+    that mutates only containment forces a recompute.
+
+    ``upstream_result_set`` carries the upstream's result_set row
+    (for ``IndicatorResultInput`` only) so its
+    ``id``/``input_fingerprint`` flow into the downstream
+    fingerprint.
+    """
+
+    data: Any
+    relationships: list[Any] = field(default_factory=list)
+    upstream_result_set: Any | None = None
 
 
 class IndicatorWorkerError(RuntimeError):
@@ -163,7 +199,10 @@ class IndicatorWorker:
 
         try:
             ctx = self._build_context(spec, rs.id, scenario_id)
-            kernel_rows = list(kernel(ctx, resolved_inputs, params))
+            kernel_inputs = {
+                alias: resolved.data for alias, resolved in resolved_inputs.items()
+            }
+            kernel_rows = list(kernel(ctx, kernel_inputs, params))
             persisted_rows = self._to_persisted_rows(spec, rs.id, kernel_rows)
             self._backend.indicator_result.write_indicator_results(
                 rs.id, persisted_rows
@@ -201,65 +240,239 @@ class IndicatorWorker:
 
     def _resolve_inputs(
         self, spec: IndicatorSpec, *, scenario_id: ScenarioId | None
-    ) -> dict[str, list[Any]]:
+    ) -> dict[str, _ResolvedInput]:
         """Resolve every declared input through the project backend's
-        repository ports. Returns a dict keyed by alias; each value
-        is the list of resolved rows."""
-        out: dict[str, list[Any]] = {}
+        repository ports.
+
+        Returns a dict keyed by alias. For non-grouped inputs the
+        ``_ResolvedInput.data`` is a flat ``list[Row]``. For
+        ``grouped_by`` inputs the worker walks
+        ``feature_relationship`` (direct parent lookup, depth=1)
+        and ``data`` becomes ``dict[parent_feature_id, list[Row]]``.
+        Sidecar fields capture the relationship rows + upstream
+        result_set so the fingerprint reflects them.
+        """
+        out: dict[str, _ResolvedInput] = {}
         for alias, input_obj in spec.inputs.items():
             if isinstance(input_obj, FeatureInput):
-                out[alias] = self._backend.feature.list_current_features(
+                rows = self._backend.feature.list_current_features(
                     feature_type_slug=input_obj.feature_type_slug,
                     scenario_id=scenario_id,
                 )
+                child_type_slug = input_obj.feature_type_slug
+                upstream_rs = None
             elif isinstance(input_obj, ObservationInput):
                 if input_obj.feature_type_slug is None:
                     raise IndicatorWorkerError(
                         f"ObservationInput {alias!r} on indicator "
-                        f"{spec.slug!r} requires feature_type_slug "
-                        "(slice 6 doesn't yet support attribute-only "
-                        "scoping)"
+                        f"{spec.slug!r} requires feature_type_slug"
                     )
-                out[alias] = self._backend.observation.list_current_observations(
+                rows = self._backend.observation.list_current_observations(
                     attribute_key=input_obj.attribute_key,
                     feature_type_slug=input_obj.feature_type_slug,
                     scenario_id=scenario_id,
                 )
+                child_type_slug = input_obj.feature_type_slug
+                upstream_rs = None
+            elif isinstance(input_obj, IndicatorResultInput):
+                upstream_rs = (
+                    self._backend.indicator_result.find_current_succeeded_result_set(
+                        indicator_slug=input_obj.dependency_indicator_slug,
+                        scenario_id=scenario_id,
+                    )
+                )
+                if upstream_rs is None:
+                    raise IndicatorWorkerError(
+                        f"IndicatorResultInput {alias!r} on indicator "
+                        f"{spec.slug!r}: no succeeded result_set found "
+                        f"for dependency {input_obj.dependency_indicator_slug!r} "
+                        f"under scenario {scenario_id}"
+                    )
+                rows = self._backend.indicator_result.list_results(upstream_rs.id)
+                # Child type comes from the upstream indicator's result_grain;
+                # we don't need it unless grouped_by is set, since the
+                # relationship lookup needs the child_type_slug.
+                child_type_slug = self._lookup_indicator_result_grain(
+                    input_obj.dependency_indicator_slug
+                )
             else:
-                # IndicatorResultInput / AssetInput / ParameterInput
-                # land in slice 7+; the planner-time validation
-                # surface (sync-time) catches this if a builtin
-                # uses them prematurely.
                 raise IndicatorWorkerError(
                     f"input {alias!r} on indicator {spec.slug!r} has "
                     f"input_kind={input_obj.input_kind!r} which is "
-                    "not yet supported by the slice-6 worker"
+                    "not yet supported by the worker (AssetInput / "
+                    "ParameterInput land in a later slice)"
+                )
+
+            # Apply grouping if declared. Validation of the
+            # parent-type contract runs unconditionally so that a
+            # transitive (cross-grain) request fails loudly even
+            # when the upstream has zero rows.
+            if input_obj.grouped_by is not None:
+                self._validate_direct_grouping(
+                    alias=alias,
+                    indicator_slug=spec.slug,
+                    child_type_slug=child_type_slug,
+                    parent_type_slug=input_obj.grouped_by,
+                )
+                grouped, relationships = self._group_rows_by_parent(
+                    rows,
+                    child_type_slug=child_type_slug,
+                    parent_type_slug=input_obj.grouped_by,
+                    scenario_id=scenario_id,
+                )
+                out[alias] = _ResolvedInput(
+                    data=grouped,
+                    relationships=relationships,
+                    upstream_result_set=upstream_rs,
+                )
+            else:
+                out[alias] = _ResolvedInput(
+                    data=rows,
+                    relationships=[],
+                    upstream_result_set=upstream_rs,
                 )
         return out
+
+    def _lookup_indicator_result_grain(self, slug: str) -> str:
+        """Return the ``result_grain`` (which is the child feature_type_slug
+        for ``grouped_by`` purposes) of a registered indicator."""
+        upstream_kernel = self._registry.get(slug)
+        upstream_spec: IndicatorSpec = (
+            upstream_kernel.__indicator_spec__  # type: ignore[attr-defined]
+        )
+        return upstream_spec.result_grain
+
+    def _validate_direct_grouping(
+        self,
+        *,
+        alias: str,
+        indicator_slug: str,
+        child_type_slug: str,
+        parent_type_slug: str,
+    ) -> None:
+        """Verify the requested ``parent_type_slug`` is the child's
+        declared direct parent (``feature_type.parent_type_slug``).
+
+        Transitive grouping is rejected here because no v1 indicator
+        needs it (the closure-walk primitive is documented for spec
+        coverage but not yet wired into the worker).
+        """
+        try:
+            child_type_row = self._backend.feature_type.get_by_slug(child_type_slug)
+        except Exception as exc:
+            raise IndicatorWorkerError(
+                f"input {alias!r} on indicator {indicator_slug!r}: "
+                f"grouped_by={parent_type_slug!r} on child type "
+                f"{child_type_slug!r}: failed to resolve child "
+                f"feature_type: {exc}"
+            ) from exc
+        if child_type_row.parent_type_slug != parent_type_slug:
+            raise IndicatorWorkerError(
+                f"input {alias!r} on indicator {indicator_slug!r}: "
+                f"grouped_by={parent_type_slug!r} is not the direct "
+                f"parent of child type {child_type_slug!r} "
+                f"(declared parent is "
+                f"{child_type_row.parent_type_slug!r}). Transitive "
+                "(closure-walk) grouping is not supported by the "
+                "current worker."
+            )
+
+    def _group_rows_by_parent(
+        self,
+        rows: list[Any],
+        *,
+        child_type_slug: str,
+        parent_type_slug: str,
+        scenario_id: ScenarioId | None,
+    ) -> tuple[dict[Any, list[Any]], list[Any]]:
+        """Direct parent-relationship lookup (depth=1).
+
+        Reads every current ``spatial_containment`` row for the given
+        child type and **filters to only those whose
+        ``parent_feature_id`` belongs to a feature of the requested
+        ``parent_type_slug``** — defense against malformed scenario
+        overlays or loader bugs that emit cross-grain containment.
+
+        Returns ``(grouped_dict, relationships_used)`` where
+        ``relationships_used`` is the post-filter list (so the
+        fingerprint reflects only relationships that actually
+        contributed to grouping). Caller must already have validated
+        the direct-parent contract via
+        ``_validate_direct_grouping``.
+        """
+        relationships = self._backend.feature_relationship.list_relationships_by_kind(
+            relationship_kind="spatial_containment",
+            child_type_slug=child_type_slug,
+            scenario_id=scenario_id,
+        )
+
+        # Defense: drop relationships whose parent is NOT a current
+        # feature of the requested type. v1 schema invariants make
+        # this case impossible in well-formed data, but a malformed
+        # scenario overlay could otherwise leak through silently.
+        valid_parent_ids = {
+            f.id
+            for f in self._backend.feature.list_current_features(
+                feature_type_slug=parent_type_slug,
+                scenario_id=scenario_id,
+            )
+        }
+        valid_relationships = [
+            r for r in relationships if r.parent_feature_id in valid_parent_ids
+        ]
+
+        parent_by_child: dict[Any, Any] = {
+            r.child_feature_id: r.parent_feature_id for r in valid_relationships
+        }
+        grouped: dict[Any, list[Any]] = {}
+        for row in rows:
+            child_id = self._row_feature_id(row)
+            if child_id is None:
+                continue
+            parent_id = parent_by_child.get(child_id)
+            if parent_id is None:
+                continue
+            grouped.setdefault(parent_id, []).append(row)
+        return grouped, valid_relationships
+
+    @staticmethod
+    def _row_feature_id(row: Any) -> Any | None:
+        """Read the row's ``feature_id`` (Observation / IndicatorResult)
+        or ``id`` (Feature). Used by the grouping path."""
+        return getattr(row, "feature_id", None) or getattr(row, "id", None)
 
     def _compute_fingerprint(
         self,
         spec: IndicatorSpec,
         params: dict[str, Any],
-        resolved_inputs: dict[str, list[Any]],
+        resolved_inputs: dict[str, _ResolvedInput],
         scenario_id: ScenarioId | None,
     ) -> str:
         """SHA-256 fingerprint per ``06_CANONICAL_DATA_MODEL.md``
-        "input_fingerprint":
+        "input_fingerprint".
 
         Composition (sorted, canonicalized JSON):
+
         1. ``slug`` + ``version``
         2. ``scenario_id`` (None for baseline)
         3. ``params`` (sorted-keys JSON)
-        4. Per input alias: sorted (row_id, ingestion_run_id) tuples
-           of every resolved row.
-
-        Including ``ingestion_run_id`` is the slice-7 upgrade — it
-        ensures a fresh ingestion that produces *the same* row ids
-        (same identity tuple) but a *different* lineage (different
-        run id) is detected as a different fingerprint. Without
-        lineage IDs, two GhsPopLoader runs with identical CSV
-        content but different ingestion_run rows would collide."""
+        4. Per input alias:
+           - **rows**: sorted ``(row_id, ingestion_run_id)`` tuples
+             of every resolved row.
+           - **relationships**: for grouped inputs, sorted
+             ``(relationship_id, derived_from_ingestion_run_id)``
+             tuples of every relationship row used for grouping —
+             so a scenario that mutates only containment forces a
+             recompute (per
+             ``10_INDICATOR_EXECUTION.md`` §"`grouped_by` resolution"
+             step 6).
+           - **upstream_result_set**: for ``IndicatorResultInput``,
+             the upstream's ``(result_set_id, input_fingerprint)``
+             pair — recomputing an upstream produces a new
+             result_set whose id (and probably fingerprint)
+             differs, so the downstream is automatically
+             invalidated.
+        """
         payload: dict[str, Any] = {
             "slug": spec.slug,
             "version": spec.version,
@@ -267,10 +480,47 @@ class IndicatorWorker:
             "params": params,
             "inputs": {},
         }
-        for alias, rows in resolved_inputs.items():
-            payload["inputs"][alias] = sorted(self._row_lineage_tuple(r) for r in rows)
+        for alias, resolved in resolved_inputs.items():
+            row_iter = self._iter_rows_for_fingerprint(resolved.data)
+            entry: dict[str, Any] = {
+                "rows": sorted(self._row_lineage_tuple(r) for r in row_iter),
+            }
+            if resolved.relationships:
+                entry["relationships"] = sorted(
+                    self._relationship_lineage_tuple(r) for r in resolved.relationships
+                )
+            if resolved.upstream_result_set is not None:
+                rs = resolved.upstream_result_set
+                entry["upstream_result_set"] = (
+                    str(rs.id),
+                    rs.input_fingerprint,
+                )
+            payload["inputs"][alias] = entry
         serialized = json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
         return hashlib.sha256(serialized).hexdigest()
+
+    @staticmethod
+    def _iter_rows_for_fingerprint(data: Any) -> Any:
+        """Flatten the kernel-facing input shape so the fingerprint
+        sees every row exactly once whether it came in as a flat
+        list or a grouped dict."""
+        if isinstance(data, dict):
+            for group_rows in data.values():
+                yield from group_rows
+        else:
+            yield from data
+
+    @staticmethod
+    def _relationship_lineage_tuple(rel: Any) -> tuple[str, str]:
+        """``(relationship_id, derived_from_ingestion_run_id)`` —
+        identity tuple for a ``RelationshipRow`` carrying lineage
+        for the fingerprint."""
+        rid = getattr(rel, "id", None)
+        run_id = getattr(rel, "derived_from_ingestion_run_id", None)
+        return (
+            str(rid) if rid is not None else "",
+            str(run_id) if run_id is not None else "",
+        )
 
     def _row_lineage_tuple(self, row: Any) -> tuple[str, str]:
         """``(row_id, ingestion_run_id)`` — the per-row identity

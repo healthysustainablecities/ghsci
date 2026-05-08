@@ -176,6 +176,26 @@ class InMemoryIndicatorResultRepository:
                 return r
         return None
 
+    def find_current_succeeded_result_set(
+        self,
+        *,
+        indicator_slug: str,
+        scenario_id: ScenarioId | None,
+    ) -> IndicatorResultSetRow | None:
+        candidates = [
+            r
+            for r in self._sets.values()
+            if r.indicator_slug == indicator_slug
+            and r.scenario_id == scenario_id
+            and r.status == "succeeded"
+        ]
+        if not candidates:
+            return None
+        return max(
+            candidates,
+            key=lambda r: r.completed_at or datetime.min.replace(tzinfo=UTC),
+        )
+
     def list_results(
         self,
         result_set_id: IndicatorResultSetId,
