@@ -1,35 +1,42 @@
 """``AccessibilityLoader`` — per-sample-point distance to nearest
-destination, computed via pandana's batch shortest-path engine
+destination, computed via rustworkx multi-source Dijkstra
 (M10 slice 10.2).
 
 Per ``docs/architecture/M10_PLAN.md`` slice 10.2: the heavyweight
-of the M10 plan. Replaces ~600 LOC of legacy custom dijkstra +
-join logic with a pandana-backed batch query.
+of the M10 plan. Replaces ~600 LOC of legacy custom per-sample
+dijkstra in a Python loop with a thin wrapper over rustworkx's
+batch shortest-path engine.
+
+**Engine choice (rustworkx)**: an earlier slice-10.2 draft used
+pandana, but pandana's parent org (UDST) has been in maintenance
+mode since 2021 — same status as the urbanaccess dep we already
+deleted in M9. ``rustworkx`` is the current industry-standard
+Python graph library: IBM Quantum group, Rust-backed, actively
+maintained, already in our M7 deps. Same algorithmic complexity
+as pandana (O((V+E) log V) per category) implemented via the
+standard "virtual super-source" pattern.
 
 **Workflow** (linear, no cascade):
 1. Load the pickled OSMnx graph from the upstream ``network`` sentinel.
-2. Build a ``pandana.Network`` from the graph's nodes + edges
-   (one C-level construction; subsequent queries are vectorized).
-3. Map each sample_point feature → nearest network node (pandana's
-   ``get_node_ids``).
+2. Build a ``rustworkx.PyGraph`` once from the graph's nodes +
+   edges; build a ``scipy.spatial.KDTree`` over node coordinates
+   for fast nearest-node lookups. Reused across all 8 categories.
+3. Map each sample_point feature → nearest network node via the
+   KDTree.
 4. For each destination category (from ``DESTINATION_CATEGORIES``
    below), filter the upstream destination features (POIs / open
-   spaces / pt_stops) by the category's criterion, register them
-   on the pandana network via ``set_pois``, then call
-   ``nearest_pois(distance=accessibility_distance, num_pois=1)``.
-5. Each query returns one row per network node with the distance
-   to its nearest registered POI; we propagate the value to the
-   sample_point through the precomputed sample → node mapping.
+   spaces / pt_stops) by the category's criterion, snap each
+   destination to its nearest network node, then run multi-source
+   Dijkstra: add a virtual super-source connected to every POI
+   node with zero-weight edges, run single-source Dijkstra from
+   the super-source with a ``max_distance`` cutoff, drop the
+   super-source from the result.
+5. Each query returns ``{node_idx: distance_to_nearest_POI_m}``;
+   we propagate to the sample_point through the precomputed
+   sample → node mapping.
 6. Emit one ``ObservationWrite`` per (sample_point, category) with
    ``attribute_key = "distance_to_nearest_{category}_m"`` and
    ``value_numeric = distance_m``.
-
-**Why pandana** (per the user-approved direction): the legacy v0
-ran per-sample-point dijkstra in a Python loop. pandana does the
-same shortest-path math but ~100× faster: one C-level batch call
-per category, vectorized over the entire network. Industry standard
-for this exact workload (Conveyal R5, OpenTripPlanner Analyst,
-UDST's own urbanaccess).
 
 **Output**: only observations (no new feature emissions). The 8
 emitted observation keys feed directly into the Family-1 and
@@ -37,12 +44,11 @@ Family-2 indicator decorators in slice 10.4. Slice 10.3 (this
 loader's part 2) adds two more density observations
 (population_within_1000m, intersection_density_within_1000m).
 
-**No null observations on out-of-reach destinations**: pandana
-returns ``+inf`` when no POI is within ``max_distance``; we emit
-the observation with ``value_numeric=None`` + ``quality_flag="missing"``
-in that case so indicators can score 0 (legacy v0 used the same
-convention; matches the soft-threshold formula's "score → 0 as
-distance → ∞" asymptote).
+**Null observations on out-of-reach destinations**: rustworkx
+omits unreachable nodes from its result; we emit the observation
+with ``value_numeric=None`` + ``quality_flag="null"`` in that
+case so indicators score 0 (matches the soft-threshold formula's
+"score → 0 as distance → ∞" asymptote).
 """
 
 from __future__ import annotations
@@ -250,15 +256,16 @@ class AccessibilityLoader:
         if not sample_points:
             return CuratedWriteBatch()
 
-        # Build pandana.Network — one C-level construction; all
-        # subsequent category queries are vectorized over it.
-        pdna_net = self._build_pandana_network(graph)
+        # Build the rustworkx graph + KDTree once; reuse across
+        # all 8 categories. The mutate-restore super-source pattern
+        # in _batch_nearest_distance keeps the graph clean between
+        # categories, so this is a single allocation.
+        rx_graph, _coords, kdtree = self._build_rx_network(graph)
 
-        # Map each sample_point feature → nearest network node id.
-        # pandana's get_node_ids takes (x, y) Series; we feed
-        # sample-point centroid coordinates in the network's CRS.
+        # Map each sample_point → nearest rustworkx node index via
+        # the KDTree. Done once; reused across all categories.
         network_crs = self._network_crs(graph)
-        sp_node_ids = self._map_sample_points_to_nodes(pdna_net, sample_points)
+        sp_node_ids = self._map_sample_points_to_nodes(kdtree, sample_points)
 
         # Group destinations by upstream_role so we filter from each
         # role's `applied['features']` once, then partition by
@@ -292,11 +299,11 @@ class AccessibilityLoader:
                     )
                 continue
 
-            # Run pandana batch query for this category.
+            # Run rustworkx multi-source Dijkstra for this category.
             distances = self._batch_nearest_distance(
-                pdna_net=pdna_net,
+                rx_graph=rx_graph,
+                kdtree=kdtree,
                 destinations=destinations,
-                category_label=dest.attribute_key,
                 max_distance_m=params.accessibility_distance_m,
             )
             # `distances` is a dict[node_id → distance_m]; map back
@@ -366,34 +373,52 @@ class AccessibilityLoader:
             return "EPSG:3857"
         return str(crs) if not isinstance(crs, str) else crs
 
-    def _build_pandana_network(self, graph: Any) -> Any:
-        """Convert the OSMnx-style MultiDiGraph into a
-        ``pandana.Network``. pandana wants flat numpy/pandas arrays
-        of node coordinates + edge endpoints + edge weights; the
-        MultiDiGraph carries everything we need."""
-        import pandana
-        import pandas as pd
+    def _build_rx_network(self, graph: Any) -> tuple[Any, Any, Any]:
+        """Convert the OSMnx MultiDiGraph into a
+        ``rustworkx.PyGraph`` plus a KDTree over node coordinates
+        for nearest-node lookup. Returns ``(rx_graph, node_coords,
+        kdtree)`` where ``node_coords[i]`` is the (x, y) tuple of
+        the rustworkx node at index ``i``.
 
-        node_data = []
+        The PyGraph is undirected — pedestrian network distances
+        are symmetric, and matches ``twoway=True`` we used in the
+        pandana version. Edge weights are the OSMnx ``length``
+        attribute (metres in the network's metric CRS); fall back
+        to straight-line distance if missing."""
+        import numpy as np
+        import rustworkx as rx
+        from scipy.spatial import KDTree
+
+        rx_graph = rx.PyGraph(multigraph=False)
+        # Map original osmnx node id → rustworkx node index.
+        nid_to_idx: dict[Any, int] = {}
+        coords: list[tuple[float, float]] = []
         for nid, data in graph.nodes(data=True):
-            node_data.append((nid, data["x"], data["y"]))
-        nodes_df = pd.DataFrame(node_data, columns=["node_id", "x", "y"])
-        nodes_df = nodes_df.set_index("node_id")
+            idx = rx_graph.add_node({"osmnx_id": nid})
+            nid_to_idx[nid] = idx
+            coords.append((data["x"], data["y"]))
 
-        edge_data = []
+        # Add edges. PyGraph.add_edge with multigraph=False
+        # auto-deduplicates (or raises); we fold parallel edges
+        # by keeping the shortest length, which is the legacy
+        # convention (a pedestrian wouldn't pick a longer parallel).
+        edge_min_len: dict[tuple[int, int], float] = {}
         for u, v, data in graph.edges(data=True):
+            ui = nid_to_idx[u]
+            vi = nid_to_idx[v]
+            if ui == vi:
+                continue
+            key = (min(ui, vi), max(ui, vi))
             length = float(data.get("length", 0.0)) or self._edge_length(graph, u, v)
-            edge_data.append((u, v, length))
-        edges_df = pd.DataFrame(edge_data, columns=["from", "to", "weight"])
+            cur = edge_min_len.get(key)
+            if cur is None or length < cur:
+                edge_min_len[key] = length
+        for (a, b), length in edge_min_len.items():
+            rx_graph.add_edge(a, b, length)
 
-        return pandana.Network(
-            nodes_df["x"],
-            nodes_df["y"],
-            edges_df["from"],
-            edges_df["to"],
-            edges_df[["weight"]],
-            twoway=True,
-        )
+        coords_arr = np.array(coords, dtype=float)
+        kdtree = KDTree(coords_arr) if len(coords_arr) > 0 else None
+        return rx_graph, coords_arr, kdtree
 
     def _edge_length(self, graph: Any, u: Any, v: Any) -> float:
         """Fallback length: straight-line distance between node
@@ -404,22 +429,35 @@ class AccessibilityLoader:
         v_data = graph.nodes[v]
         return math.hypot(u_data["x"] - v_data["x"], u_data["y"] - v_data["y"])
 
+    def _snap_points_to_nodes(
+        self,
+        kdtree: Any,
+        points: list[shapely.geometry.Point],
+    ) -> list[int]:
+        """Snap each point to the nearest network-node index via
+        the KDTree built alongside the rustworkx graph. Returns a
+        list of rustworkx node indices, one per input point.
+        ``[]`` when the network is empty (no nodes)."""
+        if kdtree is None or not points:
+            return []
+        import numpy as np
+
+        coords = np.array([(p.x, p.y) for p in points], dtype=float)
+        _, indices = kdtree.query(coords, k=1)
+        return [int(i) for i in np.atleast_1d(indices)]
+
     def _map_sample_points_to_nodes(
         self,
-        pdna_net: Any,
+        kdtree: Any,
         sample_points: list[tuple[Any, shapely.geometry.Point]],
-    ) -> list[tuple[Any, Any]]:
-        """Use pandana's ``get_node_ids`` to find the nearest
-        network node for each sample point. Returns a list of
-        ``(sample_point_id, node_id)`` pairs preserving order."""
-        import pandas as pd
-
-        xs = pd.Series([pt.x for _, pt in sample_points])
-        ys = pd.Series([pt.y for _, pt in sample_points])
-        node_ids = pdna_net.get_node_ids(xs, ys)
+    ) -> list[tuple[Any, int]]:
+        """Snap each sample point to its nearest network-node index.
+        Returns ``[(sample_point_id, rx_node_idx), …]`` preserving
+        the input order so downstream observation emission can
+        zip-iterate."""
+        idxs = self._snap_points_to_nodes(kdtree, [pt for _, pt in sample_points])
         return [
-            (sp_id, int(node_ids.iloc[i]))
-            for i, (sp_id, _pt) in enumerate(sample_points)
+            (sp_id, idx) for (sp_id, _pt), idx in zip(sample_points, idxs, strict=False)
         ]
 
     def _filter_destinations(
@@ -477,37 +515,56 @@ class AccessibilityLoader:
     def _batch_nearest_distance(
         self,
         *,
-        pdna_net: Any,
+        rx_graph: Any,
+        kdtree: Any,
         destinations: list[shapely.geometry.Point],
-        category_label: str,
         max_distance_m: float,
     ) -> dict[int, float]:
-        """One pandana batch call per category. Returns
-        ``{node_id: distance_m}`` for every node in the network
-        that has a registered POI within ``max_distance_m``."""
-        import pandas as pd
+        """Multi-source Dijkstra from POI-snapped network nodes.
+        Returns ``{node_idx: distance_to_nearest_POI_m}`` for every
+        node within ``max_distance_m`` of any POI.
 
-        # Register POIs onto pandana network.
-        xs = pd.Series([p.x for p in destinations])
-        ys = pd.Series([p.y for p in destinations])
-        pdna_net.set_pois(
-            category=category_label,
-            maxdist=max_distance_m,
-            maxitems=1,
-            x_col=xs,
-            y_col=ys,
-        )
+        Implementation uses the standard "virtual super-source"
+        pattern: add a temporary node connected to every POI node
+        with zero-weight edges, run single-source Dijkstra from
+        that super-source, drop the super-source from the result.
+        Distance from super-source to any node = distance from
+        nearest POI to that node (because the super-source's
+        cheapest path always traverses one zero-weight edge).
+        Matches the algorithm pandana / R5 / OpenTripPlanner all
+        use under the hood; equivalent O((V+E) log V) complexity."""
+        import rustworkx as rx
 
-        # Batch nearest-POI query.
-        result = pdna_net.nearest_pois(
-            distance=max_distance_m,
-            category=category_label,
-            num_pois=1,
-        )
-        # `result` is a DataFrame indexed by node_id with columns
-        # being the rank (1-num_pois). Take the rank-1 column.
-        col = result.columns[0]
-        return {int(idx): float(d) for idx, d in result[col].items()}
+        # Snap each destination to its nearest network node.
+        poi_node_idxs = self._snap_points_to_nodes(kdtree, destinations)
+        if not poi_node_idxs:
+            return {}
+
+        # Mutate-then-restore: add the virtual super-source +
+        # zero-weight edges to all POI nodes, run dijkstra, then
+        # remove the super-source so the graph is reusable across
+        # categories.
+        super_idx = rx_graph.add_node({"super_source": True})
+        super_edge_indices: list[int] = []
+        for poi_idx in set(poi_node_idxs):
+            edge_idx = rx_graph.add_edge(super_idx, poi_idx, 0.0)
+            super_edge_indices.append(edge_idx)
+        try:
+            lengths = rx.dijkstra_shortest_path_lengths(
+                rx_graph, super_idx, edge_cost_fn=lambda w: float(w)
+            )
+        finally:
+            # Always restore the graph, even if dijkstra raised.
+            for eidx in super_edge_indices:
+                rx_graph.remove_edge_from_index(eidx)
+            rx_graph.remove_node(super_idx)
+
+        # Filter by max_distance and return.
+        return {
+            int(node_idx): float(d)
+            for node_idx, d in lengths.items()
+            if d <= max_distance_m
+        }
 
     def _null_observation(
         self, ctx: LoaderContext, sp_id: Any, attribute_key: str
