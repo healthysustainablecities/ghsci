@@ -62,7 +62,7 @@ from typing import Any
 import shapely.geometry
 import shapely.ops
 import shapely.wkb
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from shapely.geometry.base import BaseGeometry
 
 from ghsci.loaders.decorator import source_loader
@@ -236,6 +236,41 @@ class AccessibilityLoaderParams(BaseModel):
         if value <= 0:
             raise ValueError(f"accessibility_distance_m must be > 0; got {value!r}")
         return value
+
+    @field_validator("density_buffer_m")
+    @classmethod
+    def _density_buffer_positive(cls, value: float) -> float:
+        """Codex slice-10.3 review #1 (HIGH): without this validator,
+        ``density_buffer_m=0`` makes ``buffer_area_sqkm`` zero and
+        crashes the first sample point with a div-by-zero during
+        emission; negative values silently emit zero-valued ``ok``
+        densities with the negative radius in lineage. Reject both
+        at param-parse time."""
+        if value <= 0 or not math.isfinite(value):
+            raise ValueError(
+                f"density_buffer_m must be a finite positive number; got {value!r}"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _density_config_complete(self) -> AccessibilityLoaderParams:
+        """Codex slice-10.3 review #2 (MEDIUM): density emission is
+        all-or-nothing. When ``target_year`` is set, ``grid_cells_crs``
+        MUST be set too. The previous "silent skip when grid_cells_crs
+        is None" path could leave a project with partial density
+        config emitting zero observations and the indicator side
+        silently scoring 0 — no signal to the operator that the
+        config was incomplete."""
+        if self.target_year is not None and self.grid_cells_crs is None:
+            raise ValueError(
+                "AccessibilityLoaderParams: target_year is set but "
+                "grid_cells_crs is None. Density emission requires "
+                "BOTH params (or NEITHER). Set grid_cells_crs to the "
+                "upstream GridLoader's CRS — typically 'EPSG:4326' for "
+                "v1 GridLoader — or unset target_year to disable "
+                "density emission."
+            )
+        return self
 
 
 class AccessibilityExpectations(ExpectationSet):
