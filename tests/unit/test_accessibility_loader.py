@@ -8,6 +8,7 @@ the sample-point-to-node mapping behavior."""
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -693,3 +694,266 @@ def test_batch_nearest_distance_dijkstra_is_bounded_not_post_filtered() -> None:
         "50-node chain with a 200m cutoff — Dijkstra is not bounded "
         "by max_distance_m."
     )
+
+
+# ---------------------------------------------------------------------
+# Slice 10.3 — density observations.
+# ---------------------------------------------------------------------
+
+
+def _make_grid_upstream_with_pop(
+    *, cell_polys: list[tuple[Any, sg.Polygon, float]], target_year: int
+) -> LoaderRunResult:
+    """Build a grid_cells upstream with both features (the cell
+    polygons) and observations (population_total_<target_year>
+    per cell)."""
+    import shapely.wkb as swkb
+
+    from ghsci.loaders.decorator import LoaderSpec
+    from ghsci.storage.ids import FeatureTypeId
+    from ghsci.storage.interfaces.feature import FeatureRow
+    from ghsci.storage.interfaces.observation import ObservationRow
+
+    feats: list[FeatureRow] = []
+    obs: list[ObservationRow] = []
+    for cell_id, poly, pop in cell_polys:
+        feats.append(
+            FeatureRow(
+                id=cell_id,
+                feature_type_id=FeatureTypeId(uuid4()),
+                type_slug="grid_cell",
+                source_id=DataSourceId(uuid4()),
+                ingestion_run_id=IngestionRunId(uuid4()),
+                geometry_wkb_hex=swkb.dumps(poly).hex().upper(),
+                name=None,
+                source_record_ref=f"cell_{cell_id}",
+                attributes_json={},
+                valid_from=datetime.now(UTC),
+                valid_to=None,
+                is_current=True,
+                created_at=datetime.now(UTC),
+            )
+        )
+        obs.append(
+            ObservationRow(
+                id=uuid4(),
+                feature_id=cell_id,
+                source_id=DataSourceId(uuid4()),
+                ingestion_run_id=IngestionRunId(uuid4()),
+                attribute_key=f"population_total_{target_year}",
+                value_type="numeric",
+                value_numeric=pop,
+                value_text=None,
+                value_json=None,
+                unit="people",
+                quality_flag="ok",
+                confidence=None,
+                lineage_json={},
+                valid_from=datetime.now(UTC),
+                valid_to=None,
+                is_current=True,
+                created_at=datetime.now(UTC),
+            )
+        )
+    return LoaderRunResult(
+        loader_cls=type("FakeGrid", (), {}),
+        spec=LoaderSpec(
+            provider="derived",
+            integration_role="grid_cells",
+            transformation_steps=["derive"],
+            standardized_contract="vector_v1",
+        ),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": feats, "observations": obs},
+    )
+
+
+@pytest.mark.unit
+def test_density_observations_emit_when_target_year_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When target_year + grid_cells_crs are set, the loader emits
+    two extra observations per sample point:
+    population_within_<buffer_m>m_network_per_sqkm and
+    intersection_density_within_<buffer_m>m_network_per_sqkm."""
+    import networkx as nx
+
+    # 4-edge cross network (degree-3 at center node) in metric CRS.
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:3857"
+    for nid, x, y in [(0, 0, 0), (1, 100, 0), (2, -100, 0), (3, 0, 100), (4, 0, -100)]:
+        graph.add_node(nid, x=x, y=y)
+    # Star: node 0 connected to 1, 2, 3, 4. Degree(0) = 4.
+    for u, v in [(0, 1), (0, 2), (0, 3), (0, 4)]:
+        graph.add_edge(u, v, length=100.0)
+
+    monkeypatch.setattr(
+        AccessibilityLoader,
+        "_load_network_graph",
+        lambda self, _: graph,
+    )
+
+    sp_id = uuid4()
+    sample_points = [(sp_id, sg.Point(0, 0))]
+    region_upstream = _make_region_upstream()
+    network_upstream = _make_network_upstream(graph, tmp_path)
+    sp_upstream = _make_sample_point_upstream(points=sample_points)
+
+    cell_id = uuid4()
+    # One grid cell covering the whole network in the SAME CRS
+    # (EPSG:3857), so reprojection is a no-op.
+    grid_upstream = _make_grid_upstream_with_pop(
+        cell_polys=[(cell_id, sg.box(-200, -200, 200, 200), 1000.0)],
+        target_year=2020,
+    )
+
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=AccessibilityLoaderParams(
+            poi_crs="EPSG:3857",
+            open_space_crs="EPSG:3857",
+            gtfs_crs="EPSG:3857",
+            grid_cells_crs="EPSG:3857",
+            target_year=2020,
+            density_buffer_m=200.0,
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    batch = AccessibilityLoader().derive(
+        ctx,
+        {
+            "region": region_upstream,
+            "network": network_upstream,
+            "sample_points": sp_upstream,
+            "poi": _empty_upstream("poi"),
+            "open_space": _empty_upstream("open_space"),
+            "gtfs": _empty_upstream("gtfs"),
+            "grid_cells": grid_upstream,
+        },
+    )
+
+    # 1 sample × 8 distance + 1 sample × 2 density = 10 observations.
+    pop_obs = [
+        o
+        for o in batch.observations
+        if o.attribute_key == "population_within_200m_network_per_sqkm"
+    ]
+    int_obs = [
+        o
+        for o in batch.observations
+        if o.attribute_key == "intersection_density_within_200m_network_per_sqkm"
+    ]
+    assert len(pop_obs) == 1
+    assert len(int_obs) == 1
+
+    # Population: 1000 people in the cell, distributed across all 5
+    # network nodes (5 in the cell). Sample point at (0,0) reaches
+    # all 5 nodes (each 0 or 100m, all within 200m cutoff). So
+    # pop_sum = 1000. Buffer area = π * 0.2² km² ≈ 0.1257 km².
+    # Density ≈ 1000 / 0.1257 ≈ 7958 people/km².
+    assert pop_obs[0].value_numeric == pytest.approx(1000 / (math.pi * 0.04), rel=0.01)
+
+    # Intersection density: only node 0 has degree ≥ 3 (degree 4).
+    # Reachable count = 1. Density = 1 / 0.1257 ≈ 7.96 intersections/km².
+    assert int_obs[0].value_numeric == pytest.approx(1 / (math.pi * 0.04), rel=0.01)
+
+
+@pytest.mark.unit
+def test_density_observations_not_emitted_when_target_year_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When target_year is None (default), density emission is
+    skipped entirely. Existing distance-only behavior preserved
+    for projects that don't want population-aware indicators."""
+    import networkx as nx
+
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:3857"
+    graph.add_node(1, x=0, y=0)
+    graph.add_node(2, x=100, y=0)
+    graph.add_edge(1, 2, length=100.0)
+
+    monkeypatch.setattr(
+        AccessibilityLoader,
+        "_load_network_graph",
+        lambda self, _: graph,
+    )
+
+    sample_points = [(uuid4(), sg.Point(0, 0))]
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=AccessibilityLoaderParams(
+            poi_crs="EPSG:3857",
+            open_space_crs="EPSG:3857",
+            gtfs_crs="EPSG:3857",
+            # target_year + grid_cells_crs deliberately omitted —
+            # density emission is opt-in.
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    batch = AccessibilityLoader().derive(
+        ctx,
+        {
+            "region": _make_region_upstream(),
+            "network": _make_network_upstream(graph, tmp_path),
+            "sample_points": _make_sample_point_upstream(points=sample_points),
+            "poi": _empty_upstream("poi"),
+            "open_space": _empty_upstream("open_space"),
+            "gtfs": _empty_upstream("gtfs"),
+        },
+    )
+    # Only distance observations, no density ones.
+    assert all(
+        not (
+            o.attribute_key.startswith("population_within_")
+            or o.attribute_key.startswith("intersection_density_within_")
+        )
+        for o in batch.observations
+    )
+
+
+@pytest.mark.unit
+def test_density_intersection_flag_uses_degree_ge_3() -> None:
+    """Per Higgs et al. 2019 + legacy v0: an "intersection" in the
+    walkability sense is a network node where ≥3 edges meet.
+    Degree-2 nodes are mid-edge bends that the OSMnx graph
+    preserves; they're NOT intersections for accessibility math."""
+    import networkx as nx
+
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:3857"
+    # T-junction: node 0 has 3 neighbors; nodes 1/2/3 are dead-ends.
+    for nid, x, y in [(0, 0, 0), (1, 100, 0), (2, -100, 0), (3, 0, 100)]:
+        graph.add_node(nid, x=x, y=y)
+    for u, v in [(0, 1), (0, 2), (0, 3)]:
+        graph.add_edge(u, v, length=100.0)
+
+    loader = AccessibilityLoader()
+    rx_graph, _, _ = loader._build_rx_network(graph)
+
+    int_flags = {
+        int(idx): (1 if rx_graph.degree(idx) >= 3 else 0)
+        for idx in rx_graph.node_indices()
+    }
+    osmnx_to_rx = {rx_graph[idx]["osmnx_id"]: idx for idx in rx_graph.node_indices()}
+    # Node 0 has degree 3 → intersection.
+    assert int_flags[osmnx_to_rx[0]] == 1
+    # Nodes 1/2/3 have degree 1 → not intersections.
+    assert int_flags[osmnx_to_rx[1]] == 0
+    assert int_flags[osmnx_to_rx[2]] == 0
+    assert int_flags[osmnx_to_rx[3]] == 0
