@@ -286,7 +286,13 @@ def test_sample_point_loader_round_trips_features_and_relationships(
         standardized_dir=tmp_path / "std",
         work_dir=tmp_path / "work",
         params=SamplePointLoaderParams(
-            feature_type_id=str(sp_ftype.id), interval_m=30.0
+            feature_type_id=str(sp_ftype.id),
+            interval_m=30.0,
+            # Synthetic test fixture uses metric (EPSG:3857) grid
+            # cells (network and grid both at the same coords);
+            # override default to avoid a degrees-as-metres
+            # mis-reprojection.
+            grid_crs="EPSG:3857",
         ).model_dump(),
         started_at=datetime.now(UTC),
     )

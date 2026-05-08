@@ -87,6 +87,21 @@ class SamplePointLoaderParams(BaseModel):
     producing coincident interpolated points within OSMnx's edge-
     resolution noise floor."""
 
+    grid_crs: str = "EPSG:4326"
+    """Coordinate reference system the upstream GridLoader writes
+    its grid_cell polygons in. v1 GridLoader operates in degree
+    space → ``"EPSG:4326"`` (the default). Codex slice-10.1 round-2
+    review #1: this MUST be explicit — a silent assumption was
+    correct for v1 but couldn't be validated against the upstream
+    contract, leaving room for skew (e.g., a future GridLoader
+    variant that ships metric polygons would silently corrupt
+    containment relationships). Operators running a non-default
+    GridLoader override here. Containment runs in metric space:
+    the loader reprojects each grid cell from ``grid_crs`` into
+    the network's CRS (read from ``graph.graph['crs']``) before
+    the ``covers()`` test. When the two CRSes match, reprojection
+    is a no-op."""
+
     source_record_ref_prefix: str = "sp"
 
     @field_validator("interval_m")
@@ -145,22 +160,23 @@ class SamplePointLoader:
                 "relationships. Verify GridLoader applied successfully."
             )
 
-        # Codex slice-10.1 review #1 (HIGH): the network is in the
-        # project's metric CRS (NetworkLoader's target_crs, default
-        # EPSG:3857) but GridLoader writes EPSG:4326 (degree space).
-        # Containment compares geometries directly — without explicit
-        # reprojection, sample points (in metres) and grid cells
-        # (in degrees) live in different coordinate spaces and the
-        # ``covers`` predicate returns no matches. Reproject the
-        # grid cells INTO the network's CRS so the test runs in
-        # consistent metric space (we do points-stay-where-they-are
-        # because the sample-point geometries themselves get written
-        # to curated.feature in the same metric CRS the network
-        # uses, matching downstream indicator expectations of
-        # metric-space sample points).
+        # Codex slice-10.1 review #1 (HIGH) + round-2 #1 (HIGH):
+        # the network is in its target_crs (metric, typ. EPSG:3857);
+        # the grid is in ``params.grid_crs`` (typ. EPSG:4326 for
+        # GridLoader v1). Reproject the grid cells INTO the network
+        # CRS so containment runs in a single coordinate space.
+        # When grid_crs == network_crs the reproject is a no-op
+        # (pyproj.Transformer short-circuits identity transforms).
+        # The grid_crs is an explicit param — operators running a
+        # non-default GridLoader (e.g., already-metric grid output)
+        # set it accordingly rather than relying on a hidden
+        # assumption.
         network_crs = self._network_crs(graph)
         cell_polygons = [
-            (cell_id, _reproject_to(polygon, src_crs="EPSG:4326", dst_crs=network_crs))
+            (
+                cell_id,
+                _reproject_to(polygon, src_crs=params.grid_crs, dst_crs=network_crs),
+            )
             for cell_id, polygon in grid_cells
         ]
 

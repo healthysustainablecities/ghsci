@@ -314,7 +314,13 @@ def test_derive_emits_sample_points_at_30m_interval(
         standardized_dir=tmp_path / "std",
         work_dir=tmp_path / "work",
         params=SamplePointLoaderParams(
-            feature_type_id=str(uuid4()), interval_m=30.0
+            feature_type_id=str(uuid4()),
+            interval_m=30.0,
+            # Synthetic test fixtures use metric (EPSG:3857) grid
+            # cells; override the EPSG:4326 default so reprojection
+            # is a no-op. The mixed-CRS regression below uses the
+            # default (real GridLoader v1 contract).
+            grid_crs="EPSG:3857",
         ).model_dump(),
         started_at=datetime.now(UTC),
     )
@@ -361,7 +367,13 @@ def test_derive_distributes_points_across_grid_cells(
         standardized_dir=tmp_path / "std",
         work_dir=tmp_path / "work",
         params=SamplePointLoaderParams(
-            feature_type_id=str(uuid4()), interval_m=30.0
+            feature_type_id=str(uuid4()),
+            interval_m=30.0,
+            # Synthetic test fixtures use metric (EPSG:3857) grid
+            # cells; override the EPSG:4326 default so reprojection
+            # is a no-op. The mixed-CRS regression below uses the
+            # default (real GridLoader v1 contract).
+            grid_crs="EPSG:3857",
         ).model_dump(),
         started_at=datetime.now(UTC),
     )
@@ -563,7 +575,11 @@ def test_derive_handles_mixed_crs_metric_network_4326_grid(
         standardized_dir=tmp_path / "std",
         work_dir=tmp_path / "work",
         params=SamplePointLoaderParams(
-            feature_type_id=str(uuid4()), interval_m=30.0
+            feature_type_id=str(uuid4()),
+            interval_m=30.0,
+            # Mixed-CRS regression: the grid IS in EPSG:4326 (the
+            # default), the network is in EPSG:3857 → reprojection
+            # MUST run for containment to find any matches.
         ).model_dump(),
         started_at=datetime.now(UTC),
     )
