@@ -1,0 +1,397 @@
+"""Tier 2 — GtfsLoader params + emission seam.
+
+Heavy gtfs-kit interaction lives in
+``tests/contract/test_gtfs_loader_contract.py``; here we exercise
+params validation, the feature-emission shape, and the
+``_compute_one_feed`` monkeypatch seam."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+import shapely.geometry as sg
+import shapely.wkb
+from pydantic import ValidationError
+from shapely.geometry.base import BaseGeometry
+
+from ghsci.loaders.builtins.gtfs import (
+    GtfsExpectations,
+    GtfsLoader,
+    GtfsLoaderParams,
+    _StopRecord,
+)
+from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.taxonomies.gtfs_vocab import (
+    threshold_class_to_minutes,
+    time_window_to_hhmm,
+)
+from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    DataSourceId,
+    FeatureTypeId,
+    IngestionRunId,
+    ProjectId,
+)
+
+# ---------------------------------------------------------------------
+# Params validation.
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_params_require_at_least_one_feed_path() -> None:
+    with pytest.raises(ValidationError):
+        GtfsLoaderParams(
+            feature_type_id=str(uuid4()),
+            feed_paths=[],
+            representative_date="20240117",
+        )
+
+
+@pytest.mark.unit
+def test_params_reject_malformed_representative_date() -> None:
+    with pytest.raises(ValidationError):
+        GtfsLoaderParams(
+            feature_type_id=str(uuid4()),
+            feed_paths=["x.zip"],
+            representative_date="2024-01-17",  # has separators
+        )
+    with pytest.raises(ValidationError):
+        GtfsLoaderParams(
+            feature_type_id=str(uuid4()),
+            feed_paths=["x.zip"],
+            representative_date="abc",
+        )
+
+
+@pytest.mark.unit
+def test_params_accept_known_route_types() -> None:
+    p = GtfsLoaderParams(
+        feature_type_id=str(uuid4()),
+        feed_paths=["x.zip"],
+        representative_date="20240117",
+        route_types=[0, 1, 3],  # Tram + Subway + Bus
+    )
+    assert p.route_types == [0, 1, 3]
+
+
+@pytest.mark.unit
+def test_params_reject_unknown_route_type() -> None:
+    """GTFS spec extends route_type to 100-1700 (agency-specific) but
+    v1 only ships 0/1/2/3/4/5/6/7/11/12. A typo (e.g. 8) MUST raise."""
+    with pytest.raises(ValidationError):
+        GtfsLoaderParams(
+            feature_type_id=str(uuid4()),
+            feed_paths=["x.zip"],
+            representative_date="20240117",
+            route_types=[8],
+        )
+
+
+@pytest.mark.unit
+def test_params_default_threshold_is_frequent_20() -> None:
+    p = GtfsLoaderParams(
+        feature_type_id=str(uuid4()),
+        feed_paths=["x.zip"],
+        representative_date="20240117",
+    )
+    assert p.threshold_class == "frequent_20"
+    assert threshold_class_to_minutes(p.threshold_class) == 20
+
+
+@pytest.mark.unit
+def test_params_default_window_is_weekday_am_peak_07_to_10() -> None:
+    p = GtfsLoaderParams(
+        feature_type_id=str(uuid4()),
+        feed_paths=["x.zip"],
+        representative_date="20240117",
+    )
+    assert p.time_window == "weekday_am_peak"
+    start, end = time_window_to_hhmm(p.time_window)
+    assert start == "07:00:00"
+    assert end == "10:00:00"
+
+
+@pytest.mark.unit
+def test_legacy_v0_parity_is_two_param_overrides() -> None:
+    """Honest scope check: legacy GHSCI v0 parity is `frequent_30`
+    + `legacy_no_direction_split=True`. No YAML overlay file."""
+    p = GtfsLoaderParams(
+        feature_type_id=str(uuid4()),
+        feed_paths=["x.zip"],
+        representative_date="20240117",
+        threshold_class="frequent_30",
+        legacy_no_direction_split=True,
+    )
+    assert threshold_class_to_minutes(p.threshold_class) == 30
+    assert p.legacy_no_direction_split is True
+
+
+# ---------------------------------------------------------------------
+# derive() seam tests — monkeypatch _compute_one_feed to inject
+# synthetic _StopRecord lists.
+# ---------------------------------------------------------------------
+
+
+def _make_region_upstream(aoi: BaseGeometry) -> LoaderRunResult:
+    from ghsci.loaders.decorator import LoaderSpec
+    from ghsci.storage.interfaces.feature import FeatureRow
+
+    feat = FeatureRow(
+        id=uuid4(),
+        feature_type_id=FeatureTypeId(uuid4()),
+        type_slug="region",
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        geometry_wkb_hex=shapely.wkb.dumps(aoi).hex().upper(),
+        name=None,
+        source_record_ref="project_region",
+        attributes_json={},
+        valid_from=datetime.now(UTC),
+        valid_to=None,
+        is_current=True,
+        created_at=datetime.now(UTC),
+    )
+    return LoaderRunResult(
+        loader_cls=type("FakeRegion", (), {}),
+        spec=LoaderSpec(
+            provider="derived",
+            integration_role="region",
+            transformation_steps=["derive"],
+            standardized_contract="vector_v1",
+        ),
+        ingestion_run_id=feat.ingestion_run_id,
+        batch=CuratedWriteBatch(),
+        applied={"features": [feat]},
+    )
+
+
+def _make_ctx(*, params: dict[str, Any], tmp_path: Path) -> LoaderContext:
+    return LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=params,
+        started_at=datetime.now(UTC),
+    )
+
+
+def _stop(
+    *,
+    feed_id: str,
+    raw_id: str,
+    lon: float,
+    lat: float,
+    headway: float | None,
+    rt: list[int] | None = None,
+) -> _StopRecord:
+    return _StopRecord(
+        namespaced_stop_id=f"{feed_id}:{raw_id}",
+        feed_id=feed_id,
+        raw_stop_id=raw_id,
+        geometry=sg.Point(lon, lat),
+        headway_min=headway,
+        num_trips=10,
+        route_types=rt or [3],
+        agency_ids=["agency_1"],
+        interpolated=False,
+    )
+
+
+@pytest.fixture
+def patched_loader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[GtfsLoader, list[_StopRecord]]:
+    """Inject a fixed list of _StopRecord into _compute_one_feed so
+    derive() can be exercised without gtfs-kit / a real .zip."""
+    inject: list[_StopRecord] = []
+
+    def _fake_compute(
+        self: GtfsLoader,
+        *,
+        feed_path: Path,
+        params: GtfsLoaderParams,
+        region_polygon: BaseGeometry,
+    ) -> list[_StopRecord]:
+        return [s for s in inject if s.feed_id == feed_path.stem]
+
+    monkeypatch.setattr(GtfsLoader, "_compute_one_feed", _fake_compute)
+    return GtfsLoader(), inject
+
+
+@pytest.mark.unit
+def test_derive_emits_one_feature_per_stop_with_full_provenance(
+    patched_loader: tuple[GtfsLoader, list[_StopRecord]], tmp_path: Path
+) -> None:
+    loader, inject = patched_loader
+    inject.append(
+        _stop(feed_id="feed_a", raw_id="S1", lon=12.5, lat=45.0, headway=12.5)
+    )
+    inject.append(
+        _stop(feed_id="feed_a", raw_id="S2", lon=12.51, lat=45.0, headway=25.0)
+    )
+
+    aoi = sg.box(12.0, 44.5, 13.0, 45.5)
+    region_upstream = _make_region_upstream(aoi)
+    ctx = _make_ctx(
+        params=GtfsLoaderParams(
+            feature_type_id=str(uuid4()),
+            feed_paths=[str(tmp_path / "feed_a.zip")],
+            representative_date="20240117",
+        ).model_dump(),
+        tmp_path=tmp_path,
+    )
+    batch = loader.derive(ctx, {"region": region_upstream})
+    assert len(batch.features) == 2
+
+    by_stop = {f.attributes_json["stop_id"]: f for f in batch.features}
+    s1 = by_stop["S1"]
+    s2 = by_stop["S2"]
+
+    # Headway recorded.
+    assert s1.attributes_json["headway_min"] == 12.5
+    assert s2.attributes_json["headway_min"] == 25.0
+
+    # Threshold gate (default frequent_20 = 20 min).
+    assert s1.attributes_json["passes_threshold"] is True  # 12.5 ≤ 20
+    assert s2.attributes_json["passes_threshold"] is False  # 25 > 20
+
+    # Provenance: time_window, threshold_class, representative_date,
+    # split_directions, namespaced_stop_id all flow through.
+    assert s1.attributes_json["time_window"] == "weekday_am_peak"
+    assert s1.attributes_json["time_window_start"] == "07:00:00"
+    assert s1.attributes_json["time_window_end"] == "10:00:00"
+    assert s1.attributes_json["threshold_class"] == "frequent_20"
+    assert s1.attributes_json["threshold_min"] == 20
+    assert s1.attributes_json["representative_date"] == "20240117"
+    assert s1.attributes_json["split_directions"] is True
+    assert s1.attributes_json["namespaced_stop_id"] == "feed_a:S1"
+    assert s1.attributes_json["feed_id"] == "feed_a"
+
+
+@pytest.mark.unit
+def test_legacy_no_direction_split_records_split_false(
+    patched_loader: tuple[GtfsLoader, list[_StopRecord]], tmp_path: Path
+) -> None:
+    loader, inject = patched_loader
+    inject.append(
+        _stop(feed_id="feed_a", raw_id="S1", lon=12.5, lat=45.0, headway=15.0)
+    )
+
+    aoi = sg.box(12.0, 44.5, 13.0, 45.5)
+    region_upstream = _make_region_upstream(aoi)
+    ctx = _make_ctx(
+        params=GtfsLoaderParams(
+            feature_type_id=str(uuid4()),
+            feed_paths=[str(tmp_path / "feed_a.zip")],
+            representative_date="20240117",
+            legacy_no_direction_split=True,
+        ).model_dump(),
+        tmp_path=tmp_path,
+    )
+    batch = loader.derive(ctx, {"region": region_upstream})
+    [f] = batch.features
+    assert f.attributes_json["split_directions"] is False
+
+
+@pytest.mark.unit
+def test_threshold_class_frequent_30_for_legacy_parity(
+    patched_loader: tuple[GtfsLoader, list[_StopRecord]], tmp_path: Path
+) -> None:
+    """A stop with headway 28 min passes frequent_30 (legacy v0 paper
+    threshold) but not frequent_20 (v2 default). Same OSM input,
+    different operator-config, different gate result — no YAML
+    overlay needed."""
+    loader, inject = patched_loader
+    inject.append(
+        _stop(feed_id="feed_a", raw_id="S1", lon=12.5, lat=45.0, headway=28.0)
+    )
+    aoi = sg.box(12.0, 44.5, 13.0, 45.5)
+    region_upstream = _make_region_upstream(aoi)
+    ctx = _make_ctx(
+        params=GtfsLoaderParams(
+            feature_type_id=str(uuid4()),
+            feed_paths=[str(tmp_path / "feed_a.zip")],
+            representative_date="20240117",
+            threshold_class="frequent_30",
+        ).model_dump(),
+        tmp_path=tmp_path,
+    )
+    [f] = loader.derive(ctx, {"region": region_upstream}).features
+    assert f.attributes_json["passes_threshold"] is True
+    assert f.attributes_json["threshold_min"] == 30
+
+
+@pytest.mark.unit
+def test_multi_feed_stops_get_namespaced_stop_ids(
+    patched_loader: tuple[GtfsLoader, list[_StopRecord]], tmp_path: Path
+) -> None:
+    """R5/OTP convention: the same numeric stop_id can appear in
+    different feeds; namespacing as ``{feed_id}:{stop_id}`` keeps
+    them distinct in the curated table."""
+    loader, inject = patched_loader
+    inject.append(_stop(feed_id="metro", raw_id="S1", lon=12.5, lat=45.0, headway=10.0))
+    inject.append(_stop(feed_id="bus", raw_id="S1", lon=12.51, lat=45.0, headway=15.0))
+    aoi = sg.box(12.0, 44.5, 13.0, 45.5)
+    region_upstream = _make_region_upstream(aoi)
+    ctx = _make_ctx(
+        params=GtfsLoaderParams(
+            feature_type_id=str(uuid4()),
+            feed_paths=[str(tmp_path / "metro.zip"), str(tmp_path / "bus.zip")],
+            representative_date="20240117",
+        ).model_dump(),
+        tmp_path=tmp_path,
+    )
+    batch = loader.derive(ctx, {"region": region_upstream})
+    namespaced = {f.attributes_json["namespaced_stop_id"] for f in batch.features}
+    assert namespaced == {"metro:S1", "bus:S1"}
+    # The two features are also distinct in the curated.feature key
+    # (different source_record_ref → different feature_id).
+    refs = {f.source_record_ref for f in batch.features}
+    assert len(refs) == 2
+    ids = {f.id for f in batch.features}
+    assert len(ids) == 2
+
+
+@pytest.mark.unit
+def test_stop_with_null_headway_does_not_pass_threshold(
+    patched_loader: tuple[GtfsLoader, list[_StopRecord]], tmp_path: Path
+) -> None:
+    """Stops with zero in-window trips → headway_min=None → MUST NOT
+    pass the threshold gate (an "infinite" headway is the worst-case,
+    not the best)."""
+    loader, inject = patched_loader
+    inject.append(
+        _stop(feed_id="feed_a", raw_id="S1", lon=12.5, lat=45.0, headway=None)
+    )
+    aoi = sg.box(12.0, 44.5, 13.0, 45.5)
+    region_upstream = _make_region_upstream(aoi)
+    ctx = _make_ctx(
+        params=GtfsLoaderParams(
+            feature_type_id=str(uuid4()),
+            feed_paths=[str(tmp_path / "feed_a.zip")],
+            representative_date="20240117",
+        ).model_dump(),
+        tmp_path=tmp_path,
+    )
+    [f] = loader.derive(ctx, {"region": region_upstream}).features
+    assert f.attributes_json["headway_min"] is None
+    assert f.attributes_json["passes_threshold"] is False
+
+
+@pytest.mark.unit
+def test_expectations_default_min_features_zero() -> None:
+    """Synthetic feeds may produce zero in-window stops; default
+    expects 0. Real-city applies tighten via project config."""
+    e = GtfsExpectations()
+    assert e.expected_min_features == 0
