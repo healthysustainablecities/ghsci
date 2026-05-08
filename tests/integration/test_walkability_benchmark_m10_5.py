@@ -84,9 +84,10 @@ def test_bundled_yaml_carries_three_components_with_mean_and_sd() -> None:
         assert isinstance(stats["mean"], float)
         assert isinstance(stats["sd"], float)
         assert stats["sd"] > 0  # required by the kernel
-    # Bundled values are explicitly provisional until a paper-table
-    # refresh; surfaced through the data_source's upstream_version.
-    assert precision == "provisional"
+    # Bundled values are sourced from the legacy GHSCI v0 25-city
+    # reference (Liu et al. 2022); marked 'exact' so downstream
+    # consumers can distinguish them from caller overrides.
+    assert precision == "exact"
 
 
 # ---- 2. Bootstrap idempotence + observations land ------------------
@@ -300,13 +301,13 @@ def test_bootstrap_rejects_inf_value(
 # ---- 5. Precision marker flows into upstream_version --------------
 
 
-def test_bundled_bootstrap_sets_provisional_upstream_version(
+def test_bundled_bootstrap_stamps_exact_upstream_version(
     project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
 ) -> None:
     """Default bootstrap reads the bundled YAML's precision flag
-    ('provisional') and stamps it on the data_source row's
-    upstream_version, so result consumers can see the values are
-    not yet refreshed against the paper's supplementary tables."""
+    and stamps it on the data_source row's upstream_version. The
+    bundled values are the legacy GHSCI v0 25-city reference
+    (precision='exact')."""
     backend, _, _ = project_backend
     bootstrap_walkability_benchmark(backend)
     sources = [
@@ -315,7 +316,7 @@ def test_bundled_bootstrap_sets_provisional_upstream_version(
         if s.integration_role == "reference_benchmark"
     ]
     assert len(sources) == 1
-    assert sources[0].upstream_version == "v1-provisional"
+    assert sources[0].upstream_version == "v1-exact"
 
 
 def test_caller_override_records_override_precision(
@@ -374,8 +375,16 @@ def test_precision_label_refreshes_when_benchmark_replaced(
     """
     backend, _, _ = project_backend
 
-    # 1. Initial bundled bootstrap → provisional source row.
-    bootstrap_walkability_benchmark(backend)
+    # 1. Initial bootstrap with explicit provisional precision.
+    bootstrap_walkability_benchmark(
+        backend,
+        components={
+            "pop_density": {"mean": 1.0, "sd": 1.0},
+            "intersection_density": {"mean": 1.0, "sd": 1.0},
+            "daily_living": {"mean": 1.0, "sd": 1.0},
+        },
+        precision="provisional",
+    )
     provisional_source = next(
         s
         for s in backend.source_catalog.list()
