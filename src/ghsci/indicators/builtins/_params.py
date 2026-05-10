@@ -88,18 +88,13 @@ class DailyLivingParams(BaseModel):
 class WalkabilityParams(BaseModel):
     """Walkability z-score-sum parameters (Family 3.3).
 
-    Holds two operator-tunable surfaces:
-
-    1. ``benchmark_attribute_prefix`` — the prefix on the benchmark
-       feature's observation attribute keys
-       (``f"{prefix}_{component_name}_mean"`` / ``..._sd``).
-    2. ``component_aliases`` — explicit boundary between catalog
-       component names (which match the bundled reference dataset's
-       attribute keys, e.g. "pop_density") and the per-decorator
-       input aliases (which carry the kernel's IndicatorResultInput
-       rows). The kernel reads benchmark stats by component name
-       and reads values from
-       ``input_rows_by_alias[component_aliases[component]]``.
+    ``component_aliases`` is the explicit boundary between catalog
+    component names (matching the keys inside the benchmark
+    observation's ``value_json`` — e.g. "pop_density") and the
+    per-decorator input aliases (carrying the kernel's
+    IndicatorResultInput rows). The kernel reads benchmark stats
+    by component name and reads values from
+    ``input_rows_by_alias[component_aliases[component]]``.
 
     Defaults match the legacy GHSCI v0 walkability index components:
     ``pop_density``, ``intersection_density``, ``daily_living``;
@@ -108,7 +103,6 @@ class WalkabilityParams(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    benchmark_attribute_prefix: str = "walkability_z_reference"
     component_aliases: dict[str, str] = Field(
         default_factory=lambda: {
             "pop_density": "pop_density",
@@ -116,13 +110,6 @@ class WalkabilityParams(BaseModel):
             "daily_living": "daily_living",
         }
     )
-
-    @field_validator("benchmark_attribute_prefix")
-    @classmethod
-    def _prefix_nonempty(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("benchmark_attribute_prefix must be non-empty")
-        return v
 
     @field_validator("component_aliases")
     @classmethod

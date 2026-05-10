@@ -33,11 +33,12 @@ from ghsci.indicators.builtins._params import (
 @dataclass
 class _Row:
     """Lightweight stand-in for ObservationRow / IndicatorResultRow.
-    Has the two attributes the kernels need."""
+    Has the attributes the kernels need."""
 
     feature_id: Any
     value_numeric: float | None
     attribute_key: str = ""
+    value_json: Any | None = None
 
 
 def _fid(label: str) -> UUID:
@@ -209,24 +210,32 @@ def test_element_wise_weighted_mean_rejects_zero_total_weight() -> None:
 # ---- z_score_sum_against_benchmark (Pattern D) ----------------------
 
 
+def _benchmark_row(value_json: dict[str, Any]) -> _Row:
+    """Single composite benchmark observation row carrying
+    ``value_json={component: {mean, sd}}``."""
+    return _Row(
+        feature_id=_fid("benchmark"),
+        value_numeric=None,
+        value_json=value_json,
+    )
+
+
 def test_z_score_sum_against_benchmark_basic() -> None:
     # Walkability mirror: 3 components, each z-scored against
     # benchmark, summed.
-    # benchmark: pop_density mean=10, sd=2
-    #            inter_density mean=100, sd=20
-    #            daily_living mean=0.5, sd=0.1
     inputs = {
         "pop_density": [_Row(feature_id=_fid("sp1"), value_numeric=12.0)],
         "inter_density": [_Row(feature_id=_fid("sp1"), value_numeric=140.0)],
         "daily_living": [_Row(feature_id=_fid("sp1"), value_numeric=0.7)],
     }
     benchmark = [
-        _Row(_fid("b"), 10.0, "ref_pop_density_mean"),
-        _Row(_fid("b"), 2.0, "ref_pop_density_sd"),
-        _Row(_fid("b"), 100.0, "ref_inter_density_mean"),
-        _Row(_fid("b"), 20.0, "ref_inter_density_sd"),
-        _Row(_fid("b"), 0.5, "ref_daily_living_mean"),
-        _Row(_fid("b"), 0.1, "ref_daily_living_sd"),
+        _benchmark_row(
+            {
+                "pop_density": {"mean": 10.0, "sd": 2.0},
+                "inter_density": {"mean": 100.0, "sd": 20.0},
+                "daily_living": {"mean": 0.5, "sd": 0.1},
+            }
+        )
     ]
     component_aliases = {
         "pop_density": "pop_density",
@@ -237,12 +246,10 @@ def test_z_score_sum_against_benchmark_basic() -> None:
         z_score_sum_against_benchmark(
             inputs,
             benchmark_obs=benchmark,
-            benchmark_attribute_prefix="ref",
             component_aliases=component_aliases,
         )
     )
-    # z = (12-10)/2 + (140-100)/20 + (0.7-0.5)/0.1
-    #   = 1 + 2 + 2 = 5
+    # z = (12-10)/2 + (140-100)/20 + (0.7-0.5)/0.1 = 1 + 2 + 2 = 5
     assert rows[0].value == pytest.approx(5.0)
 
 
@@ -250,15 +257,11 @@ def test_z_score_sum_indirect_alias_lookup() -> None:
     """Decoupling component name from input alias: benchmark looked
     up by 'pop_density' but kernel reads 'pd_input' alias rows."""
     inputs = {"pd_input": [_Row(feature_id=_fid("sp1"), value_numeric=12.0)]}
-    benchmark = [
-        _Row(_fid("b"), 10.0, "ref_pop_density_mean"),
-        _Row(_fid("b"), 2.0, "ref_pop_density_sd"),
-    ]
+    benchmark = [_benchmark_row({"pop_density": {"mean": 10.0, "sd": 2.0}})]
     rows = list(
         z_score_sum_against_benchmark(
             inputs,
             benchmark_obs=benchmark,
-            benchmark_attribute_prefix="ref",
             component_aliases={"pop_density": "pd_input"},
         )
     )
@@ -270,17 +273,12 @@ def test_z_score_sum_rejects_missing_benchmark_component() -> None:
         "a": [_Row(_fid("sp"), 1.0)],
         "b": [_Row(_fid("sp"), 1.0)],
     }
-    benchmark = [
-        _Row(_fid("bm"), 0.0, "ref_a_mean"),
-        _Row(_fid("bm"), 1.0, "ref_a_sd"),
-        # b missing entirely
-    ]
+    benchmark = [_benchmark_row({"a": {"mean": 0.0, "sd": 1.0}})]  # b missing
     with pytest.raises(ValueError, match="missing.*'b'"):
         list(
             z_score_sum_against_benchmark(
                 inputs,
                 benchmark_obs=benchmark,
-                benchmark_attribute_prefix="ref",
                 component_aliases={"a": "a", "b": "b"},
             )
         )
@@ -288,16 +286,12 @@ def test_z_score_sum_rejects_missing_benchmark_component() -> None:
 
 def test_z_score_sum_rejects_zero_sd() -> None:
     inputs = {"a": [_Row(_fid("sp"), 1.0)]}
-    benchmark = [
-        _Row(_fid("bm"), 0.0, "ref_a_mean"),
-        _Row(_fid("bm"), 0.0, "ref_a_sd"),
-    ]
+    benchmark = [_benchmark_row({"a": {"mean": 0.0, "sd": 0.0}})]
     with pytest.raises(ValueError, match="sd.*must be positive"):
         list(
             z_score_sum_against_benchmark(
                 inputs,
                 benchmark_obs=benchmark,
-                benchmark_attribute_prefix="ref",
                 component_aliases={"a": "a"},
             )
         )
@@ -309,8 +303,7 @@ def test_z_score_sum_rejects_unknown_alias() -> None:
         list(
             z_score_sum_against_benchmark(
                 inputs,
-                benchmark_obs=[],
-                benchmark_attribute_prefix="ref",
+                benchmark_obs=[_benchmark_row({})],
                 component_aliases={"pop_density": "wrong_alias"},
             )
         )
@@ -321,9 +314,32 @@ def test_z_score_sum_rejects_empty_component_map() -> None:
         list(
             z_score_sum_against_benchmark(
                 {},
-                benchmark_obs=[],
-                benchmark_attribute_prefix="ref",
+                benchmark_obs=[_benchmark_row({})],
                 component_aliases={},
+            )
+        )
+
+
+def test_z_score_sum_rejects_empty_benchmark_obs() -> None:
+    inputs = {"pop_density": [_Row(_fid("sp"), 1.0)]}
+    with pytest.raises(ValueError, match="no benchmark observations"):
+        list(
+            z_score_sum_against_benchmark(
+                inputs,
+                benchmark_obs=[],
+                component_aliases={"pop_density": "pop_density"},
+            )
+        )
+
+
+def test_z_score_sum_rejects_non_dict_value_json() -> None:
+    inputs = {"pop_density": [_Row(_fid("sp"), 1.0)]}
+    with pytest.raises(ValueError, match="value_json must be an object"):
+        list(
+            z_score_sum_against_benchmark(
+                inputs,
+                benchmark_obs=[_Row(_fid("b"), None, value_json=[1, 2])],
+                component_aliases={"pop_density": "pop_density"},
             )
         )
 
@@ -543,19 +559,13 @@ def test_daily_living_params_rejects_zero_total() -> None:
 # ---- _params: WalkabilityParams -------------------------------------
 
 
-def test_walkability_params_default_prefix_and_aliases() -> None:
+def test_walkability_params_default_aliases() -> None:
     p = WalkabilityParams()
-    assert p.benchmark_attribute_prefix == "walkability_z_reference"
     assert p.component_aliases == {
         "pop_density": "pop_density",
         "intersection_density": "intersection_density",
         "daily_living": "daily_living",
     }
-
-
-def test_walkability_params_rejects_empty_prefix() -> None:
-    with pytest.raises(ValueError, match="non-empty"):
-        WalkabilityParams(benchmark_attribute_prefix="   ")
 
 
 def test_walkability_params_rejects_empty_aliases() -> None:

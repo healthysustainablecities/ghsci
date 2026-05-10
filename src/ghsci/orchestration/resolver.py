@@ -746,6 +746,20 @@ def resolve_apply_args(
         geometry_family="polygon",
     )
 
+    # Bootstrap project-level reference data (Layer A bundled
+    # benchmark for sp_walkability_index). Idempotent — same
+    # pattern as the upserts above; one source row + one feature
+    # + 6 observations land on first apply, subsequent applies
+    # reuse them. Without this the feasibility filter excludes
+    # the walkability chain (sp_walkability_index → local_walkability
+    # → pop_walkability) because the benchmark observations
+    # aren't in the project. M10 follow-up #2.
+    from ghsci.indicators.builtins.walkability_benchmark import (
+        bootstrap_walkability_benchmark,
+    )
+
+    bootstrap_walkability_benchmark(project_backend)
+
     region_src = project_backend.source_catalog.register_or_get_source(
         slot_name="region",
         provider="custom",

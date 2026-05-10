@@ -174,7 +174,6 @@ def sp_walkability_index(
             "daily_living": inputs["daily_living"],
         },
         benchmark_obs=inputs["benchmark"],
-        benchmark_attribute_prefix=params.benchmark_attribute_prefix,
         component_aliases=dict(params.component_aliases),
     )
 

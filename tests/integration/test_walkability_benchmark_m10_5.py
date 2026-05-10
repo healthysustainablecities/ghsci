@@ -93,36 +93,31 @@ def test_bundled_yaml_carries_three_components_with_mean_and_sd() -> None:
 # ---- 2. Bootstrap idempotence + observations land ------------------
 
 
-def test_bootstrap_lands_six_observations_on_singleton_feature(
+def test_bootstrap_lands_one_composite_observation_on_singleton_feature(
     project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
 ) -> None:
     backend, _, _ = project_backend
     feature = bootstrap_walkability_benchmark(backend)
 
+    # Single composite observation: attribute_key="walkability_z_reference",
+    # value_type="object", value_json={component: {mean, sd}}.
     obs = backend.observation.list_current_observations(
-        attribute_key="walkability_z_reference_pop_density_mean",
+        attribute_key="walkability_z_reference",
         feature_type_slug="benchmark",
         scenario_id=None,
     )
     assert len(obs) == 1
     assert obs[0].feature_id == feature.id
-
-    # All six required attribute keys present.
-    expected_keys = {
-        f"walkability_z_reference_{component}_{stat}"
-        for component in ("pop_density", "intersection_density", "daily_living")
-        for stat in ("mean", "sd")
-    }
-    actual_keys = set()
-    for key in expected_keys:
-        rows = backend.observation.list_current_observations(
-            attribute_key=key,
-            feature_type_slug="benchmark",
-            scenario_id=None,
-        )
-        if rows:
-            actual_keys.add(key)
-    assert actual_keys == expected_keys
+    assert obs[0].value_type == "object"
+    assert obs[0].value_numeric is None
+    assert isinstance(obs[0].value_json, dict)
+    # Every required component carries both mean and sd.
+    for component in ("pop_density", "intersection_density", "daily_living"):
+        stats = obs[0].value_json[component]
+        assert "mean" in stats and "sd" in stats
+        assert isinstance(stats["mean"], int | float)
+        assert isinstance(stats["sd"], int | float)
+        assert stats["sd"] > 0
 
 
 def test_bootstrap_is_idempotent(
@@ -154,48 +149,46 @@ def test_bootstrap_accepts_overrides(
         },
     )
     obs = backend.observation.list_current_observations(
-        attribute_key="walkability_z_reference_pop_density_mean",
+        attribute_key="walkability_z_reference",
         feature_type_slug="benchmark",
         scenario_id=None,
     )
-    assert obs[0].value_numeric == 1.0
+    assert obs[0].value_json["pop_density"]["mean"] == 1.0
+    assert obs[0].value_json["intersection_density"]["sd"] == 1.0
+    assert obs[0].value_json["daily_living"]["mean"] == 3.0
 
 
 # ---- 3. Benchmark observations match the contract walkability_index reads
 
 
-def test_bootstrap_writes_attribute_keys_walkability_kernel_consumes(
+def test_bootstrap_writes_observation_walkability_kernel_consumes(
     project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
 ) -> None:
-    """The Family-3.3 walkability kernel reads benchmark observations
-    via ``z_score_sum_against_benchmark`` with
-    ``benchmark_attribute_prefix='walkability_z_reference'`` and
-    ``component_aliases={pop_density, intersection_density,
-    daily_living}``. This test verifies the bootstrap writes the
-    EXACT keys the kernel expects, so when the orchestrator wires
-    upstream component runs into walkability the lookup succeeds.
-
-    The kernel-level integration of these statistics into a z-sum
-    is covered by ``test_family_3_walkability_uses_component_aliases_default``
-    in ``tests/unit/test_indicator_decorators_m10_4c.py``."""
+    """Family-3.3 walkability declares
+    ``ObservationInput(attribute_key="walkability_z_reference",
+    feature_type_slug="benchmark")``. The worker resolves this via
+    exact-match ``list_current_observations``; the bootstrap writes
+    a single composite observation whose ``value_json`` carries the
+    component statistics. This test verifies the bootstrap+kernel
+    contract round-trips: the resolved row has the schema
+    ``z_score_sum_against_benchmark`` consumes."""
     backend, _, _ = project_backend
     bootstrap_walkability_benchmark(backend)
 
-    expected_attribute_keys = {
-        "walkability_z_reference_pop_density_mean",
-        "walkability_z_reference_pop_density_sd",
-        "walkability_z_reference_intersection_density_mean",
-        "walkability_z_reference_intersection_density_sd",
-        "walkability_z_reference_daily_living_mean",
-        "walkability_z_reference_daily_living_sd",
-    }
-    for key in expected_attribute_keys:
-        rows = backend.observation.list_current_observations(
-            attribute_key=key,
-            feature_type_slug="benchmark",
-            scenario_id=None,
-        )
-        assert len(rows) == 1, f"missing benchmark observation for key={key!r}"
+    rows = backend.observation.list_current_observations(
+        attribute_key="walkability_z_reference",
+        feature_type_slug="benchmark",
+        scenario_id=None,
+    )
+    assert len(rows) == 1
+    bench = rows[0].value_json
+    assert isinstance(bench, dict)
+    for component in ("pop_density", "intersection_density", "daily_living"):
+        stats = bench[component]
+        assert isinstance(stats, dict)
+        assert isinstance(stats["mean"], int | float)
+        assert isinstance(stats["sd"], int | float)
+        assert stats["sd"] > 0
 
 
 # ---- 4. Entry-time validation (codex round-1 finding) --------------
@@ -417,12 +410,14 @@ def test_precision_label_refreshes_when_benchmark_replaced(
     exact_source = sources_by_version["v1-exact"]
 
     obs = backend.observation.list_current_observations(
-        attribute_key="walkability_z_reference_pop_density_mean",
+        attribute_key="walkability_z_reference",
         feature_type_slug="benchmark",
         scenario_id=None,
     )
-    assert len(obs) == 1, "exactly one current observation per attribute"
-    assert obs[0].value_numeric == 1234.0, "current observation reflects exact value"
+    assert len(obs) == 1, "exactly one current composite observation"
+    assert obs[0].value_json["pop_density"]["mean"] == 1234.0, (
+        "current observation reflects refreshed exact mean"
+    )
     assert obs[0].source_id == exact_source.id, (
         "current observation must link to the exact-precision source, "
         "not the stale provisional one"

@@ -201,7 +201,6 @@ def z_score_sum_against_benchmark(
     input_rows_by_alias: dict[str, list[Any]],
     *,
     benchmark_obs: list[Any],
-    benchmark_attribute_prefix: str,
     component_aliases: dict[str, str],
 ) -> Iterable[IndicatorResultRow]:
     """Per ``feature_id`` present in EVERY component, emit the sum
@@ -210,20 +209,21 @@ def z_score_sum_against_benchmark(
     The boundary between catalog component names and per-decorator
     input aliases is explicit: ``component_aliases`` maps
     ``{component_name: input_alias}``. Benchmark stats are looked up
-    by component name (matching the bundled reference dataset's
-    attribute keys); values come from
+    by component name; values come from
     ``input_rows_by_alias[component_aliases[component]]``.
 
-    Benchmark stats live in ``benchmark_obs`` at attribute_keys
-    ``f"{benchmark_attribute_prefix}_{component_name}_mean"`` and
-    ``..._sd``. Non-finite benchmark values are dropped at parse
-    time. Missing or non-positive sd raises ``ValueError``;
-    non-finite values in the input rows are dropped (per
-    ``_index_by_feature``).
+    Benchmark stats live in ``benchmark_obs`` as a single composite
+    observation row whose ``value_json`` carries
+    ``{component_name: {"mean": float, "sd": float}}``. Multiple rows
+    (e.g. version history) are tolerated; the first row's
+    ``value_json`` wins. Missing components, non-finite values, or
+    non-positive sd raise ``ValueError``; non-finite values in the
+    input rows are dropped (per ``_index_by_feature``).
 
     1 caller: Family 3.3 ``sp_walkability_index`` — components are
     pop_density, intersection_density, daily_living; benchmark is
-    the bundled 25-city Liu et al. reference.
+    the bundled 25-city Liu et al. reference (slice 10.5; bootstrap
+    in ``walkability_benchmark.py``).
     """
     if not component_aliases:
         raise ValueError(
@@ -240,33 +240,40 @@ def z_score_sum_against_benchmark(
             f"{sorted(set(missing_aliases))!r} are not present as input "
             f"aliases ({sorted(input_rows_by_alias.keys())!r})"
         )
+    if not benchmark_obs:
+        raise ValueError(
+            "z_score_sum_against_benchmark: no benchmark observations "
+            "(walkability bootstrap must run before this indicator)"
+        )
+
+    raw = benchmark_obs[0].value_json
+    if not isinstance(raw, dict):
+        raise ValueError(
+            "z_score_sum_against_benchmark: benchmark observation's "
+            "value_json must be an object mapping component name to "
+            f"{{mean, sd}}; got {type(raw).__name__}"
+        )
 
     bench: dict[str, dict[str, float]] = {}
-    for obs in benchmark_obs:
-        key = obs.attribute_key
-        if not key.startswith(benchmark_attribute_prefix + "_"):
+    for component, stats in raw.items():
+        if not isinstance(stats, dict):
             continue
-        rest = key[len(benchmark_attribute_prefix) + 1 :]
-        if obs.value_numeric is None:
+        m_raw = stats.get("mean")
+        s_raw = stats.get("sd")
+        if not isinstance(m_raw, int | float) or not isinstance(s_raw, int | float):
             continue
-        v = float(obs.value_numeric)
-        if not math.isfinite(v):
+        m = float(m_raw)
+        s = float(s_raw)
+        if not (math.isfinite(m) and math.isfinite(s)):
             continue
-        if rest.endswith("_mean"):
-            comp = rest[: -len("_mean")]
-            bench.setdefault(comp, {})["mean"] = v
-        elif rest.endswith("_sd"):
-            comp = rest[: -len("_sd")]
-            bench.setdefault(comp, {})["sd"] = v
+        bench[component] = {"mean": m, "sd": s}
 
     for component in component_aliases:
         stats = bench.get(component)
-        if stats is None or "mean" not in stats or "sd" not in stats:
+        if stats is None:
             raise ValueError(
-                f"z_score_sum_against_benchmark: benchmark missing "
-                f"mean+sd for component={component!r} "
-                f"(expected attribute_keys "
-                f"{benchmark_attribute_prefix}_{component}_mean and _sd)"
+                f"z_score_sum_against_benchmark: benchmark value_json "
+                f"missing mean+sd for component={component!r}"
             )
         if stats["sd"] <= 0:
             raise ValueError(
