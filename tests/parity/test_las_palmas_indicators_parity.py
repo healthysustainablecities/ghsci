@@ -308,3 +308,213 @@ def test_region_loader_urban_clip_against_real_gpkg(
         las_palmas_inputs.urban_region_gpkg
     )
     assert "Las Palmas" in feat.attributes_json["urban_clip_where"]
+
+
+# ---- Family-4: grid-cell aggregations ----------------------------
+
+
+def _group_by(
+    sp_df: Any, group_col: str, value_col: str, sp_index_to_uuid: dict
+) -> dict:
+    """Group SP rows into ``dict[grid_uuid, list[_Row(sp_uuid, value)]]``."""
+    grouped: dict = {}
+    grid_index_to_uuid: dict[int, Any] = {}
+    for sp_idx, row in sp_df.iterrows():
+        grid_int = int(row[group_col])
+        if grid_int not in grid_index_to_uuid:
+            grid_index_to_uuid[grid_int] = uuid4()
+        grid_uuid = grid_index_to_uuid[grid_int]
+        v = row[value_col]
+        if v is None:
+            continue
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            continue
+        grouped.setdefault(grid_uuid, []).append(_Row(sp_index_to_uuid[sp_idx], fv))
+    return grouped, grid_index_to_uuid
+
+
+def test_grouped_mean_x100_matches_legacy_pct_access(
+    legacy_sample_points: Any, legacy_grid_indicators: Any
+) -> None:
+    """Family 4: feed legacy SP-level binary access scores grouped
+    by grid_id, run ``grouped_mean × 100``, and verify against
+    legacy's ``pct_access_500m_*_score`` columns. Tests the
+    Family-4 ``__legacy`` formula `pct = mean(SP_scores) × 100`."""
+    from ghsci.indicators.builtins._kernels import grouped_mean
+
+    sp = legacy_sample_points
+    grid = legacy_grid_indicators
+    sp_index_to_uuid = {idx: uuid4() for idx in sp.index}
+
+    pairs = [
+        (
+            "sp_access_fresh_food_market_score",
+            "pct_access_500m_fresh_food_market_score",
+        ),
+        ("sp_access_convenience_score", "pct_access_500m_convenience_score"),
+        ("sp_access_pt_any_score", "pct_access_500m_pt_any_score"),
+        (
+            "sp_access_public_open_space_any_score",
+            "pct_access_500m_public_open_space_any_score",
+        ),
+    ]
+
+    for sp_col, grid_col in pairs:
+        grouped, grid_idx_to_uuid = _group_by(sp, "grid_id", sp_col, sp_index_to_uuid)
+        kernel_results = {
+            r.feature_id: float(r.value) * 100.0  # legacy ×100 scaling
+            for r in grouped_mean(grouped)
+        }
+
+        # Compare every grid cell that has both a kernel result AND a
+        # legacy reference. Legacy's CSV is keyed by grid_id (int).
+        mismatches: list[str] = []
+        for grid_int, grid_uuid in grid_idx_to_uuid.items():
+            if grid_uuid not in kernel_results:
+                continue
+            if grid_int not in grid.index:
+                continue
+            leg = grid.at[grid_int, grid_col]
+            if leg is None or (isinstance(leg, float) and leg != leg):
+                continue
+            kern = kernel_results[grid_uuid]
+            # Legacy stores percent values rounded — allow up to 2
+            # absolute-percentage-point tolerance for float-vs-stored
+            # rounding.
+            if abs(kern - float(leg)) > 2.0:
+                mismatches.append(
+                    f"{grid_col} grid_id={grid_int}: kernel={kern:.2f}, legacy={leg:.2f}"
+                )
+        assert len(mismatches) < len(grid_idx_to_uuid) * 0.01, (
+            f"{sp_col} → {grid_col}: {len(mismatches)} mismatches > 1% of "
+            f"{len(grid_idx_to_uuid)} grids. Sample:\n  " + "\n  ".join(mismatches[:5])
+        )
+
+
+def test_grouped_mean_unscaled_matches_legacy_local_walkability(
+    legacy_sample_points: Any, legacy_grid_indicators: Any
+) -> None:
+    """Family 4 composite: feed legacy SP walkability scores grouped
+    by grid_id, run ``grouped_mean`` (no ×100 scaling), compare to
+    legacy's ``local_walkability`` column."""
+    from ghsci.indicators.builtins._kernels import grouped_mean
+
+    sp = legacy_sample_points
+    grid = legacy_grid_indicators
+    sp_index_to_uuid = {idx: uuid4() for idx in sp.index}
+
+    grouped, grid_idx_to_uuid = _group_by(
+        sp, "grid_id", "sp_walkability_index", sp_index_to_uuid
+    )
+    kernel_results = {r.feature_id: float(r.value) for r in grouped_mean(grouped)}
+
+    big_diffs: list[str] = []
+    for grid_int, grid_uuid in grid_idx_to_uuid.items():
+        if grid_uuid not in kernel_results:
+            continue
+        if grid_int not in grid.index:
+            continue
+        leg = grid.at[grid_int, "local_walkability"]
+        if leg is None or (isinstance(leg, float) and leg != leg):
+            continue
+        kern = kernel_results[grid_uuid]
+        if abs(kern - float(leg)) > 0.05:
+            big_diffs.append(f"grid_id={grid_int}: kernel={kern:.4f}, legacy={leg:.4f}")
+    assert len(big_diffs) < len(grid_idx_to_uuid) * 0.01, (
+        f"local_walkability: {len(big_diffs)} mismatches > 1%. Sample:\n  "
+        + "\n  ".join(big_diffs[:5])
+    )
+
+
+# ---- Family-5: city-level pop-weighted aggregations --------------
+
+
+def test_grouped_population_weighted_mean_matches_legacy_pop_pct_access(
+    legacy_grid_indicators: Any, legacy_region_indicators: Any
+) -> None:
+    """Family 5: feed legacy grid-cell pct_access values + grid-cell
+    populations into ``grouped_population_weighted_mean``; compare
+    output to legacy's region-level ``pop_pct_access_500m_*`` columns.
+
+    Tests the legacy formula: city pct_access = Σ(grid_pct × grid_pop)
+    / Σ(grid_pop)."""
+    from ghsci.indicators.builtins._kernels import grouped_population_weighted_mean
+
+    grid = legacy_grid_indicators
+    region = legacy_region_indicators
+
+    region_uuid = uuid4()
+    grid_idx_to_uuid = {idx: uuid4() for idx in grid.index}
+
+    weight_rows = [
+        _Row(grid_idx_to_uuid[idx], float(v))
+        for idx, v in grid["pop_est"].items()
+        if v is not None and not (isinstance(v, float) and v != v)
+    ]
+
+    pairs = [
+        (
+            "pct_access_500m_fresh_food_market_score",
+            "pop_pct_access_500m_fresh_food_market_score",
+        ),
+        ("pct_access_500m_pt_any_score", "pop_pct_access_500m_pt_any_score"),
+    ]
+    for grid_col, region_col in pairs:
+        value_rows = [
+            _Row(grid_idx_to_uuid[idx], float(v))
+            for idx, v in grid[grid_col].items()
+            if v is not None and not (isinstance(v, float) and v != v)
+        ]
+        value_grouped = {region_uuid: value_rows}
+        weight_grouped = {region_uuid: weight_rows}
+        results = list(grouped_population_weighted_mean(value_grouped, weight_grouped))
+        assert len(results) == 1
+        kernel_val = float(results[0].value)
+        legacy_val = float(region[region_col])
+        # Tolerance: legacy rounds to ~12 decimal places via float64;
+        # we compute the same arithmetic. Allow 1e-6 absolute (about
+        # 1 part in 10^7 of the typical 50-90 percent value).
+        assert abs(kernel_val - legacy_val) < 1e-6, (
+            f"{grid_col} → {region_col}: kernel={kernel_val:.10f} "
+            f"legacy={legacy_val:.10f} diff={kernel_val - legacy_val:.2e}"
+        )
+
+
+def test_grouped_population_weighted_mean_matches_legacy_pop_walkability(
+    legacy_grid_indicators: Any, legacy_region_indicators: Any
+) -> None:
+    """Family 5: city pop_walkability = Σ(local_walkability × pop) /
+    Σ(pop). Same kernel, different upstream column."""
+    from ghsci.indicators.builtins._kernels import grouped_population_weighted_mean
+
+    grid = legacy_grid_indicators
+    region = legacy_region_indicators
+
+    region_uuid = uuid4()
+    grid_idx_to_uuid = {idx: uuid4() for idx in grid.index}
+
+    weight_rows = [
+        _Row(grid_idx_to_uuid[idx], float(v))
+        for idx, v in grid["pop_est"].items()
+        if v is not None and not (isinstance(v, float) and v != v)
+    ]
+    value_rows = [
+        _Row(grid_idx_to_uuid[idx], float(v))
+        for idx, v in grid["local_walkability"].items()
+        if v is not None and not (isinstance(v, float) and v != v)
+    ]
+    results = list(
+        grouped_population_weighted_mean(
+            {region_uuid: value_rows}, {region_uuid: weight_rows}
+        )
+    )
+    assert len(results) == 1
+    kernel_val = float(results[0].value)
+    legacy_val = float(region["pop_walkability"])
+    # Walkability is z-score-ish (range ~ -5 to +12); 1e-6 absolute
+    # tolerance still holds.
+    assert abs(kernel_val - legacy_val) < 1e-6, (
+        f"pop_walkability: kernel={kernel_val:.10f} legacy={legacy_val:.10f}"
+    )
