@@ -388,6 +388,7 @@ class NetworkLoader:
             region_polygon=region_polygon,
             network_type=params.network_type,
         )
+        nodes_gdf, edges_gdf = self._prepare_for_osmnx(nodes_gdf, edges_gdf)
         graph = ox.graph_from_gdfs(nodes_gdf, edges_gdf)
 
         # Short-circuit on empty input — neither the prune nor the
@@ -430,6 +431,43 @@ class NetworkLoader:
                 dead_ends=False,
             )
         return graph
+
+    @staticmethod
+    def _prepare_for_osmnx(nodes_gdf: Any, edges_gdf: Any) -> tuple[Any, Any]:
+        # pyrosm returns nodes with `id`/`lon`/`lat` columns and edges
+        # with `u`/`v` columns + flat index. osmnx.graph_from_gdfs
+        # requires nodes indexed by `osmid` with explicit `x`/`y`
+        # columns, and edges indexed by the MultiIndex (`u`,`v`,`key`).
+        if "x" not in nodes_gdf.columns:
+            nodes_gdf = nodes_gdf.assign(x=nodes_gdf["lon"], y=nodes_gdf["lat"])
+        if nodes_gdf.index.name != "osmid":
+            nodes_gdf = nodes_gdf.rename(columns={"id": "osmid"}).set_index("osmid")
+        if "key" not in edges_gdf.columns and list(edges_gdf.index.names) != [
+            "u",
+            "v",
+            "key",
+        ]:
+            edges_gdf = edges_gdf.assign(key=0)
+        if list(edges_gdf.index.names) != ["u", "v", "key"]:
+            edges_gdf = edges_gdf.set_index(["u", "v", "key"])
+        # pyrosm preserves OSM `tags` as Python dicts, which are
+        # unhashable and break osmnx's consolidate_intersections
+        # (which calls set() on column values). Drop it from both —
+        # we don't use the raw tags blob downstream.
+        if "tags" in nodes_gdf.columns:
+            nodes_gdf = nodes_gdf.drop(columns=["tags"])
+        if "tags" in edges_gdf.columns:
+            edges_gdf = edges_gdf.drop(columns=["tags"])
+        # pyrosm's bounding-box clip can drop a few endpoint nodes
+        # while keeping their edges (~300 dangling refs on Las Palmas).
+        # Drop those edges — osmnx requires every (u,v) to resolve.
+        node_ids = set(nodes_gdf.index)
+        u_vals = edges_gdf.index.get_level_values(0)
+        v_vals = edges_gdf.index.get_level_values(1)
+        edge_mask = u_vals.isin(node_ids) & v_vals.isin(node_ids)
+        if not edge_mask.all():
+            edges_gdf = edges_gdf[edge_mask]
+        return nodes_gdf, edges_gdf
 
     def _read_pbf_to_gdfs(
         self,
