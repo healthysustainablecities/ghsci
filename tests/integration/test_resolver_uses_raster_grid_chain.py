@@ -145,9 +145,10 @@ def test_resolved_sources_keys_are_region_and_raster_grid(
 
     args = resolve_apply_args(cfg, pb)
 
-    assert set(args.sources.keys()) == {"region", "raster_grid"}, (
-        f'sources keys {set(args.sources.keys())!r} != {{"region", "raster_grid"}}'
-    )
+    assert set(args.sources.keys()) == {
+        "region",
+        "raster_grid",
+    }, f'sources keys {set(args.sources.keys())!r} != {{"region", "raster_grid"}}'
     assert set(args.params_by_role.keys()) == {"region", "raster_grid"}, (
         f"params_by_role keys {set(args.params_by_role.keys())!r} != "
         '{"region", "raster_grid"}'
@@ -226,3 +227,119 @@ def test_full_apply_via_resolver_writes_population_observations(
     )
     # Sanity: roughly one obs per cell.
     assert len(obs) >= len(grid_feats) // 2
+
+
+# ---- Codex round-2 finding #1: indicator scheduling --------------
+
+
+@pytest.mark.integration
+def test_resolved_indicator_slugs_includes_population_per_sqkm(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """The resolver MUST schedule ``population_per_sqkm`` when the
+    population slot is configured — even though RasterGridLoader's
+    static spec carries no ``produces_observation_keys``. The
+    planner derives the produced key from the resolved
+    ``attribute_key`` param.
+
+    Codex M10.6.4 round-2 finding #1: without this, applies could
+    succeed with zero indicator results despite loaders writing
+    correct observations (silent feature loss).
+    """
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    cfg = _project_config(raster)
+
+    args = resolve_apply_args(cfg, pb)
+
+    assert "population_per_sqkm" in args.indicator_slugs, (
+        f"resolver returned indicator_slugs={args.indicator_slugs!r}; "
+        "expected population_per_sqkm to be schedulable when the "
+        "population slot is configured. RasterGridLoader.attribute_key "
+        "should drive the planner's produced-keys set."
+    )
+
+
+# ---- Codex round-2 finding #2: population defaults ---------------
+
+
+@pytest.mark.integration
+def test_population_defaults_applied_when_user_omits(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """A config that supplies only source_path under
+    sources.population.params must still get the canonical
+    population observation contract (attribute_key='population_total',
+    unit='people'). Otherwise existing GhsPopLoader-shaped configs
+    silently switch to RasterGridLoader's general defaults
+    ('raster_value'/'raster_unit') and break downstream indicators.
+
+    Codex M10.6.4 round-2 finding #2.
+    """
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    # Minimal config: source_path only, NO attribute_key/unit.
+    cfg = ProjectConfig(
+        name="test-pop-defaults",
+        codename="test",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="ES"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={
+                    "source_path": str(raster),
+                    "validate_as_cog": False,
+                },
+            ),
+        ),
+    )
+
+    args = resolve_apply_args(cfg, pb)
+    rg_params = args.params_by_role["raster_grid"]
+
+    assert rg_params["attribute_key"] == "population_total", (
+        f"resolver default for population slot is attribute_key="
+        f"{rg_params.get('attribute_key')!r}, expected 'population_total'"
+    )
+    assert rg_params["unit"] == "people"
+
+
+@pytest.mark.integration
+def test_population_user_override_still_wins(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """The defaults must NOT clobber explicit operator overrides.
+    A config that sets attribute_key='custom_key' keeps it."""
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    cfg = ProjectConfig(
+        name="test-pop-override",
+        codename="test",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="ES"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={
+                    "source_path": str(raster),
+                    "attribute_key": "custom_key",
+                    "unit": "custom_unit",
+                    "validate_as_cog": False,
+                },
+            ),
+        ),
+    )
+    args = resolve_apply_args(cfg, pb)
+    rg_params = args.params_by_role["raster_grid"]
+    assert rg_params["attribute_key"] == "custom_key"
+    assert rg_params["unit"] == "custom_unit"
