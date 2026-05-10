@@ -24,7 +24,39 @@ from typing import Any
 
 from ghsci.indicators.idl import IndicatorResultRow
 
-# ---- Pattern A: soft-threshold score (Family 1) ---------------------
+# ---- Pattern A-legacy: binary access score (Family 1 __legacy) ------
+
+
+def binary_access_score(
+    distance_m: float | None,
+    *,
+    threshold_m: float,
+) -> float:
+    """Binary accessibility score: 1 if reachable within
+    ``threshold_m`` network distance, 0 otherwise.
+
+    Reproduces legacy v0's ``setup_sp.binary_access_score`` (the
+    formula actually used in the published GHSCI 25-city study,
+    Liu et al. 2022). Counterintuitively the legacy code carries
+    soft / cumulative-Gaussian alternatives in the source but
+    only ``binary_access_score`` is wired into
+    ``_11_neighbourhood_analysis.calculate_sample_point_access_scores``.
+
+    Same numeric-corruption guards as ``soft_threshold_score``:
+    None / non-finite / negative distance → 0.0.
+
+    8 callers (Family 1 ``__legacy``: every sample-point access
+    score).
+    """
+    if distance_m is None:
+        return 0.0
+    d = float(distance_m)
+    if not math.isfinite(d) or d < 0:
+        return 0.0
+    return 1.0 if d <= threshold_m else 0.0
+
+
+# ---- Pattern A: soft-threshold score (Family 1 modern) -------------
 
 
 def soft_threshold_score(
@@ -127,6 +159,32 @@ def _index_by_feature(
     return by_feature
 
 
+def sum_components(
+    input_rows_by_alias: dict[str, list[Any]],
+) -> Iterable[IndicatorResultRow]:
+    """Per ``feature_id`` present in EVERY input alias, emit
+    ``sum(values)`` across aliases.
+
+    Used by Family 3.2 ``sp_daily_living_score__legacy``: the
+    legacy formula sums three binary access scores
+    (fresh_food_market + convenience + pt_any), range 0–3.
+
+    Same alignment rule as ``element_wise_weighted_mean``: features
+    missing from any alias are dropped (the composite cannot
+    report a sum if a component is absent — would silently
+    under-count).
+    """
+    n_aliases = len(input_rows_by_alias)
+    by_feature = _index_by_feature(input_rows_by_alias)
+    for feature_id, alias_values in by_feature.items():
+        if len(alias_values) < n_aliases:
+            continue
+        yield IndicatorResultRow(
+            feature_id=feature_id,
+            value=sum(alias_values.values()),
+        )
+
+
 def element_wise_max(
     input_rows_by_alias: dict[str, list[Any]],
 ) -> Iterable[IndicatorResultRow]:
@@ -194,7 +252,108 @@ def element_wise_weighted_mean(
         )
 
 
-# ---- Pattern D: z-score sum vs benchmark (Family 3.3) --------------
+# ---- Pattern D-legacy: within-city z-score sum (Family 3.3 __legacy) -
+
+
+def within_city_z_sum(
+    input_rows_by_alias: dict[str, list[Any]],
+    *,
+    component_aliases: dict[str, str],
+) -> Iterable[IndicatorResultRow]:
+    """Per ``feature_id`` present in EVERY component, emit the sum
+    of within-city z-scores ``Σ_i (v_i − μ_i) / σ_i``.
+
+    The reference (``μ_i``, ``σ_i``) is the **mean and standard
+    deviation OF THIS CITY'S input rows**, not a fixed benchmark.
+    Reproduces the legacy v0 formula:
+
+    .. code-block:: python
+
+        # ghsci-example/global-indicators/process/subprocesses/
+        # _11_neighbourhood_analysis.py
+        # :calculate_sample_point_indicators (formula 'sum_of_z_scores')
+        sample_points[var] = (
+            (sample_points[columns] - sample_points[columns].mean())
+            / sample_points[columns].std()
+        ).sum(axis=1)
+
+    ``component_aliases`` (``{component_name: input_alias}``) is the
+    explicit boundary between catalog component names and per-
+    decorator input aliases — same shape as the modern
+    ``z_score_sum_against_benchmark``.
+
+    No external benchmark observation. The kernel computes
+    statistics from the input rows themselves (sample standard
+    deviation, denominator ``n-1``, matching pandas/numpy default).
+
+    1 caller: Family 3.3 ``sp_walkability_index__legacy``.
+    """
+    if not component_aliases:
+        raise ValueError("within_city_z_sum: component_aliases must not be empty")
+    missing_aliases = [
+        alias
+        for alias in component_aliases.values()
+        if alias not in input_rows_by_alias
+    ]
+    if missing_aliases:
+        raise ValueError(
+            "within_city_z_sum: component_aliases values "
+            f"{sorted(set(missing_aliases))!r} are not present as input "
+            f"aliases ({sorted(input_rows_by_alias.keys())!r})"
+        )
+
+    component_input_rows = {
+        alias: input_rows_by_alias[alias] for alias in component_aliases.values()
+    }
+    by_feature = _index_by_feature(component_input_rows)
+
+    # Compute mean + sample-sd per alias from this city's data.
+    per_alias_values: dict[str, list[float]] = {
+        alias: [] for alias in component_input_rows
+    }
+    for alias_values in by_feature.values():
+        for alias, v in alias_values.items():
+            per_alias_values[alias].append(v)
+
+    stats: dict[str, dict[str, float]] = {}
+    for alias, values in per_alias_values.items():
+        n = len(values)
+        if n < 2:
+            raise ValueError(
+                f"within_city_z_sum: alias={alias!r} has only {n} "
+                "finite values; need ≥ 2 to compute sample sd. "
+                "Within-city z-scoring requires the city's own "
+                "distribution; use the modern fixed-benchmark "
+                "indicator if you have a small sample."
+            )
+        mean = sum(values) / n
+        # Sample standard deviation (ddof=1), matches pandas/numpy default.
+        var = sum((x - mean) ** 2 for x in values) / (n - 1)
+        sd = math.sqrt(var)
+        if sd <= 0:
+            raise ValueError(
+                f"within_city_z_sum: alias={alias!r} has sd={sd!r} "
+                "(constant input); z-scoring is undefined. Verify "
+                "the upstream loader is producing variation."
+            )
+        stats[alias] = {"mean": mean, "sd": sd}
+
+    n_components = len(component_aliases)
+    for feature_id, alias_values in by_feature.items():
+        if len(alias_values) < n_components:
+            continue
+        z_sum = sum(
+            (
+                alias_values[component_aliases[component]]
+                - stats[component_aliases[component]]["mean"]
+            )
+            / stats[component_aliases[component]]["sd"]
+            for component in component_aliases
+        )
+        yield IndicatorResultRow(feature_id=feature_id, value=z_sum)
+
+
+# ---- Pattern D: z-score sum vs benchmark (Family 3.3 modern) -------
 
 
 def z_score_sum_against_benchmark(
@@ -424,11 +583,14 @@ def grouped_population_weighted_mean(
 
 
 __all__ = [
+    "binary_access_score",
     "element_wise_max",
     "element_wise_weighted_mean",
     "grouped_mean",
     "grouped_population_weighted_mean",
     "passthrough_obs",
     "soft_threshold_score",
+    "sum_components",
+    "within_city_z_sum",
     "z_score_sum_against_benchmark",
 ]

@@ -1,0 +1,157 @@
+"""Family 1 ``__legacy`` — sample-point binary access scores (8).
+
+Per ``docs/architecture/M10_LEGACY_PARITY_PLAN.md``: legacy
+indicators reproduce the formulas used in the published GHSCI
+25-city study (Liu et al. 2022). Each ``__legacy`` slug is a
+distinct catalog entry from its modern counterpart — same input
+attribute_key, different scoring formula. The slug encodes the
+formula choice so consumers can read the slug and know which
+formula produced each value.
+
+Legacy formula (per
+``ghsci-example/global-indicators/process/subprocesses/setup_sp.py``
+``binary_access_score``):
+    score = 1 if d ≤ threshold_m else 0
+
+For the modern soft-threshold variants (per Higgs et al. 2019),
+see ``access_scores.py`` (no ``__legacy`` suffix).
+
+The 8 legacy slugs share the same kernel + parameter model and
+mirror the modern manifest one-for-one — same attribute_keys,
+same defaults, just a different formula.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import Any
+
+from ghsci.indicators.builtins._kernels import binary_access_score
+from ghsci.indicators.builtins._params_legacy import AccessScoreLegacyParams
+from ghsci.indicators.decorator import indicator
+from ghsci.indicators.idl import (
+    IndicatorContext,
+    IndicatorResultRow,
+    ObservationInput,
+)
+
+
+def _binary_score_kernel(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: AccessScoreLegacyParams,
+) -> Iterable[IndicatorResultRow]:
+    """Shared kernel for every Family-1 ``__legacy`` indicator.
+
+    Reads ``inputs['distance_m']`` (an ObservationInput row stream),
+    applies ``binary_access_score`` per row, yields one result row
+    per observation.
+    """
+    for obs in inputs["distance_m"]:
+        score = binary_access_score(
+            obs.value_numeric,
+            threshold_m=params.threshold_m,
+        )
+        yield IndicatorResultRow(
+            feature_id=obs.feature_id,
+            value=score,
+        )
+
+
+# Same manifest shape as the modern variants but slugs carry the
+# ``__legacy`` suffix. Attribute keys are unchanged: both legacy
+# and modern read the SAME upstream observations from
+# AccessibilityLoader; only the scoring formula differs.
+_FAMILY_1_LEGACY: tuple[tuple[str, str, str], ...] = (
+    (
+        "sp_access_fresh_food_market_score__legacy",
+        "Sample-point access to fresh food market (legacy binary)",
+        "distance_to_nearest_fresh_food_market_m",
+    ),
+    (
+        "sp_access_convenience_score__legacy",
+        "Sample-point access to convenience store (legacy binary)",
+        "distance_to_nearest_convenience_m",
+    ),
+    (
+        "sp_access_pt_osm_any_score__legacy",
+        "Sample-point access to public transport, OSM (legacy binary)",
+        "distance_to_nearest_public_transport_osm_m",
+    ),
+    (
+        "sp_access_public_open_space_any_score__legacy",
+        "Sample-point access to public open space, any size (legacy binary)",
+        "distance_to_nearest_public_open_space_any_m",
+    ),
+    (
+        "sp_access_public_open_space_large_score__legacy",
+        "Sample-point access to public open space, >=1.5 ha (legacy binary)",
+        "distance_to_nearest_public_open_space_large_m",
+    ),
+    (
+        "sp_access_pt_gtfs_any_score__legacy",
+        "Sample-point access to public transport, GTFS any (legacy binary)",
+        "distance_to_nearest_pt_stop_m",
+    ),
+    (
+        "sp_access_pt_gtfs_freq_30_score__legacy",
+        "Sample-point access to public transport, GTFS <=30min headway (legacy binary)",
+        "distance_to_nearest_pt_stop_with_headway_le_30min_m",
+    ),
+    (
+        "sp_access_pt_gtfs_freq_20_score__legacy",
+        "Sample-point access to public transport, GTFS <=20min headway (legacy binary)",
+        "distance_to_nearest_pt_stop_with_headway_le_20min_m",
+    ),
+)
+
+
+def _make_legacy(slug: str, name: str, attribute_key: str) -> Any:
+    """Per-indicator decorator factory; same module-scope binding
+    pattern as the modern variants for ``implementation_ref``
+    resolvability."""
+
+    def _kernel(
+        ctx: IndicatorContext,
+        inputs: dict[str, Any],
+        params: AccessScoreLegacyParams,
+    ) -> Iterable[IndicatorResultRow]:
+        return _binary_score_kernel(ctx, inputs, params)
+
+    _kernel.__module__ = __name__
+    _kernel.__name__ = slug
+    _kernel.__qualname__ = slug
+    globals()[slug] = _kernel
+
+    return indicator(
+        slug=slug,
+        name=name,
+        description=(
+            "Binary accessibility score (legacy v0): 1 if a destination "
+            f"of category {attribute_key.replace('distance_to_nearest_', '').replace('_m', '')!r} "
+            "is reachable within the threshold network distance, 0 otherwise. "
+            "Reproduces the formula used in the published GHSCI 25-city study "
+            "(Liu et al. 2022)."
+        ),
+        category="accessibility",
+        version="1-legacy",
+        computation_kind="direct",
+        result_grain="sample_point",
+        value_type="numeric",
+        unit="score_0_or_1",
+        valid_min=0.0,
+        valid_max=1.0,
+        aggregation_method="mean",
+        inputs={
+            "distance_m": ObservationInput(
+                attribute_key=attribute_key,
+                feature_type_slug="sample_point",
+            ),
+        },
+        parameters=AccessScoreLegacyParams,
+    )(_kernel)
+
+
+_REGISTERED = tuple(_make_legacy(*entry) for entry in _FAMILY_1_LEGACY)
+
+__all__ = ["_REGISTERED"]
