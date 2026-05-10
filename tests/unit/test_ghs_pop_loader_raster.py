@@ -1436,9 +1436,11 @@ def test_fetch_raw_reads_each_tile_once_for_multi_gb_perf(
 
     # Each tile opened exactly once in 'rb' for the
     # hash-and-stream pass.
-    assert open_counts == {"t0.tif": 1, "t1.tif": 1, "t2.tif": 1}, (
-        f"fetch_raw read tiles more than once: {open_counts}"
-    )
+    assert open_counts == {
+        "t0.tif": 1,
+        "t1.tif": 1,
+        "t2.tif": 1,
+    }, f"fetch_raw read tiles more than once: {open_counts}"
 
 
 @pytest.mark.unit
@@ -1632,3 +1634,159 @@ def test_fetch_raw_uses_path_rename_not_shutil_move(
     assert len(staging_renames) == 1, (
         f"expected one Path.rename for staging→landing; got {rename_calls}"
     )
+
+
+@pytest.mark.unit
+def test_to_curated_raster_centroid_sample_picks_pixel_at_each_cell_center(
+    tmp_path: Path,
+) -> None:
+    """``aggregation_method='centroid_sample'`` reads the raster value
+    at each cell's centroid (legacy v0 method).
+
+    Pixel layout (origin top-left, pixel_size=1.0, value = 1..16):
+        col=0..3  →  x=[0..1, 1..2, 2..3, 3..4]
+        row=0..3  →  y=[3..4, 2..3, 1..2, 0..1]
+
+    Cells are placed inside a single pixel each so the centroid
+    unambiguously samples that pixel:
+        cell_a (0.0, 3.0, 1.0, 4.0) centroid (0.5, 3.5) → value 1
+        cell_b (3.0, 3.0, 4.0, 4.0) centroid (3.5, 3.5) → value 4
+        cell_c (0.0, 0.0, 1.0, 1.0) centroid (0.5, 0.5) → value 13
+        cell_d (2.0, 1.0, 3.0, 2.0) centroid (2.5, 1.5) → value 11
+    """
+    src_tif = tmp_path / "pop.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.array(
+            [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16]],
+            dtype="float32",
+        ),
+    )
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(src_tif)
+    ctx.params["aggregation_method"] = "centroid_sample"
+    ctx.raw_dir.mkdir()
+    ctx.standardized_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    std = loader.standardize(ctx, raw)
+
+    ftype = FeatureTypeId(uuid4())
+    src_id = ctx.source_id
+    run_id = ctx.ingestion_run_id
+    cells = [
+        _make_cell_feature(
+            (0.0, 3.0, 1.0, 4.0),
+            record_ref="a",
+            feature_type_id=ftype,
+            source_id=src_id,
+            ingestion_run_id=run_id,
+        ),
+        _make_cell_feature(
+            (3.0, 3.0, 4.0, 4.0),
+            record_ref="b",
+            feature_type_id=ftype,
+            source_id=src_id,
+            ingestion_run_id=run_id,
+        ),
+        _make_cell_feature(
+            (0.0, 0.0, 1.0, 1.0),
+            record_ref="c",
+            feature_type_id=ftype,
+            source_id=src_id,
+            ingestion_run_id=run_id,
+        ),
+        _make_cell_feature(
+            (2.0, 1.0, 3.0, 2.0),
+            record_ref="d",
+            feature_type_id=ftype,
+            source_id=src_id,
+            ingestion_run_id=run_id,
+        ),
+    ]
+    grid_result = LoaderRunResult(
+        loader_cls=GhsPopLoader,
+        spec=GhsPopLoader.__loader_spec__,  # type: ignore[attr-defined]
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": cells, "observations": [], "relationships": []},
+    )
+
+    batch = loader.to_curated(ctx, std, {"grid_cells": grid_result})
+
+    by_cell = {
+        next(c.source_record_ref for c in cells if c.id == obs.feature_id): (
+            obs.value_numeric
+        )
+        for obs in batch.observations
+    }
+    assert by_cell == {"a": 1.0, "b": 4.0, "c": 13.0, "d": 11.0}
+    assert all(
+        obs.lineage_json["stats_method"] == "rasterio:centroid_sample"
+        for obs in batch.observations
+    )
+
+
+@pytest.mark.unit
+def test_to_curated_raster_centroid_sample_skips_nodata_cells(
+    tmp_path: Path,
+) -> None:
+    """Cells whose centroid lands on a nodata or negative-sentinel
+    pixel produce NO observation row (matching the exactextract path's
+    all-nodata semantics)."""
+    src_tif = tmp_path / "pop.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.array(
+            [
+                [10.0, -200.0, 12.0, 13.0],
+                [14.0, 15.0, 16.0, 17.0],
+                [18.0, 19.0, 20.0, 21.0],
+                [22.0, 23.0, 24.0, 25.0],
+            ],
+            dtype="float32",
+        ),
+        nodata=-200.0,
+    )
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(src_tif)
+    ctx.params["aggregation_method"] = "centroid_sample"
+    ctx.raw_dir.mkdir()
+    ctx.standardized_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    std = loader.standardize(ctx, raw)
+
+    ftype = FeatureTypeId(uuid4())
+    cells = [
+        # Centroid (0.5, 3.5) → pixel(0,0) = 10.0 (valid)
+        _make_cell_feature(
+            (0.0, 3.0, 1.0, 4.0),
+            record_ref="valid",
+            feature_type_id=ftype,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+        ),
+        # Centroid (1.5, 3.5) → pixel(1,0) = -200 (nodata) — skipped
+        _make_cell_feature(
+            (1.0, 3.0, 2.0, 4.0),
+            record_ref="nodata",
+            feature_type_id=ftype,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+        ),
+    ]
+    grid_result = LoaderRunResult(
+        loader_cls=GhsPopLoader,
+        spec=GhsPopLoader.__loader_spec__,  # type: ignore[attr-defined]
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": cells, "observations": [], "relationships": []},
+    )
+
+    batch = loader.to_curated(ctx, std, {"grid_cells": grid_result})
+    record_refs = {
+        next(c.source_record_ref for c in cells if c.id == obs.feature_id)
+        for obs in batch.observations
+    }
+    assert record_refs == {"valid"}
