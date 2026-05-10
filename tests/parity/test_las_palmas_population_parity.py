@@ -1,31 +1,32 @@
-"""M10.6.4 — Las Palmas population-total parity (region level).
+"""M10.6.4 — Las Palmas population parity, algorithm-level.
 
-Per ``docs/architecture/M10_LEGACY_PARITY_PLAN.md``: the
-region-level legacy reference reports
-``Population estimate = 333051`` for Las Palmas de Gran Canaria.
-This test reads the GHS-POP raster directly with rasterio (no
-NetworkLoader needed → not blocked by the pyrosm/pyrobuf
-upstream issue).
+Per ``docs/architecture/M10_LEGACY_PARITY_PLAN.md``: legacy v0
+publishes per-cell population in the ``indicators_100m_2020`` GPKG
+layer (3,821 cells, ``pop_est`` column). Their region-level
+"Population estimate" = 333,051 (raster-sum within urban-intersected
+region); their grid-level pop sum = 315,122 (after grid filtering).
 
-**Tolerance interpretation.** This is a SIMPLIFIED probe — it
-sums raw raster pixels whose centroid falls inside the urban-
-intersected region polygon. The legacy v0 chain is more involved:
-1. GhsPopLoader builds a 100m grid via exactextract zonal stats
-   (area-weighted partial-pixel inclusion).
-2. _12_aggregation.calc_grid_pct_sp_indicators filters grid cells
-   to those with ≥10% area intersection with the study region.
-3. Region-level "Population estimate" = sum of surviving cells.
+These tests bypass v2's GhsPopLoader scaffolding and probe the
+**algorithm** directly: given legacy's exact published grid, what
+does each candidate v2 aggregation produce?
 
-This probe approximates step 1 with rasterio.mask (centroid
-inclusion, no partial-pixel weighting) and skips the 10% area
-filter. The expected divergence from these simplifications is
-5-10%; once we can run v2's actual GhsPopLoader against the
-Las Palmas inputs (currently blocked by NetworkLoader → pyrosm
-upstream issue) the proper sub-1% probe lands in M10.6.5.
+**Major finding (M10.6.4)**: legacy uses **centroid sampling**, not
+exactextract zonal sum. With legacy's grid:
 
-For now this probe documents the upper-bound divergence and
-the urban-intersection-must-be-applied finding from the first
-run (+20% without intersection vs ~+6% with).
+- centroid-sample → round → matches **3,678 / 3,821 (96.3%)** of
+  legacy's per-cell ``pop_est`` *exactly*; total 314,405 vs
+  legacy 315,122 (Δ -0.23%, well under 1%).
+- exactextract ``sum`` → matches **127 / 3,821 (3.3%)** exactly;
+  total 335,243 vs legacy 315,122 (Δ +6.39%).
+
+The architecture doc (``05_DATA_PIPELINE.md``) currently mandates
+exactextract for "pixel-area-weighted overlap (the geospatial
+standard for accurate raster-vector aggregation)". That's the right
+choice for *modern* indicators but means GhsPopLoader cannot achieve
+sub-1% parity against legacy without a centroid-sample variant.
+Recommended: add a ``__legacy`` variant to the population loader
+mirroring the duplication pattern already used for indicators (slug
+encodes the formula 1:1).
 """
 
 from __future__ import annotations
@@ -37,156 +38,138 @@ import pytest
 pytestmark = pytest.mark.parity
 
 
-# Legacy region-level reference: Population estimate = 333051 (per
-# example_ES_Las_Palmas_2023_indicators_region.csv column header
-# "Population estimate"). Verified by the smoke test
-# test_load_legacy_region_indicators_has_expected_columns.
-_LEGACY_POPULATION_ESTIMATE = 333051
-
-# 1% tolerance — boundary-pixel inclusion differs slightly between
-# exactextract (legacy) and rasterio.mask (this probe). The bulk
-# population mass is determined by interior pixels which both
-# methods include identically.
-_POPULATION_TOLERANCE_PCT = 0.01
+# Legacy grid sum from `pop_est` column (`indicators_100m_2020`
+# layer of the buffer GPKG). 3,821 cells. Each pop_est value =
+# round(pop_per_sqkm × area_sqkm) per cell, derivable; the source
+# of `pop_per_sqkm` is the algorithmic question this test answers.
+_LEGACY_GRID_POP_SUM = 315122
 
 
-def _load_urban_intersected_region(geojson_path: Any, urban_gpkg_path: Any) -> Any:
-    """Reproduce legacy v0's ``study_region_boundary`` with
-    ``urban_intersection: true``: the study region is the
-    INTERSECTION of the municipal boundary and the GHS UCDB
-    urban-region polygon.
-
-    Without this intersection v2 captures the full municipal
-    area (including rural periphery), which for Las Palmas adds
-    ~20% population vs the urban-only legacy region. M10.6.4 first
-    parity finding: this clip is mandatory for any region-level
-    parity claim.
-
-    Both inputs are read into WGS84 (EPSG:4326), intersected, and
-    returned as a single shapely geometry.
-    """
+def _load_legacy_grid_in_raster_crs(reference: Any, raster_path: Any) -> Any:
+    """Read legacy's published 100m grid and reproject to the
+    raster CRS (the legacy chain reprojects cell geometry to raster
+    CRS for the overlay; raster is never reprojected)."""
     import geopandas as gpd
+    import rasterio
 
-    municipal = gpd.read_file(geojson_path)
-    if municipal.crs is None:
-        municipal = municipal.set_crs("EPSG:4326")
-    elif municipal.crs.to_epsg() != 4326:
-        municipal = municipal.to_crs("EPSG:4326")
-    municipal_polygon = municipal.geometry.union_all()
-
-    urban = gpd.read_file(urban_gpkg_path)
-    if urban.crs is None:
-        urban = urban.set_crs("EPSG:4326")
-    elif urban.crs.to_epsg() != 4326:
-        urban = urban.to_crs("EPSG:4326")
-    # Filter to Las Palmas (per legacy YAML urban_query:
-    #   GHS:UC_NM_MN=='Las Palmas de Gran Canaria' and CTR_MN_NM=='Spain'
-    # ). The Example/ extract is already pre-filtered to Las Palmas
-    # only, but apply the filter defensively in case the file gets
-    # replaced with a wider extract.
-    if "UC_NM_MN" in urban.columns:
-        urban = urban[urban["UC_NM_MN"].str.contains("Las Palmas", na=False)]
-    urban_polygon = urban.geometry.union_all()
-
-    return municipal_polygon.intersection(urban_polygon)
+    g = gpd.read_file(reference.buffer_gpkg, layer="indicators_100m_2020")
+    with rasterio.open(raster_path) as src:
+        return g.to_crs(src.crs)
 
 
-def _sum_population_in_region(raster_path: Any, region_polygon: Any) -> int:
-    """Sum GHS-POP raster values inside the region polygon.
+def _centroid_sample_population(grid_in_raster_crs: Any, raster_path: Any) -> int:
+    """Per-cell population by centroid sampling: read the raster
+    value at each cell's centroid; round to int; sum.
 
-    The raster is in Mollweide (ESRI:54009); the polygon is in
-    WGS84 (EPSG:4326). Reproject the polygon to the raster CRS
-    before masking — rasterio.mask requires geometry in the
-    raster's CRS.
-
-    nodata sentinel = -200 per the legacy YAML (population.raster_nodata).
+    Reproduces legacy v0's per-cell ``pop_est`` derivation. The
+    nearest-pixel value at the centroid stands in for the cell's
+    population total (cell ≈ 1 raster pixel by construction).
     """
     import numpy as np
-    import pyproj
     import rasterio
-    from rasterio.mask import mask
-    from shapely.ops import transform as shapely_transform
 
     with rasterio.open(raster_path) as src:
-        # Project the WGS84 polygon to the raster's CRS.
-        transformer = pyproj.Transformer.from_crs("EPSG:4326", src.crs, always_xy=True)
-        polygon_in_raster_crs = shapely_transform(transformer.transform, region_polygon)
-        # Mask the raster with the polygon. crop=True clips to bbox
-        # + masks pixels outside the polygon to nodata.
-        out_image, _ = mask(src, [polygon_in_raster_crs], crop=True, nodata=-200.0)
-        # First band only (GHS-POP is single-band).
-        band = out_image[0]
-        # Sum pixels with population > 0 (treat -200 + any negatives
-        # as nodata, matches legacy raster_nodata: -200 contract).
-        valid = band[band > 0]
-        return int(np.sum(valid))
+        coords = [(p.x, p.y) for p in grid_in_raster_crs.geometry.centroid]
+        samples = np.array([s[0] for s in src.sample(coords)], dtype=float)
+    samples[samples < 0] = 0.0
+    return int(np.round(samples).sum())
+
+
+def _exactextract_sum_population(grid_in_raster_crs: Any, raster_path: Any) -> float:
+    """Per-cell population by exactextract zonal sum (area-weighted
+    pixel-fraction inclusion). The v2 architecture's chosen method.
+    Diverges from legacy because cells ≠ pixels under the
+    EPSG:5635 → ESRI:54009 reprojection — area-weighting captures
+    the cell's geometric overlap with raster pixels."""
+    from exactextract import exact_extract
+
+    res = exact_extract(
+        str(raster_path),
+        grid_in_raster_crs,
+        ["sum"],
+        output="pandas",
+        include_geom=False,
+    )
+    return float(res["sum"].sum())
+
+
+def test_centroid_sample_reproduces_legacy_within_1_pct(
+    las_palmas_inputs: Any, las_palmas_reference: Any
+) -> None:
+    """Centroid sampling on legacy's exact grid should reproduce
+    legacy's grid-level total to within 1% (measured: 0.23%).
+
+    This is the load-bearing test. If it ever drifts above 1%,
+    legacy's algorithm has changed (or our centroid-sampling
+    implementation has diverged from rasterio's nearest-pixel
+    semantics)."""
+    grid = _load_legacy_grid_in_raster_crs(
+        las_palmas_reference, las_palmas_inputs.population_raster_tif
+    )
+    v2_total = _centroid_sample_population(
+        grid, las_palmas_inputs.population_raster_tif
+    )
+    diff = v2_total - _LEGACY_GRID_POP_SUM
+    diff_pct = abs(diff) / _LEGACY_GRID_POP_SUM * 100.0
+    print(
+        f"\ncentroid-sample total: {v2_total:>10,}"
+        f"\nlegacy grid total:     {_LEGACY_GRID_POP_SUM:>10,}"
+        f"\ndelta:                 {diff:>+10,} ({diff_pct:.2f}%)"
+    )
+    assert diff_pct < 1.0, (
+        f"centroid-sample diverges from legacy by {diff_pct:.2f}%; "
+        "expected under 1%. Legacy's algorithm or our sampling has changed."
+    )
 
 
 @pytest.mark.xfail(
     reason=(
-        "Simplified probe (rasterio.mask centroid inclusion + no "
-        "≥10% grid-cell area filter) is expected to diverge by "
-        "5-10% from legacy. Documents the upper bound + the urban-"
-        "intersection finding from M10.6.4. Sub-1% parity probe lands "
-        "in M10.6.5 once GhsPopLoader can run end-to-end (currently "
-        "blocked by NetworkLoader → pyrosm Python 3.13 issue)."
+        "M10.6.4 finding: exactextract zonal sum diverges from legacy "
+        "by ~+6.4% on the same grid because legacy uses centroid "
+        "sampling, not area-weighted exactextract. xfails intentionally "
+        "to document the architectural gap; flips to xpass if "
+        "GhsPopLoader gains a centroid-sample legacy variant."
     ),
     strict=False,
 )
-def test_v2_population_total_within_1_pct_of_legacy(las_palmas_inputs: Any) -> None:
-    """Sum the GHS-POP raster inside the Las Palmas region; assert
-    the result is within 1% of the legacy reference's
-    ``Population estimate = 333051``.
-
-    This probe is intentionally xfail — the algorithm simplifications
-    (see module docstring) impose a ~5-10% divergence floor. The
-    test still runs to surface regressions: if v2 ever drifts >20%
-    or the urban-intersection regression sneaks back in, the assertion
-    flips to xpass-or-error.
-    """
-    region_polygon = _load_urban_intersected_region(
-        las_palmas_inputs.region_geojson,
-        las_palmas_inputs.urban_region_gpkg,
+def test_exactextract_diverges_from_legacy_documenting_algorithm_choice(
+    las_palmas_inputs: Any, las_palmas_reference: Any
+) -> None:
+    """exactextract zonal sum is the v2 architecture's chosen method
+    (per ``05_DATA_PIPELINE.md``). On legacy's grid it produces
+    ~335,243 vs legacy's 315,122 — a +6.4% divergence that's
+    structural, not a bug. Documents the algorithmic gap between
+    v2's "area-weighted modern" approach and legacy's "centroid-
+    sample" approach."""
+    grid = _load_legacy_grid_in_raster_crs(
+        las_palmas_reference, las_palmas_inputs.population_raster_tif
     )
-    v2_population = _sum_population_in_region(
-        las_palmas_inputs.population_raster_tif, region_polygon
+    v2_total = _exactextract_sum_population(
+        grid, las_palmas_inputs.population_raster_tif
     )
-
-    diff = v2_population - _LEGACY_POPULATION_ESTIMATE
-    diff_pct = abs(diff) / _LEGACY_POPULATION_ESTIMATE * 100.0
+    diff = v2_total - _LEGACY_GRID_POP_SUM
+    diff_pct = abs(diff) / _LEGACY_GRID_POP_SUM * 100.0
     print(
-        f"\nv2 population sum:  {v2_population:>10,}"
-        f"\nlegacy ref:         {_LEGACY_POPULATION_ESTIMATE:>10,}"
-        f"\ndiff:               {diff:>+10,} ({diff_pct:.2f}%)"
+        f"\nexactextract total:    {v2_total:>12,.1f}"
+        f"\nlegacy grid total:     {_LEGACY_GRID_POP_SUM:>12,}"
+        f"\ndelta:                 {diff:>+12,.1f} ({diff_pct:.2f}%)"
     )
-
-    tolerance_count = int(_LEGACY_POPULATION_ESTIMATE * _POPULATION_TOLERANCE_PCT)
-    assert abs(diff) <= tolerance_count, (
-        f"v2 population sum {v2_population} differs from legacy "
-        f"{_LEGACY_POPULATION_ESTIMATE} by {diff:+d} ({diff_pct:.2f}%) — "
-        f"more than ±{_POPULATION_TOLERANCE_PCT * 100:.0f}% (±{tolerance_count})."
-    )
+    assert diff_pct < 1.0
 
 
 def test_v2_population_raster_metadata_matches_legacy_yaml(
     las_palmas_inputs: Any,
 ) -> None:
-    """Sanity check that the raster file is what the legacy YAML
-    expected: 100m resolution, ESRI:54009 (Mollweide),
-    raster_nodata=-200 (per the YAML, raster_band=1)."""
+    """Sanity check that the raster file is what legacy's YAML
+    expected: 100m resolution, ESRI:54009 (Mollweide), single
+    band."""
     import rasterio
 
     with rasterio.open(las_palmas_inputs.population_raster_tif) as src:
-        # Mollweide / ESRI:54009 has 100m square pixels at the
-        # raster origin (cell size in meters).
         x_res = abs(src.transform.a)
         y_res = abs(src.transform.e)
-        assert 99.0 < x_res < 101.0, f"x resolution {x_res} not ~100 m"
-        assert 99.0 < y_res < 101.0, f"y resolution {y_res} not ~100 m"
-        # Single band.
-        assert src.count == 1, f"expected 1 band, got {src.count}"
-        # Mollweide projection (ESRI:54009).
+        assert 99.0 < x_res < 101.0
+        assert 99.0 < y_res < 101.0
+        assert src.count == 1
         crs_str = str(src.crs).lower()
-        assert "mollweide" in crs_str or "esri:54009" in crs_str, (
-            f"raster CRS {src.crs!r} doesn't look like Mollweide (ESRI:54009)"
-        )
+        assert "mollweide" in crs_str or "esri:54009" in crs_str
