@@ -97,6 +97,22 @@ class GridLoaderParams(BaseModel):
     across re-applies so current-row uniqueness retires the prior
     cell on geometry change."""
 
+    min_intersection_pct: float | None = None
+    """Drop cells whose intersection with the region covers less
+    than this fraction (0.0–1.0) of the cell's total area. Default
+    ``None`` keeps every cell that touches the region (modern v2
+    behaviour). Legacy v0 uses ``0.1`` (10%) to drop boundary-only
+    cells from grid-level rollups, matching the SQL filter:
+    ``ST_Area(ST_Intersection(cell, region)) / ST_Area(cell) >= 0.1``.
+
+    Independent of tessellation mode (degree or metric); the ratio
+    is computed in the tessellation CRS so it's a pure area-fraction
+    invariant.
+
+    Every cell's ``attributes_json["area_intersection_pct"]`` carries
+    the computed fraction regardless of whether the filter is
+    active — downstream consumers can do their own filtering."""
+
     @model_validator(mode="after")
     def _exactly_one_cell_size(self) -> GridLoaderParams:
         if self.cell_size_deg is None and self.cell_size_m is None:
@@ -119,6 +135,13 @@ class GridLoaderParams(BaseModel):
                     "GridLoader: cell_size_m requires metric_crs "
                     "(e.g. 'EPSG:5635' for Canary Islands; or 'EPSG:3857')."
                 )
+        if self.min_intersection_pct is not None and not (
+            0.0 <= self.min_intersection_pct <= 1.0
+        ):
+            raise ValueError(
+                "min_intersection_pct must be in [0.0, 1.0]; got "
+                f"{self.min_intersection_pct!r}"
+            )
         return self
 
 
@@ -171,7 +194,14 @@ class GridLoader:
         else:
             walker = _walk_grid(region_polygon, float(params.cell_size_deg))  # type: ignore[arg-type]
 
-        for index_x, index_y, cell_polygon in walker:
+        for index_x, index_y, cell_polygon, area_intersection_pct in walker:
+            # Optional area-intersection threshold (legacy v0 uses 0.1
+            # to drop boundary-only cells from grid-level rollups).
+            if (
+                params.min_intersection_pct is not None
+                and area_intersection_pct < params.min_intersection_pct
+            ):
+                continue
             # Codex M6 review #28: deterministic feature IDs so
             # re-applies of the same config produce the same ids.
             # Pairs with bulk_insert_features's content-equality
@@ -198,7 +228,13 @@ class GridLoader:
                     ingestion_run_id=ctx.ingestion_run_id,
                     geometry_wkb_hex=wkb_hex,
                     source_record_ref=cell_record_ref,
-                    attributes_json={"index_x": index_x, "index_y": index_y},
+                    attributes_json={
+                        "index_x": index_x,
+                        "index_y": index_y,
+                        # Always recorded — downstream consumers can
+                        # filter even when the loader didn't.
+                        "area_intersection_pct": area_intersection_pct,
+                    },
                     valid_from=ctx.started_at,
                 )
             )
@@ -239,10 +275,16 @@ class GridLoader:
 
 def _walk_grid(
     region_polygon: Any, cell_size_deg: float
-) -> Iterator[tuple[int, int, Any]]:
-    """Yield ``(index_x, index_y, cell_polygon)`` tuples covering the
-    region's bbox in regular ``cell_size_deg`` increments. Skips
-    cells whose intersection with the region is empty.
+) -> Iterator[tuple[int, int, Any, float]]:
+    """Yield ``(index_x, index_y, cell_polygon, area_intersection_pct)``
+    tuples covering the region's bbox in regular ``cell_size_deg``
+    increments. Skips cells whose intersection with the region is
+    empty.
+
+    The fourth tuple element is the fraction (0.0–1.0) of the cell's
+    area that overlaps the region — computed in the tessellation
+    CRS (degrees here). Used for the optional ``min_intersection_pct``
+    filter and stored on every emitted cell.
 
     Uses bbox-walk + per-cell intersection check — forward-compatible
     with non-axis-aligned regions when file-loaded polygons land in
@@ -259,7 +301,9 @@ def _walk_grid(
                 x, y, min(x + cell_size_deg, max_x), min(y + cell_size_deg, max_y)
             )
             if cell.intersects(region_polygon):
-                yield index_x, index_y, cell
+                inter = cell.intersection(region_polygon)
+                pct = inter.area / cell.area if cell.area > 0 else 0.0
+                yield index_x, index_y, cell, pct
             index_x += 1
             x += cell_size_deg
         index_y += 1
@@ -268,7 +312,7 @@ def _walk_grid(
 
 def _walk_grid_metric(
     region_polygon: Any, cell_size_m: float, metric_crs: str
-) -> Iterator[tuple[int, int, Any]]:
+) -> Iterator[tuple[int, int, Any, float]]:
     """Metric-mode tessellation: project the region into ``metric_crs``,
     walk in metric square cells, and reproject each cell back to
     EPSG:4326 (storage CRS per ``06_CANONICAL_DATA_MODEL.md``).
@@ -306,8 +350,14 @@ def _walk_grid_metric(
                 x, y, min(x + cell_size_m, max_x), min(y + cell_size_m, max_y)
             )
             if cell_metric.intersects(region_in_metric):
+                inter_metric = cell_metric.intersection(region_in_metric)
+                pct = (
+                    inter_metric.area / cell_metric.area
+                    if cell_metric.area > 0
+                    else 0.0
+                )
                 cell_4326 = sops.transform(to_4326, cell_metric)
-                yield index_x, index_y, cell_4326
+                yield index_x, index_y, cell_4326, pct
             index_x += 1
             x += cell_size_m
         index_y += 1

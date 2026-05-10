@@ -217,3 +217,103 @@ def test_degree_mode_still_works_unchanged(tmp_path: Path) -> None:
     batch = GridLoader().derive(ctx, {"region": region_upstream})
     # 0.01° / 0.001° = 10×10 = 100 cells exactly.
     assert len(batch.features) == 100
+
+
+# ---- min_intersection_pct filter ----------------------------------
+
+
+@pytest.mark.unit
+def test_min_intersection_pct_invalid_value_rejected() -> None:
+    """Out-of-range thresholds caught at config-load time."""
+    with pytest.raises(ValidationError, match="min_intersection_pct"):
+        GridLoaderParams(
+            feature_type_id=str(uuid4()),
+            cell_size_deg=0.001,
+            min_intersection_pct=-0.1,
+        )
+    with pytest.raises(ValidationError, match="min_intersection_pct"):
+        GridLoaderParams(
+            feature_type_id=str(uuid4()),
+            cell_size_deg=0.001,
+            min_intersection_pct=1.5,
+        )
+
+
+@pytest.mark.unit
+def test_area_intersection_pct_attribute_always_emitted(tmp_path: Path) -> None:
+    """Every emitted cell carries `area_intersection_pct` regardless
+    of whether the filter is active. Downstream consumers can do
+    their own filtering."""
+    region_4326 = box(0.0, 0.0, 0.005, 0.005)
+    region_upstream = _make_region_upstream(region_4326)
+    p = GridLoaderParams(
+        feature_type_id=str(uuid4()),
+        cell_size_deg=0.001,
+        # No min_intersection_pct — keep every cell that touches.
+    )
+    ctx = _make_ctx(p.model_dump(), tmp_path)
+    batch = GridLoader().derive(ctx, {"region": region_upstream})
+    for f in batch.features:
+        pct = f.attributes_json["area_intersection_pct"]
+        assert 0.0 < pct <= 1.0
+
+
+@pytest.mark.unit
+def test_min_intersection_pct_drops_boundary_cells(tmp_path: Path) -> None:
+    """Region is a circle; boundary cells overlap partially. Setting
+    ``min_intersection_pct=0.99`` should keep only fully-contained
+    interior cells. Reproduces legacy's 10% area-fraction filter
+    semantics — just at a tighter threshold for clearer testing."""
+    from shapely.geometry import Point
+
+    region_4326 = Point(0.0, 0.0).buffer(0.01)  # ~circular
+    region_upstream = _make_region_upstream(region_4326)
+
+    # Without filter: many cells survive
+    p_no_filter = GridLoaderParams(
+        feature_type_id=str(uuid4()),
+        cell_size_deg=0.002,
+    )
+    ctx = _make_ctx(p_no_filter.model_dump(), tmp_path)
+    no_filter_count = len(
+        GridLoader().derive(ctx, {"region": region_upstream}).features
+    )
+
+    # With filter at 0.99: only fully-contained interior cells
+    p_filter = GridLoaderParams(
+        feature_type_id=str(uuid4()),
+        cell_size_deg=0.002,
+        min_intersection_pct=0.99,
+    )
+    ctx = _make_ctx(p_filter.model_dump(), tmp_path)
+    batch = GridLoader().derive(ctx, {"region": region_upstream})
+
+    assert len(batch.features) > 0
+    assert len(batch.features) < no_filter_count
+    # Every surviving cell must report ≥ 0.99 area-fraction
+    for f in batch.features:
+        assert f.attributes_json["area_intersection_pct"] >= 0.99
+    # Containment edges drop in lockstep with cells
+    assert len(batch.relationships) == len(batch.features)
+
+
+@pytest.mark.unit
+def test_min_intersection_pct_legacy_threshold_in_metric_mode(
+    tmp_path: Path,
+) -> None:
+    """Legacy uses 0.1 (10%) — exercise the same threshold in metric
+    mode against a circular region."""
+    from shapely.geometry import Point
+
+    region_4326 = Point(-15.43, 28.13).buffer(0.005)  # tiny circular AOI
+    region_upstream = _make_region_upstream(region_4326)
+    p = GridLoaderParams(
+        feature_type_id=str(uuid4()),
+        cell_size_m=100.0,
+        metric_crs="EPSG:5635",
+        min_intersection_pct=0.1,  # legacy value
+    )
+    ctx = _make_ctx(p.model_dump(), tmp_path)
+    batch = GridLoader().derive(ctx, {"region": region_upstream})
+    for f in batch.features:
+        assert f.attributes_json["area_intersection_pct"] >= 0.1
