@@ -1,0 +1,271 @@
+# Loader configuration reference
+
+Single-page reference for every loader's configurable knobs, the
+**modern v2 default** vs **legacy v0 reproduction** recipes, and the
+trade-offs each knob expresses. Generated and maintained alongside
+the M10.6.4 parity work; if a loader gains a new knob, document it
+here.
+
+## Why two recipes per loader?
+
+The v2 codebase reproduces legacy v0 numbers when configured for it,
+and runs the modern v2 contract by default. Both behaviours coexist
+because:
+
+- **Modern v2** picks the geospatial-correct algorithm for each step
+  (e.g. exactextract zonal stats with area-weighted partial-pixel
+  inclusion, pyrosm's full-topology graph). New analyses should use
+  modern.
+- **Legacy v0** matches the published 25-city Liu et al. 2022 study
+  outputs. Reproduction matters for backwards-comparison and for
+  re-running historical analyses.
+
+The architecture's "duplicate where there's actual divergence" rule
+maps each Pydantic knob 1:1 to a formula choice. Indicator slugs
+encode the formula via the `__legacy` suffix; loader knobs select
+which upstream the indicator binds to.
+
+---
+
+## RegionLoader
+
+Defines the project's study region polygon.
+
+| Knob | Type | Default | Modern recipe | Legacy recipe |
+|---|---|---|---|---|
+| `kind` | str | `"bounds"` | `"bounds"` | `"bounds"` (file-based deferred) |
+| `bbox` | tuple[4] | required | a tight bbox over study area | as wide as needed before clip |
+| `crs` | str | `"EPSG:4326"` | `"EPSG:4326"` | `"EPSG:4326"` |
+| `feature_type_id` | str | required | the registered region feature type | same |
+| `source_record_ref` | str | `"project_region"` | `"project_region"` | `"project_region"` |
+| **`urban_clip`** | `UrbanClipSpec \| None` | `None` | `None` | set to the GHS UCDB polygon |
+
+### `UrbanClipSpec` fields
+
+```python
+UrbanClipSpec(
+    polygon_path="/path/to/urban_centres.gpkg",
+    layer=None,                                    # optional, for multi-layer files
+    where='UC_NM_MN.str.contains("Las Palmas")',   # optional pandas .query()
+)
+```
+
+Reproduces legacy v0's `urban_intersection: true` YAML flag. The
+study region becomes `bbox ∩ urban_polygon`. Without it, projects
+include rural periphery not in the legacy reference. Polygon files
+are auto-reprojected to EPSG:4326 if needed.
+
+**Las Palmas measured impact**: without clip the v2 region pop
+reaches ~401k; with clip it drops to a comparable order of magnitude
+to legacy 333k (region-level) / 315k (grid-level).
+
+---
+
+## GridLoader
+
+Tessellates the region into grid cells.
+
+| Knob | Type | Default | Modern recipe | Legacy recipe |
+|---|---|---|---|---|
+| `cell_size_deg` | float \| None | `None` | `0.001` (≈100 m at equator) | `None` (use metric) |
+| **`cell_size_m`** | float \| None | `None` | `None` (use degrees) | `100.0` |
+| **`metric_crs`** | str \| None | `None` | `None` | local LAEA / UTM (e.g. `"EPSG:5635"`) |
+| `feature_type_id` | str | required | grid_cell type | same |
+| `region_record_ref` | str | `"project_region"` | `"project_region"` | `"project_region"` |
+| `source_record_ref_prefix` | str | `"cell"` | `"cell"` | `"cell"` |
+| **`min_intersection_pct`** | float \| None | `None` | `None` (keep every touching cell) | `0.1` (drop boundary-only) |
+
+### Mode selection
+
+- **Degree mode** (`cell_size_deg` set): tessellate the bbox in
+  WGS84 degrees. Cells are exactly square in degrees but distort
+  with latitude. Modern v2 default.
+- **Metric mode** (`cell_size_m` + `metric_crs` set): reproject
+  region to `metric_crs`, tessellate in metric squares, reproject
+  cells back to EPSG:4326 for storage. Each cell is exactly
+  `cell_size_m × cell_size_m` ground truth. Required for legacy
+  parity (legacy uses 100 m metric).
+
+Validator enforces exactly one of `cell_size_deg` / `cell_size_m`;
+metric mode requires `metric_crs`.
+
+### `min_intersection_pct`
+
+Drops cells whose intersection with the region covers less than
+the threshold of the cell's total area. Reproduces legacy SQL
+filter: `ST_Area(ST_Intersection(cell, region)) / ST_Area(cell) >= 0.1`.
+
+Every cell carries `attributes_json["area_intersection_pct"]`
+regardless of whether the filter is active — downstream consumers
+can do their own filtering.
+
+---
+
+## GhsPopLoader
+
+Reads the population raster and writes per-cell observations.
+
+| Knob | Type | Default | Modern recipe | Legacy recipe |
+|---|---|---|---|---|
+| `source_path` | str | required | path to GeoTIFF / dir of tiles | same |
+| `format` | str \| None | `None` (auto) | auto | auto |
+| `attribute_key` | str | `"population_total"` | `"population_total"` | `"population_total"` |
+| `unit` | str | `"people"` | `"people"` | `"people"` |
+| `raster_band` | int | `1` | `1` | `1` |
+| `raster_nodata` | float \| None | `None` | `None` (read from file) | `-200.0` (legacy GHS-POP sentinel) |
+| **`min_value_threshold`** | float \| None | `None` | `None` (emit all valid cells) | `1.0` (legacy `pop_min_threshold`) |
+| **`aggregation_method`** | Literal | `"exactextract_sum"` | `"exactextract_sum"` | `"centroid_sample"` |
+
+### `aggregation_method`
+
+| Value | Algorithm | When to use |
+|---|---|---|
+| `"exactextract_sum"` | Area-weighted partial-pixel zonal sum (geospatial standard) | Default. New analyses. |
+| `"centroid_sample"` | Read raster value at each cell's centroid; round to int | **Legacy** v0 reproduction. M10.6.4 measured: 96.3% of cells match legacy pop_est exactly; total -0.23% from legacy 315,122. |
+
+Lineage records the choice in each observation's
+`lineage_json["stats_method"]` (`"exactextract:sum"` or
+`"rasterio:centroid_sample"`).
+
+### `min_value_threshold`
+
+Drops observations whose post-aggregation value falls below the
+threshold. Below-threshold cells produce no observation row (same
+contract as all-nodata cells).
+
+---
+
+## NetworkLoader
+
+Reads the OSM PBF and builds a routable pedestrian graph.
+
+| Knob | Type | Default | Modern recipe | Legacy recipe |
+|---|---|---|---|---|
+| `feature_type_id` | str | required | network sentinel feature type | same |
+| `region_record_ref` | str | `"project_region"` | `"project_region"` | `"project_region"` |
+| `network_type` | str | `"walking"` | `"walking"` | `"walking"` |
+| `retain_all` | bool | `False` (largest comp) | `False` | `False` |
+| `intersection_tolerance_m` | float \| None | `10.0` | `12.0` (legacy YAML) | `None` (skip after simplify) |
+| `connection_threshold` | int \| None | `None` | `None` | `None` |
+| `target_crs` | str | `"EPSG:3857"` | local UTM if available | `"EPSG:3857"` |
+| **`apply_osmnx_simplify`** | bool | `False` | `False` | `True` |
+
+### Pipeline order
+
+The 8-step pipeline is documented in `NetworkLoader`'s class
+docstring; every step is gated on a parameter so configurations
+compose. Knobs are independent booleans/values rather than enums
+so combinations are unambiguous.
+
+### Measured recipes on Las Palmas (legacy = 14,617 nodes / 20,739 edges)
+
+| Recipe | Knobs | Result | Δ vs legacy |
+|---|---|---|---|
+| Modern (current default) | `apply_osmnx_simplify=False, intersection_tolerance_m=12` | 15,965 / 19,954 | +9.2% / -3.8% |
+| Legacy-leaning | `apply_osmnx_simplify=True, intersection_tolerance_m=None` | 13,418 / 18,706 | -8.2% / -9.8% |
+| Topology-only | `apply_osmnx_simplify=True, intersection_tolerance_m=10` | 9,781 / 14,689 | overshoots both |
+
+No single recipe hits sub-1% from a single PBF read alone — the
+residual gap is a **reader-level** difference (pyrosm includes
+nodes osmium discards). Closing it would require a second
+reader behind a future `pbf_reader` knob (deferred).
+
+### Reader alternatives evaluated (M10.6.4)
+
+- **QuackOSM** — feature extractor, not graph builder. No exposed
+  per-segment OSM node IDs; synthesized IDs prevent feature-id
+  parity. Best config produced +0.7% edges / +16.5% nodes; node
+  IDs synthetic. Not worth shipping.
+- **pyosmium** — low-level libosmium binding, gives raw node refs.
+  Substantially more adapter code than pyrosm; tracked as a
+  future `pbf_reader` option if feature-id parity becomes
+  required.
+
+---
+
+## Slug → loader-config mapping
+
+Each `__legacy` indicator slug expects its upstream loader to be
+configured with the legacy recipe. Each modern slug expects modern.
+
+### Family 1 — per-sample-point access scores (8 slugs)
+
+| Indicator slug | Loader recipe expected |
+|---|---|
+| `sp_access_*__legacy` (8 destinations) | Network: legacy recipe |
+| `sp_access_*` (modern) | Network: modern recipe |
+
+### Family 2 — neighbourhood density (3 slugs, all singular — no `__legacy` variants)
+
+| Slug | Notes |
+|---|---|
+| `sp_local_nh_avg_pop_density` | Singular: modern formula = legacy formula |
+| `sp_local_nh_avg_intersection_density` | Singular |
+| `population_per_sqkm` | Singular |
+
+### Family 3 — composites (3 pairs)
+
+| Indicator slug | Loader recipe expected |
+|---|---|
+| `sp_daily_living_score__legacy` | Family 1 legacy upstreams |
+| `sp_walkability_index__legacy` | Family 1 legacy + Family 2 (singular) |
+| `sp_access_pt_any_score__legacy` | OSM-PT + GTFS-PT legacy upstreams |
+
+### Family 4 — grid-cell aggregations (5 slugs)
+
+| Indicator slug | Population loader recipe |
+|---|---|
+| `pct_access_500m_*__legacy` (4) | Family 1 legacy SP scores |
+| `local_walkability__legacy` | Family 3 legacy SP walkability |
+
+### Family 5 — city-level pop-weighted means (3 slugs)
+
+| Indicator slug | Population loader recipe |
+|---|---|
+| `pop_pct_access_500m_*__legacy` (2) | GhsPop centroid_sample + Family 4 legacy grids |
+| `pop_walkability__legacy` | GhsPop centroid_sample + local_walkability__legacy |
+
+---
+
+## Two-source pattern (legacy + modern coexisting)
+
+A `ProjectConfig` can declare two parallel population-loader chains
+in the same project, one per indicator family:
+
+```toml
+[loaders.population_legacy]
+loader = "GhsPopLoader"
+aggregation_method = "centroid_sample"
+min_value_threshold = 1.0
+# bound by indicators with __legacy slugs
+
+[loaders.population_modern]
+loader = "GhsPopLoader"
+aggregation_method = "exactextract_sum"
+# bound by indicators with modern slugs
+```
+
+Each indicator binds to whichever source matches its expectations.
+Both run on the same input raster; only the algorithm differs.
+
+The same pattern applies to GridLoader (legacy metric vs modern
+degree), RegionLoader (with vs without urban_clip), and
+NetworkLoader (with vs without simplify).
+
+---
+
+## Parity validation status (M10.6.4)
+
+| Layer | Coverage | Result |
+|---|---|---|
+| Indicator formulas | 19/19 `__legacy` slugs validated against legacy reference | 100% pass — kernels are 1:1 with legacy v0 |
+| Population (centroid_sample) | Algorithm-level | 96.3% cells exact; total -0.23% |
+| Population (exactextract) | Algorithm-level | -6.4% (intentional divergence; modern method) |
+| Population end-to-end | Full chain | +16% — RegionLoader bbox-only limit (xfail) |
+| Network nodes | Real PBF | +9.2% (xfail; pyrosm reader limit) |
+| Network edges | Real PBF | -3.8% (xfail) |
+
+5 xfails total, all with measured numbers documenting structural
+gaps. The kernel formulas are correct; the residual end-to-end gap
+traces to the `kind="file"` RegionLoader path being deferred and
+the pyrosm-vs-osmium reader difference.
