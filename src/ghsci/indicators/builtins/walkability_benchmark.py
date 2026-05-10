@@ -9,8 +9,14 @@ spatial DB:
 1. Register a ``data_source`` with ``integration_role="reference_benchmark"``.
 2. Upsert a ``benchmark`` ``feature_type`` (singleton).
 3. Insert one ``benchmark`` feature row.
-4. Insert six observations on that feature, keyed
-   ``walkability_z_reference_<component>_{mean,sd}``.
+4. Insert ONE composite observation on that feature, keyed
+   ``attribute_key="walkability_z_reference"``,
+   ``value_type="object"``, ``value_json={component: {mean, sd}}``.
+   Single-row composite (vs the legacy six-row layout) so the
+   indicator's ``ObservationInput(attribute_key="walkability_z_reference")``
+   resolves via exact-match against the worker's
+   ``list_current_observations`` API — without that, the resolver
+   feasibility filter silently excludes the walkability chain.
 
 The bootstrap is **idempotent**: calling it twice produces no
 duplicate rows (the source-record-ref + per-kind invariants in
@@ -227,24 +233,30 @@ def bootstrap_walkability_benchmark(
             ]
         )
 
-    # Upsert the six observations. ``bulk_upsert_current_observations``
-    # is idempotent on (feature_id, attribute_key) per source.
+    # Upsert ONE composite observation carrying all components.
+    # value_json shape: {component_name: {"mean": float, "sd": float}}.
+    # Single-row layout means the indicator's exact-match
+    # ObservationInput(attribute_key="walkability_z_reference")
+    # resolves via list_current_observations and the resolver
+    # feasibility filter recognises it.
     obs_run = IngestionRunId(uuid4())
-    obs_writes: list[ObservationWrite] = []
-    for component, stats in components.items():
-        for stat_name, value in stats.items():
-            obs_writes.append(
-                ObservationWrite(
-                    feature_id=benchmark_feature.id,
-                    attribute_key=f"{_ATTRIBUTE_PREFIX}_{component}_{stat_name}",
-                    value_type="numeric",
-                    value_numeric=float(value),
-                    source_id=source.id,
-                    ingestion_run_id=obs_run,
-                    valid_from=datetime.now(UTC),
-                )
+    composite_value: dict[str, dict[str, float]] = {
+        component: {"mean": float(stats["mean"]), "sd": float(stats["sd"])}
+        for component, stats in components.items()
+    }
+    project_backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=benchmark_feature.id,
+                attribute_key=_ATTRIBUTE_PREFIX,
+                value_type="object",
+                value_json=composite_value,
+                source_id=source.id,
+                ingestion_run_id=obs_run,
+                valid_from=datetime.now(UTC),
             )
-    project_backend.observation.bulk_upsert_current_observations(obs_writes)
+        ]
+    )
 
     return benchmark_feature
 

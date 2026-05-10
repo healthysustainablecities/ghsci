@@ -34,6 +34,7 @@ class _Row:
     feature_id: Any
     value_numeric: float | None
     attribute_key: str = ""
+    value_json: Any | None = None
 
 
 def _fid(label: str) -> UUID:
@@ -163,12 +164,15 @@ def test_family_3_walkability_uses_component_aliases_default() -> None:
         "intersection_density": [_Row(_fid("sp"), 140.0)],
         "daily_living": [_Row(_fid("sp"), 0.7)],
         "benchmark": [
-            _Row(_fid("b"), 10.0, "walkability_z_reference_pop_density_mean"),
-            _Row(_fid("b"), 2.0, "walkability_z_reference_pop_density_sd"),
-            _Row(_fid("b"), 100.0, "walkability_z_reference_intersection_density_mean"),
-            _Row(_fid("b"), 20.0, "walkability_z_reference_intersection_density_sd"),
-            _Row(_fid("b"), 0.5, "walkability_z_reference_daily_living_mean"),
-            _Row(_fid("b"), 0.1, "walkability_z_reference_daily_living_sd"),
+            _Row(
+                feature_id=_fid("b"),
+                value_numeric=None,
+                value_json={
+                    "pop_density": {"mean": 10.0, "sd": 2.0},
+                    "intersection_density": {"mean": 100.0, "sd": 20.0},
+                    "daily_living": {"mean": 0.5, "sd": 0.1},
+                },
+            ),
         ],
     }
     rows = list(kernel(None, inputs, params))
