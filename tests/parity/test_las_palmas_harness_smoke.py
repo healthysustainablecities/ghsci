@@ -103,9 +103,10 @@ def test_load_legacy_sample_points_uses_binary_access_scores(legacy_sample_point
         "sp_access_pt_any_score",
     ):
         unique = set(df[col].dropna().unique())
-        assert unique <= {0.0, 1.0}, (
-            f"{col} should be binary 0/1 in legacy; got {sorted(unique)[:5]}"
-        )
+        assert unique <= {
+            0.0,
+            1.0,
+        }, f"{col} should be binary 0/1 in legacy; got {sorted(unique)[:5]}"
 
 
 def test_load_legacy_sample_points_daily_living_in_0_to_3(legacy_sample_points):
