@@ -1,19 +1,29 @@
-"""Family 2 + Family 2-gc — density pass-throughs (4 indicators).
+"""Family 2 (sample-point) + Family 2-gc (grid-cell) densities.
 
-Per ``docs/architecture/11_INDICATOR_CATALOG.md``:
+Per ``docs/architecture/11_INDICATOR_CATALOG.md`` (catalog
+realigned to actual loader contract):
 
 - **Family 2** (sample_point grain, 2): pass through the
   pre-computed neighbourhood-density observations from
-  ``AccessibilityLoader`` (population-within-1000m-network and
-  intersection-density-within-1000m-network).
-- **Family 2-gc** (grid_cell grain, 2): pass through the grid-cell
-  population density and intersection density observations
-  (``GhsPopLoader`` + ``AccessibilityLoader``-derived). These
-  exist so Family 5.3 / 5.4 can read them via
-  ``IndicatorResultInput`` and inherit the fingerprint reuse.
+  ``AccessibilityLoader``. Pattern B (``passthrough_obs``) — no
+  transformation, just expose the loader observation as an
+  indicator so downstream composites can chain via
+  ``IndicatorResultInput``.
 
-All four share Pattern B (``passthrough_obs``); they differ only
-in ``slug`` / ``attribute_key`` / ``result_grain`` / ``unit``.
+- **Family 2-gc** (grid_cell grain, 2): grid-cell mean of the
+  sample-point counterparts. ``grouped_by="grid_cell"`` on the
+  Family-2 upstream IndicatorResults; Pattern E (``grouped_mean``).
+  Same shape as Family 4 ``local_walkability``.
+
+  Catalog v1.0 originally framed these as "pass-through of
+  grid-cell observations" against ``population_per_sqkm`` /
+  ``intersection_density_per_sqkm`` keys. No loader produces
+  those keys at grid_cell grain (GhsPopLoader emits
+  ``population_total`` count, not density; AccessibilityLoader
+  emits density at sample_point grain only). The realignment
+  matches v0's actual behavior: per-grid-cell average of
+  sample-point neighbourhood densities, fed into Family 5.3/5.4
+  population-weighted regional aggregations.
 """
 
 from __future__ import annotations
@@ -21,13 +31,16 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from ghsci.indicators.builtins._kernels import passthrough_obs
+from ghsci.indicators.builtins._kernels import grouped_mean, passthrough_obs
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     IndicatorContext,
+    IndicatorResultInput,
     IndicatorResultRow,
     ObservationInput,
 )
+
+# ---- Family 2 — sample-point pass-throughs (Pattern B) -------------
 
 
 def _passthrough_kernel(
@@ -38,58 +51,26 @@ def _passthrough_kernel(
     yield from passthrough_obs(inputs["obs"])
 
 
-# (slug, name, attribute_key, feature_type_slug, result_grain, unit)
-_DENSITIES: tuple[tuple[str, str, str, str, str, str], ...] = (
-    # Family 2 — sample-point neighbourhood densities.
+# (slug, name, upstream attribute_key, unit)
+_FAMILY_2: tuple[tuple[str, str, str, str], ...] = (
     (
         "sp_local_nh_avg_pop_density",
         "Sample-point local neighbourhood average population density",
         "population_within_1000m_network_per_sqkm",
-        "sample_point",
-        "sample_point",
         "people_per_km2",
     ),
     (
         "sp_local_nh_avg_intersection_density",
         "Sample-point local neighbourhood average intersection density",
         "intersection_density_within_1000m_network_per_sqkm",
-        "sample_point",
-        "sample_point",
-        "intersections_per_km2",
-    ),
-    # Family 2-gc — grid-cell direct density indicators (read by
-    # Family 5.3 / 5.4 through IndicatorResultInput).
-    (
-        "local_nh_population_density",
-        "Grid-cell local neighbourhood population density",
-        "population_per_sqkm",
-        "grid_cell",
-        "grid_cell",
-        "people_per_km2",
-    ),
-    (
-        "local_nh_intersection_density",
-        "Grid-cell local neighbourhood intersection density",
-        "intersection_density_per_sqkm",
-        "grid_cell",
-        "grid_cell",
         "intersections_per_km2",
     ),
 )
 
 
-def _make(
-    slug: str,
-    name: str,
-    attribute_key: str,
-    feature_type_slug: str,
-    result_grain: str,
-    unit: str,
+def _make_sample_point_passthrough(
+    slug: str, name: str, attribute_key: str, unit: str
 ) -> Any:
-    """Like access_scores._make: bind the kernel at module scope
-    BEFORE decorating so ``implementation_ref`` resolves to a real
-    importable module attribute (and not an opaque closure ref)."""
-
     def _kernel(
         ctx: IndicatorContext,
         inputs: dict[str, Any],
@@ -107,14 +88,13 @@ def _make(
         name=name,
         description=(
             f"Pass-through indicator: surfaces the {attribute_key!r} "
-            f"observation on {feature_type_slug!r} as an indicator "
-            "result so downstream composites can read it via "
-            "IndicatorResultInput. No transformation."
+            "observation on 'sample_point' as an indicator result so "
+            "downstream composites can read it via IndicatorResultInput."
         ),
         category="density",
         version="1",
         computation_kind="direct",
-        result_grain=result_grain,
+        result_grain="sample_point",
         value_type="numeric",
         unit=unit,
         valid_min=0.0,
@@ -122,12 +102,83 @@ def _make(
         inputs={
             "obs": ObservationInput(
                 attribute_key=attribute_key,
-                feature_type_slug=feature_type_slug,
+                feature_type_slug="sample_point",
             ),
         },
     )(_kernel)
 
 
-_REGISTERED = tuple(_make(*entry) for entry in _DENSITIES)
+# ---- Family 2-gc — grid-cell aggregations of Family 2 (Pattern E) --
+
+
+def _grid_aggregation_kernel(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: Any,
+) -> Iterable[IndicatorResultRow]:
+    """Same shape as Family 4 ``local_walkability``: per-grid-cell
+    mean of the sample-point upstream's values."""
+    yield from grouped_mean(inputs["sp_density"])
+
+
+# (slug, name, upstream sample-point indicator slug, unit)
+_FAMILY_2_GC: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "local_nh_population_density",
+        "Grid-cell mean local-neighbourhood population density",
+        "sp_local_nh_avg_pop_density",
+        "people_per_km2",
+    ),
+    (
+        "local_nh_intersection_density",
+        "Grid-cell mean local-neighbourhood intersection density",
+        "sp_local_nh_avg_intersection_density",
+        "intersections_per_km2",
+    ),
+)
+
+
+def _make_grid_aggregation(slug: str, name: str, upstream_slug: str, unit: str) -> Any:
+    def _kernel(
+        ctx: IndicatorContext,
+        inputs: dict[str, Any],
+        params: Any,
+    ) -> Iterable[IndicatorResultRow]:
+        return _grid_aggregation_kernel(ctx, inputs, params)
+
+    _kernel.__module__ = __name__
+    _kernel.__name__ = slug
+    _kernel.__qualname__ = slug
+    globals()[slug] = _kernel
+
+    return indicator(
+        slug=slug,
+        name=name,
+        description=(
+            f"Grid-cell mean of upstream {upstream_slug!r} sample-point "
+            "results, grouped via direct parent containment "
+            "(sample_point.parent_type_slug='grid_cell')."
+        ),
+        category="density",
+        version="1",
+        computation_kind="composite",
+        result_grain="grid_cell",
+        value_type="numeric",
+        unit=unit,
+        valid_min=0.0,
+        aggregation_method="weighted_mean",
+        inputs={
+            "sp_density": IndicatorResultInput(
+                dependency_indicator_slug=upstream_slug,
+                grouped_by="grid_cell",
+            ),
+        },
+    )(_kernel)
+
+
+_REGISTERED = (
+    *(_make_sample_point_passthrough(*entry) for entry in _FAMILY_2),
+    *(_make_grid_aggregation(*entry) for entry in _FAMILY_2_GC),
+)
 
 __all__ = ["_REGISTERED"]

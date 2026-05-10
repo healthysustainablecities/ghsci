@@ -73,20 +73,30 @@ Pass-through of pre-computed sample-point neighbourhood-density observations (de
 
 Both have `computation_kind="direct"`, `aggregation_method="mean"`. Radius is a parameter (`neighbourhood_distance_m`, default 1000) supplied by `AccessibilityLoader` parameters; the indicator simply names the corresponding observation.
 
-## Family 2-gc — Grid-cell direct densities (2)
+## Family 2-gc — Grid-cell densities (2)
 
-Pass-through of grid-cell-grain observations. No aggregation, no
-formula — these are aliases of upstream observations exposed as
-indicators so that Family 5.3 + 5.4 (`pop_nh_pop_density`,
-`pop_nh_intersection_density`) can read them via
+`computation_kind="composite"`, `result_grain="grid_cell"`. Per-
+grid-cell mean of the sample-point counterpart, via
+`IndicatorResultInput(grouped_by="grid_cell")`. Same kernel
+pattern as Family 4 `local_walkability` (Pattern E,
+`grouped_mean`).
+
+| # | Slug | `value_type` | Aggregates (sample-point indicator) |
+|---|---|---|---|
+| 2-gc.1 | `local_nh_population_density` | `numeric` (people/km²) | `sp_local_nh_avg_pop_density` |
+| 2-gc.2 | `local_nh_intersection_density` | `numeric` (intersections/km²) | `sp_local_nh_avg_intersection_density` |
+
+These exist so Family 5.3 + 5.4 (`pop_nh_pop_density`,
+`pop_nh_intersection_density`) can chain via
 `IndicatorResultInput` and inherit fingerprint reuse.
 
-| # | Slug | `value_type` | Reads observation (produced by) |
-|---|---|---|---|
-| 2-gc.1 | `local_nh_population_density` | `numeric` (people/km²) | `population_total_<year>` per grid_cell + grid_cell area, surfaced as `population_per_sqkm` (`GhsPopLoader` zonal-stats step) |
-| 2-gc.2 | `local_nh_intersection_density` | `numeric` (intersections/km²) | `intersection_count` per grid_cell + grid_cell area, surfaced as `intersection_density_per_sqkm` (`AccessibilityLoader` derives intersections as nodes of degree ≥ 3 and aggregates per containing grid_cell) |
-
-Both have `computation_kind="direct"`, `result_grain="grid_cell"`, `aggregation_method="mean"`. They share Pattern B's `passthrough_obs` kernel helper with Family 2 — the helper is grain-agnostic.
+Note on the v1.0 catalog: an earlier draft framed Family 2-gc as
+"pass-through of grid-cell observations" against keys
+(`population_per_sqkm`, `intersection_density_per_sqkm`) that no
+loader actually emits. v1.1 realigned them to the
+sample-point-aggregation shape — matches v0's actual behavior
+and closes the schedulability gap the resolver feasibility filter
+exposed.
 
 ## Family 3 — Composite sample-point scores (3)
 

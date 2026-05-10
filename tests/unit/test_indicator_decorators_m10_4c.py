@@ -221,10 +221,31 @@ def test_all_family_3_indicators_are_composite_kind() -> None:
         assert indicator_registry.get_spec(slug).computation_kind == "composite"
 
 
-def test_family_2gc_indicators_are_grid_cell_grain() -> None:
+def test_family_2gc_indicators_aggregate_sample_point_counterparts() -> None:
+    """Family 2-gc was realigned (M10 follow-up #1) from broken
+    pass-through-of-non-existent-grid-cell-observation to
+    Family-4-style aggregation: per-grid-cell mean of the
+    sample-point counterpart, via
+    ``IndicatorResultInput(grouped_by='grid_cell')``.
+
+    This matches v0's actual behavior + closes the silent
+    schedulability gap where neither
+    ``population_per_sqkm`` nor
+    ``intersection_density_per_sqkm`` was produced by any loader.
+    """
     _all_slugs()
-    for slug in ("local_nh_population_density", "local_nh_intersection_density"):
-        assert indicator_registry.get_spec(slug).result_grain == "grid_cell"
+    expected_upstream = {
+        "local_nh_population_density": "sp_local_nh_avg_pop_density",
+        "local_nh_intersection_density": "sp_local_nh_avg_intersection_density",
+    }
+    for slug, upstream in expected_upstream.items():
+        spec = indicator_registry.get_spec(slug)
+        assert spec.result_grain == "grid_cell"
+        assert spec.computation_kind == "composite"
+        sp_density = spec.inputs["sp_density"]
+        assert sp_density.input_kind == "indicator_result"
+        assert sp_density.dependency_indicator_slug == upstream
+        assert sp_density.grouped_by == "grid_cell"
 
 
 # ---- implementation_ref resolvability (round-1 codex finding) -------
