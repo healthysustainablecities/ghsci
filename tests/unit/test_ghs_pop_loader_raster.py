@@ -1790,3 +1790,51 @@ def test_to_curated_raster_centroid_sample_skips_nodata_cells(
         for obs in batch.observations
     }
     assert record_refs == {"valid"}
+
+
+@pytest.mark.unit
+def test_attribute_key_custom_value_lands_on_observations(
+    tmp_path: Path,
+) -> None:
+    """A custom ``attribute_key`` flows through to every emitted
+    observation row. Catches: a regression where the loader hard-
+    codes ``"population_total"`` regardless of the param."""
+    src_tif = tmp_path / "pop.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.array(
+            [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16]],
+            dtype="float32",
+        ),
+    )
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(src_tif)
+    ctx.params["attribute_key"] = "population_2030_projection"
+    ctx.params["unit"] = "people_projected"
+    ctx.raw_dir.mkdir()
+    ctx.standardized_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    std = loader.standardize(ctx, raw)
+    cells = [
+        _make_cell_feature(
+            (0.0, 3.0, 1.0, 4.0),
+            record_ref="x",
+            feature_type_id=FeatureTypeId(uuid4()),
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+        ),
+    ]
+    grid_result = LoaderRunResult(
+        loader_cls=GhsPopLoader,
+        spec=GhsPopLoader.__loader_spec__,  # type: ignore[attr-defined]
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": cells, "observations": [], "relationships": []},
+    )
+
+    batch = loader.to_curated(ctx, std, {"grid_cells": grid_result})
+    assert len(batch.observations) == 1
+    obs = batch.observations[0]
+    assert obs.attribute_key == "population_2030_projection"
+    assert obs.unit == "people_projected"

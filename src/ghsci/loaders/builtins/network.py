@@ -24,7 +24,8 @@ feature in ``CuratedWriteBatch``. The sentinel's
 ``attributes_json`` carries the artifact path + summary stats
 (``n_nodes``, ``n_edges``, ``target_crs``,
 ``intersection_tolerance_m``, ``connection_threshold``,
-``network_type``, ``retain_all``) so downstream accessibility
+``network_type``, ``retain_all``, ``apply_osmnx_simplify``) so
+downstream accessibility
 indicators (slice 7+) can locate and load the graph + audit how
 it was built without re-running NetworkLoader. The sentinel
 feature is the architectural anchor: it has lifecycle (current /
@@ -377,6 +378,7 @@ class NetworkLoader:
                 "retain_all": params.retain_all,
                 "intersection_tolerance_m": params.intersection_tolerance_m,
                 "connection_threshold": params.connection_threshold,
+                "apply_osmnx_simplify": params.apply_osmnx_simplify,
             },
             valid_from=ctx.started_at,
         )

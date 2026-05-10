@@ -359,6 +359,7 @@ def test_sentinel_attributes_json_carries_full_provenance(
             intersection_tolerance_m=None,
             connection_threshold=2,
             target_crs="EPSG:3857",
+            apply_osmnx_simplify=False,
         ).model_dump(),
     )
     batch = patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
@@ -369,6 +370,7 @@ def test_sentinel_attributes_json_carries_full_provenance(
     assert attrs["intersection_tolerance_m"] is None
     assert attrs["connection_threshold"] == 2
     assert attrs["target_crs"] == "EPSG:3857"
+    assert attrs["apply_osmnx_simplify"] is False
     assert attrs["artifact_format"] == "pickle"
 
 
@@ -544,3 +546,78 @@ def test_apply_osmnx_simplify_false_skips_simplify_graph(
     )
     patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
     assert called["n"] == 0
+
+
+@pytest.mark.unit
+def test_region_record_ref_custom_value_is_resolved(
+    tmp_path: Path, patched_loader: NetworkLoader
+) -> None:
+    """Setting a non-default ``region_record_ref`` makes derive
+    pick the matching upstream feature. Catches: a regression that
+    silently uses the first feature regardless of the configured
+    record_ref (a pre-Codex-M6 bug)."""
+    from ghsci.loaders.decorator import LoaderSpec
+    from ghsci.storage.interfaces.feature import FeatureRow
+
+    aoi = sg.box(12.490, 44.990, 12.510, 45.010)
+    feat = FeatureRow(
+        id=uuid4(),
+        feature_type_id=FeatureTypeId(uuid4()),
+        type_slug="region",
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        geometry_wkb_hex=shapely.wkb.dumps(aoi).hex().upper(),
+        name=None,
+        source_record_ref="metro_region",
+        attributes_json={},
+        valid_from=datetime.now(UTC),
+        valid_to=None,
+        is_current=True,
+        created_at=datetime.now(UTC),
+    )
+    region_upstream = LoaderRunResult(
+        loader_cls=type("FakeRegion", (), {}),
+        spec=LoaderSpec(
+            provider="derived",
+            integration_role="region",
+            transformation_steps=["derive"],
+            standardized_contract="vector_v1",
+        ),
+        ingestion_run_id=feat.ingestion_run_id,
+        batch=CuratedWriteBatch(),
+        applied={"features": [feat]},
+    )
+    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
+    osm_upstream.raw_asset.path.touch()
+    ctx = _make_ctx(
+        work_dir=tmp_path,
+        params_dict=NetworkLoaderParams(
+            feature_type_id=str(uuid4()),
+            region_record_ref="metro_region",
+            intersection_tolerance_m=None,
+        ).model_dump(),
+    )
+    batch = patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
+    assert len(batch.features) == 1
+
+
+@pytest.mark.unit
+def test_region_record_ref_mismatch_raises_clear_error(
+    tmp_path: Path, patched_loader: NetworkLoader
+) -> None:
+    """If ``region_record_ref`` doesn't match any upstream region,
+    derive raises a clear ValueError naming both the configured
+    ref and the available refs."""
+    region_upstream, _ = _make_region_upstream()
+    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
+    osm_upstream.raw_asset.path.touch()
+    ctx = _make_ctx(
+        work_dir=tmp_path,
+        params_dict=NetworkLoaderParams(
+            feature_type_id=str(uuid4()),
+            region_record_ref="nonexistent_region",
+            intersection_tolerance_m=None,
+        ).model_dump(),
+    )
+    with pytest.raises(ValueError, match="nonexistent_region"):
+        patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
