@@ -313,14 +313,24 @@ def within_city_z_sum(
         alias: input_rows_by_alias[alias] for alias in component_aliases.values()
     }
 
-    # Per-alias finite values for mean+sample-sd computation, AND
-    # per-alias per-feature lookup. Pandas treats None/NaN/Inf as
-    # NaN for column statistics (skipped) and for row-sum (skipped).
-    per_alias_finite: dict[str, list[float]] = {
+    # Pandas semantics for column stats:
+    # - None / NaN cells are SKIPPED in mean()/std() (default
+    #   skipna=True).
+    # - +/-Inf cells PARTICIPATE: mean(... Inf ...) = Inf;
+    #   std(... Inf ...) = NaN (because variance = mean((x-Inf)^2)
+    #   contains NaN). That degenerate std → every z-score becomes
+    #   NaN → entire component contributes 0 in row sum.
+    # We mirror that by detecting any Inf in the alias's values and
+    # marking the alias's stats as None — same effect as legacy
+    # without the Inf arithmetic.
+    per_alias_values: dict[str, list[float]] = {
         alias: [] for alias in component_input_rows
     }
     per_alias_per_feature: dict[str, dict[Any, float]] = {
         alias: {} for alias in component_input_rows
+    }
+    per_alias_has_inf: dict[str, bool] = {
+        alias: False for alias in component_input_rows
     }
     # Universe of feature_ids encountered across all aliases — we
     # emit one row per feature_id (pandas's full row index of the
@@ -334,16 +344,28 @@ def within_city_z_sum(
             if v is None:
                 continue
             fv = float(v)
-            if not math.isfinite(fv):
+            if math.isnan(fv):
+                continue  # NaN: pandas skips in stats AND row sum
+            if math.isinf(fv):
+                # Inf participates in pandas mean (yields Inf) and
+                # poisons std (NaN). Track so we can mark stats=None.
+                # Don't store the value in per_alias_per_feature —
+                # it would otherwise feed (Inf - mean)/sd → NaN
+                # downstream, which we want to skip in the row sum.
+                per_alias_has_inf[alias] = True
                 continue
-            per_alias_finite[alias].append(fv)
+            per_alias_values[alias].append(fv)
             per_alias_per_feature[alias][r.feature_id] = fv
 
     # Per-component stats; None means "z-score for this component
-    # is NaN for every feature" (matches pandas constant-column /
-    # too-few-values cases).
+    # is NaN for every feature" (matches pandas constant-column,
+    # too-few-values, and Inf-poisoned cases).
     stats_per_alias: dict[str, dict[str, float] | None] = {}
-    for alias, values in per_alias_finite.items():
+    for alias, values in per_alias_values.items():
+        if per_alias_has_inf[alias]:
+            # Inf in column → pandas std yields NaN → all z-scores NaN.
+            stats_per_alias[alias] = None
+            continue
         n = len(values)
         if n < 2:
             stats_per_alias[alias] = None

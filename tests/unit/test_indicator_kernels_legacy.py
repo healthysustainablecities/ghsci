@@ -293,6 +293,64 @@ def test_within_city_z_sum_rejects_empty_components() -> None:
         list(within_city_z_sum({}, component_aliases={}))
 
 
+def test_within_city_z_sum_inf_in_column_yields_nan_z_per_pandas() -> None:
+    """Codex M10.6.1 round-3 finding: pandas mean(Inf) = Inf,
+    std(Inf) = NaN. So a component column containing any Inf
+    produces NaN z-scores for every feature — contributing 0 to
+    the row sum (skipna=True). v2 must NOT silently filter Inf
+    out and compute stats from the remaining finite values; that
+    would invent a plausible nonzero z-score from corrupted data.
+
+    Validated against pandas:
+
+        >>> pd.Series([1.0, 2.0, np.inf]).mean()  # = inf
+        >>> pd.Series([1.0, 2.0, np.inf]).std()   # = NaN
+        >>> # → z-scores all NaN → row sum (skipna) skips them
+    """
+    inputs = {
+        "a": [
+            _Row(_fid("sp1"), 1.0),
+            _Row(_fid("sp2"), 2.0),
+            _Row(_fid("sp3"), float("inf")),  # poisons std → NaN
+        ],
+    }
+    rows = list(within_city_z_sum(inputs, component_aliases={"a": "a"}))
+    assert len(rows) == 3
+    # Every row's sum is 0 — the only component yields NaN z-scores
+    # which skipna drops, leaving an empty sum (= 0).
+    for r in rows:
+        assert r.value == 0.0
+
+
+def test_within_city_z_sum_inf_in_one_column_does_not_contaminate_other() -> None:
+    """A second component without Inf should still contribute its
+    finite z-scores. Per pandas, the Inf-poisoned column yields NaN
+    (skipped); the clean column contributes (x - mean)/sd."""
+    inputs = {
+        "poisoned": [
+            _Row(_fid("sp1"), 1.0),
+            _Row(_fid("sp2"), 2.0),
+            _Row(_fid("sp3"), float("-inf")),
+        ],
+        "clean": [
+            _Row(_fid("sp1"), 10.0),
+            _Row(_fid("sp2"), 20.0),
+            _Row(_fid("sp3"), 30.0),
+        ],
+    }
+    rows = {
+        r.feature_id: r.value
+        for r in within_city_z_sum(
+            inputs, component_aliases={"poisoned": "poisoned", "clean": "clean"}
+        )
+    }
+    # poisoned column → all-NaN, skipped
+    # clean column: mean=20, sd=10, z = [-1, 0, 1]
+    assert rows[_fid("sp1")] == pytest.approx(-1.0, rel=1e-9)
+    assert rows[_fid("sp2")] == pytest.approx(0.0, abs=1e-9)
+    assert rows[_fid("sp3")] == pytest.approx(1.0, rel=1e-9)
+
+
 def test_within_city_z_sum_all_three_components_for_walkability_pattern() -> None:
     """End-to-end pattern as it'll run for sp_walkability_index__legacy:
     three components, all with variation, all features present in
