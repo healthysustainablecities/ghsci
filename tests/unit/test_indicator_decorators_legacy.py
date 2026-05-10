@@ -142,6 +142,54 @@ def test_family_1_legacy_uses_binary_kernel() -> None:
     assert values == [1.0, 1.0, 1.0, 0.0, 0.0]
 
 
+def test_family_1_legacy_all_null_column_emits_quality_flag_null() -> None:
+    """Codex M10.6.1 round-1 finding: when the entire input
+    distance column is null (e.g. a city with no GTFS feed for
+    sp_access_pt_gtfs_*_score__legacy), legacy pandas resets the
+    score column to NaN. v2 must NOT silently emit 0.0 (false
+    zeros propagate to grid + city aggregations).
+
+    The kernel must materialize the input, detect all-null
+    state, and emit value=None + quality_flag='null' per row.
+    """
+    _all_specs()
+    kernel = indicator_registry.get("sp_access_pt_gtfs_freq_20_score__legacy")
+    spec = kernel.__indicator_spec__  # type: ignore[attr-defined]
+    params = spec.parameters_model()
+    # All-null distance column.
+    obs = [
+        _Row(_fid("sp1"), None),
+        _Row(_fid("sp2"), None),
+        _Row(_fid("sp3"), None),
+    ]
+    rows = list(kernel(None, {"distance_m": obs}, params))
+    assert len(rows) == 3
+    for r in rows:
+        assert r.value is None
+        assert r.quality_flag == "null"
+
+
+def test_family_1_legacy_partial_null_column_emits_zero_for_nulls() -> None:
+    """When at least one distance is finite, per-row scoring
+    applies: None → 0 (matches pandas .fillna(False)), finite
+    distance → binary 0/1."""
+    _all_specs()
+    kernel = indicator_registry.get("sp_access_fresh_food_market_score__legacy")
+    spec = kernel.__indicator_spec__  # type: ignore[attr-defined]
+    params = spec.parameters_model()
+    obs = [
+        _Row(_fid("sp1"), None),  # null → 0
+        _Row(_fid("sp2"), 200.0),  # within threshold → 1
+        _Row(_fid("sp3"), 600.0),  # beyond threshold → 0
+    ]
+    rows = list(kernel(None, {"distance_m": obs}, params))
+    values = [r.value for r in rows]
+    assert values == [0.0, 1.0, 0.0]
+    # Quality flags should default ('ok'), not 'null'.
+    for r in rows:
+        assert r.quality_flag == "ok"
+
+
 def test_family_1_legacy_pinned_unit() -> None:
     """Legacy unit = 'score_0_or_1' (distinct from modern's 'score_0_1'
     to surface the discrete-vs-continuous distinction)."""
