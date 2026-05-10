@@ -12,7 +12,7 @@ v1 supports ``RegionFromBounds`` only (a bbox tuple). The other two
 
 - ``RegionFromFile`` — needs ``pyogrio`` to read GeoJSON / Shapefile
   / GeoPackage layers; lands when M5 slice 5 introduces the file-IO
-  toolchain for ``GhsPopLoader``.
+  toolchain for ``RasterGridLoader``.
 - ``RegionFromPlace`` — needs an external geocoder (Nominatim or
   similar); v1.x or v2.
 

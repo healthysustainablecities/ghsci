@@ -10,7 +10,7 @@ medallion zones in ``05_DATA_PIPELINE.md``.
 **Two fetch modes.**
 - **Mode A (operator-supplied)**: ``params.source_path`` points at a
   local PBF; ``fetch_raw`` copies + sha256-fingerprints the bytes.
-  Same lifecycle pattern as M7 ``GhsPopLoader`` (per-run staging,
+  Same lifecycle pattern as M7 ``RasterGridLoader`` (per-run staging,
   atomic ``Path.rename`` to content-addressed landing).
 - **Mode B (AOI auto-fetch, slice 2)**: ``params.source_path`` is
   ``None``; ``fetch_raw`` reads the AOI from ``params.aoi_bbox``,
@@ -684,7 +684,7 @@ class OsmLoader:
         """Read ``expected_source_crs`` off the loader spec — same
         channel ``LoaderRunner._evaluate_expectations`` uses, so a
         future runtime-supplied expectation propagates to BOTH
-        gates without drift. Mirrors GhsPopLoader's pattern."""
+        gates without drift. Mirrors RasterGridLoader's pattern."""
         try:
             spec = cls.__loader_spec__  # type: ignore[attr-defined]
         except AttributeError:

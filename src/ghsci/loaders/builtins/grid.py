@@ -22,7 +22,7 @@ increments. Sufficient for the population vertical slice (GHS-POP at
 100 m ≈ 0.001° at the equator; cells of 0.005°–0.01° are typical for
 city-scale apply tests). Metre-based cells in the project's
 ``metric_crs`` are a slice-5 follow-up — they need the file-IO +
-reprojection toolchain that ``GhsPopLoader`` introduces.
+reprojection toolchain that ``RasterGridLoader`` introduces.
 """
 
 from __future__ import annotations

@@ -18,7 +18,7 @@ realigned to actual loader contract):
   Catalog v1.0 originally framed these as "pass-through of
   grid-cell observations" against ``population_per_sqkm`` /
   ``intersection_density_per_sqkm`` keys. No loader produces
-  those keys at grid_cell grain (GhsPopLoader emits
+  those keys at grid_cell grain (RasterGridLoader emits
   ``population_total`` count, not density; AccessibilityLoader
   emits density at sample_point grain only). The realignment
   matches v0's actual behavior: per-grid-cell average of

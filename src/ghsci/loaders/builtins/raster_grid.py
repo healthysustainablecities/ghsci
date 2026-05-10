@@ -13,10 +13,11 @@ stacks (rasterstats, exactextract, rioxarray, gdal_polygonize).
 
 **What this loader does NOT do**:
 
-- COG validation / multi-tile mosaicking → use ``GhsPopLoader`` for
-  production population pipelines that require those.
-- Aggregation across pixels (zonal stats) → use ``exactextract``
-  separately if you need region-level totals from the raster
+- Multi-tile mosaicking → out of scope; use a future utility that
+  builds a single COG from tiles before passing to this loader.
+- Aggregation across pixels (zonal stats into upstream polygons that
+  AREN'T raster pixels) → out of scope; use a future
+  ``RasterZonalLoader`` (deferred) or call ``exactextract``
   directly.
 - Tessellate a region into synthetic cells → use ``GridLoader`` for
   admin grids, sample-point bins, visualization grids unrelated to a
@@ -68,7 +69,8 @@ class RasterGridLoaderParams(BaseModel):
 
     source_path: str
     """Path to the GeoTIFF (or any rasterio-readable raster). Single
-    file only — multi-tile mosaicking is GhsPopLoader's territory."""
+    file only — multi-tile mosaicking is out of scope (deferred
+    follow-up: a utility that produces a mosaicked COG)."""
 
     feature_type_id: str
     """Pre-registered ``feature_type.id`` for ``grid_cell``."""
@@ -214,10 +216,10 @@ class RasterGridLoader:
         ``None`` hash; missing files raise ``FileNotFoundError``
         so the apply fails loud rather than silently rewriting
         canonical rows under the prior run's lineage. Mirrors the
-        contract enforced for GhsPopLoader (Codex M6 review #3 +
+        contract enforced for RasterGridLoader (Codex M6 review #3 +
         M10.6.4 review finding #2).
 
-        Single-file only — multi-tile mosaicking is GhsPopLoader's
+        Single-file only — multi-tile mosaicking is RasterGridLoader's
         territory; a future RasterGridLoader extension can add
         tile-set fingerprinting if needed.
         """
@@ -246,7 +248,7 @@ class RasterGridLoader:
                 f"RasterGridLoader.source_fingerprint: source_path {src!s} "
                 "is not a file. Multi-tile rasters are not yet supported "
                 "by RasterGridLoader; use a single GeoTIFF (consider "
-                "GhsPopLoader's mosaic feature for multi-tile inputs)."
+                "RasterGridLoader's mosaic feature for multi-tile inputs)."
             )
         # Stream-hash to support large rasters without loading the
         # whole file into memory.

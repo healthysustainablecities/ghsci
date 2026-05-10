@@ -20,7 +20,7 @@ This module is the public surface; internal organization:
   ``LoaderContext``, ``ExpectationSet`` base.
 
 M5 slice 1 ships the decorator + registry + types. Concrete loaders
-(``RegionLoader``, ``GridLoader``, ``GhsPopLoader``) and the loader DAG
+(``RegionLoader``, ``GridLoader``, ``RasterGridLoader``) and the loader DAG
 runner land in subsequent slices.
 """
 

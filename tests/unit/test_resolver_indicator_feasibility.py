@@ -20,8 +20,7 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.loaders.builtins.grid import GridLoader
-from ghsci.loaders.builtins.population import GhsPopLoader
+from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.orchestration.resolver import _resolve_schedulable_indicator_slugs
 from ghsci.storage.ids import ProjectId
@@ -39,8 +38,8 @@ def test_population_loader_chain_schedules_only_population_per_sqkm(
     empty_backend: Any,
 ) -> None:
     """The population vertical-slice apply (RegionLoader +
-    GridLoader + GhsPopLoader) produces region+grid_cell features
-    and population_total observations. Of the 26 registered
+    RasterGridLoader configured for population) produces region +
+    grid_cell features and population_total observations. Of the 26 registered
     builtins, only ``population_per_sqkm`` has all its inputs
     covered. The other 25 require sample_point /
     AccessibilityLoader / GTFS data the chain doesn't produce.
@@ -49,8 +48,11 @@ def test_population_loader_chain_schedules_only_population_per_sqkm(
     import ghsci.indicators.builtins  # noqa: F401
 
     slugs = _resolve_schedulable_indicator_slugs(
-        loader_classes=[RegionLoader, GridLoader, GhsPopLoader],
+        loader_classes=[RegionLoader, RasterGridLoader],
         project_backend=empty_backend,
+        # RasterGridLoader is general-purpose; per-instance attribute_key
+        # tells the planner which observation key the loader will write.
+        params_by_role={"raster_grid": {"attribute_key": "population_total"}},
     )
     assert slugs == ["population_per_sqkm"]
 
@@ -89,8 +91,9 @@ def test_population_total_observations_already_present_satisfies_population_per_
     # Run the population loaders chain instead so the (a) clause
     # covers it deterministically:
     slugs = _resolve_schedulable_indicator_slugs(
-        loader_classes=[RegionLoader, GridLoader, GhsPopLoader],
+        loader_classes=[RegionLoader, RasterGridLoader],
         project_backend=empty_backend,
+        params_by_role={"raster_grid": {"attribute_key": "population_total"}},
     )
     assert "population_per_sqkm" in slugs
 
@@ -246,8 +249,9 @@ def test_filter_returns_topological_order(empty_backend: Any) -> None:
     import ghsci.indicators.builtins  # noqa: F401
 
     slugs = _resolve_schedulable_indicator_slugs(
-        loader_classes=[RegionLoader, GridLoader, GhsPopLoader],
+        loader_classes=[RegionLoader, RasterGridLoader],
         project_backend=empty_backend,
+        params_by_role={"raster_grid": {"attribute_key": "population_total"}},
     )
     # population_per_sqkm has no IndicatorResultInput dependencies,
     # so its position is unconstrained. With more loaders in the

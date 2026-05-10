@@ -7,7 +7,7 @@ indicator reads TWO ``grouped_by="region"`` inputs:
    indicator's results, grouped to region.
 2. ``cell_population`` — the per-grid_cell ``population_total``
    observation, grouped to region. This is the same observation
-   key ``GhsPopLoader.produces_observation_keys`` declares.
+   key ``RasterGridLoader.produces_observation_keys`` declares.
 
 The worker resolves each grouping independently (direct parent
 relationship, depth=1: ``grid_cell.parent_type_slug='region'``);
@@ -17,7 +17,7 @@ mean per region.
 
 **Population year.** Year provenance lives on the data_source row
 (``data_source.upstream_version`` carries the GHS-POP year per
-``GhsPopLoader``'s ``upstream_version`` parameter). The
+``RasterGridLoader``'s ``upstream_version`` parameter). The
 attribute_key stays year-agnostic so the catalog declaration
 matches the loader's static contract; multi-year scenarios
 materialize as multiple data_source rows with distinct
@@ -55,7 +55,7 @@ def _city_weighted_mean_kernel(
 
 
 # Catalog v1 weights by ``population_total`` — the year-agnostic
-# observation key that ``GhsPopLoader.produces_observation_keys``
+# observation key that ``RasterGridLoader.produces_observation_keys``
 # declares. Year provenance lives on ``data_source.upstream_version``;
 # see module docstring.
 _POPULATION_WEIGHT_ATTRIBUTE_KEY = "population_total"

@@ -18,8 +18,7 @@ from uuid import uuid4
 import pytest
 
 from ghsci.loaders import LoaderRunner, loader_registry
-from ghsci.loaders.builtins.grid import GridLoader
-from ghsci.loaders.builtins.population import GhsPopLoader
+from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.storage.errors import ExpectationSuiteFailed
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
@@ -76,27 +75,12 @@ def _seed(backend: Any) -> dict[str, Any]:
             "citations": ["x"],
         },
     )
-    grid_src = backend.source_catalog.register_or_get_source(
-        slot_name="grid_cells",
-        provider="derived",
-        storage_type="vector",
-        integration_role="custom",
-        loader="grid",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "x",
-            "attribution": "x",
-            "license": "CC0-1.0",
-            "citations": ["x"],
-        },
-    )
-    pop_src = backend.source_catalog.register_or_get_source(
+    raster_grid_src = backend.source_catalog.register_or_get_source(
         slot_name="population",
         provider="GHS-POP",
         storage_type="raster",
         integration_role="population",
-        loader="ghs_pop",
+        loader="raster_grid",
         upstream_version="v1",
         preset_id=None,
         citation={
@@ -110,9 +94,35 @@ def _seed(backend: Any) -> dict[str, Any]:
         "region_ftype": region_ftype,
         "grid_ftype": grid_ftype,
         "region_src": region_src,
-        "grid_src": grid_src,
-        "pop_src": pop_src,
+        "raster_grid_src": raster_grid_src,
     }
+
+
+def _write_nodata_only_raster(tmp_path: Path) -> Path:
+    """Tiny raster where every pixel is the configured NoData value
+    (-200). Used to force RasterGridExpectations.expected_min_observations
+    to trip — the loader emits zero observations because every pixel
+    is nodata."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    path = tmp_path / "all_nodata.tif"
+    transform = from_origin(0.0, 1.0, 0.1, 0.1)
+    profile = {
+        "driver": "GTiff",
+        "height": 10,
+        "width": 10,
+        "count": 1,
+        "dtype": "float32",
+        "crs": "EPSG:4326",
+        "transform": transform,
+        "nodata": -200.0,
+    }
+    pixels = np.full((10, 10), -200.0, dtype="float32")
+    with rasterio.open(path, "w", **profile) as dst:
+        dst.write(pixels, 1)
+    return path
 
 
 def _runner(backend: Any, project_id: ProjectId, tmp_path: Path) -> LoaderRunner:
@@ -127,52 +137,46 @@ def _runner(backend: Any, project_id: ProjectId, tmp_path: Path) -> LoaderRunner
 
 
 @pytest.mark.integration
-def test_ghs_pop_loader_aborts_when_no_observations_match(
+def test_raster_grid_loader_aborts_when_all_pixels_nodata(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
-    """If the CSV references zero cell_record_refs that exist in the
-    grid, the produced batch has zero observations. The
-    GhsPopExpectations.expected_min_observations=1 floor trips and
-    the run aborts with ExpectationSuiteFailed before any curated
-    rows are written for that loader."""
+    """If the raster's every pixel intersecting the region is
+    NoData, RasterGridLoader emits zero observations. The
+    RasterGridExpectations.expected_min_observations=1 floor trips
+    and the run aborts with ExpectationSuiteFailed before any
+    grid_cell features land for the raster_grid step."""
     backend, project_id = project_backend
     seeded = _seed(backend)
+    raster = _write_nodata_only_raster(tmp_path)
 
-    csv_path = tmp_path / "pop.csv"
-    csv_path.write_text(
-        "cell_record_ref,population\ncell_999_999,100\n"  # nonexistent
-    )
-
-    with pytest.raises(ExpectationSuiteFailed, match="observations"):
+    with pytest.raises(ExpectationSuiteFailed, match="observation"):
         _runner(backend, project_id, tmp_path).run(
-            [RegionLoader, GridLoader, GhsPopLoader],
+            [RegionLoader, RasterGridLoader],
             sources={
                 "region": seeded["region_src"].id,
-                "grid_cells": seeded["grid_src"].id,
-                "population": seeded["pop_src"].id,
+                "raster_grid": seeded["raster_grid_src"].id,
             },
             params_by_role={
                 "region": {
                     "bbox": (0.0, 0.0, 1.0, 1.0),
                     "feature_type_id": str(seeded["region_ftype"].id),
                 },
-                "grid_cells": {
-                    "cell_size_deg": 0.5,
+                "raster_grid": {
                     "feature_type_id": str(seeded["grid_ftype"].id),
+                    "source_path": str(raster),
+                    "attribute_key": "population_total",
+                    "unit": "people",
+                    "validate_as_cog": False,
                 },
-                "population": {"source_path": str(csv_path)},
             },
         )
 
-    # Region + grid_cells features landed (they passed their own
-    # gates); population observations did NOT (gate trip aborted
-    # before curated write).
+    # Region landed (it passed its own gate); grid_cell features
+    # did NOT (gate trip aborted before curated write).
     assert len(backend.feature.list_current_features(feature_type_slug="region")) == 1
     assert (
-        len(backend.feature.list_current_features(feature_type_slug="grid_cell")) == 4
+        len(backend.feature.list_current_features(feature_type_slug="grid_cell")) == 0
     )
-    [feat] = backend.feature.list_current_features(feature_type_slug="region")
-    assert backend.observation.list_for_feature(feat.id) == []
 
 
 @pytest.mark.integration
@@ -185,20 +189,15 @@ def test_grid_loader_aborts_on_empty_tessellation(
     backend, project_id = project_backend
     _seed(backend)
 
-    # Region of size 0.1°×0.1°; cell_size_deg of 1.0 produces zero
-    # cells (the loop is ``while x < max_x``; min_x is 0.0, max_x is
-    # 0.1, so the loop runs once and produces a cell that
-    # intersects the region — this would actually pass. Make the
-    # bbox smaller than the cell size after the first iteration.)
-    # Hmm actually the bbox-walk WILL produce one cell intersecting
-    # because we always step at least once. Skip this scenario; the
-    # GridExpectations floor catches the actual degenerate case
-    # (the loader's _walk_grid hitting an empty intersection set).
+    # GridLoader's bbox-walk always produces at least one cell for
+    # non-empty bboxes; the suite-level abort is exercised by
+    # test_raster_grid_loader_aborts_when_all_pixels_nodata, which
+    # forces RasterGridExpectations.expected_min_observations to
+    # trip via an all-nodata raster.
     pytest.skip(
         "GridLoader's bbox-walk always produces at least one cell "
-        "for non-empty bboxes; testing the suite-level abort would "
-        "require a synthetic loader. ExpectationSuiteFailed wiring "
-        "is exercised by test_ghs_pop_loader_aborts_when_no_observations_match."
+        "for non-empty bboxes; ExpectationSuiteFailed wiring is "
+        "exercised by test_raster_grid_loader_aborts_when_all_pixels_nodata."
     )
 
 
@@ -211,31 +210,30 @@ def test_ingestion_run_marked_failed_on_expectation_failure(
     re-raising — verified by querying ingestion_run.list_by_source."""
     backend, project_id = project_backend
     seeded = _seed(backend)
-
-    csv_path = tmp_path / "pop.csv"
-    csv_path.write_text("cell_record_ref,population\ncell_X_Y,100\n")
+    raster = _write_nodata_only_raster(tmp_path)
 
     with pytest.raises(ExpectationSuiteFailed):
         _runner(backend, project_id, tmp_path).run(
-            [RegionLoader, GridLoader, GhsPopLoader],
+            [RegionLoader, RasterGridLoader],
             sources={
                 "region": seeded["region_src"].id,
-                "grid_cells": seeded["grid_src"].id,
-                "population": seeded["pop_src"].id,
+                "raster_grid": seeded["raster_grid_src"].id,
             },
             params_by_role={
                 "region": {
                     "bbox": (0.0, 0.0, 1.0, 1.0),
                     "feature_type_id": str(seeded["region_ftype"].id),
                 },
-                "grid_cells": {
-                    "cell_size_deg": 0.5,
+                "raster_grid": {
                     "feature_type_id": str(seeded["grid_ftype"].id),
+                    "source_path": str(raster),
+                    "attribute_key": "population_total",
+                    "unit": "people",
+                    "validate_as_cog": False,
                 },
-                "population": {"source_path": str(csv_path)},
             },
         )
 
-    pop_runs = backend.ingestion_run.list_by_source(seeded["pop_src"].id)
-    assert len(pop_runs) == 1
-    assert pop_runs[0].status == "failed"
+    rg_runs = backend.ingestion_run.list_by_source(seeded["raster_grid_src"].id)
+    assert len(rg_runs) == 1
+    assert rg_runs[0].status == "failed"

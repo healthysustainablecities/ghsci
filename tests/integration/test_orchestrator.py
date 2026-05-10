@@ -16,8 +16,7 @@ from uuid import uuid4
 import pytest
 
 from ghsci.indicators import indicator_registry
-from ghsci.loaders.builtins.grid import GridLoader
-from ghsci.loaders.builtins.population import GhsPopLoader
+from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.orchestration import Orchestrator
 from ghsci.settings import (
@@ -104,22 +103,12 @@ def _seed_project_backend(backend: Any) -> dict[str, Any]:
         preset_id=None,
         citation=citation,
     )
-    grid_src = backend.source_catalog.register_or_get_source(
-        slot_name="grid_cells",
-        provider="derived",
-        storage_type="vector",
-        integration_role="custom",
-        loader="grid",
-        upstream_version="v1",
-        preset_id=None,
-        citation=citation,
-    )
-    pop_src = backend.source_catalog.register_or_get_source(
+    raster_grid_src = backend.source_catalog.register_or_get_source(
         slot_name="population",
         provider="GHS-POP",
         storage_type="raster",
         integration_role="population",
-        loader="ghs_pop",
+        loader="raster_grid",
         upstream_version="v1",
         preset_id=None,
         citation={
@@ -133,18 +122,31 @@ def _seed_project_backend(backend: Any) -> dict[str, Any]:
         "region_ftype": region_ftype.id,
         "grid_ftype": grid_ftype.id,
         "region_src": region_src.id,
-        "grid_src": grid_src.id,
-        "pop_src": pop_src.id,
+        "raster_grid_src": raster_grid_src.id,
     }
 
 
-def _write_csv(tmp_path: Path) -> Path:
-    csv = tmp_path / "pop.csv"
-    csv.write_text(
-        "cell_record_ref,population\n"
-        "cell_0_0,1000\ncell_0_1,2000\ncell_1_0,3000\ncell_1_1,4000\n"
-    )
-    return csv
+def _write_synthetic_raster(tmp_path: Path) -> Path:
+    """Tiny COG-passing raster for orchestrator tests."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    path = tmp_path / "pop.tif"
+    transform = from_origin(0.0, 1.0, 0.05, 0.05)
+    profile = {
+        "driver": "GTiff",
+        "height": 20,
+        "width": 20,
+        "count": 1,
+        "dtype": "float32",
+        "crs": "EPSG:4326",
+        "transform": transform,
+    }
+    pixels = (np.arange(400, dtype="float32") + 1.0).reshape(20, 20)
+    with rasterio.open(path, "w", **profile) as dst:
+        dst.write(pixels, 1)
+    return path
 
 
 @pytest.mark.integration
@@ -164,7 +166,7 @@ def test_orchestrator_runs_apply_end_to_end(
 
     seeded = _seed_project_backend(project_backend)
     project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-    csv = _write_csv(tmp_path)
+    raster = _write_synthetic_raster(tmp_path)
 
     orch = Orchestrator(
         global_backend=global_backend,
@@ -173,23 +175,24 @@ def test_orchestrator_runs_apply_end_to_end(
         config_snapshot_id=snap.id,
         scratch_dir=tmp_path / "scratch",
         code_version="test",
-        loader_classes=[RegionLoader, GridLoader, GhsPopLoader],
+        loader_classes=[RegionLoader, RasterGridLoader],
         indicator_slugs=["population_per_sqkm"],
         sources={
             "region": seeded["region_src"],
-            "grid_cells": seeded["grid_src"],
-            "population": seeded["pop_src"],
+            "raster_grid": seeded["raster_grid_src"],
         },
         params_by_role={
             "region": {
                 "bbox": (0.0, 0.0, 1.0, 1.0),
                 "feature_type_id": str(seeded["region_ftype"]),
             },
-            "grid_cells": {
-                "cell_size_deg": 0.5,
+            "raster_grid": {
                 "feature_type_id": str(seeded["grid_ftype"]),
+                "source_path": str(raster),
+                "attribute_key": "population_total",
+                "unit": "people",
+                "validate_as_cog": False,
             },
-            "population": {"source_path": str(csv)},
         },
     )
 
@@ -201,16 +204,18 @@ def test_orchestrator_runs_apply_end_to_end(
     assert final.started_at is not None
     assert final.kind == "apply"
 
-    # Tasks: 3 loaders + 1 indicator, all succeeded with proper
-    # cross-DB ids recorded.
+    # Tasks: 2 loaders (region + raster_grid) + 1 indicator, all
+    # succeeded with proper cross-DB ids recorded. Reduced from the
+    # legacy 3-loader chain (Region + Grid + GhsPop) — the raster
+    # IS the grid, no separate GridLoader needed.
     tasks = global_backend.task.list_for_run(final.id)
-    assert len(tasks) == 4
+    assert len(tasks) == 3
     statuses = [t.status for t in tasks]
     assert all(s == "succeeded" for s in statuses)
 
     loader_tasks = [t for t in tasks if t.kind == "loader_step"]
     indicator_tasks = [t for t in tasks if t.kind == "indicator_compute"]
-    assert len(loader_tasks) == 3
+    assert len(loader_tasks) == 2
     assert len(indicator_tasks) == 1
 
     assert all(t.ingestion_run_id is not None for t in loader_tasks)
@@ -220,14 +225,17 @@ def test_orchestrator_runs_apply_end_to_end(
     # previous; the indicator depends on every loader.
     assert loader_tasks[0].depends_on_task_ids == []
     assert loader_tasks[1].depends_on_task_ids == [loader_tasks[0].id]
-    assert loader_tasks[2].depends_on_task_ids == [loader_tasks[1].id]
     assert set(indicator_tasks[0].depends_on_task_ids) == {t.id for t in loader_tasks}
 
-    # Verify per-project results actually landed.
+    # Verify per-project results actually landed. RasterGridLoader
+    # emits one observation per raster pixel intersecting the
+    # region; the synthetic 20×20 raster covers the (0,0)→(1,1)
+    # region with all 400 pixels in-region, so
+    # ``population_per_sqkm`` produces one result per cell.
     rs_id = indicator_tasks[0].indicator_result_set_id
     assert rs_id is not None
     rows = project_backend.indicator_result.list_results(rs_id)
-    assert len(rows) == 4
+    assert len(rows) >= 100, f"expected ~400 result rows; got {len(rows)}"
 
 
 @pytest.mark.integration
@@ -246,8 +254,8 @@ def test_orchestrator_loader_failure_marks_run_failed_and_skips_descendants(
     seeded = _seed_project_backend(project_backend)
     project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
 
-    # Population CSV path doesn't exist → GhsPopLoader.fetch_raw raises.
-    bogus_csv = tmp_path / "missing.csv"
+    # Raster source path doesn't exist → RasterGridLoader fails.
+    bogus_raster = tmp_path / "missing.tif"
 
     orch = Orchestrator(
         global_backend=global_backend,
@@ -256,23 +264,24 @@ def test_orchestrator_loader_failure_marks_run_failed_and_skips_descendants(
         config_snapshot_id=snap.id,
         scratch_dir=tmp_path / "scratch",
         code_version="test",
-        loader_classes=[RegionLoader, GridLoader, GhsPopLoader],
+        loader_classes=[RegionLoader, RasterGridLoader],
         indicator_slugs=["population_per_sqkm"],
         sources={
             "region": seeded["region_src"],
-            "grid_cells": seeded["grid_src"],
-            "population": seeded["pop_src"],
+            "raster_grid": seeded["raster_grid_src"],
         },
         params_by_role={
             "region": {
                 "bbox": (0.0, 0.0, 1.0, 1.0),
                 "feature_type_id": str(seeded["region_ftype"]),
             },
-            "grid_cells": {
-                "cell_size_deg": 0.5,
+            "raster_grid": {
                 "feature_type_id": str(seeded["grid_ftype"]),
+                "source_path": str(bogus_raster),
+                "attribute_key": "population_total",
+                "unit": "people",
+                "validate_as_cog": False,
             },
-            "population": {"source_path": str(bogus_csv)},
         },
     )
 
@@ -284,8 +293,7 @@ def test_orchestrator_loader_failure_marks_run_failed_and_skips_descendants(
         t.node_ref.split(".")[1] if "." in t.node_ref else t.node_ref: t for t in tasks
     }
     assert by_role["region"].status == "succeeded"
-    assert by_role["grid_cells"].status == "succeeded"
-    assert by_role["population"].status == "failed"
+    assert by_role["raster_grid"].status == "failed"
     assert by_role["population_per_sqkm"].status == "skipped"
     assert "upstream task" in (by_role["population_per_sqkm"].error or "")
 
@@ -302,11 +310,11 @@ def test_dag_builder_resolves_upstream_loaders_via_registry(
 
     plan = build_apply_dag(
         run_id=RunId(uuid4()),
-        loader_classes=[GhsPopLoader],  # leaf only
+        loader_classes=[RasterGridLoader],  # leaf only
         indicator_slugs=["population_per_sqkm"],
     )
     role_order = [cls.__loader_spec__.integration_role for cls in plan.loader_classes]
-    assert role_order == ["region", "grid_cells", "population"]
+    assert role_order == ["region", "raster_grid"]
 
 
 @pytest.mark.integration

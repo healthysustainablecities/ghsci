@@ -222,12 +222,12 @@ class AccessibilityLoaderParams(BaseModel):
     population)."""
 
     target_year: int | None = None
-    """The year of GhsPopLoader's population observations to read,
+    """The year of RasterGridLoader's population observations to read,
     used to construct the attribute key
     ``population_total_<target_year>``. ``None`` skips density
     emission entirely (Family 2 indicators won't have observations
     to read; useful for projects that don't want population-aware
-    indicators). When set, must match the year GhsPopLoader was
+    indicators). When set, must match the year RasterGridLoader was
     configured with at the project level."""
 
     @field_validator("accessibility_distance_m")

@@ -19,11 +19,30 @@ from ghsci.storage.memory import MemoryBackend
 
 
 def _csv(tmp_path: Path) -> Path:
-    p = tmp_path / "pop.csv"
-    p.write_text(
-        "cell_record_ref,population\n"
-        "cell_0_0,100\ncell_0_1,200\ncell_1_0,300\ncell_1_1,400\n"
-    )
+    """Tiny GeoTIFF for the population source. Helper kept named
+    ``_csv`` to minimise diff churn after the GhsPopLoader removal —
+    population is now a raster source consumed by RasterGridLoader.
+    2×2 pixels covering bbox (0, 0)→(0.2, 0.2), one population value
+    per pixel — produces exactly 4 grid_cell features (matching what
+    the legacy 4-row CSV produced via GridLoader)."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    p = tmp_path / "pop.tif"
+    transform = from_origin(0.0, 0.2, 0.1, 0.1)
+    profile = {
+        "driver": "GTiff",
+        "height": 2,
+        "width": 2,
+        "count": 1,
+        "dtype": "float32",
+        "crs": "EPSG:4326",
+        "transform": transform,
+    }
+    pixels = np.array([[100.0, 200.0], [300.0, 400.0]], dtype="float32")
+    with rasterio.open(p, "w", **profile) as dst:
+        dst.write(pixels, 1)
     return p
 
 
@@ -39,7 +58,7 @@ def _payload(csv: Path) -> dict:
             "population": {
                 "loader": "ghs_pop_loader",
                 "preset": "ghs_pop_2023a",
-                "params": {"source_path": str(csv), "cell_size_deg": 0.1},
+                "params": {"source_path": str(csv), "validate_as_cog": False},
             }
         },
     }
@@ -91,7 +110,10 @@ def test_compare_endpoint_returns_baseline_and_scenario_rows(
         name="double_cell_0_0",
         config_snapshot_id=snap_id,
     )
-    target = next(c for c in cells if c.source_record_ref == "cell_0_0")
+    # RasterGridLoader names cells by raster pixel coords ("px_R_C")
+    # rather than GridLoader's region-tessellation coords
+    # ("cell_R_C"). The 2x2 raster top-left pixel is px_0_0.
+    target = next(c for c in cells if c.source_record_ref == "px_0_0")
     project_backend.scenario.add_delta(
         scenario_id,
         ScenarioDelta(
