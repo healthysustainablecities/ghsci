@@ -106,6 +106,7 @@ def test_region_loader_writes_one_feature(
     feat = region_features[0]
     assert feat.source_record_ref == "project_region"
     assert feat.attributes_json == {
+        "kind": "bounds",
         "bbox": [0.0, 0.0, 1.0, 1.0],
         "crs": "EPSG:4326",
     }
@@ -201,8 +202,8 @@ def test_region_loader_validates_bbox(
 def test_region_loader_unsupported_kind_raises(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
-    """``kind='file'`` and ``kind='place'`` must surface a clear
-    NotImplementedError, not silently fall back to bounds."""
+    """``kind='place'`` must surface a clear ValidationError —
+    the geocoder needed to resolve a place name isn't shipped yet."""
     backend, project_id = project_backend
     ftype, source = _seed(backend)
     runner = LoaderRunner(
@@ -216,13 +217,13 @@ def test_region_loader_unsupported_kind_raises(
     # The Pydantic model's validator raises ValueError; Pydantic v2
     # wraps it as ValidationError; the runner re-raises as
     # LoaderRegistryError with the original message preserved.
-    with pytest.raises(LoaderRegistryError, match="kind='bounds'"):
+    with pytest.raises(LoaderRegistryError, match="bounds.*file"):
         runner.run(
             [RegionLoader],
             sources={"region": source.id},
             params_by_role={
                 "region": {
-                    "kind": "file",
+                    "kind": "place",
                     "bbox": (0.0, 0.0, 1.0, 1.0),
                     "feature_type_id": str(ftype.id),
                 }

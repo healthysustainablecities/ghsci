@@ -226,3 +226,172 @@ def test_derive_urban_clip_reprojects_non_4326(tmp_path: Path) -> None:
     # was correct enough that the box overlap survived).
     assert not geom.is_empty
     assert geom.area > 0
+
+
+# ---- kind="file" alternative -------------------------------------
+
+
+@pytest.mark.unit
+def test_kind_file_requires_region_file() -> None:
+    """``kind='file'`` without ``region_file`` is an obvious config
+    error — fail at validation time."""
+    with pytest.raises(ValidationError, match="region_file"):
+        RegionLoaderParams(
+            kind="file",
+            feature_type_id=str(uuid4()),
+        )
+
+
+@pytest.mark.unit
+def test_kind_bounds_rejects_region_file() -> None:
+    """Setting ``kind='bounds'`` AND ``region_file`` is contradictory.
+    Reject at config time so the user notices."""
+    from ghsci.loaders.builtins.region import RegionFromFileSpec
+
+    with pytest.raises(ValidationError, match="rejects region_file"):
+        RegionLoaderParams(
+            kind="bounds",
+            bbox=(0.0, 0.0, 1.0, 1.0),
+            feature_type_id=str(uuid4()),
+            region_file=RegionFromFileSpec(polygon_path="/x.geojson"),
+        )
+
+
+@pytest.mark.unit
+def test_kind_file_rejects_bbox() -> None:
+    """Setting ``kind='file'`` AND ``bbox`` is contradictory."""
+    from ghsci.loaders.builtins.region import RegionFromFileSpec
+
+    with pytest.raises(ValidationError, match="rejects bbox"):
+        RegionLoaderParams(
+            kind="file",
+            bbox=(0.0, 0.0, 1.0, 1.0),
+            feature_type_id=str(uuid4()),
+            region_file=RegionFromFileSpec(polygon_path="/x.geojson"),
+        )
+
+
+@pytest.mark.unit
+def test_kind_unknown_rejected() -> None:
+    """``kind='place'`` (deferred) and any unknown value rejected."""
+    with pytest.raises(ValidationError, match="bounds.*file"):
+        RegionLoaderParams(
+            kind="place",
+            feature_type_id=str(uuid4()),
+        )
+
+
+@pytest.mark.unit
+def test_derive_kind_file_reads_polygon_from_disk(tmp_path: Path) -> None:
+    """Standard kind='file' case: write a non-rectangular polygon to
+    GeoPackage; loader reads it; emitted region geometry equals the
+    input polygon."""
+    from shapely.geometry import Polygon
+
+    from ghsci.loaders.builtins.region import RegionFromFileSpec
+
+    # Triangle — non-rectangular so the bbox would not match.
+    triangle = Polygon([(0.0, 0.0), (2.0, 0.0), (1.0, 2.0)])
+    region_path = tmp_path / "region.gpkg"
+    _write_urban_gpkg(region_path, [triangle])  # reuse helper
+
+    p = RegionLoaderParams(
+        kind="file",
+        feature_type_id=str(uuid4()),
+        region_file=RegionFromFileSpec(polygon_path=str(region_path)),
+    )
+    ctx = _make_ctx(p.model_dump(), tmp_path)
+    batch = RegionLoader().derive(ctx, upstreams={})
+    [feat] = batch.features
+    geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
+    assert geom.equals(triangle)
+    assert feat.attributes_json["kind"] == "file"
+    assert feat.attributes_json["region_file_path"] == str(region_path)
+
+
+@pytest.mark.unit
+def test_derive_kind_file_with_where_filter(tmp_path: Path) -> None:
+    """File polygon with multiple rows + where filter selects one."""
+    from shapely.geometry import Polygon
+
+    from ghsci.loaders.builtins.region import RegionFromFileSpec
+
+    triangle_a = Polygon([(0.0, 0.0), (2.0, 0.0), (1.0, 2.0)])
+    triangle_b = Polygon([(10.0, 10.0), (12.0, 10.0), (11.0, 12.0)])
+    region_path = tmp_path / "region.gpkg"
+    _write_urban_gpkg(
+        region_path,
+        polygons=[triangle_a, triangle_b],
+        attrs=[{"name": "alpha"}, {"name": "beta"}],
+    )
+
+    p = RegionLoaderParams(
+        kind="file",
+        feature_type_id=str(uuid4()),
+        region_file=RegionFromFileSpec(
+            polygon_path=str(region_path), where='name == "beta"'
+        ),
+    )
+    ctx = _make_ctx(p.model_dump(), tmp_path)
+    batch = RegionLoader().derive(ctx, upstreams={})
+    geom = shapely.wkb.loads(bytes.fromhex(batch.features[0].geometry_wkb_hex))
+    assert geom.equals(triangle_b)
+
+
+@pytest.mark.unit
+def test_derive_kind_file_plus_urban_clip(tmp_path: Path) -> None:
+    """Two alternatives compose: kind='file' base region + urban_clip
+    intersect cleanly. This is the legacy-equivalent recipe."""
+    from shapely.geometry import box
+
+    from ghsci.loaders.builtins.region import RegionFromFileSpec
+
+    base_path = tmp_path / "base.gpkg"
+    urban_path = tmp_path / "urban.gpkg"
+    # Base = (0..2, 0..2); urban = (1..3, 1..3); intersection = (1..2, 1..2)
+    _write_urban_gpkg(base_path, [box(0.0, 0.0, 2.0, 2.0)])
+    _write_urban_gpkg(urban_path, [box(1.0, 1.0, 3.0, 3.0)])
+
+    p = RegionLoaderParams(
+        kind="file",
+        feature_type_id=str(uuid4()),
+        region_file=RegionFromFileSpec(polygon_path=str(base_path)),
+        urban_clip=UrbanClipSpec(polygon_path=str(urban_path)),
+    )
+    ctx = _make_ctx(p.model_dump(), tmp_path)
+    batch = RegionLoader().derive(ctx, upstreams={})
+    geom = shapely.wkb.loads(bytes.fromhex(batch.features[0].geometry_wkb_hex))
+    assert geom.equals(box(1.0, 1.0, 2.0, 2.0))
+    attrs = batch.features[0].attributes_json
+    assert attrs["kind"] == "file"
+    assert attrs["region_file_path"] == str(base_path)
+    assert attrs["urban_clip_polygon_path"] == str(urban_path)
+
+
+@pytest.mark.unit
+def test_derive_kind_file_reprojects_non_4326(tmp_path: Path) -> None:
+    """Region polygon files in non-EPSG:4326 CRS auto-reproject."""
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    from ghsci.loaders.builtins.region import RegionFromFileSpec
+
+    region_path = tmp_path / "region_3857.gpkg"
+    poly_3857 = box(0.0, 0.0, 200_000.0, 200_000.0)
+    gpd.GeoDataFrame({}, geometry=[poly_3857], crs="EPSG:3857").to_file(
+        region_path, driver="GPKG"
+    )
+
+    p = RegionLoaderParams(
+        kind="file",
+        feature_type_id=str(uuid4()),
+        region_file=RegionFromFileSpec(polygon_path=str(region_path)),
+    )
+    ctx = _make_ctx(p.model_dump(), tmp_path)
+    batch = RegionLoader().derive(ctx, upstreams={})
+    geom = shapely.wkb.loads(bytes.fromhex(batch.features[0].geometry_wkb_hex))
+    # Reprojected polygon must be non-empty + within longitude
+    # range [0, ~2°] (200km ≈ 1.8° at the equator).
+    assert not geom.is_empty
+    minx, _, maxx, _ = geom.bounds
+    assert -1.0 < minx < 0.5 and 1.0 < maxx < 3.0

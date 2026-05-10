@@ -33,12 +33,33 @@ Defines the project's study region polygon.
 
 | Knob | Type | Default | Modern recipe | Legacy recipe |
 |---|---|---|---|---|
-| `kind` | str | `"bounds"` | `"bounds"` | `"bounds"` (file-based deferred) |
-| `bbox` | tuple[4] | required | a tight bbox over study area | as wide as needed before clip |
-| `crs` | str | `"EPSG:4326"` | `"EPSG:4326"` | `"EPSG:4326"` |
+| `kind` | str | `"bounds"` | `"bounds"` | `"file"` |
+| `bbox` | tuple[4] \| None | `None` | a tight bbox over study area | `None` (use file) |
+| **`region_file`** | `RegionFromFileSpec \| None` | `None` | `None` | set to municipal-boundary polygon file |
+| `crs` | str | `"EPSG:4326"` | `"EPSG:4326"` | `"EPSG:4326"` (auto-reprojected for files) |
 | `feature_type_id` | str | required | the registered region feature type | same |
 | `source_record_ref` | str | `"project_region"` | `"project_region"` | `"project_region"` |
 | **`urban_clip`** | `UrbanClipSpec \| None` | `None` | `None` | set to the GHS UCDB polygon |
+
+### Two alternative ways to define the base region
+
+`kind="bounds"` and `kind="file"` are **independent alternatives**. They aren't supposed to give the same numerical result; you pick one based on whether your input is a rectangle (bbox) or an actual polygon (e.g., a municipal boundary). Pick the alternative that matches your input data.
+
+Validator enforces:
+- `kind="bounds"` requires `bbox`, rejects `region_file`
+- `kind="file"` requires `region_file`, rejects `bbox`
+
+### `RegionFromFileSpec` fields
+
+```python
+RegionFromFileSpec(
+    polygon_path="/path/to/municipal_boundary.geojson",
+    layer=None,                                # optional, multi-layer files
+    where='name == "Las Palmas"',              # optional pandas .query()
+)
+```
+
+Same shape as `UrbanClipSpec`. Auto-reprojects non-4326 inputs to EPSG:4326. The base region polygon flows into the same downstream pipeline regardless of whether it came from a bbox or a file.
 
 ### `UrbanClipSpec` fields
 
