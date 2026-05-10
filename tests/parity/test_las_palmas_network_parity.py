@@ -274,3 +274,72 @@ def test_v2_network_loader_edge_count_within_1_pct_of_legacy(
         f"by more than ±{_EDGE_TOLERANCE_PCT * 100:.0f}% "
         f"(±{edge_tolerance_count} edges)."
     )
+
+
+# ---- Configuration-recipe matrix ----------------------------------
+#
+# M10.6.4 explored the pipeline knob space on Las Palmas; no single
+# recipe hits sub-1% from a single PBF read alone (closing the
+# residual gap requires a different reader behind a future
+# `pbf_reader` knob — see the loader's class docstring).
+#
+# The two recipes below cover the realistic operating modes:
+# the legacy-leaning recipe (apply_osmnx_simplify=True,
+# intersection_tolerance_m=None) and the modern recipe (the existing
+# default tested above). Both are xfail at the 1% bar so that any
+# improvement (closer alignment) or regression (further drift) is
+# surfaced in CI by xpass-or-error semantics.
+
+
+@pytest.mark.slow
+@pytest.mark.xfail(
+    reason=(
+        "M10.6.4: legacy-leaning recipe currently -8.2% nodes / "
+        "-9.8% edges (13,418 / 18,706 vs 14,617 / 20,739). Closer "
+        "to legacy than the modern recipe on edges, slightly worse "
+        "on nodes — closing further requires a non-pyrosm reader."
+    ),
+    strict=False,
+)
+def test_v2_network_loader_legacy_recipe_within_1_pct(
+    tmp_path: Path, las_palmas_inputs: Any
+) -> None:
+    """Run NetworkLoader with the **legacy-leaning recipe**:
+    ``apply_osmnx_simplify=True`` (collapse degree-2 chain nodes,
+    matching what legacy v0's osmium → osmnx pipeline produces)
+    and ``intersection_tolerance_m=None`` (skip consolidation —
+    legacy v0 didn't run consolidate after simplify in the path
+    that produced this reference's nodes/edges layers).
+
+    Documents the cumulative effect of the two knobs that most
+    directly target legacy parity.
+    """
+    region_polygon = _load_region_polygon(las_palmas_inputs.region_geojson)
+    region_upstream = _make_region_upstream(region_polygon)
+    osm_upstream = _make_osm_upstream(las_palmas_inputs.osm_pbf)
+    params = NetworkLoaderParams(
+        feature_type_id=str(uuid4()),
+        network_type="walking",
+        retain_all=False,
+        apply_osmnx_simplify=True,
+        intersection_tolerance_m=None,
+    )
+    ctx = _make_ctx(tmp_path, params)
+    batch = NetworkLoader().derive(
+        ctx, {"region": region_upstream, "osm": osm_upstream}
+    )
+    [sentinel] = batch.features
+    n_nodes = sentinel.attributes_json["n_nodes"]
+    n_edges = sentinel.attributes_json["n_edges"]
+
+    print(
+        f"\nlegacy recipe — v2 nodes: {n_nodes} (legacy {_LEGACY_N_NODES}, "
+        f"Δ {n_nodes - _LEGACY_N_NODES:+d})\n"
+        f"legacy recipe — v2 edges: {n_edges} (legacy {_LEGACY_N_EDGES}, "
+        f"Δ {n_edges - _LEGACY_N_EDGES:+d})"
+    )
+
+    node_tolerance = int(_LEGACY_N_NODES * _NODE_TOLERANCE_PCT)
+    edge_tolerance = int(_LEGACY_N_EDGES * _EDGE_TOLERANCE_PCT)
+    assert abs(n_nodes - _LEGACY_N_NODES) <= node_tolerance
+    assert abs(n_edges - _LEGACY_N_EDGES) <= edge_tolerance

@@ -464,3 +464,83 @@ def test_expectations_defaults_match_legacy_intent() -> None:
     assert e.expected_min_features == 1
     assert e.expected_min_nodes >= 1
     assert e.expected_min_edges >= 1
+
+
+@pytest.mark.unit
+def test_apply_osmnx_simplify_default_is_false() -> None:
+    """Default leaves the pyrosm-equivalent topology intact —
+    no degree-2 chain collapse. Operators opt-in to simplify
+    explicitly when reproducing legacy v0 graph shape."""
+    p = NetworkLoaderParams(feature_type_id=str(uuid4()))
+    assert p.apply_osmnx_simplify is False
+
+
+@pytest.mark.unit
+def test_apply_osmnx_simplify_true_invokes_simplify_graph(
+    tmp_path: Path,
+    patched_loader: NetworkLoader,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The gate is wired: setting ``apply_osmnx_simplify=True`` calls
+    ``osmnx.simplify_graph`` exactly once during graph construction.
+    The synthetic 4-node square has no degree-2 chain to collapse,
+    so node count is unchanged — the test asserts the call happened,
+    not the topology shape (covered by parity tests)."""
+    import osmnx as ox
+
+    call_count = {"n": 0}
+    real_simplify = ox.simplify_graph
+
+    def _spy(graph, *args, **kwargs):  # type: ignore[no-untyped-def]
+        call_count["n"] += 1
+        return real_simplify(graph, *args, **kwargs)
+
+    monkeypatch.setattr(ox, "simplify_graph", _spy)
+
+    region_upstream, _ = _make_region_upstream()
+    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
+    osm_upstream.raw_asset.path.touch()
+
+    ctx = _make_ctx(
+        work_dir=tmp_path,
+        params_dict=NetworkLoaderParams(
+            feature_type_id=str(uuid4()),
+            apply_osmnx_simplify=True,
+            intersection_tolerance_m=None,
+        ).model_dump(),
+    )
+    patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
+    assert call_count["n"] == 1
+
+
+@pytest.mark.unit
+def test_apply_osmnx_simplify_false_skips_simplify_graph(
+    tmp_path: Path,
+    patched_loader: NetworkLoader,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The gate is wired the other way: with default
+    ``apply_osmnx_simplify=False`` the simplify call is skipped."""
+    import osmnx as ox
+
+    called = {"n": 0}
+
+    def _spy(*args, **kwargs):  # type: ignore[no-untyped-def]
+        called["n"] += 1
+        return ox.simplify_graph(*args, **kwargs)
+
+    monkeypatch.setattr(ox, "simplify_graph", _spy)
+
+    region_upstream, _ = _make_region_upstream()
+    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
+    osm_upstream.raw_asset.path.touch()
+
+    ctx = _make_ctx(
+        work_dir=tmp_path,
+        params_dict=NetworkLoaderParams(
+            feature_type_id=str(uuid4()),
+            intersection_tolerance_m=None,
+        ).model_dump(),
+    )
+    patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
+    assert called["n"] == 0
