@@ -1,0 +1,276 @@
+"""Run the v2 apply orchestrator against the real Las Palmas inputs and
+write computed indicator results to ``reports/las_palmas/``.
+
+Honest scope (M10.6.4 closure point):
+
+The default resolver chain is ``[RegionLoader, RasterGridLoader]``,
+which produces ``population_per_sqkm`` only. The other 44 indicators
+(Family 1 access scores; Family 3 composites; Family 4 grid roll-ups;
+Family 5 city roll-ups) require ``NetworkLoader``, ``OsmLoader``,
+``GtfsLoader``, ``AccessibilityLoader``, ``SamplePointLoader`` chains
+that the resolver doesn't currently wire end-to-end. Wiring them
+through the resolver is the next milestone (M11+ accessibility).
+
+This script runs **what's wired** against Las Palmas, dumps the
+computed result to disk, and compares to the legacy reference value.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+import pandas as pd  # noqa: F401  (used implicitly by indicator runtime)
+
+from ghsci.indicators import indicator_registry
+from ghsci.loaders import LoaderRunner, loader_registry
+from ghsci.orchestration import resolve_apply_args
+from ghsci.settings import (
+    CountryReference,
+    CRSReference,
+    ProjectConfig,
+    ProjectSources,
+    SourceSelection,
+)
+from ghsci.settings.metadata import DatasetMetadata
+from ghsci.settings.region import RegionFromFile
+from ghsci.storage.ids import ProjectId, RunId
+from ghsci.storage.memory import MemoryBackend
+
+_GHSCI_EXAMPLE = Path("/Users/rschifan/Desktop/projects/ghsci-example")
+_DATA = _GHSCI_EXAMPLE / "global-indicators/process/data"
+_REPORT_DIR = Path(__file__).resolve().parents[1] / "reports" / "las_palmas"
+
+
+def _resolve_inputs() -> dict[str, Path]:
+    return {
+        "raster": _DATA
+        / "population_grids"
+        / "Example"
+        / "GHS_POP_E2020_GLOBE_R2022A_54009_100_V1_0_R6_C17"
+        / "GHS_POP_E2020_GLOBE_R2022A_54009_100_V1_0_R6_C17.tif",
+        "region_geojson": _DATA
+        / "region_boundaries"
+        / "Example"
+        / "Las Palmas de Gran Canaria - Centro Nacional de Información Geográfica - WGS84 - EPSG4326.geojson",
+        "urban_gpkg": _DATA
+        / "urban_regions"
+        / "Example"
+        / "Las Palmas de Gran Canaria - GHS_STAT_UCDB2015MT_GLOBE_R2019A_V1_2.gpkg",
+    }
+
+
+def main() -> None:
+    inputs = _resolve_inputs()
+    if not inputs["raster"].exists():
+        print(f"ERROR: missing input {inputs['raster']}", file=sys.stderr)
+        sys.exit(1)
+    _REPORT_DIR.mkdir(parents=True, exist_ok=True)
+
+    print("=" * 70)
+    print("v2 apply against Las Palmas — population pipeline")
+    print("=" * 70)
+
+    backend = MemoryBackend()
+    project_id = ProjectId(uuid4())
+    pb = backend.open_project_backend(project_id)
+    pb.indicator_catalog.sync(indicator_registry.to_manifest())
+
+    cfg = ProjectConfig(
+        name="Las Palmas de Gran Canaria",
+        codename="las-palmas",
+        # Legacy-equivalent region: municipal boundary GeoJSON
+        # (kind="file") intersected with the GHS UCDB urban centre
+        # polygon (urban_region source). The resolver wires both
+        # through to RegionLoader.urban_clip — this is the
+        # "ProjectConfig path" closure that the parity probes earlier
+        # achieved by bypassing the resolver.
+        region=RegionFromFile(path=inputs["region_geojson"]),
+        metric_crs=CRSReference(id="EPSG:5635"),
+        target_year=2020,
+        country=CountryReference(code="ES"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={
+                    "source_path": str(inputs["raster"]),
+                    "validate_as_cog": False,
+                    # Legacy GHS-POP semantics — sub-1% match to legacy
+                    # 315,122 grid total verified earlier in the session
+                    # (96.3% per-cell exact match).
+                    "pixel_inclusion": "centroid",
+                    "round_value": True,
+                    "min_value_threshold": 1.0,
+                },
+            ),
+            urban_region=SourceSelection(
+                loader="ghs_ucdb_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="GHS Urban Centres Database (Las Palmas)",
+                    attribution="© European Commission, JRC",
+                    license="CC-BY-4.0",
+                    citations=["GHS-UCDB R2019A"],
+                ),
+                params={
+                    "polygon_path": str(inputs["urban_gpkg"]),
+                    "where": 'UC_NM_MN.str.contains("Las Palmas", na=False)',
+                },
+            ),
+        ),
+    )
+
+    backend.project_config.save_intent(project_id, cfg)
+    snap = backend.project_config.create_snapshot(
+        project_id, cfg, source="cli", code_version="m10.6.4"
+    )
+
+    args = resolve_apply_args(cfg, pb)
+    print("\nResolver returned:")
+    print(f"  loader_classes:  {[c.__name__ for c in args.loader_classes]}")
+    print(f"  sources:         {sorted(args.sources.keys())}")
+    print(f"  indicator_slugs: {args.indicator_slugs}")
+
+    # Run the loader chain through the runner (the same code path the
+    # orchestrator drives — without the run/task bookkeeping).
+    runner = LoaderRunner(
+        project_backend=pb,
+        project_id=project_id,
+        config_snapshot_id=snap.id,
+        orchestrator_run_id=RunId(uuid4()),
+        scratch_dir=_REPORT_DIR / "_scratch",
+        registry=loader_registry,
+    )
+    print("\nRunning loader chain ...")
+    t0 = datetime.now(UTC)
+    runner.run(
+        args.loader_classes,
+        sources=args.sources,
+        params_by_role=args.params_by_role,
+    )
+    elapsed = (datetime.now(UTC) - t0).total_seconds()
+    print(f"  loader chain: {elapsed:.1f}s")
+
+    # Inspect the curated state.
+    region_feats = pb.feature.list_current_features(feature_type_slug="region")
+    grid_feats = pb.feature.list_current_features(feature_type_slug="grid_cell")
+    print("\nCurated features:")
+    print(f"  region:    {len(region_feats)}")
+    print(f"  grid_cell: {len(grid_feats):,}")
+
+    pop_obs = pb.observation.list_current_observations(
+        attribute_key="population_total",
+        feature_type_slug="grid_cell",
+    )
+    pop_total = sum(int(round(o.value_numeric)) for o in pop_obs)
+    print("\nPopulation observations:")
+    print(f"  count:                  {len(pop_obs):,}")
+    print(f"  total (sum of pixels):  {pop_total:,}")
+
+    # Now run the indicator worker for the scheduled slugs.
+    if args.indicator_slugs:
+        print(f"\nIndicator runtime: scheduling {args.indicator_slugs}")
+        from ghsci.indicators import IndicatorWorker
+        from ghsci.storage.ids import TaskId
+
+        worker = IndicatorWorker(
+            project_backend=pb,
+            project_id=project_id,
+            config_snapshot_id=snap.id,
+            registry=indicator_registry,
+            scratch_dir=_REPORT_DIR / "_indicator_scratch",
+        )
+        for slug in args.indicator_slugs:
+            t0 = datetime.now(UTC)
+            rs = worker.run_indicator(slug=slug, task_id=TaskId(uuid4()))
+            elapsed = (datetime.now(UTC) - t0).total_seconds()
+            n_rows = len(pb.indicator_result.list_results(rs.id))
+            print(f"  {slug}: {n_rows:,} result rows in {elapsed:.1f}s")
+    else:
+        print("\nIndicator runtime: NOTHING SCHEDULED")
+
+    # ---- Save outputs to disk -------------------------------------
+    summary = {
+        "computed_at": datetime.now(UTC).isoformat(),
+        "input_raster": str(inputs["raster"]),
+        "region_geojson": str(inputs["region_geojson"]),
+        "urban_gpkg": str(inputs["urban_gpkg"]),
+        "loader_chain": [c.__name__ for c in args.loader_classes],
+        "indicator_slugs_scheduled": list(args.indicator_slugs),
+        "results": {
+            "region_features": len(region_feats),
+            "grid_cell_features": len(grid_feats),
+            "population_observations": len(pop_obs),
+            "population_total": pop_total,
+        },
+        "legacy_reference": {
+            "region_population_estimate": 333_051,  # urban-intersected raster sum
+            "grid_pop_sum": 315_122,  # sum of legacy's published per-cell pop_est
+        },
+        "comparison": {
+            "v2_vs_legacy_region": {
+                "delta": pop_total - 333_051,
+                "delta_pct": (pop_total - 333_051) / 333_051 * 100,
+            },
+            "v2_vs_legacy_grid": {
+                "delta": pop_total - 315_122,
+                "delta_pct": (pop_total - 315_122) / 315_122 * 100,
+            },
+        },
+        "honest_scope": {
+            "indicators_computed": (
+                ["population_per_sqkm"]
+                if "population_per_sqkm" in args.indicator_slugs
+                else []
+            ),
+            "indicators_NOT_computed": (
+                "44 of 45 indicators (Family 1, 3, 4, 5) require "
+                "[NetworkLoader, OsmLoader, GtfsLoader, AccessibilityLoader, "
+                "SamplePointLoader] chains. The resolver default chain "
+                "[RegionLoader, RasterGridLoader] only schedules "
+                "population_per_sqkm. Wiring the full DAG end-to-end "
+                "against Las Palmas is M11+ scope."
+            ),
+        },
+    }
+    summary_path = _REPORT_DIR / "summary.json"
+    summary_path.write_text(json.dumps(summary, indent=2))
+    print(f"\nSummary written to {summary_path}")
+
+    # Per-cell observations as CSV for inspection
+    if pop_obs:
+        rows = [
+            {
+                "feature_id": str(o.feature_id),
+                "value": o.value_numeric,
+                "attribute_key": o.attribute_key,
+                "unit": o.unit,
+            }
+            for o in pop_obs
+        ]
+        df = pd.DataFrame(rows)
+        csv_path = _REPORT_DIR / "population_observations.csv"
+        df.to_csv(csv_path, index=False)
+        print(f"Per-cell pop observations: {csv_path}")
+
+    print("\n" + "=" * 70)
+    print(f"Final v2 population total: {pop_total:,}")
+    print("Legacy region estimate:    333,051")
+    print("Legacy grid sum:           315,122")
+    print(
+        f"v2 vs legacy region:       {pop_total - 333_051:+,} "
+        f"({(pop_total - 333_051) / 333_051 * 100:+.2f}%)"
+    )
+    print(
+        f"v2 vs legacy grid:         {pop_total - 315_122:+,} "
+        f"({(pop_total - 315_122) / 315_122 * 100:+.2f}%)"
+    )
+    print("=" * 70)
+
+
+if __name__ == "__main__":
+    main()
