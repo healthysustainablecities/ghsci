@@ -457,3 +457,80 @@ def test_resolver_passes_through_urban_clip_from_urban_region_source(
     assert "urban_clip" in rp
     assert rp["urban_clip"]["polygon_path"] == str(urban_path)
     assert "Las Palmas" in rp["urban_clip"]["where"]
+
+
+# ---- M10.7.1: OSM + Network chain extension ----------------------
+
+
+@pytest.mark.integration
+def test_resolver_extends_chain_when_osm_source_configured(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """When ProjectSources.osm is set, the resolver appends OsmLoader
+    + NetworkLoader to the loader chain and registers the matching
+    source rows. Without OSM configured, the chain stays at
+    [RegionLoader, RasterGridLoader] (population-only)."""
+    from ghsci.settings import DatasetMetadata
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    pbf = tmp_path / "fake.pbf"
+    pbf.write_bytes(b"fake-pbf-bytes")
+
+    cfg = ProjectConfig(
+        name="osm-extension-test",
+        codename="osm-test",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="ES"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={"source_path": str(raster), "validate_as_cog": False},
+            ),
+            osm=SourceSelection(
+                loader="osm_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="OSM PBF (test)",
+                    attribution="© OpenStreetMap contributors",
+                    license="ODbL",
+                    citations=["OpenStreetMap"],
+                ),
+                params={"source_path": str(pbf)},
+            ),
+        ),
+    )
+    args = resolve_apply_args(cfg, pb)
+    chain = [c.__name__ for c in args.loader_classes]
+    assert "OsmLoader" in chain, f"OsmLoader missing from chain: {chain}"
+    assert "NetworkLoader" in chain, f"NetworkLoader missing from chain: {chain}"
+    assert chain == ["RegionLoader", "RasterGridLoader", "OsmLoader", "NetworkLoader"]
+
+    # Sources dict carries the new slots; params_by_role too.
+    assert "osm" in args.sources
+    assert "network" in args.sources
+    assert args.params_by_role["osm"]["source_path"] == str(pbf)
+    assert "feature_type_id" in args.params_by_role["network"]
+
+
+@pytest.mark.integration
+def test_resolver_chain_stays_short_when_osm_omitted(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """The OSM extension is opt-in. A config that omits sources.osm
+    keeps the chain at [RegionLoader, RasterGridLoader] — preserves
+    backward-compatible behaviour for population-only applies."""
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+
+    cfg = _project_config(raster)  # the existing helper, no osm
+    args = resolve_apply_args(cfg, pb)
+    chain = [c.__name__ for c in args.loader_classes]
+    assert chain == ["RegionLoader", "RasterGridLoader"]
+    assert "osm" not in args.sources
+    assert "network" not in args.sources

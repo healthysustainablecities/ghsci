@@ -646,20 +646,27 @@ def validate_static_apply_config(
     uploads_dir: Any | None = None,
     uploads_max_size_bytes: int | None = None,
     staging_dir: Any | None = None,
-) -> tuple[dict[str, Any], str | None]:
+) -> tuple[dict[str, Any], dict[str, Any] | None, str | None]:
     """Backend-free apply-config validation. Run BEFORE
     ``save_intent`` / ``open_project_backend`` so a rejected config
     doesn't create a stranded project DB on disk (Codex M6 review
-    #13). Returns ``(canonical_pop_params, content_sha256)``:
+    #13). Returns ``(canonical_pop_params, canonical_osm_params,
+    content_sha256)``:
 
     - ``canonical_pop_params``: the population params dict with
       ``source_path`` replaced by a staged copy when ``uploads_dir``
       is set.
-    - ``content_sha256``: SHA-256 of the staged file's bytes when
-      ``uploads_dir`` is set, ``None`` otherwise. The caller folds
-      this into the apply identity so two requests with the SAME
-      ``source_path`` but DIFFERENT bytes don't collide on the
-      pre-staging config_hash (Codex M6 review #14).
+    - ``canonical_osm_params``: same shape for the OSM source slot
+      when ``ProjectSources.osm`` is set AND its params include
+      ``source_path`` (Mode A — operator-supplied PBF). ``None`` when
+      OSM isn't configured or auto-fetch (Mode B) is in use. Closes
+      the same TOCTOU + symlink-escape window for the OSM PBF that
+      the population sandbox closes for the raster (M10.7.1 review).
+    - ``content_sha256``: SHA-256 of the staged-file bytes when
+      ``uploads_dir`` is set, ``None`` otherwise. When BOTH the pop
+      raster and OSM PBF are staged, the returned sha256 covers the
+      concatenated `(pop_sha256, osm_sha256)` pair so the apply
+      identity changes if EITHER source's bytes change.
 
     Raises ``UnresolvableConfigError`` on any v1-unsupported config
     shape or sandbox violation."""
@@ -678,24 +685,60 @@ def validate_static_apply_config(
             "(local CSV); the HTTP-fetch raster path lands with the "
             "rasterio toolchain."
         )
-    content_sha256: str | None = None
+    osm_params: dict[str, Any] | None = None
+    if project_config.sources.osm is not None:
+        osm_params = dict(project_config.sources.osm.params)
+
+    pop_sha256: str | None = None
+    osm_sha256: str | None = None
     if uploads_dir is not None:
         if staging_dir is None:
             raise UnresolvableConfigError(
                 "uploads_dir is set but staging_dir is not — cannot "
                 "stage source_path safely."
             )
-        # Stage a copy under API-controlled space and replace the
-        # request-supplied path. Subsequent reads use the staged
-        # copy → no validate-vs-read TOCTOU.
-        staged_path, content_sha256 = _stage_source_file(
+        staged_pop, pop_sha256 = _stage_source_file(
             pop_params["source_path"],
             uploads_dir=uploads_dir,
             staging_dir=staging_dir,
             max_size_bytes=uploads_max_size_bytes,
         )
-        pop_params["source_path"] = staged_path
-    return pop_params, content_sha256
+        pop_params["source_path"] = staged_pop
+
+        # Stage the OSM PBF too if Mode A is in use. Mode B (auto-
+        # fetch via aoi_bbox) doesn't have a local file to sandbox.
+        if osm_params is not None and "source_path" in osm_params:
+            staged_osm, osm_sha256 = _stage_source_file(
+                osm_params["source_path"],
+                uploads_dir=uploads_dir,
+                staging_dir=staging_dir,
+                max_size_bytes=uploads_max_size_bytes,
+            )
+            osm_params["source_path"] = staged_osm
+
+    # Compose content_sha256 so the apply identity changes if either
+    # source's bytes change.
+    #
+    # Backward-compat shape: when no OSM staging happens (the only
+    # case before M10.7.1), ``content_sha256`` is exactly the
+    # population file's sha256 — preserving the upstream
+    # ``_apply_identity = sha256(config_hash + content_sha256)``
+    # contract. When OSM IS staged, fold both hashes into a combined
+    # sha256 of ``"pop_sha256|osm_sha256"`` so any byte change in
+    # either source invalidates the identity.
+    content_sha256: str | None = None
+    if pop_sha256 is not None and osm_sha256 is None:
+        content_sha256 = pop_sha256  # backward-compat path
+    elif pop_sha256 is not None or osm_sha256 is not None:
+        import hashlib
+
+        h = hashlib.sha256()
+        h.update((pop_sha256 or "").encode())
+        h.update(b"|")
+        h.update((osm_sha256 or "").encode())
+        content_sha256 = h.hexdigest()
+
+    return pop_params, osm_params, content_sha256
 
 
 def resolve_apply_args(
@@ -706,6 +749,7 @@ def resolve_apply_args(
     uploads_max_size_bytes: int | None = None,
     staging_dir: Any | None = None,
     canonical_pop_params: dict[str, Any] | None = None,
+    canonical_osm_params: dict[str, Any] | None = None,
 ) -> ResolvedApplyArgs:
     """Map a project config to orchestrator arguments.
 
@@ -732,7 +776,7 @@ def resolve_apply_args(
     # the static validation (e.g., direct unit tests), fall through
     # to it here.
     if canonical_pop_params is None:
-        pop_params, _ = validate_static_apply_config(
+        pop_params, osm_params_canonical, _ = validate_static_apply_config(
             project_config,
             uploads_dir=uploads_dir,
             uploads_max_size_bytes=uploads_max_size_bytes,
@@ -740,6 +784,9 @@ def resolve_apply_args(
         )
     else:
         pop_params = canonical_pop_params
+        # When the API caller pre-validated, it owns OSM staging too
+        # and passes the canonical osm_params via the new optional kwarg.
+        osm_params_canonical = canonical_osm_params
     # ``validate_static_apply_config`` enforced ``isinstance(region,
     # RegionFromBounds | RegionFromFile)`` above; the assert narrows
     # the type for mypy without re-running the validation. Build the
@@ -757,6 +804,14 @@ def resolve_apply_args(
     grid_ftype = project_backend.feature_type.upsert_feature_type(
         type_slug="grid_cell",
         name="Grid Cell",
+        geometry_family="polygon",
+    )
+    # Pre-register the network sentinel feature type. Cheap idempotent
+    # upsert; no harm in registering even when the OSM/network chain
+    # isn't activated this run. The chain wires it in when active.
+    network_ftype = project_backend.feature_type.upsert_feature_type(
+        type_slug="network",
+        name="Pedestrian Network",
         geometry_family="polygon",
     )
 
@@ -880,10 +935,90 @@ def resolve_apply_args(
             }
 
     loader_classes: list[type] = [RegionLoader, RasterGridLoader]
+    sources_dict: dict[str, Any] = {
+        "region": region_src.id,
+        "raster_grid": raster_grid_src.id,
+    }
     params_by_role = {
         "region": region_params,
         "raster_grid": raster_grid_params,
     }
+
+    # ---- M10.7.1: Optional OSM + Network chain --------------------
+    # When ProjectSources.osm is configured, extend the chain with
+    # OsmLoader + NetworkLoader. NetworkLoader's spec declares
+    # upstream_loaders=["region", "osm"] so the build_apply_dag step
+    # in the orchestrator wires the right ordering.
+    if project_config.sources.osm is not None:
+        from ghsci.loaders.builtins.network import NetworkLoader
+        from ghsci.loaders.builtins.osm import OsmLoader
+
+        osm_src = project_backend.source_catalog.register_or_get_source(
+            slot_name="osm",
+            provider="OpenStreetMap",
+            storage_type="vector",
+            integration_role="osm",
+            loader=project_config.sources.osm.loader,
+            upstream_version="v1",
+            preset_id=None,
+            citation={
+                "title": project_config.sources.osm.metadata.title
+                if project_config.sources.osm.metadata
+                else "OpenStreetMap",
+                "attribution": project_config.sources.osm.metadata.attribution
+                if project_config.sources.osm.metadata
+                else "© OpenStreetMap contributors",
+                "license": project_config.sources.osm.metadata.license
+                if project_config.sources.osm.metadata
+                else "ODbL",
+                "citations": project_config.sources.osm.metadata.citations
+                if project_config.sources.osm.metadata
+                else ["OpenStreetMap"],
+            },
+        )
+        # NetworkLoader is fully derived (provider="derived"); we
+        # still register a slot so its upstream_loaders=["region",
+        # "osm"] declaration resolves and lineage records the
+        # source. Catalog row uses integration_role="custom" since
+        # there's no first-class "network" category in the enum.
+        network_src = project_backend.source_catalog.register_or_get_source(
+            slot_name="network",
+            provider="derived",
+            storage_type="vector",
+            integration_role="custom",
+            loader="network",
+            upstream_version="v1",
+            preset_id=None,
+            citation=_CITATION_FALLBACK,
+        )
+
+        loader_classes.extend([OsmLoader, NetworkLoader])
+        sources_dict["osm"] = osm_src.id
+        sources_dict["network"] = network_src.id
+
+        # Forward operator-supplied OSM params. When uploads_dir is
+        # set, ``validate_static_apply_config`` has already staged the
+        # PBF and replaced the source_path; ``osm_params_canonical``
+        # carries the staged path. Otherwise (dev mode, no sandbox)
+        # forward verbatim. OsmLoader accepts source_path (Mode A) OR
+        # aoi_bbox (Mode B); the operator picks. If neither is set
+        # the loader's validator raises with a clear message — that's
+        # the right place to surface configuration errors.
+        params_by_role["osm"] = (
+            dict(osm_params_canonical)
+            if osm_params_canonical is not None
+            else dict(project_config.sources.osm.params)
+        )
+
+        # NetworkLoader: feature_type_id of the network sentinel +
+        # whatever per-instance knobs the operator set. Defaults are
+        # legacy-compatible (network_type="walking", retain_all=False,
+        # intersection_tolerance_m=10.0) — see LOADER_CONFIGURATION.md.
+        params_by_role["network"] = {
+            "feature_type_id": str(network_ftype.id),
+        }
+    # End M10.7.1 ---------------------------------------------------
+
     return ResolvedApplyArgs(
         loader_classes=loader_classes,
         indicator_slugs=_resolve_schedulable_indicator_slugs(
@@ -891,9 +1026,6 @@ def resolve_apply_args(
             project_backend=project_backend,
             params_by_role=params_by_role,
         ),
-        sources={
-            "region": region_src.id,
-            "raster_grid": raster_grid_src.id,
-        },
+        sources=sources_dict,
         params_by_role=params_by_role,
     )
