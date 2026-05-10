@@ -22,10 +22,14 @@ is decomposed across:
 # registration itself is order-independent.
 from ghsci.indicators.builtins import (  # noqa: F401  (side-effect imports)
     access_scores,
+    access_scores_legacy,
     city_aggregations,
+    city_aggregations_legacy,
     composites,
+    composites_legacy,
     density,
     grid_aggregations,
+    grid_aggregations_legacy,
 )
 from ghsci.indicators.builtins.population_per_sqkm import compute_population_per_sqkm
 
