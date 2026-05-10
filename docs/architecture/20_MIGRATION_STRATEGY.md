@@ -142,7 +142,7 @@ Migrate indicators individually.
 
 Recommended order:
 
-1. **Population vertical slice** (`GhsPopLoader`, `RegionLoader`, `GridLoader`, `population_per_sqkm` indicator). Phase 6.
+1. **Population vertical slice** (`RegionLoader`, `RasterGridLoader`, `population_per_sqkm` indicator). Phase 6.
 2. **OSM-derived features** (the multi-step `OsmLoader`: pedestrian network, destinations, public open spaces) and the `SamplePointLoader` (region + pedestrian_network → sample points).
 3. **Accessibility loader** (produces all network-derived observations on sample points: distance-to-nearest, count-within, aggregate-within). The graph library lives inside this loader.
 4. **Sample-point indicators** that read accessibility observations (e.g. `dist_to_nearest_fresh_food_market`, `pop_density_within_1000m`, `intersection_density_within_1000m`).

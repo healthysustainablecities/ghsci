@@ -18,7 +18,7 @@ The data pipeline converts validated project intent and raw sources into canonic
 - **Network-derived metrics live in observations**, not in indicator kernels. The `AccessibilityLoader` precomputes per-sample-point distance/count/density observations; indicators read them.
 - **OpenLineage events** at run-level by default; per-`ingestion_run` events are opt-in (`DeploymentConfig.lineage.emit_per_task=true`). When enabled, `run.runId = ingestion_run.id` and a `parentRun` facet points at the run-level event.
 
-**v1 builtin loader set:** `GhsPopLoader`, custom raster, custom vector, multi-step `OsmLoader`, `RegionLoader`, `GridLoader`, `SamplePointLoader`, `GtfsLoader`, `AccessibilityLoader`.
+**v1 builtin loader set:** `RegionLoader`, `RasterGridLoader` (general-purpose raster→cells; default population pipeline), `GridLoader` (synthetic non-raster grids), `OsmLoader`, `NetworkLoader`, `SamplePointLoader`, `GtfsLoader`, `AccessibilityLoader`, `OpenSpaceLoader`, `PoiLoader`.
 
 GHSCI follows a four-zone medallion architecture using **geospatial-native naming**: `Raw`, `Standardized`, `Curated`, `Serving`. The concept maps directly to lakehouse "Bronze/Silver/Gold/Serving" but the vocabulary is chosen to match peer GIS / Earth-observation tooling and to avoid Databricks-specific marketing terms (see `01_TERMINOLOGY.md`). The *architecture* is identical to medallion; the *labels* are self-explanatory.
 
@@ -318,15 +318,14 @@ Loaders are typed Pydantic-modelled units, analogous to indicator decorators (se
 
 ```text
 @source_loader(
-    provider="GHS-POP",
-    integration_role="population_raster",
-    transformation_steps=["raw_fetch", "standardize_to_cog"],
-    standardized_contract="raster_v1",
-    expectation_set=GhsPopExpectations,            # Pydantic model
-    expected_update_frequency="annual",              # for freshness UI
-    standardized_partitioning={"by": "year"},      # optional partition hint
+    provider="OpenStreetMap",
+    integration_role="osm",
+    transformation_steps=["raw_fetch", "standardize_to_geoparquet"],
+    standardized_contract="vector_v1",
+    expectation_set=OsmExpectations,                 # Pydantic model
+    expected_update_frequency="continuous",          # for freshness UI
 )
-class GhsPopLoader:
+class OsmLoader:
     def fetch_raw(self, ctx, source_decl) -> RawAsset: ...
     def standardize(self, ctx, raw_asset) -> StandardizedAsset: ...
     def to_curated(self, ctx, standardized_asset) -> CuratedWriteBatch: ...

@@ -14,7 +14,7 @@ The catalog is the v1 reference set carried over from the legacy GHSCI methodolo
 |---|---|---|---|---|
 | 1 | Direct sample-point access scores | 8 | `sample_point` | observations precomputed by `AccessibilityLoader` / `GtfsLoader` |
 | 2 | Local-neighbourhood densities | 2 | `sample_point` | observations precomputed by `AccessibilityLoader` |
-| 2-gc | Grid-cell direct densities | 2 | `grid_cell` | observations on the grid_cell directly (`GhsPopLoader` population, `AccessibilityLoader`-derived intersection counts) — pass-through, no aggregation |
+| 2-gc | Grid-cell direct densities | 2 | `grid_cell` | observations on the grid_cell directly (`RasterGridLoader` per-pixel population observations, `AccessibilityLoader`-derived intersection counts) — pass-through, no aggregation |
 | 3 | Composite sample-point scores | 3 | `sample_point` | other indicators' results (`computation_kind="composite"`) |
 | 4 | Grid-cell aggregations | 5 | `grid_cell` | sample-point indicator results via `grouped_by="grid_cell"` (direct parent relationship) |
 | 5 | City-grain aggregations | 5 | `region` | grid-cell indicator results via `grouped_by="region"` (direct parent — `grid_cell.parent_type_slug='region'`) |
@@ -198,12 +198,12 @@ For each indicator family, the chain of producing loaders that must run before i
 Family 1 → AccessibilityLoader (which depends on
               SamplePointLoader → OsmLoader (pedestrian_network, destinations,
                                               public_open_space)
-              + GhsPopLoader   (population per grid_cell, for items 1.6–1.8 only:
+              + RasterGridLoader (population per grid_cell, for items 1.6–1.8 only:
                                                           + GtfsLoader)
 Family 2 → AccessibilityLoader (population observations, intersection observations)
 Family 3 → Family 1 + Family 2 results (no new loaders)
 Family 4 → Family 1 + Family 2 results (no new loaders)
-Family 5 → Family 4 results + GhsPopLoader (population per grid_cell)
+Family 5 → Family 4 results + RasterGridLoader (population per grid_cell)
 ```
 
 The DAG planner ([`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md), "Planner contract") resolves this automatically from `indicator_input` and `indicator_dependency` rows synced from the catalog.
@@ -216,7 +216,7 @@ The DAG planner ([`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md), "Plan
 | `distance_to_nearest_pt_stop_m` + headway-filtered variants | `AccessibilityLoader` over `GtfsLoader` outputs | same |
 | `population_within_1000m_network_per_sqkm` | `AccessibilityLoader` zonal-network aggregation over `population_per_sqkm` observations | same |
 | `intersection_density_within_1000m_network_per_sqkm` | `AccessibilityLoader` (intersections derived inside the loader as `pedestrian_network_node` rows of degree ≥ 3) | [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), `AccessibilityLoader` |
-| `population_total_<year>` per grid_cell | `GhsPopLoader` zonal-stats step | [`19_POPULATION_VERTICAL_SLICE.md`](19_POPULATION_VERTICAL_SLICE.md) |
+| `population_total_<year>` per grid_cell | `RasterGridLoader` per-pixel observation step | [`19_POPULATION_VERTICAL_SLICE.md`](19_POPULATION_VERTICAL_SLICE.md) |
 | `pt_stop_median_headway_min_<period>` per pt_stop | `GtfsLoader.compute_headway` step | [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), `GtfsLoader` |
 | `walkability_z_reference` (benchmark mean/sd) | App-catalog reference benchmark dataset (Layer A) | [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md), "App catalog" |
 | `feature_relationship` rows (sample_point → grid_cell, grid_cell → region) | `SamplePointLoader` writes the first; `GridLoader` writes the second; closure maintained automatically | [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), `CuratedWriteBatch` |

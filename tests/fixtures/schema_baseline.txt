@@ -369,7 +369,6 @@
   database_oid	BIGINT	NULL
   encrypted	BOOLEAN	NULL
   internal	BOOLEAN	NULL
-  options	MAP(VARCHAR, VARCHAR)	NULL
   path	VARCHAR	NULL
   readonly	BOOLEAN	NULL
   tags	MAP(VARCHAR, VARCHAR)	NULL
@@ -452,7 +451,6 @@
   database_name	VARCHAR	NULL
   database_oid	BIGINT	NULL
   internal	BOOLEAN	NULL
-  is_bound	BOOLEAN	NULL
   schema_name	VARCHAR	NULL
   schema_oid	BIGINT	NULL
   sql	VARCHAR	NULL

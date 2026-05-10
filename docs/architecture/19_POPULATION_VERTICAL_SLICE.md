@@ -6,7 +6,7 @@ Population raster is the first canonical end-to-end workflow. It exercises the n
 
 ```mermaid
 flowchart TD
-    popcfg["population config<br/>service or file"] --> popldr["GhsPopLoader<br/>(external-fetch loader)"]
+    popcfg["population config<br/>service or file"] --> popldr["RasterGridLoader<br/>(raster→cells primitive)"]
     popldr --> src["catalog.data_source<br/>GHS-POP or custom raster"]
     popldr --> run["catalog.ingestion_run"]
     run --> raw["Raw raster (sha256-addressed)"]
@@ -28,7 +28,7 @@ flowchart TD
     serving --> api["API / tiles / frontend"]
 ```
 
-The slice exercises the full chain: an external-fetch loader (`GhsPopLoader`), two upstream feature-producing loaders (`RegionLoader`, `GridLoader` — the latter is a pure derivation), the validation gate, the canonical indicator runtime, and serving views. See `05_DATA_PIPELINE.md`, "Loader contract" for the loader patterns.
+The slice exercises the full chain: a region loader (`RegionLoader`) and a raster→cells loader (`RasterGridLoader`) — the raster IS the grid; no separate tessellation needed for the population pipeline. The validation gate, the canonical indicator runtime, and serving views complete the chain. See `05_DATA_PIPELINE.md`, "Loader contract" for the loader patterns.
 
 ## Inputs
 
@@ -128,7 +128,7 @@ The architecture is documentation-first; every commitment is a *claim* until exe
 
 ### Loader contract claims tested
 
-- **Multi-step external loader** — `GhsPopLoader` exercises `raw_fetch → standardize_to_cog`. Tests: content-addressed Raw, Standardized contract validation, `ExpectationSet` gate.
+- **Raster-native cells loader** — `RasterGridLoader` exercises `derive` (one-shot: COG validation → region clip → per-pixel emit). Tests: content fingerprinting via `source_fingerprint`, optional COG validation gate, `ExpectationSet` gate on emitted observations.
 - **Pure derivation loader** — `GridLoader` (upstream `region`, no external fetch) and `RegionLoader` exercise the loader-chaining pattern. Tests: `upstream_loaders` resolution, derivation-step idempotency keyed on upstream `ingestion_run.id`.
 - **`CuratedWriteBatch` with relationships** — `GridLoader` writes `feature_relationship` rows (`grid_cell` → `region`, `spatial_containment`) atomically with the features. Tests: current-row uniqueness invariant on the relationship table; closure table maintenance.
 - **Validation gate behavior** — deliberately corrupt a Standardized raster fixture; confirm records route to `catalog.ingestion_quarantine` rather than silently propagating.
@@ -150,7 +150,7 @@ The architecture is documentation-first; every commitment is a *claim* until exe
 ### Orchestration claims tested
 
 - **End-to-end apply** — `POST /api/v1/projects/{id}/apply` returns a run_id; SSE stream emits `task_status` and `run_status` events; run reaches `succeeded`.
-- **Task DAG construction** — verified via `GET /runs/{id}/tasks` showing `(RegionLoader → GridLoader → GhsPopLoader → AccessibilityLoader → population_per_sqkm)` with expected edges.
+- **Task DAG construction** — verified via `GET /runs/{id}/tasks` showing `(RegionLoader → RasterGridLoader → population_per_sqkm)` (with `AccessibilityLoader`+others added when accessibility indicators are scheduled) with expected edges.
 - **Resume after partial failure** — kill the process mid-apply; re-issue apply; verify `succeeded` tasks reuse and only `running` / `pending` tasks re-execute.
 - **Cancellation** — `POST /runs/{id}/cancel` during a long-running task transitions tasks to `cancelled` within one cooperative checkpoint.
 - **OpenLineage emission** — events emitted at run + task level with parent/child facets; `ghsci.scenarioId` facet present.
