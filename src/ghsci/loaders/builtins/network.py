@@ -94,6 +94,24 @@ None hit sub-1% from a single PBF read alone — the residual gap
 is a pyrosm-vs-osmium *reader* difference (pyrosm includes nodes
 osmium discards). Closing it would require a second reader
 behind a future ``pbf_reader`` knob; deferred.
+
+**Reader alternatives evaluated (M10.6.4)**:
+
+- **QuackOSM** (DuckDB-native PBF reader): unsuitable for graph
+  extraction. It's a feature extractor — each highway-tagged way
+  becomes one LineString, no per-segment OSM node IDs are
+  exposed, and there is no ``get_network()`` preset. A custom
+  adapter that explodes LineStrings into segments and synthesizes
+  node IDs from coordinates was prototyped on Las Palmas: best
+  configuration hit +0.7% on edges but +16.5% on nodes, and node
+  IDs were synthetic (no feature-level legacy parity possible).
+  Read time was 17 s (slower than pyrosm's integrated 9 s). Not
+  worth the dependency.
+
+- **pyosmium** (low-level libosmium binding): gives raw node
+  refs and would enable feature-level parity. Substantially more
+  adapter code than pyrosm; tracked as a future ``pbf_reader``
+  option if feature-id parity becomes a hard requirement.
 """
 
 from __future__ import annotations
