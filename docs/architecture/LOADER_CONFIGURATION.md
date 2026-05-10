@@ -82,9 +82,60 @@ to legacy 333k (region-level) / 315k (grid-level).
 
 ---
 
+## RasterGridLoader (general primitive)
+
+**Use this when**: you have a raster (population, DEM, NDVI, LST, urban density, any rasterio-readable GeoTIFF) and want each pixel inside an upstream region to become a `grid_cell` feature with the pixel value as a per-cell observation.
+
+Modern raster-vector pattern: cells = pixels. No artificial grid construction, no centroid sampling against a misaligned grid, no CRS-distortion area mismatch. Single raster read, single reprojection step (pixel polygon → EPSG:4326 storage).
+
+| Knob | Type | Default | Modern recipe | Legacy GHS-POP recipe |
+|---|---|---|---|---|
+| `source_path` | str | required | path to GeoTIFF | path to GHS-POP GeoTIFF |
+| `feature_type_id` | str | required | grid_cell type id | same |
+| `region_record_ref` | str | `"project_region"` | `"project_region"` | `"project_region"` |
+| `band` | int | `1` | `1` | `1` |
+| `attribute_key` | str | `"raster_value"` | `"elevation_m"` / `"ndvi"` / etc. | `"population_total"` |
+| `unit` | str | `"raster_unit"` | `"metres"` / `"index_-1_to_1"` / etc. | `"people"` |
+| `nodata` | float \| None | `None` (use raster's) | `None` | `-200.0` (legacy GHS-POP sentinel) |
+| `pixel_inclusion` | Literal | `"intersect"` | `"intersect"` | `"centroid"` (legacy convention) |
+| `min_intersection_pct` | float \| None | `None` | typically `None` or `0.5` | not applicable in centroid mode |
+| `min_value_threshold` | float \| None | `None` | `None` | `1.0` (legacy `pop_min_threshold`) |
+| `round_value` | bool | `False` | `False` | `True` (legacy `pop_est = round(pixel)`) |
+
+### Output
+
+For each pixel that survives the filters, the loader emits:
+- One `grid_cell` feature: geometry = pixel polygon (reprojected to EPSG:4326), `attributes_json` carrying `row`, `col`, `area_intersection_pct`
+- One observation: `value_numeric` = pixel value (optionally rounded), `attribute_key`/`unit` from params, `lineage_json` recording source raster + band + (row, col)
+- One `spatial_containment` relationship: region → pixel cell
+
+### When to use this vs other loaders
+
+| Goal | Use |
+|---|---|
+| "I have a raster, I want each pixel as a feature with its value" | **RasterGridLoader** |
+| "I have a raster, I want one region-level total" | exactextract via `GhsPopLoader` (zonal stats) |
+| "I want a synthetic grid (admin grid, sample-point bins) NOT derived from a raster" | `GridLoader` |
+| "I have a multi-tile GHS-POP distribution and need COG validation" | `GhsPopLoader` (production population pipeline) |
+
+### Las Palmas measured behaviour (M10.6.4)
+
+Recipe: legacy GHS-POP (`pixel_inclusion="centroid"`, `round_value=True`, `min_value_threshold=1.0`):
+
+| Metric | v2 RasterGridLoader | Legacy reference | Δ |
+|---|---:|---:|---|
+| Cells | 4,540 | 3,821 | +18.8% |
+| Pop sum | 351,879 | 315,122 | +11.7% |
+
+The +18.8% / +11.7% **isn't a RasterGridLoader bug**. v2 captures every populated raster pixel in the urban-clipped municipal region. Legacy applies an *additional* downstream filter — `urban_sample_point_count >= 1` — which drops cells that have population but no walkable-network coverage (gated communities, industrial zones, water-adjacent areas). Math check: legacy 315,122 + extras 36,757 = v2 351,879 exactly. The 719 extra cells are populated-but-unwalkable.
+
+For exact legacy parity at this layer, a downstream "filter cells by sample-point coverage" step needs the OSM/network pipeline loaded. Independent concern from rasterizing pixels.
+
+---
+
 ## GridLoader
 
-Tessellates the region into grid cells.
+Tessellates a region into synthetic grid cells (NOT derived from a raster). Use for admin grids, sample-point bins, visualization grids.
 
 | Knob | Type | Default | Modern recipe | Legacy recipe |
 |---|---|---|---|---|

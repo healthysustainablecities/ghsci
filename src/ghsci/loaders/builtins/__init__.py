@@ -9,6 +9,10 @@ available to the loader DAG runner.
 # Side-effect import: registers each builtin in loader_registry.
 from ghsci.loaders.builtins.grid import GridLoader, GridLoaderParams
 from ghsci.loaders.builtins.population import GhsPopLoader, GhsPopLoaderParams
+from ghsci.loaders.builtins.raster_grid import (
+    RasterGridLoader,
+    RasterGridLoaderParams,
+)
 from ghsci.loaders.builtins.region import RegionLoader, RegionLoaderParams
 
 __all__ = [
@@ -16,6 +20,8 @@ __all__ = [
     "GhsPopLoaderParams",
     "GridLoader",
     "GridLoaderParams",
+    "RasterGridLoader",
+    "RasterGridLoaderParams",
     "RegionLoader",
     "RegionLoaderParams",
 ]
