@@ -663,11 +663,13 @@ def validate_static_apply_config(
 
     Raises ``UnresolvableConfigError`` on any v1-unsupported config
     shape or sandbox violation."""
-    if not isinstance(project_config.region, RegionFromBounds):
+    from ghsci.settings.region import RegionFromFile
+
+    if not isinstance(project_config.region, RegionFromBounds | RegionFromFile):
         raise UnresolvableConfigError(
-            "v1 apply only supports region: kind=bounds; "
-            f"got kind={project_config.region.kind!r}. File/place regions "
-            "land alongside the pyogrio + geocoder integration."
+            "v1 apply supports region: kind in {bounds, file}; "
+            f"got kind={project_config.region.kind!r}. kind='place' lands "
+            "alongside the geocoder integration."
         )
     pop_params = dict(project_config.sources.population.params)
     if "source_path" not in pop_params:
@@ -739,11 +741,13 @@ def resolve_apply_args(
     else:
         pop_params = canonical_pop_params
     # ``validate_static_apply_config`` enforced ``isinstance(region,
-    # RegionFromBounds)`` above; the assert narrows the type for
-    # mypy without re-running the (potentially side-effectful)
-    # check.
-    assert isinstance(project_config.region, RegionFromBounds)
-    bbox = project_config.region.bbox
+    # RegionFromBounds | RegionFromFile)`` above; the assert narrows
+    # the type for mypy without re-running the validation. Build the
+    # region-loader params dict at the bottom based on which kind we
+    # got — the rest of the resolver doesn't care.
+    from ghsci.settings.region import RegionFromFile as _RegionFromFile
+
+    assert isinstance(project_config.region, RegionFromBounds | _RegionFromFile)
 
     region_ftype = project_backend.feature_type.upsert_feature_type(
         type_slug="region",
@@ -840,12 +844,44 @@ def resolve_apply_args(
         **pop_params,  # source_path + any operator overrides
     }
 
+    # Build RegionLoaderParams-shaped dict from the project config's
+    # region definition. Two alternative shapes:
+    #   - kind="bounds": bbox passthrough (modern default)
+    #   - kind="file":   region_file dict pointing at a polygon file
+    # Plus an optional urban_clip from ProjectSources.urban_region —
+    # when set, the resolver wires its params (polygon_path, layer,
+    # where) as the RegionLoader's urban_clip spec. This reproduces
+    # legacy v0's ``urban_intersection: true`` semantics without
+    # needing to bypass the orchestrator.
+    region_params: dict[str, Any] = {
+        "feature_type_id": str(region_ftype.id),
+    }
+    if isinstance(project_config.region, RegionFromBounds):
+        region_params["kind"] = "bounds"
+        region_params["bbox"] = project_config.region.bbox
+    else:
+        assert isinstance(project_config.region, _RegionFromFile)
+        region_params["kind"] = "file"
+        region_params["region_file"] = {
+            "polygon_path": str(project_config.region.path),
+            "layer": project_config.region.layer,
+            "where": project_config.region.where,
+        }
+
+    urban_region_sel = project_config.sources.urban_region
+    if urban_region_sel is not None and urban_region_sel.params:
+        urban_params = dict(urban_region_sel.params)
+        polygon_path = urban_params.pop("polygon_path", None)
+        if polygon_path is not None:
+            region_params["urban_clip"] = {
+                "polygon_path": str(polygon_path),
+                "layer": urban_params.pop("layer", None),
+                "where": urban_params.pop("where", None),
+            }
+
     loader_classes: list[type] = [RegionLoader, RasterGridLoader]
     params_by_role = {
-        "region": {
-            "bbox": bbox,
-            "feature_type_id": str(region_ftype.id),
-        },
+        "region": region_params,
         "raster_grid": raster_grid_params,
     }
     return ResolvedApplyArgs(

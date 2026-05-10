@@ -343,3 +343,117 @@ def test_population_user_override_still_wins(
     rg_params = args.params_by_role["raster_grid"]
     assert rg_params["attribute_key"] == "custom_key"
     assert rg_params["unit"] == "custom_unit"
+
+
+# ---- File-based region + urban_clip plumbing --------------------
+
+
+@pytest.mark.integration
+def test_resolver_passes_through_file_based_region(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """When ``ProjectConfig.region`` is ``RegionFromFile``, the resolver
+    passes ``kind='file'`` + a region_file spec into RegionLoader's
+    params (instead of the bounds shape)."""
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    from ghsci.settings.region import RegionFromFile
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+
+    region_path = tmp_path / "region.gpkg"
+    gpd.GeoDataFrame(
+        {"name": ["alpha"]}, geometry=[box(0.0, 0.0, 0.5, 0.5)], crs="EPSG:4326"
+    ).to_file(region_path, driver="GPKG")
+
+    cfg = ProjectConfig(
+        name="test-region-file",
+        codename="test",
+        region=RegionFromFile(path=region_path, where='name == "alpha"'),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="ES"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={
+                    "source_path": str(raster),
+                    "validate_as_cog": False,
+                },
+            ),
+        ),
+    )
+    args = resolve_apply_args(cfg, pb)
+    rp = args.params_by_role["region"]
+    assert rp["kind"] == "file"
+    assert rp["region_file"]["polygon_path"] == str(region_path)
+    assert rp["region_file"]["where"] == 'name == "alpha"'
+    assert "bbox" not in rp
+
+
+@pytest.mark.integration
+def test_resolver_passes_through_urban_clip_from_urban_region_source(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """When ``ProjectSources.urban_region`` is set with a polygon_path,
+    the resolver wires it as RegionLoader's urban_clip spec — closing
+    the loop on legacy v0's ``urban_intersection: true`` semantics
+    via the ProjectConfig path (not just the parity bypass)."""
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    from ghsci.settings import DatasetMetadata
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+
+    urban_path = tmp_path / "urban.gpkg"
+    gpd.GeoDataFrame(
+        {"UC_NM_MN": ["Las Palmas"]},
+        geometry=[box(-15.5, 28.0, -15.3, 28.2)],
+        crs="EPSG:4326",
+    ).to_file(urban_path, driver="GPKG")
+
+    cfg = ProjectConfig(
+        name="test-urban-clip-via-config",
+        codename="test",
+        region=RegionFromBounds(bbox=(-15.6, 27.9, -15.2, 28.3)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="ES"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={
+                    "source_path": str(raster),
+                    "validate_as_cog": False,
+                },
+            ),
+            urban_region=SourceSelection(
+                loader="ghs_ucdb",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="GHS UCDB Las Palmas",
+                    attribution="JRC",
+                    license="CC-BY-4.0",
+                    citations=["GHS UCDB"],
+                ),
+                params={
+                    "polygon_path": str(urban_path),
+                    "where": 'UC_NM_MN.str.contains("Las Palmas", na=False)',
+                },
+            ),
+        ),
+    )
+    args = resolve_apply_args(cfg, pb)
+    rp = args.params_by_role["region"]
+    assert rp["kind"] == "bounds"
+    assert "urban_clip" in rp
+    assert rp["urban_clip"]["polygon_path"] == str(urban_path)
+    assert "Las Palmas" in rp["urban_clip"]["where"]

@@ -106,6 +106,8 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Tests may use prints during debugging.
 "tests/**" = ["T20"]
+# CLI scripts under scripts/ are stdout-driven by design.
+"scripts/**" = ["T20"]
 # v2 DuckDB adapter (M3 migration runner + M4 storage adapter) — the
 # only legal importer of duckdb in the v2 architecture per
 # 03_STORAGE_ABSTRACTION.md.

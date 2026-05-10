@@ -1,0 +1,39 @@
+{
+  "computed_at": "2026-05-10T21:27:01.852298+00:00",
+  "input_raster": "/Users/rschifan/Desktop/projects/ghsci-example/global-indicators/process/data/population_grids/Example/GHS_POP_E2020_GLOBE_R2022A_54009_100_V1_0_R6_C17/GHS_POP_E2020_GLOBE_R2022A_54009_100_V1_0_R6_C17.tif",
+  "region_geojson": "/Users/rschifan/Desktop/projects/ghsci-example/global-indicators/process/data/region_boundaries/Example/Las Palmas de Gran Canaria - Centro Nacional de Informaci\u00f3n Geogr\u00e1fica - WGS84 - EPSG4326.geojson",
+  "urban_gpkg": "/Users/rschifan/Desktop/projects/ghsci-example/global-indicators/process/data/urban_regions/Example/Las Palmas de Gran Canaria - GHS_STAT_UCDB2015MT_GLOBE_R2019A_V1_2.gpkg",
+  "loader_chain": [
+    "RegionLoader",
+    "RasterGridLoader"
+  ],
+  "indicator_slugs_scheduled": [
+    "population_per_sqkm"
+  ],
+  "results": {
+    "region_features": 1,
+    "grid_cell_features": 4540,
+    "population_observations": 4540,
+    "population_total": 351879
+  },
+  "legacy_reference": {
+    "region_population_estimate": 333051,
+    "grid_pop_sum": 315122
+  },
+  "comparison": {
+    "v2_vs_legacy_region": {
+      "delta": 18828,
+      "delta_pct": 5.65318825044813
+    },
+    "v2_vs_legacy_grid": {
+      "delta": 36757,
+      "delta_pct": 11.664371259385254
+    }
+  },
+  "honest_scope": {
+    "indicators_computed": [
+      "population_per_sqkm"
+    ],
+    "indicators_NOT_computed": "44 of 45 indicators (Family 1, 3, 4, 5) require [NetworkLoader, OsmLoader, GtfsLoader, AccessibilityLoader, SamplePointLoader] chains. The resolver default chain [RegionLoader, RasterGridLoader] only schedules population_per_sqkm. Wiring the full DAG end-to-end against Las Palmas is M11+ scope."
+  }
+}
