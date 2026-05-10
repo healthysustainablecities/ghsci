@@ -4,7 +4,7 @@
 
 .PHONY: help
 .PHONY: test-decorator test-unit test-contract test-integration test-e2e
-.PHONY: test-fast test-pre-merge test-all test-perf test-migrations
+.PHONY: test-fast test-pre-merge test-all test-perf test-migrations test-parity
 .PHONY: lint type-check install-dev
 
 help:
@@ -20,6 +20,8 @@ help:
 	@echo "  test-integration Tier 4 only — loader integration tests"
 	@echo "  test-e2e         Tier 5 only — apply smoke / E2E"
 	@echo "  test-perf        performance / benchmark tests"
+	@echo "  test-parity      Las Palmas legacy-v0 parity (slow; needs"
+	@echo "                   /Users/rschifan/Desktop/projects/ghsci-example/)"
 	@echo ""
 	@echo "  lint             ruff + check formatting"
 	@echo "  type-check       mypy"
@@ -44,6 +46,12 @@ test-e2e:
 
 test-perf:
 	pytest -q -m performance
+
+# Las Palmas legacy-v0 parity harness — opt-in, requires
+# /Users/rschifan/Desktop/projects/ghsci-example/ checkout. See
+# docs/architecture/M10_LEGACY_PARITY_PLAN.md.
+test-parity:
+	pytest -q -m parity tests/parity
 
 # Apply v1 migrations to a fresh in-memory DuckDB and run the schema-
 # invariants suite. Acceptance gate for M3.
