@@ -1838,3 +1838,126 @@ def test_attribute_key_custom_value_lands_on_observations(
     obs = batch.observations[0]
     assert obs.attribute_key == "population_2030_projection"
     assert obs.unit == "people_projected"
+
+
+@pytest.mark.unit
+def test_min_value_threshold_filter_drops_low_value_cells_exactextract(
+    tmp_path: Path,
+) -> None:
+    """``min_value_threshold`` drops cells whose aggregated value
+    falls below the threshold (legacy pop_min_threshold). Tested
+    against the exactextract path."""
+    src_tif = tmp_path / "pop.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.array(
+            [
+                [10.0, 0.5, 0.0, 100.0],
+                [10.0, 0.5, 0.0, 100.0],
+                [10.0, 0.5, 0.0, 100.0],
+                [10.0, 0.5, 0.0, 100.0],
+            ],
+            dtype="float32",
+        ),
+    )
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(src_tif)
+    ctx.params["min_value_threshold"] = 1.0  # legacy pop_min_threshold
+    ctx.raw_dir.mkdir()
+    ctx.standardized_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    std = loader.standardize(ctx, raw)
+
+    ftype = FeatureTypeId(uuid4())
+    src_id = ctx.source_id
+    run_id = ctx.ingestion_run_id
+
+    # 4 cells, each 1×4 covering one column → each cell sums one column.
+    # column 0 (values 10): sum=40 ≥ 1 → kept
+    # column 1 (values 0.5): sum=2.0 ≥ 1 → kept
+    # column 2 (values 0): sum=0 < 1 → DROPPED
+    # column 3 (values 100): sum=400 ≥ 1 → kept
+    cells = [
+        _make_cell_feature(
+            (col, 0.0, col + 1.0, 4.0),
+            record_ref=f"col{col}",
+            feature_type_id=ftype,
+            source_id=src_id,
+            ingestion_run_id=run_id,
+        )
+        for col in (0, 1, 2, 3)
+    ]
+    grid_result = LoaderRunResult(
+        loader_cls=GhsPopLoader,
+        spec=GhsPopLoader.__loader_spec__,  # type: ignore[attr-defined]
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": cells, "observations": [], "relationships": []},
+    )
+    batch = loader.to_curated(ctx, std, {"grid_cells": grid_result})
+
+    record_refs = {
+        next(c.source_record_ref for c in cells if c.id == obs.feature_id)
+        for obs in batch.observations
+    }
+    # col0, col1 sum (40, 2) ≥ 1 — kept; col2 (0) below threshold — dropped;
+    # col3 (400) — kept.
+    assert record_refs == {"col0", "col1", "col3"}
+
+
+@pytest.mark.unit
+def test_min_value_threshold_filter_drops_low_value_cells_centroid(
+    tmp_path: Path,
+) -> None:
+    """Same threshold filter applied via the centroid-sample path
+    (legacy aggregation method). Single-pixel cells make the rounded
+    value equal to the raw pixel."""
+    src_tif = tmp_path / "pop.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.array(
+            [[10.0, 0.4, 0.0, 100.0]],  # 1×4 raster → cells sample one pixel each
+            dtype="float32",
+        ),
+    )
+    ctx = _make_ctx(tmp_path)
+    ctx.params["source_path"] = str(src_tif)
+    ctx.params["aggregation_method"] = "centroid_sample"
+    ctx.params["min_value_threshold"] = 1.0
+    ctx.raw_dir.mkdir()
+    ctx.standardized_dir.mkdir()
+    loader = GhsPopLoader()
+    raw = loader.fetch_raw(ctx)
+    std = loader.standardize(ctx, raw)
+
+    ftype = FeatureTypeId(uuid4())
+    # Default raster origin=(0,4), pixel_size=1 → 1×4 raster covers
+    # y∈[3,4], x∈[0,4]. Cells must lie in that y range so their
+    # centroids land on the intended pixels.
+    cells = [
+        _make_cell_feature(
+            (col, 3.0, col + 1.0, 4.0),
+            record_ref=f"col{col}",
+            feature_type_id=ftype,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+        )
+        for col in (0, 1, 2, 3)
+    ]
+    grid_result = LoaderRunResult(
+        loader_cls=GhsPopLoader,
+        spec=GhsPopLoader.__loader_spec__,  # type: ignore[attr-defined]
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": cells, "observations": [], "relationships": []},
+    )
+    batch = loader.to_curated(ctx, std, {"grid_cells": grid_result})
+
+    record_refs = {
+        next(c.source_record_ref for c in cells if c.id == obs.feature_id)
+        for obs in batch.observations
+    }
+    # round(10.0)=10 ≥ 1, round(0.4)=0 < 1 (dropped), round(0.0)=0 < 1 (dropped),
+    # round(100.0)=100 ≥ 1.
+    assert record_refs == {"col0", "col3"}

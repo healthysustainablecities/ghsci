@@ -94,6 +94,20 @@ class GhsPopLoaderParams(BaseModel):
     R2019 tiles with missing nodata metadata). exactextract
     natively skips nodata pixels."""
 
+    min_value_threshold: float | None = None
+    """Drop observations whose aggregated value falls below this
+    threshold. Default ``None`` emits an observation for every cell
+    that has any valid pixel data. Legacy v0 uses ``1.0`` as
+    ``pop_min_threshold`` to exclude grid cells with population
+    below 1 person from analysis (matches the YAML param of the
+    same name).
+
+    Filter applies to the post-aggregation value (after exactextract
+    sum / centroid sample / round). Observations below the threshold
+    produce NO row — same contract as the all-nodata case. Affects
+    region-level rollups computed from observations because dropped
+    cells contribute zero rather than a small positive value."""
+
     aggregation_method: Literal["exactextract_sum", "centroid_sample"] = (
         "exactextract_sum"
     )
@@ -897,6 +911,13 @@ class GhsPopLoader:
             if pixel_count == 0:
                 continue
             value = float(row.get("sum", 0.0) or 0.0)
+            # Optional below-threshold filter (legacy
+            # pop_min_threshold semantics: drop cells with pop<1).
+            if (
+                params.min_value_threshold is not None
+                and value < params.min_value_threshold
+            ):
+                continue
             total_population += value
             observations.append(
                 ObservationWrite(
@@ -1024,6 +1045,13 @@ class GhsPopLoader:
             if raw < 0:
                 continue
             value = float(round(raw))
+            # Optional below-threshold filter — same semantics as the
+            # exactextract path.
+            if (
+                params.min_value_threshold is not None
+                and value < params.min_value_threshold
+            ):
+                continue
             total_population += value
             observations.append(
                 ObservationWrite(
