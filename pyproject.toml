@@ -38,6 +38,7 @@ dependencies = [
     "gtfs-kit>=12.0.0",                # M9 GtfsLoader: per-stop headway over GTFS .zip
     "osmnx>=2.1.0",                    # M7 OSM pedestrian-network
     "rustworkx>=0.17.0",               # M7 graph algorithms
+    "scipy>=1.13.0",                   # M10.2 AccessibilityLoader: KDTree spatial index
     "numpy>=2.3.0",                    # everywhere geospatial
     "pandas>=2.3.0",                   # everywhere tabular
 
