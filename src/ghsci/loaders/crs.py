@@ -1,6 +1,6 @@
 """Shared CRS equality helper for loader modules.
 
-Multiple loaders (M7 GhsPopLoader, M8 OsmLoader, future loaders)
+Multiple loaders (M7 RasterGridLoader, M8 OsmLoader, future loaders)
 need to compare CRS strings produced by different upstream tools
 where the *spelling* may differ but the *semantics* match —
 ``EPSG:4326`` vs ``epsg:4326``, embedded WKT vs authority code,
@@ -29,7 +29,7 @@ def crs_equals(
     ``ignore_axis_order``:
     - ``False`` (default): strict equality. Use this for raster
       pipelines where axis-order is a real correctness concern
-      (M7 ``GhsPopLoader`` rejects a Mollweide raster paired with
+      (M7 ``RasterGridLoader`` rejects a Mollweide raster paired with
       cells in a CRS whose axis order differs).
     - ``True``: ignore axis-order differences. Use this for OSM
       vector pipelines where the data is canonically lon/lat

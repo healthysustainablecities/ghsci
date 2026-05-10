@@ -113,10 +113,10 @@ For each pixel that survives the filters, the loader emits:
 
 | Goal | Use |
 |---|---|
-| "I have a raster, I want each pixel as a feature with its value" | **RasterGridLoader** |
-| "I have a raster, I want one region-level total" | exactextract via `GhsPopLoader` (zonal stats) |
+| "I have a raster, I want each pixel as a feature with its value" | **RasterGridLoader** (default population pipeline) |
+| "I have a raster, I want one region-level total (zonal stats into existing polygons)" | a future `RasterZonalLoader` (deferred — not currently needed) |
 | "I want a synthetic grid (admin grid, sample-point bins) NOT derived from a raster" | `GridLoader` |
-| "I have a multi-tile GHS-POP distribution and need COG validation" | `GhsPopLoader` (production population pipeline) |
+| "I have a multi-tile GHS-POP distribution that needs mosaicking before reading" | a future utility that builds a single COG from tiles, then RasterGridLoader |
 
 ### Las Palmas measured behaviour (M10.6.4)
 
@@ -170,40 +170,6 @@ filter: `ST_Area(ST_Intersection(cell, region)) / ST_Area(cell) >= 0.1`.
 Every cell carries `attributes_json["area_intersection_pct"]`
 regardless of whether the filter is active — downstream consumers
 can do their own filtering.
-
----
-
-## GhsPopLoader
-
-Reads the population raster and writes per-cell observations.
-
-| Knob | Type | Default | Modern recipe | Legacy recipe |
-|---|---|---|---|---|
-| `source_path` | str | required | path to GeoTIFF / dir of tiles | same |
-| `format` | str \| None | `None` (auto) | auto | auto |
-| `attribute_key` | str | `"population_total"` | `"population_total"` | `"population_total"` |
-| `unit` | str | `"people"` | `"people"` | `"people"` |
-| `raster_band` | int | `1` | `1` | `1` |
-| `raster_nodata` | float \| None | `None` | `None` (read from file) | `-200.0` (legacy GHS-POP sentinel) |
-| **`min_value_threshold`** | float \| None | `None` | `None` (emit all valid cells) | `1.0` (legacy `pop_min_threshold`) |
-| **`aggregation_method`** | Literal | `"exactextract_sum"` | `"exactextract_sum"` | `"centroid_sample"` |
-
-### `aggregation_method`
-
-| Value | Algorithm | When to use |
-|---|---|---|
-| `"exactextract_sum"` | Area-weighted partial-pixel zonal sum (geospatial standard) | Default. New analyses. |
-| `"centroid_sample"` | Read raster value at each cell's centroid; round to int | **Legacy** v0 reproduction. M10.6.4 measured: 96.3% of cells match legacy pop_est exactly; total -0.23% from legacy 315,122. |
-
-Lineage records the choice in each observation's
-`lineage_json["stats_method"]` (`"exactextract:sum"` or
-`"rasterio:centroid_sample"`).
-
-### `min_value_threshold`
-
-Drops observations whose post-aggregation value falls below the
-threshold. Below-threshold cells produce no observation row (same
-contract as all-nodata cells).
 
 ---
 
@@ -294,35 +260,38 @@ configured with the legacy recipe. Each modern slug expects modern.
 
 | Indicator slug | Population loader recipe |
 |---|---|
-| `pop_pct_access_500m_*__legacy` (2) | GhsPop centroid_sample + Family 4 legacy grids |
-| `pop_walkability__legacy` | GhsPop centroid_sample + local_walkability__legacy |
+| `pop_pct_access_500m_*__legacy` (2) | RasterGridLoader (`pixel_inclusion="centroid"`, `round_value=True`, `min_value_threshold=1.0`) + Family 4 legacy grids |
+| `pop_walkability__legacy` | RasterGridLoader (centroid recipe) + local_walkability__legacy |
 
 ---
 
 ## Two-source pattern (legacy + modern coexisting)
 
-A `ProjectConfig` can declare two parallel population-loader chains
-in the same project, one per indicator family:
+A `ProjectConfig` can declare two parallel raster-grid sources in
+the same project, one per indicator family. Both run on the same
+raster; only the loader knobs differ:
 
 ```toml
 [loaders.population_legacy]
-loader = "GhsPopLoader"
-aggregation_method = "centroid_sample"
+loader = "RasterGridLoader"
+pixel_inclusion = "centroid"
+round_value = true
 min_value_threshold = 1.0
 # bound by indicators with __legacy slugs
 
 [loaders.population_modern]
-loader = "GhsPopLoader"
-aggregation_method = "exactextract_sum"
+loader = "RasterGridLoader"
+pixel_inclusion = "intersect"
+# (raw float per-pixel values; no threshold)
 # bound by indicators with modern slugs
 ```
 
 Each indicator binds to whichever source matches its expectations.
-Both run on the same input raster; only the algorithm differs.
 
-The same pattern applies to GridLoader (legacy metric vs modern
-degree), RegionLoader (with vs without urban_clip), and
-NetworkLoader (with vs without simplify).
+The same pattern applies to RegionLoader (with vs without
+urban_clip), GridLoader (legacy metric vs modern degree — for
+synthetic non-raster grids), and NetworkLoader (with vs without
+simplify).
 
 ---
 

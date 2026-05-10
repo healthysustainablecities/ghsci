@@ -64,7 +64,7 @@ def build_apply_dag(
     """Build the task DAG for an apply run.
 
     ``loader_classes`` may name only the leaf loaders (e.g.
-    ``[GhsPopLoader]``); ``topological_order`` walks ``upstream_loaders``
+    ``[RasterGridLoader]``); ``topological_order`` walks ``upstream_loaders``
     against ``registry`` to expand the closure. Pass the global
     ``loader_registry`` (default) to resolve those upstreams.
 

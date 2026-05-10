@@ -19,11 +19,30 @@ from ghsci.storage.memory import MemoryBackend
 
 
 def _csv(tmp_path: Path) -> Path:
-    p = tmp_path / "pop.csv"
-    p.write_text(
-        "cell_record_ref,population\n"
-        "cell_0_0,100\ncell_0_1,200\ncell_1_0,300\ncell_1_1,400\n"
-    )
+    """Tiny GeoTIFF for the population source. Function name kept as
+    ``_csv`` to minimise diff churn after the GhsPopLoader removal —
+    population is now a raster source consumed by RasterGridLoader.
+    2×2 pixels covering bbox (0, 0)→(0.2, 0.2), one value per pixel —
+    produces exactly 4 grid_cell features (matching the legacy
+    4-row CSV that GridLoader tessellated into 4 cells)."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    p = tmp_path / "pop.tif"
+    transform = from_origin(0.0, 0.2, 0.1, 0.1)
+    profile = {
+        "driver": "GTiff",
+        "height": 2,
+        "width": 2,
+        "count": 1,
+        "dtype": "float32",
+        "crs": "EPSG:4326",
+        "transform": transform,
+    }
+    pixels = np.array([[100.0, 200.0], [300.0, 400.0]], dtype="float32")
+    with rasterio.open(p, "w", **profile) as dst:
+        dst.write(pixels, 1)
     return p
 
 
@@ -41,7 +60,7 @@ def _payload(csv_path: Path) -> dict:
                 "preset": "ghs_pop_2023a",
                 "params": {
                     "source_path": str(csv_path),
-                    "cell_size_deg": 0.1,
+                    "validate_as_cog": False,
                 },
             }
         },
@@ -82,13 +101,13 @@ def test_apply_creates_run_and_returns_run_id(
     assert detail.status_code == 200
     detail_body = detail.json()
     assert detail_body["status"] == "succeeded"
-    assert detail_body["task_counts"]["total"] == 4  # 3 loaders + 1 indicator
-    assert detail_body["task_counts"]["succeeded"] == 4
+    assert detail_body["task_counts"]["total"] == 3  # 2 loaders + 1 indicator
+    assert detail_body["task_counts"]["succeeded"] == 3
     assert detail_body["duration_ms"] is not None and detail_body["duration_ms"] >= 0
 
     # GET /runs/{id}/tasks shows individual task progression.
     tasks = client.get(f"/api/v1/runs/{body['run_id']}/tasks").json()
-    assert len(tasks["items"]) == 4
+    assert len(tasks["items"]) == 3
     statuses = [t["status"] for t in tasks["items"]]
     assert all(s == "succeeded" for s in statuses)
 
@@ -539,7 +558,7 @@ def test_prepare_marks_run_failed_when_bulk_insert_tasks_raises(
             population=SourceSelection(
                 loader="ghs_pop_loader",
                 preset="ghs_pop_2023a",
-                params={"source_path": str(csv), "cell_size_deg": 0.1},
+                params={"source_path": str(csv), "validate_as_cog": False},
             ),
         ),
     )
@@ -632,7 +651,7 @@ def test_prepare_marks_run_failed_when_scratch_mkdir_raises(
             population=SourceSelection(
                 loader="ghs_pop_loader",
                 preset="ghs_pop_2023a",
-                params={"source_path": str(csv), "cell_size_deg": 0.1},
+                params={"source_path": str(csv), "validate_as_cog": False},
             ),
         ),
     )
@@ -912,7 +931,7 @@ def test_dispatch_crash_marks_run_failed_does_not_strand(
             population=SourceSelection(
                 loader="ghs_pop_loader",
                 preset="ghs_pop_2023a",
-                params={"source_path": str(csv), "cell_size_deg": 0.1},
+                params={"source_path": str(csv), "validate_as_cog": False},
             ),
         ),
     )
@@ -995,7 +1014,7 @@ def test_terminal_complete_run_failure_does_not_strand_run(
             population=SourceSelection(
                 loader="ghs_pop_loader",
                 preset="ghs_pop_2023a",
-                params={"source_path": str(csv), "cell_size_deg": 0.1},
+                params={"source_path": str(csv), "validate_as_cog": False},
             ),
         ),
     )
@@ -1143,7 +1162,7 @@ def test_prepare_mark_running_failure_does_not_strand_run(
             population=SourceSelection(
                 loader="ghs_pop_loader",
                 preset="ghs_pop_2023a",
-                params={"source_path": str(csv), "cell_size_deg": 0.1},
+                params={"source_path": str(csv), "validate_as_cog": False},
             ),
         ),
     )
@@ -1999,7 +2018,7 @@ def test_concurrent_first_apply_only_one_winner_writes_project_intent(
                 population=SourceSelection(
                     loader="ghs_pop_loader",
                     preset="ghs_pop_2023a",
-                    params={"source_path": str(csv), "cell_size_deg": 0.1},
+                    params={"source_path": str(csv), "validate_as_cog": False},
                 ),
             ),
         )
@@ -2084,7 +2103,7 @@ def test_open_apply_atomic_winner_path_does_not_deadlock(
             population=SourceSelection(
                 loader="ghs_pop_loader",
                 preset="ghs_pop_2023a",
-                params={"source_path": str(csv), "cell_size_deg": 0.1},
+                params={"source_path": str(csv), "validate_as_cog": False},
             ),
         ),
     )

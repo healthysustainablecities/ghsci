@@ -174,14 +174,14 @@ def test_family_5_kernel_emits_population_weighted_mean() -> None:
 
 def test_family_5_uses_year_agnostic_population_attribute_key() -> None:
     """Family 5 reads the year-agnostic ``population_total``
-    attribute_key — matching ``GhsPopLoader.produces_observation_keys``.
+    attribute_key — matching the population observation key produced by RasterGridLoader.
 
     Year provenance lives on ``data_source.upstream_version`` (the
     GHS-POP year per the loader's parameter), not in the
     attribute_key. This keeps the catalog declaration's static
     contract aligned with the loader's static declared output, so
     the resolver's feasibility filter recognises Family 5 as
-    schedulable when GhsPopLoader is in the apply chain.
+    schedulable when RasterGridLoader is in the apply chain.
 
     No parameters_model: a misleading ``population_year`` knob
     would let operators believe they were changing the weight year
@@ -201,7 +201,7 @@ def test_family_5_uses_year_agnostic_population_attribute_key() -> None:
         )
         assert spec.inputs["cell_population"].attribute_key == "population_total", (
             f"{slug}: cell_population.attribute_key must match "
-            "GhsPopLoader.produces_observation_keys; year-suffixed "
+            "the population observation key; year-suffixed "
             "keys break the resolver feasibility filter."
         )
 

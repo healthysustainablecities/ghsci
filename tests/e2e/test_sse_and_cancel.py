@@ -26,11 +26,30 @@ from ghsci.storage.memory import MemoryBackend
 
 
 def _csv(tmp_path: Path) -> Path:
-    p = tmp_path / "pop.csv"
-    p.write_text(
-        "cell_record_ref,population\n"
-        "cell_0_0,100\ncell_0_1,200\ncell_1_0,300\ncell_1_1,400\n"
-    )
+    """Tiny GeoTIFF for the population source. Helper kept named
+    ``_csv`` to minimise diff churn after the GhsPopLoader removal —
+    population is now a raster source consumed by RasterGridLoader.
+    2×2 pixels covering bbox (0, 0)→(0.2, 0.2), one population value
+    per pixel — produces exactly 4 grid_cell features (matching what
+    the legacy 4-row CSV produced via GridLoader)."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    p = tmp_path / "pop.tif"
+    transform = from_origin(0.0, 0.2, 0.1, 0.1)
+    profile = {
+        "driver": "GTiff",
+        "height": 2,
+        "width": 2,
+        "count": 1,
+        "dtype": "float32",
+        "crs": "EPSG:4326",
+        "transform": transform,
+    }
+    pixels = np.array([[100.0, 200.0], [300.0, 400.0]], dtype="float32")
+    with rasterio.open(p, "w", **profile) as dst:
+        dst.write(pixels, 1)
     return p
 
 
@@ -46,7 +65,7 @@ def _payload(csv: Path) -> dict:
             "population": {
                 "loader": "ghs_pop_loader",
                 "preset": "ghs_pop_2023a",
-                "params": {"source_path": str(csv), "cell_size_deg": 0.1},
+                "params": {"source_path": str(csv), "validate_as_cog": False},
             }
         },
     }
@@ -102,10 +121,11 @@ def test_sse_snapshots_then_streams_to_terminal(
     assert sse.status_code == 200
     assert sse.headers["content-type"].startswith("text/event-stream")
     events = _parse_sse_events(sse.text)
-    # 1 run_status (snapshot) + 4 task_status (snapshot of finished tasks)
+    # 1 run_status (snapshot) + 3 task_status (snapshot of finished
+    # tasks: 2 loaders [region, raster_grid] + 1 indicator)
     by_event = [e[0] for e in events]
     assert "run_status" in by_event
-    assert by_event.count("task_status") == 4
+    assert by_event.count("task_status") == 3
     run_event = next(p for n, p in events if n == "run_status")
     assert run_event["status"] == "succeeded"
 
@@ -267,7 +287,7 @@ def test_cancel_pre_flagged_run_terminates_in_cancelled_state(
             population=SourceSelection(
                 loader="ghs_pop_loader",
                 preset="ghs_pop_2023a",
-                params={"source_path": str(csv), "cell_size_deg": 0.1},
+                params={"source_path": str(csv), "validate_as_cog": False},
             ),
         ),
     )

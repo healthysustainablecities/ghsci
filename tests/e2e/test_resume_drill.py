@@ -34,11 +34,30 @@ from ghsci.storage.memory import MemoryBackend
 
 
 def _csv(tmp_path: Path) -> Path:
-    p = tmp_path / "pop.csv"
-    p.write_text(
-        "cell_record_ref,population\n"
-        "cell_0_0,100\ncell_0_1,200\ncell_1_0,300\ncell_1_1,400\n"
-    )
+    """Tiny GeoTIFF for the population source. Helper kept named
+    ``_csv`` to minimise diff churn after the GhsPopLoader removal —
+    population is now a raster source consumed by RasterGridLoader.
+    2×2 pixels covering bbox (0, 0)→(0.2, 0.2), one population value
+    per pixel — produces exactly 4 grid_cell features (matching what
+    the legacy 4-row CSV produced via GridLoader)."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    p = tmp_path / "pop.tif"
+    transform = from_origin(0.0, 0.2, 0.1, 0.1)
+    profile = {
+        "driver": "GTiff",
+        "height": 2,
+        "width": 2,
+        "count": 1,
+        "dtype": "float32",
+        "crs": "EPSG:4326",
+        "transform": transform,
+    }
+    pixels = np.array([[100.0, 200.0], [300.0, 400.0]], dtype="float32")
+    with rasterio.open(p, "w", **profile) as dst:
+        dst.write(pixels, 1)
     return p
 
 
@@ -54,7 +73,7 @@ def _payload(csv: Path) -> dict:
             "population": {
                 "loader": "ghs_pop_loader",
                 "preset": "ghs_pop_2023a",
-                "params": {"source_path": str(csv), "cell_size_deg": 0.1},
+                "params": {"source_path": str(csv), "validate_as_cog": False},
             }
         },
     }
@@ -169,7 +188,7 @@ def test_re_apply_after_cancellation_reaches_same_end_state(
             population=SourceSelection(
                 loader="ghs_pop_loader",
                 preset="ghs_pop_2023a",
-                params={"source_path": str(csv), "cell_size_deg": 0.1},
+                params={"source_path": str(csv), "validate_as_cog": False},
             ),
         ),
     )
@@ -328,18 +347,39 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
     the prior succeeded ones (which would leave lineage rows
     claiming the new run used old logical inputs)."""
     pid = str(uuid4())
-    csv_a = tmp_path / "pop_a.csv"
-    csv_a.write_text(
-        "cell_record_ref,population\n"
-        "cell_0_0,100\ncell_0_1,200\ncell_1_0,300\ncell_1_1,400\n"
-    )
-    csv_b = tmp_path / "pop_b.csv"
-    csv_b.write_text(
-        "cell_record_ref,population\n"
-        "cell_0_0,9999\ncell_0_1,8888\ncell_1_0,7777\ncell_1_1,6666\n"
-    )
+    # Two raster files at different paths so we can vary
+    # source_path in _config. Same-shape 2×2 GeoTIFFs.
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    def _write_raster(path: Path, base: float) -> None:
+        transform = from_origin(0.0, 0.2, 0.1, 0.1)
+        profile = {
+            "driver": "GTiff",
+            "height": 2,
+            "width": 2,
+            "count": 1,
+            "dtype": "float32",
+            "crs": "EPSG:4326",
+            "transform": transform,
+        }
+        pixels = np.array(
+            [[base, base + 100], [base + 200, base + 300]], dtype="float32"
+        )
+        with rasterio.open(path, "w", **profile) as dst:
+            dst.write(pixels, 1)
+
+    csv_a = tmp_path / "pop_a.tif"
+    csv_b = tmp_path / "pop_b.tif"
+    _write_raster(csv_a, 100.0)
+    _write_raster(csv_b, 9999.0)
 
     def _config(csv: Path, bbox: list[float], cell_size: float) -> dict:
+        # cell_size kept as a no-op param hook so existing tests can
+        # vary it (it used to drive GridLoader's cell_size_deg). The
+        # raster-grid pipeline ignores it; cells = raster pixels.
+        del cell_size
         return {
             "name": "Mini",
             "codename": "mini",
@@ -353,7 +393,7 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
                     "preset": "ghs_pop_2023a",
                     "params": {
                         "source_path": str(csv),
-                        "cell_size_deg": cell_size,
+                        "validate_as_cog": False,
                     },
                 }
             },
@@ -388,11 +428,11 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
     assert b.status_code == 202 and b.json()["status"] == "succeeded"
     b_ids = _ingestion_ids_for_run(b.json()["run_id"])
 
-    # population loader: distinct ingestion_run id (params changed)
-    pop_a = next(v for k, v in a_ids.items() if "population" in k)
-    pop_b = next(v for k, v in b_ids.items() if "population" in k)
+    # raster_grid loader: distinct ingestion_run id (params changed)
+    pop_a = next(v for k, v in a_ids.items() if "raster_grid" in k)
+    pop_b = next(v for k, v in b_ids.items() if "raster_grid" in k)
     assert pop_a != pop_b, (
-        "population loader reused prior ingestion_run despite source_path change"
+        "raster_grid loader reused prior ingestion_run despite source_path change"
     )
 
     # 3rd apply: change bbox → region loader's params change → its
@@ -415,24 +455,15 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
 
     # Cascade check (Codex M6 review #2): when bbox changes, region
     # gets a fresh ingestion_run AND that change must propagate
-    # through the loader DAG. Grid's own params (cell_size_deg,
+    # through the loader DAG. raster_grid's own params (source_path,
     # feature_type_id) are unchanged, but its UPSTREAM (region)
-    # produced different output → grid's idempotency_key must
-    # include the upstream's ingestion_run_id so its key changes
-    # too. Same for population (downstream of grid).
-    grid_a = next(v for k, v in a_ids.items() if "grid_cells" in k)
-    grid_c = next(v for k, v in c_ids.items() if "grid_cells" in k)
-    assert grid_a != grid_c, (
-        "grid loader reused prior ingestion_run despite upstream "
-        "(region) ingestion_run change — upstream identity is missing "
-        "from the idempotency key"
-    )
-
-    pop_a_re = next(v for k, v in a_ids.items() if "population" in k)
-    pop_c = next(v for k, v in c_ids.items() if "population" in k)
+    # produced different output → raster_grid's idempotency_key must
+    # include the upstream's ingestion_run_id so its key changes too.
+    pop_a_re = next(v for k, v in a_ids.items() if "raster_grid" in k)
+    pop_c = next(v for k, v in c_ids.items() if "raster_grid" in k)
     assert pop_a_re != pop_c, (
-        "population loader reused prior ingestion_run despite a change "
-        "two hops upstream (region → grid_cells → population)"
+        "raster_grid loader reused prior ingestion_run despite a change "
+        "upstream (region produced different output)"
     )
 
 
@@ -448,11 +479,35 @@ def test_changed_csv_bytes_at_same_path_create_distinct_ingestion_runs(
     the prior key, reuses the succeeded ingestion_run, and writes
     canonical rows under stale lineage."""
     pid = str(uuid4())
-    csv = tmp_path / "pop.csv"
-    csv.write_text(
-        "cell_record_ref,population\n"
-        "cell_0_0,100\ncell_0_1,200\ncell_1_0,300\ncell_1_1,400\n"
-    )
+    # Use the standard 2x2 raster helper so the loader path matches
+    # production (RasterGridLoader expects a GeoTIFF, not a CSV). The
+    # test then rewrites the SAME path with different pixel values
+    # and asserts source_fingerprint discriminates the two writes.
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    csv = tmp_path / "pop.tif"
+
+    def _write_raster(path: Path, base: float) -> None:
+        transform = from_origin(0.0, 0.2, 0.1, 0.1)
+        profile = {
+            "driver": "GTiff",
+            "height": 2,
+            "width": 2,
+            "count": 1,
+            "dtype": "float32",
+            "crs": "EPSG:4326",
+            "transform": transform,
+        }
+        pixels = np.array(
+            [[base, base + 100], [base + 200, base + 300]],
+            dtype="float32",
+        )
+        with rasterio.open(path, "w", **profile) as dst:
+            dst.write(pixels, 1)
+
+    _write_raster(csv, 100.0)
 
     def _ingestion_ids(run_id: str) -> dict[str, str]:
         tasks = client.get(f"/api/v1/runs/{run_id}/tasks").json()["items"]
@@ -470,11 +525,8 @@ def test_changed_csv_bytes_at_same_path_create_distinct_ingestion_runs(
     assert a.status_code == 202 and a.json()["status"] == "succeeded"
     a_ids = _ingestion_ids(a.json()["run_id"])
 
-    # Rewrite the SAME path with DIFFERENT content.
-    csv.write_text(
-        "cell_record_ref,population\n"
-        "cell_0_0,9999\ncell_0_1,8888\ncell_1_0,7777\ncell_1_1,6666\n"
-    )
+    # Rewrite the SAME path with DIFFERENT pixel values.
+    _write_raster(csv, 9999.0)
     b = client.post(
         f"/api/v1/projects/{pid}/apply",
         json=_payload(csv),
@@ -483,11 +535,11 @@ def test_changed_csv_bytes_at_same_path_create_distinct_ingestion_runs(
     assert b.status_code == 202 and b.json()["status"] == "succeeded"
     b_ids = _ingestion_ids(b.json()["run_id"])
 
-    pop_a = next(v for k, v in a_ids.items() if "population" in k)
-    pop_b = next(v for k, v in b_ids.items() if "population" in k)
+    pop_a = next(v for k, v in a_ids.items() if "raster_grid" in k)
+    pop_b = next(v for k, v in b_ids.items() if "raster_grid" in k)
     assert pop_a != pop_b, (
-        "population loader reused prior ingestion_run despite changed "
-        "CSV content at the same source_path — source_fingerprint not "
+        "RasterGridLoader reused prior ingestion_run despite changed "
+        "raster bytes at the same source_path — source_fingerprint not "
         "in the idempotency key"
     )
 
@@ -563,11 +615,26 @@ def test_uploads_dir_reuse_uses_same_ingestion_run_id_across_applies(
 
     uploads = tmp_path / "uploads"
     uploads.mkdir()
-    csv = uploads / "pop.csv"
-    csv.write_text(
-        "cell_record_ref,population\n"
-        "cell_0_0,100\ncell_0_1,200\ncell_1_0,300\ncell_1_1,400\n"
-    )
+    # Build the raster directly under uploads/ (the API path-sandbox
+    # accepts any file inside uploads_dir).
+    csv = uploads / "pop.tif"
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    transform = from_origin(0.0, 0.2, 0.1, 0.1)
+    profile = {
+        "driver": "GTiff",
+        "height": 2,
+        "width": 2,
+        "count": 1,
+        "dtype": "float32",
+        "crs": "EPSG:4326",
+        "transform": transform,
+    }
+    pixels = np.array([[100.0, 200.0], [300.0, 400.0]], dtype="float32")
+    with rasterio.open(csv, "w", **profile) as dst:
+        dst.write(pixels, 1)
 
     deployment = DeploymentConfig.model_validate(
         {

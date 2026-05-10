@@ -10,7 +10,7 @@ Slice 2 ships the **derived-loader** path end-to-end: a loader with
 -> CuratedWriteBatch`` and the runner invokes it with the upstream
 results dict. External-fetch loaders (``raw_fetch`` →
 ``standardize_*`` → ``to_curated``) get a stubbed path here that
-slice 5 fills in when ``GhsPopLoader`` lands; until then the runner
+slice 5 fills in when ``RasterGridLoader`` lands; until then the runner
 raises ``NotImplementedError`` if asked to run an external loader.
 
 Per-step ingestion_run lifecycle (one ``catalog.ingestion_run`` row
@@ -496,7 +496,7 @@ class LoaderRunner:
         repository directly inside its ``derive`` / ``to_curated``
         method). Slice 7 adds the write surface; loader-side
         per-record routing is layered in as each loader needs it
-        (slice 5's ``GhsPopLoader`` skip-on-unknown-cell-ref is the
+        (slice 5's ``RasterGridLoader`` skip-on-unknown-cell-ref is the
         first candidate).
         """
         from ghsci.storage.errors import ExpectationSuiteFailed

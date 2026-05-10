@@ -37,7 +37,7 @@ def topological_order(
 
     The optional ``registry`` is consulted to resolve upstream roles
     when they reference loaders not in the input set (e.g. the caller
-    asks for ``[GhsPopLoader]`` but it depends on ``RegionLoader``
+    asks for ``[RasterGridLoader]`` but it depends on ``RegionLoader``
     + ``GridLoader`` registered globally). Resolved upstreams are
     added to the output, so the returned list is the *closure* over
     upstream dependencies of the input set, in topological order.
