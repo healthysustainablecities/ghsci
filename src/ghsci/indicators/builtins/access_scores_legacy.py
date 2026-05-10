@@ -23,6 +23,7 @@ same defaults, just a different formula.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from typing import Any
 
@@ -43,11 +44,44 @@ def _binary_score_kernel(
 ) -> Iterable[IndicatorResultRow]:
     """Shared kernel for every Family-1 ``__legacy`` indicator.
 
-    Reads ``inputs['distance_m']`` (an ObservationInput row stream),
-    applies ``binary_access_score`` per row, yields one result row
-    per observation.
+    Reproduces legacy v0's column-level null propagation per
+    ``setup_sp.binary_access_score``:
+
+    .. code-block:: python
+
+        df1 = (df[distance_names] <= threshold).fillna(False).astype(int)
+        nulls = df[distance_names].isnull().all()
+        df1[nulls.index[nulls]] = np.nan
+
+    Per-row: ``None`` distance → 0 (matches ``fillna(False)``).
+    Per-column: if the ENTIRE distance column is null (e.g. a city
+    with no GTFS feed for ``sp_access_pt_gtfs_*_score__legacy``),
+    the score becomes NaN for every sample point. Without this
+    column-level check, v2 would silently report 0% access where
+    legacy correctly preserved missing-data state, then poison
+    every downstream aggregation with false zeros.
     """
-    for obs in inputs["distance_m"]:
+    obs_list = list(inputs["distance_m"])
+    column_has_any_finite = any(
+        o.value_numeric is not None and math.isfinite(float(o.value_numeric))
+        for o in obs_list
+    )
+    if not column_has_any_finite:
+        # Legacy: entire distance column is null → emit NaN for
+        # every sample point. The IDL requires value=None to carry
+        # quality_flag='null'; the worker maps that into the
+        # null-value column path.
+        for obs in obs_list:
+            yield IndicatorResultRow(
+                feature_id=obs.feature_id,
+                value=None,
+                quality_flag="null",
+            )
+        return
+    # At least one finite distance exists in the column → per-row
+    # legacy scoring (None still becomes 0 via binary_access_score,
+    # matching pandas .fillna(False)).
+    for obs in obs_list:
         score = binary_access_score(
             obs.value_numeric,
             threshold_m=params.threshold_m,

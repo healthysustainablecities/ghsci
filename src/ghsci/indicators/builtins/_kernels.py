@@ -260,31 +260,38 @@ def within_city_z_sum(
     *,
     component_aliases: dict[str, str],
 ) -> Iterable[IndicatorResultRow]:
-    """Per ``feature_id`` present in EVERY component, emit the sum
-    of within-city z-scores ``Σ_i (v_i − μ_i) / σ_i``.
+    """Per feature, emit the within-city z-score sum across
+    components, mirroring legacy pandas semantics.
 
-    The reference (``μ_i``, ``σ_i``) is the **mean and standard
-    deviation OF THIS CITY'S input rows**, not a fixed benchmark.
-    Reproduces the legacy v0 formula:
+    Reproduces legacy v0's
+    ``_11_neighbourhood_analysis.calculate_sample_point_indicators``
+    (formula ``sum_of_z_scores``):
 
     .. code-block:: python
 
-        # ghsci-example/global-indicators/process/subprocesses/
-        # _11_neighbourhood_analysis.py
-        # :calculate_sample_point_indicators (formula 'sum_of_z_scores')
         sample_points[var] = (
             (sample_points[columns] - sample_points[columns].mean())
             / sample_points[columns].std()
         ).sum(axis=1)
 
-    ``component_aliases`` (``{component_name: input_alias}``) is the
-    explicit boundary between catalog component names and per-
-    decorator input aliases — same shape as the modern
-    ``z_score_sum_against_benchmark``.
+    Pandas semantics this kernel preserves:
 
-    No external benchmark observation. The kernel computes
-    statistics from the input rows themselves (sample standard
-    deviation, denominator ``n-1``, matching pandas/numpy default).
+    - ``mean()`` / ``std()`` skip NaN by default; sample sd uses
+      ``ddof=1`` (n-1 denominator).
+    - If a component column is constant (sd=0) or has < 2 finite
+      values, z-scores for THAT component become NaN for every
+      feature. The kernel does NOT raise — pandas silently
+      propagates NaN.
+    - ``sum(axis=1)`` skips NaN with default ``min_count=0``: a
+      row missing one component sums the remaining finite
+      z-scores; an all-NaN row sums to 0.0.
+    - Features with no finite values in any component are still
+      emitted (sum of empty = 0.0, matching pandas default).
+
+    This is intentionally permissive — legacy pandas was
+    permissive. v2's modern variant
+    (``z_score_sum_against_benchmark``) keeps fail-loud semantics
+    for the modern indicator.
 
     1 caller: Family 3.3 ``sp_walkability_index__legacy``.
     """
@@ -305,51 +312,65 @@ def within_city_z_sum(
     component_input_rows = {
         alias: input_rows_by_alias[alias] for alias in component_aliases.values()
     }
-    by_feature = _index_by_feature(component_input_rows)
 
-    # Compute mean + sample-sd per alias from this city's data.
-    per_alias_values: dict[str, list[float]] = {
+    # Per-alias finite values for mean+sample-sd computation, AND
+    # per-alias per-feature lookup. Pandas treats None/NaN/Inf as
+    # NaN for column statistics (skipped) and for row-sum (skipped).
+    per_alias_finite: dict[str, list[float]] = {
         alias: [] for alias in component_input_rows
     }
-    for alias_values in by_feature.values():
-        for alias, v in alias_values.items():
-            per_alias_values[alias].append(v)
+    per_alias_per_feature: dict[str, dict[Any, float]] = {
+        alias: {} for alias in component_input_rows
+    }
+    # Universe of feature_ids encountered across all aliases — we
+    # emit one row per feature_id (pandas's full row index of the
+    # joined dataframe).
+    all_feature_ids: set[Any] = set()
 
-    stats: dict[str, dict[str, float]] = {}
-    for alias, values in per_alias_values.items():
+    for alias, rows in component_input_rows.items():
+        for r in rows:
+            v = r.value_numeric
+            all_feature_ids.add(r.feature_id)
+            if v is None:
+                continue
+            fv = float(v)
+            if not math.isfinite(fv):
+                continue
+            per_alias_finite[alias].append(fv)
+            per_alias_per_feature[alias][r.feature_id] = fv
+
+    # Per-component stats; None means "z-score for this component
+    # is NaN for every feature" (matches pandas constant-column /
+    # too-few-values cases).
+    stats_per_alias: dict[str, dict[str, float] | None] = {}
+    for alias, values in per_alias_finite.items():
         n = len(values)
         if n < 2:
-            raise ValueError(
-                f"within_city_z_sum: alias={alias!r} has only {n} "
-                "finite values; need ≥ 2 to compute sample sd. "
-                "Within-city z-scoring requires the city's own "
-                "distribution; use the modern fixed-benchmark "
-                "indicator if you have a small sample."
-            )
+            stats_per_alias[alias] = None
+            continue
         mean = sum(values) / n
-        # Sample standard deviation (ddof=1), matches pandas/numpy default.
+        # Sample standard deviation (ddof=1) — pandas default.
         var = sum((x - mean) ** 2 for x in values) / (n - 1)
         sd = math.sqrt(var)
         if sd <= 0:
-            raise ValueError(
-                f"within_city_z_sum: alias={alias!r} has sd={sd!r} "
-                "(constant input); z-scoring is undefined. Verify "
-                "the upstream loader is producing variation."
-            )
-        stats[alias] = {"mean": mean, "sd": sd}
-
-    n_components = len(component_aliases)
-    for feature_id, alias_values in by_feature.items():
-        if len(alias_values) < n_components:
+            # Constant column → undefined z-score → NaN per pandas.
+            stats_per_alias[alias] = None
             continue
-        z_sum = sum(
-            (
-                alias_values[component_aliases[component]]
-                - stats[component_aliases[component]]["mean"]
-            )
-            / stats[component_aliases[component]]["sd"]
-            for component in component_aliases
-        )
+        stats_per_alias[alias] = {"mean": mean, "sd": sd}
+
+    # Per feature: sum of finite z-scores across components.
+    # Pandas .sum(axis=1) default is skipna=True, min_count=0:
+    # NaN cells skip; all-NaN row sums to 0.0.
+    for feature_id in all_feature_ids:
+        z_sum = 0.0
+        for alias in component_aliases.values():
+            stats = stats_per_alias.get(alias)
+            if stats is None:
+                continue  # z-score for this component is NaN
+            v = per_alias_per_feature[alias].get(feature_id)
+            if v is None:
+                continue  # this feature's value for this alias is NaN
+            z_sum += (v - stats["mean"]) / stats["sd"]
         yield IndicatorResultRow(feature_id=feature_id, value=z_sum)
 
 
