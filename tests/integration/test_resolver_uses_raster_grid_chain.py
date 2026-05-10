@@ -506,15 +506,37 @@ def test_resolver_extends_chain_when_osm_source_configured(
     )
     args = resolve_apply_args(cfg, pb)
     chain = [c.__name__ for c in args.loader_classes]
-    assert "OsmLoader" in chain, f"OsmLoader missing from chain: {chain}"
-    assert "NetworkLoader" in chain, f"NetworkLoader missing from chain: {chain}"
-    assert chain == ["RegionLoader", "RasterGridLoader", "OsmLoader", "NetworkLoader"]
+    # Chain extends with OSM + Network (M10.7.1) AND
+    # SamplePoint + POI + OpenSpace + Accessibility (M10.7.2).
+    assert chain == [
+        "RegionLoader",
+        "RasterGridLoader",
+        "OsmLoader",
+        "NetworkLoader",
+        "SamplePointLoader",
+        "PoiLoader",
+        "OpenSpaceLoader",
+        "AccessibilityLoader",
+    ], f"chain mismatch: {chain}"
 
-    # Sources dict carries the new slots; params_by_role too.
-    assert "osm" in args.sources
-    assert "network" in args.sources
+    # Sources dict carries every new slot; params_by_role too.
+    for slot in (
+        "osm",
+        "network",
+        "sample_points",
+        "poi",
+        "open_space",
+        "accessibility",
+    ):
+        assert slot in args.sources, f"sources missing {slot!r}"
+        assert slot in args.params_by_role, f"params_by_role missing {slot!r}"
     assert args.params_by_role["osm"]["source_path"] == str(pbf)
     assert "feature_type_id" in args.params_by_role["network"]
+    # Accessibility params force EPSG:4326 for v1 (every upstream
+    # loader writes 4326). target_year intentionally unset — density
+    # emission lands in a separate slice.
+    assert args.params_by_role["accessibility"]["poi_crs"] == "EPSG:4326"
+    assert "target_year" not in args.params_by_role["accessibility"]
 
 
 @pytest.mark.integration

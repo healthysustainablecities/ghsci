@@ -759,7 +759,7 @@ def _make_grid_upstream_with_pop(
         loader_cls=type("FakeGrid", (), {}),
         spec=LoaderSpec(
             provider="derived",
-            integration_role="grid_cells",
+            integration_role="raster_grid",
             transformation_steps=["derive"],
             standardized_contract="vector_v1",
         ),
@@ -836,7 +836,7 @@ def test_density_observations_emit_when_target_year_set(
             "poi": _empty_upstream("poi"),
             "open_space": _empty_upstream("open_space"),
             "gtfs": _empty_upstream("gtfs"),
-            "grid_cells": grid_upstream,
+            "raster_grid": grid_upstream,
         },
     )
 
@@ -1061,7 +1061,7 @@ def test_density_enabled_raises_loud_when_grid_cells_upstream_missing(
         "gtfs": _empty_upstream("gtfs"),
         # grid_cells deliberately omitted to simulate orchestration bug.
     }
-    with pytest.raises(ValueError, match="grid_cells"):
+    with pytest.raises(ValueError, match="raster_grid"):
         AccessibilityLoader().derive(ctx, upstreams)
 
 
@@ -1073,4 +1073,4 @@ def test_loader_spec_declares_grid_cells_upstream() -> None:
     wired in. (Without this declaration, the runtime check above
     would always fire on density-enabled configs.)"""
     spec = AccessibilityLoader.__loader_spec__  # type: ignore[attr-defined]
-    assert "grid_cells" in spec.upstream_loaders
+    assert "raster_grid" in spec.upstream_loaders

@@ -70,6 +70,13 @@ class LoaderSpec(BaseModel):
     transformation_steps: list[str]
     standardized_contract: StandardizedContract
     upstream_loaders: list[str] = []
+    optional_upstream_loaders: list[str] = []
+    """Upstream roles whose absence is tolerated at apply time. The
+    DAG resolver skips optional upstreams when no loader is registered
+    for the role; the consuming loader's ``derive`` must handle the
+    ``upstreams[role] is None`` case gracefully. Example:
+    ``AccessibilityLoader`` lists ``gtfs`` here because a project
+    without transit data still produces walkable destinations."""
     produces_feature_types: list[str] = []
     produces_relationship_kinds: list[str] = []
     produces_observation_keys: list[str] = []
@@ -142,6 +149,7 @@ def source_loader(
     transformation_steps: list[str],
     standardized_contract: StandardizedContract,
     upstream_loaders: list[str] | None = None,
+    optional_upstream_loaders: list[str] | None = None,
     produces_feature_types: list[str] | None = None,
     produces_relationship_kinds: list[str] | None = None,
     produces_observation_keys: list[str] | None = None,
@@ -170,6 +178,7 @@ def source_loader(
             transformation_steps=list(transformation_steps),
             standardized_contract=standardized_contract,
             upstream_loaders=list(upstream_loaders or []),
+            optional_upstream_loaders=list(optional_upstream_loaders or []),
             produces_feature_types=list(produces_feature_types or []),
             produces_relationship_kinds=list(produces_relationship_kinds or []),
             produces_observation_keys=list(produces_observation_keys or []),

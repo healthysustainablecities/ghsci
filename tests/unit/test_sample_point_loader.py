@@ -192,7 +192,7 @@ def _make_grid_upstream(num_cells: int = 4) -> LoaderRunResult:
             loader_cls=type("FakeGrid", (), {}),
             spec=LoaderSpec(
                 provider="derived",
-                integration_role="grid_cells",
+                integration_role="raster_grid",
                 transformation_steps=["derive"],
                 standardized_contract="vector_v1",
             ),
@@ -232,7 +232,7 @@ def _make_grid_upstream(num_cells: int = 4) -> LoaderRunResult:
         loader_cls=type("FakeGrid", (), {}),
         spec=LoaderSpec(
             provider="derived",
-            integration_role="grid_cells",
+            integration_role="raster_grid",
             transformation_steps=["derive"],
             standardized_contract="vector_v1",
         ),
@@ -343,7 +343,7 @@ def test_derive_emits_sample_points_at_30m_interval(
         {
             "region": region_upstream,
             "network": network_upstream,
-            "grid_cells": grid_upstream,
+            "raster_grid": grid_upstream,
         },
     )
 
@@ -396,7 +396,7 @@ def test_derive_distributes_points_across_grid_cells(
         {
             "region": region_upstream,
             "network": network_upstream,
-            "grid_cells": grid_upstream,
+            "raster_grid": grid_upstream,
         },
     )
     # All containment edges point at the same parent (cell_0_0).
@@ -431,13 +431,13 @@ def test_derive_raises_when_grid_cells_empty(
         started_at=datetime.now(UTC),
     )
 
-    with pytest.raises(ValueError, match="grid_cells"):
+    with pytest.raises(ValueError, match="raster_grid"):
         SamplePointLoader().derive(
             ctx,
             {
                 "region": region_upstream,
                 "network": network_upstream,
-                "grid_cells": grid_upstream,
+                "raster_grid": grid_upstream,
             },
         )
 
@@ -507,7 +507,7 @@ def test_derive_raises_when_network_artifact_missing(tmp_path: Path) -> None:
             {
                 "region": region_upstream,
                 "network": network_upstream,
-                "grid_cells": grid_upstream,
+                "raster_grid": grid_upstream,
             },
         )
 
@@ -570,7 +570,7 @@ def test_derive_handles_mixed_crs_metric_network_4326_grid(
         loader_cls=type("FakeGrid", (), {}),
         spec=LoaderSpec(
             provider="derived",
-            integration_role="grid_cells",
+            integration_role="raster_grid",
             transformation_steps=["derive"],
             standardized_contract="vector_v1",
         ),
@@ -607,7 +607,7 @@ def test_derive_handles_mixed_crs_metric_network_4326_grid(
         {
             "region": region_upstream,
             "network": network_upstream,
-            "grid_cells": grid_upstream,
+            "raster_grid": grid_upstream,
         },
     )
 

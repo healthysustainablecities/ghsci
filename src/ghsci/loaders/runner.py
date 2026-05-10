@@ -202,7 +202,7 @@ class LoaderRunner:
         # change when any upstream's identity changes.
         upstream_ingestion_run_ids = sorted(
             str(results[role].ingestion_run_id)
-            for role in spec.upstream_loaders
+            for role in (*spec.upstream_loaders, *spec.optional_upstream_loaders)
             if role in results
         )
 
@@ -612,6 +612,13 @@ class LoaderRunner:
         """
         instance = cls()
         upstreams = {role: results[role] for role in spec.upstream_loaders}
+        # Optional upstreams: include the result only if a producing
+        # loader ran in this chain; otherwise leave the key absent so
+        # the consuming derive() can use ``upstreams.get(role) is None``
+        # for the graceful-skip path.
+        for role in spec.optional_upstream_loaders:
+            if role in results:
+                upstreams[role] = results[role]
         std_asset: Any | None = None
         raw_asset: Any | None = None
         if spec.provider == "derived":

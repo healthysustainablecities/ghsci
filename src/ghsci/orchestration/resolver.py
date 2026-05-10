@@ -814,6 +814,25 @@ def resolve_apply_args(
         name="Pedestrian Network",
         geometry_family="polygon",
     )
+    # Feature types for the accessibility chain (M10.7.2). Same
+    # idempotent-upsert posture — they cost nothing to register
+    # unconditionally and the chain wires them in only when OSM is
+    # configured.
+    sample_point_ftype = project_backend.feature_type.upsert_feature_type(
+        type_slug="sample_point",
+        name="Sample Point",
+        geometry_family="point",
+    )
+    poi_ftype = project_backend.feature_type.upsert_feature_type(
+        type_slug="poi",
+        name="Point of Interest",
+        geometry_family="point",
+    )
+    open_space_ftype = project_backend.feature_type.upsert_feature_type(
+        type_slug="open_space",
+        name="Public Open Space",
+        geometry_family="polygon",
+    )
 
     # Bootstrap project-level reference data (Layer A bundled
     # benchmark for sp_walkability_index). Idempotent — same
@@ -1018,6 +1037,69 @@ def resolve_apply_args(
             "feature_type_id": str(network_ftype.id),
         }
     # End M10.7.1 ---------------------------------------------------
+
+    # ---- M10.7.2: SamplePoint + POI + OpenSpace + Accessibility ---
+    # When OSM is configured, also extend the chain with the
+    # accessibility-supporting loaders. AccessibilityLoader's
+    # ``upstream_loaders`` declaration covers Region, Network,
+    # SamplePoint, POI, OpenSpace, GTFS, and grid_cells; the runner's
+    # topological sort orders them correctly. Density emission
+    # (Family 2) is gated on ``target_year`` + ``grid_cells_crs`` —
+    # this slice leaves density disabled because RasterGridLoader's
+    # ``population_total`` observations don't carry a year suffix
+    # yet (separate slice to coordinate).
+    if project_config.sources.osm is not None:
+        from ghsci.loaders.builtins.accessibility import AccessibilityLoader
+        from ghsci.loaders.builtins.open_space import OpenSpaceLoader
+        from ghsci.loaders.builtins.poi import PoiLoader
+        from ghsci.loaders.builtins.sample_point import SamplePointLoader
+
+        accessibility_chain_loaders: list[type] = [
+            SamplePointLoader,
+            PoiLoader,
+            OpenSpaceLoader,
+            AccessibilityLoader,
+        ]
+        accessibility_chain_slots = {
+            "sample_points": "sample_points",
+            "poi": "poi",
+            "open_space": "open_space",
+            "accessibility": "accessibility",
+        }
+
+        for slot in accessibility_chain_slots:
+            src_row = project_backend.source_catalog.register_or_get_source(
+                slot_name=slot,
+                provider="derived",
+                storage_type="vector",
+                # No first-class enum entry for these derived loaders;
+                # they are project-derived chain links downstream of
+                # OSM. Catalog category "custom" is the correct bucket.
+                integration_role="custom",
+                loader=slot,
+                upstream_version="v1",
+                preset_id=None,
+                citation=_CITATION_FALLBACK,
+            )
+            sources_dict[slot] = src_row.id
+
+        loader_classes.extend(accessibility_chain_loaders)
+
+        params_by_role["sample_points"] = {
+            "feature_type_id": str(sample_point_ftype.id),
+            "grid_crs": "EPSG:4326",  # RasterGridLoader stores cells in 4326
+        }
+        params_by_role["poi"] = {"feature_type_id": str(poi_ftype.id)}
+        params_by_role["open_space"] = {"feature_type_id": str(open_space_ftype.id)}
+        params_by_role["accessibility"] = {
+            "poi_crs": "EPSG:4326",
+            "open_space_crs": "EPSG:4326",
+            "gtfs_crs": "EPSG:4326",
+            # target_year + grid_cells_crs intentionally unset — density
+            # emission (Family 2) is a separate slice; this one ships
+            # Family-1 distance observations.
+        }
+    # End M10.7.2 ---------------------------------------------------
 
     return ResolvedApplyArgs(
         loader_classes=loader_classes,
