@@ -169,6 +169,54 @@ def test_family_1_legacy_all_null_column_emits_quality_flag_null() -> None:
         assert r.quality_flag == "null"
 
 
+def test_family_1_legacy_all_inf_column_emits_zeros_not_null() -> None:
+    """Codex M10.6.1 round-2 finding: pandas .isnull() classifies
+    only None/NaN as null; ±Inf is non-null. An all-Inf column
+    represents corrupted distance values, not missing data — must
+    fall through to per-row binary_access_score (which fails closed
+    to 0), NOT the all-null → quality_flag='null' branch.
+
+    Without this distinction, distance-computation corruption
+    (rare but real) would be silently re-classified as missing
+    data, masking the upstream bug.
+    """
+    _all_specs()
+    kernel = indicator_registry.get("sp_access_fresh_food_market_score__legacy")
+    spec = kernel.__indicator_spec__  # type: ignore[attr-defined]
+    params = spec.parameters_model()
+    obs = [
+        _Row(_fid("sp1"), float("inf")),
+        _Row(_fid("sp2"), float("inf")),
+        _Row(_fid("sp3"), float("-inf")),
+    ]
+    rows = list(kernel(None, {"distance_m": obs}, params))
+    # All values must be 0.0 (corruption → fail-closed), NOT None.
+    for r in rows:
+        assert r.value == 0.0
+        assert r.quality_flag == "ok"
+
+
+def test_family_1_legacy_mixed_null_and_inf_emits_per_row_scores() -> None:
+    """A column with mixed None and ±Inf values is non-null overall
+    (per pandas .isnull().all() = False because Inf is non-null),
+    so per-row scoring applies. Each None → 0 (pandas fillna),
+    each Inf → 0 (corruption fail-closed)."""
+    _all_specs()
+    kernel = indicator_registry.get("sp_access_fresh_food_market_score__legacy")
+    spec = kernel.__indicator_spec__  # type: ignore[attr-defined]
+    params = spec.parameters_model()
+    obs = [
+        _Row(_fid("sp1"), None),  # null → 0
+        _Row(_fid("sp2"), float("inf")),  # corruption → 0
+        _Row(_fid("sp3"), 100.0),  # < 500 → 1
+    ]
+    rows = list(kernel(None, {"distance_m": obs}, params))
+    values = [r.value for r in rows]
+    assert values == [0.0, 0.0, 1.0]
+    for r in rows:
+        assert r.quality_flag == "ok"  # NOT 'null' — column is not all-null
+
+
 def test_family_1_legacy_partial_null_column_emits_zero_for_nulls() -> None:
     """When at least one distance is finite, per-row scoring
     applies: None → 0 (matches pandas .fillna(False)), finite

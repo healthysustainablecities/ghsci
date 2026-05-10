@@ -62,11 +62,24 @@ def _binary_score_kernel(
     every downstream aggregation with false zeros.
     """
     obs_list = list(inputs["distance_m"])
-    column_has_any_finite = any(
-        o.value_numeric is not None and math.isfinite(float(o.value_numeric))
-        for o in obs_list
-    )
-    if not column_has_any_finite:
+
+    # Pandas .isnull() classifies only None / NaN as null; ±Inf is
+    # NOT null (those are corrupted-but-present numeric values).
+    # Match that exactly: the all-null branch fires only when every
+    # observation's value_numeric is None or NaN — never for ±Inf
+    # or for negative numbers (those are per-row corruption, handled
+    # by binary_access_score's fail-closed → 0).
+    def _is_pandas_null(v: Any) -> bool:
+        if v is None:
+            return True
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            return True
+        return math.isnan(fv)
+
+    column_is_all_null = all(_is_pandas_null(o.value_numeric) for o in obs_list)
+    if obs_list and column_is_all_null:
         # Legacy: entire distance column is null → emit NaN for
         # every sample point. The IDL requires value=None to carry
         # quality_flag='null'; the worker maps that into the
@@ -78,9 +91,12 @@ def _binary_score_kernel(
                 quality_flag="null",
             )
         return
-    # At least one finite distance exists in the column → per-row
-    # legacy scoring (None still becomes 0 via binary_access_score,
-    # matching pandas .fillna(False)).
+    # At least one observation is non-null (finite OR ±Inf — pandas
+    # treats both as non-null). Per-row legacy scoring applies:
+    # None / NaN still become 0 (matches .fillna(False)). ±Inf and
+    # negative numbers become 0 via binary_access_score's
+    # fail-closed corruption guard — surfacing 0 access rather than
+    # masking the corruption as missing data.
     for obs in obs_list:
         score = binary_access_score(
             obs.value_numeric,
