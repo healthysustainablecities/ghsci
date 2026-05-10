@@ -172,14 +172,20 @@ def test_family_5_kernel_emits_population_weighted_mean() -> None:
 # ---- contract checks -----------------------------------------------
 
 
-def test_family_5_pins_population_year_2020_in_input_declaration() -> None:
-    """Family 5 v1 weights by population_total_2020 only — multi-year
-    weighting is a v2 item (the worker would need to derive
-    attribute_keys from runtime params, which is not implemented).
-    Exposing a misleading population_year parameter would let
-    operators believe they were changing the weight year while the
-    catalog input declaration still pinned 2020. Verify the catalog
-    declaration is the only year reference."""
+def test_family_5_uses_year_agnostic_population_attribute_key() -> None:
+    """Family 5 reads the year-agnostic ``population_total``
+    attribute_key — matching ``GhsPopLoader.produces_observation_keys``.
+
+    Year provenance lives on ``data_source.upstream_version`` (the
+    GHS-POP year per the loader's parameter), not in the
+    attribute_key. This keeps the catalog declaration's static
+    contract aligned with the loader's static declared output, so
+    the resolver's feasibility filter recognises Family 5 as
+    schedulable when GhsPopLoader is in the apply chain.
+
+    No parameters_model: a misleading ``population_year`` knob
+    would let operators believe they were changing the weight year
+    when the catalog declaration is the binding contract."""
     _all_specs()
     for slug in (
         "pop_pct_access_500m_fresh_food_market_score",
@@ -193,7 +199,11 @@ def test_family_5_pins_population_year_2020_in_input_declaration() -> None:
             f"{slug}: should not declare parameters until multi-year "
             "input attribute_keys are supported"
         )
-        assert spec.inputs["cell_population"].attribute_key == "population_total_2020"
+        assert spec.inputs["cell_population"].attribute_key == "population_total", (
+            f"{slug}: cell_population.attribute_key must match "
+            "GhsPopLoader.produces_observation_keys; year-suffixed "
+            "keys break the resolver feasibility filter."
+        )
 
 
 def test_family_4_5_implementation_refs_are_importable() -> None:
