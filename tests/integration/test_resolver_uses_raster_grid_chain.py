@@ -1,0 +1,228 @@
+"""M10.6.4 task #124 — orchestrator-level parity for the new
+RasterGridLoader population chain.
+
+Per Codex finding #1: the previous Las Palmas e2e parity probe
+called RasterGridLoader.derive() directly, bypassing the
+orchestration resolver. Without this test, the production apply
+path (which goes through ``resolve_apply_args``) could continue
+using the old [RegionLoader, GridLoader, GhsPopLoader] chain
+silently and the parity probe would still pass.
+
+This test asserts:
+
+1. ``resolve_apply_args`` returns ``loader_classes == [RegionLoader,
+   RasterGridLoader]`` exactly. No GridLoader, no GhsPopLoader.
+2. ``sources`` keys are exactly ``{"region", "raster_grid"}`` —
+   no ``"grid_cells"`` slot, no ``"population"`` slot in the new
+   chain.
+3. ``params_by_role["raster_grid"]`` carries the population
+   ``source_path`` and the registered ``feature_type_id`` for
+   ``grid_cell``.
+4. End-to-end ``LoaderRunner.run`` against a synthetic raster
+   produces region + grid_cell features + population observations
+   on a real backend.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import numpy as np
+import pytest
+import rasterio
+from rasterio.transform import from_origin
+
+from ghsci.indicators import indicator_registry
+from ghsci.loaders import LoaderRunner, loader_registry
+from ghsci.loaders.builtins.raster_grid import RasterGridLoader
+from ghsci.loaders.builtins.region import RegionLoader
+from ghsci.orchestration import resolve_apply_args
+from ghsci.settings import (
+    CountryReference,
+    CRSReference,
+    ProjectConfig,
+    ProjectSources,
+    RegionFromBounds,
+    SourceSelection,
+)
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
+
+
+@pytest.fixture
+def project_backend(
+    tmp_path: Path,
+) -> Iterator[tuple[Any, Any, ProjectId, ConfigSnapshotId]]:
+    """Memory backend for fast resolver-shape assertions."""
+    from ghsci.storage.memory import MemoryBackend
+
+    project_id = ProjectId(uuid4())
+    snapshot_id = ConfigSnapshotId(uuid4())
+    backend = MemoryBackend()
+    pb = backend.open_project_backend(project_id)
+    pb.indicator_catalog.sync(indicator_registry.to_manifest())
+    yield backend, pb, project_id, snapshot_id
+
+
+def _make_synthetic_cog(path: Path) -> None:
+    """Tiny GeoTIFF whose bounds intersect the (0, 0, 0.5, 0.5) bbox
+    used in the test config. Synthetic — passes rio_cogeo.cog_validate
+    on default-strict because the image is small and well-formed."""
+    transform = from_origin(0.0, 0.5, 0.05, 0.05)  # ~5.5km pixels at equator
+    profile = {
+        "driver": "GTiff",
+        "height": 10,
+        "width": 10,
+        "count": 1,
+        "dtype": "float32",
+        "crs": "EPSG:4326",
+        "transform": transform,
+    }
+    pixels = (np.arange(100, dtype="float32") + 1.0).reshape(10, 10)
+    with rasterio.open(path, "w", **profile) as dst:
+        dst.write(pixels, 1)
+
+
+def _project_config(raster_path: Path) -> ProjectConfig:
+    return ProjectConfig(
+        name="test-las-palmas-via-resolver",
+        codename="test",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="ES"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",  # legacy slot name; resolver maps it
+                preset="ghs_pop_2023a",
+                params={
+                    "source_path": str(raster_path),
+                    "attribute_key": "population_total",
+                    "unit": "people",
+                    "validate_as_cog": False,  # synthetic raster; skip COG check
+                },
+            ),
+        ),
+    )
+
+
+@pytest.mark.integration
+def test_resolved_chain_is_exactly_region_then_raster_grid(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """Codex finding #1: the resolver must return the new chain
+    [RegionLoader, RasterGridLoader] — no GridLoader, no GhsPopLoader.
+
+    Catches the regression where someone migrates RasterGridLoader
+    in but forgets to remove the legacy chain from the resolver.
+    """
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    cfg = _project_config(raster)
+
+    args = resolve_apply_args(cfg, pb)
+
+    assert args.loader_classes == [RegionLoader, RasterGridLoader], (
+        f"resolver returned {[c.__name__ for c in args.loader_classes]}; "
+        "expected [RegionLoader, RasterGridLoader] — Codex M10.6.4 finding #1"
+    )
+
+
+@pytest.mark.integration
+def test_resolved_sources_keys_are_region_and_raster_grid(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """The ``sources`` mapping must use the new integration_role
+    keys: ``region`` and ``raster_grid``. No ``grid_cells``, no
+    ``population`` slot in the new chain."""
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    cfg = _project_config(raster)
+
+    args = resolve_apply_args(cfg, pb)
+
+    assert set(args.sources.keys()) == {"region", "raster_grid"}, (
+        f'sources keys {set(args.sources.keys())!r} != {{"region", "raster_grid"}}'
+    )
+    assert set(args.params_by_role.keys()) == {"region", "raster_grid"}, (
+        f"params_by_role keys {set(args.params_by_role.keys())!r} != "
+        '{"region", "raster_grid"}'
+    )
+
+
+@pytest.mark.integration
+def test_resolved_raster_grid_params_carry_source_path(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """The raster_grid params must include source_path (from the
+    project config's population source) and feature_type_id (from
+    the registered grid_cell feature type)."""
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    cfg = _project_config(raster)
+
+    args = resolve_apply_args(cfg, pb)
+    rg_params = args.params_by_role["raster_grid"]
+
+    assert rg_params["source_path"] == str(raster)
+    assert "feature_type_id" in rg_params
+    # Must NOT carry the legacy GridLoader knob.
+    assert "cell_size_deg" not in rg_params
+
+
+@pytest.mark.integration
+def test_full_apply_via_resolver_writes_population_observations(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """End-to-end: resolve → run loader chain via LoaderRunner →
+    verify region feature + grid_cell features + per-pixel
+    population observations land on the backend.
+
+    This is the production-path validation Codex specifically
+    asked for — the prior parity probe bypassed the resolver."""
+    _backend, pb, project_id, snapshot_id = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    cfg = _project_config(raster)
+
+    args = resolve_apply_args(cfg, pb)
+    runner = LoaderRunner(
+        project_backend=pb,
+        project_id=project_id,
+        config_snapshot_id=snapshot_id,
+        orchestrator_run_id=RunId(uuid4()),
+        scratch_dir=tmp_path / "scratch",
+        registry=loader_registry,
+    )
+    runner.run(
+        args.loader_classes,
+        sources=args.sources,
+        params_by_role=args.params_by_role,
+    )
+
+    # Region feature exists.
+    region_feats = pb.feature.list_current_features(feature_type_slug="region")
+    assert len(region_feats) == 1
+
+    # Grid cells exist (one per raster pixel inside region; raster
+    # is 10×10 = 100 pixels, all inside the (0,0)→(0.5,0.5) bbox).
+    grid_feats = pb.feature.list_current_features(feature_type_slug="grid_cell")
+    assert len(grid_feats) > 0, "RasterGridLoader emitted no grid_cell features"
+
+    # Population observations exist (one per grid cell) under the
+    # configured attribute_key.
+    obs = pb.observation.list_current_observations(
+        attribute_key="population_total",
+        feature_type_slug="grid_cell",
+    )
+    assert len(obs) > 0, (
+        "RasterGridLoader did not emit population_total observations "
+        "through the orchestrator-resolved chain"
+    )
+    # Sanity: roughly one obs per cell.
+    assert len(obs) >= len(grid_feats) // 2

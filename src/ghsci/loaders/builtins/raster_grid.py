@@ -139,6 +139,23 @@ class RasterGridLoaderParams(BaseModel):
     ``pop_est = round(raw_pixel_value)`` convention before the
     threshold filter)."""
 
+    validate_as_cog: bool = True
+    """When ``True`` (default), validate the source raster is a
+    well-formed Cloud-Optimized GeoTIFF (COG) before reading
+    pixels. Catches non-COG inputs at apply-time rather than at
+    runtime — non-COG rasters may be readable but lose the
+    overview / tiled-read performance the rest of the pipeline
+    assumes for large inputs.
+
+    Set ``False`` for casual / dev workflows where the source
+    isn't a production COG (e.g., synthetic test fixtures, ad-hoc
+    GeoTIFFs from external pipelines). Always ``True`` for
+    production population-grade rasters.
+
+    Implementation: rio-cogeo's ``cog_validate`` (strict=False
+    by default — issues warnings rather than rejecting older COG
+    profiles)."""
+
     @model_validator(mode="after")
     def _validate_band_and_threshold(self) -> RasterGridLoaderParams:
         if self.band < 1:
@@ -186,11 +203,67 @@ class RasterGridLoader:
     ``grid_cell`` features + per-pixel observations. Modern raster-
     native pattern: cells ARE pixels."""
 
+    @classmethod
+    def source_fingerprint(cls, params: dict[str, Any]) -> str:
+        """SHA-256 fingerprint of the raster bytes — extends the
+        ingestion idempotency key with content identity so that
+        re-applies cannot reuse a stale ingestion_run when the
+        underlying raster file's bytes changed at the same path.
+
+        **Contract**: external-content loaders MUST return a non-
+        ``None`` hash; missing files raise ``FileNotFoundError``
+        so the apply fails loud rather than silently rewriting
+        canonical rows under the prior run's lineage. Mirrors the
+        contract enforced for GhsPopLoader (Codex M6 review #3 +
+        M10.6.4 review finding #2).
+
+        Single-file only — multi-tile mosaicking is GhsPopLoader's
+        territory; a future RasterGridLoader extension can add
+        tile-set fingerprinting if needed.
+        """
+        import hashlib
+        from pathlib import Path as _Path
+
+        try:
+            source_path = params["source_path"]
+        except KeyError as exc:
+            raise KeyError(
+                "RasterGridLoader.source_fingerprint: params missing "
+                "'source_path'; the runner requires a content fingerprint "
+                "for every external loader to gate ingestion-run reuse "
+                "safely."
+            ) from exc
+        src = _Path(source_path)
+        if not src.exists():
+            raise FileNotFoundError(
+                f"RasterGridLoader.source_fingerprint: source_path {src!s} "
+                "does not exist; cannot compute the content fingerprint "
+                "that gates safe ingestion-run reuse. Fix the path or "
+                "remove the prior succeeded ingestion_run before retrying."
+            )
+        if not src.is_file():
+            raise ValueError(
+                f"RasterGridLoader.source_fingerprint: source_path {src!s} "
+                "is not a file. Multi-tile rasters are not yet supported "
+                "by RasterGridLoader; use a single GeoTIFF (consider "
+                "GhsPopLoader's mosaic feature for multi-tile inputs)."
+            )
+        # Stream-hash to support large rasters without loading the
+        # whole file into memory.
+        h = hashlib.sha256()
+        with src.open("rb") as f:
+            for chunk in iter(lambda: f.read(8192 * 16), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
         params = RasterGridLoaderParams.model_validate(ctx.params)
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
+
+        if params.validate_as_cog:
+            self._validate_cog(params.source_path)
 
         region_result: LoaderRunResult = upstreams["region"]
         region_feature = self._pick_region(region_result, params.region_record_ref)
@@ -207,6 +280,27 @@ class RasterGridLoader:
             observations=observations,
             relationships=relationships,
         )
+
+    @staticmethod
+    def _validate_cog(source_path: str) -> None:
+        """Validate the source is a well-formed COG via rio-cogeo's
+        ``cog_validate``. Fails apply-time on non-COG inputs so
+        downstream readers don't pay the slow-read tax.
+
+        Strict=False (default): tolerates older COG profiles that
+        emit warnings but are still readable. The runner re-raises
+        as a user-visible error so the failure surfaces at apply
+        rather than at first pixel-read."""
+        from rio_cogeo.cogeo import cog_validate
+
+        is_valid, errors, _warnings = cog_validate(source_path, quiet=True)
+        if not is_valid:
+            raise ValueError(
+                f"RasterGridLoader: source_path {source_path!r} is not a "
+                f"valid Cloud-Optimized GeoTIFF. Validator errors: "
+                f"{errors!r}. Set validate_as_cog=False to bypass this "
+                "check (only safe for casual / dev workflows)."
+            )
 
     @staticmethod
     def _pick_region(region_result: LoaderRunResult, record_ref: str) -> Any:
@@ -279,6 +373,14 @@ class RasterGridLoader:
             px_size_y = abs(window_transform.e)
             origin_x = window_transform.c
             origin_y = window_transform.f
+            # row/col offsets so we can convert window-local indices
+            # back to raster-global coordinates. Required for stable
+            # deterministic feature IDs across runs with different
+            # region windows over the same raster — without this, the
+            # same physical pixel gets a new UUID5 every time the
+            # region polygon shifts. Codex M10.6.4 finding #3.
+            row_off = int(window.row_off)
+            col_off = int(window.col_off)
 
             for r in range(band_data.shape[0]):
                 for c in range(band_data.shape[1]):
@@ -325,7 +427,12 @@ class RasterGridLoader:
                         continue
 
                     pixel_4326 = sops.transform(to_4326, pixel_raster)
-                    record_ref = f"px_{r}_{c}"
+                    # Raster-global pixel coordinates (NOT window-
+                    # local). Stable across runs irrespective of
+                    # which sub-window the loader chose to read.
+                    row_global = row_off + r
+                    col_global = col_off + c
+                    record_ref = f"px_{row_global}_{col_global}"
                     cell_id = FeatureId(
                         uuid5(
                             NAMESPACE_DNS,
@@ -345,8 +452,8 @@ class RasterGridLoader:
                             .upper(),
                             source_record_ref=record_ref,
                             attributes_json={
-                                "row": r,
-                                "col": c,
+                                "row": row_global,
+                                "col": col_global,
                                 "area_intersection_pct": area_pct,
                             },
                             valid_from=ctx.started_at,
@@ -365,8 +472,8 @@ class RasterGridLoader:
                             lineage_json={
                                 "source_raster_path": params.source_path,
                                 "band": params.band,
-                                "row": r,
-                                "col": c,
+                                "row": row_global,
+                                "col": col_global,
                                 "raster_crs": str(raster_crs),
                             },
                         )
