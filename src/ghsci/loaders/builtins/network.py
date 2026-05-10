@@ -41,6 +41,59 @@ if a need surfaces.
 single-machine v1" posture (``16_SECURITY_AND_DEPLOYMENT.md``).
 The graph lives on disk; routing happens in-process via NetworkX
 or rustworkx (M7 dep already vendored).
+
+**Configurable pipeline.** The graph is built as an ordered
+sequence of steps; every step is gated on a parameter so a
+``ProjectConfig`` can mix-and-match them per indicator family.
+Steps run only if their gate is enabled:
+
+  1. **Read PBF** → pyrosm (current; only reader implemented in
+     v1) extracts ``(nodes_gdf, edges_gdf)`` filtered by
+     ``network_type``.
+  2. **Adapt to osmnx contract** (``_prepare_for_osmnx``):
+     normalise pyrosm's column names + index shape; drop dangling
+     edges whose endpoints fell outside the bbox clip. Always
+     runs — pyrosm output is not directly osmnx-compatible.
+  3. **Build NetworkX graph** (``ox.graph_from_gdfs``). Always
+     runs.
+  4. **Simplify** (``ox.simplify_graph``) — gated on
+     ``apply_osmnx_simplify`` (default ``False``). Collapses
+     degree-2 chain nodes (shape vertices along straight street
+     segments) into edge geometry. Use for legacy-equivalent
+     graphs and topology-only indicators.
+  5. **Largest-component prune** — gated on ``retain_all=False``
+     (default). Drop everything except the largest weakly-
+     connected component.
+  6. **Component-size threshold prune** — gated on
+     ``connection_threshold`` (default ``None``). Drop components
+     smaller than the threshold.
+  7. **Project to metric CRS** (``ox.project_graph``). Always
+     runs (consolidate + length-based metrics need metres).
+  8. **Consolidate intersections** (``ox.consolidate_intersections``)
+     — gated on ``intersection_tolerance_m`` (default ``10.0``;
+     set ``None`` to skip). Merge nodes within the tolerance.
+
+This composition lets a project define one NetworkLoader source
+for legacy-parity slugs (e.g., ``apply_osmnx_simplify=True``,
+``intersection_tolerance_m=None``) and another for modern slugs
+(e.g., ``apply_osmnx_simplify=False``, ``intersection_tolerance_m=12``)
+in the same ``ProjectConfig``. Both run on the same input PBF;
+each indicator binds to whichever source matches its
+expectations.
+
+**Configuration recipes** (M10.6.4 measured on Las Palmas; legacy
+target = 14,617 nodes / 20,739 edges):
+
+| Recipe | Knobs | Result |
+|---|---|---|
+| Modern (current default) | ``apply_osmnx_simplify=False``, ``intersection_tolerance_m=12`` | 15,965 / 19,954 (Δ +9.2% / -3.8%) |
+| Legacy-leaning A | ``apply_osmnx_simplify=True``, ``intersection_tolerance_m=None`` | 13,418 / 18,706 (Δ -8.2% / -9.8%) |
+| Topology-only | ``apply_osmnx_simplify=True``, ``intersection_tolerance_m=10`` | 9,781 / 14,689 (overshoots) |
+
+None hit sub-1% from a single PBF read alone — the residual gap
+is a pyrosm-vs-osmium *reader* difference (pyrosm includes nodes
+osmium discards). Closing it would require a second reader
+behind a future ``pbf_reader`` knob; deferred.
 """
 
 from __future__ import annotations
@@ -119,6 +172,47 @@ class NetworkLoaderParams(BaseModel):
     high-latitude or polar regions should override with a local
     UTM zone. Required to be metric — consolidate_intersections
     + edge-length-based indicators all assume metres."""
+
+    apply_osmnx_simplify: bool = False
+    """If ``True``, run ``osmnx.simplify_graph`` after
+    ``graph_from_gdfs`` and before ``consolidate_intersections`` /
+    ``project_graph``. Collapses degree-2 chain nodes (shape
+    vertices along straight street segments) into edge geometry.
+
+    Composable with every other graph-construction knob on this
+    model (``intersection_tolerance_m``, ``retain_all``,
+    ``connection_threshold``, ``target_crs``) — boolean rather
+    than enum so future tunables can be combined freely.
+
+    When to enable:
+
+    - **Reproducing legacy v0 numbers**: legacy's osmium → osmnx
+      pipeline simplified by default. Combine with
+      ``intersection_tolerance_m`` matching the legacy YAML
+      (typically 10–12 m). M10.6.4 measured impact on Las Palmas:
+      pyrosm (no simplify) yields 15,965 nodes / 19,954 edges;
+      pyrosm + osmnx_simplify yields fewer of both — see the
+      parity tests for the current numbers and the parity plan
+      for tuning notes.
+
+    - **Edge-length-based metrics that need topology-only edges**:
+      walkability / route-density indicators that count
+      "intersections per km" want each *logical* street to be a
+      single edge, not N micro-segments at every shape vertex.
+
+    When to leave ``False`` (default):
+
+    - **Preserving raw OSM topology** for indicators that operate
+      on shape-vertex geometry (e.g. visual map rendering,
+      route-fidelity simulations).
+    - **Modern v2 indicators** that have been calibrated against
+      the un-simplified pyrosm graph.
+
+    The choice is per-loader-run, not global; a project can run
+    one NetworkLoader configuration for legacy slugs and another
+    for modern slugs by parameterizing two separate sources in
+    its ``ProjectConfig``.
+    """
 
     @model_validator(mode="after")
     def _consistent_consolidation(self) -> NetworkLoaderParams:
@@ -400,6 +494,14 @@ class NetworkLoader:
         # any pedestrian streets".
         if graph.number_of_nodes() == 0:
             return graph
+
+        if params.apply_osmnx_simplify:
+            # Collapse degree-2 chain nodes (shape vertices along
+            # straight street segments) into edge geometry, mirroring
+            # the legacy v0 osmium → osmnx pipeline. Raw pyrosm
+            # output carries every non-orphan node; simplified
+            # graphs only carry true intersection nodes.
+            graph = ox.simplify_graph(graph)
 
         if not params.retain_all:
             # Keep only the largest weakly-connected component.
