@@ -5,8 +5,9 @@ indicator reads TWO ``grouped_by="region"`` inputs:
 
 1. ``cell_value`` — the upstream Family-4 (or Family-2-gc) grid-cell
    indicator's results, grouped to region.
-2. ``cell_population`` — the per-grid_cell ``population_total_2020``
-   observation, grouped to region.
+2. ``cell_population`` — the per-grid_cell ``population_total``
+   observation, grouped to region. This is the same observation
+   key ``GhsPopLoader.produces_observation_keys`` declares.
 
 The worker resolves each grouping independently (direct parent
 relationship, depth=1: ``grid_cell.parent_type_slug='region'``);
@@ -14,14 +15,14 @@ the kernel zips the two ``dict[region_id, list[Row]]`` shapes by
 ``feature_id`` (grid_cell id) and emits the population-weighted
 mean per region.
 
-**Population year.** v1 weighting uses ``population_total_2020``
-(matching GhsPopLoader's default bundled raster). Multi-year
-weighting is a v2 item: the worker would need dynamic attribute
-keys that flow from a resolved parameter into the input
-declaration, which is not implemented. Until then, exposing a
-``population_year`` parameter would be misleading — the kernel
-would still read the catalog-declared 2020 attribute regardless
-of the override. So no parameters model on Family 5 indicators.
+**Population year.** Year provenance lives on the data_source row
+(``data_source.upstream_version`` carries the GHS-POP year per
+``GhsPopLoader``'s ``upstream_version`` parameter). The
+attribute_key stays year-agnostic so the catalog declaration
+matches the loader's static contract; multi-year scenarios
+materialize as multiple data_source rows with distinct
+upstream_versions, all writing under the same attribute key with
+the appropriate ingestion_run_id lineage.
 """
 
 from __future__ import annotations
@@ -53,10 +54,11 @@ def _city_weighted_mean_kernel(
     )
 
 
-# Catalog v1 weights by population_total_2020. The literal 2020
-# matches the bundled GHSPOP year. A multi-year story is deferred
-# to v2; see module docstring.
-_POPULATION_WEIGHT_ATTRIBUTE_KEY = "population_total_2020"
+# Catalog v1 weights by ``population_total`` — the year-agnostic
+# observation key that ``GhsPopLoader.produces_observation_keys``
+# declares. Year provenance lives on ``data_source.upstream_version``;
+# see module docstring.
+_POPULATION_WEIGHT_ATTRIBUTE_KEY = "population_total"
 
 
 # (slug, name, upstream_indicator_slug, value_unit)

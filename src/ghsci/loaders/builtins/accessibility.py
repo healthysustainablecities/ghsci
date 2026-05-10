@@ -308,6 +308,26 @@ class AccessibilityExpectations(ExpectationSet):
     standardized_contract="vector_v1",
     parameters=AccessibilityLoaderParams,
     expectation_set=AccessibilityExpectations,
+    # Per ``LoaderSpec.produces_observation_keys``: the static
+    # declaration of every attribute_key this loader writes. The
+    # 8 distance keys are the ``DESTINATION_CATEGORIES`` slugs (kept
+    # in lockstep with the table above); the 2 density keys assume
+    # the default ``density_buffer_m=1000`` (Family 2's catalog
+    # contract). Operators who override the buffer get an
+    # observation under a different key — schedulable feasibility
+    # then naturally excludes Family 2 from that override scenario.
+    produces_observation_keys=[
+        "distance_to_nearest_fresh_food_market_m",
+        "distance_to_nearest_convenience_m",
+        "distance_to_nearest_public_transport_osm_m",
+        "distance_to_nearest_public_open_space_any_m",
+        "distance_to_nearest_public_open_space_large_m",
+        "distance_to_nearest_pt_stop_m",
+        "distance_to_nearest_pt_stop_with_headway_le_30min_m",
+        "distance_to_nearest_pt_stop_with_headway_le_20min_m",
+        "population_within_1000m_network_per_sqkm",
+        "intersection_density_within_1000m_network_per_sqkm",
+    ],
 )
 class AccessibilityLoader:
     """Computes per-sample-point distance to nearest destination
