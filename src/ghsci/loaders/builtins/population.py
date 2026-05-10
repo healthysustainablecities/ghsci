@@ -36,7 +36,7 @@ import csv
 import hashlib
 import shutil
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, model_validator
@@ -93,6 +93,27 @@ class GhsPopLoaderParams(BaseModel):
     rare case where the file is malformed (e.g. legacy GHS-POP
     R2019 tiles with missing nodata metadata). exactextract
     natively skips nodata pixels."""
+
+    aggregation_method: Literal["exactextract_sum", "centroid_sample"] = (
+        "exactextract_sum"
+    )
+    """Raster→cell aggregation strategy.
+
+    - ``"exactextract_sum"`` (default, recommended): area-weighted
+      sum across pixel/cell intersection. The geospatial standard
+      for accurate raster-vector aggregation per
+      ``05_DATA_PIPELINE.md``. Use for new analyses.
+    - ``"centroid_sample"``: read the raster pixel value at each
+      cell's centroid, round to int. Reproduces legacy v0 GHS-POP
+      handling exactly (M10.6.4 parity finding: 96.3% of cells
+      match legacy's published ``pop_est`` to the integer). Use
+      when reproducing legacy v0 numbers is the goal — typically
+      via the population loader's ``__legacy`` indicator chain.
+
+    The two methods diverge by ~6% on Las Palmas (Δ +6.4% with
+    exactextract). The divergence is structural, not a bug — they
+    answer different questions about the cell/raster relationship.
+    """
 
     @model_validator(mode="after")
     def _supported_format(self) -> GhsPopLoaderParams:
@@ -769,6 +790,19 @@ class GhsPopLoader:
         grid_result: LoaderRunResult,
         params: GhsPopLoaderParams,
     ) -> CuratedWriteBatch:
+        """Aggregate the standardized raster onto grid cells using
+        the configured ``aggregation_method``."""
+        if params.aggregation_method == "centroid_sample":
+            return self._curated_from_raster_centroid(ctx, std, grid_result, params)
+        return self._curated_from_raster_exactextract(ctx, std, grid_result, params)
+
+    def _curated_from_raster_exactextract(
+        self,
+        ctx: LoaderContext,
+        std: StandardizedAsset,
+        grid_result: LoaderRunResult,
+        params: GhsPopLoaderParams,
+    ) -> CuratedWriteBatch:
         """Run exactextract ``sum`` zonal stats per grid cell.
 
         Per ``05_DATA_PIPELINE.md`` "Tooling": exactextract gives
@@ -892,6 +926,125 @@ class GhsPopLoader:
         # loud here. The empty-observations case is caught by the
         # runner's expected_min_observations gate; this complements
         # it for non-empty-but-zero-sum runs.
+        if observations:
+            min_total = self._expected_min_total_population()
+            if total_population <= min_total:
+                from ghsci.storage.errors import ExpectationSuiteFailed
+
+                raise ExpectationSuiteFailed(
+                    f"GhsPopLoader: total population aggregate "
+                    f"{total_population!r} <= expected_min_total_population "
+                    f"{min_total!r}; refusing to commit a run with "
+                    "non-positive aggregate (likely corrupted source).",
+                    context={
+                        "error_code": "value_out_of_range",
+                        "total_population": total_population,
+                        "expected_min_total_population": min_total,
+                        "observation_count": len(observations),
+                        "ingestion_run_id": str(ctx.ingestion_run_id),
+                    },
+                )
+
+        return CuratedWriteBatch(observations=observations)
+
+    def _curated_from_raster_centroid(
+        self,
+        ctx: LoaderContext,
+        std: StandardizedAsset,
+        grid_result: LoaderRunResult,
+        params: GhsPopLoaderParams,
+    ) -> CuratedWriteBatch:
+        """Sample the raster at each cell's centroid (legacy v0
+        method). Cell value = nearest-pixel raster value at the
+        centroid coordinate, rounded to the nearest integer.
+
+        Reproduces legacy v0's ``pop_est`` derivation (M10.6.4
+        parity finding: 96.3% of cells match legacy exactly).
+
+        NoData policy: a cell whose centroid lands on a pixel
+        with the raster's nodata value (or a negative sentinel)
+        produces NO observation row — same contract as the
+        exactextract path. Cells whose centroid falls outside the
+        raster footprint are also skipped.
+        """
+        import geopandas as gpd
+        import numpy as np
+        import rasterio
+        import shapely.wkb
+
+        cells = list(grid_result.applied["features"])
+        if not cells:
+            return CuratedWriteBatch(observations=[])
+
+        raster_crs_str = std.metadata_json.get("crs")
+        if raster_crs_str is None:
+            raise ValueError(
+                "GhsPopLoader._curated_from_raster_centroid: standardized "
+                "COG has no CRS metadata; cannot project cell centroids "
+                "for sampling. Re-fetch the source raster."
+            )
+
+        geoms_4326 = [
+            shapely.wkb.loads(bytes.fromhex(c.geometry_wkb_hex)) for c in cells
+        ]
+        gdf = gpd.GeoDataFrame(
+            {"_cell_index": list(range(len(cells)))},
+            geometry=geoms_4326,
+            crs="EPSG:4326",
+        )
+        if not _crs_equals(str(gdf.crs), raster_crs_str):
+            gdf = gdf.to_crs(raster_crs_str)
+
+        observations: list[ObservationWrite] = []
+        total_population = 0.0
+        with rasterio.open(std.path) as ds:
+            if not 1 <= params.raster_band <= ds.count:
+                raise ValueError(
+                    f"GhsPopLoader: raster_band={params.raster_band} is "
+                    f"out of range for {std.path!s} (band_count={ds.count})."
+                )
+            nodata = (
+                params.raster_nodata if params.raster_nodata is not None else ds.nodata
+            )
+            coords = [(p.x, p.y) for p in gdf.geometry.centroid]
+            samples = np.array(
+                [s[params.raster_band - 1] for s in ds.sample(coords)],
+                dtype=float,
+            )
+
+        for cell, raw in zip(cells, samples, strict=True):
+            # NoData: configured sentinel (NaN-safe), negative values
+            # (defensive — legacy GHS-POP tiles use -200 as nodata),
+            # or NaN. Skip these cells entirely (no observation row),
+            # matching the exactextract path's all-nodata semantics.
+            if np.isnan(raw):
+                continue
+            if nodata is not None and raw == nodata:
+                continue
+            if raw < 0:
+                continue
+            value = float(round(raw))
+            total_population += value
+            observations.append(
+                ObservationWrite(
+                    feature_id=cell.id,
+                    source_id=ctx.source_id,
+                    ingestion_run_id=ctx.ingestion_run_id,
+                    attribute_key=params.attribute_key,
+                    value_type="numeric",
+                    value_numeric=value,
+                    unit=params.unit,
+                    valid_from=ctx.started_at,
+                    lineage_json={
+                        "raw_sha256": std.metadata_json.get("raw_sha256"),
+                        "standardize": "rio_cogeo_v1",
+                        "stats_method": "rasterio:centroid_sample",
+                        "raster_crs": raster_crs_str,
+                        "raster_band": params.raster_band,
+                    },
+                )
+            )
+
         if observations:
             min_total = self._expected_min_total_population()
             if total_population <= min_total:
