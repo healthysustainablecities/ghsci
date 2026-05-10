@@ -41,6 +41,40 @@ from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 
 
+class UrbanClipSpec(BaseModel):
+    """Optional urban-region polygon used to clip the base bbox.
+
+    Reproduces legacy v0's ``urban_intersection: true`` YAML flag:
+    the study region becomes the **intersection** of the base
+    region (bbox) and an urban-centre polygon (typically from the
+    GHS Urban Centres Database). For Las Palmas this drops the
+    rural periphery and shifts region-level population from the
+    full-municipal ~401,346 to the urban ~333,051.
+
+    Three forms supported:
+
+    - ``polygon_path``: file path to a GeoJSON / GeoPackage /
+      Shapefile readable by geopandas. Required.
+    - ``layer``: optional layer name (only meaningful for
+      multi-layer formats like GeoPackage; ignored for single-
+      layer formats).
+    - ``where``: optional pandas-style query string applied to
+      the loaded GeoDataFrame to filter to a single urban centre
+      (e.g., ``"UC_NM_MN.str.contains('Las Palmas', na=False)"``
+      mirroring legacy YAML's ``urban_query``).
+
+    All surviving rows are unioned into a single (Multi)Polygon,
+    reprojected to EPSG:4326 if needed, and intersected with the
+    base bbox.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    polygon_path: str
+    layer: str | None = None
+    where: str | None = None
+
+
 class RegionLoaderParams(BaseModel):
     """Validated input for ``RegionLoader``.
 
@@ -72,6 +106,16 @@ class RegionLoaderParams(BaseModel):
     """Stable upstream key. v1 always uses ``project_region`` since
     a project has one region; if multi-region projects land later,
     this becomes a per-region slug."""
+
+    urban_clip: UrbanClipSpec | None = None
+    """When set, intersect the base bbox with the urban polygon read
+    from the spec. Reproduces legacy v0's ``urban_intersection: true``
+    YAML flag — required for Las Palmas-style legacy parity (otherwise
+    the region includes ~20% rural area not in the legacy reference).
+
+    Default ``None`` means "use the bbox as-is" (modern v2 default).
+    Operators reproducing legacy v0 numbers should set this; modern
+    analyses can leave it unset."""
 
     @model_validator(mode="after")
     def _supported_kind(self) -> RegionLoaderParams:
@@ -132,6 +176,27 @@ class RegionLoader:
         params = RegionLoaderParams.model_validate(ctx.params)
 
         polygon = shapely.geometry.box(*params.bbox)
+        attrs: dict[str, Any] = {
+            "bbox": list(params.bbox),
+            "crs": params.crs,
+        }
+        if params.urban_clip is not None:
+            polygon = self._intersect_with_urban_clip(polygon, params.urban_clip)
+            if polygon.is_empty:
+                # Fail loud — empty intersection is almost always a
+                # mis-configured `where` filter or wrong polygon file.
+                raise ValueError(
+                    "RegionLoader: urban-clip intersection is empty. "
+                    f"Check that {params.urban_clip.polygon_path!r} actually "
+                    f"intersects the base bbox {params.bbox} (and that any "
+                    f"`where` filter {params.urban_clip.where!r} is correct)."
+                )
+            attrs["urban_clip_polygon_path"] = params.urban_clip.polygon_path
+            if params.urban_clip.layer is not None:
+                attrs["urban_clip_layer"] = params.urban_clip.layer
+            if params.urban_clip.where is not None:
+                attrs["urban_clip_where"] = params.urban_clip.where
+
         wkb_hex = shapely.wkb.dumps(polygon).hex().upper()
 
         feature = FeatureWrite(
@@ -141,10 +206,7 @@ class RegionLoader:
             ingestion_run_id=ctx.ingestion_run_id,
             geometry_wkb_hex=wkb_hex,
             source_record_ref=params.source_record_ref,
-            attributes_json={
-                "bbox": list(params.bbox),
-                "crs": params.crs,
-            },
+            attributes_json=attrs,
             # Reuse the run's start time so feature.valid_from
             # matches the ingestion_run's timestamp (per
             # 06_CANONICAL_DATA_MODEL.md "valid_from").
@@ -152,9 +214,41 @@ class RegionLoader:
         )
         return CuratedWriteBatch(features=[feature])
 
+    @staticmethod
+    def _intersect_with_urban_clip(base_polygon: Any, spec: UrbanClipSpec) -> Any:
+        """Read the urban polygon, apply optional layer + where
+        filter, reproject to EPSG:4326, union, intersect with the
+        base polygon. Isolated as a static method so unit tests
+        can monkeypatch it (and so `derive` stays a pure orchestrator
+        of well-named steps)."""
+        import geopandas as gpd
+
+        read_kwargs: dict[str, Any] = {}
+        if spec.layer is not None:
+            read_kwargs["layer"] = spec.layer
+        gdf = gpd.read_file(spec.polygon_path, **read_kwargs)
+        if spec.where is not None:
+            gdf = gdf.query(spec.where)
+            if len(gdf) == 0:
+                raise ValueError(
+                    f"RegionLoader: urban_clip.where {spec.where!r} matched "
+                    f"zero rows in {spec.polygon_path!r}. Check the filter "
+                    "expression — pandas .query() syntax."
+                )
+        if gdf.crs is None:
+            # Defensive: assume EPSG:4326 when the file omits CRS
+            # metadata (matches geopandas' historical default but is
+            # an explicit choice here).
+            gdf = gdf.set_crs("EPSG:4326")
+        elif gdf.crs.to_epsg() != 4326:
+            gdf = gdf.to_crs("EPSG:4326")
+        urban_polygon = gdf.geometry.union_all()
+        return base_polygon.intersection(urban_polygon)
+
 
 __all__ = [
     "RegionExpectations",
     "RegionLoader",
     "RegionLoaderParams",
+    "UrbanClipSpec",
 ]
