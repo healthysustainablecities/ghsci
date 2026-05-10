@@ -94,6 +94,7 @@ def _resolve_schedulable_indicator_slugs(
     *,
     loader_classes: list[type],
     project_backend: Any,
+    params_by_role: dict[str, dict[str, Any]] | None = None,
 ) -> list[str]:
     """Filter the registered indicator catalog to those whose
     declared inputs are satisfiable in this apply.
@@ -136,6 +137,21 @@ def _resolve_schedulable_indicator_slugs(
             continue
         produced_feature_types.update(spec.produces_feature_types)
         produced_observation_keys.update(spec.produces_observation_keys)
+        # Per-instance ``attribute_key`` augments the static spec
+        # for general-purpose loaders (e.g. RasterGridLoader, which
+        # is configurable for any raster product). The static spec
+        # can't enumerate every possible attribute key; the planner
+        # must additionally consider what the resolved params will
+        # cause the loader to emit. Without this, a pop-configured
+        # RasterGridLoader instance writes ``population_total``
+        # observations but the planner thinks no loader produces
+        # them and silently schedules zero indicators (Codex M10.6.4
+        # round-2 finding #1).
+        if params_by_role is not None:
+            instance_params = params_by_role.get(spec.integration_role, {})
+            instance_attr_key = instance_params.get("attribute_key")
+            if isinstance(instance_attr_key, str):
+                produced_observation_keys.add(instance_attr_key)
 
     # Project state from prior applies. Reads are best-effort —
     # missing list/list_attribute_keys methods are treated as
@@ -807,27 +823,41 @@ def resolve_apply_args(
     # Build RasterGridLoaderParams-shaped dict from pop_params plus
     # the registered grid_cell feature type id (the loader needs it
     # to stamp emitted grid_cell features).
+    #
+    # POPULATION CONTRACT DEFAULTS (Codex M10.6.4 round-2 finding #2):
+    # The population slot must produce observations under
+    # ``population_total`` / ``people`` so downstream indicators
+    # (population_per_sqkm, pop_pct_access_*, pop_walkability) can
+    # consume them. RasterGridLoader's general-purpose defaults
+    # (``raster_value`` / ``raster_unit``) would silently break this
+    # contract for configs that omit ``attribute_key``. Apply
+    # population defaults FIRST, then merge user pop_params so
+    # operator overrides still win.
     raster_grid_params = {
         "feature_type_id": str(grid_ftype.id),
-        **pop_params,  # source_path, attribute_key, unit, etc.
+        "attribute_key": "population_total",
+        "unit": "people",
+        **pop_params,  # source_path + any operator overrides
     }
 
     loader_classes: list[type] = [RegionLoader, RasterGridLoader]
+    params_by_role = {
+        "region": {
+            "bbox": bbox,
+            "feature_type_id": str(region_ftype.id),
+        },
+        "raster_grid": raster_grid_params,
+    }
     return ResolvedApplyArgs(
         loader_classes=loader_classes,
         indicator_slugs=_resolve_schedulable_indicator_slugs(
             loader_classes=loader_classes,
             project_backend=project_backend,
+            params_by_role=params_by_role,
         ),
         sources={
             "region": region_src.id,
             "raster_grid": raster_grid_src.id,
         },
-        params_by_role={
-            "region": {
-                "bbox": bbox,
-                "feature_type_id": str(region_ftype.id),
-            },
-            "raster_grid": raster_grid_params,
-        },
+        params_by_role=params_by_role,
     )
