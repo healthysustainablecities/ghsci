@@ -60,6 +60,10 @@ def _resolve_inputs() -> dict[str, Path]:
         / "urban_regions"
         / "Example"
         / "Las Palmas de Gran Canaria - GHS_STAT_UCDB2015MT_GLOBE_R2019A_V1_2.gpkg",
+        "osm_pbf": _DATA
+        / "OpenStreetMap"
+        / "Example"
+        / "example_las_palmas_2023_osm_20230221.pbf",
     }
 
 
@@ -121,6 +125,24 @@ def main() -> None:
                     "where": 'UC_NM_MN.str.contains("Las Palmas", na=False)',
                 },
             ),
+            # M10.7.1: OSM PBF -> NetworkLoader chain. When set, the
+            # resolver extends loader_classes with [OsmLoader,
+            # NetworkLoader] and unlocks Family-2 intersection-density
+            # indicators. NetworkLoader's pyrosm read of Las Palmas
+            # takes ~30-60s; subsequent slices wire SamplePointLoader
+            # + AccessibilityLoader (Family 1) and GtfsLoader
+            # (Family 1 PT-frequency variants).
+            osm=SourceSelection(
+                loader="osm_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="OpenStreetMap PBF (Las Palmas, 2023)",
+                    attribution="© OpenStreetMap contributors",
+                    license="ODbL",
+                    citations=["OpenStreetMap"],
+                ),
+                params={"source_path": str(inputs["osm_pbf"])},
+            ),
         ),
     )
 
@@ -143,6 +165,9 @@ def main() -> None:
         config_snapshot_id=snap.id,
         orchestrator_run_id=RunId(uuid4()),
         scratch_dir=_REPORT_DIR / "_scratch",
+        # NetworkLoader pickles the routable graph here. Outside
+        # _scratch so a TTL-cleaner doesn't sweep it.
+        artifact_dir=_REPORT_DIR / "_artifacts" / str(project_id),
         registry=loader_registry,
     )
     print("\nRunning loader chain ...")
@@ -194,16 +219,19 @@ def main() -> None:
         print("\nIndicator runtime: NOTHING SCHEDULED")
 
     # ---- Save outputs to disk -------------------------------------
+    network_feats = pb.feature.list_current_features(feature_type_slug="network")
     summary = {
         "computed_at": datetime.now(UTC).isoformat(),
         "input_raster": str(inputs["raster"]),
         "region_geojson": str(inputs["region_geojson"]),
         "urban_gpkg": str(inputs["urban_gpkg"]),
+        "input_osm_pbf": str(inputs["osm_pbf"]),
         "loader_chain": [c.__name__ for c in args.loader_classes],
         "indicator_slugs_scheduled": list(args.indicator_slugs),
         "results": {
             "region_features": len(region_feats),
             "grid_cell_features": len(grid_feats),
+            "network_sentinel_features": len(network_feats),
             "population_observations": len(pop_obs),
             "population_total": pop_total,
         },
@@ -222,18 +250,15 @@ def main() -> None:
             },
         },
         "honest_scope": {
-            "indicators_computed": (
-                ["population_per_sqkm"]
-                if "population_per_sqkm" in args.indicator_slugs
-                else []
-            ),
+            "indicators_computed": list(args.indicator_slugs),
             "indicators_NOT_computed": (
-                "44 of 45 indicators (Family 1, 3, 4, 5) require "
-                "[NetworkLoader, OsmLoader, GtfsLoader, AccessibilityLoader, "
-                "SamplePointLoader] chains. The resolver default chain "
-                "[RegionLoader, RasterGridLoader] only schedules "
-                "population_per_sqkm. Wiring the full DAG end-to-end "
-                "against Las Palmas is M11+ scope."
+                "After M10.7.1 the chain runs RegionLoader -> "
+                "RasterGridLoader -> OsmLoader -> NetworkLoader and "
+                "produces the routable network sentinel. Family-2 "
+                "intersection-density indicators don't auto-schedule "
+                "yet because they need SamplePointLoader + "
+                "AccessibilityLoader (M10.7.2). Family 1 / 3 / 4 / 5 "
+                "follow in slices .2 - .5."
             ),
         },
     }

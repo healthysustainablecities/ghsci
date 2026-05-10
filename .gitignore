@@ -83,3 +83,10 @@ venv/
 wheels/
 working/
 working/*
+
+# Las Palmas script runtime artifacts (kept locally for inspection,
+# not committed). Only summary.json + population_observations.csv land
+# in git as the script's audit trail.
+reports/las_palmas/_scratch/
+reports/las_palmas/_artifacts/
+reports/las_palmas/_indicator_scratch/

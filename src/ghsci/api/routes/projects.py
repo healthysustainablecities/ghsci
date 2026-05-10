@@ -279,7 +279,11 @@ async def apply(
             staging_dir = Path(_tempfile.gettempdir()) / "ghsci-staging"
         else:
             staging_dir = None
-        canonical_pop_params, content_sha256 = validate_static_apply_config(
+        (
+            canonical_pop_params,
+            canonical_osm_params,
+            content_sha256,
+        ) = validate_static_apply_config(
             config,
             uploads_dir=uploads_dir,
             uploads_max_size_bytes=uploads_max,
@@ -292,23 +296,32 @@ async def apply(
         config_hash = _config_hash(config)
         request_identity = _apply_identity(config_hash, content_sha256)
 
-        # The Phase-1 staging may have produced a staged copy on
-        # disk. Track it so non-owner exits below (in-flight
-        # replay or 409 conflict) can unlink it instead of leaving
-        # a copy per retry. Codex M6 review #15 caught the leak.
-        staged_path_str = (
+        # The Phase-1 staging may have produced staged copies on
+        # disk for the population raster AND (when configured) the
+        # OSM PBF. Track both so non-owner exits below (in-flight
+        # replay or 409 conflict) unlink everything we created
+        # instead of leaving copies per retry. Codex M6 review #15
+        # caught the original pop-only leak; M10.7.1 review extended
+        # the staging to OSM, which extends the cleanup too.
+        staged_pop_str = (
             canonical_pop_params.get("source_path") if uploads_dir is not None else None
+        )
+        staged_osm_str = (
+            canonical_osm_params.get("source_path")
+            if uploads_dir is not None and canonical_osm_params is not None
+            else None
         )
 
         def _cleanup_staged_copy() -> None:
-            if staged_path_str is None:
-                return
-            try:
-                Path(staged_path_str).unlink(missing_ok=True)
-            except OSError:
-                # Best-effort — operator visibility comes through
-                # the staging dir's eventual TTL cleanup (v1.x).
-                pass
+            for path_str in (staged_pop_str, staged_osm_str):
+                if path_str is None:
+                    continue
+                try:
+                    Path(path_str).unlink(missing_ok=True)
+                except OSError:
+                    # Best-effort — operator visibility comes through
+                    # the staging dir's eventual TTL cleanup (v1.x).
+                    pass
 
         # ---- Phase 2a: project identity immutability check -----
         # Per architecture "project codename/name are immutable
@@ -431,6 +444,7 @@ async def apply(
                 uploads_max_size_bytes=uploads_max,
                 staging_dir=staging_dir,
                 canonical_pop_params=canonical_pop_params,
+                canonical_osm_params=canonical_osm_params,
             )
         except Exception as exc:
             from datetime import UTC
@@ -451,8 +465,10 @@ async def apply(
         # it will unlink it when the run reaches terminal status,
         # closing the leak path that Codex M6 review #16 caught.
         cleanup_paths: list[Path] = []
-        if staged_path_str is not None:
-            cleanup_paths.append(Path(staged_path_str))
+        if staged_pop_str is not None:
+            cleanup_paths.append(Path(staged_pop_str))
+        if staged_osm_str is not None:
+            cleanup_paths.append(Path(staged_osm_str))
         orch = Orchestrator(
             global_backend=backend,
             project_backend=project_backend,
