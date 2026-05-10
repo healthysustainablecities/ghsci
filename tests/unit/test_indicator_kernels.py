@@ -39,6 +39,7 @@ class _Row:
     value_numeric: float | None
     attribute_key: str = ""
     value_json: Any | None = None
+    value_type: str = "numeric"
 
 
 def _fid(label: str) -> UUID:
@@ -212,10 +213,11 @@ def test_element_wise_weighted_mean_rejects_zero_total_weight() -> None:
 
 def _benchmark_row(value_json: dict[str, Any]) -> _Row:
     """Single composite benchmark observation row carrying
-    ``value_json={component: {mean, sd}}``."""
+    ``value_type='object'``, ``value_json={component: {mean, sd}}``."""
     return _Row(
         feature_id=_fid("benchmark"),
         value_numeric=None,
+        value_type="object",
         value_json=value_json,
     )
 
@@ -332,13 +334,18 @@ def test_z_score_sum_rejects_empty_benchmark_obs() -> None:
         )
 
 
-def test_z_score_sum_rejects_non_dict_value_json() -> None:
+def test_z_score_sum_rejects_non_object_value_type() -> None:
+    """A row with value_type!='object' (e.g. legacy numeric
+    benchmark from before the suffix→composite refactor) must NOT
+    be consumed."""
     inputs = {"pop_density": [_Row(_fid("sp"), 1.0)]}
-    with pytest.raises(ValueError, match="value_json must be an object"):
+    with pytest.raises(
+        ValueError, match="no benchmark observation has value_type='object'"
+    ):
         list(
             z_score_sum_against_benchmark(
                 inputs,
-                benchmark_obs=[_Row(_fid("b"), None, value_json=[1, 2])],
+                benchmark_obs=[_Row(_fid("b"), 0.123, value_type="numeric")],
                 component_aliases={"pop_density": "pop_density"},
             )
         )

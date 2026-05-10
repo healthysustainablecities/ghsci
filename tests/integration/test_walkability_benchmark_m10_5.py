@@ -422,3 +422,168 @@ def test_precision_label_refreshes_when_benchmark_replaced(
         "current observation must link to the exact-precision source, "
         "not the stale provisional one"
     )
+
+
+# ---- 6. Stale-row defense (codex M10 follow-ups round-1 finding) -----
+
+
+def _benchmark_feature_with_obs(
+    backend: Any,
+    *,
+    record_ref: str,
+    value_type: str,
+    value_json: Any | None = None,
+    value_numeric: float | None = None,
+) -> Any:
+    """Helper: create a second benchmark feature with one current
+    observation at attribute_key='walkability_z_reference'."""
+    from datetime import UTC, datetime
+
+    from ghsci.storage.ids import IngestionRunId
+    from ghsci.storage.interfaces.feature import FeatureWrite
+    from ghsci.storage.interfaces.observation import ObservationWrite
+
+    benchmark_type = backend.feature_type.upsert_feature_type(
+        type_slug="benchmark",
+        name="benchmark",
+        geometry_family="point",
+    )
+    src = next(
+        s
+        for s in backend.source_catalog.list()
+        if s.integration_role == "reference_benchmark"
+    )
+    run = IngestionRunId(uuid4())
+    [feat] = backend.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=benchmark_type.id,
+                type_slug="benchmark",
+                source_id=src.id,
+                ingestion_run_id=run,
+                geometry_wkb_hex="010100000000000000000000000000000000000000",
+                source_record_ref=record_ref,
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=feat.id,
+                attribute_key="walkability_z_reference",
+                value_type=value_type,
+                value_numeric=value_numeric,
+                value_json=value_json,
+                source_id=src.id,
+                ingestion_run_id=run,
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+    return feat
+
+
+def test_kernel_filters_stale_numeric_row_keeps_composite(
+    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+) -> None:
+    """A stale current numeric row left over from a pre-refactor
+    bootstrap (or operator drift) on a SECOND benchmark feature
+    must NOT be consumed by the kernel — value_type/value_json
+    shape filtering keeps only the canonical composite row.
+    Verifies the defensive read added in M10 follow-ups round-1.
+    """
+    from ghsci.indicators.builtins._kernels import (
+        z_score_sum_against_benchmark,
+    )
+    from ghsci.indicators.builtins._params import WalkabilityParams
+
+    backend, _, _ = project_backend
+    bootstrap_walkability_benchmark(backend)
+    _benchmark_feature_with_obs(
+        backend,
+        record_ref="walkability_25city_v0_legacy",
+        value_type="numeric",
+        value_numeric=0.123,
+    )
+    obs = backend.observation.list_current_observations(
+        attribute_key="walkability_z_reference",
+        feature_type_slug="benchmark",
+        scenario_id=None,
+    )
+    assert len(obs) == 2  # both rows present; kernel must filter
+
+    # Build dummy upstream rows so the kernel reaches the benchmark
+    # parsing path (we don't care about the z-sum value here, just
+    # that the kernel runs without picking the stale numeric row).
+    from uuid import uuid4 as _uuid4
+
+    from ghsci.storage.ids import FeatureId
+
+    sp = FeatureId(_uuid4())
+
+    class _MinRow:
+        def __init__(self, fid: Any, v: float) -> None:
+            self.feature_id = fid
+            self.value_numeric = v
+
+    rows = list(
+        z_score_sum_against_benchmark(
+            {
+                "pop_density": [_MinRow(sp, 11093.1)],
+                "intersection_density": [_MinRow(sp, 98.44)],
+                "daily_living": [_MinRow(sp, 1.028)],
+            },
+            benchmark_obs=obs,
+            component_aliases=dict(WalkabilityParams().component_aliases),
+        )
+    )
+    # Inputs match the bundled means exactly → z-sum is ~0.
+    assert len(rows) == 1
+    assert rows[0].value == pytest.approx(0.0, abs=1e-9)
+
+
+def test_kernel_rejects_two_composite_benchmark_rows(
+    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+) -> None:
+    """If two current composite benchmark observations exist (e.g.,
+    a duplicate benchmark feature each with its own composite row),
+    the kernel must fail loud with an unambiguous error rather
+    than silently picking one. Verifies the >1 valid-rows branch.
+    """
+    from ghsci.indicators.builtins._kernels import (
+        z_score_sum_against_benchmark,
+    )
+    from ghsci.indicators.builtins._params import WalkabilityParams
+
+    backend, _, _ = project_backend
+    bootstrap_walkability_benchmark(backend)
+    _benchmark_feature_with_obs(
+        backend,
+        record_ref="walkability_25city_duplicate",
+        value_type="object",
+        value_json={
+            "pop_density": {"mean": 1.0, "sd": 1.0},
+            "intersection_density": {"mean": 1.0, "sd": 1.0},
+            "daily_living": {"mean": 1.0, "sd": 1.0},
+        },
+    )
+    obs = backend.observation.list_current_observations(
+        attribute_key="walkability_z_reference",
+        feature_type_slug="benchmark",
+        scenario_id=None,
+    )
+    assert len(obs) == 2
+
+    with pytest.raises(ValueError, match="ambiguous benchmark"):
+        list(
+            z_score_sum_against_benchmark(
+                {
+                    "pop_density": [],
+                    "intersection_density": [],
+                    "daily_living": [],
+                },
+                benchmark_obs=obs,
+                component_aliases=dict(WalkabilityParams().component_aliases),
+            )
+        )

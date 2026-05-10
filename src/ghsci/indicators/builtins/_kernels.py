@@ -246,13 +246,39 @@ def z_score_sum_against_benchmark(
             "(walkability bootstrap must run before this indicator)"
         )
 
-    raw = benchmark_obs[0].value_json
-    if not isinstance(raw, dict):
+    # Filter to rows whose shape matches the bootstrap contract:
+    # value_type='object' + dict value_json. Without this, a stale
+    # current numeric row (e.g. from a project that ran an older
+    # version of the bootstrap before the suffix→composite refactor)
+    # OR a duplicate benchmark feature with its own current row
+    # could yield multiple matches; selecting [0] would either fail
+    # loud OR silently consume stale stats. Per architecture's
+    # planner contract, ambiguous benchmark state is a project-
+    # config error, not something to paper over by picking one.
+    valid_rows = [
+        obs
+        for obs in benchmark_obs
+        if getattr(obs, "value_type", None) == "object"
+        and isinstance(getattr(obs, "value_json", None), dict)
+    ]
+    if not valid_rows:
         raise ValueError(
-            "z_score_sum_against_benchmark: benchmark observation's "
-            "value_json must be an object mapping component name to "
-            f"{{mean, sd}}; got {type(raw).__name__}"
+            "z_score_sum_against_benchmark: no benchmark observation "
+            "has value_type='object' with dict value_json (got "
+            f"{len(benchmark_obs)} benchmark row(s) — bootstrap may "
+            "be stale or unrun)"
         )
+    if len(valid_rows) > 1:
+        raise ValueError(
+            "z_score_sum_against_benchmark: ambiguous benchmark — "
+            f"found {len(valid_rows)} current composite observations "
+            "for attribute_key='walkability_z_reference'. Project "
+            "should have exactly one benchmark feature with one "
+            "current composite observation; multiple suggests a "
+            "duplicate benchmark feature or stale rows that "
+            "bulk_upsert_current_observations did not retire."
+        )
+    raw = valid_rows[0].value_json
 
     bench: dict[str, dict[str, float]] = {}
     for component, stats in raw.items():
