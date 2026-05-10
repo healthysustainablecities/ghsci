@@ -170,3 +170,72 @@ def test_topological_order_isolated_registry() -> None:
         "iso_a",
         "iso_b",
     ]
+
+
+def _derived_with_optional(role: str, required: list[str], optional: list[str]) -> type:
+    @source_loader(
+        provider="derived",
+        integration_role=role,
+        upstream_loaders=required,
+        optional_upstream_loaders=optional,
+        transformation_steps=["derive"],
+        standardized_contract="vector_v1",
+    )
+    class _L:
+        pass
+
+    _L.__name__ = f"L_{role}"
+    return _L
+
+
+@pytest.mark.unit
+def test_optional_upstream_silently_skipped_when_not_registered() -> None:
+    """An optional upstream with no registered producer is dropped
+    from the closure — no error raised. Mirrors the v2 'project
+    without GTFS' case for AccessibilityLoader."""
+    region = _derived("region", [])
+    consumer = _derived_with_optional("acc", ["region"], ["gtfs"])
+    reg = LoaderRegistry()
+    reg.register(region)
+    reg.register(consumer)
+    ordered = topological_order([consumer], registry=reg)
+    roles = [c.__loader_spec__.integration_role for c in ordered]
+    assert roles == ["region", "acc"]
+    assert "gtfs" not in roles
+
+
+@pytest.mark.unit
+def test_optional_upstream_skipped_without_registry() -> None:
+    """The reg=None path also tolerates absent optional upstreams.
+    Without this, registry-less callers (unit tests, ad-hoc planners)
+    couldn't construct chains that declare optional upstream roles."""
+    consumer = _derived_with_optional("acc", [], ["gtfs"])
+    ordered = topological_order([consumer])
+    assert [c.__loader_spec__.integration_role for c in ordered] == ["acc"]
+
+
+@pytest.mark.unit
+def test_optional_upstream_included_when_registered() -> None:
+    """When the optional upstream IS available in the registry, it
+    gets pulled into the closure and ordered ahead of the consumer
+    — same as a required upstream."""
+    region = _derived("region", [])
+    gtfs = _derived("gtfs", ["region"])
+    consumer = _derived_with_optional("acc", ["region"], ["gtfs"])
+    reg = LoaderRegistry()
+    for c in (region, gtfs, consumer):
+        reg.register(c)
+    ordered = topological_order([consumer], registry=reg)
+    roles = [c.__loader_spec__.integration_role for c in ordered]
+    assert roles == ["region", "gtfs", "acc"]
+
+
+@pytest.mark.unit
+def test_required_upstream_still_raises_when_absent() -> None:
+    """The required/optional distinction matters — moving a role to
+    optional must not weaken the required-upstream guarantee."""
+    consumer = _derived_with_optional("acc", ["network"], ["gtfs"])
+    reg = LoaderRegistry()
+    reg.register(consumer)  # no network producer
+    with pytest.raises(LoaderRegistryError, match="network"):
+        topological_order([consumer], registry=reg)

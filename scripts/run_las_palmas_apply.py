@@ -18,6 +18,7 @@ computed result to disk, and compares to the legacy reference value.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -43,6 +44,25 @@ from ghsci.storage.memory import MemoryBackend
 _GHSCI_EXAMPLE = Path("/Users/rschifan/Desktop/projects/ghsci-example")
 _DATA = _GHSCI_EXAMPLE / "global-indicators/process/data"
 _REPORT_DIR = Path(__file__).resolve().parents[1] / "reports" / "las_palmas"
+
+# Indicator-compute throttle. Running every scheduled indicator against
+# MemoryBackend (no SQL indexes; O(N) per query) on a Las-Palmas-sized
+# region takes ~45 minutes — too slow for iteration in M10.7.2/.3.
+# Modes:
+#   "off"    — skip indicator compute entirely (loader chain verify only)
+#   "sanity" — run a representative subset (one per family) — DEFAULT
+#   "all"    — run every scheduled slug (the M10.7.6 full sweep)
+_SANITY_SLUGS = [
+    "population_per_sqkm",
+    "local_nh_population_density",
+    "sp_access_fresh_food_market_score",
+    "sp_daily_living_score",
+    "sp_walkability_index",
+]
+
+
+def _indicator_mode() -> str:
+    return os.environ.get("GHSCI_RUN_INDICATORS", "sanity")
 
 
 def _resolve_inputs() -> dict[str, Path]:
@@ -196,9 +216,21 @@ def main() -> None:
     print(f"  count:                  {len(pop_obs):,}")
     print(f"  total (sum of pixels):  {pop_total:,}")
 
-    # Now run the indicator worker for the scheduled slugs.
-    if args.indicator_slugs:
-        print(f"\nIndicator runtime: scheduling {args.indicator_slugs}")
+    # Indicator compute is gated by ``--indicators`` because running
+    # 45 indicators sequentially against MemoryBackend (no indexes,
+    # O(N) scans) takes ~45 minutes on a Las-Palmas-sized region.
+    # The full sweep belongs in M10.7.6; iteration during M10.7.2/.3
+    # uses a representative subset (--indicators=sanity) to verify the
+    # loader chain wiring without paying that cost.
+    indicator_results: list[dict[str, object]] = []
+    if args.indicator_slugs and _indicator_mode() != "off":
+        slugs_to_run = (
+            _SANITY_SLUGS
+            if _indicator_mode() == "sanity"
+            else list(args.indicator_slugs)
+        )
+        slugs_to_run = [s for s in slugs_to_run if s in args.indicator_slugs]
+        print(f"\nIndicator runtime: {_indicator_mode()} mode — {slugs_to_run}")
         from ghsci.indicators import IndicatorWorker
         from ghsci.storage.ids import TaskId
 
@@ -209,12 +241,17 @@ def main() -> None:
             registry=indicator_registry,
             scratch_dir=_REPORT_DIR / "_indicator_scratch",
         )
-        for slug in args.indicator_slugs:
+        for slug in slugs_to_run:
             t0 = datetime.now(UTC)
             rs = worker.run_indicator(slug=slug, task_id=TaskId(uuid4()))
             elapsed = (datetime.now(UTC) - t0).total_seconds()
             n_rows = len(pb.indicator_result.list_results(rs.id))
+            indicator_results.append(
+                {"slug": slug, "rows": n_rows, "elapsed_s": elapsed}
+            )
             print(f"  {slug}: {n_rows:,} result rows in {elapsed:.1f}s")
+    elif _indicator_mode() == "off":
+        print("\nIndicator runtime: SKIPPED (set GHSCI_RUN_INDICATORS=sanity|all)")
     else:
         print("\nIndicator runtime: NOTHING SCHEDULED")
 
@@ -227,7 +264,9 @@ def main() -> None:
         "urban_gpkg": str(inputs["urban_gpkg"]),
         "input_osm_pbf": str(inputs["osm_pbf"]),
         "loader_chain": [c.__name__ for c in args.loader_classes],
+        "indicator_mode": _indicator_mode(),
         "indicator_slugs_scheduled": list(args.indicator_slugs),
+        "indicator_results": indicator_results,
         "results": {
             "region_features": len(region_feats),
             "grid_cell_features": len(grid_feats),

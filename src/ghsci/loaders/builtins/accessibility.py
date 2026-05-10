@@ -293,17 +293,25 @@ class AccessibilityExpectations(ExpectationSet):
         "sample_points",
         "poi",
         "open_space",
-        "gtfs",
-        # Codex slice-10.3 round-2 #1: grid_cells is declared even
+        # Codex slice-10.3 round-2 #1: raster_grid is declared even
         # though it's only consumed by density emission (slice 10.3,
         # opt-in via target_year). The runner uses this list to
-        # build the ``upstreams`` dict; without ``grid_cells`` here,
+        # build the ``upstreams`` dict; without ``raster_grid`` here,
         # density-enabled params would still get
-        # ``upstreams["grid_cells"] is None`` and silently skip the
+        # ``upstreams["raster_grid"] is None`` and silently skip the
         # density path. The runtime guard below (in derive) raises
-        # loud if the upstream is absent at apply time.
-        "grid_cells",
+        # loud if the upstream is absent at apply time. v2 is
+        # raster-native (cells = pixels) — the legacy vector
+        # GridLoader (integration_role="grid_cells") is not wired in
+        # the v1 path.
+        "raster_grid",
     ],
+    # ``gtfs`` is optional: a project without GTFS still produces
+    # walkable destinations. ``derive()`` already handles
+    # ``upstreams["gtfs"] is None`` via the per-category skip
+    # (see _DESTINATION_CATEGORIES filter loop). M10.7.3 wires
+    # GtfsLoader; M10.7.2 leaves it absent.
+    optional_upstream_loaders=["gtfs"],
     transformation_steps=["derive"],
     standardized_contract="vector_v1",
     parameters=AccessibilityLoaderParams,
@@ -434,7 +442,7 @@ class AccessibilityLoader:
         # (legacy convention: π × buffer_km² for the disc area;
         # matches pandana's disc-buffer normalization).
         if params.target_year is not None and params.grid_cells_crs is not None:
-            grid_upstream = upstreams.get("grid_cells")
+            grid_upstream = upstreams.get("raster_grid")
             # Codex slice-10.3 round-2 #1 (HIGH): the param-validator
             # enforces "target_year set ⇒ grid_cells_crs set" at
             # config-parse time, but the loader STILL needs the
@@ -448,10 +456,10 @@ class AccessibilityLoader:
                 raise ValueError(
                     "AccessibilityLoader: density emission is enabled "
                     "(target_year + grid_cells_crs both set), but the "
-                    "'grid_cells' upstream is missing from the apply "
-                    "graph. Verify the orchestrator wires GridLoader "
+                    "'raster_grid' upstream is missing from the apply "
+                    "graph. Verify the orchestrator wires RasterGridLoader "
                     "ahead of AccessibilityLoader (it should — the "
-                    "@source_loader spec declares 'grid_cells' as an "
+                    "@source_loader spec declares 'raster_grid' as an "
                     "upstream dependency). File a bug if this is "
                     "reached through normal apply paths."
                 )

@@ -53,10 +53,20 @@ def topological_order(
     while pending:
         cls = pending.pop()
         spec = _spec_of(cls)
-        for up_role in spec.upstream_loaders:
+        # Required + optional upstreams walk the same closure, but
+        # optional ones are silently skipped when no loader is
+        # registered for the role (e.g. a project without GTFS).
+        optional_ups = set(spec.optional_upstream_loaders)
+        for up_role in (*spec.upstream_loaders, *spec.optional_upstream_loaders):
             if up_role in selected:
                 continue
             if reg is None:
+                # Optional upstreams without a registry are silently
+                # dropped — same behavior as the "registered but no
+                # producer" branch below; otherwise registry-less
+                # callers (tests) couldn't use optional upstreams at all.
+                if up_role in optional_ups:
+                    continue
                 raise LoaderRegistryError(
                     f"loader {spec.integration_role!r} declares "
                     f"upstream_loaders={spec.upstream_loaders!r} but "
@@ -65,6 +75,8 @@ def topological_order(
                 )
             siblings = reg.by_integration_role(up_role)
             if not siblings:
+                if up_role in optional_ups:
+                    continue
                 raise LoaderRegistryError(
                     f"loader {spec.integration_role!r} declares upstream "
                     f"{up_role!r} but no loader is registered for that role",
@@ -82,7 +94,9 @@ def topological_order(
 
     # Kahn's algorithm.
     incoming: dict[str, set[str]] = {
-        role: set(_spec_of(cls).upstream_loaders) for role, cls in selected.items()
+        role: set(_spec_of(cls).upstream_loaders)
+        | set(_spec_of(cls).optional_upstream_loaders)
+        for role, cls in selected.items()
     }
     # Restrict edges to the selected set; a missing upstream means we
     # already raised above.

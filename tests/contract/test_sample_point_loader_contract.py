@@ -215,7 +215,7 @@ def _make_grid_upstream(backend: Any) -> LoaderRunResult:
         type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
     )
     grid_source = backend.source_catalog.register_or_get_source(
-        slot_name="grid_cells",
+        slot_name="raster_grid",
         provider="derived",
         storage_type="vector",
         integration_role="custom",
@@ -250,7 +250,7 @@ def _make_grid_upstream(backend: Any) -> LoaderRunResult:
         loader_cls=type("FakeGrid", (), {}),
         spec=LoaderSpec(
             provider="derived",
-            integration_role="grid_cells",
+            integration_role="raster_grid",
             transformation_steps=["derive"],
             standardized_contract="vector_v1",
         ),
@@ -302,7 +302,7 @@ def test_sample_point_loader_round_trips_features_and_relationships(
         {
             "region": region_upstream,
             "network": network_upstream,
-            "grid_cells": grid_upstream,
+            "raster_grid": grid_upstream,
         },
     )
     backend.apply_curated_write_batch(batch)

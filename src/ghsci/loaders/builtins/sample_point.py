@@ -132,7 +132,7 @@ class SamplePointExpectations(ExpectationSet):
 @source_loader(
     provider="derived",
     integration_role="sample_points",
-    upstream_loaders=["region", "network", "grid_cells"],
+    upstream_loaders=["region", "network", "raster_grid"],
     transformation_steps=["derive"],
     standardized_contract="vector_v1",
     produces_feature_types=["sample_point"],
@@ -156,12 +156,12 @@ class SamplePointLoader:
         # contract M8 slice 4 documented (sentinel attrs carry
         # artifact_path + sha + counts).
         graph = self._load_network_graph(upstreams["network"])
-        grid_cells = list(self._load_grid_cells(upstreams["grid_cells"]))
+        grid_cells = list(self._load_grid_cells(upstreams["raster_grid"]))
         if not grid_cells:
             raise ValueError(
-                "SamplePointLoader: upstream 'grid_cells' loader "
+                "SamplePointLoader: upstream 'raster_grid' loader "
                 "produced zero features; cannot emit containment "
-                "relationships. Verify GridLoader applied successfully."
+                "relationships. Verify RasterGridLoader applied successfully."
             )
 
         # Codex slice-10.1 review #1 (HIGH) + round-2 #1 (HIGH):
