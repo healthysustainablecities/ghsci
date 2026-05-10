@@ -48,12 +48,40 @@ from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 
 
 class GridLoaderParams(BaseModel):
-    """Validated input for ``GridLoader``."""
+    """Validated input for ``GridLoader``.
+
+    Two tessellation modes:
+
+    - **Degree mode** (``cell_size_deg`` set): tessellate the region
+      bbox in WGS84 degrees. Default modern v2 behaviour.
+    - **Metric mode** (``cell_size_m`` + ``metric_crs`` set):
+      reproject region to ``metric_crs``, tessellate in metric
+      square cells (e.g. 100 m × 100 m), reproject cell geometries
+      back to EPSG:4326 for storage. Reproduces legacy v0's 100 m
+      grid in the city's local metric CRS — required for legacy
+      population parity.
+
+    Exactly one of ``cell_size_deg`` / ``cell_size_m`` must be set.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    cell_size_deg: float
-    """Edge length of each square cell in degrees."""
+    cell_size_deg: float | None = None
+    """Edge length of each square cell in degrees (degree mode).
+    Mutually exclusive with ``cell_size_m``."""
+
+    cell_size_m: float | None = None
+    """Edge length of each square cell in metres (metric mode).
+    Requires ``metric_crs``. Mutually exclusive with
+    ``cell_size_deg``. Legacy default: 100 m."""
+
+    metric_crs: str | None = None
+    """Metric CRS used for tessellation when ``cell_size_m`` is set
+    (e.g. ``"EPSG:5635"`` for Canary Islands LAEA, ``"EPSG:3857"``
+    WebMercator for global default, or a local UTM zone). Ignored
+    in degree mode. Cells are tessellated in this CRS, then
+    reprojected to EPSG:4326 for storage per the canonical-data-
+    model CRS invariant."""
 
     feature_type_id: str
     """Pre-registered ``feature_type.id`` for ``grid_cell``."""
@@ -70,9 +98,27 @@ class GridLoaderParams(BaseModel):
     cell on geometry change."""
 
     @model_validator(mode="after")
-    def _positive_cell_size(self) -> GridLoaderParams:
-        if self.cell_size_deg <= 0:
+    def _exactly_one_cell_size(self) -> GridLoaderParams:
+        if self.cell_size_deg is None and self.cell_size_m is None:
+            raise ValueError(
+                "GridLoader: exactly one of cell_size_deg / cell_size_m "
+                "must be set (got both None)."
+            )
+        if self.cell_size_deg is not None and self.cell_size_m is not None:
+            raise ValueError(
+                f"GridLoader: cell_size_deg ({self.cell_size_deg!r}) and "
+                f"cell_size_m ({self.cell_size_m!r}) are mutually exclusive."
+            )
+        if self.cell_size_deg is not None and self.cell_size_deg <= 0:
             raise ValueError(f"cell_size_deg must be > 0; got {self.cell_size_deg!r}")
+        if self.cell_size_m is not None:
+            if self.cell_size_m <= 0:
+                raise ValueError(f"cell_size_m must be > 0; got {self.cell_size_m!r}")
+            if self.metric_crs is None:
+                raise ValueError(
+                    "GridLoader: cell_size_m requires metric_crs "
+                    "(e.g. 'EPSG:5635' for Canary Islands; or 'EPSG:3857')."
+                )
         return self
 
 
@@ -118,9 +164,14 @@ class GridLoader:
         cells: list[FeatureWrite] = []
         relationships: list[RelationshipWrite] = []
 
-        for index_x, index_y, cell_polygon in _walk_grid(
-            region_polygon, params.cell_size_deg
-        ):
+        if params.cell_size_m is not None:
+            walker = _walk_grid_metric(
+                region_polygon, params.cell_size_m, str(params.metric_crs)
+            )
+        else:
+            walker = _walk_grid(region_polygon, float(params.cell_size_deg))  # type: ignore[arg-type]
+
+        for index_x, index_y, cell_polygon in walker:
             # Codex M6 review #28: deterministic feature IDs so
             # re-applies of the same config produce the same ids.
             # Pairs with bulk_insert_features's content-equality
@@ -213,6 +264,54 @@ def _walk_grid(
             x += cell_size_deg
         index_y += 1
         y += cell_size_deg
+
+
+def _walk_grid_metric(
+    region_polygon: Any, cell_size_m: float, metric_crs: str
+) -> Iterator[tuple[int, int, Any]]:
+    """Metric-mode tessellation: project the region into ``metric_crs``,
+    walk in metric square cells, and reproject each cell back to
+    EPSG:4326 (storage CRS per ``06_CANONICAL_DATA_MODEL.md``).
+
+    Cells emitted in 4326 are slightly distorted from squares (the
+    inverse-projection artifact) but represent ~``cell_size_m`` ×
+    ``cell_size_m`` ground truth in the project's metric CRS —
+    matching how legacy v0 builds its grid. Per-cell area in 4326
+    is therefore not exactly equal across cells, but per-cell
+    metric area IS equal (legacy invariant).
+
+    Skips cells whose 4326 reprojection has empty intersection with
+    the source region.
+    """
+    import pyproj
+    import shapely.ops as sops
+
+    to_metric = pyproj.Transformer.from_crs(
+        "EPSG:4326", metric_crs, always_xy=True
+    ).transform
+    to_4326 = pyproj.Transformer.from_crs(
+        metric_crs, "EPSG:4326", always_xy=True
+    ).transform
+
+    region_in_metric = sops.transform(to_metric, region_polygon)
+    min_x, min_y, max_x, max_y = region_in_metric.bounds
+
+    index_y = 0
+    y = min_y
+    while y < max_y:
+        index_x = 0
+        x = min_x
+        while x < max_x:
+            cell_metric = shapely.geometry.box(
+                x, y, min(x + cell_size_m, max_x), min(y + cell_size_m, max_y)
+            )
+            if cell_metric.intersects(region_in_metric):
+                cell_4326 = sops.transform(to_4326, cell_metric)
+                yield index_x, index_y, cell_4326
+            index_x += 1
+            x += cell_size_m
+        index_y += 1
+        y += cell_size_m
 
 
 __all__ = [
