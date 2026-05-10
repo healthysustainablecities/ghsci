@@ -35,6 +35,7 @@ class _Row:
     value_numeric: float | None
     attribute_key: str = ""
     value_json: Any | None = None
+    value_type: str = "numeric"
 
 
 def _fid(label: str) -> UUID:
@@ -167,6 +168,7 @@ def test_family_3_walkability_uses_component_aliases_default() -> None:
             _Row(
                 feature_id=_fid("b"),
                 value_numeric=None,
+                value_type="object",
                 value_json={
                     "pop_density": {"mean": 10.0, "sd": 2.0},
                     "intersection_density": {"mean": 100.0, "sd": 20.0},
