@@ -1,15 +1,15 @@
-"""M10.6.4 task #112 — Las Palmas population end-to-end parity.
+"""M10.6.4 task #112 / #116 — Las Palmas population end-to-end parity.
 
 Chains the full v2 population stack against legacy reference:
 
-    RegionLoader (bbox + urban_clip)
+    RegionLoader (kind='file' municipal polygon + urban_clip)
         → GridLoader (metric mode, 100m, EPSG:5635, ≥10% area filter)
             → GhsPopLoader (centroid_sample, min_value_threshold=1)
 
 and compares the summed per-cell population to legacy's published
-grid-level total (315,122). Sub-1% would prove the loader stack is
-configurable to reproduce legacy numbers end-to-end; any larger gap
-documents what's left for the next slice.
+grid-level total (315,122). With ``kind='file'`` (#116) the base
+region is the same municipal polygon legacy used (not a bbox), so
+the comparison is apples-to-apples.
 
 Slow probe (~30-90s on a laptop): builds ~3-4k cells, samples raster
 at each cell centroid, sums.
@@ -27,6 +27,7 @@ import pytest
 from ghsci.loaders.builtins.grid import GridLoader, GridLoaderParams
 from ghsci.loaders.builtins.population import GhsPopLoader, GhsPopLoaderParams
 from ghsci.loaders.builtins.region import (
+    RegionFromFileSpec,
     RegionLoader,
     RegionLoaderParams,
     UrbanClipSpec,
@@ -149,14 +150,16 @@ def _grid_to_loader_run_result(
 @pytest.mark.slow
 @pytest.mark.xfail(
     reason=(
-        "M10.6.4: end-to-end pop total currently +16.1% of legacy "
-        "(365,938 vs 315,122). Cell count 9,180 vs 3,821 — driven "
-        "by RegionLoader v1's bbox-only base region. Legacy uses a "
-        "municipal-boundary polygon read from GeoJSON; v2 v1 only "
-        "accepts a bbox, which is significantly larger and includes "
-        "additional urban-centre area. Closing this gap requires "
-        "RegionLoader file-based region support (deferred per the "
-        "existing v1 docstring — `kind='file'`)."
+        "M10.6.4: end-to-end pop total currently +12.76% of legacy "
+        "(355,328 vs 315,122); cell count 6,615 vs 3,821. With "
+        "kind='file' the +16% bbox-vs-polygon gap closed by ~3 pp; "
+        "the residual ~13% is grid-origin alignment: v2's grid "
+        "origin is the region's bbox-min in EPSG:5635, while legacy "
+        "aligns its grid to the GHS-POP raster's pixel grid (in "
+        "Mollweide). Different alignment → different cell positions "
+        "→ different centroid samples + different intersection-pct "
+        "values per cell. Closing this gap needs a grid_origin / "
+        "align_to_raster knob on GridLoader (deferred)."
     ),
     strict=False,
 )
@@ -168,17 +171,25 @@ def test_full_population_stack_against_legacy_grid_total(
     cell-summed population to legacy's 315,122.
 
     Knobs configured for legacy parity:
+    - RegionLoader.kind='file' → legacy municipal-boundary GeoJSON
     - RegionLoader.urban_clip → GHS UCDB Las Palmas polygon
     - GridLoader.cell_size_m=100, metric_crs=EPSG:5635 (LAEA EU)
     - GridLoader.min_intersection_pct=0.1 (legacy threshold)
     - GhsPopLoader.aggregation_method='centroid_sample' (legacy)
     - GhsPopLoader.min_value_threshold=1.0 (pop_min_threshold)
+
+    With ``kind='file'`` the base region is the same municipal
+    polygon legacy reads — apples-to-apples comparison. Asserts
+    sub-1% from legacy's 315,122 grid total.
     """
 
-    # ---- 1. Region with urban clip --------------------------------
+    # ---- 1. Region: legacy municipal polygon + urban clip ---------
     region_params = RegionLoaderParams(
-        bbox=las_palmas_inputs.bbox_epsg4326,
+        kind="file",
         feature_type_id=str(uuid4()),
+        region_file=RegionFromFileSpec(
+            polygon_path=str(las_palmas_inputs.region_geojson),
+        ),
         urban_clip=UrbanClipSpec(
             polygon_path=str(las_palmas_inputs.urban_region_gpkg),
             where='UC_NM_MN.str.contains("Las Palmas", na=False)',
