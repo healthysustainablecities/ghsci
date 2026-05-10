@@ -33,7 +33,11 @@ vertical slice only):
   API surface needs to subset further.
 - The loader chain is the topological closure of the indicator's
   inputs — for ``population_per_sqkm`` this is ``[RegionLoader,
-  GridLoader, GhsPopLoader]``, resolved by ``build_apply_dag``.
+  RasterGridLoader]``, resolved by ``build_apply_dag``. (Pre-M10.6.4
+  it was ``[RegionLoader, GridLoader, GhsPopLoader]`` — the synthetic-
+  grid + zonal-stats pattern. Replaced by the raster-native pattern
+  where each raster pixel IS a grid_cell, no separate tessellation
+  needed.)
 - Feature types (``region``, ``grid_cell``) are upserted on demand
   by the resolver. Real catalog-driven types land when the
   feature-type registry expands.
@@ -59,8 +63,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.indicators import indicator_registry
-from ghsci.loaders.builtins.grid import GridLoader
-from ghsci.loaders.builtins.population import GhsPopLoader
+from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.region import RegionFromBounds
@@ -613,15 +616,6 @@ def _validate_sandboxed_source_path(
     return str(resolved)
 
 
-_DEFAULT_CELL_SIZE_DEG = 0.1
-"""Cell edge length used when the project config doesn't override.
-0.1° ≈ 11 km at the equator. Conservative fallback that keeps
-default-config applies finite even on city-scale bboxes; real
-deployments override via ``sources.population.params.cell_size_deg``
-(0.005° ≈ 555 m matches the GHS-POP 100 m raster's typical
-aggregation unit). The architecture's "explicit grid config in
-ProjectConfig" lands when v1.x adds metre-based cells in metric_crs."""
-
 _CITATION_FALLBACK = {
     "title": "auto-registered",
     "attribution": "auto-registered",
@@ -764,23 +758,23 @@ def resolve_apply_args(
         slot_name="region",
         provider="custom",
         storage_type="vector",
+        # ``integration_role`` here is the data-source CATEGORY in the
+        # catalog (urban_region | population | osm | …), distinct from
+        # the loader's spec.integration_role (which routes the source
+        # through the loader DAG). RegionLoader's spec uses "region"
+        # — the catalog row stays "urban_region" for category purposes.
         integration_role="urban_region",
         loader="region",
         upstream_version="v1",
         preset_id=None,
         citation=_CITATION_FALLBACK,
     )
-    grid_src = project_backend.source_catalog.register_or_get_source(
-        slot_name="grid_cells",
-        provider="derived",
-        storage_type="vector",
-        integration_role="custom",
-        loader="grid",
-        upstream_version="v1",
-        preset_id=None,
-        citation=_CITATION_FALLBACK,
-    )
-    pop_src = project_backend.source_catalog.register_or_get_source(
+    # Single raster source — RasterGridLoader emits both grid_cell
+    # features (geometry = pixel polygon) and per-pixel observations.
+    # No separate grid source needed: the raster IS the grid.
+    # Catalog category remains "population"; the loader DAG routes it
+    # via spec.integration_role="raster_grid".
+    raster_grid_src = project_backend.source_catalog.register_or_get_source(
         slot_name="population",
         provider="GHS-POP",
         storage_type="raster",
@@ -804,9 +798,21 @@ def resolve_apply_args(
         },
     )
 
-    cell_size_deg = float(pop_params.pop("cell_size_deg", _DEFAULT_CELL_SIZE_DEG))
+    # Drop legacy GridLoader-only knobs from pop_params before
+    # forwarding to RasterGridLoader (which uses cells = pixels and
+    # has no `cell_size_deg` concept). Silently ignored to keep
+    # existing project configs migrating without errors.
+    pop_params.pop("cell_size_deg", None)
 
-    loader_classes: list[type] = [RegionLoader, GridLoader, GhsPopLoader]
+    # Build RasterGridLoaderParams-shaped dict from pop_params plus
+    # the registered grid_cell feature type id (the loader needs it
+    # to stamp emitted grid_cell features).
+    raster_grid_params = {
+        "feature_type_id": str(grid_ftype.id),
+        **pop_params,  # source_path, attribute_key, unit, etc.
+    }
+
+    loader_classes: list[type] = [RegionLoader, RasterGridLoader]
     return ResolvedApplyArgs(
         loader_classes=loader_classes,
         indicator_slugs=_resolve_schedulable_indicator_slugs(
@@ -815,18 +821,13 @@ def resolve_apply_args(
         ),
         sources={
             "region": region_src.id,
-            "grid_cells": grid_src.id,
-            "population": pop_src.id,
+            "raster_grid": raster_grid_src.id,
         },
         params_by_role={
             "region": {
                 "bbox": bbox,
                 "feature_type_id": str(region_ftype.id),
             },
-            "grid_cells": {
-                "cell_size_deg": cell_size_deg,
-                "feature_type_id": str(grid_ftype.id),
-            },
-            "population": pop_params,
+            "raster_grid": raster_grid_params,
         },
     )

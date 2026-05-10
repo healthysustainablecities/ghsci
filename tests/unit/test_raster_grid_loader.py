@@ -335,3 +335,246 @@ def test_pixel_inclusion_centroid_excludes_partial_pixels(tmp_path: Path) -> Non
     )
     by_value = sorted(o.value_numeric for o in batch.observations)
     assert by_value == [1.0, 2.0]
+
+
+# ---- Codex finding #3: window-global pixel IDs -------------------
+
+
+@pytest.mark.unit
+def test_pixel_ids_are_raster_global_not_window_local(tmp_path: Path) -> None:
+    """Same physical raster pixel must get the same UUID5 feature_id
+    no matter which sub-window of the raster the loader reads.
+
+    Codex M10.6.4 finding #3 regression: previously the loader used
+    window-local row/col in source_record_ref, so different region
+    windows over the same raster produced DIFFERENT UUIDs for the
+    SAME physical pixel — silently corrupting deterministic-replay
+    semantics on which scenario lineage relies.
+    """
+    src_tif = tmp_path / "ras.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.array(
+            [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16]],
+            dtype="float32",
+        ),
+    )
+
+    # Two different region windows — both contain pixel(row=2,col=2)
+    # which has value 11.
+    region_full = box(0.0, 0.0, 4.0, 4.0)  # whole raster
+    region_partial = box(2.0, 1.0, 4.0, 3.0)  # bottom-right quadrant
+
+    # Use the SAME feature_type_id + SAME source_id so deterministic
+    # UUID5 generation is identical across runs (only record_ref can
+    # vary).
+    ftype_id = str(uuid4())
+    p_full = RasterGridLoaderParams(source_path=str(src_tif), feature_type_id=ftype_id)
+    p_partial = RasterGridLoaderParams(
+        source_path=str(src_tif), feature_type_id=ftype_id
+    )
+    ctx_full = _make_ctx(p_full.model_dump(), tmp_path)
+    ctx_partial = _make_ctx(p_partial.model_dump(), tmp_path)
+    # Critical: same source_id between runs (otherwise the UUID5
+    # input differs for legitimate reasons).
+    ctx_partial = LoaderContext(
+        project_id=ctx_partial.project_id,
+        source_id=ctx_full.source_id,  # ← same source
+        ingestion_run_id=ctx_partial.ingestion_run_id,
+        config_snapshot_id=ctx_partial.config_snapshot_id,
+        scenario_id=None,
+        raw_dir=ctx_partial.raw_dir,
+        standardized_dir=ctx_partial.standardized_dir,
+        work_dir=ctx_partial.work_dir,
+        artifact_dir=ctx_partial.artifact_dir,
+        params=ctx_partial.params,
+        started_at=ctx_partial.started_at,
+    )
+
+    batch_full = RasterGridLoader().derive(
+        ctx_full, {"region": _make_region_upstream(region_full)}
+    )
+    batch_partial = RasterGridLoader().derive(
+        ctx_partial, {"region": _make_region_upstream(region_partial)}
+    )
+
+    # Find pixel value=11 in both batches; their feature_ids MUST match.
+    def _find_id_for_value(batch, target_value):
+        for cell in batch.features:
+            obs = next((o for o in batch.observations if o.feature_id == cell.id), None)
+            if obs is not None and obs.value_numeric == target_value:
+                return cell.id, cell.source_record_ref, cell.attributes_json
+        return None, None, None
+
+    full_id, full_ref, full_attrs = _find_id_for_value(batch_full, 11.0)
+    partial_id, partial_ref, partial_attrs = _find_id_for_value(batch_partial, 11.0)
+
+    assert full_id is not None, "value=11 missing from full-raster batch"
+    assert partial_id is not None, "value=11 missing from partial-raster batch"
+
+    # The same physical pixel must have the same record_ref AND id
+    # AND the same row/col attributes — independent of which sub-
+    # window read it.
+    assert full_ref == partial_ref, (
+        f"record_ref differs between full ({full_ref}) and partial "
+        f"({partial_ref}) — pixel IDs are window-local, not raster-global"
+    )
+    assert full_id == partial_id, (
+        "feature_id differs between runs for the same physical pixel; "
+        "deterministic-replay broken"
+    )
+    assert full_attrs["row"] == partial_attrs["row"]
+    assert full_attrs["col"] == partial_attrs["col"]
+
+
+# ---- Codex finding #2: source_fingerprint --------------------------
+
+
+@pytest.mark.unit
+def test_source_fingerprint_changes_when_raster_bytes_change(
+    tmp_path: Path,
+) -> None:
+    """Same source_path, different bytes → distinct fingerprint.
+    Catches the regression where re-applies could reuse a stale
+    ingestion_run after the raster file is overwritten in place
+    (Codex M10.6.4 finding #2)."""
+    src_tif = tmp_path / "ras.tif"
+    _make_synthetic_raster(src_tif, pixels=np.array([[1.0, 2.0]], dtype="float32"))
+    fp1 = RasterGridLoader.source_fingerprint({"source_path": str(src_tif)})
+    # Overwrite with different bytes.
+    _make_synthetic_raster(src_tif, pixels=np.array([[10.0, 20.0]], dtype="float32"))
+    fp2 = RasterGridLoader.source_fingerprint({"source_path": str(src_tif)})
+    assert fp1 != fp2, (
+        "fingerprint did not change after raster bytes were rewritten — "
+        "deterministic-replay broken; idempotency key would reuse stale run"
+    )
+    # Same path + same bytes → same fingerprint (re-runs identical).
+    fp3 = RasterGridLoader.source_fingerprint({"source_path": str(src_tif)})
+    assert fp2 == fp3
+
+
+@pytest.mark.unit
+def test_source_fingerprint_missing_file_raises(tmp_path: Path) -> None:
+    """No silent passthrough on a missing source — fail loud."""
+    with pytest.raises(FileNotFoundError):
+        RasterGridLoader.source_fingerprint(
+            {"source_path": str(tmp_path / "absent.tif")}
+        )
+
+
+@pytest.mark.unit
+def test_source_fingerprint_missing_param_raises() -> None:
+    with pytest.raises(KeyError, match="source_path"):
+        RasterGridLoader.source_fingerprint({})
+
+
+@pytest.mark.unit
+def test_source_fingerprint_directory_rejected(tmp_path: Path) -> None:
+    """Multi-tile inputs aren't supported (GhsPopLoader's territory).
+    Fail loud rather than silently fingerprinting nothing."""
+    d = tmp_path / "tiles"
+    d.mkdir()
+    with pytest.raises(ValueError, match="multi-tile"):
+        RasterGridLoader.source_fingerprint({"source_path": str(d)})
+
+
+# ---- Codex finding #4: validate_as_cog -----------------------------
+
+
+@pytest.mark.unit
+def test_validate_as_cog_default_is_true() -> None:
+    """Default-True preserves the production safety gate that
+    GhsPopLoader enforced. Operators opt OUT for casual / dev work
+    on non-COG rasters."""
+    p = RasterGridLoaderParams(source_path="/x.tif", feature_type_id=str(uuid4()))
+    assert p.validate_as_cog is True
+
+
+@pytest.mark.unit
+def test_validate_as_cog_true_runs_validator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``validate_as_cog=True`` invokes ``rio_cogeo.cog_validate``
+    once on the source path. Catches the regression where the gate
+    is silently skipped (Codex M10.6.4 finding #4)."""
+    src_tif = tmp_path / "ras.tif"
+    _make_synthetic_raster(src_tif, pixels=np.array([[1.0]], dtype="float32"))
+
+    calls: list[str] = []
+
+    def _spy(path: str, **kwargs):  # type: ignore[no-untyped-def]
+        calls.append(path)
+        return (True, [], [])
+
+    import rio_cogeo.cogeo as _rc
+
+    monkeypatch.setattr(_rc, "cog_validate", _spy)
+
+    p = RasterGridLoaderParams(
+        source_path=str(src_tif),
+        feature_type_id=str(uuid4()),
+        validate_as_cog=True,
+    )
+    ctx = _make_ctx(p.model_dump(), tmp_path)
+    RasterGridLoader().derive(
+        ctx, {"region": _make_region_upstream(box(0.0, 3.0, 1.0, 4.0))}
+    )
+    assert calls == [str(src_tif)], (
+        f"expected exactly one cog_validate call on {src_tif}; got {calls!r}"
+    )
+
+
+@pytest.mark.unit
+def test_validate_as_cog_false_skips_validator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``validate_as_cog=False`` bypasses the validator — required
+    for casual / dev workflows on non-COG fixtures."""
+    src_tif = tmp_path / "ras.tif"
+    _make_synthetic_raster(src_tif, pixels=np.array([[1.0]], dtype="float32"))
+
+    called = {"n": 0}
+
+    def _spy(*args, **kwargs):  # type: ignore[no-untyped-def]
+        called["n"] += 1
+        return (True, [], [])
+
+    import rio_cogeo.cogeo as _rc
+
+    monkeypatch.setattr(_rc, "cog_validate", _spy)
+
+    p = RasterGridLoaderParams(
+        source_path=str(src_tif),
+        feature_type_id=str(uuid4()),
+        validate_as_cog=False,
+    )
+    ctx = _make_ctx(p.model_dump(), tmp_path)
+    RasterGridLoader().derive(
+        ctx, {"region": _make_region_upstream(box(0.0, 3.0, 1.0, 4.0))}
+    )
+    assert called["n"] == 0, "validator was called when validate_as_cog=False"
+
+
+@pytest.mark.unit
+def test_validate_as_cog_failure_raises_clear_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When cog_validate reports the raster as invalid, derive
+    raises with both the path and the validator's errors so the
+    operator can act."""
+    src_tif = tmp_path / "ras.tif"
+    _make_synthetic_raster(src_tif, pixels=np.array([[1.0]], dtype="float32"))
+
+    def _spy(*args, **kwargs):  # type: ignore[no-untyped-def]
+        return (False, ["missing tile structure", "no overviews"], [])
+
+    import rio_cogeo.cogeo as _rc
+
+    monkeypatch.setattr(_rc, "cog_validate", _spy)
+
+    p = RasterGridLoaderParams(source_path=str(src_tif), feature_type_id=str(uuid4()))
+    ctx = _make_ctx(p.model_dump(), tmp_path)
+    with pytest.raises(ValueError, match="not a valid Cloud-Optimized"):
+        RasterGridLoader().derive(
+            ctx, {"region": _make_region_upstream(box(0.0, 3.0, 1.0, 4.0))}
+        )
