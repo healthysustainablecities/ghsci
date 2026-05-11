@@ -36,8 +36,10 @@ from ghsci.settings import (
     ProjectSources,
     SourceSelection,
 )
+from ghsci.settings.deployment import DeploymentConfig
 from ghsci.settings.metadata import DatasetMetadata
 from ghsci.settings.region import RegionFromFile
+from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.ids import ProjectId, RunId
 from ghsci.storage.memory import MemoryBackend
 
@@ -45,13 +47,11 @@ _GHSCI_EXAMPLE = Path("/Users/rschifan/Desktop/projects/ghsci-example")
 _DATA = _GHSCI_EXAMPLE / "global-indicators/process/data"
 _REPORT_DIR = Path(__file__).resolve().parents[1] / "reports" / "las_palmas"
 
-# Indicator-compute throttle. Running every scheduled indicator against
-# MemoryBackend (no SQL indexes; O(N) per query) on a Las-Palmas-sized
-# region takes ~45 minutes — too slow for iteration in M10.7.2/.3.
+# Indicator-compute throttle.
 # Modes:
 #   "off"    — skip indicator compute entirely (loader chain verify only)
-#   "sanity" — run a representative subset (one per family) — DEFAULT
-#   "all"    — run every scheduled slug (the M10.7.6 full sweep)
+#   "sanity" — run a representative subset (one per family)
+#   "all"    — run every scheduled slug — DEFAULT under DuckDB backend
 _SANITY_SLUGS = [
     "population_per_sqkm",
     "local_nh_population_density",
@@ -62,7 +62,44 @@ _SANITY_SLUGS = [
 
 
 def _indicator_mode() -> str:
-    return os.environ.get("GHSCI_RUN_INDICATORS", "sanity")
+    # Default to "all" since the DuckDB backend has indexed lookups
+    # and the 45-indicator sweep is tractable. MemoryBackend's O(N)
+    # scan per query made "sanity" the only viable iteration mode
+    # before M10.7-round-6.
+    return os.environ.get("GHSCI_RUN_INDICATORS", "all")
+
+
+def _backend_choice() -> str:
+    """``GHSCI_BACKEND={duckdb,memory}`` — defaults to duckdb because
+    MemoryBackend's list_current_observations is O(N) scan per query
+    and the 45-indicator sweep is ~30x slower under it. memory mode
+    is retained for unit-test parity."""
+    return os.environ.get("GHSCI_BACKEND", "duckdb")
+
+
+def _open_backend(project_id: ProjectId) -> tuple[object, object]:
+    """Construct the chosen backend and open the project. Returns
+    (backend, project_backend). DuckDB mode points at a per-script
+    state dir under _REPORT_DIR/_db so re-runs reset by deleting
+    that dir."""
+    if _backend_choice() == "memory":
+        backend = MemoryBackend()
+        pb = backend.open_project_backend(project_id)
+        return backend, pb
+    db_dir = _REPORT_DIR / "_db"
+    db_dir.mkdir(parents=True, exist_ok=True)
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(db_dir),
+                "global_db_path": str(db_dir / "global.duckdb"),
+                "project_db_dir": str(db_dir / "projects"),
+            }
+        }
+    )
+    backend = DuckdbBackend(deployment)
+    pb = backend.open_project_backend(project_id)
+    return backend, pb
 
 
 def _resolve_inputs() -> dict[str, Path]:
@@ -98,9 +135,9 @@ def main() -> None:
     print("v2 apply against Las Palmas — population pipeline")
     print("=" * 70)
 
-    backend = MemoryBackend()
     project_id = ProjectId(uuid4())
-    pb = backend.open_project_backend(project_id)
+    backend, pb = _open_backend(project_id)
+    print(f"Backend: {_backend_choice()}")
     pb.indicator_catalog.sync(indicator_registry.to_manifest())
 
     cfg = ProjectConfig(

@@ -166,12 +166,20 @@ class IndicatorWorker:
         spec: IndicatorSpec = kernel.__indicator_spec__  # type: ignore[attr-defined]
 
         params = self._validate_params(spec, parameters_json or {})
+        # Persist + fingerprint use the JSON-serialisable form of the
+        # params; the kernel receives the typed model instance (or
+        # plain dict when spec.parameters_model is None).
+        params_json: dict[str, Any] = (
+            params.model_dump(mode="json")
+            if hasattr(params, "model_dump")
+            else dict(params)
+        )
         resolved_inputs = self._resolve_inputs(spec, scenario_id=scenario_id)
         fingerprint = self._compute_fingerprint(
-            spec, params, resolved_inputs, scenario_id
+            spec, params_json, resolved_inputs, scenario_id
         )
         params_hash = hashlib.sha256(
-            json.dumps(params, sort_keys=True, default=str).encode("utf-8")
+            json.dumps(params_json, sort_keys=True, default=str).encode("utf-8")
         ).hexdigest()
 
         # Duplicate-run guard: if a result_set exists for this
@@ -192,7 +200,7 @@ class IndicatorWorker:
             scenario_id=scenario_id,
             config_snapshot_id=self._config_snapshot_id,
             parameters_hash=params_hash,
-            parameters_json=params,
+            parameters_json=params_json,
             input_fingerprint=fingerprint,
             code_version=self._code_version,
         )
@@ -222,21 +230,25 @@ class IndicatorWorker:
 
     # ---- internals --------------------------------------------------
 
-    def _validate_params(
-        self, spec: IndicatorSpec, raw: dict[str, Any]
-    ) -> dict[str, Any]:
+    def _validate_params(self, spec: IndicatorSpec, raw: dict[str, Any]) -> Any:
+        """Validate the raw params against the spec's parameters_model
+        (if any) and return the **model instance**, not a dict. Every
+        kernel that has a parameters_model accesses params via
+        attribute (``params.threshold_m``, ``params.weights``), so
+        returning the model preserves type-safety and avoids the
+        ``AttributeError: 'dict' has no attribute X`` failure the
+        benchmark suite surfaced on Family-1 access scores."""
         if spec.parameters_model is None:
             return dict(raw)
         from pydantic import ValidationError
 
         try:
-            model = spec.parameters_model.model_validate(raw)
+            return spec.parameters_model.model_validate(raw)
         except ValidationError as exc:
             raise IndicatorWorkerError(
                 f"indicator {spec.slug!r} params failed validation: "
                 f"{exc.errors()[0]['msg'] if exc.errors() else 'invalid'}"
             ) from exc
-        return model.model_dump(mode="json")
 
     def _resolve_inputs(
         self, spec: IndicatorSpec, *, scenario_id: ScenarioId | None
