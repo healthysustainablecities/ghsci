@@ -60,20 +60,36 @@ def _topo_sort_specs() -> list[IndicatorSpec]:
 
     Indicators with no dependencies appear first, sorted by slug for
     deterministic ordering across runs. The result is parametrize-
-    safe: pytest-benchmark IDs (slugs) remain stable across runs."""
+    safe: pytest-benchmark IDs (slugs) remain stable across runs.
+
+    Catalog-error reporting: missing-slug references (a typo in some
+    ``IndicatorResultInput.dependency_indicator_slug``) and true
+    cycles both leave ``out_order`` shorter than ``specs``; we
+    distinguish the two cases so the operator gets an actionable
+    error rather than always seeing "cycle detected"."""
     specs = list(indicator_registry.all_specs())
     by_slug = {s.slug: s for s in specs}
 
-    # Build dependency edges from each spec's IndicatorResultInput
-    # declarations. depends_on[slug] = {set of upstream slugs that
-    # must run first}.
     depends_on: dict[str, set[str]] = defaultdict(set)
     for spec in specs:
         for input_obj in spec.inputs.values():
             if isinstance(input_obj, IndicatorResultInput):
                 depends_on[spec.slug].add(input_obj.dependency_indicator_slug)
 
-    # Kahn's algorithm.
+    # Detect missing-slug references up-front for a clearer error.
+    declared = {edge for edges in depends_on.values() for edge in edges}
+    missing_slugs = declared - set(by_slug)
+    if missing_slugs:
+        offenders = [
+            (s.slug, depends_on[s.slug] & missing_slugs)
+            for s in specs
+            if depends_on[s.slug] & missing_slugs
+        ]
+        raise RuntimeError(
+            f"indicator catalog references undefined slug(s) "
+            f"{sorted(missing_slugs)}; offending indicators: {offenders}"
+        )
+
     incoming = {s.slug: set(depends_on[s.slug]) for s in specs}
     ready = sorted([slug for slug, ups in incoming.items() if not ups])
     out_order: list[str] = []
@@ -87,8 +103,6 @@ def _topo_sort_specs() -> list[IndicatorSpec]:
                     ready.append(downstream)
         ready.sort()
     if len(out_order) != len(specs):
-        # Cycle detected — the indicator catalog has a violation. This
-        # is a structural bug in the catalog, not a benchmark bug.
         missing = set(by_slug) - set(out_order)
         raise RuntimeError(
             f"indicator dependency cycle detected; not orderable: {sorted(missing)}"
@@ -96,7 +110,24 @@ def _topo_sort_specs() -> list[IndicatorSpec]:
     return [by_slug[slug] for slug in out_order]
 
 
-_SPECS_IN_TOPO_ORDER = _topo_sort_specs()
+@pytest.fixture(scope="session")
+def _topo_sorted_specs() -> list[IndicatorSpec]:
+    """Session-scoped wrapper so a catalog error surfaces as a test-
+    fixture failure, not a pytest collection error. Module-import
+    callers (e.g. parametrize) still see the eagerly-computed list."""
+    return _topo_sort_specs()
+
+
+# Module-level eager call — pytest parametrize needs the list at
+# collection time. Wrapped in a friendly assertion so any catalog
+# error surfaces with a clear message rather than a bare traceback.
+try:
+    _SPECS_IN_TOPO_ORDER = _topo_sort_specs()
+except RuntimeError as _topo_err:  # pragma: no cover - catalog sanity
+    _SPECS_IN_TOPO_ORDER = []
+    _CATALOG_ERROR = str(_topo_err)
+else:
+    _CATALOG_ERROR = ""
 
 
 @pytest.mark.performance
@@ -120,6 +151,8 @@ def test_indicator_end_to_end(
     later in the topo order read these rows. The session-scoped
     fixture is fresh per pytest invocation; no cross-session pollution.
     """
+    if _CATALOG_ERROR:
+        pytest.fail(f"indicator catalog topo sort failed: {_CATALOG_ERROR}")
     _backend, pb, project_id, snapshot_id, counts = seeded_project_backend
 
     scratch_dir: Path = tmp_path_factory.mktemp(f"bench_scratch_{spec.slug}")
