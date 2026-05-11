@@ -226,9 +226,9 @@ class DuckdbFeatureRelationshipRepository:
         # also a parent in this batch (A→B and B→C in one call), the
         # bulk closure prefetch is stale by the time the second edge
         # is processed. Fall back to the per-write loop for
-        # correctness — the rare case is the slow case, the common
-        # case (SamplePointLoader: 30k sample_point→grid_cell where
-        # no sample_point is a parent) hits the fast path.
+        # correctness. The common case (SamplePointLoader: 30k
+        # sample_point→grid_cell where no sample_point is a parent)
+        # hits the fast path.
         if children_set & parents_set:
             return self._slow_handle_one_kind(kind, writes, now=now)
 
