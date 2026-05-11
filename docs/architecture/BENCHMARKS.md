@@ -54,6 +54,34 @@ python3 scripts/render_benchmark_summary.py reports/benchmarks/<latest>.json
 
 writes `reports/benchmarks/summary.md` and echoes the table.
 
+## How to profile a single indicator
+
+The benchmark suite measures wall-clock. To see **where** each
+indicator's wall-clock goes — input fetch, fingerprint hash, kernel
+math, persist, third-party libs — use the cProfile CLI:
+
+```bash
+# Profile one indicator end-to-end at Las-Palmas-equivalent scale.
+# Upstream dependencies are run (untimed) first so the target's input
+# resolution finds populated result_sets.
+python3 -m tests.perf.profile_indicator \
+    --slug sp_daily_living_score \
+    --scale medium \
+    --output reports/profiles/
+
+# Render the .prof as a by-module Markdown breakdown.
+python3 scripts/render_profile.py reports/profiles/sp_daily_living_score.prof
+```
+
+The renderer groups frames into eleven buckets (`kernel`, `worker`,
+`storage/duckdb`, `pyproj/shapely`, `json`, `pydantic`, etc.) so the
+IO-vs-compute split is one glance. Open the raw `.prof` in
+[snakeviz](https://jiffyclub.github.io/snakeviz/) for a flame graph.
+
+`--scale small` is the default; use `medium` for realistic numbers
+and `large` for stress investigations. Each profile session opens
+its own tmp DuckDB project (no state leakage between profiles).
+
 ## How to add a benchmark for a new indicator
 
 **There is nothing to add.** The benchmark file
