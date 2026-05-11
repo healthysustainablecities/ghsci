@@ -1171,3 +1171,80 @@ def test_network_feature_type_not_registered_for_pop_only_project(
     assert "network" not in registered, (
         "network feature_type leaked into pop-only project — round-2 I2 regression"
     )
+
+
+@pytest.mark.integration
+def test_gtfs_rejects_divergent_threshold_class_across_feeds(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """Round-4 GTFS optional-knob divergence: apply-window knobs
+    (time_window, threshold_class, route_types, agency_ids,
+    interpolate_stop_times, legacy_no_direction_split) must match
+    across entries. v1 runs ONE GtfsLoader invocation across every
+    feed; entry #1 setting threshold_class='frequent_30' while entry
+    #2 sets 'frequent_20' was silently dropping entry #2's value.
+    Now it raises."""
+    from ghsci.orchestration.resolver import UnresolvableConfigError
+    from ghsci.settings import DatasetMetadata
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    pbf = tmp_path / "fake.pbf"
+    pbf.write_bytes(b"x")
+    feed_a = tmp_path / "a.zip"
+    feed_b = tmp_path / "b.zip"
+    feed_a.write_bytes(b"a")
+    feed_b.write_bytes(b"b")
+
+    def _gtfs(path: Path, threshold: str) -> SourceSelection:
+        from ghsci.settings import DatasetMetadata as _DM
+
+        return SourceSelection(
+            loader="gtfs_loader",
+            preset=None,
+            metadata=_DM(
+                title=f"feed-{path.stem}",
+                attribution="x",
+                license="CC-BY-4.0",
+                citations=["x"],
+            ),
+            params={
+                "source_path": str(path),
+                "representative_date": "20240515",
+                "threshold_class": threshold,
+            },
+        )
+
+    cfg = ProjectConfig(
+        name="multi-threshold",
+        codename="multi-threshold",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="ES"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={"source_path": str(raster), "validate_as_cog": False},
+            ),
+            osm=SourceSelection(
+                loader="osm_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="OSM",
+                    attribution="OSM contributors",
+                    license="ODbL",
+                    citations=["OSM"],
+                ),
+                params={"source_path": str(pbf)},
+            ),
+            gtfs=[
+                _gtfs(feed_a, "frequent_30"),
+                _gtfs(feed_b, "frequent_20"),  # divergent
+            ],
+        ),
+    )
+    with pytest.raises(UnresolvableConfigError, match="threshold_class"):
+        resolve_apply_args(cfg, pb)
