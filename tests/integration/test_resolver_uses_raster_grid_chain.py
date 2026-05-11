@@ -533,10 +533,15 @@ def test_resolver_extends_chain_when_osm_source_configured(
     assert args.params_by_role["osm"]["source_path"] == str(pbf)
     assert "feature_type_id" in args.params_by_role["network"]
     # Accessibility params force EPSG:4326 for v1 (every upstream
-    # loader writes 4326). target_year intentionally unset — density
-    # emission lands in a separate slice.
-    assert args.params_by_role["accessibility"]["poi_crs"] == "EPSG:4326"
-    assert "target_year" not in args.params_by_role["accessibility"]
+    # loader writes 4326). M10.7.5 enables density emission
+    # unconditionally — target_year + grid_cells_crs + pop_attribute_key
+    # are wired so AccessibilityLoader emits population + intersection
+    # density observations alongside Family-1 distances.
+    acc_params = args.params_by_role["accessibility"]
+    assert acc_params["poi_crs"] == "EPSG:4326"
+    assert acc_params["target_year"] == 2024
+    assert acc_params["grid_cells_crs"] == "EPSG:4326"
+    assert acc_params["pop_attribute_key"] == "population_total"
 
 
 @pytest.mark.integration
@@ -818,3 +823,58 @@ def test_family_3_composites_scheduled_when_osm_chain_wired(
     }
     missing = expected_family_3 - scheduled
     assert not missing, f"Family 3 composites missing from planner: {missing}"
+
+
+@pytest.mark.integration
+def test_resolver_propagates_raster_grid_attribute_key_to_accessibility(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """M10.7.5: when the operator overrides RasterGridLoader's
+    ``attribute_key`` via population params, the resolver passes the
+    same key to AccessibilityLoader's ``pop_attribute_key``. Without
+    this, density would silently scan a key the chain never wrote
+    when the operator picks a custom attribute_key."""
+    from ghsci.settings import DatasetMetadata
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    pbf = tmp_path / "fake.pbf"
+    pbf.write_bytes(b"fake")
+
+    cfg = ProjectConfig(
+        name="custom-attr-key",
+        codename="custom",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="ES"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={
+                    "source_path": str(raster),
+                    "validate_as_cog": False,
+                    # Operator override.
+                    "attribute_key": "my_custom_pop_key",
+                },
+            ),
+            osm=SourceSelection(
+                loader="osm_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="OSM",
+                    attribution="OSM contributors",
+                    license="ODbL",
+                    citations=["OSM"],
+                ),
+                params={"source_path": str(pbf)},
+            ),
+        ),
+    )
+    args = resolve_apply_args(cfg, pb)
+    assert args.params_by_role["raster_grid"]["attribute_key"] == "my_custom_pop_key"
+    assert (
+        args.params_by_role["accessibility"]["pop_attribute_key"] == "my_custom_pop_key"
+    )

@@ -1096,14 +1096,28 @@ def resolve_apply_args(
         }
         params_by_role["poi"] = {"feature_type_id": str(poi_ftype.id)}
         params_by_role["open_space"] = {"feature_type_id": str(open_space_ftype.id)}
-        params_by_role["accessibility"] = {
+        # Family 2 density emission (M10.7.5). Activated unconditionally
+        # whenever the accessibility chain is wired: every project that
+        # runs accessibility benefits from the population + intersection
+        # density observations that feed Family 2 indicators and the
+        # walkability composites. ``pop_attribute_key="population_total"``
+        # bridges RasterGridLoader's default attribute_key with
+        # AccessibilityLoader's v2-default year-suffixed key — without
+        # the override, density emission scans a key the loader chain
+        # never wrote and silently emits zero observations.
+        accessibility_params: dict[str, Any] = {
             "poi_crs": "EPSG:4326",
             "open_space_crs": "EPSG:4326",
             "gtfs_crs": "EPSG:4326",
-            # target_year + grid_cells_crs intentionally unset — density
-            # emission (Family 2) is a separate slice; this one ships
-            # Family-1 distance observations.
+            "target_year": project_config.target_year,
+            "grid_cells_crs": "EPSG:4326",
+            # Pull from raster_grid_params rather than hardcoding so an
+            # operator who overrides RasterGridLoader's attribute_key
+            # (e.g. for a non-GHS-POP raster) stays consistent end-to-
+            # end and density doesn't silently emit zero.
+            "pop_attribute_key": raster_grid_params["attribute_key"],
         }
+        params_by_role["accessibility"] = accessibility_params
 
         # ---- M10.7.3: GtfsLoader ---------------------------------
         # When one or more GTFS feeds are configured, wire GtfsLoader
