@@ -207,10 +207,14 @@ class AccessibilityLoaderParams(BaseModel):
 
     grid_cells_crs: str | None = None
     """CRS of upstream GridLoader features. Required when slice-10.3
-    density emission is active (target_year is set). Defaults to
-    ``None`` — when None, density observations are skipped entirely.
-    Same explicit-no-default posture as the destination CRS params
-    once activated."""
+    density emission is active (``target_year`` is set). Defaults to
+    ``None`` — when both ``target_year`` and ``grid_cells_crs`` are
+    None, density observations are skipped entirely. **Setting
+    ``target_year`` without this raises ``ValueError`` at param
+    construction** (see ``_density_config_complete``); the silent-
+    skip path is only reachable by setting BOTH to None. Same
+    explicit-no-default posture as the destination CRS params once
+    activated."""
 
     density_buffer_m: float = 1000.0
     """Network-buffer radius for the population + intersection
@@ -235,10 +239,12 @@ class AccessibilityLoaderParams(BaseModel):
     """Optional override for the observation attribute_key the density
     path reads from grid_cells. ``None`` (default) uses the v2
     convention ``f"population_total_{target_year}"``. The resolver
-    sets this to ``"population_total"`` to match RasterGridLoader's
-    default attribute_key — without the override, density would scan
-    a key the loader chain never wrote, emitting zero density
-    observations and silently breaking Family 2/3 composites."""
+    passes ``raster_grid_params["attribute_key"]`` (the value
+    RasterGridLoader was actually configured with — not a hardcoded
+    string), so density stays consistent with whatever the chain
+    wrote. Without the override, density would scan a key the loader
+    chain never wrote, emitting zero density observations and
+    silently breaking Family 2/3 composites."""
 
     @field_validator("accessibility_distance_m")
     @classmethod
