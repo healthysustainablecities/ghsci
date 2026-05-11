@@ -192,3 +192,39 @@ def test_kernel_is_deterministic() -> None:
         )
     )
     assert [r.value for r in rows1] == [r.value for r in rows2]
+
+
+@pytest.mark.unit
+def test_density_correct_at_high_latitude_reykjavik() -> None:
+    """Pin the latitude-independence of geodesic area math: a 1°×1°
+    cell at Reykjavik latitude (~64°N) has a much smaller geodesic
+    area than at the equator (longitude lines converge near the pole),
+    so the same population yields proportionally higher density.
+
+    The cell from (-22.0, 64.0) to (-21.0, 65.0) — a 1° box centred
+    near Reykjavik — has a geodesic area of ~5,389 km² (versus
+    ~12,309 km² at the equator). Density of 100,000 people therefore
+    lands near 18.56 people/km², not the ~8.12 it would land at if
+    the kernel used naïve degree-as-metre math.
+
+    This is the test that proves a "different city" — specifically a
+    non-equatorial one — gets correct results out of the population
+    pipeline. Closes the round-3 portability gate concern."""
+    feat_id = FeatureId(uuid4())
+    # 1° box near Reykjavik, ~5389 km² geodesic.
+    cells = [_make_cell(feat_id, (-22.0, 64.0, -21.0, 65.0))]
+    obs = [_make_observation(feat_id, 100_000.0)]
+
+    rows = list(
+        compute_population_per_sqkm(
+            _make_ctx(), {"cells": cells, "pop": obs}, params={}
+        )
+    )
+    [row] = rows
+    assert row.value is not None
+    # Expected density ~18.56 people/km² (100000 / 5389).
+    assert 18.0 < row.value < 19.0, (
+        f"density at 64°N is {row.value}; if it's near 8.12 the kernel "
+        "is using degree-as-metre math (degenerate); if near 100,000 it's "
+        "missing the area divisor entirely"
+    )
