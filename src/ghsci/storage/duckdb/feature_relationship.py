@@ -14,6 +14,7 @@ Per-kind partial-unique invariants enforced at the repository layer
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
@@ -151,42 +152,25 @@ class DuckdbFeatureRelationshipRepository:
         if not writes:
             return []
 
-        inserted_ids: list[str] = []
         now = datetime.now(UTC)
 
-        # Validation that doesn't touch state runs up front so we
-        # don't pay rollback cost on a malformed input. Cycle checks
-        # depend on prior mutations in the same batch and therefore
-        # run inside the transaction.
+        # Cheap Python-only validation up front so we don't pay
+        # rollback cost on a malformed input.
         for write in writes:
             self._validate_kind(write)
             self._reject_self_loop(write)
 
-        # App-layer FK validation: parent/child feature_ids must
-        # exist in curated.feature. The SQL FK was dropped (DuckDB
-        # v1.x UPDATE-on-FK-referenced-parent blocker; see migration
-        # 0003). Enforced here instead, mirroring the same pattern
-        # used by IndicatorResultRepository.write_indicator_results.
         with atomic(self._con):
             self._validate_feature_ids_exist(writes)
-            for write in writes:
-                if _is_transitive(write.relationship_kind):
-                    self._reject_cycle(write)
-                    self._retire_existing_containment(write, now=now)
-                else:
-                    self._retire_existing_proximity(write, now=now)
 
-                new_id = self._insert_relationship(write, now=now)
-                inserted_ids.append(str(new_id))
+            transitive = [w for w in writes if _is_transitive(w.relationship_kind)]
+            proximity = [w for w in writes if not _is_transitive(w.relationship_kind)]
 
-                if _is_transitive(write.relationship_kind):
-                    self._maintain_closure_on_insert(
-                        parent=write.parent_feature_id,
-                        child=write.child_feature_id,
-                        kind=write.relationship_kind,
-                        scenario_id=None,
-                        now=now,
-                    )
+            inserted_ids: list[str] = []
+            if proximity:
+                inserted_ids.extend(self._bulk_handle_proximity(proximity, now=now))
+            if transitive:
+                inserted_ids.extend(self._bulk_handle_transitive(transitive, now=now))
 
         if not inserted_ids:
             return []
@@ -198,6 +182,417 @@ class DuckdbFeatureRelationshipRepository:
         ).fetchall()
         by_id = {str(r[0]): r for r in rows}
         return [_row_from_tuple(by_id[i]) for i in inserted_ids]
+
+    # ---- Bulk transitive (containment) path ------------------------
+    #
+    # The per-write loop (cycle-check + retire-existing + insert +
+    # closure-maintain) was 6+ SQL roundtrips per write AND the cycle
+    # check + retire SELECTs scanned tables that grow O(N) inside the
+    # batch. For SamplePointLoader's 30k sample_point→grid_cell
+    # containment edges on Las Palmas, this took >25 min inside
+    # DuckDB. Rewritten to do bulk-state-fetch, decide-in-Python,
+    # bulk-write — same pattern as feature.bulk_insert_features.
+
+    def _bulk_handle_transitive(
+        self, writes: list[RelationshipWrite], *, now: datetime
+    ) -> list[str]:
+        """Bulk containment path. Assumes every write has
+        ``_is_transitive(kind) is True``."""
+        # Group by kind so the closure queries can filter on a single
+        # value (DuckDB's planner handles it as a hash semi-join).
+
+        by_kind: dict[RelationshipKind, list[RelationshipWrite]] = defaultdict(list)
+        for w in writes:
+            by_kind[w.relationship_kind].append(w)
+
+        all_inserted_ids: list[str] = []
+        for kind, group in by_kind.items():
+            all_inserted_ids.extend(self._bulk_handle_one_kind(kind, group, now=now))
+        return all_inserted_ids
+
+    def _bulk_handle_one_kind(
+        self,
+        kind: RelationshipKind,
+        writes: list[RelationshipWrite],
+        *,
+        now: datetime,
+    ) -> list[str]:
+        children = [str(w.child_feature_id) for w in writes]
+        parents = [str(w.parent_feature_id) for w in writes]
+        children_set = set(children)
+        parents_set = set(parents)
+
+        # Intra-batch dependency check: if any child in this batch is
+        # also a parent in this batch (A→B and B→C in one call), the
+        # bulk closure prefetch is stale by the time the second edge
+        # is processed. Fall back to the per-write loop for
+        # correctness — the rare case is the slow case, the common
+        # case (SamplePointLoader: 30k sample_point→grid_cell where
+        # no sample_point is a parent) hits the fast path.
+        if children_set & parents_set:
+            return self._slow_handle_one_kind(kind, writes, now=now)
+
+        # ---- 1. Bulk cycle check ----------------------------------
+        # Cycle = closure already has (ancestor=child, descendant=parent)
+        # for this kind. Fetch every such row in ONE query rather than
+        # N per-edge SELECTs.
+        cycle_rows = self._fetch_closure_rows(
+            kind=kind,
+            ancestor_in=children_set,
+            descendant_in=parents_set,
+        )
+        cycle_pairs: set[tuple[str, str]] = {(str(r[0]), str(r[1])) for r in cycle_rows}
+        for w in writes:
+            if (str(w.child_feature_id), str(w.parent_feature_id)) in cycle_pairs:
+                raise CycleDetectedError(
+                    "containment cycle would be created",
+                    context={
+                        "parent": str(w.parent_feature_id),
+                        "child": str(w.child_feature_id),
+                    },
+                )
+
+        # ---- 2. Bulk retire existing relationships for these children
+        # Containment is one-parent-per-child; retire any current
+        # relationship for any child in this batch.
+        existing_for_children = self._fetch_existing_containment(kind, children_set)
+        edges_to_retire_in_closure: list[tuple[str, str]] = [
+            (str(p), str(c)) for p, c in existing_for_children
+        ]
+        if children_set:
+            _CHUNK = 5000
+            children_list = sorted(children_set)
+            for start in range(0, len(children_list), _CHUNK):
+                chunk = children_list[start : start + _CHUNK]
+                placeholders = ",".join(["?"] * len(chunk))
+                self._con.execute(
+                    "UPDATE curated.feature_relationship "
+                    "SET valid_to = ?, is_current = FALSE "
+                    "WHERE is_current = TRUE AND scenario_id IS NULL "
+                    "AND relationship_kind = ? "
+                    f"AND child_feature_id IN ({placeholders})",
+                    [now, kind, *chunk],
+                )
+        for parent, child in edges_to_retire_in_closure:
+            self._retire_closure_for_edge(
+                parent=parent, child=child, kind=kind, scenario_id=None, now=now
+            )
+
+        # ---- 3. Bulk INSERT into feature_relationship --------------
+        new_ids = [str(uuid4()) for _ in writes]
+        _INSERT_CHUNK = 1000
+        per_row = "(?, ?, ?, ?, ?, ?, ?, NULL, FALSE, ?, ?, NULL, TRUE, ?)"
+        for start in range(0, len(writes), _INSERT_CHUNK):
+            chunk = writes[start : start + _INSERT_CHUNK]
+            chunk_ids = new_ids[start : start + _INSERT_CHUNK]
+            params: list[Any] = []
+            for w, nid in zip(chunk, chunk_ids, strict=True):
+                params.extend(
+                    [
+                        nid,
+                        str(w.parent_feature_id),
+                        str(w.child_feature_id),
+                        w.relationship_kind,
+                        w.relationship_metric,
+                        w.distance_m,
+                        str(w.derived_from_ingestion_run_id),
+                        json.dumps(w.metadata_json or {}),
+                        w.valid_from,
+                        now,
+                    ]
+                )
+            values_sql = ",".join([per_row] * len(chunk))
+            self._con.execute(
+                f"INSERT INTO curated.feature_relationship ({_REL_COLUMNS}) "
+                f"VALUES {values_sql}",
+                params,
+            )
+
+        # ---- 4. Bulk maintain closure -----------------------------
+        # Pre-fetch all closure rows that could contribute to new
+        # transitive edges (ancestors of parents, descendants of
+        # children). For the common "leaf-parent" case
+        # (SamplePointLoader writing sample_point→grid_cell where
+        # grid_cell has no ancestors yet and sample_point has no
+        # descendants), both fetches return empty and we land exactly
+        # one closure row per write.
+        ancestors_of_parents = self._fetch_closure_rows(
+            kind=kind, descendant_in=parents_set
+        )
+        descendants_of_children = self._fetch_closure_rows(
+            kind=kind, ancestor_in=children_set
+        )
+        # Build per-parent / per-child indexes.
+        by_descendant: dict[str, list[tuple[str, int, list[str]]]] = defaultdict(list)
+        for anc, desc, depth, path_json in ancestors_of_parents:
+            by_descendant[str(desc)].append(
+                (str(anc), int(depth), json.loads(path_json))
+            )
+        by_ancestor: dict[str, list[tuple[str, int, list[str]]]] = defaultdict(list)
+        for anc, desc, depth, path_json in descendants_of_children:
+            by_ancestor[str(anc)].append((str(desc), int(depth), json.loads(path_json)))
+
+        # Compose closure inserts in Python.
+        closure_rows: list[tuple[str, str, RelationshipKind, int, str, datetime]] = []
+        for w in writes:
+            p, c = str(w.parent_feature_id), str(w.child_feature_id)
+            # Case 1: direct edge.
+            closure_rows.append((p, c, kind, 1, json.dumps([p, c]), now))
+            # Case 2: ancestors of parent reach child.
+            for anc, anc_depth, anc_path in by_descendant.get(p, []):
+                closure_rows.append(
+                    (
+                        anc,
+                        c,
+                        kind,
+                        anc_depth + 1,
+                        json.dumps([*anc_path, c]),
+                        now,
+                    )
+                )
+            # Case 3: parent reaches descendants of child.
+            for desc, desc_depth, desc_path in by_ancestor.get(c, []):
+                closure_rows.append(
+                    (
+                        p,
+                        desc,
+                        kind,
+                        desc_depth + 1,
+                        json.dumps([p, *desc_path]),
+                        now,
+                    )
+                )
+            # Case 4: cross-product (ancestor → descendant via this edge).
+            for anc, anc_depth, anc_path in by_descendant.get(p, []):
+                for desc, desc_depth, desc_path in by_ancestor.get(c, []):
+                    closure_rows.append(
+                        (
+                            anc,
+                            desc,
+                            kind,
+                            anc_depth + 1 + desc_depth,
+                            json.dumps([*anc_path, *desc_path]),
+                            now,
+                        )
+                    )
+
+        # Retire any prior closure entries with matching (ancestor,
+        # descendant, kind) in chunks. Composite IN is awkward with
+        # casts (see feature.py history); use unique sets per side.
+        retire_anc_desc: list[tuple[str, str]] = [(a, d) for a, d, *_ in closure_rows]
+        if retire_anc_desc:
+            # Group by ancestor for chunked UPDATEs (typical batches
+            # have many child writes against a few parents → few
+            # unique ancestors).
+            by_anc: dict[str, list[str]] = defaultdict(list)
+            for a, d in retire_anc_desc:
+                by_anc[a].append(d)
+            _RETIRE_CHUNK = 5000
+            for anc, descs in by_anc.items():
+                # De-dup descendants per ancestor.
+                unique_descs = sorted(set(descs))
+                for start in range(0, len(unique_descs), _RETIRE_CHUNK):
+                    chunk_d = unique_descs[start : start + _RETIRE_CHUNK]
+                    placeholders = ",".join(["?"] * len(chunk_d))
+                    self._con.execute(
+                        "UPDATE curated.feature_relationship_closure "
+                        "SET valid_to = ?, is_current = FALSE "
+                        "WHERE is_current = TRUE AND scenario_id IS NULL "
+                        "AND relationship_kind = ? "
+                        "AND ancestor_feature_id = ? "
+                        f"AND descendant_feature_id IN ({placeholders})",
+                        [now, kind, anc, *chunk_d],
+                    )
+
+        # Bulk INSERT closure rows.
+        if closure_rows:
+            _CLOSURE_CHUNK = 1000
+            per_row_c = "(?, ?, ?, ?, ?, ?, NULL, FALSE, ?, NULL, TRUE, ?)"
+            for start in range(0, len(closure_rows), _CLOSURE_CHUNK):
+                chunk = closure_rows[start : start + _CLOSURE_CHUNK]
+                params = []
+                for anc, desc, k, depth, path_json, ts in chunk:
+                    params.extend(
+                        [
+                            str(uuid4()),
+                            anc,
+                            desc,
+                            k,
+                            depth,
+                            path_json,
+                            ts,
+                            ts,
+                        ]
+                    )
+                values_sql = ",".join([per_row_c] * len(chunk))
+                self._con.execute(
+                    "INSERT INTO curated.feature_relationship_closure ("
+                    " id, ancestor_feature_id, descendant_feature_id, "
+                    " relationship_kind, depth, path_json, scenario_id, "
+                    " is_removal, valid_from, valid_to, is_current, created_at) "
+                    f"VALUES {values_sql}",
+                    params,
+                )
+
+        return new_ids
+
+    def _slow_handle_one_kind(
+        self,
+        kind: RelationshipKind,
+        writes: list[RelationshipWrite],
+        *,
+        now: datetime,
+    ) -> list[str]:
+        """Per-write fallback for batches with intra-batch dependency
+        chains (A→B and B→C in the same call). Keeps the legacy
+        semantics where each edge sees the state including edges from
+        earlier in the same batch."""
+        inserted_ids: list[str] = []
+        for write in writes:
+            self._reject_cycle(write)
+            self._retire_existing_containment(write, now=now)
+            new_id = self._insert_relationship(write, now=now)
+            inserted_ids.append(str(new_id))
+            self._maintain_closure_on_insert(
+                parent=write.parent_feature_id,
+                child=write.child_feature_id,
+                kind=write.relationship_kind,
+                scenario_id=None,
+                now=now,
+            )
+        return inserted_ids
+
+    def _fetch_closure_rows(
+        self,
+        *,
+        kind: RelationshipKind,
+        ancestor_in: set[str] | None = None,
+        descendant_in: set[str] | None = None,
+    ) -> list[tuple[Any, Any, Any, Any]]:
+        """Bulk-fetch closure rows filtered by kind + ancestor and/or
+        descendant set membership. Returns
+        (ancestor_id, descendant_id, depth, path_json) tuples. Empty
+        sets → empty result."""
+        clauses = [
+            "is_current = TRUE",
+            "scenario_id IS NULL",
+            "relationship_kind = ?",
+        ]
+        params: list[Any] = [kind]
+        if ancestor_in is not None:
+            if not ancestor_in:
+                return []
+            placeholders = ",".join(["?"] * len(ancestor_in))
+            clauses.append(f"ancestor_feature_id IN ({placeholders})")
+            params.extend(sorted(ancestor_in))
+        if descendant_in is not None:
+            if not descendant_in:
+                return []
+            placeholders = ",".join(["?"] * len(descendant_in))
+            clauses.append(f"descendant_feature_id IN ({placeholders})")
+            params.extend(sorted(descendant_in))
+        sql = (
+            "SELECT ancestor_feature_id, descendant_feature_id, depth, path_json "
+            "FROM curated.feature_relationship_closure "
+            f"WHERE {' AND '.join(clauses)}"
+        )
+        return self._con.execute(sql, params).fetchall()
+
+    def _fetch_existing_containment(
+        self, kind: RelationshipKind, children: set[str]
+    ) -> list[tuple[Any, Any]]:
+        """Bulk-fetch (parent, child) pairs of current containment
+        relationships whose children fall in ``children``."""
+        if not children:
+            return []
+        placeholders = ",".join(["?"] * len(children))
+        return self._con.execute(
+            "SELECT parent_feature_id, child_feature_id "
+            "FROM curated.feature_relationship "
+            "WHERE is_current = TRUE AND scenario_id IS NULL "
+            "AND relationship_kind = ? "
+            f"AND child_feature_id IN ({placeholders})",
+            [kind, *sorted(children)],
+        ).fetchall()
+
+    # ---- Bulk proximity path ---------------------------------------
+
+    def _bulk_handle_proximity(
+        self, writes: list[RelationshipWrite], *, now: datetime
+    ) -> list[str]:
+        """Proximity (non-transitive) relationships: no cycle check,
+        no closure. Bulk retire + bulk insert."""
+        # Retire is keyed on (parent, child, kind, metric); the legacy
+        # per-write loop runs an UPDATE filtered on those four cols.
+        # Bulk-retire by (parent_id, child_id) per (kind, metric).
+
+        by_kind_metric: dict[
+            tuple[RelationshipKind, Any | None],
+            list[tuple[str, str]],
+        ] = defaultdict(list)
+        for w in writes:
+            by_kind_metric[(w.relationship_kind, w.relationship_metric)].append(
+                (str(w.parent_feature_id), str(w.child_feature_id))
+            )
+
+        # Retire: per (kind, metric, parent), filter children IN (...).
+        _RETIRE_CHUNK = 5000
+        for (kind, metric), pairs in by_kind_metric.items():
+            by_parent: dict[str, list[str]] = defaultdict(list)
+            for p, c in pairs:
+                by_parent[p].append(c)
+            for parent, children_list in by_parent.items():
+                unique_c = sorted(set(children_list))
+                for start in range(0, len(unique_c), _RETIRE_CHUNK):
+                    chunk = unique_c[start : start + _RETIRE_CHUNK]
+                    placeholders = ",".join(["?"] * len(chunk))
+                    metric_clause = (
+                        "relationship_metric = ?"
+                        if metric is not None
+                        else "relationship_metric IS NULL"
+                    )
+                    metric_params = [metric] if metric is not None else []
+                    self._con.execute(
+                        "UPDATE curated.feature_relationship "
+                        "SET valid_to = ?, is_current = FALSE "
+                        "WHERE is_current = TRUE AND scenario_id IS NULL "
+                        "AND relationship_kind = ? "
+                        f"AND {metric_clause} "
+                        "AND parent_feature_id = ? "
+                        f"AND child_feature_id IN ({placeholders})",
+                        [now, kind, *metric_params, parent, *chunk],
+                    )
+
+        # Bulk INSERT.
+        new_ids = [str(uuid4()) for _ in writes]
+        _INSERT_CHUNK = 1000
+        per_row = "(?, ?, ?, ?, ?, ?, ?, NULL, FALSE, ?, ?, NULL, TRUE, ?)"
+        for start in range(0, len(writes), _INSERT_CHUNK):
+            chunk = writes[start : start + _INSERT_CHUNK]
+            chunk_ids = new_ids[start : start + _INSERT_CHUNK]
+            params = []
+            for w, nid in zip(chunk, chunk_ids, strict=True):
+                params.extend(
+                    [
+                        nid,
+                        str(w.parent_feature_id),
+                        str(w.child_feature_id),
+                        w.relationship_kind,
+                        w.relationship_metric,
+                        w.distance_m,
+                        str(w.derived_from_ingestion_run_id),
+                        json.dumps(w.metadata_json or {}),
+                        w.valid_from,
+                        now,
+                    ]
+                )
+            values_sql = ",".join([per_row] * len(chunk))
+            self._con.execute(
+                f"INSERT INTO curated.feature_relationship ({_REL_COLUMNS}) "
+                f"VALUES {values_sql}",
+                params,
+            )
+        return new_ids
 
     # ---- Validation -------------------------------------------------
 
