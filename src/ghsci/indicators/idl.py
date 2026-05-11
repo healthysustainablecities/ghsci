@@ -54,6 +54,20 @@ class ObservationInput(_InputCommon):
     input_kind: Literal["observation"] = "observation"
     attribute_key: str
     feature_type_slug: str | None = None
+    projection: Literal["values"] | None = None
+    """SQL-pushdown projection hint.
+
+    When set to ``"values"`` and ``grouped_by`` is not set, the worker
+    bypasses the Pydantic row materialization path and reads only
+    ``(feature_id, value_numeric)`` from DuckDB. The kernel then
+    receives ``inputs[alias]`` as a ``dict[FeatureId, float]``
+    instead of the usual ``list[ObservationRow]``.
+
+    Indicators that only need the numeric value per feature (e.g.
+    Family 1 soft-threshold access scores) skip the cost of
+    instantiating full Pydantic rows (UUID + datetime + JSON parse
+    per row) which the profile evidence shows dominates wall-clock
+    at ~70% on the ``sp_access_*`` family."""
 
 
 class IndicatorResultInput(_InputCommon):

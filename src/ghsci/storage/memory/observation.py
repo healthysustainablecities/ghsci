@@ -135,6 +135,22 @@ class InMemoryObservationRepository:
             rows = rows[:limit]
         return rows
 
+    def list_current_values(
+        self,
+        *,
+        attribute_key: str,
+        feature_type_slug: str,
+        scenario_id: ScenarioId | None = None,
+    ) -> dict[FeatureId, float]:
+        rows = self.list_current_observations(
+            attribute_key=attribute_key,
+            feature_type_slug=feature_type_slug,
+            scenario_id=scenario_id,
+        )
+        return {
+            r.feature_id: r.value_numeric for r in rows if r.value_numeric is not None
+        }
+
     def list_for_feature(
         self,
         feature_id: FeatureId,

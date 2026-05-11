@@ -42,16 +42,17 @@ def _score_kernel(
     applies ``soft_threshold_score`` per row, yields one result row
     per observation.
     """
-    for obs in inputs["distance_m"]:
+    # Slice 9: ObservationInput(projection="values") delivers
+    # inputs["distance_m"] as dict[FeatureId, float]. Skipping the
+    # Pydantic ObservationRow materialization cut wall-clock by ~70%
+    # on the medium-scale profile of sp_access_fresh_food_market_score.
+    for feature_id, distance_m in inputs["distance_m"].items():
         score = soft_threshold_score(
-            obs.value_numeric,
+            distance_m,
             threshold_m=params.threshold_m,
             slope=params.slope,
         )
-        yield IndicatorResultRow(
-            feature_id=obs.feature_id,
-            value=score,
-        )
+        yield IndicatorResultRow(feature_id=feature_id, value=score)
 
 
 # Manifest used to instantiate each Family-1 indicator. Keeping the
@@ -149,6 +150,7 @@ def _make(slug: str, name: str, attribute_key: str) -> Any:
             "distance_m": ObservationInput(
                 attribute_key=attribute_key,
                 feature_type_slug="sample_point",
+                projection="values",
             ),
         },
         parameters=AccessScoreParams,

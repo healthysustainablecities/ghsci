@@ -298,6 +298,19 @@ class IndicatorWorker:
                         f"ObservationInput {alias!r} on indicator "
                         f"{spec.slug!r} requires feature_type_slug"
                     )
+                # Projection pushdown (Slice 9): when the input only
+                # needs scalar values, skip Pydantic row materialization
+                # and read (feature_id, value_numeric) directly. Kernel
+                # sees a dict instead of a list of rows. Incompatible
+                # with grouped_by (handled below by the grouping path).
+                if input_obj.projection == "values" and input_obj.grouped_by is None:
+                    values = self._backend.observation.list_current_values(
+                        attribute_key=input_obj.attribute_key,
+                        feature_type_slug=input_obj.feature_type_slug,
+                        scenario_id=scenario_id,
+                    )
+                    out[alias] = _ResolvedInput(data=values)
+                    continue
                 rows = self._backend.observation.list_current_observations(
                     attribute_key=input_obj.attribute_key,
                     feature_type_slug=input_obj.feature_type_slug,
@@ -590,6 +603,18 @@ class IndicatorWorker:
                 entry["upstream_result_set"] = (
                     str(rs.id),
                     rs.input_fingerprint,
+                )
+            elif (
+                isinstance(resolved.data, dict)
+                and resolved.data
+                and all(isinstance(v, int | float) for v in resolved.data.values())
+            ):
+                # Slice 9: ObservationInput projection — data is
+                # ``dict[FeatureId, float]``. Identity is the sorted
+                # (feature_id, value) items; no row materialization
+                # cost in either the data path or the fingerprint path.
+                entry["values"] = sorted(
+                    (str(k), float(v)) for k, v in resolved.data.items()
                 )
             else:
                 row_iter = self._iter_rows_for_fingerprint(resolved.data)
