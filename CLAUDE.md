@@ -144,6 +144,7 @@ See `docs/architecture/LOADER_CONFIGURATION.md` for the single-page reference.
 
 ### Orchestration & API
 - Resolver maps `ProjectConfig` → loader chain + sources + params per integration_role
+- M10.7 closure: the resolver wires the full accessibility-family chain when `sources.osm` is configured — `[RegionLoader, RasterGridLoader, OsmLoader, NetworkLoader, SamplePointLoader, PoiLoader, OpenSpaceLoader, AccessibilityLoader]`, plus `GtfsLoader` when `sources.gtfs` is non-empty (inserted ahead of `AccessibilityLoader`). 44 of 45 indicators auto-schedule end-to-end; density emission is enabled unconditionally (target_year + grid_cells_crs + pop_attribute_key all set from project config).
 - Orchestrator runs the DAG sequentially with cross-DB transaction policy
 - SSE event stream for progress; cancellation; resume after orphaned runs
 - API endpoints for project save, apply, runs, tasks, events, cancel, scenario compare, catalog enums
@@ -157,12 +158,15 @@ See `docs/architecture/LOADER_CONFIGURATION.md` for the single-page reference.
 - **General-purpose loaders need per-instance produced_observation_keys.** Static `LoaderSpec.produces_observation_keys` is not enough for loaders like `RasterGridLoader` whose attribute_key is configurable. The resolver's `_resolve_schedulable_indicator_slugs` accepts `params_by_role` and merges per-instance `attribute_key` into the planner's produced-keys set. Skip this and the planner returns `indicator_slugs=[]` despite the loader writing valid observations (silent feature loss).
 - **Pixel ids in `RasterGridLoader` are raster-global, not window-local.** `record_ref = "px_{row_off+r}_{col_off+c}"`. Without the offset, the same physical pixel gets a new UUID5 every time the region polygon shifts, breaking deterministic-replay semantics that scenarios depend on.
 - **Loaders that read external files implement `source_fingerprint`.** Without it, the runner falls back to params/upstream-id identity for the idempotency key — a re-apply after the source bytes change at the same path could reuse a stale ingestion_run id and silently mutate canonical rows under wrong lineage.
+- **Optional upstreams use `LoaderSpec.optional_upstream_loaders`.** The DAG closure silently drops them when no producer is registered; the runner exposes them in the `upstreams` dict only when produced. Consuming `derive()` must handle `upstreams.get(role) is None`. M10.7.2 introduced this for AccessibilityLoader's `gtfs` upstream (a project without GTFS still produces walkable destinations).
+- **AccessibilityLoader reads its population observation key from `pop_attribute_key`.** When unset, falls back to the v2 year-suffixed `f"population_total_{target_year}"`. The resolver passes `raster_grid_params["attribute_key"]` (the value RasterGridLoader was actually configured with — usually `"population_total"` from the population contract, but operator overrides flow through) so density emission stays consistent with whatever RasterGridLoader actually wrote. Without this dynamic override, a custom population attribute_key silently emits zero density observations and breaks Family 2/3 composites end-to-end.
+- **Las Palmas full-chain runs are slow under MemoryBackend.** Loader chain alone is ~15 min on a Las-Palmas-sized region (4540 cells × 6 destination categories × multi-source Dijkstra); per-indicator compute against MemoryBackend's O(N) scans makes the 45-indicator sweep impractical for iteration. Use `scripts/run_las_palmas_apply.py` with `GHSCI_RUN_INDICATORS={off,sanity,all}`. Milestone validation lives in the 1000+ Tier 1+2+3 tests; `all` is a Tier-5 nightly concern.
 
 ## Current code state by metric
 
-- Python source under `src/ghsci/`: **~28,700 LOC**
+- Python source under `src/ghsci/`: **~29,000 LOC**
 - Test files: ~80 across unit / contract / integration / parity / e2e / decorator
-- Tests passing: **1,154** (latest sweep) + 7 skipped
+- Tests passing: **1,053** (Tier 1+2+3, post-M10.7.5) + 7 skipped
 - Architecture docs: 20 numbered + working references
-- Indicator catalog: 45 slugs (19 `__legacy` + 26 modern)
-- Loader builtins: 10
+- Indicator catalog: 45 slugs (19 `__legacy` + 26 modern). 44/45 auto-schedule when `sources.osm` is configured.
+- Loader builtins: 10. Resolver wires up to 9 of them per apply (Region, RasterGrid, Osm, Network, SamplePoint, Poi, OpenSpace, Gtfs, Accessibility) — RegionLoader+RasterGridLoader for pop-only, +OSM chain for accessibility, +GtfsLoader when transit is configured.
