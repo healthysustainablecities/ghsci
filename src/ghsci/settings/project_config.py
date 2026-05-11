@@ -72,6 +72,17 @@ class ProjectConfig(BaseModel):
 
     region: RegionDefinition
     metric_crs: CRSReference
+    """Operator-declared metric CRS for the project. v2 raster-native
+    indicators (population_per_sqkm, density observations) compute
+    areas via ``pyproj.Geod(ellps="WGS84").geometry_area_perimeter``
+    on lat/lon polygons, which is latitude-independent — no projection
+    to ``metric_crs`` is involved in area math. The field is retained
+    for: (1) legacy GridLoader vector mode (not wired in v2 default
+    chain); (2) catalog metadata + future report rendering; (3)
+    operator-suggested CRSes per country (see ``catalog/enums.py``).
+    A Reykjavik or Singapore project sets this for documentation,
+    but the indicator results are computed correctly regardless of
+    the chosen CRS in v1."""
     target_year: int = Field(ge=1900, le=2100)
     country: CountryReference
 
