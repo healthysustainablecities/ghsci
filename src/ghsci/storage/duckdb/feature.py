@@ -115,99 +115,134 @@ class DuckdbFeatureRepository:
         now = datetime.now(UTC)
         new_ids: list[str] = []
 
+        # Bulk-fetch every existing-current row matching this batch's
+        # identity tuples in ONE query. Per-row branches (no-op / retire
+        # + insert) then run in Python against the materialized map,
+        # which avoids the per-row SELECT round-trip that previously
+        # cost ~270μs each (1176 features × 270μs ≈ 320 ms just on the
+        # existence check). Same N+1 pattern that
+        # `write_indicator_results` had — same fix shape.
+        identity_keys = [
+            (
+                str(w.feature_type_id),
+                str(w.source_id),
+                w.source_record_ref,
+            )
+            for w in writes
+        ]
+        existing_by_identity: dict[tuple[str, str, str], tuple[Any, ...]] = {}
+        if identity_keys:
+            # DuckDB supports row-value IN with a VALUES list.
+            placeholder_row = "(?, ?, ?)"
+            id_placeholders = ",".join([placeholder_row] * len(identity_keys))
+            flat_id_params: list[Any] = [v for triple in identity_keys for v in triple]
+            existing_rows = self._con.execute(
+                "SELECT feature_type_id, source_id, source_record_ref, "
+                "id, type_slug, name, attributes_json, "
+                "ST_AsHEXWKB(geometry) "
+                "FROM curated.feature "
+                "WHERE is_current = TRUE "
+                f"AND (CAST(feature_type_id AS VARCHAR), "
+                f"     CAST(source_id AS VARCHAR), "
+                f"     source_record_ref) IN "
+                f"(VALUES {id_placeholders})",
+                flat_id_params,
+            ).fetchall()
+            for row in existing_rows:
+                key = (str(row[0]), str(row[1]), row[2])
+                existing_by_identity[key] = row
+
         with atomic(self._con):
+            # Decide each write's fate against the pre-fetched map.
+            # Three branches (see commentary block below):
+            # 1. existing matches identity + content → no-op, preserve id
+            # 2. no existing → INSERT with caller-provided or fresh id
+            # 3. existing identity, different content → retire + INSERT
+            #    with fresh uuid4 (id reuse is unsafe per M6 fix #28)
+            retire_identities: list[tuple[str, str, str]] = []
+            inserts: list[tuple[str, FeatureWrite]] = []
             for write in writes:
-                # Codex M6 review #28: before retire-then-insert,
-                # check if an existing current row already matches
-                # this write's content (same identity tuple AND
-                # same geometry/attrs/type/name). If so, leave it
-                # alone — no retire, no insert, preserve the
-                # existing feature_id. This makes re-applies of
-                # unchanged content stable for downstream consumers
-                # (notably scenarios that reference baseline
-                # features by ``target_feature_id``).
-                existing = self._con.execute(
-                    "SELECT id, type_slug, name, attributes_json, "
-                    "ST_AsHEXWKB(geometry) "
-                    "FROM curated.feature "
-                    "WHERE feature_type_id = ? AND source_id = ? "
-                    "AND source_record_ref = ? AND is_current = TRUE",
-                    [
-                        str(write.feature_type_id),
-                        str(write.source_id),
-                        write.source_record_ref,
-                    ],
-                ).fetchone()
+                key = (
+                    str(write.feature_type_id),
+                    str(write.source_id),
+                    write.source_record_ref,
+                )
+                existing = existing_by_identity.get(key)
                 new_attrs = write.attributes_json or {}
                 if (
                     existing is not None
-                    and existing[1] == write.type_slug
-                    and existing[2] == write.name
-                    and json.loads(existing[3] or "{}") == new_attrs
-                    and (existing[4] or "").upper() == write.geometry_wkb_hex.upper()
+                    and existing[4] == write.type_slug
+                    and existing[5] == write.name
+                    and json.loads(existing[6] or "{}") == new_attrs
+                    and (existing[7] or "").upper() == write.geometry_wkb_hex.upper()
                 ):
-                    new_ids.append(str(existing[0]))
+                    # Branch 1: no-op, preserve existing id.
+                    new_ids.append(str(existing[3]))
                     continue
+                if existing is not None:
+                    # Branch 3: retire then insert with FRESH uuid4
+                    # (the deterministic id would collide with the
+                    # just-retired row's id; scenarios pointing at the
+                    # old id see the retired row — documented M6
+                    # limitation).
+                    retire_identities.append(key)
+                    new_id = str(uuid4())
+                else:
+                    # Branch 2: first apply with caller-provided id
+                    # (deterministic uuid5 from M6-fix-#28-aware
+                    # loaders) or fresh uuid4.
+                    new_id = str(write.id) if write.id is not None else str(uuid4())
+                new_ids.append(new_id)
+                inserts.append((new_id, write))
 
-                # Retire any existing current row with this identity tuple.
+            # Bulk retire — chunk row-value IN to avoid binder blow-up.
+            _RETIRE_CHUNK = 1000
+            for start in range(0, len(retire_identities), _RETIRE_CHUNK):
+                chunk = retire_identities[start : start + _RETIRE_CHUNK]
+                id_ph = ",".join(["(?, ?, ?)"] * len(chunk))
+                params: list[Any] = [now]
+                for triple in chunk:
+                    params.extend(triple)
                 self._con.execute(
                     "UPDATE curated.feature SET valid_to = ?, is_current = FALSE "
-                    "WHERE feature_type_id = ? AND source_id = ? "
-                    "AND source_record_ref = ? AND is_current = TRUE",
-                    [
-                        now,
-                        str(write.feature_type_id),
-                        str(write.source_id),
-                        write.source_record_ref,
-                    ],
+                    "WHERE is_current = TRUE "
+                    f"AND (CAST(feature_type_id AS VARCHAR), "
+                    f"     CAST(source_id AS VARCHAR), "
+                    f"     source_record_ref) IN "
+                    f"(VALUES {id_ph})",
+                    params,
                 )
 
-                # bulk_insert_features has three branches:
-                # 1. Existing row matches identity AND content →
-                #    no-op (handled above with ``continue``);
-                #    preserves the existing id so re-applies of
-                #    unchanged content keep scenarios stable
-                #    (M6 fix #28).
-                # 2. No existing current row: honor the caller's
-                #    id. Deterministic ids (uuid5 from
-                #    M6-fix-#28-aware loaders) flow through here
-                #    so the very-first apply gets the stable id
-                #    that the no-op path can match on re-apply.
-                # 3. Existing row matches identity, content
-                #    differs → retire + insert with FRESH uuid4.
-                #    The deterministic id MUST NOT be reused here
-                #    because it collides with the just-retired
-                #    row's id AND with any historical retired row
-                #    sharing the same identity tuple. Scenarios
-                #    pointing at the old id see the retired row
-                #    (existing M6 limitation, documented in
-                #    ``loaders/runner.py``
-                #    _open_or_reuse_ingestion_run).
-                if existing is not None:
-                    new_id = uuid4()
-                else:
-                    new_id = write.id if write.id is not None else uuid4()
-                new_ids.append(str(new_id))
+            # Bulk INSERT — chunk VALUES (...), (...), ...
+            _INSERT_CHUNK = 1000
+            per_row = "(?, ?, ?, ?, ?, ST_GeomFromHEXWKB(?), ?, ?, ?, ?, NULL, TRUE, ?)"
+            for start in range(0, len(inserts), _INSERT_CHUNK):
+                chunk = inserts[start : start + _INSERT_CHUNK]
+                params = []
+                for new_id, write in chunk:
+                    params.extend(
+                        [
+                            new_id,
+                            str(write.feature_type_id),
+                            write.type_slug,
+                            str(write.source_id),
+                            str(write.ingestion_run_id),
+                            write.geometry_wkb_hex,
+                            write.name,
+                            write.source_record_ref,
+                            json.dumps(write.attributes_json or {}),
+                            write.valid_from,
+                            now,
+                        ]
+                    )
+                values_sql = ",".join([per_row] * len(chunk))
                 self._con.execute(
                     "INSERT INTO curated.feature ("
                     " id, feature_type_id, type_slug, source_id, ingestion_run_id, "
                     " geometry, name, source_record_ref, attributes_json, "
                     " valid_from, valid_to, is_current, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ST_GeomFromHEXWKB(?), "
-                    "        ?, ?, ?, ?, NULL, TRUE, ?)",
-                    [
-                        str(new_id),
-                        str(write.feature_type_id),
-                        write.type_slug,
-                        str(write.source_id),
-                        str(write.ingestion_run_id),
-                        write.geometry_wkb_hex,
-                        write.name,
-                        write.source_record_ref,
-                        json.dumps(write.attributes_json or {}),
-                        write.valid_from,
-                        now,
-                    ],
+                    f"VALUES {values_sql}",
+                    params,
                 )
 
         if not new_ids:
