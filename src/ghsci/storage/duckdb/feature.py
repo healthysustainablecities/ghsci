@@ -143,41 +143,50 @@ class DuckdbFeatureRepository:
         new_ids: list[str] = []
 
         # Bulk-fetch every existing-current row matching this batch's
-        # identity tuples in ONE query. Per-row branches (no-op / retire
-        # + insert) then run in Python against the materialized map,
-        # which avoids the per-row SELECT round-trip that previously
-        # cost ~270μs each (1176 features × 270μs ≈ 320 ms just on the
-        # existence check). Same N+1 pattern that
-        # `write_indicator_results` had — same fix shape.
-        identity_keys = [
-            (
-                str(w.feature_type_id),
-                str(w.source_id),
-                w.source_record_ref,
+        # identity tuples in ONE query per (feature_type_id, source_id)
+        # group. Grouping is critical for two reasons:
+        #
+        # 1. The prior `(CAST(feature_type_id AS VARCHAR), CAST(source_id
+        #    AS VARCHAR), source_record_ref) IN (VALUES ...)` formulation
+        #    forced DuckDB to cast every UUID in curated.feature to a
+        #    string and join against a 30k-tuple VALUES list. Measured
+        #    pathologically slow: 30k sample_point inserts spent >40
+        #    minutes inside the DuckDB engine on Las Palmas (sample
+        #    showed 100% in _duckdb.so). Killed and rewritten.
+        #
+        # 2. In practice every batch comes from one loader, writing one
+        #    feature type, sourced from one slot — so the typical
+        #    grouping is N=1 with simple equality on the UUID columns
+        #    and a plain IN list on source_record_ref. DuckDB handles
+        #    that as a hash-semi-join in milliseconds.
+        from collections import defaultdict
+
+        groups: dict[tuple[str, str], list[str]] = defaultdict(list)
+        for w in writes:
+            groups[(str(w.feature_type_id), str(w.source_id))].append(
+                w.source_record_ref
             )
-            for w in writes
-        ]
+
         existing_by_identity: dict[tuple[str, str, str], tuple[Any, ...]] = {}
-        if identity_keys:
-            # DuckDB supports row-value IN with a VALUES list.
-            placeholder_row = "(?, ?, ?)"
-            id_placeholders = ",".join([placeholder_row] * len(identity_keys))
-            flat_id_params: list[Any] = [v for triple in identity_keys for v in triple]
-            existing_rows = self._con.execute(
-                "SELECT feature_type_id, source_id, source_record_ref, "
-                "id, type_slug, name, attributes_json, "
-                "ST_AsHEXWKB(geometry) "
-                "FROM curated.feature "
-                "WHERE is_current = TRUE "
-                f"AND (CAST(feature_type_id AS VARCHAR), "
-                f"     CAST(source_id AS VARCHAR), "
-                f"     source_record_ref) IN "
-                f"(VALUES {id_placeholders})",
-                flat_id_params,
-            ).fetchall()
-            for row in existing_rows:
-                key = (str(row[0]), str(row[1]), row[2])
-                existing_by_identity[key] = row
+        _LOOKUP_CHUNK = 5000
+        for (ftype, src), refs in groups.items():
+            for chunk_start in range(0, len(refs), _LOOKUP_CHUNK):
+                chunk = refs[chunk_start : chunk_start + _LOOKUP_CHUNK]
+                placeholders = ",".join(["?"] * len(chunk))
+                existing_rows = self._con.execute(
+                    "SELECT feature_type_id, source_id, source_record_ref, "
+                    "id, type_slug, name, attributes_json, "
+                    "ST_AsHEXWKB(geometry) "
+                    "FROM curated.feature "
+                    "WHERE is_current = TRUE "
+                    "AND feature_type_id = ? "
+                    "AND source_id = ? "
+                    f"AND source_record_ref IN ({placeholders})",
+                    [ftype, src, *chunk],
+                ).fetchall()
+                for row in existing_rows:
+                    key = (str(row[0]), str(row[1]), row[2])
+                    existing_by_identity[key] = row
 
         with atomic(self._con):
             # Decide each write's fate against the pre-fetched map.
@@ -223,22 +232,26 @@ class DuckdbFeatureRepository:
                 inserts.append((new_id, write))
 
             # Bulk retire — chunk row-value IN to avoid binder blow-up.
-            _RETIRE_CHUNK = 1000
-            for start in range(0, len(retire_identities), _RETIRE_CHUNK):
-                chunk = retire_identities[start : start + _RETIRE_CHUNK]
-                id_ph = ",".join(["(?, ?, ?)"] * len(chunk))
-                params: list[Any] = [now]
-                for triple in chunk:
-                    params.extend(triple)
-                self._con.execute(
-                    "UPDATE curated.feature SET valid_to = ?, is_current = FALSE "
-                    "WHERE is_current = TRUE "
-                    f"AND (CAST(feature_type_id AS VARCHAR), "
-                    f"     CAST(source_id AS VARCHAR), "
-                    f"     source_record_ref) IN "
-                    f"(VALUES {id_ph})",
-                    params,
-                )
+            # Bulk retire — group by (feature_type_id, source_id) for
+            # the same DuckDB-row-value-IN-pathology reason documented
+            # in the lookup above.
+            retire_groups: dict[tuple[str, str], list[str]] = defaultdict(list)
+            for ftype, src, ref in retire_identities:
+                retire_groups[(ftype, src)].append(ref)
+            _RETIRE_CHUNK = 5000
+            for (ftype, src), refs in retire_groups.items():
+                for start in range(0, len(refs), _RETIRE_CHUNK):
+                    chunk_refs = refs[start : start + _RETIRE_CHUNK]
+                    placeholders = ",".join(["?"] * len(chunk_refs))
+                    self._con.execute(
+                        "UPDATE curated.feature SET valid_to = ?, "
+                        "is_current = FALSE "
+                        "WHERE is_current = TRUE "
+                        "AND feature_type_id = ? "
+                        "AND source_id = ? "
+                        f"AND source_record_ref IN ({placeholders})",
+                        [now, ftype, src, *chunk_refs],
+                    )
 
             # Bulk INSERT — chunk VALUES (...), (...), ...
             _INSERT_CHUNK = 1000
