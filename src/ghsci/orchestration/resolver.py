@@ -746,6 +746,283 @@ def validate_static_apply_config(
     return pop_params, osm_params, content_sha256
 
 
+def _wire_osm_chain(
+    *,
+    project_config: ProjectConfig,
+    project_backend: Any,
+    loader_classes: list[type],
+    sources_dict: dict[str, DataSourceId],
+    params_by_role: dict[str, dict[str, Any]],
+    raster_grid_params: dict[str, Any],
+    osm_params_canonical: dict[str, Any] | None,
+) -> None:
+    """Wire the OSM-dependent loader chain into the resolver's
+    accumulators when ``project_config.sources.osm`` is configured.
+
+    Extracted from ``resolve_apply_args`` so the 300-LOC OSM-chain
+    block has its own audit boundary; the resolver's primary
+    responsibility (mapping ProjectConfig to ResolvedApplyArgs) stays
+    legible. The function mutates ``loader_classes``, ``sources_dict``
+    and ``params_by_role`` in place — that matches the surrounding
+    accumulator pattern and avoids a return-value contortion for a
+    function whose sole caller is the resolver.
+
+    No-op when ``project_config.sources.osm is None``.
+
+    Side effects:
+
+    - Upserts feature types: network, sample_point, poi, open_space,
+      pt_stop. Idempotent.
+    - Bootstraps the Layer A walkability benchmark observations.
+    - Registers source-catalog rows for osm, network, sample_points,
+      poi, open_space, accessibility, and (when configured) gtfs.
+    - Extends ``loader_classes`` with OsmLoader, NetworkLoader,
+      SamplePointLoader, PoiLoader, OpenSpaceLoader, AccessibilityLoader
+      and (when configured) GtfsLoader (inserted ahead of
+      AccessibilityLoader).
+    - Populates ``params_by_role`` for every wired loader.
+
+    Raises ``UnresolvableConfigError`` on GTFS config errors
+    (missing source_path, missing or divergent representative_date)
+    and on the AccessibilityLoader-missing invariant guard.
+    """
+    if project_config.sources.osm is None:
+        return
+
+    from ghsci.indicators.builtins.walkability_benchmark import (
+        bootstrap_walkability_benchmark,
+    )
+    from ghsci.loaders.builtins.accessibility import AccessibilityLoader
+    from ghsci.loaders.builtins.network import NetworkLoader
+    from ghsci.loaders.builtins.open_space import OpenSpaceLoader
+    from ghsci.loaders.builtins.osm import OsmLoader
+    from ghsci.loaders.builtins.poi import PoiLoader
+    from ghsci.loaders.builtins.sample_point import SamplePointLoader
+
+    # ---- Feature types (round-2 I2: only when chain runs) ---------
+    network_ftype = project_backend.feature_type.upsert_feature_type(
+        type_slug="network",
+        name="Pedestrian Network",
+        geometry_family="polygon",
+    )
+    sample_point_ftype = project_backend.feature_type.upsert_feature_type(
+        type_slug="sample_point",
+        name="Sample Point",
+        geometry_family="point",
+    )
+    poi_ftype = project_backend.feature_type.upsert_feature_type(
+        type_slug="poi",
+        name="Point of Interest",
+        geometry_family="point",
+    )
+    open_space_ftype = project_backend.feature_type.upsert_feature_type(
+        type_slug="open_space",
+        name="Public Open Space",
+        geometry_family="polygon",
+    )
+    pt_stop_ftype = project_backend.feature_type.upsert_feature_type(
+        type_slug="pt_stop",
+        name="Public Transit Stop",
+        geometry_family="point",
+    )
+
+    # Layer A walkability benchmark: required input for
+    # sp_walkability_index → pop_walkability chain.
+    bootstrap_walkability_benchmark(project_backend)
+
+    # ---- OSM + Network registrations (M10.7.1) --------------------
+    osm_meta = project_config.sources.osm.metadata
+    osm_src = project_backend.source_catalog.register_or_get_source(
+        slot_name="osm",
+        provider="OpenStreetMap",
+        storage_type="vector",
+        integration_role="osm",
+        loader=project_config.sources.osm.loader,
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": osm_meta.title if osm_meta else "OpenStreetMap",
+            "attribution": osm_meta.attribution
+            if osm_meta
+            else "© OpenStreetMap contributors",
+            "license": osm_meta.license if osm_meta else "ODbL",
+            "citations": osm_meta.citations if osm_meta else ["OpenStreetMap"],
+        },
+    )
+    # NetworkLoader is fully derived; we register the slot so its
+    # upstream_loaders declaration resolves and lineage records the
+    # source. Role "custom" because the catalog enum has no
+    # first-class "network" entry — separate migration.
+    network_src = project_backend.source_catalog.register_or_get_source(
+        slot_name="network",
+        provider="derived",
+        storage_type="vector",
+        integration_role="custom",
+        loader="network",
+        upstream_version="v1",
+        preset_id=None,
+        citation=_CITATION_FALLBACK,
+    )
+    loader_classes.extend([OsmLoader, NetworkLoader])
+    sources_dict["osm"] = osm_src.id
+    sources_dict["network"] = network_src.id
+
+    # Forward operator-supplied OSM params. When uploads_dir is set,
+    # ``validate_static_apply_config`` has already staged the PBF and
+    # replaced the source_path via ``osm_params_canonical``.
+    params_by_role["osm"] = (
+        dict(osm_params_canonical)
+        if osm_params_canonical is not None
+        else dict(project_config.sources.osm.params)
+    )
+    params_by_role["network"] = {
+        "feature_type_id": str(network_ftype.id),
+    }
+
+    # ---- Accessibility chain (M10.7.2) ----------------------------
+    accessibility_chain_loaders: list[type] = [
+        SamplePointLoader,
+        PoiLoader,
+        OpenSpaceLoader,
+        AccessibilityLoader,
+    ]
+    accessibility_chain_slots = (
+        "sample_points",
+        "poi",
+        "open_space",
+        "accessibility",
+    )
+    for slot in accessibility_chain_slots:
+        src_row = project_backend.source_catalog.register_or_get_source(
+            slot_name=slot,
+            provider="derived",
+            storage_type="vector",
+            # No first-class enum entry for these derived chain links
+            # downstream of OSM; "custom" is the documented bucket
+            # until a future migration extends the IntegrationRole enum.
+            integration_role="custom",
+            loader=slot,
+            upstream_version="v1",
+            preset_id=None,
+            citation=_CITATION_FALLBACK,
+        )
+        sources_dict[slot] = src_row.id
+    loader_classes.extend(accessibility_chain_loaders)
+
+    params_by_role["sample_points"] = {
+        "feature_type_id": str(sample_point_ftype.id),
+        "grid_crs": "EPSG:4326",  # RasterGridLoader stores cells in 4326
+    }
+    params_by_role["poi"] = {"feature_type_id": str(poi_ftype.id)}
+    params_by_role["open_space"] = {"feature_type_id": str(open_space_ftype.id)}
+
+    # CRS invariant (v1): every upstream loader emits in EPSG:4326.
+    # Pinned by each loader's emit path. A future contributor adding
+    # a non-4326 loader variant must plumb its output_crs through
+    # these params rather than subclassing.
+    #
+    # Family 2 density emission (M10.7.5): unconditional whenever the
+    # accessibility chain is wired. ``pop_attribute_key`` is pulled
+    # from raster_grid_params so an operator override of
+    # RasterGridLoader's attribute_key stays consistent end-to-end.
+    params_by_role["accessibility"] = {
+        "poi_crs": "EPSG:4326",
+        "open_space_crs": "EPSG:4326",
+        "gtfs_crs": "EPSG:4326",
+        "target_year": project_config.target_year,
+        "grid_cells_crs": "EPSG:4326",
+        "pop_attribute_key": raster_grid_params["attribute_key"],
+    }
+
+    # ---- GTFS (M10.7.3) -------------------------------------------
+    if not project_config.sources.gtfs:
+        return
+
+    from ghsci.loaders.builtins.gtfs import GtfsLoader
+
+    gtfs_entries = project_config.sources.gtfs
+    feed_paths: list[str] = []
+    for entry in gtfs_entries:
+        path = entry.params.get("source_path")
+        if not path:
+            raise UnresolvableConfigError(
+                "GTFS source entries must declare 'source_path' "
+                "(path to the GTFS .zip) in params",
+            )
+        feed_paths.append(str(path))
+
+    first = gtfs_entries[0]
+    rep_date = first.params.get("representative_date")
+    if not rep_date:
+        raise UnresolvableConfigError(
+            "GTFS first source entry must declare "
+            "'representative_date' (YYYYMMDD) in params",
+        )
+    # v1 applies one apply-window per region across every feed.
+    # Require explicit agreement on entries 2..N (a missing key is
+    # treated as disagreement so the operator's intent is unambiguous).
+    for idx, entry in enumerate(gtfs_entries[1:], start=2):
+        entry_date = entry.params.get("representative_date")
+        if entry_date != rep_date:
+            raise UnresolvableConfigError(
+                f"GTFS source entry #{idx} must declare "
+                f"representative_date={rep_date!r} (matching entry "
+                "#1). Omitting the key or using a different date is "
+                "rejected — v1 enforces one apply window across all "
+                "feeds.",
+            )
+
+    gtfs_src = project_backend.source_catalog.register_or_get_source(
+        slot_name="gtfs",
+        provider="derived",
+        storage_type="gtfs",
+        integration_role="gtfs",
+        loader="gtfs",
+        upstream_version="v1",
+        preset_id=None,
+        citation=(
+            {
+                "title": first.metadata.title,
+                "attribution": first.metadata.attribution,
+                "license": first.metadata.license,
+                "citations": list(first.metadata.citations),
+            }
+            if first.metadata is not None
+            else _CITATION_FALLBACK
+        ),
+    )
+    sources_dict["gtfs"] = gtfs_src.id
+
+    gtfs_params: dict[str, Any] = {
+        "feature_type_id": str(pt_stop_ftype.id),
+        "feed_paths": feed_paths,
+        "representative_date": rep_date,
+    }
+    for optional_key in (
+        "time_window",
+        "threshold_class",
+        "route_types",
+        "agency_ids",
+        "interpolate_stop_times",
+        "legacy_no_direction_split",
+    ):
+        if optional_key in first.params:
+            gtfs_params[optional_key] = first.params[optional_key]
+    params_by_role["gtfs"] = gtfs_params
+
+    # Insert GtfsLoader ahead of AccessibilityLoader (its consumer).
+    # The invariant check is doc-only today (the OSM block above
+    # always appends AccessibilityLoader); it converts a future
+    # refactor's silent ValueError into a typed config error.
+    if AccessibilityLoader not in loader_classes:
+        raise UnresolvableConfigError(
+            "GtfsLoader requires AccessibilityLoader to already be "
+            "in the loader chain; OSM must be configured when GTFS "
+            "is configured.",
+        )
+    loader_classes.insert(loader_classes.index(AccessibilityLoader), GtfsLoader)
+
+
 def resolve_apply_args(
     project_config: ProjectConfig,
     project_backend: Any,
@@ -812,15 +1089,9 @@ def resolve_apply_args(
         geometry_family="polygon",
     )
     # OSM-chain feature types (network + accessibility chain) are
-    # deferred to the OSM block below — they're only meaningful when
-    # the chain runs. Registering them unconditionally polluted the
-    # catalog for population-only projects. Code-reviewer M10.7
-    # cumulative finding I2 (round-2 extended `network` here too).
-    network_ftype: Any | None = None
-    sample_point_ftype: Any | None = None
-    poi_ftype: Any | None = None
-    open_space_ftype: Any | None = None
-    pt_stop_ftype: Any | None = None
+    # registered inside _wire_osm_chain — they're only meaningful
+    # when the chain runs. Population-only projects keep a clean
+    # catalog. Code-reviewer M10.7 cumulative finding I2.
 
     region_src = project_backend.source_catalog.register_or_get_source(
         slot_name="region",
@@ -937,315 +1208,22 @@ def resolve_apply_args(
         "raster_grid": raster_grid_params,
     }
 
-    # ---- M10.7.1: Optional OSM + Network chain --------------------
-    # When ProjectSources.osm is configured, extend the chain with
-    # OsmLoader + NetworkLoader. NetworkLoader's spec declares
-    # upstream_loaders=["region", "osm"] so the build_apply_dag step
-    # in the orchestrator wires the right ordering.
-    if project_config.sources.osm is not None:
-        from ghsci.loaders.builtins.network import NetworkLoader
-        from ghsci.loaders.builtins.osm import OsmLoader
-
-        # Network sentinel feature type — only registered when the OSM
-        # chain runs (round-2 I2 extension).
-        network_ftype = project_backend.feature_type.upsert_feature_type(
-            type_slug="network",
-            name="Pedestrian Network",
-            geometry_family="polygon",
-        )
-
-        osm_src = project_backend.source_catalog.register_or_get_source(
-            slot_name="osm",
-            provider="OpenStreetMap",
-            storage_type="vector",
-            integration_role="osm",
-            loader=project_config.sources.osm.loader,
-            upstream_version="v1",
-            preset_id=None,
-            citation={
-                "title": project_config.sources.osm.metadata.title
-                if project_config.sources.osm.metadata
-                else "OpenStreetMap",
-                "attribution": project_config.sources.osm.metadata.attribution
-                if project_config.sources.osm.metadata
-                else "© OpenStreetMap contributors",
-                "license": project_config.sources.osm.metadata.license
-                if project_config.sources.osm.metadata
-                else "ODbL",
-                "citations": project_config.sources.osm.metadata.citations
-                if project_config.sources.osm.metadata
-                else ["OpenStreetMap"],
-            },
-        )
-        # NetworkLoader is fully derived (provider="derived"); we
-        # still register a slot so its upstream_loaders=["region",
-        # "osm"] declaration resolves and lineage records the
-        # source. Catalog row uses integration_role="custom" since
-        # there's no first-class "network" category in the enum.
-        network_src = project_backend.source_catalog.register_or_get_source(
-            slot_name="network",
-            provider="derived",
-            storage_type="vector",
-            integration_role="custom",
-            loader="network",
-            upstream_version="v1",
-            preset_id=None,
-            citation=_CITATION_FALLBACK,
-        )
-
-        loader_classes.extend([OsmLoader, NetworkLoader])
-        sources_dict["osm"] = osm_src.id
-        sources_dict["network"] = network_src.id
-
-        # Forward operator-supplied OSM params. When uploads_dir is
-        # set, ``validate_static_apply_config`` has already staged the
-        # PBF and replaced the source_path; ``osm_params_canonical``
-        # carries the staged path. Otherwise (dev mode, no sandbox)
-        # forward verbatim. OsmLoader accepts source_path (Mode A) OR
-        # aoi_bbox (Mode B); the operator picks. If neither is set
-        # the loader's validator raises with a clear message — that's
-        # the right place to surface configuration errors.
-        params_by_role["osm"] = (
-            dict(osm_params_canonical)
-            if osm_params_canonical is not None
-            else dict(project_config.sources.osm.params)
-        )
-
-        # NetworkLoader: feature_type_id of the network sentinel +
-        # whatever per-instance knobs the operator set. Defaults are
-        # legacy-compatible (network_type="walking", retain_all=False,
-        # intersection_tolerance_m=10.0) — see LOADER_CONFIGURATION.md.
-        params_by_role["network"] = {
-            "feature_type_id": str(network_ftype.id),
-        }
-
-        # ---- M10.7.2: SamplePoint + POI + OpenSpace + Accessibility
-        # Continue building the OSM-dependent chain inside the same
-        # guard. AccessibilityLoader's ``upstream_loaders`` declaration
-        # covers Region, Network, SamplePoint, POI, OpenSpace,
-        # raster_grid (and gtfs as optional); the runner's topological
-        # sort orders them correctly.
-        from ghsci.indicators.builtins.walkability_benchmark import (
-            bootstrap_walkability_benchmark,
-        )
-        from ghsci.loaders.builtins.accessibility import AccessibilityLoader
-        from ghsci.loaders.builtins.open_space import OpenSpaceLoader
-        from ghsci.loaders.builtins.poi import PoiLoader
-        from ghsci.loaders.builtins.sample_point import SamplePointLoader
-
-        # Register accessibility-chain feature types only when the
-        # chain is wired (M10.7 review I2). Idempotent upserts.
-        sample_point_ftype = project_backend.feature_type.upsert_feature_type(
-            type_slug="sample_point",
-            name="Sample Point",
-            geometry_family="point",
-        )
-        poi_ftype = project_backend.feature_type.upsert_feature_type(
-            type_slug="poi",
-            name="Point of Interest",
-            geometry_family="point",
-        )
-        open_space_ftype = project_backend.feature_type.upsert_feature_type(
-            type_slug="open_space",
-            name="Public Open Space",
-            geometry_family="polygon",
-        )
-        pt_stop_ftype = project_backend.feature_type.upsert_feature_type(
-            type_slug="pt_stop",
-            name="Public Transit Stop",
-            geometry_family="point",
-        )
-        # Layer A walkability benchmark — required input for
-        # sp_walkability_index and the downstream pop_walkability
-        # chain. Moved here from the unconditional pre-OSM section
-        # so population-only projects don't accumulate one source +
-        # one feature + 6 observations they never consume.
-        bootstrap_walkability_benchmark(project_backend)
-
-        accessibility_chain_loaders: list[type] = [
-            SamplePointLoader,
-            PoiLoader,
-            OpenSpaceLoader,
-            AccessibilityLoader,
-        ]
-        accessibility_chain_slots = {
-            "sample_points": "sample_points",
-            "poi": "poi",
-            "open_space": "open_space",
-            "accessibility": "accessibility",
-        }
-
-        for slot in accessibility_chain_slots:
-            src_row = project_backend.source_catalog.register_or_get_source(
-                slot_name=slot,
-                provider="derived",
-                storage_type="vector",
-                # No first-class enum entry for these derived loaders;
-                # they are project-derived chain links downstream of
-                # OSM. Catalog category "custom" is the correct bucket.
-                integration_role="custom",
-                loader=slot,
-                upstream_version="v1",
-                preset_id=None,
-                citation=_CITATION_FALLBACK,
-            )
-            sources_dict[slot] = src_row.id
-
-        loader_classes.extend(accessibility_chain_loaders)
-
-        params_by_role["sample_points"] = {
-            "feature_type_id": str(sample_point_ftype.id),
-            "grid_crs": "EPSG:4326",  # RasterGridLoader stores cells in 4326
-        }
-        params_by_role["poi"] = {"feature_type_id": str(poi_ftype.id)}
-        params_by_role["open_space"] = {"feature_type_id": str(open_space_ftype.id)}
-        # CRS invariant (v1): every upstream loader wired into the
-        # accessibility chain emits features in EPSG:4326. This is
-        # pinned by each loader's emit path — PoiLoader / OpenSpaceLoader
-        # read OsmLoader's standardized GeoParquet (4326 native);
-        # GtfsLoader builds points from stop_lat/stop_lon (4326 by GTFS
-        # spec); RasterGridLoader reprojects pixel polys back to 4326
-        # via the `to_4326` helper before emit. The hardcoded 4326
-        # params below are therefore safe in v1 (builtin loaders only);
-        # a future contributor adding a non-4326 loader variant must
-        # plumb its output_crs through to these params rather than
-        # subclassing without updating the resolver.
-        #
-        # Family 2 density emission (M10.7.5). Activated unconditionally
-        # whenever the accessibility chain is wired: every project that
-        # runs accessibility benefits from the population + intersection
-        # density observations that feed Family 2 indicators and the
-        # walkability composites. ``pop_attribute_key="population_total"``
-        # bridges RasterGridLoader's default attribute_key with
-        # AccessibilityLoader's v2-default year-suffixed key — without
-        # the override, density emission scans a key the loader chain
-        # never wrote and silently emits zero observations.
-        accessibility_params: dict[str, Any] = {
-            "poi_crs": "EPSG:4326",
-            "open_space_crs": "EPSG:4326",
-            "gtfs_crs": "EPSG:4326",
-            "target_year": project_config.target_year,
-            "grid_cells_crs": "EPSG:4326",
-            # Pull from raster_grid_params rather than hardcoding so an
-            # operator who overrides RasterGridLoader's attribute_key
-            # (e.g. for a non-GHS-POP raster) stays consistent end-to-
-            # end and density doesn't silently emit zero.
-            "pop_attribute_key": raster_grid_params["attribute_key"],
-        }
-        params_by_role["accessibility"] = accessibility_params
-
-        # ---- M10.7.3: GtfsLoader ---------------------------------
-        # When one or more GTFS feeds are configured, wire GtfsLoader
-        # into the chain. Multi-feed regions (e.g. Hong Kong = MTR +
-        # KMB + Citybus) aggregate at the feature level via stop_id
-        # namespacing inside the loader; the resolver just collects the
-        # paths. Loader-level knobs (representative_date, time_window,
-        # threshold_class, route_types, agency_ids) are taken from the
-        # FIRST entry's ``params`` — they describe the apply window, not
-        # the individual feed, and the legacy operator convention is
-        # "one window per region".
-        if project_config.sources.gtfs:
-            from ghsci.loaders.builtins.gtfs import GtfsLoader
-
-            gtfs_entries = project_config.sources.gtfs
-            feed_paths: list[str] = []
-            for entry in gtfs_entries:
-                path = entry.params.get("source_path")
-                if not path:
-                    raise UnresolvableConfigError(
-                        "GTFS source entries must declare 'source_path' "
-                        "(path to the GTFS .zip) in params",
-                    )
-                feed_paths.append(str(path))
-
-            first = gtfs_entries[0]
-            rep_date = first.params.get("representative_date")
-            if not rep_date:
-                raise UnresolvableConfigError(
-                    "GTFS first source entry must declare "
-                    "'representative_date' (YYYYMMDD) in params",
-                )
-            # v1 applies one apply-window per region across every feed
-            # (legacy convention). If a later entry carries a divergent
-            # representative_date, that's almost certainly an operator
-            # mistake — silently dropping it would emit subtly wrong
-            # headway statistics with no signal. Fail loud.
-            for idx, entry in enumerate(gtfs_entries[1:], start=2):
-                entry_date = entry.params.get("representative_date")
-                # Require explicit agreement (missing == disagreement).
-                # A non-first entry that simply omits the key looks
-                # equivalent to "use entry #1's date by default" — but
-                # the operator's intent is ambiguous; making it loud
-                # forces them to either repeat the date (signalling
-                # acknowledged uniformity) or surface the divergence.
-                if entry_date != rep_date:
-                    raise UnresolvableConfigError(
-                        f"GTFS source entry #{idx} must declare "
-                        f"representative_date={rep_date!r} (matching "
-                        "entry #1). Omitting the key or using a "
-                        "different date is rejected — v1 enforces one "
-                        "apply window across all feeds.",
-                    )
-
-            gtfs_src = project_backend.source_catalog.register_or_get_source(
-                slot_name="gtfs",
-                provider="derived",
-                storage_type="gtfs",
-                # The catalog IntegrationRole enum has a real "gtfs"
-                # entry — use it so lineage queries that filter on
-                # role find this row.
-                integration_role="gtfs",
-                loader="gtfs",
-                upstream_version="v1",
-                preset_id=None,
-                citation=(
-                    {
-                        "title": first.metadata.title,
-                        "attribution": first.metadata.attribution,
-                        "license": first.metadata.license,
-                        "citations": list(first.metadata.citations),
-                    }
-                    if first.metadata is not None
-                    else _CITATION_FALLBACK
-                ),
-            )
-            sources_dict["gtfs"] = gtfs_src.id
-
-            gtfs_params: dict[str, Any] = {
-                "feature_type_id": str(pt_stop_ftype.id),
-                "feed_paths": feed_paths,
-                "representative_date": rep_date,
-            }
-            for optional_key in (
-                "time_window",
-                "threshold_class",
-                "route_types",
-                "agency_ids",
-                "interpolate_stop_times",
-                "legacy_no_direction_split",
-            ):
-                if optional_key in first.params:
-                    gtfs_params[optional_key] = first.params[optional_key]
-            params_by_role["gtfs"] = gtfs_params
-
-            # Insert ahead of AccessibilityLoader so the runner's topo
-            # sort sees the producer before the consumer. The optional-
-            # upstream wiring (M10.7.2) means accessibility's
-            # ``upstreams["gtfs"]`` lands populated, enabling the three
-            # GTFS-derived destination categories (pt_gtfs_any,
-            # pt_gtfs_freq_20, pt_gtfs_freq_30).
-            if AccessibilityLoader not in loader_classes:
-                # Invariant doc: today the enclosing OSM block always
-                # appends AccessibilityLoader, so this can't fire. Guard
-                # converts a future refactor's silent ValueError into a
-                # typed config error pointing at the invariant.
-                raise UnresolvableConfigError(
-                    "GtfsLoader requires AccessibilityLoader to already "
-                    "be in the loader chain; OSM must be configured when "
-                    "GTFS is configured.",
-                )
-            loader_classes.insert(loader_classes.index(AccessibilityLoader), GtfsLoader)
-        # End M10.7.3 ---------------------------------------------------
+    # Wire OSM-dependent chain (OsmLoader, NetworkLoader, accessibility
+    # chain, optional GtfsLoader) when sources.osm is configured.
+    # Extracted into _wire_osm_chain so resolve_apply_args stays
+    # focused on the population spine; the OSM chain is ~310 LOC and
+    # has its own invariants (CRS, citation, GTFS sub-block) that
+    # benefit from a single audit boundary. No-op when sources.osm
+    # is None.
+    _wire_osm_chain(
+        project_config=project_config,
+        project_backend=project_backend,
+        loader_classes=loader_classes,
+        sources_dict=sources_dict,
+        params_by_role=params_by_role,
+        raster_grid_params=raster_grid_params,
+        osm_params_canonical=osm_params_canonical,
+    )
 
     return ResolvedApplyArgs(
         loader_classes=loader_classes,
