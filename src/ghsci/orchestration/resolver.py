@@ -79,6 +79,19 @@ class UnresolvableConfigError(StorageError):
     code = "unresolvable_config"
 
 
+# Citation fallback for derived chain links that have no external
+# upstream attribution (region, network, sample_points, poi,
+# open_space, accessibility — all produced from the project's own
+# inputs). Distinct from OSM/GTFS citations, which carry the
+# upstream dataset's real attribution.
+_CITATION_FALLBACK = {
+    "title": "auto-registered",
+    "attribution": "auto-registered",
+    "license": "CC0-1.0",
+    "citations": ["auto-registered"],
+}
+
+
 class ResolvedApplyArgs(BaseModel):
     """Output of ``resolve_apply_args``."""
 
@@ -312,6 +325,7 @@ def _stage_source_file(
     uploads_dir: Any,
     staging_dir: Any,
     max_size_bytes: int | None,
+    field_label: str = "sources.population.params.source_path",
 ) -> tuple[str, str]:
     """Validate ``source_path`` AND stage a copy into the API-
     controlled ``staging_dir``. Returns the staged copy's path so
@@ -370,14 +384,14 @@ def _stage_source_file(
             relative = (parent_canonical / candidate.name).relative_to(root)
         except ValueError as exc:
             raise UnresolvableConfigError(
-                f"sources.population.params.source_path resolves outside "
+                f"{field_label} resolves outside "
                 f"the configured uploads directory ({root!s})."
             ) from exc
 
     parts = relative.parts
     if not parts:
         raise UnresolvableConfigError(
-            "sources.population.params.source_path resolves to the "
+            f"{field_label} resolves to the "
             "uploads directory itself; expected a file under it."
         )
 
@@ -391,7 +405,7 @@ def _stage_source_file(
     for part in parts:
         if part in ("..", "."):
             raise UnresolvableConfigError(
-                f"sources.population.params.source_path "
+                f"{field_label} "
                 f"{source_path!r} contains a {part!r} traversal "
                 "component; the uploads sandbox refuses traversal."
             )
@@ -408,7 +422,7 @@ def _stage_source_file(
         try:
             if walk_path.is_symlink():
                 raise UnresolvableConfigError(
-                    f"sources.population.params.source_path "
+                    f"{field_label} "
                     f"{source_path!r} traverses a symlink at "
                     f"{walk_path!s}; the uploads sandbox refuses "
                     "symlinks anywhere on the path to close the "
@@ -446,13 +460,12 @@ def _stage_source_file(
                 next_fd = os.open(part, flags, dir_fd=cur_fd)
             except FileNotFoundError as exc:
                 raise UnresolvableConfigError(
-                    f"sources.population.params.source_path "
-                    f"{source_path!r} does not exist"
+                    f"{field_label} {source_path!r} does not exist"
                 ) from exc
             except OSError as exc:
                 if exc.errno in (40, 62):
                     raise UnresolvableConfigError(
-                        f"sources.population.params.source_path "
+                        f"{field_label} "
                         f"{source_path!r} traverses a symlink at "
                         f"{part!r}; the uploads sandbox refuses "
                         "symlinks anywhere on the path to close the "
@@ -492,13 +505,13 @@ def _stage_source_file(
         # surface for FIFOs/sockets/devices: not legitimate sources.
         if not _stat.S_ISREG(stat_result.st_mode):
             raise UnresolvableConfigError(
-                f"sources.population.params.source_path is not a regular "
+                f"{field_label} is not a regular "
                 f"file (mode {oct(stat_result.st_mode)}); the uploads "
                 f"sandbox accepts regular files only."
             )
         if max_size_bytes is not None and stat_result.st_size > max_size_bytes:
             raise UnresolvableConfigError(
-                f"sources.population.params.source_path is "
+                f"{field_label} is "
                 f"{stat_result.st_size:_} bytes; max permitted is "
                 f"{max_size_bytes:_}."
             )
@@ -542,102 +555,6 @@ def _stage_source_file(
     assert staged_path is not None  # noqa: S101  control flow above always sets
 
     return str(staged_path), digest.hexdigest()
-
-
-def _validate_sandboxed_source_path(
-    source_path: Any,
-    *,
-    uploads_dir: Any,
-    max_size_bytes: int | None,
-) -> str:
-    """Validate ``source_path`` under the operator-controlled
-    ``uploads_dir`` allowlist. Returns the **canonicalized** path
-    string so callers can replace the request's value with one that
-    can't be redirected by a later symlink swap (Codex M6 review
-    #12 caught the TOCTOU: validate then read the original path
-    let an attacker swap symlinks between check and use).
-
-    Raises ``UnresolvableConfigError`` on:
-    - Path containing any symlink (in the candidate or anywhere on
-      the path to it). Symlinks are refused outright; the
-      operator-controlled uploads_dir is the only sanctioned root,
-      and binding through symlinks creates a TOCTOU surface that's
-      hard to seal without file-handle plumbing.
-    - Resolved path outside ``uploads_dir`` (parent traversal,
-      absolute elsewhere).
-    - File missing.
-    - File size > ``max_size_bytes``.
-
-    Pure validation — does NOT read file contents. Called from
-    ``resolve_apply_args`` BEFORE the orchestrator opens any run
-    so a bad path returns 4xx without DB mutation."""
-    from pathlib import Path as _Path
-
-    root = _Path(uploads_dir).resolve(strict=False)
-    candidate = _Path(source_path)
-
-    # Refuse symlinks anywhere on the candidate path. ``is_symlink``
-    # checks just the leaf; walk the parents too to catch
-    # ``uploads_dir/symlink_subdir/file.csv``-style escapes.
-    for component in [candidate] + list(candidate.parents):
-        try:
-            if component.exists() and component.is_symlink():
-                raise UnresolvableConfigError(
-                    f"sources.population.params.source_path {source_path!r} "
-                    f"traverses a symlink at {component!s}; symlinks are "
-                    "rejected by the uploads sandbox to close the "
-                    "validate-vs-read TOCTOU window."
-                )
-        except OSError as exc:
-            raise UnresolvableConfigError(
-                f"could not stat {component!s}: {exc}"
-            ) from exc
-
-    try:
-        resolved = candidate.resolve(strict=True)
-    except FileNotFoundError as exc:
-        raise UnresolvableConfigError(
-            f"sources.population.params.source_path {source_path!r} does not exist"
-        ) from exc
-    except OSError as exc:
-        raise UnresolvableConfigError(
-            f"sources.population.params.source_path {source_path!r} "
-            f"could not be resolved: {exc}"
-        ) from exc
-
-    try:
-        resolved.relative_to(root)
-    except ValueError as exc:
-        raise UnresolvableConfigError(
-            f"sources.population.params.source_path resolves to "
-            f"{resolved!s} which is outside the configured uploads "
-            f"directory ({root!s}). Place the file under the uploads "
-            f"directory or set DeploymentConfig.storage.uploads_dir "
-            f"to a parent."
-        ) from exc
-
-    if max_size_bytes is not None:
-        try:
-            size = resolved.stat().st_size
-        except OSError as exc:
-            raise UnresolvableConfigError(
-                f"could not stat {resolved!s}: {exc}"
-            ) from exc
-        if size > max_size_bytes:
-            raise UnresolvableConfigError(
-                f"sources.population.params.source_path is "
-                f"{size:_} bytes; max permitted is {max_size_bytes:_}."
-            )
-
-    return str(resolved)
-
-
-_CITATION_FALLBACK = {
-    "title": "auto-registered",
-    "attribution": "auto-registered",
-    "license": "CC0-1.0",
-    "citations": ["auto-registered"],
-}
 
 
 def validate_static_apply_config(
@@ -686,7 +603,7 @@ def validate_static_apply_config(
     pop_params = dict(project_config.sources.population.params)
     if "source_path" not in pop_params:
         raise UnresolvableConfigError(
-            "v1 apply requires sources.population.params.source_path "
+            "v1 apply requires {field_label} "
             "(local CSV); the HTTP-fetch raster path lands with the "
             "rasterio toolchain."
         )
@@ -717,6 +634,7 @@ def validate_static_apply_config(
                 osm_params["source_path"],
                 uploads_dir=uploads_dir,
                 staging_dir=staging_dir,
+                field_label="sources.osm.params.source_path",
                 max_size_bytes=uploads_max_size_bytes,
             )
             osm_params["source_path"] = staged_osm
@@ -998,16 +916,39 @@ def _wire_osm_chain(
         "feed_paths": feed_paths,
         "representative_date": rep_date,
     }
-    for optional_key in (
+    # Apply-window knobs are taken from the FIRST entry's params —
+    # they describe the apply window, not the individual feed (v1
+    # uses one GtfsLoader invocation across every feed). Mirror the
+    # representative_date posture: if entry #2..N carries a divergent
+    # value for any of these keys, raise rather than silently use
+    # entry #1's. Multi-operator cities (Hong Kong: MTR + KMB;
+    # London: TfL + National Rail) would otherwise see only one
+    # operator's threshold_class / route_types win without warning.
+    _GTFS_APPLY_WINDOW_KNOBS = (
         "time_window",
         "threshold_class",
         "route_types",
         "agency_ids",
         "interpolate_stop_times",
         "legacy_no_direction_split",
-    ):
-        if optional_key in first.params:
-            gtfs_params[optional_key] = first.params[optional_key]
+    )
+    for optional_key in _GTFS_APPLY_WINDOW_KNOBS:
+        first_value = first.params.get(optional_key)
+        if first_value is not None:
+            gtfs_params[optional_key] = first_value
+        # Cross-entry agreement check (round-4 review I2-extension).
+        for idx, entry in enumerate(gtfs_entries[1:], start=2):
+            entry_value = entry.params.get(optional_key)
+            if entry_value is None and first_value is None:
+                continue  # both omit — uniform
+            if entry_value != first_value:
+                raise UnresolvableConfigError(
+                    f"GTFS source entry #{idx} declares "
+                    f"{optional_key}={entry_value!r} but entry #1 "
+                    f"declared {first_value!r}. v1 applies one window "
+                    "across every feed — repeat the value on each "
+                    "entry, or remove it from all entries.",
+                )
     params_by_role["gtfs"] = gtfs_params
 
     # Insert GtfsLoader ahead of AccessibilityLoader (its consumer).
