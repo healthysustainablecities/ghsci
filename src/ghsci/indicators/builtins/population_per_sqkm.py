@@ -72,14 +72,22 @@ def compute_population_per_sqkm(
     captures which cells were absent. Cells with zero area are
     skipped (degenerate input — shouldn't happen but defensive).
     """
-    # Build feature_id → polygon-area (km²) map up front. The kernel
-    # only needs to scan the cells once; observations drive output
-    # iteration.
+    # Build feature_id → area (km²) map. Per Slice 5 of the profiling
+    # plan, ``RasterGridLoader`` now stashes ``area_km2`` on
+    # ``attributes_json`` at emit time — the kernel reads the cached
+    # value instead of paying a per-row ``Geod.geometry_area_perimeter``
+    # call. Cells written by older loader versions (no cached area) fall
+    # back to the geodesic computation for parity.
     area_km2_by_feature: dict[Any, float] = {}
     for cell in inputs["cells"]:
-        polygon = shapely.wkb.loads(bytes.fromhex(cell.geometry_wkb_hex))
-        area_m2: float = abs(float(_GEOD.geometry_area_perimeter(polygon)[0]))
-        area_km2 = area_m2 / 1_000_000.0
+        cached = (cell.attributes_json or {}).get("area_km2")
+        if cached is not None:
+            area_km2 = float(cached)
+        else:
+            polygon = shapely.wkb.loads(bytes.fromhex(cell.geometry_wkb_hex))
+            area_km2 = (
+                abs(float(_GEOD.geometry_area_perimeter(polygon)[0])) / 1_000_000.0
+            )
         if area_km2 > 0:
             area_km2_by_feature[cell.id] = area_km2
 
