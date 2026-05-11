@@ -372,5 +372,83 @@ class DuckdbIndicatorResultRepository:
         rows = self._con.execute(sql, params).fetchall()
         return [_result_from_row(r) for r in rows]
 
+    def aggregate_by_parent(
+        self,
+        result_set_id: Any,
+        *,
+        parent_type_slug: str,
+        relationship_kind: str = "spatial_containment",
+        agg: str = "mean",
+        scenario_id: Any = None,
+    ) -> dict[Any, float]:
+        """SQL-pushdown: per-parent ``AVG(value_numeric)`` joined
+        through current ``spatial_containment`` relationships.
+
+        Profile (Slice 2 baseline) showed the row-materialisation
+        path costs ~960ms on Las-Palmas-scale Family-4 indicators
+        — 28% UUID construction, 20% Pydantic, 9% JSON, < 2%
+        actual kernel math. This method skips all of that and runs
+        a single hash-aggregation query against DuckDB.
+
+        Returns ``{parent_feature_id: float}``; NULL aggregates are
+        dropped (mirrors ``grouped_mean`` semantics that emits no
+        result row when all upstream values are None/NaN).
+        """
+        from ghsci.storage.errors import PreconditionFailedError
+
+        if agg != "mean":
+            raise PreconditionFailedError(
+                f"aggregate_by_parent: agg={agg!r} not implemented; "
+                "v1 supports 'mean' only"
+            )
+        # Scenario overlay support deferred (mirrors the wider
+        # scenario plumbing in the worker — composites under a
+        # non-baseline scenario_id are still resolved per-row).
+        if scenario_id is not None:
+            raise PreconditionFailedError(
+                "aggregate_by_parent: scenario_id != None not supported in v1; "
+                "the worker falls back to the row-materialisation path under "
+                "scenarios."
+            )
+
+        existing = self._con.execute(
+            "SELECT 1 FROM curated.indicator_result_set WHERE id = ?",
+            [str(result_set_id)],
+        ).fetchone()
+        if existing is None:
+            raise NotFoundError(str(result_set_id))
+
+        # Single hash-aggregate query. The JOIN to curated.feature
+        # filters parents by type_slug; the JOIN to
+        # feature_relationship filters edges to the requested kind
+        # and current rows. DuckDB's planner pushes the predicate
+        # down so the aggregation only sees rows that survive both
+        # filters.
+        sql = (
+            "SELECT fr.parent_feature_id, AVG(ir.value_numeric) "
+            "FROM curated.indicator_result ir "
+            "JOIN curated.feature_relationship fr "
+            "  ON fr.child_feature_id = ir.feature_id "
+            "JOIN curated.feature parent "
+            "  ON parent.id = fr.parent_feature_id "
+            "WHERE ir.result_set_id = ? "
+            "  AND ir.value_numeric IS NOT NULL "
+            "  AND fr.is_current = TRUE "
+            "  AND fr.scenario_id IS NULL "
+            "  AND fr.relationship_kind = ? "
+            "  AND parent.is_current = TRUE "
+            "  AND parent.type_slug = ? "
+            "GROUP BY fr.parent_feature_id"
+        )
+        rows = self._con.execute(
+            sql, [str(result_set_id), relationship_kind, parent_type_slug]
+        ).fetchall()
+        # DuckDB returns the UUID column as a python UUID object; keep
+        # as FeatureId by passing through the existing wrapper (UUID
+        # objects accepted directly by NewType FeatureId).
+        from ghsci.storage.ids import FeatureId
+
+        return {FeatureId(r[0]): float(r[1]) for r in rows if r[1] is not None}
+
 
 __all__ = ["DuckdbIndicatorResultRepository"]
