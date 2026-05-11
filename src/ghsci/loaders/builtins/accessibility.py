@@ -224,11 +224,21 @@ class AccessibilityLoaderParams(BaseModel):
     target_year: int | None = None
     """The year of RasterGridLoader's population observations to read,
     used to construct the attribute key
-    ``population_total_<target_year>``. ``None`` skips density
-    emission entirely (Family 2 indicators won't have observations
-    to read; useful for projects that don't want population-aware
-    indicators). When set, must match the year RasterGridLoader was
-    configured with at the project level."""
+    ``population_total_<target_year>`` when ``pop_attribute_key`` is
+    not explicitly set. ``None`` skips density emission entirely
+    (Family 2 indicators won't have observations to read; useful for
+    projects that don't want population-aware indicators). When set,
+    must match the year RasterGridLoader was configured with at the
+    project level."""
+
+    pop_attribute_key: str | None = None
+    """Optional override for the observation attribute_key the density
+    path reads from grid_cells. ``None`` (default) uses the v2
+    convention ``f"population_total_{target_year}"``. The resolver
+    sets this to ``"population_total"`` to match RasterGridLoader's
+    default attribute_key — without the override, density would scan
+    a key the loader chain never wrote, emitting zero density
+    observations and silently breaking Family 2/3 composites."""
 
     @field_validator("accessibility_distance_m")
     @classmethod
@@ -473,6 +483,7 @@ class AccessibilityLoader:
                 buffer_m=params.density_buffer_m,
                 grid_cells_crs=params.grid_cells_crs,
                 network_crs=network_crs,
+                pop_attribute_key=params.pop_attribute_key,
             )
             observations.extend(density_obs)
 
@@ -743,6 +754,7 @@ class AccessibilityLoader:
         buffer_m: float,
         grid_cells_crs: str,
         network_crs: str,
+        pop_attribute_key: str | None = None,
     ) -> list[ObservationWrite]:
         """Per sample point, compute neighborhood population +
         intersection density within ``buffer_m`` network distance.
@@ -778,12 +790,16 @@ class AccessibilityLoader:
             target_year=target_year,
             grid_cells_crs=grid_cells_crs,
             network_crs=network_crs,
+            pop_attribute_key=pop_attribute_key,
         )
         # Disc-buffer area in km² — matches pandana convention.
         buffer_km = buffer_m / 1000.0
         buffer_area_sqkm = math.pi * buffer_km * buffer_km
-        pop_attribute_key = f"population_within_{int(buffer_m)}m_network_per_sqkm"
-        int_attribute_key = (
+        # Output observation keys are distinct from the upstream-read
+        # parameter ``pop_attribute_key`` — name them unambiguously to
+        # avoid shadowing the caller-supplied selector.
+        pop_obs_attribute_key = f"population_within_{int(buffer_m)}m_network_per_sqkm"
+        int_obs_attribute_key = (
             f"intersection_density_within_{int(buffer_m)}m_network_per_sqkm"
         )
 
@@ -799,7 +815,7 @@ class AccessibilityLoader:
                     feature_id=sp_id,
                     source_id=ctx.source_id,
                     ingestion_run_id=ctx.ingestion_run_id,
-                    attribute_key=pop_attribute_key,
+                    attribute_key=pop_obs_attribute_key,
                     value_type="numeric",
                     value_numeric=float(pop_sum / buffer_area_sqkm),
                     unit="people_per_sqkm",
@@ -817,7 +833,7 @@ class AccessibilityLoader:
                     feature_id=sp_id,
                     source_id=ctx.source_id,
                     ingestion_run_id=ctx.ingestion_run_id,
-                    attribute_key=int_attribute_key,
+                    attribute_key=int_obs_attribute_key,
                     value_type="numeric",
                     value_numeric=float(int_count / buffer_area_sqkm),
                     unit="intersections_per_sqkm",
@@ -840,6 +856,7 @@ class AccessibilityLoader:
         target_year: int,
         grid_cells_crs: str,
         network_crs: str,
+        pop_attribute_key: str | None = None,
     ) -> tuple[dict[int, float], dict[int, int]]:
         """Pre-compute per-network-node population + intersection-
         flag attribute maps, indexed by rustworkx node index.
@@ -863,7 +880,10 @@ class AccessibilityLoader:
 
         # Fast lookup: population per grid_cell feature_id (from the
         # observations carried on the grid_upstream's applied dict).
-        target_attribute = f"population_total_{target_year}"
+        # ``pop_attribute_key`` lets the resolver override the v2-default
+        # year-suffixed convention. Resolver passes "population_total"
+        # to match RasterGridLoader's default attribute_key.
+        target_attribute = pop_attribute_key or f"population_total_{target_year}"
         cell_pop: dict[Any, float] = {}
         for obs in grid_upstream.applied.get("observations", []):
             if (

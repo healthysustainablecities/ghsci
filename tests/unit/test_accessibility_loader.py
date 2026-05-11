@@ -702,7 +702,10 @@ def test_batch_nearest_distance_dijkstra_is_bounded_not_post_filtered() -> None:
 
 
 def _make_grid_upstream_with_pop(
-    *, cell_polys: list[tuple[Any, sg.Polygon, float]], target_year: int
+    *,
+    cell_polys: list[tuple[Any, sg.Polygon, float]],
+    target_year: int,
+    attribute_key: str | None = None,
 ) -> LoaderRunResult:
     """Build a grid_cells upstream with both features (the cell
     polygons) and observations (population_total_<target_year>
@@ -740,7 +743,7 @@ def _make_grid_upstream_with_pop(
                 feature_id=cell_id,
                 source_id=DataSourceId(uuid4()),
                 ingestion_run_id=IngestionRunId(uuid4()),
-                attribute_key=f"population_total_{target_year}",
+                attribute_key=attribute_key or f"population_total_{target_year}",
                 value_type="numeric",
                 value_numeric=pop,
                 value_text=None,
@@ -1074,3 +1077,160 @@ def test_loader_spec_declares_grid_cells_upstream() -> None:
     would always fire on density-enabled configs.)"""
     spec = AccessibilityLoader.__loader_spec__  # type: ignore[attr-defined]
     assert "raster_grid" in spec.upstream_loaders
+
+
+@pytest.mark.unit
+def test_density_reads_pop_attribute_key_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M10.7.5: the resolver passes ``pop_attribute_key="population_total"``
+    so density reads RasterGridLoader's default key instead of the
+    v2-default year-suffixed key. Without this override, the chain
+    silently emits zero density observations and Family 2/3
+    composites compute against an empty observation set."""
+    import networkx as nx
+
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:3857"
+    for nid, x, y in [(0, 0, 0), (1, 100, 0), (2, -100, 0), (3, 0, 100), (4, 0, -100)]:
+        graph.add_node(nid, x=x, y=y)
+    for u, v in [(0, 1), (0, 2), (0, 3), (0, 4)]:
+        graph.add_edge(u, v, length=100.0)
+
+    monkeypatch.setattr(
+        AccessibilityLoader, "_load_network_graph", lambda self, _: graph
+    )
+
+    sp_id = uuid4()
+    sample_points = [(sp_id, sg.Point(0, 0))]
+    cell_id = uuid4()
+    # Grid upstream writes the NON-suffixed key — the resolver's
+    # convention for v2 chains.
+    grid_upstream = _make_grid_upstream_with_pop(
+        cell_polys=[(cell_id, sg.box(-200, -200, 200, 200), 1000.0)],
+        target_year=2020,
+        attribute_key="population_total",
+    )
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=AccessibilityLoaderParams(
+            poi_crs="EPSG:3857",
+            open_space_crs="EPSG:3857",
+            gtfs_crs="EPSG:3857",
+            grid_cells_crs="EPSG:3857",
+            target_year=2020,
+            density_buffer_m=200.0,
+            pop_attribute_key="population_total",  # override
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    batch = AccessibilityLoader().derive(
+        ctx,
+        {
+            "region": _make_region_upstream(),
+            "network": _make_network_upstream(graph, tmp_path),
+            "sample_points": _make_sample_point_upstream(points=sample_points),
+            "poi": _empty_upstream("poi"),
+            "open_space": _empty_upstream("open_space"),
+            "gtfs": _empty_upstream("gtfs"),
+            "raster_grid": grid_upstream,
+        },
+    )
+    pop_obs = [
+        o
+        for o in batch.observations
+        if o.attribute_key == "population_within_200m_network_per_sqkm"
+    ]
+    assert len(pop_obs) == 1
+    # Same numeric result as the year-suffixed-key test — the override
+    # only changes which upstream key gets read, not the math.
+    assert pop_obs[0].value_numeric == pytest.approx(1000 / (math.pi * 0.04), rel=0.01)
+
+
+@pytest.mark.unit
+def test_density_emits_zero_observations_when_override_mismatches_upstream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defensive: when ``pop_attribute_key`` doesn't match what's
+    actually written upstream, density emits zero population (the
+    cell_pop dict ends up empty). This is the failure mode the
+    resolver override is designed to PREVENT — the test pins the
+    silent-zero behavior so a future fix that makes this loud
+    (e.g. raising on empty cell_pop) lights up here."""
+    import networkx as nx
+
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:3857"
+    for nid, x, y in [(0, 0, 0), (1, 100, 0)]:
+        graph.add_node(nid, x=x, y=y)
+    graph.add_edge(0, 1, length=100.0)
+
+    monkeypatch.setattr(
+        AccessibilityLoader, "_load_network_graph", lambda self, _: graph
+    )
+    sp_id = uuid4()
+    cell_id = uuid4()
+    # Upstream writes "population_total_2020"; resolver override
+    # asks for plain "population_total" — mismatch.
+    grid_upstream = _make_grid_upstream_with_pop(
+        cell_polys=[(cell_id, sg.box(-200, -200, 200, 200), 1000.0)],
+        target_year=2020,
+        attribute_key="population_total_2020",  # year-suffixed
+    )
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=AccessibilityLoaderParams(
+            poi_crs="EPSG:3857",
+            open_space_crs="EPSG:3857",
+            gtfs_crs="EPSG:3857",
+            grid_cells_crs="EPSG:3857",
+            target_year=2020,
+            density_buffer_m=200.0,
+            pop_attribute_key="population_total",  # mismatched override
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    batch = AccessibilityLoader().derive(
+        ctx,
+        {
+            "region": _make_region_upstream(),
+            "network": _make_network_upstream(graph, tmp_path),
+            "sample_points": _make_sample_point_upstream(
+                points=[(sp_id, sg.Point(0, 0))]
+            ),
+            "poi": _empty_upstream("poi"),
+            "open_space": _empty_upstream("open_space"),
+            "gtfs": _empty_upstream("gtfs"),
+            "raster_grid": grid_upstream,
+        },
+    )
+    # The mismatch is silent: density observations DO emit (one per
+    # sample point), but every population value is 0 because cell_pop
+    # ended up empty — distance fell off the floor without any signal
+    # to the operator. This is precisely the failure mode the resolver
+    # override prevents end-to-end.
+    pop_obs = [
+        o
+        for o in batch.observations
+        if o.attribute_key == "population_within_200m_network_per_sqkm"
+    ]
+    assert len(pop_obs) == 1
+    assert pop_obs[0].value_numeric == 0.0, (
+        "mismatched pop_attribute_key silently produces value=0 — this "
+        "test pins that contract so a future change to raise loud on "
+        "empty cell_pop lights up here"
+    )
