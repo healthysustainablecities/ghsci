@@ -749,3 +749,72 @@ def test_resolver_skips_gtfs_when_osm_omitted(
     chain = [c.__name__ for c in args.loader_classes]
     assert "GtfsLoader" not in chain
     assert "gtfs" not in args.sources
+
+
+@pytest.mark.integration
+def test_family_3_composites_scheduled_when_osm_chain_wired(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """M10.7.4: Family 3 composites (sp_daily_living_score,
+    sp_walkability_index, local_walkability) auto-schedule when the
+    full accessibility chain runs. They have indicator-to-indicator
+    dependencies, not loader-keyed dependencies, so the planner only
+    needs the upstream Family-1/2 indicators to be schedulable —
+    which they are once AccessibilityLoader is wired.
+
+    Note: sp_walkability_index and local_walkability ALSO depend on
+    sp_local_nh_avg_pop_density (Family 2), which needs density
+    observations emitted by AccessibilityLoader (target_year +
+    grid_cells_crs gate). The resolver does not enable density yet
+    (M10.7.5 coordinates that with RasterGridLoader's year-suffix
+    convention). Those slugs schedule but won't produce real rows
+    until density emission ships."""
+    from ghsci.settings import DatasetMetadata
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    pbf = tmp_path / "fake.pbf"
+    pbf.write_bytes(b"fake")
+
+    cfg = ProjectConfig(
+        name="family3-test",
+        codename="fam3",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="ES"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={"source_path": str(raster), "validate_as_cog": False},
+            ),
+            osm=SourceSelection(
+                loader="osm_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="OSM",
+                    attribution="OSM contributors",
+                    license="ODbL",
+                    citations=["OSM"],
+                ),
+                params={"source_path": str(pbf)},
+            ),
+        ),
+    )
+    args = resolve_apply_args(cfg, pb)
+    scheduled = set(args.indicator_slugs)
+    # Family 3 composites — all three should appear in the planner's
+    # schedulable set when the full chain is wired.
+    expected_family_3 = {
+        "sp_daily_living_score",
+        "sp_walkability_index",
+        "local_walkability",
+        # Legacy variants ship alongside the modern slugs.
+        "sp_daily_living_score__legacy",
+        "sp_walkability_index__legacy",
+        "local_walkability__legacy",
+    }
+    missing = expected_family_3 - scheduled
+    assert not missing, f"Family 3 composites missing from planner: {missing}"
