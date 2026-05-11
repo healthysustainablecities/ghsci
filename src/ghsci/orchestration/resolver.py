@@ -603,8 +603,8 @@ def validate_static_apply_config(
     pop_params = dict(project_config.sources.population.params)
     if "source_path" not in pop_params:
         raise UnresolvableConfigError(
-            "v1 apply requires {field_label} "
-            "(local CSV); the HTTP-fetch raster path lands with the "
+            "v1 apply requires sources.population.params.source_path "
+            "(local raster); the HTTP-fetch raster path lands with the "
             "rasterio toolchain."
         )
     osm_params: dict[str, Any] | None = None
