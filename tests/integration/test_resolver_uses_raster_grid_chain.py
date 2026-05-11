@@ -1025,3 +1025,149 @@ def test_gtfs_rejects_divergent_representative_date_across_feeds(
     )
     with pytest.raises(UnresolvableConfigError, match="representative_date"):
         resolve_apply_args(cfg, pb)
+
+
+@pytest.mark.integration
+def test_antimeridian_bbox_rejected_at_config_construction() -> None:
+    """Round-2 portability: bbox with west > east (antimeridian
+    crossing) is rejected at ProjectConfig construction by
+    RegionFromBounds's Pydantic validator — no resolver-level guard
+    needed. Pin the validator behaviour so a future loosening
+    surfaces here rather than silently producing degenerate rasterio
+    windows downstream."""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="lon_min < lon_max"):
+        # Suva, Fiji-ish — crosses 180°.
+        RegionFromBounds(bbox=(177.0, -19.0, -179.5, -17.5))
+
+
+@pytest.mark.integration
+def test_gtfs_rejects_entry_with_omitted_representative_date(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """Round-2 C2: a non-first GTFS entry that omits the
+    representative_date key must raise — silently inheriting the
+    first entry's date was ambiguous and could mask operator
+    mistakes."""
+    from ghsci.orchestration.resolver import UnresolvableConfigError
+    from ghsci.settings import DatasetMetadata
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    pbf = tmp_path / "fake.pbf"
+    pbf.write_bytes(b"x")
+    feed_a = tmp_path / "a.zip"
+    feed_b = tmp_path / "b.zip"
+    feed_a.write_bytes(b"a")
+    feed_b.write_bytes(b"b")
+
+    cfg = ProjectConfig(
+        name="omitted-date",
+        codename="omit",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="ES"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={"source_path": str(raster), "validate_as_cog": False},
+            ),
+            osm=SourceSelection(
+                loader="osm_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="OSM",
+                    attribution="OSM contributors",
+                    license="ODbL",
+                    citations=["OSM"],
+                ),
+                params={"source_path": str(pbf)},
+            ),
+            gtfs=[
+                SourceSelection(
+                    loader="gtfs_loader",
+                    preset=None,
+                    metadata=DatasetMetadata(
+                        title="A",
+                        attribution="x",
+                        license="CC-BY-4.0",
+                        citations=["x"],
+                    ),
+                    params={
+                        "source_path": str(feed_a),
+                        "representative_date": "20240515",
+                    },
+                ),
+                SourceSelection(
+                    loader="gtfs_loader",
+                    preset=None,
+                    metadata=DatasetMetadata(
+                        title="B",
+                        attribution="x",
+                        license="CC-BY-4.0",
+                        citations=["x"],
+                    ),
+                    # Entry #2 omits representative_date — must raise.
+                    params={"source_path": str(feed_b)},
+                ),
+            ],
+        ),
+    )
+    with pytest.raises(UnresolvableConfigError, match="representative_date"):
+        resolve_apply_args(cfg, pb)
+
+
+@pytest.mark.unit
+def test_gtfs_loader_source_fingerprint_rejects_symlink(tmp_path: Path) -> None:
+    """Round-2 I1: GtfsLoader.source_fingerprint refuses to follow
+    a symlink. A symlink in feed_paths could be swapped to point at
+    a different file mid-life and the fingerprint over the target's
+    bytes would silently shift lineage."""
+    from ghsci.loaders.builtins.gtfs import GtfsLoader
+
+    real = tmp_path / "real.zip"
+    real.write_bytes(b"some gtfs bytes")
+    link = tmp_path / "link.zip"
+    link.symlink_to(real)
+
+    with pytest.raises(ValueError, match="symlink"):
+        GtfsLoader.source_fingerprint({"feed_paths": [str(link)]})
+
+
+@pytest.mark.unit
+def test_gtfs_loader_source_fingerprint_changes_when_bytes_change(
+    tmp_path: Path,
+) -> None:
+    """Idempotency contract: the fingerprint must change when any
+    feed's bytes change. Pins the SHA-256-over-bytes guarantee."""
+    from ghsci.loaders.builtins.gtfs import GtfsLoader
+
+    feed = tmp_path / "feed.zip"
+    feed.write_bytes(b"v1 bytes")
+    fp_v1 = GtfsLoader.source_fingerprint({"feed_paths": [str(feed)]})
+    feed.write_bytes(b"v2 bytes - same path, different content")
+    fp_v2 = GtfsLoader.source_fingerprint({"feed_paths": [str(feed)]})
+    assert fp_v1 != fp_v2
+
+
+@pytest.mark.integration
+def test_network_feature_type_not_registered_for_pop_only_project(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """Round-2 I2 extension: network feature type was leaking
+    unconditionally into population-only projects. It should only
+    register when the OSM chain is wired (same posture as
+    sample_point/poi/open_space/pt_stop)."""
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    cfg = _project_config(raster)
+    resolve_apply_args(cfg, pb)
+    registered = {ft.type_slug for ft in pb.feature_type.list()}
+    assert "network" not in registered, (
+        "network feature_type leaked into pop-only project — round-2 I2 regression"
+    )
