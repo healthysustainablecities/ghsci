@@ -814,44 +814,17 @@ def resolve_apply_args(
         name="Pedestrian Network",
         geometry_family="polygon",
     )
-    # Feature types for the accessibility chain (M10.7.2). Same
-    # idempotent-upsert posture — they cost nothing to register
-    # unconditionally and the chain wires them in only when OSM is
-    # configured.
-    sample_point_ftype = project_backend.feature_type.upsert_feature_type(
-        type_slug="sample_point",
-        name="Sample Point",
-        geometry_family="point",
-    )
-    poi_ftype = project_backend.feature_type.upsert_feature_type(
-        type_slug="poi",
-        name="Point of Interest",
-        geometry_family="point",
-    )
-    open_space_ftype = project_backend.feature_type.upsert_feature_type(
-        type_slug="open_space",
-        name="Public Open Space",
-        geometry_family="polygon",
-    )
-    pt_stop_ftype = project_backend.feature_type.upsert_feature_type(
-        type_slug="pt_stop",
-        name="Public Transit Stop",
-        geometry_family="point",
-    )
-
-    # Bootstrap project-level reference data (Layer A bundled
-    # benchmark for sp_walkability_index). Idempotent — same
-    # pattern as the upserts above; one source row + one feature
-    # + 6 observations land on first apply, subsequent applies
-    # reuse them. Without this the feasibility filter excludes
-    # the walkability chain (sp_walkability_index → local_walkability
-    # → pop_walkability) because the benchmark observations
-    # aren't in the project. M10 follow-up #2.
-    from ghsci.indicators.builtins.walkability_benchmark import (
-        bootstrap_walkability_benchmark,
-    )
-
-    bootstrap_walkability_benchmark(project_backend)
+    # Accessibility-chain feature types + walkability benchmark
+    # bootstrap are deferred until the OSM block below — they're
+    # only meaningful when the accessibility chain runs. Registering
+    # them unconditionally polluted the catalog for population-only
+    # projects (every project showed pt_stop / poi / open_space /
+    # sample_point even when those types had zero features). Code-
+    # reviewer M10.7 cumulative finding I2.
+    sample_point_ftype: Any | None = None
+    poi_ftype: Any | None = None
+    open_space_ftype: Any | None = None
+    pt_stop_ftype: Any | None = None
 
     region_src = project_backend.source_catalog.register_or_get_source(
         slot_name="region",
@@ -1041,23 +1014,49 @@ def resolve_apply_args(
         params_by_role["network"] = {
             "feature_type_id": str(network_ftype.id),
         }
-    # End M10.7.1 ---------------------------------------------------
 
-    # ---- M10.7.2: SamplePoint + POI + OpenSpace + Accessibility ---
-    # When OSM is configured, also extend the chain with the
-    # accessibility-supporting loaders. AccessibilityLoader's
-    # ``upstream_loaders`` declaration covers Region, Network,
-    # SamplePoint, POI, OpenSpace, GTFS, and grid_cells; the runner's
-    # topological sort orders them correctly. Density emission
-    # (Family 2) is gated on ``target_year`` + ``grid_cells_crs`` —
-    # this slice leaves density disabled because RasterGridLoader's
-    # ``population_total`` observations don't carry a year suffix
-    # yet (separate slice to coordinate).
-    if project_config.sources.osm is not None:
+        # ---- M10.7.2: SamplePoint + POI + OpenSpace + Accessibility
+        # Continue building the OSM-dependent chain inside the same
+        # guard. AccessibilityLoader's ``upstream_loaders`` declaration
+        # covers Region, Network, SamplePoint, POI, OpenSpace,
+        # raster_grid (and gtfs as optional); the runner's topological
+        # sort orders them correctly.
+        from ghsci.indicators.builtins.walkability_benchmark import (
+            bootstrap_walkability_benchmark,
+        )
         from ghsci.loaders.builtins.accessibility import AccessibilityLoader
         from ghsci.loaders.builtins.open_space import OpenSpaceLoader
         from ghsci.loaders.builtins.poi import PoiLoader
         from ghsci.loaders.builtins.sample_point import SamplePointLoader
+
+        # Register accessibility-chain feature types only when the
+        # chain is wired (M10.7 review I2). Idempotent upserts.
+        sample_point_ftype = project_backend.feature_type.upsert_feature_type(
+            type_slug="sample_point",
+            name="Sample Point",
+            geometry_family="point",
+        )
+        poi_ftype = project_backend.feature_type.upsert_feature_type(
+            type_slug="poi",
+            name="Point of Interest",
+            geometry_family="point",
+        )
+        open_space_ftype = project_backend.feature_type.upsert_feature_type(
+            type_slug="open_space",
+            name="Public Open Space",
+            geometry_family="polygon",
+        )
+        pt_stop_ftype = project_backend.feature_type.upsert_feature_type(
+            type_slug="pt_stop",
+            name="Public Transit Stop",
+            geometry_family="point",
+        )
+        # Layer A walkability benchmark — required input for
+        # sp_walkability_index and the downstream pop_walkability
+        # chain. Moved here from the unconditional pre-OSM section
+        # so population-only projects don't accumulate one source +
+        # one feature + 6 observations they never consume.
+        bootstrap_walkability_benchmark(project_backend)
 
         accessibility_chain_loaders: list[type] = [
             SamplePointLoader,
@@ -1096,6 +1095,18 @@ def resolve_apply_args(
         }
         params_by_role["poi"] = {"feature_type_id": str(poi_ftype.id)}
         params_by_role["open_space"] = {"feature_type_id": str(open_space_ftype.id)}
+        # CRS invariant (v1): every upstream loader wired into the
+        # accessibility chain emits features in EPSG:4326. This is
+        # pinned by each loader's emit path — PoiLoader / OpenSpaceLoader
+        # read OsmLoader's standardized GeoParquet (4326 native);
+        # GtfsLoader builds points from stop_lat/stop_lon (4326 by GTFS
+        # spec); RasterGridLoader reprojects pixel polys back to 4326
+        # via the `to_4326` helper before emit. The hardcoded 4326
+        # params below are therefore safe in v1 (builtin loaders only);
+        # a future contributor adding a non-4326 loader variant must
+        # plumb its output_crs through to these params rather than
+        # subclassing without updating the resolver.
+        #
         # Family 2 density emission (M10.7.5). Activated unconditionally
         # whenever the accessibility chain is wired: every project that
         # runs accessibility benefits from the population + intersection
@@ -1150,12 +1161,31 @@ def resolve_apply_args(
                     "GTFS first source entry must declare "
                     "'representative_date' (YYYYMMDD) in params",
                 )
+            # v1 applies one apply-window per region across every feed
+            # (legacy convention). If a later entry carries a divergent
+            # representative_date, that's almost certainly an operator
+            # mistake — silently dropping it would emit subtly wrong
+            # headway statistics with no signal. Fail loud.
+            for idx, entry in enumerate(gtfs_entries[1:], start=2):
+                entry_date = entry.params.get("representative_date")
+                if entry_date is not None and entry_date != rep_date:
+                    raise UnresolvableConfigError(
+                        f"GTFS source entry #{idx} declares "
+                        f"representative_date={entry_date!r} but the "
+                        f"first entry declared {rep_date!r}. v1 applies "
+                        "a single apply window to ALL feeds — either use "
+                        "the same date across entries or split into "
+                        "separate applies.",
+                    )
 
             gtfs_src = project_backend.source_catalog.register_or_get_source(
                 slot_name="gtfs",
                 provider="derived",
-                storage_type="vector",
-                integration_role="custom",
+                storage_type="gtfs",
+                # The catalog IntegrationRole enum has a real "gtfs"
+                # entry — use it so lineage queries that filter on
+                # role find this row.
+                integration_role="gtfs",
                 loader="gtfs",
                 upstream_version="v1",
                 preset_id=None,

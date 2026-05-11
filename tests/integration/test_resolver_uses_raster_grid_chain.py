@@ -878,3 +878,150 @@ def test_resolver_propagates_raster_grid_attribute_key_to_accessibility(
     assert (
         args.params_by_role["accessibility"]["pop_attribute_key"] == "my_custom_pop_key"
     )
+
+
+@pytest.mark.integration
+def test_accessibility_feature_types_skipped_when_osm_omitted(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """M10.7 review I2: feature types only the accessibility chain
+    needs (sample_point, poi, open_space, pt_stop) are not upserted
+    on population-only projects. Catalog browsers + audit tooling
+    can rely on feature_type presence to mean "this project has
+    features of that type" rather than "this project went through
+    the resolver"."""
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+
+    cfg = _project_config(raster)  # population-only, no OSM
+    resolve_apply_args(cfg, pb)
+
+    registered = {ft.type_slug for ft in pb.feature_type.list()}
+    assert "grid_cell" in registered
+    assert "region" in registered
+    # Accessibility-chain types must NOT be registered yet.
+    for slug in ("sample_point", "poi", "open_space", "pt_stop"):
+        assert slug not in registered, (
+            f"feature type {slug!r} was registered for a pop-only project — "
+            "M10.7 review I2 regression"
+        )
+
+
+@pytest.mark.integration
+def test_accessibility_feature_types_registered_when_osm_configured(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """Companion to the above: when OSM IS configured, every
+    accessibility-chain feature type lands in the catalog. Together
+    they pin the conditional-registration contract."""
+    from ghsci.settings import DatasetMetadata
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    pbf = tmp_path / "fake.pbf"
+    pbf.write_bytes(b"fake")
+
+    cfg = ProjectConfig(
+        name="osm-ftype-test",
+        codename="osm-ft",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="ES"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={"source_path": str(raster), "validate_as_cog": False},
+            ),
+            osm=SourceSelection(
+                loader="osm_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="OSM",
+                    attribution="OSM contributors",
+                    license="ODbL",
+                    citations=["OSM"],
+                ),
+                params={"source_path": str(pbf)},
+            ),
+        ),
+    )
+    resolve_apply_args(cfg, pb)
+    registered = {ft.type_slug for ft in pb.feature_type.list()}
+    for slug in ("sample_point", "poi", "open_space", "pt_stop"):
+        assert slug in registered, f"expected feature_type {slug!r} registered"
+
+
+@pytest.mark.integration
+def test_gtfs_rejects_divergent_representative_date_across_feeds(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """M10.7 review C2: when multiple GTFS feeds carry different
+    representative_date values, the resolver must raise rather than
+    silently using the first entry's date. Silently dropping per-feed
+    dates produces subtly wrong headway statistics for multi-operator
+    cities (Hong Kong, London) — exactly the failure mode the
+    'fail loud rather than silently' architecture posture targets."""
+    from ghsci.orchestration.resolver import UnresolvableConfigError
+    from ghsci.settings import DatasetMetadata
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    pbf = tmp_path / "fake.pbf"
+    pbf.write_bytes(b"fake")
+    feed_a = tmp_path / "a.zip"
+    feed_b = tmp_path / "b.zip"
+    feed_a.write_bytes(b"feed_a")
+    feed_b.write_bytes(b"feed_b")
+
+    def _gtfs_entry(path: Path, date: str) -> SourceSelection:
+        from ghsci.settings import DatasetMetadata as _DM
+
+        return SourceSelection(
+            loader="gtfs_loader",
+            preset=None,
+            metadata=_DM(
+                title=f"feed-{path.stem}",
+                attribution="x",
+                license="CC-BY-4.0",
+                citations=["x"],
+            ),
+            params={"source_path": str(path), "representative_date": date},
+        )
+
+    cfg = ProjectConfig(
+        name="multi-gtfs",
+        codename="multi-gtfs",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="ES"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={"source_path": str(raster), "validate_as_cog": False},
+            ),
+            osm=SourceSelection(
+                loader="osm_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="OSM",
+                    attribution="OSM contributors",
+                    license="ODbL",
+                    citations=["OSM"],
+                ),
+                params={"source_path": str(pbf)},
+            ),
+            gtfs=[
+                _gtfs_entry(feed_a, "20240515"),
+                _gtfs_entry(feed_b, "20240601"),  # divergent
+            ],
+        ),
+    )
+    with pytest.raises(UnresolvableConfigError, match="representative_date"):
+        resolve_apply_args(cfg, pb)
