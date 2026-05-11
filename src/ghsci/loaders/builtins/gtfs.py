@@ -188,6 +188,39 @@ class GtfsLoader:
     headway via gtfs-kit, emits one ``pt_stop`` point feature per
     GTFS stop with computed headway in ``attributes_json``."""
 
+    @classmethod
+    def source_fingerprint(cls, params: dict[str, Any]) -> str:
+        """SHA-256 over the bytes of every feed in ``feed_paths`` — the
+        runner's idempotency key composes this with params + upstream
+        ingestion_run_ids. Without it, the monthly GTFS feed update at
+        the same path would reuse a stale ``succeeded`` ingestion_run
+        and the old headways would stay in the catalog under wrong
+        lineage. The order of feed_paths matters (the resolver passes
+        them in operator-config order); reordering produces a
+        different fingerprint, which is the correct behavior because
+        per-feed namespacing of stop_ids depends on entry order."""
+        import hashlib
+
+        feed_paths = params.get("feed_paths") or []
+        if not feed_paths:
+            raise ValueError(
+                "GtfsLoader.source_fingerprint: feed_paths is empty — "
+                "GtfsLoaderParams._at_least_one_feed should have rejected "
+                "this at param-parse time",
+            )
+        digest = hashlib.sha256()
+        for path_str in feed_paths:
+            p = Path(path_str)
+            if not p.is_file():
+                raise FileNotFoundError(
+                    f"GtfsLoader.source_fingerprint: feed {p!s} not found",
+                )
+            with p.open("rb") as f:
+                for chunk in iter(lambda: f.read(65536), b""):
+                    digest.update(chunk)
+            digest.update(b"|")  # explicit separator between feeds
+        return digest.hexdigest()
+
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
