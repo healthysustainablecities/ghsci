@@ -450,5 +450,73 @@ class DuckdbIndicatorResultRepository:
 
         return {FeatureId(r[0]): float(r[1]) for r in rows if r[1] is not None}
 
+    def aggregate_weighted_by_parent(
+        self,
+        result_set_id: Any,
+        *,
+        parent_type_slug: str,
+        weight_attribute_key: str,
+        weight_feature_type_slug: str,
+        relationship_kind: str = "spatial_containment",
+        scenario_id: Any = None,
+    ) -> dict[Any, float]:
+        """Pattern F (Family 5): per-parent population-weighted mean
+        via one DuckDB query. Same SQL-pushdown shape as
+        ``aggregate_by_parent`` but with a JOIN to ``observation`` to
+        carry the per-feature weight column.
+        """
+        from ghsci.storage.errors import PreconditionFailedError
+        from ghsci.storage.ids import FeatureId
+
+        if scenario_id is not None:
+            raise PreconditionFailedError(
+                "aggregate_weighted_by_parent: scenario_id != None not supported in v1"
+            )
+        existing = self._con.execute(
+            "SELECT 1 FROM curated.indicator_result_set WHERE id = ?",
+            [str(result_set_id)],
+        ).fetchone()
+        if existing is None:
+            raise NotFoundError(str(result_set_id))
+
+        sql = (
+            "SELECT fr.parent_feature_id, "
+            "       SUM(ir.value_numeric * obs.value_numeric) "
+            "       / NULLIF(SUM(obs.value_numeric), 0) "
+            "FROM curated.indicator_result ir "
+            "JOIN curated.observation obs "
+            "  ON obs.feature_id = ir.feature_id "
+            " AND obs.attribute_key = ? "
+            " AND obs.is_current = TRUE "
+            "JOIN curated.feature child "
+            "  ON child.id = ir.feature_id "
+            " AND child.type_slug = ? "
+            " AND child.is_current = TRUE "
+            "JOIN curated.feature_relationship fr "
+            "  ON fr.child_feature_id = ir.feature_id "
+            "JOIN curated.feature parent "
+            "  ON parent.id = fr.parent_feature_id "
+            "WHERE ir.result_set_id = ? "
+            "  AND ir.value_numeric IS NOT NULL "
+            "  AND obs.value_numeric IS NOT NULL "
+            "  AND fr.is_current = TRUE "
+            "  AND fr.scenario_id IS NULL "
+            "  AND fr.relationship_kind = ? "
+            "  AND parent.is_current = TRUE "
+            "  AND parent.type_slug = ? "
+            "GROUP BY fr.parent_feature_id"
+        )
+        rows = self._con.execute(
+            sql,
+            [
+                weight_attribute_key,
+                weight_feature_type_slug,
+                str(result_set_id),
+                relationship_kind,
+                parent_type_slug,
+            ],
+        ).fetchall()
+        return {FeatureId(r[0]): float(r[1]) for r in rows if r[1] is not None}
+
 
 __all__ = ["DuckdbIndicatorResultRepository"]

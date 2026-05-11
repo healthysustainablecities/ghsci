@@ -264,8 +264,27 @@ class IndicatorWorker:
         Sidecar fields capture the relationship rows + upstream
         result_set so the fingerprint reflects them.
         """
+        # Slice 3: when an IndicatorResultInput declares
+        # aggregation='weighted_mean' + weight_input=<alias>, the
+        # sibling ObservationInput is consumed BY the SQL pushdown's
+        # JOIN — the worker must not resolve it as a standalone input
+        # (it would do redundant work, and its result_set would have
+        # to land in the kernel's inputs dict where the kernel doesn't
+        # expect it).
+        weight_alias_skip: set[str] = set()
+        for input_obj in spec.inputs.values():
+            if (
+                isinstance(input_obj, IndicatorResultInput)
+                and input_obj.aggregation == "weighted_mean"
+                and input_obj.weight_input is not None
+                and scenario_id is None
+            ):
+                weight_alias_skip.add(input_obj.weight_input)
+
         out: dict[str, _ResolvedInput] = {}
         for alias, input_obj in spec.inputs.items():
+            if alias in weight_alias_skip:
+                continue
             if isinstance(input_obj, FeatureInput):
                 rows = self._backend.feature.list_current_features(
                     feature_type_slug=input_obj.feature_type_slug,
@@ -320,11 +339,46 @@ class IndicatorWorker:
                         child_type_slug=child_type_slug,
                         parent_type_slug=input_obj.grouped_by,
                     )
-                    agg_map = self._backend.indicator_result.aggregate_by_parent(
-                        upstream_rs.id,
-                        parent_type_slug=input_obj.grouped_by,
-                        agg=input_obj.aggregation,
-                    )
+                    if input_obj.aggregation == "weighted_mean":
+                        # Slice 3: Family 5 weighted mean. The weight
+                        # comes from a sibling ObservationInput named
+                        # via weight_input.
+                        if input_obj.weight_input is None:
+                            raise IndicatorWorkerError(
+                                f"IndicatorResultInput {alias!r} on "
+                                f"{spec.slug!r}: aggregation="
+                                "'weighted_mean' requires weight_input "
+                                "pointing at a sibling ObservationInput alias"
+                            )
+                        weight_obs = spec.inputs.get(input_obj.weight_input)
+                        if weight_obs is None or not isinstance(
+                            weight_obs, ObservationInput
+                        ):
+                            raise IndicatorWorkerError(
+                                f"IndicatorResultInput {alias!r} on "
+                                f"{spec.slug!r}: weight_input "
+                                f"{input_obj.weight_input!r} must point at "
+                                "an ObservationInput in the same spec"
+                            )
+                        if weight_obs.feature_type_slug is None:
+                            raise IndicatorWorkerError(
+                                f"weight_input {input_obj.weight_input!r} "
+                                "requires feature_type_slug"
+                            )
+                        agg_map = (
+                            self._backend.indicator_result.aggregate_weighted_by_parent(
+                                upstream_rs.id,
+                                parent_type_slug=input_obj.grouped_by,
+                                weight_attribute_key=weight_obs.attribute_key,
+                                weight_feature_type_slug=weight_obs.feature_type_slug,
+                            )
+                        )
+                    else:
+                        agg_map = self._backend.indicator_result.aggregate_by_parent(
+                            upstream_rs.id,
+                            parent_type_slug=input_obj.grouped_by,
+                            agg=input_obj.aggregation,
+                        )
                     # The fingerprint contribution for the pushdown
                     # path is the upstream result_set's identity
                     # (carried through _ResolvedInput.upstream_result_set

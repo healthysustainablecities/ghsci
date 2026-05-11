@@ -154,20 +154,16 @@ def test_family_4_kernel_emits_per_grid_mean() -> None:
 
 
 def test_family_5_kernel_emits_population_weighted_mean() -> None:
+    """Family 5 kernels now consume cell_value as
+    ``dict[region, weighted_mean]`` from the SQL-pushdown path
+    (declared via ``IndicatorResultInput(aggregation='weighted_mean',
+    weight_input='cell_population')``); the kernel just emits one row
+    per (region, value). The weighted-mean math is exercised by the
+    aggregate_weighted_by_parent contract on each backend."""
     _all_specs()
     kernel = indicator_registry.get("pop_walkability")
     region = _fid("R")
-    g0, g1 = _fid("g0"), _fid("g1")
-    cell_value = {region: [_Row(g0, 1.0), _Row(g1, 5.0)]}
-    cell_population = {region: [_Row(g0, 100.0), _Row(g1, 300.0)]}
-    rows = list(
-        kernel(
-            None,
-            {"cell_value": cell_value, "cell_population": cell_population},
-            None,
-        )
-    )
-    # (1*100 + 5*300) / (100+300) = 1600/400 = 4.0
+    rows = list(kernel(None, {"cell_value": {region: 4.0}}, None))
     assert rows[0].feature_id == region
     assert rows[0].value == pytest.approx(4.0)
 

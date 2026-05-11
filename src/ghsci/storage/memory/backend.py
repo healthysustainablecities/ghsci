@@ -97,6 +97,9 @@ class MemoryProjectBackend:
             features=self.feature,
             relationships=self.feature_relationship,
         )
+        # Slice 3: weighted-mean aggregate-pushdown needs observation
+        # lookups for the per-feature weights (population_total).
+        self.indicator_result._observation_repo = self.observation  # noqa: SLF001
         self.report_catalog: Any = InMemoryReportCatalogRepository()
         self.report_run: Any = InMemoryReportRunRepository()
         self.serving: Any = InMemoryServingRepository(
