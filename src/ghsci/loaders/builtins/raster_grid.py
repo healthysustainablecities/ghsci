@@ -36,6 +36,7 @@ from uuid import NAMESPACE_DNS, UUID, uuid5
 import shapely.geometry  # type: ignore[import-untyped]
 import shapely.wkb  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, model_validator
+from pyproj import Geod
 
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
@@ -48,6 +49,12 @@ from ghsci.storage.ids import FeatureId, FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
+
+_GEOD = Geod(ellps="WGS84")
+# Reused at emit time to stash ``area_km2`` per pixel cell on
+# ``FeatureWrite.attributes_json``. Per Slice 5 of the profiling plan
+# (population_per_sqkm), precomputing area at insert time turns the
+# downstream kernel's per-row pyproj call into a dict lookup.
 
 
 class RasterGridLoaderParams(BaseModel):
@@ -429,6 +436,13 @@ class RasterGridLoader:
                         continue
 
                     pixel_4326 = sops.transform(to_4326, pixel_raster)
+                    # Geodesic area on WGS84 — same method
+                    # population_per_sqkm uses; precomputed here so
+                    # the kernel reads from attributes_json.
+                    area_km2 = (
+                        abs(float(_GEOD.geometry_area_perimeter(pixel_4326)[0]))
+                        / 1_000_000.0
+                    )
                     # Raster-global pixel coordinates (NOT window-
                     # local). Stable across runs irrespective of
                     # which sub-window the loader chose to read.
@@ -457,6 +471,7 @@ class RasterGridLoader:
                                 "row": row_global,
                                 "col": col_global,
                                 "area_intersection_pct": area_pct,
+                                "area_km2": area_km2,
                             },
                             valid_from=ctx.started_at,
                         )
