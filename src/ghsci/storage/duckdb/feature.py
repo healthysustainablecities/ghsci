@@ -112,6 +112,33 @@ class DuckdbFeatureRepository:
                 f"{[str(d) for d in dups]!r}",
             )
 
+        # Within-batch identity-tuple collision check (round-2 fresh
+        # review CRITICAL): two writes in the same batch with the
+        # same (feature_type_id, source_id, source_record_ref) would
+        # both find no entry in the pre-fetched existence map and
+        # both insert as is_current=TRUE, violating the cardinality
+        # invariant. The prior per-row loop had the same gap. Reject
+        # at the batch boundary so the caller fixes their own data
+        # rather than relying on downstream UPDATE retirement to mask
+        # the error.
+        identity_seen: dict[tuple[str, str, str], int] = {}
+        for idx, w in enumerate(writes):
+            key = (
+                str(w.feature_type_id),
+                str(w.source_id),
+                w.source_record_ref,
+            )
+            if key in identity_seen:
+                from ghsci.storage.errors import PreconditionFailedError
+
+                raise PreconditionFailedError(
+                    f"FeatureWrite batch has duplicate identity tuples: "
+                    f"writes #{identity_seen[key]} and #{idx} share "
+                    f"(feature_type_id={key[0]!r}, source_id={key[1]!r}, "
+                    f"source_record_ref={key[2]!r})",
+                )
+            identity_seen[key] = idx
+
         now = datetime.now(UTC)
         new_ids: list[str] = []
 
