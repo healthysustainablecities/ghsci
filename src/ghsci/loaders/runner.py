@@ -266,15 +266,49 @@ class LoaderRunner:
         )
 
         try:
+            import gc as _gc
+            import time as _t
+
+            # Loader derives build long Python lists of small Pydantic
+            # objects (FeatureWrite, RelationshipWrite). Generational GC
+            # rescans the growing pool repeatedly — sample analysis of
+            # the Las Palmas SamplePointLoader stack showed >80% of
+            # wall-time in gc_collect_main / deduce_unreachable. Disable
+            # GC for the duration of the derive + apply (a single
+            # explicit collect happens at the end). Standard Python
+            # perf pattern for bulk-construction workloads.
+            _gc_was_enabled = _gc.isenabled()
+            _gc.disable()
+            _t0 = _t.perf_counter()
             batch, std_asset, raw_asset = self._invoke_loader(cls, spec, ctx, results)
+            _t1 = _t.perf_counter()
             self._evaluate_expectations(spec, batch, ingestion_run.id)
+            _t2 = _t.perf_counter()
             applied = self._backend.apply_curated_write_batch(batch)
+            _t3 = _t.perf_counter()
+            import os as _os
+
+            if _os.environ.get("GHSCI_LOADER_TIMING"):
+                print(  # noqa: T201 — env-gated dev diagnostic
+                    f"  loader {spec.integration_role:>16s} "
+                    f"derive={(_t1 - _t0):.1f}s "
+                    f"expect={(_t2 - _t1):.2f}s "
+                    f"apply={(_t3 - _t2):.1f}s "
+                    f"feats={len(batch.features):,} "
+                    f"obs={len(batch.observations):,} "
+                    f"rels={len(batch.relationships):,}",
+                    flush=True,
+                )
             if not reused:
                 self._complete_ingestion_run(ingestion_run.id, status="succeeded")
         except Exception:
             if not reused:
                 self._complete_ingestion_run(ingestion_run.id, status="failed")
             raise
+        finally:
+            if _gc_was_enabled:
+                _gc.enable()
+                _gc.collect()
 
         return {
             **results,
