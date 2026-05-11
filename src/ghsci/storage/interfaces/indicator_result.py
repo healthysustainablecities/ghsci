@@ -167,6 +167,33 @@ class IndicatorResultRepository(Protocol):
     ) -> list[IndicatorResultRow]:
         """Paginated read of one result_set's rows."""
 
+    def aggregate_by_parent(
+        self,
+        result_set_id: IndicatorResultSetId,
+        *,
+        parent_type_slug: str,
+        relationship_kind: str = "spatial_containment",
+        agg: Literal["mean"] = "mean",
+        scenario_id: ScenarioId | None = None,
+    ) -> dict[FeatureId, float]:
+        """SQL-pushdown aggregation: per-parent ``agg`` of one
+        result_set's rows, joined through current
+        ``feature_relationship`` of ``relationship_kind`` (default
+        ``spatial_containment``) where the parent is of
+        ``parent_type_slug``.
+
+        Returns ``{parent_feature_id: scalar}`` skipping the row
+        materialization the worker would otherwise pay (UUID
+        construction, Pydantic validation, JSON parse for every
+        upstream row). Profile-evidence-backed; see
+        ``IndicatorResultInput.aggregation`` for the kernel-side
+        wiring.
+
+        v1 supports ``agg="mean"`` only (arithmetic, value_type ==
+        "numeric", null/NaN-skipping). Weighted-mean lands in a
+        sibling method (``aggregate_weighted_by_parent``).
+        """
+
 
 __all__ = [
     "IndicatorResultRepository",

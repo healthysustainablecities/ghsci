@@ -62,6 +62,22 @@ class IndicatorResultInput(_InputCommon):
     input_kind: Literal["indicator_result"] = "indicator_result"
     dependency_indicator_slug: str
     weight: float | None = None
+    aggregation: Literal["mean"] | None = None
+    """SQL-pushdown hint for grouped-mean indicators (Family 4 / 2-gc).
+
+    When set together with ``grouped_by``, the worker bypasses the
+    full row materialization path and pushes the
+    ``AVG(value) GROUP BY parent_feature_id`` aggregation into a
+    single DuckDB query. The kernel then receives
+    ``inputs[alias]`` as a ``dict[FeatureId, float]`` instead of the
+    usual ``dict[FeatureId, list[IndicatorResultRow]]``.
+
+    Profile evidence (see ``reports/profiles/local_nh_population_density.md``):
+    the materialization path spends 80%+ of wall-clock on
+    Pydantic + UUID + JSON for every row, even though the kernel
+    math is < 2%. Pushdown reclaims that overhead at the cost of
+    keeping the aggregation logic in SQL (current scope: arithmetic
+    mean only)."""
 
 
 class AssetInput(_InputCommon):

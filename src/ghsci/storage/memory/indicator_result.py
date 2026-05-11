@@ -35,11 +35,15 @@ class InMemoryIndicatorResultRepository:
         self,
         scenarios: InMemoryScenarioRepository | None = None,
         features: InMemoryFeatureRepository | None = None,
+        relationships: Any = None,
     ) -> None:
         self._sets: dict[IndicatorResultSetId, IndicatorResultSetRow] = {}
         self._rows: dict[IndicatorResultSetId, list[IndicatorResultRow]] = {}
         self._scenarios = scenarios
         self._features = features
+        # Relationships handle is optional — only the
+        # ``aggregate_by_parent`` SQL-pushdown analogue needs it.
+        self._relationships = relationships
 
     def open_result_set(
         self,
@@ -216,6 +220,76 @@ class InMemoryIndicatorResultRepository:
         if limit is not None:
             rows = rows[: int(limit)]
         return rows
+
+    def aggregate_by_parent(
+        self,
+        result_set_id: IndicatorResultSetId,
+        *,
+        parent_type_slug: str,
+        relationship_kind: str = "spatial_containment",
+        agg: str = "mean",
+        scenario_id: ScenarioId | None = None,
+    ) -> dict[Any, float]:
+        """Parity impl of the SQL-pushdown aggregation. Walks the
+        in-memory row dict by hand; the DuckDB version pushes the
+        equivalent join + GROUP BY into the engine."""
+        from ghsci.storage.errors import PreconditionFailedError
+
+        if agg != "mean":
+            raise PreconditionFailedError(
+                f"aggregate_by_parent: agg={agg!r} not implemented; "
+                "v1 supports 'mean' only"
+            )
+        if scenario_id is not None:
+            raise PreconditionFailedError(
+                "aggregate_by_parent: scenario_id != None not supported in v1"
+            )
+        if result_set_id not in self._sets:
+            raise NotFoundError(str(result_set_id))
+        if self._features is None or self._relationships is None:
+            raise PreconditionFailedError(
+                "aggregate_by_parent requires the indicator-result repo "
+                "to be wired with feature + relationship handles; check "
+                "InMemoryBackend construction."
+            )
+
+        # Build child→parent map of current relationships of the kind,
+        # filtered to parents of the requested type_slug.
+        # ``child_type_slug`` is required by the contract but ignored
+        # by both backends (see ``feature_relationship``); pass empty
+        # to satisfy the signature.
+        relationships = self._relationships.list_relationships_by_kind(
+            relationship_kind=relationship_kind,
+            child_type_slug="",
+            scenario_id=None,
+        )
+        valid_parent_ids = {
+            f.id
+            for f in self._features.list_current_features(
+                feature_type_slug=parent_type_slug
+            )
+        }
+        parent_by_child = {
+            r.child_feature_id: r.parent_feature_id
+            for r in relationships
+            if r.parent_feature_id in valid_parent_ids
+        }
+
+        # Sum and count per parent over the result_set's rows.
+        sums: dict[Any, float] = {}
+        counts: dict[Any, int] = {}
+        import math as _math
+
+        for row in self._rows[result_set_id]:
+            v = row.value_numeric
+            if v is None or not _math.isfinite(v):
+                continue
+            parent = parent_by_child.get(row.feature_id)
+            if parent is None:
+                continue
+            sums[parent] = sums.get(parent, 0.0) + float(v)
+            counts[parent] = counts.get(parent, 0) + 1
+        return {p: sums[p] / counts[p] for p in sums}
 
 
 __all__ = ["InMemoryIndicatorResultRepository"]

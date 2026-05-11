@@ -31,7 +31,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from ghsci.indicators.builtins._kernels import grouped_mean, passthrough_obs
+from ghsci.indicators.builtins._kernels import passthrough_obs
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     IndicatorContext,
@@ -117,8 +117,12 @@ def _grid_aggregation_kernel(
     params: Any,
 ) -> Iterable[IndicatorResultRow]:
     """Same shape as Family 4 ``local_walkability``: per-grid-cell
-    mean of the sample-point upstream's values."""
-    yield from grouped_mean(inputs["sp_density"])
+    mean of the sample-point upstream's values. Routed through the
+    SQL-pushdown path declared by ``aggregation='mean'`` on the input;
+    the worker delivers ``inputs['sp_density']`` as
+    ``dict[grid_cell_id, mean_value]``."""
+    for parent_id, mean_value in inputs["sp_density"].items():
+        yield IndicatorResultRow(feature_id=parent_id, value=float(mean_value))
 
 
 # (slug, name, upstream sample-point indicator slug, unit)
@@ -171,6 +175,7 @@ def _make_grid_aggregation(slug: str, name: str, upstream_slug: str, unit: str) 
             "sp_density": IndicatorResultInput(
                 dependency_indicator_slug=upstream_slug,
                 grouped_by="grid_cell",
+                aggregation="mean",
             ),
         },
     )(_kernel)

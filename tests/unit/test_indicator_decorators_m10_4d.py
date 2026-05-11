@@ -137,15 +137,18 @@ def test_family_5_groups_grid_cell_inputs_by_region() -> None:
 
 
 def test_family_4_kernel_emits_per_grid_mean() -> None:
+    """Family 4 kernels now receive their grouped-mean inputs as
+    ``dict[parent, float]`` from the worker's SQL-pushdown path
+    (declared via ``IndicatorResultInput(aggregation='mean')``);
+    the kernel just emits one row per (parent, value). The
+    grouped-mean math is exercised separately by
+    ``test_grouped_mean_*`` in ``test_indicator_kernels.py`` and by
+    ``aggregate_by_parent`` contract tests on each backend."""
     _all_specs()
     kernel = indicator_registry.get("pct_access_500m_fresh_food_market_score")
     g0, g1 = _fid("g0"), _fid("g1")
-    sp = (_fid("sp0"), _fid("sp1"), _fid("sp2"), _fid("sp3"))
-    grouped = {
-        g0: [_Row(sp[0], 0.4), _Row(sp[1], 0.6)],
-        g1: [_Row(sp[2], 0.8), _Row(sp[3], 1.0)],
-    }
-    rows = {r.feature_id: r.value for r in kernel(None, {"sp_scores": grouped}, None)}
+    sp_scores = {g0: 0.5, g1: 0.9}
+    rows = {r.feature_id: r.value for r in kernel(None, {"sp_scores": sp_scores}, None)}
     assert rows[g0] == pytest.approx(0.5)
     assert rows[g1] == pytest.approx(0.9)
 

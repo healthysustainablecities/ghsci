@@ -18,7 +18,6 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from ghsci.indicators.builtins._kernels import grouped_mean
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     IndicatorContext,
@@ -33,8 +32,14 @@ def _grid_mean_kernel(
     params: Any,
 ) -> Iterable[IndicatorResultRow]:
     """Shared kernel for every Family-4 indicator: per-group mean
-    of the sample-point upstream's values."""
-    yield from grouped_mean(inputs["sp_scores"])
+    of the sample-point upstream's values.
+
+    The worker delivers ``inputs['sp_scores']`` already aggregated as
+    ``dict[parent_feature_id, mean_value]`` via the SQL-pushdown path
+    declared by ``IndicatorResultInput(aggregation='mean')`` below.
+    The kernel just emits one row per (parent, value)."""
+    for parent_id, mean_value in inputs["sp_scores"].items():
+        yield IndicatorResultRow(feature_id=parent_id, value=float(mean_value))
 
 
 # (slug, name, upstream_indicator_slug)
@@ -107,6 +112,7 @@ def _make(slug: str, name: str, upstream_slug: str) -> Any:
             "sp_scores": IndicatorResultInput(
                 dependency_indicator_slug=upstream_slug,
                 grouped_by="grid_cell",
+                aggregation="mean",
             ),
         },
     )(_kernel)

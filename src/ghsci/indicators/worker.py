@@ -300,13 +300,42 @@ class IndicatorWorker:
                         f"for dependency {input_obj.dependency_indicator_slug!r} "
                         f"under scenario {scenario_id}"
                     )
-                rows = self._backend.indicator_result.list_results(upstream_rs.id)
-                # Child type comes from the upstream indicator's result_grain;
-                # we don't need it unless grouped_by is set, since the
-                # relationship lookup needs the child_type_slug.
                 child_type_slug = self._lookup_indicator_result_grain(
                     input_obj.dependency_indicator_slug
                 )
+                # SQL-pushdown fast path (Slice 2): when the input
+                # declares both ``grouped_by`` AND ``aggregation``,
+                # skip the full row materialisation and run the
+                # aggregate as a single SQL query. The kernel receives
+                # ``dict[parent_feature_id, float]`` instead of the
+                # ``dict[parent, list[row]]`` it would otherwise see.
+                if (
+                    input_obj.grouped_by is not None
+                    and input_obj.aggregation is not None
+                    and scenario_id is None
+                ):
+                    self._validate_direct_grouping(
+                        alias=alias,
+                        indicator_slug=spec.slug,
+                        child_type_slug=child_type_slug,
+                        parent_type_slug=input_obj.grouped_by,
+                    )
+                    agg_map = self._backend.indicator_result.aggregate_by_parent(
+                        upstream_rs.id,
+                        parent_type_slug=input_obj.grouped_by,
+                        agg=input_obj.aggregation,
+                    )
+                    # The fingerprint contribution for the pushdown
+                    # path is the upstream result_set's identity
+                    # (carried through _ResolvedInput.upstream_result_set
+                    # — same as the materialisation path).
+                    out[alias] = _ResolvedInput(
+                        data=agg_map,
+                        relationships=[],
+                        upstream_result_set=upstream_rs,
+                    )
+                    continue
+                rows = self._backend.indicator_result.list_results(upstream_rs.id)
             else:
                 raise IndicatorWorkerError(
                     f"input {alias!r} on indicator {spec.slug!r} has "
@@ -515,9 +544,19 @@ class IndicatorWorker:
     def _iter_rows_for_fingerprint(data: Any) -> Any:
         """Flatten the kernel-facing input shape so the fingerprint
         sees every row exactly once whether it came in as a flat
-        list or a grouped dict."""
+        list or a grouped dict.
+
+        Aggregate-pushdown case: when ``data`` is ``dict[parent, float]``
+        (from ``IndicatorResultInput(aggregation='mean')``) there are no
+        upstream rows materialised; the fingerprint's
+        ``upstream_result_set.input_fingerprint`` already covers
+        identity for that branch. Yield nothing in that case."""
         if isinstance(data, dict):
             for group_rows in data.values():
+                if not isinstance(group_rows, list):
+                    # Aggregate pushdown — scalar per parent. Identity
+                    # is covered by the upstream result_set fingerprint.
+                    return
                 yield from group_rows
         else:
             yield from data
