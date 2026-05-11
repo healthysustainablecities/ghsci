@@ -90,3 +90,10 @@ working/*
 reports/las_palmas/_scratch/
 reports/las_palmas/_artifacts/
 reports/las_palmas/_indicator_scratch/
+
+# Per-indicator benchmark suite outputs
+reports/las_palmas/_db/
+reports/las_palmas/_run_log.txt
+reports/benchmarks/*.json
+reports/benchmarks/summary.md
+.benchmarks/

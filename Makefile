@@ -4,7 +4,7 @@
 
 .PHONY: help
 .PHONY: test-decorator test-unit test-contract test-integration test-e2e
-.PHONY: test-fast test-pre-merge test-all test-perf test-migrations test-parity
+.PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-migrations test-parity
 .PHONY: lint type-check install-dev
 
 help:
@@ -45,7 +45,17 @@ test-e2e:
 	pytest -q -m e2e tests/e2e
 
 test-perf:
-	pytest -q -m performance
+	@mkdir -p reports/benchmarks
+	pytest -q -m performance tests/perf \
+	  --benchmark-only \
+	  --benchmark-columns=min,median,mean,stddev,rounds \
+	  --benchmark-sort=mean \
+	  --benchmark-json=reports/benchmarks/$(shell date +%Y%m%d_%H%M%S).json
+
+# Compare any two committed benchmark JSON files. Usage:
+#   make test-perf-compare A=reports/benchmarks/20260101.json B=reports/benchmarks/20260201.json
+test-perf-compare:
+	pytest-benchmark compare $(A) $(B)
 
 # Las Palmas legacy-v0 parity harness — opt-in, requires
 # /Users/rschifan/Desktop/projects/ghsci-example/ checkout. See
