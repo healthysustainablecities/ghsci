@@ -211,6 +211,18 @@ class GtfsLoader:
         digest = hashlib.sha256()
         for path_str in feed_paths:
             p = Path(path_str)
+            # Reject symlinks: the resolver does NOT stage GTFS feeds
+            # through the uploads sandbox (no _stage_source_file call),
+            # so a symlink here could be swapped to point at a different
+            # file mid-life and the fingerprint over the target's bytes
+            # would silently shift lineage. Require regular files.
+            if p.is_symlink():
+                raise ValueError(
+                    f"GtfsLoader.source_fingerprint: feed {p!s} is a "
+                    "symlink; pass the regular-file target directly so "
+                    "the idempotency key tracks bytes the operator "
+                    "intended.",
+                )
             if not p.is_file():
                 raise FileNotFoundError(
                     f"GtfsLoader.source_fingerprint: feed {p!s} not found",

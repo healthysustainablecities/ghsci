@@ -678,6 +678,11 @@ def validate_static_apply_config(
             f"got kind={project_config.region.kind!r}. kind='place' lands "
             "alongside the geocoder integration."
         )
+    # Note: antimeridian-crossing bboxes (west > east) are rejected
+    # at ProjectConfig construction time by RegionFromBounds's
+    # Pydantic validator — no resolver-level guard needed. For
+    # transpacific regions, operators use region.kind='file' with a
+    # polygon that wraps the antimeridian via valid GeoJSON.
     pop_params = dict(project_config.sources.population.params)
     if "source_path" not in pop_params:
         raise UnresolvableConfigError(
@@ -806,21 +811,12 @@ def resolve_apply_args(
         name="Grid Cell",
         geometry_family="polygon",
     )
-    # Pre-register the network sentinel feature type. Cheap idempotent
-    # upsert; no harm in registering even when the OSM/network chain
-    # isn't activated this run. The chain wires it in when active.
-    network_ftype = project_backend.feature_type.upsert_feature_type(
-        type_slug="network",
-        name="Pedestrian Network",
-        geometry_family="polygon",
-    )
-    # Accessibility-chain feature types + walkability benchmark
-    # bootstrap are deferred until the OSM block below — they're
-    # only meaningful when the accessibility chain runs. Registering
-    # them unconditionally polluted the catalog for population-only
-    # projects (every project showed pt_stop / poi / open_space /
-    # sample_point even when those types had zero features). Code-
-    # reviewer M10.7 cumulative finding I2.
+    # OSM-chain feature types (network + accessibility chain) are
+    # deferred to the OSM block below — they're only meaningful when
+    # the chain runs. Registering them unconditionally polluted the
+    # catalog for population-only projects. Code-reviewer M10.7
+    # cumulative finding I2 (round-2 extended `network` here too).
+    network_ftype: Any | None = None
     sample_point_ftype: Any | None = None
     poi_ftype: Any | None = None
     open_space_ftype: Any | None = None
@@ -949,6 +945,14 @@ def resolve_apply_args(
     if project_config.sources.osm is not None:
         from ghsci.loaders.builtins.network import NetworkLoader
         from ghsci.loaders.builtins.osm import OsmLoader
+
+        # Network sentinel feature type — only registered when the OSM
+        # chain runs (round-2 I2 extension).
+        network_ftype = project_backend.feature_type.upsert_feature_type(
+            type_slug="network",
+            name="Pedestrian Network",
+            geometry_family="polygon",
+        )
 
         osm_src = project_backend.source_catalog.register_or_get_source(
             slot_name="osm",
@@ -1168,14 +1172,19 @@ def resolve_apply_args(
             # headway statistics with no signal. Fail loud.
             for idx, entry in enumerate(gtfs_entries[1:], start=2):
                 entry_date = entry.params.get("representative_date")
-                if entry_date is not None and entry_date != rep_date:
+                # Require explicit agreement (missing == disagreement).
+                # A non-first entry that simply omits the key looks
+                # equivalent to "use entry #1's date by default" — but
+                # the operator's intent is ambiguous; making it loud
+                # forces them to either repeat the date (signalling
+                # acknowledged uniformity) or surface the divergence.
+                if entry_date != rep_date:
                     raise UnresolvableConfigError(
-                        f"GTFS source entry #{idx} declares "
-                        f"representative_date={entry_date!r} but the "
-                        f"first entry declared {rep_date!r}. v1 applies "
-                        "a single apply window to ALL feeds — either use "
-                        "the same date across entries or split into "
-                        "separate applies.",
+                        f"GTFS source entry #{idx} must declare "
+                        f"representative_date={rep_date!r} (matching "
+                        "entry #1). Omitting the key or using a "
+                        "different date is rejected — v1 enforces one "
+                        "apply window across all feeds.",
                     )
 
             gtfs_src = project_backend.source_catalog.register_or_get_source(
