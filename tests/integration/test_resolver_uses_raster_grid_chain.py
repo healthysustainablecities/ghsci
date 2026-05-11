@@ -556,3 +556,196 @@ def test_resolver_chain_stays_short_when_osm_omitted(
     assert chain == ["RegionLoader", "RasterGridLoader"]
     assert "osm" not in args.sources
     assert "network" not in args.sources
+
+
+@pytest.mark.integration
+def test_resolver_wires_gtfs_when_feed_configured(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """M10.7.3: when one or more GTFS feeds are configured under
+    ``sources.gtfs``, the resolver inserts GtfsLoader ahead of
+    AccessibilityLoader in the chain, registers a ``gtfs`` source
+    row, and forwards feed_paths + representative_date into the
+    loader params. The chain length grows from 8 (M10.7.2) to 9."""
+    from ghsci.settings import DatasetMetadata
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    pbf = tmp_path / "fake.pbf"
+    pbf.write_bytes(b"fake-pbf-bytes")
+    gtfs_zip = tmp_path / "feed.zip"
+    gtfs_zip.write_bytes(b"fake-gtfs-zip")
+
+    cfg = ProjectConfig(
+        name="gtfs-extension-test",
+        codename="gtfs-test",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="ES"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={"source_path": str(raster), "validate_as_cog": False},
+            ),
+            osm=SourceSelection(
+                loader="osm_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="OSM PBF (test)",
+                    attribution="© OpenStreetMap contributors",
+                    license="ODbL",
+                    citations=["OpenStreetMap"],
+                ),
+                params={"source_path": str(pbf)},
+            ),
+            gtfs=[
+                SourceSelection(
+                    loader="gtfs_loader",
+                    preset=None,
+                    metadata=DatasetMetadata(
+                        title="Test GTFS feed",
+                        attribution="Test agency",
+                        license="CC-BY-4.0",
+                        citations=["Test agency 2024"],
+                    ),
+                    params={
+                        "source_path": str(gtfs_zip),
+                        "representative_date": "20240515",
+                        "threshold_class": "frequent_30",
+                    },
+                ),
+            ],
+        ),
+    )
+    args = resolve_apply_args(cfg, pb)
+    chain = [c.__name__ for c in args.loader_classes]
+    assert chain == [
+        "RegionLoader",
+        "RasterGridLoader",
+        "OsmLoader",
+        "NetworkLoader",
+        "SamplePointLoader",
+        "PoiLoader",
+        "OpenSpaceLoader",
+        "GtfsLoader",
+        "AccessibilityLoader",
+    ], f"chain mismatch: {chain}"
+    assert "gtfs" in args.sources
+    gtfs_params = args.params_by_role["gtfs"]
+    assert gtfs_params["feed_paths"] == [str(gtfs_zip)]
+    assert gtfs_params["representative_date"] == "20240515"
+    assert gtfs_params["threshold_class"] == "frequent_30"
+    assert "feature_type_id" in gtfs_params
+
+
+@pytest.mark.integration
+def test_resolver_rejects_gtfs_entry_missing_source_path(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """A GTFS source entry without ``source_path`` in params is a
+    config error — the resolver raises UnresolvableConfigError
+    rather than silently registering a loader with an empty
+    feed_paths list (GtfsLoaderParams would reject that, but the
+    failure mode is clearer if surfaced here)."""
+    from ghsci.orchestration.resolver import UnresolvableConfigError
+    from ghsci.settings import DatasetMetadata
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    pbf = tmp_path / "fake.pbf"
+    pbf.write_bytes(b"fake")
+
+    cfg = ProjectConfig(
+        name="gtfs-bad",
+        codename="gtfs-bad",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="ES"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={"source_path": str(raster), "validate_as_cog": False},
+            ),
+            osm=SourceSelection(
+                loader="osm_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="OSM PBF (test)",
+                    attribution="© OpenStreetMap contributors",
+                    license="ODbL",
+                    citations=["OpenStreetMap"],
+                ),
+                params={"source_path": str(pbf)},
+            ),
+            gtfs=[
+                SourceSelection(
+                    loader="gtfs_loader",
+                    preset=None,
+                    metadata=DatasetMetadata(
+                        title="Bad GTFS",
+                        attribution="x",
+                        license="CC-BY-4.0",
+                        citations=["x"],
+                    ),
+                    params={"representative_date": "20240515"},  # no source_path
+                ),
+            ],
+        ),
+    )
+    with pytest.raises(UnresolvableConfigError, match="source_path"):
+        resolve_apply_args(cfg, pb)
+
+
+@pytest.mark.integration
+def test_resolver_skips_gtfs_when_osm_omitted(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """GTFS wiring is nested inside the OSM block — without OSM the
+    accessibility chain isn't wired, so GtfsLoader has no consumer.
+    The resolver leaves GTFS unwired in that case rather than
+    running it for no benefit."""
+    from ghsci.settings import DatasetMetadata
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    gtfs_zip = tmp_path / "feed.zip"
+    gtfs_zip.write_bytes(b"fake")
+
+    cfg = _project_config(raster)
+    # Inject a GTFS entry post-hoc — bypass the ProjectSources
+    # validation by reconstructing.
+    cfg = cfg.model_copy(
+        update={
+            "sources": cfg.sources.model_copy(
+                update={
+                    "gtfs": [
+                        SourceSelection(
+                            loader="gtfs_loader",
+                            preset=None,
+                            metadata=DatasetMetadata(
+                                title="Orphan GTFS",
+                                attribution="x",
+                                license="CC-BY-4.0",
+                                citations=["x"],
+                            ),
+                            params={
+                                "source_path": str(gtfs_zip),
+                                "representative_date": "20240515",
+                            },
+                        ),
+                    ],
+                }
+            )
+        }
+    )
+    args = resolve_apply_args(cfg, pb)
+    chain = [c.__name__ for c in args.loader_classes]
+    assert "GtfsLoader" not in chain
+    assert "gtfs" not in args.sources

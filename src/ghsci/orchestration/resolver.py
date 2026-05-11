@@ -833,6 +833,11 @@ def resolve_apply_args(
         name="Public Open Space",
         geometry_family="polygon",
     )
+    pt_stop_ftype = project_backend.feature_type.upsert_feature_type(
+        type_slug="pt_stop",
+        name="Public Transit Stop",
+        geometry_family="point",
+    )
 
     # Bootstrap project-level reference data (Layer A bundled
     # benchmark for sp_walkability_index). Idempotent — same
@@ -1099,7 +1104,95 @@ def resolve_apply_args(
             # emission (Family 2) is a separate slice; this one ships
             # Family-1 distance observations.
         }
-    # End M10.7.2 ---------------------------------------------------
+
+        # ---- M10.7.3: GtfsLoader ---------------------------------
+        # When one or more GTFS feeds are configured, wire GtfsLoader
+        # into the chain. Multi-feed regions (e.g. Hong Kong = MTR +
+        # KMB + Citybus) aggregate at the feature level via stop_id
+        # namespacing inside the loader; the resolver just collects the
+        # paths. Loader-level knobs (representative_date, time_window,
+        # threshold_class, route_types, agency_ids) are taken from the
+        # FIRST entry's ``params`` — they describe the apply window, not
+        # the individual feed, and the legacy operator convention is
+        # "one window per region".
+        if project_config.sources.gtfs:
+            from ghsci.loaders.builtins.gtfs import GtfsLoader
+
+            gtfs_entries = project_config.sources.gtfs
+            feed_paths: list[str] = []
+            for entry in gtfs_entries:
+                path = entry.params.get("source_path")
+                if not path:
+                    raise UnresolvableConfigError(
+                        "GTFS source entries must declare 'source_path' "
+                        "(path to the GTFS .zip) in params",
+                    )
+                feed_paths.append(str(path))
+
+            first = gtfs_entries[0]
+            rep_date = first.params.get("representative_date")
+            if not rep_date:
+                raise UnresolvableConfigError(
+                    "GTFS first source entry must declare "
+                    "'representative_date' (YYYYMMDD) in params",
+                )
+
+            gtfs_src = project_backend.source_catalog.register_or_get_source(
+                slot_name="gtfs",
+                provider="derived",
+                storage_type="vector",
+                integration_role="custom",
+                loader="gtfs",
+                upstream_version="v1",
+                preset_id=None,
+                citation=(
+                    {
+                        "title": first.metadata.title,
+                        "attribution": first.metadata.attribution,
+                        "license": first.metadata.license,
+                        "citations": list(first.metadata.citations),
+                    }
+                    if first.metadata is not None
+                    else _CITATION_FALLBACK
+                ),
+            )
+            sources_dict["gtfs"] = gtfs_src.id
+
+            gtfs_params: dict[str, Any] = {
+                "feature_type_id": str(pt_stop_ftype.id),
+                "feed_paths": feed_paths,
+                "representative_date": rep_date,
+            }
+            for optional_key in (
+                "time_window",
+                "threshold_class",
+                "route_types",
+                "agency_ids",
+                "interpolate_stop_times",
+                "legacy_no_direction_split",
+            ):
+                if optional_key in first.params:
+                    gtfs_params[optional_key] = first.params[optional_key]
+            params_by_role["gtfs"] = gtfs_params
+
+            # Insert ahead of AccessibilityLoader so the runner's topo
+            # sort sees the producer before the consumer. The optional-
+            # upstream wiring (M10.7.2) means accessibility's
+            # ``upstreams["gtfs"]`` lands populated, enabling the three
+            # GTFS-derived destination categories (pt_gtfs_any,
+            # pt_gtfs_freq_20, pt_gtfs_freq_30).
+            if AccessibilityLoader not in loader_classes:
+                # Invariant doc: today the enclosing OSM block always
+                # appends AccessibilityLoader, so this can't fire. Guard
+                # converts a future refactor's silent ValueError into a
+                # typed config error pointing at the invariant.
+                raise UnresolvableConfigError(
+                    "GtfsLoader requires AccessibilityLoader to already "
+                    "be in the loader chain; OSM must be configured when "
+                    "GTFS is configured.",
+                )
+            loader_classes.insert(loader_classes.index(AccessibilityLoader), GtfsLoader)
+        # End M10.7.3 ---------------------------------------------------
 
     return ResolvedApplyArgs(
         loader_classes=loader_classes,
