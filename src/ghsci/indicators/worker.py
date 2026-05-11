@@ -576,19 +576,27 @@ class IndicatorWorker:
             "inputs": {},
         }
         for alias, resolved in resolved_inputs.items():
-            row_iter = self._iter_rows_for_fingerprint(resolved.data)
-            entry: dict[str, Any] = {
-                "rows": sorted(self._row_lineage_tuple(r) for r in row_iter),
-            }
-            if resolved.relationships:
-                entry["relationships"] = sorted(
-                    self._relationship_lineage_tuple(r) for r in resolved.relationships
-                )
+            entry: dict[str, Any] = {}
+            # For ``IndicatorResultInput``, identity is fully covered
+            # by ``upstream_result_set: (id, input_fingerprint)`` — the
+            # upstream result_set id changes whenever its rows do
+            # (recomputing always produces a new id). ``IndicatorResultRow``
+            # has no ``id`` / ``ingestion_run_id`` fields, so the per-row
+            # enumeration produced sorted lists of ``("", "")`` tuples —
+            # noise that paid 88k Pydantic ``__getattr__`` calls per call.
+            # Skip it when an upstream result_set is present.
             if resolved.upstream_result_set is not None:
                 rs = resolved.upstream_result_set
                 entry["upstream_result_set"] = (
                     str(rs.id),
                     rs.input_fingerprint,
+                )
+            else:
+                row_iter = self._iter_rows_for_fingerprint(resolved.data)
+                entry["rows"] = sorted(self._row_lineage_tuple(r) for r in row_iter)
+            if resolved.relationships:
+                entry["relationships"] = sorted(
+                    self._relationship_lineage_tuple(r) for r in resolved.relationships
                 )
             payload["inputs"][alias] = entry
         serialized = json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
