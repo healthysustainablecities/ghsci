@@ -87,21 +87,47 @@ filtering — the parameter is `del`d on line 109 of
 `src/ghsci/storage/memory/observation.py`); production uses DuckDB,
 benchmarks should reflect production.
 
-## Sample observations from the small-scale baseline
+## Baseline numbers (post-fix, May 2026)
 
-The first run on 196 grid_cells + 1176 sample_points surfaced:
+The first run surfaced an N+1 INSERT loop in
+`write_indicator_results` that cost ~316ms per sample-point indicator
+(commit `89c11e5` replaced it with batched `INSERT ... VALUES`,
+3-6x speedup). These are the post-fix numbers.
 
-- **Family 1 sample-point access scores (~440-525 ms each)** dominate
-  the runtime. Every `sp_access_*` indicator pays a similar cost even
-  though each reads a distinct observation attribute_key — suggesting
-  a per-call DuckDB-query overhead is the shared bottleneck, not the
-  kernel math.
-- **Composites (`sp_daily_living_score`, `sp_walkability_index`,
-  ~545-600 ms each)** add ~60-150 ms on top of their dependencies —
-  indicator-result-set lookups + grouping.
-- **`pop_*` family-5 city roll-ups (~85-100 ms each)** are the cheapest:
-  small upstream result_sets, single-row output.
-- **`population_per_sqkm` ~100 ms** — the baseline simple kernel.
+### Small scale — 196 grid_cells, 1 176 sample_points (~17 s sweep)
+
+| Tier | Range | Examples |
+|---|---|---|
+| city roll-ups (Family 5 `pop_*`) | 82-87 ms | `pop_walkability`, `pop_nh_pop_density` |
+| grid aggregations (Family 4 `local_*` / `pct_*`) | 112-140 ms | `local_walkability`, `pct_access_500m_*` |
+| sample-point direct (Family 1-2 `sp_access_*`, `sp_local_nh_*`) | 149-175 ms | `sp_access_fresh_food_market_score` |
+| sample-point composites (Family 3) | 263-313 ms | `sp_daily_living_score`, `sp_walkability_index` |
+| baseline (`population_per_sqkm`) | 53 ms | simple direct kernel |
+
+### Medium scale — 4 900 grid_cells, 29 400 sample_points (~7m26s sweep, Las-Palmas-equivalent)
+
+| Tier | Range | Examples |
+|---|---|---|
+| city roll-ups (Family 5 `pop_*`) | 1.2-2.5 s | small upstream result_sets |
+| grid aggregations (Family 4 `local_*` / `pct_*`) | 1.5-3 s | 4 900 grid_cell input rows |
+| sample-point direct (Family 1-2) | 3.9-4.3 s | 29 400 sample_point input rows |
+| sample-point composites (Family 3) | 7.5-9.0 s | multi-input upstream materialization |
+| baseline (`population_per_sqkm`) | ~1 s | |
 
 These numbers are sensitive to scale + machine; treat them as
-relative-cost signal, not absolute benchmarks.
+relative-cost signal. The medium baseline shows the realistic apply
+cost ≈ 7 minutes for the full 45-indicator sweep on a Las-Palmas-
+sized city — useful when sizing capacity for batch runs.
+
+### Known optimization candidates (not yet addressed)
+
+1. **Composites materialize all sample-point inputs in memory** (~260 MB
+   peak for 29k SPs). Streaming the iterator through the kernel
+   instead of `list()`-ing would drop memory and slightly improve
+   wall-clock.
+2. **`feature.bulk_insert_features` is per-row** (with retire-then-
+   insert logic per row). Same N+1 pattern that `write_indicator_results`
+   had, but only paid once during the loader chain — not per
+   indicator. Lower priority.
+3. **`observation.bulk_upsert_current_observations`** — same per-row
+   pattern. Affects the loader chain not indicators.
