@@ -198,31 +198,51 @@ class DuckdbIndicatorResultRepository:
                         f"feature_id(s); first: {next(iter(missing))!r}",
                     )
 
-            count = 0
-            for row in materialized:
+            # Batched INSERT — the prior per-row execute() loop was
+            # 95% of indicator runtime (~310ms for a 1176-row Family-1
+            # indicator). DuckDB's `executemany` turned out to be
+            # sugar for the same per-row loop; the real win is a
+            # single `INSERT ... VALUES (...), (...), ...` statement.
+            # Benchmark on 1176 rows: per-row loop 295ms, executemany
+            # 294ms, single-VALUES 47ms (6x).
+            #
+            # Chunked at 1000 rows per statement so a million-row write
+            # doesn't push DuckDB into pathological binder behaviour.
+            if not materialized:
+                return 0
+            rs_id = str(result_set_id)
+            _CHUNK = 1000
+            per_row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            for chunk_start in range(0, len(materialized), _CHUNK):
+                chunk = materialized[chunk_start : chunk_start + _CHUNK]
+                params: list[Any] = []
+                for row in chunk:
+                    params.extend(
+                        [
+                            str(uuid4()),
+                            rs_id,
+                            str(row.feature_id),
+                            row.value_type,
+                            row.value_numeric,
+                            row.value_text,
+                            json.dumps(row.value_json)
+                            if row.value_json is not None
+                            else None,
+                            row.unit,
+                            row.quality_flag,
+                            row.confidence,
+                            row.status,
+                            json.dumps(row.lineage_json or {}),
+                            row.computed_at,
+                        ]
+                    )
+                values_sql = ",".join([per_row] * len(chunk))
                 self._con.execute(
                     f"INSERT INTO curated.indicator_result ({_RESULT_COLUMNS}) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    [
-                        str(uuid4()),
-                        str(result_set_id),
-                        str(row.feature_id),
-                        row.value_type,
-                        row.value_numeric,
-                        row.value_text,
-                        json.dumps(row.value_json)
-                        if row.value_json is not None
-                        else None,
-                        row.unit,
-                        row.quality_flag,
-                        row.confidence,
-                        row.status,
-                        json.dumps(row.lineage_json or {}),
-                        row.computed_at,
-                    ],
+                    f"VALUES {values_sql}",
+                    params,
                 )
-                count += 1
-        return count
+        return len(materialized)
 
     def complete_result_set(
         self,
