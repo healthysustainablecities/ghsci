@@ -314,3 +314,71 @@ def test_aggregate_by_parent_rejects_scenario(project_backend: Any) -> None:
             parent_type_slug="grid_cell",
             scenario_id=uuid4(),  # type: ignore[arg-type]
         )
+
+
+@pytest.mark.contract
+def test_aggregate_weighted_by_parent_mean(project_backend: Any) -> None:
+    """Pattern F: per-parent population-weighted mean —
+    p0 = (0.2*100 + 0.4*300) / 400 = 0.35,
+    p1 = (0.6*100 + 0.8*100) / 200 = 0.7."""
+    from ghsci.storage.interfaces.observation import ObservationWrite
+
+    pb = project_backend
+    rs, parents, child_ids = _seed_two_parents_four_children(pb)
+    pb.indicator_result.write_indicator_results(
+        rs.id, _result_rows(rs.id, child_ids, [0.2, 0.4, 0.6, 0.8])
+    )
+    pb.indicator_result.complete_result_set(
+        rs.id, status="succeeded", completed_at=_NOW
+    )
+
+    # Population weights on the children (per-child weight column).
+    obs_src = pb.source_catalog.register_or_get_source(
+        slot_name="weights",
+        provider="synthetic",
+        storage_type="vector",
+        integration_role="custom",
+        loader="weights",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "w",
+            "attribution": "x",
+            "license": "CC0-1.0",
+            "citations": ["x"],
+        },
+    )
+    obs_run = pb.ingestion_run.start_ingestion_run(
+        source_id=obs_src.id,
+        orchestrator="bench",
+        orchestrator_run_id=RunId(uuid4()),
+        transformation_step="derive",
+        code_version="v1",
+        idempotency_key=f"weights_{uuid4()}",
+        source_content_sha256=None,
+        parameters_json={},
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+    )
+    pb.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=fid,
+                source_id=obs_src.id,
+                ingestion_run_id=obs_run.id,
+                attribute_key="population_total",
+                value_type="numeric",
+                value_numeric=w,
+                unit="people",
+                valid_from=_NOW,
+            )
+            for fid, w in zip(child_ids, [100.0, 300.0, 100.0, 100.0], strict=True)
+        ]
+    )
+    result = pb.indicator_result.aggregate_weighted_by_parent(
+        rs.id,
+        parent_type_slug="grid_cell",
+        weight_attribute_key="population_total",
+        weight_feature_type_slug="sample_point",
+    )
+    assert result[parents[0].id] == pytest.approx((0.2 * 100 + 0.4 * 300) / 400)
+    assert result[parents[1].id] == pytest.approx((0.6 * 100 + 0.8 * 100) / 200)

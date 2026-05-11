@@ -30,7 +30,6 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from ghsci.indicators.builtins._kernels import grouped_population_weighted_mean
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     IndicatorContext,
@@ -45,13 +44,15 @@ def _city_weighted_mean_kernel(
     inputs: dict[str, Any],
     params: Any,
 ) -> Iterable[IndicatorResultRow]:
-    """Shared kernel for every Family-5 indicator: align cell_value
-    and cell_population dicts by region_id and emit pop-weighted
-    mean per region."""
-    yield from grouped_population_weighted_mean(
-        inputs["cell_value"],
-        inputs["cell_population"],
-    )
+    """Shared kernel for every Family-5 indicator: the worker
+    delivers ``inputs['cell_value']`` already population-weighted-
+    aggregated as ``dict[region_id, mean_value]`` via the
+    SQL-pushdown path declared by
+    ``IndicatorResultInput(aggregation='weighted_mean',
+    weight_input='cell_population')``. The kernel emits one row
+    per (region, value)."""
+    for region_id, weighted_mean in inputs["cell_value"].items():
+        yield IndicatorResultRow(feature_id=region_id, value=float(weighted_mean))
 
 
 # Catalog v1 weights by ``population_total`` — the year-agnostic
@@ -137,6 +138,8 @@ def _make(slug: str, name: str, upstream_slug: str, value_unit: str) -> Any:
             "cell_value": IndicatorResultInput(
                 dependency_indicator_slug=upstream_slug,
                 grouped_by="region",
+                aggregation="weighted_mean",
+                weight_input="cell_population",
             ),
             "cell_population": ObservationInput(
                 attribute_key=_POPULATION_WEIGHT_ATTRIBUTE_KEY,

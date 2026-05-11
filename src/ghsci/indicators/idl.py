@@ -62,22 +62,31 @@ class IndicatorResultInput(_InputCommon):
     input_kind: Literal["indicator_result"] = "indicator_result"
     dependency_indicator_slug: str
     weight: float | None = None
-    aggregation: Literal["mean"] | None = None
-    """SQL-pushdown hint for grouped-mean indicators (Family 4 / 2-gc).
+    aggregation: Literal["mean", "weighted_mean"] | None = None
+    """SQL-pushdown hint for grouped-aggregate indicators
+    (Family 4 / 2-gc / 5).
 
     When set together with ``grouped_by``, the worker bypasses the
-    full row materialization path and pushes the
-    ``AVG(value) GROUP BY parent_feature_id`` aggregation into a
-    single DuckDB query. The kernel then receives
-    ``inputs[alias]`` as a ``dict[FeatureId, float]`` instead of the
-    usual ``dict[FeatureId, list[IndicatorResultRow]]``.
+    full row materialization path and pushes the aggregation into a
+    single DuckDB query. The kernel then receives ``inputs[alias]``
+    as a ``dict[FeatureId, float]`` instead of the usual
+    ``dict[FeatureId, list[IndicatorResultRow]]``.
 
-    Profile evidence (see ``reports/profiles/local_nh_population_density.md``):
-    the materialization path spends 80%+ of wall-clock on
-    Pydantic + UUID + JSON for every row, even though the kernel
-    math is < 2%. Pushdown reclaims that overhead at the cost of
-    keeping the aggregation logic in SQL (current scope: arithmetic
-    mean only)."""
+    - ``"mean"``: arithmetic mean (Family 4 + 2-gc).
+    - ``"weighted_mean"``: ``Σ(v·w) / Σw`` weighted mean (Family 5).
+      Requires ``weight_input`` to point at the alias of a sibling
+      ``ObservationInput`` whose ``attribute_key`` is the per-feature
+      weight (e.g. ``population_total``)."""
+
+    weight_input: str | None = None
+    """When ``aggregation='weighted_mean'``, the alias of the sibling
+    ``ObservationInput`` whose values are the per-feature weights.
+    The worker reads its ``attribute_key`` + ``feature_type_slug``
+    from ``spec.inputs[weight_input]`` and joins observation against
+    indicator_result on ``feature_id`` in the pushdown query. The
+    weight input itself is then NOT resolved separately — its
+    contribution is captured by the upstream observation lineage in
+    the indicator's fingerprint."""
 
 
 class AssetInput(_InputCommon):

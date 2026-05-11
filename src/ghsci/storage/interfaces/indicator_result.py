@@ -194,6 +194,31 @@ class IndicatorResultRepository(Protocol):
         sibling method (``aggregate_weighted_by_parent``).
         """
 
+    def aggregate_weighted_by_parent(
+        self,
+        result_set_id: IndicatorResultSetId,
+        *,
+        parent_type_slug: str,
+        weight_attribute_key: str,
+        weight_feature_type_slug: str,
+        relationship_kind: str = "spatial_containment",
+        scenario_id: ScenarioId | None = None,
+    ) -> dict[FeatureId, float]:
+        """SQL-pushdown weighted mean: per-parent
+        ``SUM(value × weight) / SUM(weight)`` where ``weight`` is the
+        ``observation.value_numeric`` of the named attribute_key on
+        the child feature.
+
+        Pattern F (Family 5: ``pop_*``) — population-weighted
+        regional roll-ups. The non-pushdown path was a Python dict
+        zip + per-region multiply-add loop; this pushdown collapses
+        it to a single SQL JOIN + weighted aggregate.
+
+        v1 scope: ``scenario_id is None`` only (overlay-aware
+        weights deferred). Rows where weight is NULL, 0, or
+        ``value_numeric`` is NULL are dropped.
+        """
+
 
 __all__ = [
     "IndicatorResultRepository",

@@ -26,7 +26,6 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from ghsci.indicators.builtins._kernels import grouped_population_weighted_mean
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     IndicatorContext,
@@ -42,11 +41,11 @@ def _legacy_city_kernel(
     params: Any,
 ) -> Iterable[IndicatorResultRow]:
     """Same kernel as modern Family 5; only upstream binding
-    differs. Legacy + modern share ``Σ(pop · v) / Σ pop``."""
-    yield from grouped_population_weighted_mean(
-        inputs["cell_value"],
-        inputs["cell_population"],
-    )
+    differs. Legacy + modern share ``Σ(pop · v) / Σ pop``. After
+    Slice 3 the worker delivers ``cell_value`` pre-aggregated as
+    ``dict[region, float]`` via the SQL-pushdown path."""
+    for region_id, weighted_mean in inputs["cell_value"].items():
+        yield IndicatorResultRow(feature_id=region_id, value=float(weighted_mean))
 
 
 _POPULATION_WEIGHT_ATTRIBUTE_KEY = "population_total"
@@ -111,6 +110,8 @@ def _make_legacy(slug: str, name: str, upstream_slug: str, value_unit: str) -> A
             "cell_value": IndicatorResultInput(
                 dependency_indicator_slug=upstream_slug,
                 grouped_by="region",
+                aggregation="weighted_mean",
+                weight_input="cell_population",
             ),
             "cell_population": ObservationInput(
                 attribute_key=_POPULATION_WEIGHT_ATTRIBUTE_KEY,

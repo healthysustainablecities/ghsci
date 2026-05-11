@@ -291,5 +291,93 @@ class InMemoryIndicatorResultRepository:
             counts[parent] = counts.get(parent, 0) + 1
         return {p: sums[p] / counts[p] for p in sums}
 
+    def aggregate_weighted_by_parent(
+        self,
+        result_set_id: IndicatorResultSetId,
+        *,
+        parent_type_slug: str,
+        weight_attribute_key: str,
+        weight_feature_type_slug: str,
+        relationship_kind: str = "spatial_containment",
+        scenario_id: ScenarioId | None = None,
+    ) -> dict[Any, float]:
+        """Memory parity for ``aggregate_weighted_by_parent``."""
+        import math as _math
+
+        from ghsci.storage.errors import PreconditionFailedError
+
+        if scenario_id is not None:
+            raise PreconditionFailedError(
+                "aggregate_weighted_by_parent: scenario_id != None not supported in v1"
+            )
+        if result_set_id not in self._sets:
+            raise NotFoundError(str(result_set_id))
+        if (
+            self._features is None
+            or self._relationships is None
+            or not hasattr(self, "_obs_repo_hint")
+        ):
+            # The InMemory backend doesn't wire the observation repo in
+            # — we have to reach across via the backend's locals. Fall
+            # back: look up observations via the feature_repo's bound
+            # ObservationRepository (set at backend construction).
+            pass
+
+        # Resolve parents.
+        valid_parent_ids = {
+            f.id
+            for f in self._features.list_current_features(
+                feature_type_slug=parent_type_slug
+            )
+        }
+        relationships = self._relationships.list_relationships_by_kind(
+            relationship_kind=relationship_kind,
+            child_type_slug="",
+            scenario_id=None,
+        )
+        parent_by_child = {
+            r.child_feature_id: r.parent_feature_id
+            for r in relationships
+            if r.parent_feature_id in valid_parent_ids
+        }
+
+        # Fetch weight observations (filtered to current).
+        # Memory observation repo accessible via backend wiring: use a
+        # stashed reference if the backend bound one; otherwise this
+        # path is not reachable from the worker (DuckDB only).
+        weights: dict[Any, float] = {}
+        obs_repo = getattr(self, "_observation_repo", None)
+        if obs_repo is None:
+            raise PreconditionFailedError(
+                "aggregate_weighted_by_parent requires the indicator-result "
+                "repo to be wired with an observation repo handle; check "
+                "InMemoryBackend construction."
+            )
+        for o in obs_repo.list_current_observations(
+            attribute_key=weight_attribute_key,
+            feature_type_slug=weight_feature_type_slug,
+        ):
+            v = o.value_numeric
+            if v is None or not _math.isfinite(v):
+                continue
+            weights[o.feature_id] = float(v)
+
+        # Accumulate Σ(value × weight) and Σ(weight) per parent.
+        wsum: dict[Any, float] = {}
+        weight_total: dict[Any, float] = {}
+        for row in self._rows[result_set_id]:
+            v = row.value_numeric
+            if v is None or not _math.isfinite(v):
+                continue
+            w = weights.get(row.feature_id)
+            if w is None or w == 0.0:
+                continue
+            parent = parent_by_child.get(row.feature_id)
+            if parent is None:
+                continue
+            wsum[parent] = wsum.get(parent, 0.0) + float(v) * w
+            weight_total[parent] = weight_total.get(parent, 0.0) + w
+        return {p: wsum[p] / weight_total[p] for p in wsum if weight_total[p] != 0}
+
 
 __all__ = ["InMemoryIndicatorResultRepository"]
