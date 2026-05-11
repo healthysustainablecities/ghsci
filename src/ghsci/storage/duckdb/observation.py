@@ -234,6 +234,39 @@ class DuckdbObservationRepository:
             rows = rows[: int(limit)]
         return rows
 
+    def list_current_values(
+        self,
+        *,
+        attribute_key: str,
+        feature_type_slug: str,
+        scenario_id: ScenarioId | None = None,
+    ) -> dict[FeatureId, float]:
+        # Scenario overlay path falls back to row materialization +
+        # filter — the scenario logic lives in apply_observation_overlay
+        # and is not duplicated here. Baseline path skips Pydantic.
+        if scenario_id is not None:
+            rows = self.list_current_observations(
+                attribute_key=attribute_key,
+                feature_type_slug=feature_type_slug,
+                scenario_id=scenario_id,
+            )
+            return {
+                r.feature_id: r.value_numeric
+                for r in rows
+                if r.value_numeric is not None
+            }
+        sql = (
+            "SELECT o.feature_id, o.value_numeric "
+            "FROM curated.observation o "
+            "JOIN curated.feature f ON f.id = o.feature_id "
+            "WHERE o.is_current = TRUE "
+            "AND o.attribute_key = ? "
+            "AND f.type_slug = ? "
+            "AND o.value_numeric IS NOT NULL"
+        )
+        rows = self._con.execute(sql, [attribute_key, feature_type_slug]).fetchall()
+        return {FeatureId(r[0]): float(r[1]) for r in rows}
+
     def list_for_feature(
         self,
         feature_id: FeatureId,

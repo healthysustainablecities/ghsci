@@ -119,6 +119,20 @@ class ObservationRepository(Protocol):
         index can be used for fast lookup.
         """
 
+    def list_current_values(
+        self,
+        *,
+        attribute_key: str,
+        feature_type_slug: str,
+        scenario_id: ScenarioId | None = None,
+    ) -> dict[FeatureId, float]:
+        """Projection pushdown — return only ``(feature_id, value_numeric)``.
+
+        Skips Pydantic row materialization for indicators that only
+        need scalar values (e.g. Family 1 soft-threshold access scores).
+        Observations with ``value_numeric IS NULL`` are omitted.
+        """
+
     def list_for_feature(
         self,
         feature_id: FeatureId,

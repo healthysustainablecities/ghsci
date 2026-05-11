@@ -110,12 +110,14 @@ def test_family_1_kernel_yields_score_per_observation() -> None:
     spec = kernel.__indicator_spec__  # type: ignore[attr-defined]
     # Build the params Pydantic model the worker would have built.
     params = spec.parameters_model() if spec.parameters_model else None
+    # Slice 9: Family 1 kernels consume ObservationInput(projection="values")
+    # — the worker delivers inputs["distance_m"] as dict[FeatureId, float].
     inputs = {
-        "distance_m": [
-            _Row(_fid("sp1"), 0.0),
-            _Row(_fid("sp2"), 500.0),
-            _Row(_fid("sp3"), 1000.0),
-        ]
+        "distance_m": {
+            _fid("sp1"): 0.0,
+            _fid("sp2"): 500.0,
+            _fid("sp3"): 1000.0,
+        }
     }
     rows = list(kernel(None, inputs, params))
     assert len(rows) == 3
