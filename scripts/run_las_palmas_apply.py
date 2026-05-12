@@ -121,6 +121,10 @@ def _resolve_inputs() -> dict[str, Path]:
         / "OpenStreetMap"
         / "Example"
         / "example_las_palmas_2023_osm_20230221.pbf",
+        "gtfs_zip": _DATA
+        / "transit_feeds"
+        / "Example"
+        / "gtfs_es_las_palmas_de_gran_canaria_guaguas_20230222.zip",
     }
 
 
@@ -201,6 +205,30 @@ def main() -> None:
                     ),
                     params={"source_path": str(inputs["osm_pbf"])},
                 ),
+                gtfs=[
+                    SourceSelection(
+                        loader="gtfs_loader",
+                        preset=None,
+                        metadata=DatasetMetadata(
+                            title="Guaguas GTFS feed (Las Palmas, 2023-02-22)",
+                            attribution="Guaguas Municipales",
+                            license="Unknown",
+                            citations=["Guaguas Municipales GTFS feed, 2023-02-22"],
+                        ),
+                        params={
+                            "source_path": str(inputs["gtfs_zip"]),
+                            # Wed mid-service-period per the legacy
+                            # _parameters.yml (start_date 20230405,
+                            # end_date 20230605); picking a typical
+                            # midweek date inside that window.
+                            "representative_date": "20230503",
+                            # Match legacy paper's bit-exact parity
+                            # threshold (Boeing & Higgs 2022).
+                            "threshold_class": "frequent_30",
+                            "legacy_no_direction_split": True,
+                        },
+                    ),
+                ],
             ),
         )
 
