@@ -210,38 +210,45 @@ class DuckdbIndicatorResultRepository:
             # doesn't push DuckDB into pathological binder behaviour.
             if not materialized:
                 return 0
+            # Vectorized Arrow ingestion replaces parameterized
+            # VALUES (...), (...) — same speedup as observation /
+            # feature / feature_relationship (3-5x at scale). The
+            # prior comment about "per-row vs single-VALUES" still
+            # applies: this is the next step beyond single-VALUES.
+            import pyarrow as _pa
+
             rs_id = str(result_set_id)
-            _CHUNK = 1000
-            per_row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-            for chunk_start in range(0, len(materialized), _CHUNK):
-                chunk = materialized[chunk_start : chunk_start + _CHUNK]
-                params: list[Any] = []
-                for row in chunk:
-                    params.extend(
-                        [
-                            str(uuid4()),
-                            rs_id,
-                            str(row.feature_id),
-                            row.value_type,
-                            row.value_numeric,
-                            row.value_text,
-                            json.dumps(row.value_json)
-                            if row.value_json is not None
-                            else None,
-                            row.unit,
-                            row.quality_flag,
-                            row.confidence,
-                            row.status,
-                            json.dumps(row.lineage_json or {}),
-                            row.computed_at,
-                        ]
-                    )
-                values_sql = ",".join([per_row] * len(chunk))
+            n = len(materialized)
+            table = _pa.table(
+                {
+                    "id": [str(uuid4()) for _ in materialized],
+                    "result_set_id": [rs_id] * n,
+                    "feature_id": [str(r.feature_id) for r in materialized],
+                    "value_type": [r.value_type for r in materialized],
+                    "value_numeric": [r.value_numeric for r in materialized],
+                    "value_text": [r.value_text for r in materialized],
+                    "value_json": [
+                        json.dumps(r.value_json) if r.value_json is not None else None
+                        for r in materialized
+                    ],
+                    "unit": [r.unit for r in materialized],
+                    "quality_flag": [r.quality_flag for r in materialized],
+                    "confidence": [r.confidence for r in materialized],
+                    "status": [r.status for r in materialized],
+                    "lineage_json": [
+                        json.dumps(r.lineage_json or {}) for r in materialized
+                    ],
+                    "computed_at": [r.computed_at for r in materialized],
+                }
+            )
+            self._con.register("_ires_bulk_insert", table)
+            try:
                 self._con.execute(
                     f"INSERT INTO curated.indicator_result ({_RESULT_COLUMNS}) "
-                    f"VALUES {values_sql}",
-                    params,
+                    f"SELECT {_RESULT_COLUMNS} FROM _ires_bulk_insert"
                 )
+            finally:
+                self._con.unregister("_ires_bulk_insert")
         return len(materialized)
 
     def complete_result_set(

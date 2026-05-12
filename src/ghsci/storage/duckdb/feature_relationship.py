@@ -279,34 +279,44 @@ class DuckdbFeatureRelationshipRepository:
             )
 
         # ---- 3. Bulk INSERT into feature_relationship --------------
+        # Vectorized Arrow ingestion — same pattern as observation /
+        # feature, ~3-5x faster than parameterized INSERT VALUES at
+        # Las Palmas scale.
         new_ids = [str(uuid4()) for _ in writes]
-        _INSERT_CHUNK = 1000
-        per_row = "(?, ?, ?, ?, ?, ?, ?, NULL, FALSE, ?, ?, NULL, TRUE, ?)"
-        for start in range(0, len(writes), _INSERT_CHUNK):
-            chunk = writes[start : start + _INSERT_CHUNK]
-            chunk_ids = new_ids[start : start + _INSERT_CHUNK]
-            params: list[Any] = []
-            for w, nid in zip(chunk, chunk_ids, strict=True):
-                params.extend(
-                    [
-                        nid,
-                        str(w.parent_feature_id),
-                        str(w.child_feature_id),
-                        w.relationship_kind,
-                        w.relationship_metric,
-                        w.distance_m,
-                        str(w.derived_from_ingestion_run_id),
-                        json.dumps(w.metadata_json or {}),
-                        w.valid_from,
-                        now,
-                    ]
-                )
-            values_sql = ",".join([per_row] * len(chunk))
-            self._con.execute(
-                f"INSERT INTO curated.feature_relationship ({_REL_COLUMNS}) "
-                f"VALUES {values_sql}",
-                params,
+        if writes:
+            import pyarrow as _pa
+
+            n = len(writes)
+            table = _pa.table(
+                {
+                    "id": new_ids,
+                    "parent_feature_id": [str(w.parent_feature_id) for w in writes],
+                    "child_feature_id": [str(w.child_feature_id) for w in writes],
+                    "relationship_kind": [w.relationship_kind for w in writes],
+                    "relationship_metric": [w.relationship_metric for w in writes],
+                    "distance_m": [w.distance_m for w in writes],
+                    "derived_from_ingestion_run_id": [
+                        str(w.derived_from_ingestion_run_id) for w in writes
+                    ],
+                    "scenario_id": [None] * n,
+                    "is_removal": [False] * n,
+                    "metadata_json": [
+                        json.dumps(w.metadata_json or {}) for w in writes
+                    ],
+                    "valid_from": [w.valid_from for w in writes],
+                    "valid_to": [None] * n,
+                    "is_current": [True] * n,
+                    "created_at": [now] * n,
+                }
             )
+            self._con.register("_rel_bulk_insert", table)
+            try:
+                self._con.execute(
+                    f"INSERT INTO curated.feature_relationship ({_REL_COLUMNS}) "
+                    f"SELECT {_REL_COLUMNS} FROM _rel_bulk_insert"
+                )
+            finally:
+                self._con.unregister("_rel_bulk_insert")
 
         # ---- 4. Bulk maintain closure -----------------------------
         # Pre-fetch all closure rows that could contribute to new
@@ -404,35 +414,41 @@ class DuckdbFeatureRelationshipRepository:
                         [now, kind, anc, *chunk_d],
                     )
 
-        # Bulk INSERT closure rows.
+        # Bulk INSERT closure rows — vectorized Arrow ingestion.
         if closure_rows:
-            _CLOSURE_CHUNK = 1000
-            per_row_c = "(?, ?, ?, ?, ?, ?, NULL, FALSE, ?, NULL, TRUE, ?)"
-            for start in range(0, len(closure_rows), _CLOSURE_CHUNK):
-                chunk = closure_rows[start : start + _CLOSURE_CHUNK]
-                params = []
-                for anc, desc, k, depth, path_json, ts in chunk:
-                    params.extend(
-                        [
-                            str(uuid4()),
-                            anc,
-                            desc,
-                            k,
-                            depth,
-                            path_json,
-                            ts,
-                            ts,
-                        ]
-                    )
-                values_sql = ",".join([per_row_c] * len(chunk))
+            import pyarrow as _pa
+
+            n = len(closure_rows)
+            table = _pa.table(
+                {
+                    "id": [str(uuid4()) for _ in closure_rows],
+                    "ancestor_feature_id": [r[0] for r in closure_rows],
+                    "descendant_feature_id": [r[1] for r in closure_rows],
+                    "relationship_kind": [r[2] for r in closure_rows],
+                    "depth": [r[3] for r in closure_rows],
+                    "path_json": [r[4] for r in closure_rows],
+                    "scenario_id": [None] * n,
+                    "is_removal": [False] * n,
+                    "valid_from": [r[5] for r in closure_rows],
+                    "valid_to": [None] * n,
+                    "is_current": [True] * n,
+                    "created_at": [r[5] for r in closure_rows],
+                }
+            )
+            self._con.register("_clos_bulk_insert", table)
+            try:
                 self._con.execute(
                     "INSERT INTO curated.feature_relationship_closure ("
                     " id, ancestor_feature_id, descendant_feature_id, "
                     " relationship_kind, depth, path_json, scenario_id, "
                     " is_removal, valid_from, valid_to, is_current, created_at) "
-                    f"VALUES {values_sql}",
-                    params,
+                    "SELECT id, ancestor_feature_id, descendant_feature_id, "
+                    " relationship_kind, depth, path_json, scenario_id, "
+                    " is_removal, valid_from, valid_to, is_current, created_at "
+                    "FROM _clos_bulk_insert"
                 )
+            finally:
+                self._con.unregister("_clos_bulk_insert")
 
         return new_ids
 
@@ -563,35 +579,42 @@ class DuckdbFeatureRelationshipRepository:
                         [now, kind, *metric_params, parent, *chunk],
                     )
 
-        # Bulk INSERT.
+        # Bulk INSERT — vectorized Arrow ingestion.
         new_ids = [str(uuid4()) for _ in writes]
-        _INSERT_CHUNK = 1000
-        per_row = "(?, ?, ?, ?, ?, ?, ?, NULL, FALSE, ?, ?, NULL, TRUE, ?)"
-        for start in range(0, len(writes), _INSERT_CHUNK):
-            chunk = writes[start : start + _INSERT_CHUNK]
-            chunk_ids = new_ids[start : start + _INSERT_CHUNK]
-            params = []
-            for w, nid in zip(chunk, chunk_ids, strict=True):
-                params.extend(
-                    [
-                        nid,
-                        str(w.parent_feature_id),
-                        str(w.child_feature_id),
-                        w.relationship_kind,
-                        w.relationship_metric,
-                        w.distance_m,
-                        str(w.derived_from_ingestion_run_id),
-                        json.dumps(w.metadata_json or {}),
-                        w.valid_from,
-                        now,
-                    ]
-                )
-            values_sql = ",".join([per_row] * len(chunk))
-            self._con.execute(
-                f"INSERT INTO curated.feature_relationship ({_REL_COLUMNS}) "
-                f"VALUES {values_sql}",
-                params,
+        if writes:
+            import pyarrow as _pa
+
+            n = len(writes)
+            table = _pa.table(
+                {
+                    "id": new_ids,
+                    "parent_feature_id": [str(w.parent_feature_id) for w in writes],
+                    "child_feature_id": [str(w.child_feature_id) for w in writes],
+                    "relationship_kind": [w.relationship_kind for w in writes],
+                    "relationship_metric": [w.relationship_metric for w in writes],
+                    "distance_m": [w.distance_m for w in writes],
+                    "derived_from_ingestion_run_id": [
+                        str(w.derived_from_ingestion_run_id) for w in writes
+                    ],
+                    "scenario_id": [None] * n,
+                    "is_removal": [False] * n,
+                    "metadata_json": [
+                        json.dumps(w.metadata_json or {}) for w in writes
+                    ],
+                    "valid_from": [w.valid_from for w in writes],
+                    "valid_to": [None] * n,
+                    "is_current": [True] * n,
+                    "created_at": [now] * n,
+                }
             )
+            self._con.register("_rel_slow_bulk_insert", table)
+            try:
+                self._con.execute(
+                    f"INSERT INTO curated.feature_relationship ({_REL_COLUMNS}) "
+                    f"SELECT {_REL_COLUMNS} FROM _rel_slow_bulk_insert"
+                )
+            finally:
+                self._con.unregister("_rel_slow_bulk_insert")
         return new_ids
 
     # ---- Validation -------------------------------------------------

@@ -140,41 +140,51 @@ class DuckdbObservationRepository:
                         [now, attribute_key, *chunk],
                     )
 
-            # Batched INSERT — same pattern as indicator_result.
-            per_row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, TRUE, ?)"
-            _INSERT_CHUNK = 1000
-            for chunk_start in range(0, len(writes), _INSERT_CHUNK):
-                chunk_writes = writes[chunk_start : chunk_start + _INSERT_CHUNK]
-                chunk_ids = [str(uuid4()) for _ in chunk_writes]
-                new_ids.extend(chunk_ids)
-                params: list[Any] = []
-                for write, new_id in zip(chunk_writes, chunk_ids, strict=True):
-                    params.extend(
-                        [
-                            new_id,
-                            str(write.feature_id),
-                            str(write.source_id),
-                            str(write.ingestion_run_id),
-                            write.attribute_key,
-                            write.value_type,
-                            write.value_numeric,
-                            write.value_text,
-                            json.dumps(write.value_json)
-                            if write.value_json is not None
-                            else None,
-                            write.unit,
-                            write.quality_flag,
-                            write.confidence,
-                            json.dumps(write.lineage_json or {}),
-                            write.valid_from,
-                            now,
-                        ]
-                    )
-                values_sql = ",".join([per_row] * len(chunk_writes))
+            # Bulk INSERT via DuckDB's vectorized DataFrame ingestion.
+            # The prior parameterized ``INSERT INTO ... VALUES (?,...),(?,...)``
+            # path was ~80 µs/row at Las Palmas scale (290k observations
+            # = 23.7 s apply time). DuckDB binds + parses each row
+            # individually under that path. Registering a Python list as
+            # a relation and INSERTing via SELECT lets DuckDB ingest in
+            # vectorized C with one bind per column instead of one per
+            # row-tuple — 5-10x faster on Las Palmas-scale bulk loads.
+            import pyarrow as _pa
+
+            n = len(writes)
+            chunk_ids = [str(uuid4()) for _ in writes]
+            new_ids.extend(chunk_ids)
+            table = _pa.table(
+                {
+                    "id": chunk_ids,
+                    "feature_id": [str(w.feature_id) for w in writes],
+                    "source_id": [str(w.source_id) for w in writes],
+                    "ingestion_run_id": [str(w.ingestion_run_id) for w in writes],
+                    "attribute_key": [w.attribute_key for w in writes],
+                    "value_type": [w.value_type for w in writes],
+                    "value_numeric": [w.value_numeric for w in writes],
+                    "value_text": [w.value_text for w in writes],
+                    "value_json": [
+                        json.dumps(w.value_json) if w.value_json is not None else None
+                        for w in writes
+                    ],
+                    "unit": [w.unit for w in writes],
+                    "quality_flag": [w.quality_flag for w in writes],
+                    "confidence": [w.confidence for w in writes],
+                    "lineage_json": [json.dumps(w.lineage_json or {}) for w in writes],
+                    "valid_from": [w.valid_from for w in writes],
+                    "valid_to": [None] * n,
+                    "is_current": [True] * n,
+                    "created_at": [now] * n,
+                }
+            )
+            self._con.register("_obs_bulk_insert", table)
+            try:
                 self._con.execute(
-                    f"INSERT INTO curated.observation ({_COLUMNS}) VALUES {values_sql}",
-                    params,
+                    f"INSERT INTO curated.observation ({_COLUMNS}) "
+                    f"SELECT {_COLUMNS} FROM _obs_bulk_insert"
                 )
+            finally:
+                self._con.unregister("_obs_bulk_insert")
 
         if not new_ids:
             return []

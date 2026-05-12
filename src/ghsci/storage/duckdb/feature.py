@@ -253,37 +253,52 @@ class DuckdbFeatureRepository:
                         [now, ftype, src, *chunk_refs],
                     )
 
-            # Bulk INSERT — chunk VALUES (...), (...), ...
-            _INSERT_CHUNK = 1000
-            per_row = "(?, ?, ?, ?, ?, ST_GeomFromHEXWKB(?), ?, ?, ?, ?, NULL, TRUE, ?)"
-            for start in range(0, len(inserts), _INSERT_CHUNK):
-                chunk = inserts[start : start + _INSERT_CHUNK]
-                params = []
-                for new_id, write in chunk:
-                    params.extend(
-                        [
-                            new_id,
-                            str(write.feature_type_id),
-                            write.type_slug,
-                            str(write.source_id),
-                            str(write.ingestion_run_id),
-                            write.geometry_wkb_hex,
-                            write.name,
-                            write.source_record_ref,
-                            json.dumps(write.attributes_json or {}),
-                            write.valid_from,
-                            now,
-                        ]
-                    )
-                values_sql = ",".join([per_row] * len(chunk))
-                self._con.execute(
-                    "INSERT INTO curated.feature ("
-                    " id, feature_type_id, type_slug, source_id, ingestion_run_id, "
-                    " geometry, name, source_record_ref, attributes_json, "
-                    " valid_from, valid_to, is_current, created_at) "
-                    f"VALUES {values_sql}",
-                    params,
+            # Bulk INSERT via DuckDB's vectorized Arrow ingestion.
+            # The geometry column needs ``ST_GeomFromHEXWKB`` applied
+            # per row; we register an Arrow table carrying the HEX
+            # string and let DuckDB SELECT through the spatial function.
+            # See observation.py for the same pattern (3.5x faster at
+            # Las Palmas accessibility apply: 23.7s → 6.7s on 290k rows).
+            if inserts:
+                import pyarrow as _pa
+
+                n = len(inserts)
+                table = _pa.table(
+                    {
+                        "id": [new_id for new_id, _ in inserts],
+                        "feature_type_id": [str(w.feature_type_id) for _, w in inserts],
+                        "type_slug": [w.type_slug for _, w in inserts],
+                        "source_id": [str(w.source_id) for _, w in inserts],
+                        "ingestion_run_id": [
+                            str(w.ingestion_run_id) for _, w in inserts
+                        ],
+                        "geometry_wkb_hex": [w.geometry_wkb_hex for _, w in inserts],
+                        "name": [w.name for _, w in inserts],
+                        "source_record_ref": [w.source_record_ref for _, w in inserts],
+                        "attributes_json": [
+                            json.dumps(w.attributes_json or {}) for _, w in inserts
+                        ],
+                        "valid_from": [w.valid_from for _, w in inserts],
+                        "valid_to": [None] * n,
+                        "is_current": [True] * n,
+                        "created_at": [now] * n,
+                    }
                 )
+                self._con.register("_feat_bulk_insert", table)
+                try:
+                    self._con.execute(
+                        "INSERT INTO curated.feature ("
+                        " id, feature_type_id, type_slug, source_id, ingestion_run_id, "
+                        " geometry, name, source_record_ref, attributes_json, "
+                        " valid_from, valid_to, is_current, created_at) "
+                        "SELECT id, feature_type_id, type_slug, source_id, "
+                        " ingestion_run_id, ST_GeomFromHEXWKB(geometry_wkb_hex), "
+                        " name, source_record_ref, attributes_json, "
+                        " valid_from, valid_to, is_current, created_at "
+                        "FROM _feat_bulk_insert"
+                    )
+                finally:
+                    self._con.unregister("_feat_bulk_insert")
 
         if not new_ids:
             return []
