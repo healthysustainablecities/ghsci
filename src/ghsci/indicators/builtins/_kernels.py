@@ -137,7 +137,7 @@ def passthrough_obs(
 
 
 def _index_by_feature(
-    input_rows_by_alias: dict[str, list[Any]],
+    input_rows_by_alias: dict[str, Any],
 ) -> dict[Any, dict[str, float]]:
     """Build ``{feature_id: {alias: numeric_value}}`` across all
     inputs. Rows with ``value_numeric is None`` or non-finite
@@ -145,17 +145,34 @@ def _index_by_feature(
     composite indicators silently (max/sum/weighted-mean of a NaN
     produces NaN downstream). Alignment is done at the consuming
     caller (rows appear in the result only if EVERY alias
-    contributed a finite value)."""
+    contributed a finite value).
+
+    Slice 10: each alias's value may be either a list of Pydantic
+    ``IndicatorResultRow`` objects (legacy path) OR a
+    ``dict[FeatureId, float]`` (from ``IndicatorResultInput
+    (projection='values')``). Both shapes are accepted; the dict
+    form skips Pydantic materialisation entirely.
+    """
     by_feature: dict[Any, dict[str, float]] = {}
     for alias, rows in input_rows_by_alias.items():
-        for r in rows:
-            v = r.value_numeric
-            if v is None:
-                continue
-            fv = float(v)
-            if not math.isfinite(fv):
-                continue
-            by_feature.setdefault(r.feature_id, {})[alias] = fv
+        if isinstance(rows, dict):
+            # Slice 10 fast path: pre-projected dict[FeatureId, float].
+            for fid, v in rows.items():
+                if v is None:
+                    continue
+                fv = float(v)
+                if not math.isfinite(fv):
+                    continue
+                by_feature.setdefault(fid, {})[alias] = fv
+        else:
+            for r in rows:
+                v = r.value_numeric
+                if v is None:
+                    continue
+                fv = float(v)
+                if not math.isfinite(fv):
+                    continue
+                by_feature.setdefault(r.feature_id, {})[alias] = fv
     return by_feature
 
 
@@ -338,9 +355,13 @@ def within_city_z_sum(
     all_feature_ids: set[Any] = set()
 
     for alias, rows in component_input_rows.items():
-        for r in rows:
-            v = r.value_numeric
-            all_feature_ids.add(r.feature_id)
+        # Slice 10: support both Pydantic-row lists and dict-projection.
+        if isinstance(rows, dict):
+            iterator = ((fid, v if v is None else float(v)) for fid, v in rows.items())
+        else:
+            iterator = ((r.feature_id, r.value_numeric) for r in rows)
+        for feature_id, v in iterator:
+            all_feature_ids.add(feature_id)
             if v is None:
                 continue
             fv = float(v)
@@ -355,7 +376,7 @@ def within_city_z_sum(
                 per_alias_has_inf[alias] = True
                 continue
             per_alias_values[alias].append(fv)
-            per_alias_per_feature[alias][r.feature_id] = fv
+            per_alias_per_feature[alias][feature_id] = fv
 
     # Per-component stats; None means "z-score for this component
     # is NaN for every feature" (matches pandas constant-column,

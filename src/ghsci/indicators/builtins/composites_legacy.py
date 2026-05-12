@@ -158,12 +158,15 @@ def sp_daily_living_score__legacy(
     inputs={
         "pop_density": IndicatorResultInput(
             dependency_indicator_slug="sp_local_nh_avg_pop_density",
+            projection="values",
         ),
         "intersection_density": IndicatorResultInput(
             dependency_indicator_slug="sp_local_nh_avg_intersection_density",
+            projection="values",
         ),
         "daily_living": IndicatorResultInput(
             dependency_indicator_slug="sp_daily_living_score__legacy",
+            projection="values",
         ),
     },
     parameters=WalkabilityLegacyParams,
