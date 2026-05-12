@@ -63,3 +63,14 @@ class ProjectSources(BaseModel):
     urban_region: SourceSelection | None = None
     gtfs: list[SourceSelection] = []
     custom_data: list[SourceSelection] = []
+
+    network_overrides: dict[str, Any] = {}
+    """Pass-through overrides for NetworkLoaderParams (forwarded by the
+    resolver when sources.osm is set). Keys must be valid
+    NetworkLoaderParams field names: ``intersection_tolerance_m``,
+    ``apply_osmnx_simplify``, ``retain_all``, ``connection_threshold``,
+    ``target_crs``, ``network_type``. Used for legacy-parity probes
+    (e.g. ``{"intersection_tolerance_m": None}`` skips
+    ``osmnx.consolidate_intersections`` — the legacy GHSCI v0 default,
+    avoiding the rebuild_graph=True synthesized-edge issue that
+    triggered the v2 network-edge-repair workaround in commit cc2200c)."""

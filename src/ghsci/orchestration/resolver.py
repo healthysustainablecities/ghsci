@@ -799,9 +799,21 @@ def _wire_osm_chain(
         if osm_params_canonical is not None
         else dict(project_config.sources.osm.params)
     )
-    params_by_role["network"] = {
+    network_params: dict[str, Any] = {
         "feature_type_id": str(network_ftype.id),
     }
+    # Legacy-parity escape hatch: ProjectSources.network_overrides
+    # forwards NetworkLoaderParams field overrides. Most common use:
+    # {"intersection_tolerance_m": None} to skip osmnx.consolidate_intersections
+    # (matches legacy GHSCI v0 default; avoids the v2 rebuild_graph=True
+    # synthesized-edge regression that the cc2200c edge-repair commit
+    # works around).
+    overrides = dict(project_config.sources.network_overrides or {})
+    # feature_type_id is owned by the resolver — refuse to let operators
+    # override it (would corrupt feature-type lineage).
+    overrides.pop("feature_type_id", None)
+    network_params.update(overrides)
+    params_by_role["network"] = network_params
 
     # ---- Accessibility chain (M10.7.2) ----------------------------
     accessibility_chain_loaders: list[type] = [

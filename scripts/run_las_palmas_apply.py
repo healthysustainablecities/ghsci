@@ -229,6 +229,20 @@ def main() -> None:
                         },
                     ),
                 ],
+                # Legacy-parity escape hatch: skip
+                # osmnx.consolidate_intersections so the network is
+                # preserved as-read from pyrosm. Without this knob
+                # the v2 NetworkLoader runs consolidate(tolerance=12,
+                # rebuild_graph=True), which synthesizes detour
+                # geometries between merged super-nodes; the
+                # _repair_consolidated_edges fallback then straight-
+                # lines 71% of edges and produces a network ~3x
+                # sparser than legacy, driving local_nh_population_density
+                # to -70% of legacy magnitude. Setting None matches
+                # the legacy GHSCI v0 default and is the recommended
+                # configuration when parity with the published study
+                # (Boeing & Higgs 2022) is the goal.
+                network_overrides={"intersection_tolerance_m": None},
             ),
         )
 
