@@ -250,7 +250,8 @@ class DuckdbObservationRepository:
         attribute_key: str,
         feature_type_slug: str,
         scenario_id: ScenarioId | None = None,
-    ) -> dict[FeatureId, float]:
+        include_nulls: bool = False,
+    ) -> dict[FeatureId, float | None]:
         # Scenario overlay path falls back to row materialization +
         # filter — the scenario logic lives in apply_observation_overlay
         # and is not duplicated here. Baseline path skips Pydantic.
@@ -260,22 +261,26 @@ class DuckdbObservationRepository:
                 feature_type_slug=feature_type_slug,
                 scenario_id=scenario_id,
             )
+            if include_nulls:
+                return {r.feature_id: r.value_numeric for r in rows}
             return {
                 r.feature_id: r.value_numeric
                 for r in rows
                 if r.value_numeric is not None
             }
+        null_filter = "" if include_nulls else " AND o.value_numeric IS NOT NULL"
         sql = (
             "SELECT o.feature_id, o.value_numeric "
             "FROM curated.observation o "
             "JOIN curated.feature f ON f.id = o.feature_id "
             "WHERE o.is_current = TRUE "
             "AND o.attribute_key = ? "
-            "AND f.type_slug = ? "
-            "AND o.value_numeric IS NOT NULL"
+            f"AND f.type_slug = ?{null_filter}"
         )
         rows = self._con.execute(sql, [attribute_key, feature_type_slug]).fetchall()
-        return {FeatureId(r[0]): float(r[1]) for r in rows}
+        return {
+            FeatureId(r[0]): (float(r[1]) if r[1] is not None else None) for r in rows
+        }
 
     def list_for_feature(
         self,

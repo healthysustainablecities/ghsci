@@ -54,20 +54,23 @@ class ObservationInput(_InputCommon):
     input_kind: Literal["observation"] = "observation"
     attribute_key: str
     feature_type_slug: str | None = None
-    projection: Literal["values"] | None = None
+    projection: Literal["values", "values_with_nulls"] | None = None
     """SQL-pushdown projection hint.
 
-    When set to ``"values"`` and ``grouped_by`` is not set, the worker
-    bypasses the Pydantic row materialization path and reads only
-    ``(feature_id, value_numeric)`` from DuckDB. The kernel then
-    receives ``inputs[alias]`` as a ``dict[FeatureId, float]``
-    instead of the usual ``list[ObservationRow]``.
+    ``"values"``: skip Pydantic row materialization; kernel receives
+    ``dict[FeatureId, float]`` of only non-null observations.
+    ``"values_with_nulls"``: same path but includes feature_ids whose
+    observation is null; kernel receives ``dict[FeatureId, float | None]``.
 
-    Indicators that only need the numeric value per feature (e.g.
-    Family 1 soft-threshold access scores) skip the cost of
-    instantiating full Pydantic rows (UUID + datetime + JSON parse
-    per row) which the profile evidence shows dominates wall-clock
-    at ~70% on the ``sp_access_*`` family."""
+    The second mode exists for Family 1 ``__legacy`` indicators that
+    need column-level null detection (if EVERY observation for a city
+    is null — e.g. no GTFS feed — emit ``score=None / quality_flag='null'``
+    rather than 0). The modern Family 1 variants use ``"values"`` because
+    soft-threshold scoring naturally lands at 0 for null distance.
+
+    Skipping Pydantic row construction cut Family 1 modern wall-clock
+    by ~70% (Slice 9 evidence); the same applies to legacy with the
+    null-aware variant."""
 
 
 class IndicatorResultInput(_InputCommon):

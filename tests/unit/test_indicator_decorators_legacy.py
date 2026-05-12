@@ -127,13 +127,16 @@ def test_family_1_legacy_uses_binary_kernel() -> None:
     kernel = indicator_registry.get("sp_access_fresh_food_market_score__legacy")
     spec = kernel.__indicator_spec__  # type: ignore[attr-defined]
     params = spec.parameters_model()
-    obs = [
-        _Row(_fid("sp1"), 0.0),
-        _Row(_fid("sp2"), 499.0),
-        _Row(_fid("sp3"), 500.0),
-        _Row(_fid("sp4"), 501.0),
-        _Row(_fid("sp5"), 1500.0),
-    ]
+    # Slice 9 extended: Family 1 legacy kernels now consume
+    # ObservationInput(projection="values_with_nulls") — the worker
+    # delivers inputs["distance_m"] as dict[FeatureId, float | None].
+    obs = {
+        _fid("sp1"): 0.0,
+        _fid("sp2"): 499.0,
+        _fid("sp3"): 500.0,
+        _fid("sp4"): 501.0,
+        _fid("sp5"): 1500.0,
+    }
     rows = list(kernel(None, {"distance_m": obs}, params))
     values = [r.value for r in rows]
     # All values must be 0 or 1 — binary.
@@ -157,11 +160,11 @@ def test_family_1_legacy_all_null_column_emits_quality_flag_null() -> None:
     spec = kernel.__indicator_spec__  # type: ignore[attr-defined]
     params = spec.parameters_model()
     # All-null distance column.
-    obs = [
-        _Row(_fid("sp1"), None),
-        _Row(_fid("sp2"), None),
-        _Row(_fid("sp3"), None),
-    ]
+    obs = {
+        _fid("sp1"): None,
+        _fid("sp2"): None,
+        _fid("sp3"): None,
+    }
     rows = list(kernel(None, {"distance_m": obs}, params))
     assert len(rows) == 3
     for r in rows:
@@ -184,11 +187,11 @@ def test_family_1_legacy_all_inf_column_emits_zeros_not_null() -> None:
     kernel = indicator_registry.get("sp_access_fresh_food_market_score__legacy")
     spec = kernel.__indicator_spec__  # type: ignore[attr-defined]
     params = spec.parameters_model()
-    obs = [
-        _Row(_fid("sp1"), float("inf")),
-        _Row(_fid("sp2"), float("inf")),
-        _Row(_fid("sp3"), float("-inf")),
-    ]
+    obs = {
+        _fid("sp1"): float("inf"),
+        _fid("sp2"): float("inf"),
+        _fid("sp3"): float("-inf"),
+    }
     rows = list(kernel(None, {"distance_m": obs}, params))
     # All values must be 0.0 (corruption → fail-closed), NOT None.
     for r in rows:
@@ -205,11 +208,11 @@ def test_family_1_legacy_mixed_null_and_inf_emits_per_row_scores() -> None:
     kernel = indicator_registry.get("sp_access_fresh_food_market_score__legacy")
     spec = kernel.__indicator_spec__  # type: ignore[attr-defined]
     params = spec.parameters_model()
-    obs = [
-        _Row(_fid("sp1"), None),  # null → 0
-        _Row(_fid("sp2"), float("inf")),  # corruption → 0
-        _Row(_fid("sp3"), 100.0),  # < 500 → 1
-    ]
+    obs = {
+        _fid("sp1"): None,  # null → 0
+        _fid("sp2"): float("inf"),  # corruption → 0
+        _fid("sp3"): 100.0,  # < 500 → 1
+    }
     rows = list(kernel(None, {"distance_m": obs}, params))
     values = [r.value for r in rows]
     assert values == [0.0, 0.0, 1.0]
@@ -225,11 +228,11 @@ def test_family_1_legacy_partial_null_column_emits_zero_for_nulls() -> None:
     kernel = indicator_registry.get("sp_access_fresh_food_market_score__legacy")
     spec = kernel.__indicator_spec__  # type: ignore[attr-defined]
     params = spec.parameters_model()
-    obs = [
-        _Row(_fid("sp1"), None),  # null → 0
-        _Row(_fid("sp2"), 200.0),  # within threshold → 1
-        _Row(_fid("sp3"), 600.0),  # beyond threshold → 0
-    ]
+    obs = {
+        _fid("sp1"): None,  # null → 0
+        _fid("sp2"): 200.0,  # within threshold → 1
+        _fid("sp3"): 600.0,  # beyond threshold → 0
+    }
     rows = list(kernel(None, {"distance_m": obs}, params))
     values = [r.value for r in rows]
     assert values == [0.0, 1.0, 0.0]

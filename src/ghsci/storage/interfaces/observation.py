@@ -125,12 +125,18 @@ class ObservationRepository(Protocol):
         attribute_key: str,
         feature_type_slug: str,
         scenario_id: ScenarioId | None = None,
-    ) -> dict[FeatureId, float]:
+        include_nulls: bool = False,
+    ) -> dict[FeatureId, float | None]:
         """Projection pushdown — return only ``(feature_id, value_numeric)``.
 
         Skips Pydantic row materialization for indicators that only
         need scalar values (e.g. Family 1 soft-threshold access scores).
-        Observations with ``value_numeric IS NULL`` are omitted.
+
+        ``include_nulls=False`` (default): observations with
+        ``value_numeric IS NULL`` are omitted from the result.
+        ``include_nulls=True``: NULL observations included with value
+        ``None`` — Family 1 ``__legacy`` variants need this to detect
+        all-null columns.
         """
 
     def list_for_feature(

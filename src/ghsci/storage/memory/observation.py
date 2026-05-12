@@ -141,12 +141,15 @@ class InMemoryObservationRepository:
         attribute_key: str,
         feature_type_slug: str,
         scenario_id: ScenarioId | None = None,
-    ) -> dict[FeatureId, float]:
+        include_nulls: bool = False,
+    ) -> dict[FeatureId, float | None]:
         rows = self.list_current_observations(
             attribute_key=attribute_key,
             feature_type_slug=feature_type_slug,
             scenario_id=scenario_id,
         )
+        if include_nulls:
+            return {r.feature_id: r.value_numeric for r in rows}
         return {
             r.feature_id: r.value_numeric for r in rows if r.value_numeric is not None
         }

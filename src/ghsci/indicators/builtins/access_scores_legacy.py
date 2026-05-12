@@ -61,14 +61,18 @@ def _binary_score_kernel(
     legacy correctly preserved missing-data state, then poison
     every downstream aggregation with false zeros.
     """
-    obs_list = list(inputs["distance_m"])
+    # Slice 9 (extended): ObservationInput(projection="values_with_nulls")
+    # delivers inputs["distance_m"] as dict[FeatureId, float | None].
+    # Skipping Pydantic ObservationRow materialization halves the per-
+    # indicator wall-clock at Las Palmas scale (2.8s → 1.2s for 41k
+    # rows, mirroring the modern Slice 9 result).
+    distances: dict[Any, float | None] = inputs["distance_m"]
 
     # Pandas .isnull() classifies only None / NaN as null; ±Inf is
-    # NOT null (those are corrupted-but-present numeric values).
-    # Match that exactly: the all-null branch fires only when every
-    # observation's value_numeric is None or NaN — never for ±Inf
-    # or for negative numbers (those are per-row corruption, handled
-    # by binary_access_score's fail-closed → 0).
+    # NOT null. Match that exactly: the all-null branch fires only
+    # when every value is None or NaN — never for ±Inf or for
+    # negative numbers (those are per-row corruption, handled by
+    # binary_access_score's fail-closed → 0).
     def _is_pandas_null(v: Any) -> bool:
         if v is None:
             return True
@@ -78,34 +82,28 @@ def _binary_score_kernel(
             return True
         return math.isnan(fv)
 
-    column_is_all_null = all(_is_pandas_null(o.value_numeric) for o in obs_list)
-    if obs_list and column_is_all_null:
+    column_is_all_null = all(_is_pandas_null(v) for v in distances.values())
+    if distances and column_is_all_null:
         # Legacy: entire distance column is null → emit NaN for
         # every sample point. The IDL requires value=None to carry
         # quality_flag='null'; the worker maps that into the
         # null-value column path.
-        for obs in obs_list:
+        for feature_id in distances:
             yield IndicatorResultRow(
-                feature_id=obs.feature_id,
+                feature_id=feature_id,
                 value=None,
                 quality_flag="null",
             )
         return
-    # At least one observation is non-null (finite OR ±Inf — pandas
-    # treats both as non-null). Per-row legacy scoring applies:
-    # None / NaN still become 0 (matches .fillna(False)). ±Inf and
-    # negative numbers become 0 via binary_access_score's
-    # fail-closed corruption guard — surfacing 0 access rather than
-    # masking the corruption as missing data.
-    for obs in obs_list:
-        score = binary_access_score(
-            obs.value_numeric,
-            threshold_m=params.threshold_m,
-        )
-        yield IndicatorResultRow(
-            feature_id=obs.feature_id,
-            value=score,
-        )
+    # At least one value is non-null (finite OR ±Inf — pandas treats
+    # both as non-null). Per-row legacy scoring applies: None / NaN
+    # still become 0 (matches .fillna(False)). ±Inf and negative
+    # numbers become 0 via binary_access_score's fail-closed
+    # corruption guard — surfacing 0 access rather than masking the
+    # corruption as missing data.
+    for feature_id, distance_m in distances.items():
+        score = binary_access_score(distance_m, threshold_m=params.threshold_m)
+        yield IndicatorResultRow(feature_id=feature_id, value=score)
 
 
 # Same manifest shape as the modern variants but slugs carry the
@@ -196,6 +194,7 @@ def _make_legacy(slug: str, name: str, attribute_key: str) -> Any:
             "distance_m": ObservationInput(
                 attribute_key=attribute_key,
                 feature_type_slug="sample_point",
+                projection="values_with_nulls",
             ),
         },
         parameters=AccessScoreLegacyParams,
