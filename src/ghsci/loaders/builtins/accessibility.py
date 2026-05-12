@@ -57,7 +57,7 @@ import math
 import pickle
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import shapely.geometry
 import shapely.ops
@@ -245,6 +245,36 @@ class AccessibilityLoaderParams(BaseModel):
     wrote. Without the override, density would scan a key the loader
     chain never wrote, emitting zero density observations and
     silently breaking Family 2/3 composites."""
+
+    density_formula: Literal["network_buffer_sum", "unique_cell_mean"] = (
+        "network_buffer_sum"
+    )
+    """How to compute Family-2 density observations.
+
+    ``"network_buffer_sum"`` (v2 default; modern): per sample point,
+    ``Σ(reachable_node_attribute) / (π · buffer_km²)`` where reachable
+    is the set of nodes within ``density_buffer_m`` network distance.
+    Population is split equally over a cell's network nodes; the sum
+    over reachable nodes is normalised by the geometric disc area
+    (π · buffer_km²). Result is "people per km² over the network-
+    reachable neighborhood, normalised to a fixed disc."
+
+    ``"unique_cell_mean"`` (legacy GHSCI v0 parity): per sample point,
+    walk the Dijkstra reach set; map every reached node back to its
+    grid cell; deduplicate; take the **mean of those cells'
+    pre-computed per-cell densities**. Reproduces the legacy formula
+    in ``_11_neighbourhood_analysis.py``::
+
+        grid.loc[unique(reached_cells), nh_fields].mean()
+
+    The two formulas give the same number only when the network buffer
+    covers exactly π · buffer_km² of homogeneous-density area; in
+    practice the network-buffer-sum is ~55% of the unique-cell-mean
+    because real urban network buffers cover ~half the geometric disc
+    area. Pick ``"unique_cell_mean"`` for legacy parity (Boeing &
+    Higgs 2022); ``"network_buffer_sum"`` is the network-distance-
+    weighted modern variant.
+    """
 
     @field_validator("accessibility_distance_m")
     @classmethod
@@ -490,6 +520,7 @@ class AccessibilityLoader:
                 grid_cells_crs=params.grid_cells_crs,
                 network_crs=network_crs,
                 pop_attribute_key=params.pop_attribute_key,
+                density_formula=params.density_formula,
             )
             observations.extend(density_obs)
 
@@ -761,6 +792,9 @@ class AccessibilityLoader:
         grid_cells_crs: str,
         network_crs: str,
         pop_attribute_key: str | None = None,
+        density_formula: Literal[
+            "network_buffer_sum", "unique_cell_mean"
+        ] = "network_buffer_sum",
     ) -> list[ObservationWrite]:
         """Per sample point, compute neighborhood population +
         intersection density within ``buffer_m`` network distance.
@@ -789,7 +823,13 @@ class AccessibilityLoader:
         score=0 / passes_threshold=False)."""
         if grid_upstream is None:
             return []
-        pop_per_node, int_flag_per_node = self._build_density_node_attrs(
+        (
+            pop_per_node,
+            int_flag_per_node,
+            node_to_cell,
+            cell_pop_per_sqkm,
+            cell_int_per_sqkm,
+        ) = self._build_density_node_attrs(
             rx_graph=rx_graph,
             kdtree=kdtree,
             grid_upstream=grid_upstream,
@@ -814,8 +854,45 @@ class AccessibilityLoader:
             reachable = self._reachable_nodes(
                 rx_graph, source_node, max_distance_m=buffer_m
             )
-            pop_sum = sum(pop_per_node.get(n, 0.0) for n in reachable)
-            int_count = sum(int_flag_per_node.get(n, 0) for n in reachable)
+            if density_formula == "unique_cell_mean":
+                # Legacy GHSCI v0 formula: mean of per-cell densities
+                # over the unique cells touched by the reach set.
+                # Reproduces ``grid.loc[unique(reached_cells), ...].mean()``
+                # from ``_11_neighbourhood_analysis.py``. Cells with no
+                # nodes inside don't appear in ``node_to_cell`` so they
+                # can't be reached; cells with at least one node
+                # contribute once regardless of how many nodes the
+                # walk hit.
+                touched_cells = {
+                    node_to_cell[n] for n in reachable if n in node_to_cell
+                }
+                if touched_cells:
+                    pop_density_val = sum(
+                        cell_pop_per_sqkm.get(c, 0.0) for c in touched_cells
+                    ) / len(touched_cells)
+                    int_density_val = sum(
+                        cell_int_per_sqkm.get(c, 0.0) for c in touched_cells
+                    ) / len(touched_cells)
+                else:
+                    pop_density_val = 0.0
+                    int_density_val = 0.0
+                lineage = {
+                    "buffer_m": buffer_m,
+                    "density_formula": "unique_cell_mean",
+                    "unique_cells_in_reach": len(touched_cells),
+                    "target_year": target_year,
+                }
+            else:
+                pop_sum = sum(pop_per_node.get(n, 0.0) for n in reachable)
+                int_count = sum(int_flag_per_node.get(n, 0) for n in reachable)
+                pop_density_val = pop_sum / buffer_area_sqkm
+                int_density_val = int_count / buffer_area_sqkm
+                lineage = {
+                    "buffer_m": buffer_m,
+                    "buffer_area_sqkm": buffer_area_sqkm,
+                    "density_formula": "network_buffer_sum",
+                    "target_year": target_year,
+                }
             out.append(
                 ObservationWrite(
                     feature_id=sp_id,
@@ -823,17 +900,15 @@ class AccessibilityLoader:
                     ingestion_run_id=ctx.ingestion_run_id,
                     attribute_key=pop_obs_attribute_key,
                     value_type="numeric",
-                    value_numeric=float(pop_sum / buffer_area_sqkm),
+                    value_numeric=float(pop_density_val),
                     unit="people_per_sqkm",
                     quality_flag="ok",
                     valid_from=ctx.started_at,
-                    lineage_json={
-                        "buffer_m": buffer_m,
-                        "buffer_area_sqkm": buffer_area_sqkm,
-                        "target_year": target_year,
-                    },
+                    lineage_json=lineage,
                 )
             )
+            int_lineage = dict(lineage)
+            int_lineage.pop("target_year", None)
             out.append(
                 ObservationWrite(
                     feature_id=sp_id,
@@ -841,14 +916,11 @@ class AccessibilityLoader:
                     ingestion_run_id=ctx.ingestion_run_id,
                     attribute_key=int_obs_attribute_key,
                     value_type="numeric",
-                    value_numeric=float(int_count / buffer_area_sqkm),
+                    value_numeric=float(int_density_val),
                     unit="intersections_per_sqkm",
                     quality_flag="ok",
                     valid_from=ctx.started_at,
-                    lineage_json={
-                        "buffer_m": buffer_m,
-                        "buffer_area_sqkm": buffer_area_sqkm,
-                    },
+                    lineage_json=int_lineage,
                 )
             )
         return out
@@ -863,32 +935,39 @@ class AccessibilityLoader:
         grid_cells_crs: str,
         network_crs: str,
         pop_attribute_key: str | None = None,
-    ) -> tuple[dict[int, float], dict[int, int]]:
-        """Pre-compute per-network-node population + intersection-
-        flag attribute maps, indexed by rustworkx node index.
+    ) -> tuple[
+        dict[int, float],
+        dict[int, int],
+        dict[int, Any],
+        dict[Any, float],
+        dict[Any, float],
+    ]:
+        """Pre-compute per-network-node and per-cell attribute maps
+        used by both density formulas.
 
-        Population: each grid_cell's ``population_total_<year>``
-        observation is split equally across the network nodes that
-        fall within the cell's polygon (population-preserving:
-        sum(pop_per_node) == sum(pop_total)). Cells with NO network
-        nodes inside contribute zero to any sample point's density —
-        they're effectively unreachable from the network. Acceptable
-        for v1 city-scale runs (every populated cell typically has
-        many nodes).
-
-        Intersection flag: 1 iff node has degree ≥ 3 in the
-        undirected PyGraph; else 0."""
+        Returns
+        -------
+        ``pop_per_node`` (modern formula): each grid_cell's pop split
+        equally over its internal nodes (population-preserving).
+        ``int_flag_per_node`` (modern formula): 1 iff degree ≥ 3 in
+        the undirected PyGraph; else 0.
+        ``node_to_cell`` (legacy formula): rx_node_idx → cell_id of
+        the cell that contains it.
+        ``cell_pop_per_sqkm`` (legacy formula): per-cell population
+        density (people / km²), computed once from RasterGridLoader's
+        ``attributes_json['area_km2']`` (Slice-5 precompute).
+        ``cell_int_per_sqkm`` (legacy formula): per-cell intersection
+        density (degree-≥3 nodes inside the cell / cell_area_km²).
+        """
         pop_per_node: dict[int, float] = {}
         int_flag_per_node: dict[int, int] = {
             int(idx): (1 if rx_graph.degree(idx) >= 3 else 0)
             for idx in rx_graph.node_indices()
         }
+        node_to_cell: dict[int, Any] = {}
+        cell_pop_per_sqkm: dict[Any, float] = {}
+        cell_int_per_sqkm: dict[Any, float] = {}
 
-        # Fast lookup: population per grid_cell feature_id (from the
-        # observations carried on the grid_upstream's applied dict).
-        # ``pop_attribute_key`` lets the resolver override the v2-default
-        # year-suffixed convention. Resolver passes "population_total"
-        # to match RasterGridLoader's default attribute_key.
         target_attribute = pop_attribute_key or f"population_total_{target_year}"
         cell_pop: dict[Any, float] = {}
         for obs in grid_upstream.applied.get("observations", []):
@@ -898,17 +977,16 @@ class AccessibilityLoader:
             ):
                 cell_pop[obs.feature_id] = float(obs.value_numeric)
         if not cell_pop:
-            return pop_per_node, int_flag_per_node
+            return (
+                pop_per_node,
+                int_flag_per_node,
+                node_to_cell,
+                cell_pop_per_sqkm,
+                cell_int_per_sqkm,
+            )
 
-        # For each grid_cell: reproject to network CRS, find nodes
-        # whose coords fall inside its polygon, distribute pop.
-        # KDTree gives us O(log n) nearest-node lookup; for in-cell
-        # we use a simple scan over candidates whose KDTree-bbox
-        # overlaps the cell. For typical 500 m cells with ~1-100
-        # nodes each this is fast enough.
         from shapely.strtree import STRtree
 
-        # STRtree of network-node points for fast cell-vs-points join.
         node_indices = list(rx_graph.node_indices())
         node_points = [
             shapely.geometry.Point(*kdtree.data[idx]) for idx in node_indices
@@ -926,20 +1004,40 @@ class AccessibilityLoader:
             polygon = _reproject_polygon(
                 polygon, src_crs=grid_cells_crs, dst_crs=network_crs
             )
-            # Query candidates by bbox-overlap, then strict intersect.
             candidate_idxs = node_tree.query(polygon, predicate="intersects")
             in_cell_node_idxs = [
                 node_indices[int(ci)]
                 for ci in candidate_idxs
                 if polygon.covers(node_points[int(ci)])
             ]
+            # Per-cell densities for legacy formula. Even cells with
+            # no network nodes inside still contribute to the
+            # per-cell-density tables — sample points OUTSIDE the
+            # cell can reach into it via the network. The cell area
+            # was precomputed by RasterGridLoader (Slice 5) as
+            # ``attributes_json['area_km2']``.
+            attrs = getattr(feat, "attributes_json", None) or {}
+            area_km2 = attrs.get("area_km2")
+            if area_km2 and area_km2 > 0:
+                cell_pop_per_sqkm[cell_id] = pop / area_km2
+                in_cell_int_count = sum(
+                    1 for nidx in in_cell_node_idxs if int_flag_per_node[nidx] == 1
+                )
+                cell_int_per_sqkm[cell_id] = in_cell_int_count / area_km2
             if not in_cell_node_idxs:
                 continue
             share = pop / len(in_cell_node_idxs)
             for nidx in in_cell_node_idxs:
                 pop_per_node[int(nidx)] = pop_per_node.get(int(nidx), 0.0) + share
+                node_to_cell[int(nidx)] = cell_id
 
-        return pop_per_node, int_flag_per_node
+        return (
+            pop_per_node,
+            int_flag_per_node,
+            node_to_cell,
+            cell_pop_per_sqkm,
+            cell_int_per_sqkm,
+        )
 
     def _reachable_nodes(
         self, rx_graph: Any, source_node: int, max_distance_m: float

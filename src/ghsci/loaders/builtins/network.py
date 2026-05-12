@@ -586,19 +586,48 @@ class NetworkLoader:
 
     @staticmethod
     def _reproject_edge_geoms(graph: Any, *, src_crs: str, dst_crs: str) -> None:
-        """Reproject every edge's ``geometry`` LineString in-place
-        from ``src_crs`` to ``dst_crs``. No-op when CRSes match
-        (pyproj's Transformer short-circuits identity).
+        """Reproject each edge's ``geometry`` LineString in-place from
+        ``src_crs`` to ``dst_crs``, ONLY for edges whose geometry is
+        still in source CRS coordinates.
 
         Background: ``ox.project_graph(graph, to_crs=...)`` updates
-        node x/y but leaves edge geometries untouched when they were
-        carried over from pyrosm's ``get_network()`` output.
+        node x/y but its behavior on edge ``geometry`` attributes is
+        version- and code-path-dependent:
+
+        - Without ``ox.simplify_graph``, pyrosm-supplied edge
+          geometries are left in the source CRS. Without this
+          reproject, SamplePointLoader emits sample points in
+          degree-space that no projected grid cell covers.
+        - With ``ox.simplify_graph``, osmnx rebuilds edge geometries
+          from projected node coords, so they end up in dst_crs
+          already. Re-applying the 4326→3857 transform corrupts them
+          (treats metres as degrees → coordinates outside the
+          ``EPSG:3857`` finite-bounds rectangle → ``geom.bounds ==
+          (inf, inf, inf, inf)``).
+
+        Heuristic: check the first edge's first coordinate. If
+        ``abs(x) > 180 or abs(y) > 90``, geometry is already projected
+        (not lat/lon) and we skip — osmnx already handled it.
+        Otherwise reproject every edge.
         """
         import shapely.ops
         from pyproj import Transformer
 
         if src_crs == dst_crs:
             return
+        sample_edge = next(iter(graph.edges(data=True)), None)
+        if sample_edge is None:
+            return
+        sample_geom = sample_edge[2].get("geometry")
+        if sample_geom is not None:
+            try:
+                x0, y0 = next(iter(sample_geom.coords))
+                if abs(x0) > 180 or abs(y0) > 90:
+                    # Already in a projected CRS — osmnx.project_graph
+                    # handled it (typical when simplify_graph ran first).
+                    return
+            except (AttributeError, StopIteration, TypeError):
+                pass
         transformer = Transformer.from_crs(src_crs, dst_crs, always_xy=True)
         project = transformer.transform
 
