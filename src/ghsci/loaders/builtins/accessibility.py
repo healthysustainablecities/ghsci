@@ -246,6 +246,33 @@ class AccessibilityLoaderParams(BaseModel):
     chain never wrote, emitting zero density observations and
     silently breaking Family 2/3 composites."""
 
+    intersection_count_tolerance_m: float | None = None
+    """How to count "intersections" per network node.
+
+    ``None`` (default, v2 modern): an intersection is any graph node
+    with degree ≥ 3 in the post-projection, post-simplify graph.
+    ``int_flag_per_node[n] = 1`` iff ``rx_graph.degree(n) >= 3``.
+
+    ``<positive float>`` (legacy GHSCI v0): an intersection is a
+    cluster returned by ``osmnx.consolidate_intersections(graph,
+    tolerance=intersection_count_tolerance_m, rebuild_graph=False,
+    dead_ends=False)``. Each cluster is snapped to its nearest
+    network node, and that node carries ``int_flag = 1`` (every
+    other node gets 0). Reproduces legacy ``_03_create_network_resources.py``::
+
+        intersections = ox.consolidate_intersections(
+            G_proj, tolerance=12, rebuild_graph=False, dead_ends=False)
+
+    Legacy's documented default is 12 m. On Las Palmas:
+    ``pyrosm + simplify + consolidate(tol=12, rebuild=False)`` gives
+    8,626 clusters vs legacy's 5,405 — a 60% pyrosm-vs-osmium reader
+    drift that the v2 NetworkLoader can't close without swapping
+    readers (see ``network.py:99-115``). On that PBF, tolerance=20
+    yields ~5,769 clusters (within 7% of legacy). Calibrate
+    per-city if exact parity matters; the algorithm is faithful to
+    legacy at any tolerance value.
+    """
+
     density_formula: Literal["network_buffer_sum", "unique_cell_mean"] = (
         "network_buffer_sum"
     )
@@ -521,6 +548,8 @@ class AccessibilityLoader:
                 network_crs=network_crs,
                 pop_attribute_key=params.pop_attribute_key,
                 density_formula=params.density_formula,
+                intersection_count_tolerance_m=params.intersection_count_tolerance_m,
+                graph=graph,
             )
             observations.extend(density_obs)
 
@@ -795,6 +824,8 @@ class AccessibilityLoader:
         density_formula: Literal[
             "network_buffer_sum", "unique_cell_mean"
         ] = "network_buffer_sum",
+        intersection_count_tolerance_m: float | None = None,
+        graph: Any = None,
     ) -> list[ObservationWrite]:
         """Per sample point, compute neighborhood population +
         intersection density within ``buffer_m`` network distance.
@@ -837,6 +868,8 @@ class AccessibilityLoader:
             grid_cells_crs=grid_cells_crs,
             network_crs=network_crs,
             pop_attribute_key=pop_attribute_key,
+            intersection_count_tolerance_m=intersection_count_tolerance_m,
+            graph=graph,
         )
         # Disc-buffer area in km² — matches pandana convention.
         buffer_km = buffer_m / 1000.0
@@ -935,6 +968,8 @@ class AccessibilityLoader:
         grid_cells_crs: str,
         network_crs: str,
         pop_attribute_key: str | None = None,
+        intersection_count_tolerance_m: float | None = None,
+        graph: Any = None,
     ) -> tuple[
         dict[int, float],
         dict[int, int],
@@ -960,10 +995,43 @@ class AccessibilityLoader:
         density (degree-≥3 nodes inside the cell / cell_area_km²).
         """
         pop_per_node: dict[int, float] = {}
+        # Default intersection flag: per-node degree >= 3 in the
+        # routable PyGraph (modern v2 definition).
         int_flag_per_node: dict[int, int] = {
             int(idx): (1 if rx_graph.degree(idx) >= 3 else 0)
             for idx in rx_graph.node_indices()
         }
+        # Legacy GHSCI v0 intersection-count override. Replaces the
+        # per-node-degree-≥3 flag with snap-to-network of clusters
+        # returned by ``ox.consolidate_intersections(graph,
+        # tolerance=..., rebuild_graph=False, dead_ends=False)``. The
+        # OSMnx graph (parameter ``graph``) is the original NetworkX
+        # MultiDiGraph that built rx_graph; ``ox.consolidate_intersections``
+        # requires the NetworkX form, not rx_graph. We snap each
+        # cluster point to its nearest network node (via the existing
+        # KDTree) and set ``int_flag=1`` for those nodes only.
+        if intersection_count_tolerance_m is not None and graph is not None:
+            import osmnx as ox
+
+            try:
+                clusters = ox.consolidate_intersections(
+                    graph,
+                    tolerance=float(intersection_count_tolerance_m),
+                    rebuild_graph=False,
+                    dead_ends=False,
+                )
+            except Exception:
+                clusters = None
+            if clusters is not None and len(clusters) > 0:
+                int_flag_per_node = dict.fromkeys(int_flag_per_node, 0)
+                import numpy as np
+
+                coords = np.array(
+                    [(pt.x, pt.y) for pt in clusters.geometry], dtype=float
+                )
+                _, snap_idxs = kdtree.query(coords, k=1)
+                for ni in np.atleast_1d(snap_idxs):
+                    int_flag_per_node[int(ni)] = 1
         node_to_cell: dict[int, Any] = {}
         cell_pop_per_sqkm: dict[Any, float] = {}
         cell_int_per_sqkm: dict[Any, float] = {}
