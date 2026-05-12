@@ -243,6 +243,20 @@ def main() -> None:
                 # configuration when parity with the published study
                 # (Boeing & Higgs 2022) is the goal.
                 network_overrides={
+                    # Overpass reader (commented out — alternative
+                    # legacy-reproducibility mode). Uncomment to
+                    # query Overpass API directly at the pinned date,
+                    # matching legacy _03_create_network_resources.py.
+                    # Requires internet; bypasses local PBF.
+                    #
+                    # "pbf_reader": "overpass",
+                    # "overpass_date": "2023-02-21T00:00:00Z",
+                    #
+                    # pyrosm (offline) mode achieves equal-or-better
+                    # parity for Las Palmas because Overpass returns
+                    # a smaller network than the legacy reference
+                    # (legacy likely used a buffered region polygon
+                    # we don't reproduce here).
                     "intersection_tolerance_m": None,
                     # Legacy GHSCI v0 also runs osmnx.simplify_graph,
                     # which collapses degree-2 shape-vertex nodes into

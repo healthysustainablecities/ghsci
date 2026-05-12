@@ -120,7 +120,7 @@ from __future__ import annotations
 import hashlib
 import pickle
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import NAMESPACE_DNS, UUID, uuid5
 
 import shapely.geometry
@@ -160,6 +160,46 @@ class NetworkLoaderParams(BaseModel):
     Other supported values per pyrosm: ``driving``, ``cycling``,
     ``walking+cycling``, ``all``. v1 indicators are pedestrian-
     centric so ``walking`` is the production default."""
+
+    pbf_reader: Literal["pyrosm", "overpass"] = "pyrosm"
+    """PBF reader implementation.
+
+    ``"pyrosm"`` (default): offline, reproducible — reads the OSM
+    bytes from OsmLoader's already-fetched PBF via the ``pyrosm``
+    library. Standard v2 behavior; airgapped-deploy compatible.
+
+    ``"overpass"`` (legacy GHSCI v0 reproducibility mode): online —
+    queries the Overpass API via ``osmnx.graph_from_polygon`` with
+    the project region polygon and a custom highway filter. This
+    reproduces legacy ``_03_create_network_resources.py`` exactly,
+    including the data-snapshot subtleties (Overpass may filter or
+    deduplicate differently than what's encoded in the local PBF).
+    Use this when bit-exact parity with a published Boeing & Higgs
+    2022 / Liu et al. 2022 reference matters.
+
+    Requires internet connectivity at apply time. Combine with
+    ``overpass_date`` to pin a historical snapshot."""
+
+    overpass_date: str | None = None
+    """ISO-8601 timestamp (``YYYY-MM-DDTHH:MM:SSZ``) or just date
+    (``YYYY-MM-DD``) at which to query Overpass. ``None`` (default)
+    uses Overpass current. Translates to
+    ``osmnx.settings.overpass_settings = '[out:json][timeout:90]
+    [date:"<value>"]'`` per legacy ``_03_create_network_resources.py``.
+
+    Only meaningful when ``pbf_reader="overpass"``. Ignored otherwise.
+    """
+
+    overpass_walk_filter: str | None = None
+    """Overpass custom_filter (Overpass-QL fragment) for the
+    ``ox.graph_from_polygon`` call. ``None`` (default) uses the legacy
+    Boeing & Higgs 2022 walk regex::
+
+        ["highway"]["area"!~"yes"]
+        ["highway"!~"motor|proposed|construction|abandoned|platform|raceway"]
+        ["foot"!~"no"]["service"!~"private"]["access"!~"private"]
+
+    Only meaningful when ``pbf_reader="overpass"``."""
 
     network_walk_excludes: list[str] | None = None
     """Override pyrosm's default ``walking`` exclude list (the
@@ -522,14 +562,27 @@ class NetworkLoader:
         import networkx as nx
         import osmnx as ox
 
-        nodes_gdf, edges_gdf = self._read_pbf_to_gdfs(
-            pbf_path=pbf_path,
-            region_polygon=region_polygon,
-            network_type=params.network_type,
-            network_walk_excludes=params.network_walk_excludes,
-        )
-        nodes_gdf, edges_gdf = self._prepare_for_osmnx(nodes_gdf, edges_gdf)
-        graph = ox.graph_from_gdfs(nodes_gdf, edges_gdf)
+        if params.pbf_reader == "overpass":
+            # Legacy GHSCI v0 reproducibility mode: query Overpass API
+            # via ox.graph_from_polygon, matching legacy
+            # ``_03_create_network_resources.py:109-114``. Bypasses the
+            # local PBF — the upstream OsmLoader's fetched bytes are
+            # ignored; the network is built fresh from Overpass.
+            graph = self._read_overpass_to_graph(
+                region_polygon=region_polygon,
+                walk_filter=params.overpass_walk_filter,
+                retain_all=params.retain_all,
+                overpass_date=params.overpass_date,
+            )
+        else:
+            nodes_gdf, edges_gdf = self._read_pbf_to_gdfs(
+                pbf_path=pbf_path,
+                region_polygon=region_polygon,
+                network_type=params.network_type,
+                network_walk_excludes=params.network_walk_excludes,
+            )
+            nodes_gdf, edges_gdf = self._prepare_for_osmnx(nodes_gdf, edges_gdf)
+            graph = ox.graph_from_gdfs(nodes_gdf, edges_gdf)
 
         # Short-circuit on empty input — neither the prune nor the
         # consolidate pathways are well-defined on an empty graph
@@ -751,6 +804,51 @@ class NetworkLoader:
         if not edge_mask.all():
             edges_gdf = edges_gdf[edge_mask]
         return nodes_gdf, edges_gdf
+
+    def _read_overpass_to_graph(
+        self,
+        *,
+        region_polygon: Any,
+        walk_filter: str | None,
+        retain_all: bool,
+        overpass_date: str | None,
+    ) -> Any:
+        """Legacy reader path: query Overpass via osmnx.graph_from_polygon.
+
+        Mirrors ``_03_create_network_resources.py:109-114``. Requires
+        internet connectivity at apply time. The returned graph is
+        in EPSG:4326 (geographic) and not yet simplified — the
+        existing pipeline (simplify → prune → project → consolidate)
+        runs on top.
+
+        Held in its own method as a test seam: unit tests
+        monkeypatch this to return synthetic graphs without hitting
+        Overpass.
+        """
+        import osmnx as ox
+
+        legacy_walk_filter = (
+            '["highway"]["area"!~"yes"]'
+            '["highway"!~"motor|proposed|construction|abandoned|platform|raceway"]'
+            '["foot"!~"no"]["service"!~"private"]["access"!~"private"]'
+        )
+        custom_filter = walk_filter or legacy_walk_filter
+
+        if overpass_date is not None:
+            # Pin the Overpass query to a historical snapshot.
+            # Translates to overpass_settings ``[date:"..."]``. Per
+            # osmnx 2.x convention.
+            ox.settings.overpass_settings = (
+                f'[out:json][timeout:90][date:"{overpass_date}"]'
+            )
+
+        return ox.graph_from_polygon(
+            region_polygon,
+            custom_filter=custom_filter,
+            retain_all=retain_all,
+            network_type="walk",
+            simplify=False,
+        )
 
     def _read_pbf_to_gdfs(
         self,
