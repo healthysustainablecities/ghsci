@@ -315,6 +315,12 @@
           "title": "Gtfs",
           "type": "array"
         },
+        "network_overrides": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Network Overrides",
+          "type": "object"
+        },
         "osm": {
           "anyOf": [
             {

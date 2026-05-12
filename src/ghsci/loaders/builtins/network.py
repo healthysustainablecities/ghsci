@@ -543,7 +543,24 @@ class NetworkLoader:
         # tolerance is in metres, so it'd be incorrect to
         # consolidate first (degree-units would warp non-uniformly
         # by latitude).
+        source_crs_for_edge_geoms = str(graph.graph.get("crs") or "EPSG:4326")
         graph = ox.project_graph(graph, to_crs=params.target_crs)
+        # osmnx.project_graph reprojects node x/y but does NOT touch
+        # pre-existing edge ``geometry`` LineStrings carried over from
+        # pyrosm's get_network(). With consolidate_intersections ON
+        # (rebuild_graph=True), this was masked because consolidate
+        # rebuilt edge geometries from projected node positions.
+        # With consolidate OFF (legacy-parity mode), the original
+        # 4326-degree LineStrings persist alongside 3857-metre node
+        # coords — and SamplePointLoader's edge-walk emits sample
+        # points in degree-space that no projected grid cell covers,
+        # producing 0 containment relationships. Reproject edge
+        # geometries explicitly to match the node CRS.
+        self._reproject_edge_geoms(
+            graph,
+            src_crs=source_crs_for_edge_geoms,
+            dst_crs=params.target_crs,
+        )
 
         if params.intersection_tolerance_m is not None:
             graph = ox.consolidate_intersections(
@@ -566,6 +583,33 @@ class NetworkLoader:
             # with straight lines + recompute length from endpoints.
             graph = self._repair_consolidated_edges(graph)
         return graph
+
+    @staticmethod
+    def _reproject_edge_geoms(graph: Any, *, src_crs: str, dst_crs: str) -> None:
+        """Reproject every edge's ``geometry`` LineString in-place
+        from ``src_crs`` to ``dst_crs``. No-op when CRSes match
+        (pyproj's Transformer short-circuits identity).
+
+        Background: ``ox.project_graph(graph, to_crs=...)`` updates
+        node x/y but leaves edge geometries untouched when they were
+        carried over from pyrosm's ``get_network()`` output.
+        """
+        import shapely.ops
+        from pyproj import Transformer
+
+        if src_crs == dst_crs:
+            return
+        transformer = Transformer.from_crs(src_crs, dst_crs, always_xy=True)
+        project = transformer.transform
+
+        def _xform(x: float, y: float, z: float | None = None) -> tuple[Any, ...]:
+            return project(x, y)  # drop z; pedestrian network is 2D
+
+        for _u, _v, data in graph.edges(data=True):
+            geom = data.get("geometry")
+            if geom is None:
+                continue
+            data["geometry"] = shapely.ops.transform(_xform, geom)
 
     @staticmethod
     def _repair_consolidated_edges(graph: Any) -> Any:
