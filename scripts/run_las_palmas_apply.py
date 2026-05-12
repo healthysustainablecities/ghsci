@@ -242,7 +242,26 @@ def main() -> None:
                 # the legacy GHSCI v0 default and is the recommended
                 # configuration when parity with the published study
                 # (Boeing & Higgs 2022) is the goal.
-                network_overrides={"intersection_tolerance_m": None},
+                network_overrides={
+                    "intersection_tolerance_m": None,
+                    # Legacy GHSCI v0 also runs osmnx.simplify_graph,
+                    # which collapses degree-2 shape-vertex nodes into
+                    # edge geometry. Without this, v2 over-reports
+                    # intersection density by ~50% on Las Palmas
+                    # (9,067 v2 intersections vs 5,405 legacy).
+                    "apply_osmnx_simplify": True,
+                },
+                # Legacy-parity density formula: mean of pre-computed
+                # per-cell densities across the unique grid cells
+                # reached within the network buffer. Reproduces
+                # _11_neighbourhood_analysis.py's
+                # ``grid.loc[unique(reached), nh_fields].mean()``.
+                # Modern default ("network_buffer_sum") computes
+                # Σ(reachable)/π·km² which is ~55% of the legacy
+                # value on Las Palmas (network reach < geometric disc).
+                accessibility_overrides={
+                    "density_formula": "unique_cell_mean",
+                },
             ),
         )
 

@@ -74,3 +74,21 @@ class ProjectSources(BaseModel):
     ``osmnx.consolidate_intersections`` — the legacy GHSCI v0 default,
     avoiding the rebuild_graph=True synthesized-edge issue that
     triggered the v2 network-edge-repair workaround in commit cc2200c)."""
+
+    accessibility_overrides: dict[str, Any] = {}
+    """Pass-through overrides for AccessibilityLoaderParams (forwarded
+    by the resolver when sources.osm is set). Keys must be valid
+    AccessibilityLoaderParams field names. Most operationally important:
+
+    - ``density_formula``: ``"network_buffer_sum"`` (v2 default, modern)
+      computes Family-2 density as ``Σ(reachable_attribute) /
+      (π · buffer_km²)``. ``"unique_cell_mean"`` (legacy GHSCI v0
+      parity) computes it as ``mean(unique_reached_cells'
+      pre-computed densities)``. The two formulas diverge by ~55%
+      on Las Palmas — pick the one that matches the published-study
+      methodology you're targeting.
+    - ``accessibility_distance_m``: nearest-destination Dijkstra
+      radius (default 1500 m).
+    - ``density_buffer_m``: Family-2 buffer radius (default 1000 m;
+      legacy default also 1000 m).
+    """

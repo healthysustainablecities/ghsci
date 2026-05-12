@@ -861,7 +861,7 @@ def _wire_osm_chain(
     # accessibility chain is wired. ``pop_attribute_key`` is pulled
     # from raster_grid_params so an operator override of
     # RasterGridLoader's attribute_key stays consistent end-to-end.
-    params_by_role["accessibility"] = {
+    accessibility_params: dict[str, Any] = {
         "poi_crs": "EPSG:4326",
         "open_space_crs": "EPSG:4326",
         "gtfs_crs": "EPSG:4326",
@@ -869,6 +869,25 @@ def _wire_osm_chain(
         "grid_cells_crs": "EPSG:4326",
         "pop_attribute_key": raster_grid_params["attribute_key"],
     }
+    # Operator-facing AccessibilityLoaderParams overrides. Mirror of
+    # ProjectSources.network_overrides. Most operationally significant
+    # is ``density_formula`` (default "network_buffer_sum"; set to
+    # "unique_cell_mean" for legacy GHSCI v0 parity). CRS keys above
+    # are owned by the resolver — refuse to let operators override
+    # them (would corrupt cross-loader CRS alignment).
+    _accessibility_protected = {
+        "poi_crs",
+        "open_space_crs",
+        "gtfs_crs",
+        "grid_cells_crs",
+        "pop_attribute_key",
+        "target_year",
+    }
+    a_overrides = dict(project_config.sources.accessibility_overrides or {})
+    for protected_key in _accessibility_protected:
+        a_overrides.pop(protected_key, None)
+    accessibility_params.update(a_overrides)
+    params_by_role["accessibility"] = accessibility_params
 
     # ---- GTFS (M10.7.3) -------------------------------------------
     if not project_config.sources.gtfs:

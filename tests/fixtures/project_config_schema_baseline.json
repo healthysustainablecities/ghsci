@@ -299,6 +299,12 @@
     "ProjectSources": {
       "additionalProperties": false,
       "properties": {
+        "accessibility_overrides": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Accessibility Overrides",
+          "type": "object"
+        },
         "custom_data": {
           "default": [],
           "items": {
