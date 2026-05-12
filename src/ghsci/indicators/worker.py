@@ -303,11 +303,15 @@ class IndicatorWorker:
                 # and read (feature_id, value_numeric) directly. Kernel
                 # sees a dict instead of a list of rows. Incompatible
                 # with grouped_by (handled below by the grouping path).
-                if input_obj.projection == "values" and input_obj.grouped_by is None:
+                if (
+                    input_obj.projection in ("values", "values_with_nulls")
+                    and input_obj.grouped_by is None
+                ):
                     values = self._backend.observation.list_current_values(
                         attribute_key=input_obj.attribute_key,
                         feature_type_slug=input_obj.feature_type_slug,
                         scenario_id=scenario_id,
+                        include_nulls=input_obj.projection == "values_with_nulls",
                     )
                     out[alias] = _ResolvedInput(data=values)
                     continue
@@ -607,14 +611,24 @@ class IndicatorWorker:
             elif (
                 isinstance(resolved.data, dict)
                 and resolved.data
-                and all(isinstance(v, int | float) for v in resolved.data.values())
+                and all(
+                    v is None or isinstance(v, int | float)
+                    for v in resolved.data.values()
+                )
             ):
-                # Slice 9: ObservationInput projection — data is
-                # ``dict[FeatureId, float]``. Identity is the sorted
-                # (feature_id, value) items; no row materialization
-                # cost in either the data path or the fingerprint path.
+                # Slice 9 (extended): ObservationInput projection — data
+                # is ``dict[FeatureId, float | None]``. Identity is the
+                # sorted (feature_id, value) items; no row materialization
+                # cost. ``None`` (from projection="values_with_nulls")
+                # serialises to JSON null — distinct from any numeric
+                # value, so the fingerprint correctly differentiates
+                # "missing observation" from "value 0.0".
                 entry["values"] = sorted(
-                    (str(k), float(v)) for k, v in resolved.data.items()
+                    (
+                        (str(k), float(v) if v is not None else None)
+                        for k, v in resolved.data.items()
+                    ),
+                    key=lambda t: t[0],
                 )
             else:
                 row_iter = self._iter_rows_for_fingerprint(resolved.data)
