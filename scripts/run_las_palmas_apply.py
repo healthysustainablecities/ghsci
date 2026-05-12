@@ -250,6 +250,21 @@ def main() -> None:
                     # intersection density by ~50% on Las Palmas
                     # (9,067 v2 intersections vs 5,405 legacy).
                     "apply_osmnx_simplify": True,
+                    # Legacy GHSCI v0 walk filter KEEPS cycleway
+                    # (pedestrians often walk on cycleways); pyrosm's
+                    # default excludes them. Removing cycleway from
+                    # the exclude list matches the Boeing & Higgs
+                    # 2022 walk filter regex exactly.
+                    "network_walk_excludes": [
+                        "motor",
+                        "motorway",
+                        "motorway_link",
+                        "proposed",
+                        "construction",
+                        "abandoned",
+                        "platform",
+                        "raceway",
+                    ],
                 },
                 # Legacy-parity density formula: mean of pre-computed
                 # per-cell densities across the unique grid cells
