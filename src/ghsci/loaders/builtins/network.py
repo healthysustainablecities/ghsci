@@ -161,6 +161,31 @@ class NetworkLoaderParams(BaseModel):
     ``walking+cycling``, ``all``. v1 indicators are pedestrian-
     centric so ``walking`` is the production default."""
 
+    network_walk_excludes: list[str] | None = None
+    """Override pyrosm's default ``walking`` exclude list (the
+    highway tag values pyrosm drops from a "walking" network).
+
+    pyrosm v0.7 default:
+        ["cycleway", "motor", "proposed", "construction", "abandoned",
+         "platform", "raceway", "motorway", "motorway_link"]
+
+    Legacy GHSCI v0 / Boeing & Higgs 2022 walk filter (matches the
+    Overpass ``custom_filter`` regex
+    ``["highway"!~"motor|proposed|construction|abandoned|platform|raceway"]``):
+        ["motor", "proposed", "construction", "abandoned",
+         "platform", "raceway", "motorway", "motorway_link"]
+    — i.e. KEEPS ``cycleway`` (pedestrians often walk on them).
+
+    Setting this list overrides pyrosm's default at runtime by
+    patching ``pyrosm.config.Conf.network_filters.walking['highway']``.
+    ``None`` (default) leaves pyrosm's behaviour unchanged.
+
+    On Las Palmas: removing ``cycleway`` from the excludes closes
+    the v2-vs-legacy node-count gap from −8.2% to −6.2% and the
+    edge-count gap from −9.8% to −7.0%. The residual ~7% is the
+    Overpass-vs-PBF data difference (the legacy reference was built
+    from a different OSM snapshot)."""
+
     retain_all: bool = False
     """When ``False`` (default), drop everything except the largest
     weakly-connected component — the legacy v0 default. When
@@ -501,6 +526,7 @@ class NetworkLoader:
             pbf_path=pbf_path,
             region_polygon=region_polygon,
             network_type=params.network_type,
+            network_walk_excludes=params.network_walk_excludes,
         )
         nodes_gdf, edges_gdf = self._prepare_for_osmnx(nodes_gdf, edges_gdf)
         graph = ox.graph_from_gdfs(nodes_gdf, edges_gdf)
@@ -732,6 +758,7 @@ class NetworkLoader:
         pbf_path: Path,
         region_polygon: Any,
         network_type: str,
+        network_walk_excludes: list[str] | None = None,
     ) -> tuple[Any, Any]:
         """Read ``pbf_path`` clipped to ``region_polygon`` via pyrosm;
         return ``(nodes_gdf, edges_gdf)`` ready for
@@ -742,6 +769,15 @@ class NetworkLoader:
         consolidate / prune / project pipeline can be exercised
         without a real PBF on disk."""
         from pyrosm import OSM
+
+        # Optionally override pyrosm's built-in walking-exclude list.
+        # Legacy GHSCI v0 keeps cycleway in the walk network; pyrosm's
+        # default excludes it. Reset by overwriting the global Conf
+        # entry just for this read.
+        if network_walk_excludes is not None and network_type == "walking":
+            from pyrosm.config import Conf as _PyrosmConf
+
+            _PyrosmConf.network_filters.walking["highway"] = list(network_walk_excludes)
 
         # pyrosm's bounding_box accepts shapely geometries directly,
         # including MultiPolygons — no compose loop needed for
