@@ -552,6 +552,68 @@ class NetworkLoader:
                 rebuild_graph=True,
                 dead_ends=False,
             )
+            # Repair corrupted edge geometries from consolidate_intersections.
+            # On Las Palmas (intersection_tolerance_m=12), osmnx rebuilds
+            # edges between merged super-nodes by concatenating LineStrings
+            # that traverse old (pre-merge) node positions. The resulting
+            # geometry can detour wildly, with geom.length 100x+ the
+            # straight-line distance between the new endpoints — observed
+            # ratio 71% of Las Palmas edges, with 12,470 edges reporting
+            # >100 km for sub-100 m straight-line distances. SamplePointLoader
+            # then walks geom.length at 30 m intervals and OOMs trying to
+            # emit billions of sample points; AccessibilityLoader's Dijkstra
+            # weights become meaningless too. Replace corrupted geometries
+            # with straight lines + recompute length from endpoints.
+            graph = self._repair_consolidated_edges(graph)
+        return graph
+
+    @staticmethod
+    def _repair_consolidated_edges(graph: Any) -> Any:
+        """Detect + replace edges whose post-consolidate geometry has a
+        ``geom.length`` wildly larger than the straight-line distance
+        between endpoints. Replaces geometry with a 2-point LineString
+        and recomputes ``length`` from endpoint Euclidean distance in
+        the projected metric CRS.
+
+        Tolerance: geom.length / endpoint_d > 5 OR endpoint_d == 0 with
+        geom.length > 100 m. Real urban edges with intermediate
+        curvature rarely exceed 2x the straight-line distance; 5x is a
+        very permissive cap that still catches the consolidate-bug
+        signature (typically 100x-100000x)."""
+        import math
+
+        import shapely.geometry
+
+        edges_to_repair: list[tuple[Any, Any, Any]] = []
+        for u, v, k, data in graph.edges(keys=True, data=True):
+            geom = data.get("geometry")
+            if geom is None:
+                continue
+            try:
+                u_data = graph.nodes[u]
+                v_data = graph.nodes[v]
+                endpoint_d = math.hypot(
+                    u_data["x"] - v_data["x"],
+                    u_data["y"] - v_data["y"],
+                )
+            except (KeyError, TypeError):
+                continue
+            geom_len = float(geom.length)
+            if endpoint_d > 0:
+                if geom_len > endpoint_d * 5.0:
+                    edges_to_repair.append((u, v, k))
+            elif geom_len > 100.0:
+                # Self-loop (u == v in space) with absurd geom length
+                edges_to_repair.append((u, v, k))
+
+        for u, v, k in edges_to_repair:
+            u_data = graph.nodes[u]
+            v_data = graph.nodes[v]
+            new_geom = shapely.geometry.LineString(
+                [(u_data["x"], u_data["y"]), (v_data["x"], v_data["y"])]
+            )
+            graph.edges[u, v, k]["geometry"] = new_geom
+            graph.edges[u, v, k]["length"] = float(new_geom.length)
         return graph
 
     @staticmethod
