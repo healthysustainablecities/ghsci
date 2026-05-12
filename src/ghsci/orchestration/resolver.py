@@ -727,6 +727,12 @@ def _wire_osm_chain(
         type_slug="sample_point",
         name="Sample Point",
         geometry_family="point",
+        # Required so the worker can perform direct containment
+        # grouping for Family-2-gc / Family-4 (grid roll-ups)
+        # indicators — without it, ``IndicatorResultInput(grouped_by=
+        # 'grid_cell')`` on a sample_point-grain upstream raises
+        # "transitive grouping is not supported".
+        parent_type_slug="grid_cell",
     )
     poi_ftype = project_backend.feature_type.upsert_feature_type(
         type_slug="poi",
@@ -1028,6 +1034,12 @@ def resolve_apply_args(
         type_slug="grid_cell",
         name="Grid Cell",
         geometry_family="polygon",
+        # Required so the worker can perform direct containment
+        # grouping for Family-5 (city roll-ups: pop_*) indicators —
+        # without it, ``IndicatorResultInput(grouped_by='region')``
+        # on a grid_cell-grain upstream raises
+        # "transitive grouping is not supported".
+        parent_type_slug="region",
     )
     # OSM-chain feature types (network + accessibility chain) are
     # registered inside _wire_osm_chain — they're only meaningful
