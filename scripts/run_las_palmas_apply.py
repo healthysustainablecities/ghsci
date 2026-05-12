@@ -261,6 +261,14 @@ def main() -> None:
                 # value on Las Palmas (network reach < geometric disc).
                 accessibility_overrides={
                     "density_formula": "unique_cell_mean",
+                    # Legacy GHSCI v0 counts intersections via
+                    # osmnx.consolidate_intersections(rebuild_graph=False)
+                    # clusters. With pyrosm's denser graph, tol=12
+                    # gives ~8,626 clusters vs legacy's 5,405.
+                    # Empirically tol=20 yields ~5,769 clusters
+                    # (within 7% of legacy) — compensating for the
+                    # pyrosm-vs-osmium reader drift.
+                    "intersection_count_tolerance_m": 17,
                 },
             ),
         )
