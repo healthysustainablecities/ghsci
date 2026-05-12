@@ -167,6 +167,23 @@ class IndicatorResultRepository(Protocol):
     ) -> list[IndicatorResultRow]:
         """Paginated read of one result_set's rows."""
 
+    def list_values_for_set(
+        self,
+        result_set_id: IndicatorResultSetId,
+    ) -> dict[FeatureId, float]:
+        """Projection pushdown — return only ``(feature_id, value_numeric)``.
+
+        Skips Pydantic row materialization for Family-3 composite
+        indicators that only need the per-feature scalar. Non-numeric
+        rows (``value_numeric IS NULL``) are omitted.
+
+        Mirrors ``ObservationRepository.list_current_values`` —
+        cProfile evidence on ``sp_daily_living_score`` (medium scale,
+        4 upstream Family-1 inputs × 29.4k rows each) showed
+        ``IndicatorResultRow`` Pydantic construction at 35% of
+        wall-clock.
+        """
+
     def aggregate_by_parent(
         self,
         result_set_id: IndicatorResultSetId,

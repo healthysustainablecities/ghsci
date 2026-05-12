@@ -59,9 +59,11 @@ from ghsci.indicators.idl import (
     inputs={
         "osm": IndicatorResultInput(
             dependency_indicator_slug="sp_access_pt_osm_any_score",
+            projection="values",
         ),
         "gtfs": IndicatorResultInput(
             dependency_indicator_slug="sp_access_pt_gtfs_any_score",
+            projection="values",
         ),
     },
 )
@@ -97,15 +99,19 @@ def sp_access_pt_any_score(
     inputs={
         "fresh_food_market": IndicatorResultInput(
             dependency_indicator_slug="sp_access_fresh_food_market_score",
+            projection="values",
         ),
         "convenience": IndicatorResultInput(
             dependency_indicator_slug="sp_access_convenience_score",
+            projection="values",
         ),
         "pt_any": IndicatorResultInput(
             dependency_indicator_slug="sp_access_pt_any_score",
+            projection="values",
         ),
         "public_open_space_any": IndicatorResultInput(
             dependency_indicator_slug="sp_access_public_open_space_any_score",
+            projection="values",
         ),
     },
     parameters=DailyLivingParams,
@@ -148,12 +154,15 @@ def sp_daily_living_score(
     inputs={
         "pop_density": IndicatorResultInput(
             dependency_indicator_slug="sp_local_nh_avg_pop_density",
+            projection="values",
         ),
         "intersection_density": IndicatorResultInput(
             dependency_indicator_slug="sp_local_nh_avg_intersection_density",
+            projection="values",
         ),
         "daily_living": IndicatorResultInput(
             dependency_indicator_slug="sp_daily_living_score",
+            projection="values",
         ),
         "benchmark": ObservationInput(
             attribute_key="walkability_z_reference",

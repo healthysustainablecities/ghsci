@@ -105,6 +105,27 @@ class IndicatorResultInput(_InputCommon):
     contribution is captured by the upstream observation lineage in
     the indicator's fingerprint."""
 
+    projection: Literal["values"] | None = None
+    """Per-feature values pushdown — skips Pydantic
+    ``IndicatorResultRow`` materialisation.
+
+    When set to ``"values"`` (and ``aggregation`` is None and
+    ``grouped_by`` is None), the worker reads only
+    ``(feature_id, value_numeric)`` from the upstream
+    ``indicator_result_set`` and the kernel sees ``inputs[alias]``
+    as a ``dict[FeatureId, float]`` instead of
+    ``list[IndicatorResultRow]``. Non-finite values are filtered at
+    the SQL level (NULL excluded; the kernel's old per-row
+    isfinite() check still applies in Python for NaN / Inf safety).
+
+    Same motivation as Slice 9 on ObservationInput: Family 3
+    composites (``sp_daily_living_score``, ``sp_walkability_index``,
+    ``sp_access_pt_any_score``) read 2-4 upstream indicator results
+    and only need the per-feature scalar. The Pydantic
+    materialisation costs ~35% of their wall-clock at medium scale
+    (cProfile evidence: ~640 ms on a 1.85 s
+    ``sp_daily_living_score`` profile)."""
+
 
 class AssetInput(_InputCommon):
     """Kernel needs to read a registered file asset directly."""

@@ -379,6 +379,17 @@ class DuckdbIndicatorResultRepository:
         rows = self._con.execute(sql, params).fetchall()
         return [_result_from_row(r) for r in rows]
 
+    def list_values_for_set(
+        self,
+        result_set_id: Any,
+    ) -> dict[Any, float]:
+        rows = self._con.execute(
+            "SELECT feature_id, value_numeric FROM curated.indicator_result "
+            "WHERE result_set_id = ? AND value_numeric IS NOT NULL",
+            [str(result_set_id)],
+        ).fetchall()
+        return {FeatureId(r[0]): float(r[1]) for r in rows}
+
     def aggregate_by_parent(
         self,
         result_set_id: Any,

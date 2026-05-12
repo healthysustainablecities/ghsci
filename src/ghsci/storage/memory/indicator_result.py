@@ -221,6 +221,17 @@ class InMemoryIndicatorResultRepository:
             rows = rows[: int(limit)]
         return rows
 
+    def list_values_for_set(
+        self,
+        result_set_id: IndicatorResultSetId,
+    ) -> dict[Any, float]:
+        rows = self._rows.get(result_set_id, [])
+        return {
+            r.feature_id: float(r.value_numeric)
+            for r in rows
+            if r.value_numeric is not None
+        }
+
     def aggregate_by_parent(
         self,
         result_set_id: IndicatorResultSetId,

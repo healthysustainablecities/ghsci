@@ -406,6 +406,25 @@ class IndicatorWorker:
                         upstream_result_set=upstream_rs,
                     )
                     continue
+                # Per-feature values pushdown for non-grouped IR inputs.
+                # Slice 10: same Pydantic-skip pattern as Slice 9 for
+                # ObservationInput. Family-3 composites (4 upstream IR
+                # inputs × ~30k rows) saved ~35% wall-clock at medium
+                # scale.
+                if (
+                    input_obj.projection == "values"
+                    and input_obj.grouped_by is None
+                    and input_obj.aggregation is None
+                ):
+                    values = self._backend.indicator_result.list_values_for_set(
+                        upstream_rs.id
+                    )
+                    out[alias] = _ResolvedInput(
+                        data=values,
+                        relationships=[],
+                        upstream_result_set=upstream_rs,
+                    )
+                    continue
                 rows = self._backend.indicator_result.list_results(upstream_rs.id)
             else:
                 raise IndicatorWorkerError(
