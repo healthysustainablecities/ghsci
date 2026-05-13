@@ -187,9 +187,13 @@ def main() -> None:
                         #   only parity but degrades pop_walkability
                         #   (run 31 measured pop_walkability at -26%
                         #   vs metric_regular's -3.6%).
-                        "grid_method": "metric_regular",
-                        "grid_size_m": 100.0,
+                        "grid_method": "raster_pixels_in_target_crs",
                         "grid_crs": "EPSG:5635",
+                        # Resampling method when reprojecting raster.
+                        # "average" smooths the dense tail; eliminates
+                        # the +9% high-density-cell over-count that
+                        # "nearest" produces.
+                        "resampling_method": "average",
                     },
                 ),
                 urban_region=SourceSelection(
