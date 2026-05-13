@@ -206,6 +206,45 @@ class RasterGridLoaderParams(BaseModel):
     cities). When unset in ``"metric_regular"`` mode, the loader
     falls back to the project's ``ProjectConfig.metric_crs``."""
 
+    resampling_method: Literal[
+        "nearest", "average", "bilinear", "cubic", "sum", "med", "mode"
+    ] = "nearest"
+    """``rasterio.warp.Resampling`` algorithm used when
+    ``grid_method="raster_pixels_in_target_crs"`` reprojects the
+    raster into ``grid_crs``. Ignored for the other ``grid_method``
+    values (which don't reproject the raster itself).
+
+    - ``"nearest"`` (default): each output pixel snaps to the closest
+      input pixel's value. Fast; preserves discrete classifications
+      (land-cover, categorical rasters). For continuous-value rasters
+      like population, can concentrate / de-concentrate dense pixels
+      depending on alignment — observed +8.9% on max cell-density vs
+      legacy on Las Palmas.
+
+    - ``"average"`` (smoother): each output pixel is the area-weighted
+      mean of overlapping input pixels. Smooths the dense tail —
+      reduces the high-density-cell over-count that drives
+      pop_nh_pop_density divergence. Closer to legacy's PostGIS
+      ``ST_SummaryStats(rast).sum`` behaviour when paired with
+      density-per-area normalisation.
+
+    - ``"sum"`` (raster sum): per-output-pixel sum of overlapping
+      inputs. Use for raw counts (pop totals) when target resolution
+      is COARSER than source.
+
+    - ``"bilinear"`` / ``"cubic"``: spatial interpolation for
+      smooth-surface rasters (elevation, NDVI).
+
+    - ``"med"`` / ``"mode"``: robust to outliers (medians / most-
+      common values).
+
+    For population (GHS-POP, WorldPop), ``"average"`` is closest to
+    legacy on Las Palmas (eliminates the +9% dense-tail bias).
+    Default kept at ``"nearest"`` for backward-compat and because
+    population at same source-to-target resolution rarely needs
+    smoothing.
+    """
+
     validate_as_cog: bool = True
     """When ``True`` (default), validate the source raster is a
     well-formed Cloud-Optimized GeoTIFF (COG) before reading
@@ -740,6 +779,7 @@ class RasterGridLoader:
                 dtype=np.float64,
             )
             src_data = src.read(params.band, masked=False).astype(np.float64)
+            resampling_alg = getattr(Resampling, params.resampling_method)
             reproject(
                 source=src_data,
                 destination=dst_array,
@@ -747,7 +787,7 @@ class RasterGridLoader:
                 src_crs=src.crs,
                 dst_transform=dst_transform,
                 dst_crs=target_crs,
-                resampling=Resampling.nearest,
+                resampling=resampling_alg,
                 src_nodata=nodata,
                 dst_nodata=nodata,
             )

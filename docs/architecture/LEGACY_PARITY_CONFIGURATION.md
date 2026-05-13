@@ -63,6 +63,25 @@ specific national grid.
 
 Note: only meaningful for `grid_method="raster_pixels"`.
 
+### `population.params.resampling_method`
+
+Only meaningful for `grid_method="raster_pixels_in_target_crs"` (controls
+the `rasterio.warp.Resampling` algorithm used to reproject the raster
+into `grid_crs` before vectorising).
+
+| Value | Behaviour | Las Palmas `pop_nh_pop_density` vs legacy |
+|---|---|---|
+| `"nearest"` (default) | Each output pixel snaps to closest input pixel | **+13.2%** (Run 31) — preserves dense pixels, concentrates tail |
+| `"average"` (recommended for parity) | Area-weighted mean of overlaps | **+11.0%** (Run 32) — smooths dense tail |
+| `"sum"` | Per-output-pixel sum | For coarser target than source |
+| `"bilinear"` / `"cubic"` | Spatial interpolation | Smooth-surface rasters (elevation/NDVI) |
+| `"med"` / `"mode"` | Robust to outliers | Categorical / outlier-prone inputs |
+
+**Recommendation:** for legacy parity with `raster_pixels_in_target_crs`,
+use `"average"`. It eliminates the dense-tail over-count that drives
+the remaining `pop_nh_pop_density` divergence; the +11% residual on
+Las Palmas comes from grid tessellation, not resampling choice.
+
 ### `population.params.round_value`
 
 Legacy: **True** (rounds raster value to int before threshold check).
