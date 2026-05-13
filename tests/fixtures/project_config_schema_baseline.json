@@ -341,6 +341,12 @@
         "population": {
           "$ref": "#/$defs/SourceSelection"
         },
+        "sample_points_overrides": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Sample Points Overrides",
+          "type": "object"
+        },
         "urban_region": {
           "anyOf": [
             {
