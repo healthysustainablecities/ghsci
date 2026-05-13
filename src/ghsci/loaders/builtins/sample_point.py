@@ -108,6 +108,30 @@ class SamplePointLoaderParams(BaseModel):
 
     source_record_ref_prefix: str = "sp"
 
+    clip_to_grid_cells: bool = False
+    """When ``True``, only emit sample points that fall inside at
+    least one upstream grid_cell. When ``False`` (default), emit
+    every sample point along every network edge regardless of
+    grid_cell coverage.
+
+    Legacy GHSCI v0 parity: when ``NetworkLoader.region_buffer_m``
+    is set (the legacy ``study_buffer`` step), the network extends
+    outside the urban polygon to capture peripheral edges that
+    pedestrians might walk through. Sample points along those
+    buffer edges fall OUTSIDE the urban polygon — and outside the
+    grid_cell set, which is clipped to the urban polygon by
+    RasterGridLoader.
+
+    Without this clip, suburban sample points get density
+    observations alongside urban ones. The within-city z-score
+    standardisation in ``sp_walkability_index__legacy`` then mixes
+    urban and suburban distributions, dragging the urban-area
+    z-scores up by 100+ %.
+
+    Set ``True`` to drop sample points without grid_cell coverage —
+    matches legacy v0 behaviour where sample points stayed inside
+    the urban polygon while the network extended into the buffer."""
+
     @field_validator("interval_m")
     @classmethod
     def _positive(cls, value: float) -> float:
@@ -205,6 +229,23 @@ class SamplePointLoader:
             if edge_geom is None or edge_geom.length == 0:
                 continue
             for sub_point in self._walk_edge(edge_geom, params.interval_m):
+                # Containment: point-in-polygon via the STRtree.
+                # First matching cell wins (sample points should
+                # fall in exactly one cell; on a shared boundary
+                # the lowest-index match is deterministic across
+                # re-applies given fixed input ordering).
+                container = self._find_container_via_tree(
+                    sub_point, cell_tree, cell_polygons
+                )
+                # Legacy GHSCI v0 parity: when NetworkLoader.region_buffer_m
+                # is set, the network extends outside the urban
+                # polygon; without clipping, sample points along
+                # those buffer edges get density observations that
+                # corrupt within-city z-scores. clip_to_grid_cells
+                # drops sample points outside the grid_cell set
+                # (which RasterGridLoader clips to the urban polygon).
+                if params.clip_to_grid_cells and container is None:
+                    continue
                 source_record_ref = (
                     f"{params.source_record_ref_prefix}_{point_index:08d}"
                 )
@@ -232,14 +273,6 @@ class SamplePointLoader:
                         },
                         valid_from=ctx.started_at,
                     )
-                )
-                # Containment: point-in-polygon via the STRtree.
-                # First matching cell wins (sample points should
-                # fall in exactly one cell; on a shared boundary
-                # the lowest-index match is deterministic across
-                # re-applies given fixed input ordering).
-                container = self._find_container_via_tree(
-                    sub_point, cell_tree, cell_polygons
                 )
                 if container is not None:
                     relationships.append(

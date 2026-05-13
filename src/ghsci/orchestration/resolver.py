@@ -845,10 +845,17 @@ def _wire_osm_chain(
         sources_dict[slot] = src_row.id
     loader_classes.extend(accessibility_chain_loaders)
 
-    params_by_role["sample_points"] = {
+    sample_points_params: dict[str, Any] = {
         "feature_type_id": str(sample_point_ftype.id),
         "grid_crs": "EPSG:4326",  # RasterGridLoader stores cells in 4326
     }
+    # Operator-facing SamplePointLoaderParams overrides. Resolver-owned
+    # keys (feature_type_id, grid_crs) cannot be overridden.
+    sp_overrides = dict(project_config.sources.sample_points_overrides or {})
+    for protected in ("feature_type_id", "grid_crs"):
+        sp_overrides.pop(protected, None)
+    sample_points_params.update(sp_overrides)
+    params_by_role["sample_points"] = sample_points_params
     params_by_role["poi"] = {"feature_type_id": str(poi_ftype.id)}
     params_by_role["open_space"] = {"feature_type_id": str(open_space_ftype.id)}
 

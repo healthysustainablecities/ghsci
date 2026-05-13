@@ -75,6 +75,19 @@ class ProjectSources(BaseModel):
     avoiding the rebuild_graph=True synthesized-edge issue that
     triggered the v2 network-edge-repair workaround in commit cc2200c)."""
 
+    sample_points_overrides: dict[str, Any] = {}
+    """Pass-through overrides for SamplePointLoaderParams (forwarded
+    by the resolver when sources.osm is set). Keys must be valid
+    SamplePointLoaderParams field names. Most operationally important:
+
+    - ``clip_to_grid_cells``: ``True`` drops sample points that fall
+      outside any grid_cell — required for legacy parity when paired
+      with ``NetworkLoader.region_buffer_m``. The buffered network
+      extends outside the urban polygon; without clipping, suburban
+      sample points corrupt within-city z-scores.
+    - ``interval_m``: sample-point spacing (default 30 m; legacy = 30).
+    """
+
     accessibility_overrides: dict[str, Any] = {}
     """Pass-through overrides for AccessibilityLoaderParams (forwarded
     by the resolver when sources.osm is set). Keys must be valid
