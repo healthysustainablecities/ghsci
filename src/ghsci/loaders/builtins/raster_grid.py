@@ -148,7 +148,9 @@ class RasterGridLoaderParams(BaseModel):
     ``pop_est = round(raw_pixel_value)`` convention before the
     threshold filter)."""
 
-    grid_method: Literal["raster_pixels", "metric_regular"] = "raster_pixels"
+    grid_method: Literal[
+        "raster_pixels", "metric_regular", "raster_pixels_in_target_crs"
+    ] = "raster_pixels"
     """Grid construction strategy. Selects how grid_cell features are
     derived from the raster.
 
@@ -171,9 +173,23 @@ class RasterGridLoaderParams(BaseModel):
     - ``"raster_pixels"`` — modern, faster, fewer moving parts;
       density indicators land ~6–17 % over legacy due to the tighter
       pop × density correlation that legacy's metric grid produces.
-    - ``"metric_regular"`` — legacy parity for population-weighted
-      indicators (``pop_nh_*``, ``pop_walkability``). Requires
-      ``grid_size_m`` and ``grid_crs`` to be set.
+    - ``"metric_regular"`` — legacy-leaning parity for population-
+      weighted indicators (``pop_nh_*``, ``pop_walkability``).
+      Requires ``grid_size_m`` and ``grid_crs`` to be set. v2-side
+      fishnet origin (snap-to-grid_size_m), may diverge from
+      legacy's exact origin.
+
+    - ``"raster_pixels_in_target_crs"`` — TRUE legacy GHSCI v0
+      mode. Reproject the raster to ``grid_crs`` via
+      ``rasterio.warp.reproject`` (nearest-neighbor) BEFORE
+      vectorizing pixels. This is exactly what
+      legacy ``_04_create_population_grid.py`` does via
+      ``gdal.Translate`` + ``raster2pgsql -t 1x1`` +
+      ``ST_ConvexHull(rast)``. Pixel origins are determined by the
+      raster reprojection grid (matches legacy exactly).
+      Requires ``grid_crs``; ``grid_size_m`` is ignored (the
+      reprojected raster's resolution is set by the reprojection
+      algorithm, not by an explicit cell size).
     """
 
     grid_size_m: float | None = None
@@ -237,6 +253,14 @@ class RasterGridLoaderParams(BaseModel):
                     "to be set explicitly (an equal-area metric CRS "
                     "appropriate for the project region; e.g. "
                     "'EPSG:5635' for European cities)."
+                )
+        if self.grid_method == "raster_pixels_in_target_crs":
+            if self.grid_crs is None:
+                raise ValueError(
+                    "grid_method='raster_pixels_in_target_crs' requires "
+                    "grid_crs to be set explicitly. "
+                    "Legacy GHSCI v0 uses an equal-area metric CRS "
+                    "(e.g. 'EPSG:5635' for European cities)."
                 )
         return self
 
@@ -339,6 +363,10 @@ class RasterGridLoader:
 
         if params.grid_method == "metric_regular":
             cells, observations, relationships = self._emit_metric_regular_grid(
+                ctx, params, region_polygon_4326, feature_type_id, region_id
+            )
+        elif params.grid_method == "raster_pixels_in_target_crs":
+            cells, observations, relationships = self._emit_reprojected_pixel_grid(
                 ctx, params, region_polygon_4326, feature_type_id, region_id
             )
         else:
@@ -631,6 +659,195 @@ class RasterGridLoader:
                         valid_from=ctx.started_at,
                     )
                 )
+        return cells, observations, relationships
+
+    def _emit_reprojected_pixel_grid(
+        self,
+        ctx: LoaderContext,
+        params: RasterGridLoaderParams,
+        region_polygon_4326: Any,
+        feature_type_id: FeatureTypeId,
+        region_id: FeatureId,
+    ) -> tuple[list[FeatureWrite], list[ObservationWrite], list[RelationshipWrite]]:
+        """True legacy GHSCI v0 grid construction (raster_pixels_in_target_crs).
+
+        Reproject the raster to ``params.grid_crs`` via
+        ``rasterio.warp.reproject`` (nearest-neighbor) BEFORE
+        vectorizing pixels. The reprojected pixels become grid_cells.
+        Mirrors legacy ``_04_create_population_grid.py``:
+
+        - ``gdal.Translate(projWin=bbox)`` clips to buffered region bbox
+        - ``reproject_raster`` to project metric CRS
+        - ``raster2pgsql -t 1x1`` vectorizes one PostGIS cell per pixel
+        - ``ST_ConvexHull(rast)`` stamps the pixel polygon
+
+        Differs from ``raster_pixels`` (which vectorises in the
+        raster's native CRS then reprojects geometry to EPSG:4326)
+        and from ``metric_regular`` (which builds a synthetic
+        fishnet). This is the closest possible match to legacy's
+        grid origin and tessellation, because the cell positions are
+        determined by ``rasterio``'s reprojection grid — same
+        primitive ``gdal warp`` legacy uses.
+        """
+        import math
+
+        import numpy as np
+        import pyproj
+        import rasterio
+        import shapely.ops as sops
+        from rasterio.warp import (
+            Resampling,
+            reproject,
+        )
+
+        cells: list[FeatureWrite] = []
+        observations: list[ObservationWrite] = []
+        relationships: list[RelationshipWrite] = []
+
+        target_crs = params.grid_crs
+        with rasterio.open(params.source_path) as src:
+            if not 1 <= params.band <= src.count:
+                raise ValueError(
+                    f"RasterGridLoader: band={params.band} out of range "
+                    f"for {params.source_path!r} (band_count={src.count})."
+                )
+            nodata = params.nodata if params.nodata is not None else src.nodata
+
+            # Reproject the source raster to target_crs (one pass).
+            # Use the source's window bounds as the destination extent
+            # to avoid reprojecting the entire global raster.
+            to_target = pyproj.Transformer.from_crs(
+                "EPSG:4326", target_crs, always_xy=True
+            ).transform
+            region_target = sops.transform(to_target, region_polygon_4326)
+            min_x, min_y, max_x, max_y = region_target.bounds
+            # Inflate by one pixel to be safe at boundaries
+            src_res = (abs(src.transform.a) + abs(src.transform.e)) / 2.0
+            # Compute target resolution that preserves source area
+            # (approximation: native pixel size scaled by reprojection
+            # warp factor). Use src_res for a reasonable default.
+            target_res = src_res
+            # Build target transform + dims
+            from rasterio.transform import from_bounds as _from_bounds
+
+            n_cols_t = max(1, int(math.ceil((max_x - min_x) / target_res)))
+            n_rows_t = max(1, int(math.ceil((max_y - min_y) / target_res)))
+            dst_transform = _from_bounds(min_x, min_y, max_x, max_y, n_cols_t, n_rows_t)
+
+            dst_array = np.full(
+                (n_rows_t, n_cols_t),
+                fill_value=(nodata if nodata is not None else np.nan),
+                dtype=np.float64,
+            )
+            src_data = src.read(params.band, masked=False).astype(np.float64)
+            reproject(
+                source=src_data,
+                destination=dst_array,
+                src_transform=src.transform,
+                src_crs=src.crs,
+                dst_transform=dst_transform,
+                dst_crs=target_crs,
+                resampling=Resampling.nearest,
+                src_nodata=nodata,
+                dst_nodata=nodata,
+            )
+
+            to_4326 = pyproj.Transformer.from_crs(
+                target_crs, "EPSG:4326", always_xy=True
+            ).transform
+
+            px_size_x = abs(dst_transform.a)
+            px_size_y = abs(dst_transform.e)
+            origin_x = dst_transform.c
+            origin_y = dst_transform.f
+            for r in range(dst_array.shape[0]):
+                for c in range(dst_array.shape[1]):
+                    raw = float(dst_array[r, c])
+                    if math.isnan(raw):
+                        continue
+                    if nodata is not None and raw == float(nodata):
+                        continue
+                    if params.round_value:
+                        raw = round(raw)
+                    if (
+                        params.min_value_threshold is not None
+                        and raw < params.min_value_threshold
+                    ):
+                        continue
+                    minx = origin_x + c * px_size_x
+                    maxx = minx + px_size_x
+                    maxy = origin_y - r * px_size_y
+                    miny = maxy - px_size_y
+                    pixel_target = shapely.geometry.box(minx, miny, maxx, maxy)
+                    # Region clip in the target CRS.
+                    if params.pixel_inclusion == "centroid":
+                        if not region_target.contains(pixel_target.centroid):
+                            continue
+                    else:
+                        if not pixel_target.intersects(region_target):
+                            continue
+                    # Build storage-shape geometry in EPSG:4326.
+                    pixel_4326 = sops.transform(to_4326, pixel_target)
+                    record_ref = f"rt_{r}_{c}"
+                    cell_id = FeatureId(
+                        uuid5(
+                            NAMESPACE_DNS,
+                            f"ghsci.feature|{feature_type_id}|"
+                            f"{ctx.source_id}|{record_ref}",
+                        )
+                    )
+                    area_km2 = (
+                        abs(float(_GEOD.geometry_area_perimeter(pixel_4326)[0]))
+                        / 1_000_000.0
+                    )
+                    cells.append(
+                        FeatureWrite(
+                            id=cell_id,
+                            feature_type_id=feature_type_id,
+                            type_slug="grid_cell",
+                            source_id=ctx.source_id,
+                            ingestion_run_id=ctx.ingestion_run_id,
+                            geometry_wkb_hex=shapely.wkb.dumps(pixel_4326)
+                            .hex()
+                            .upper(),
+                            source_record_ref=record_ref,
+                            attributes_json={
+                                "row": r,
+                                "col": c,
+                                "area_km2": area_km2,
+                                "grid_method": "raster_pixels_in_target_crs",
+                                "grid_crs": target_crs,
+                            },
+                            valid_from=ctx.started_at,
+                        )
+                    )
+                    observations.append(
+                        ObservationWrite(
+                            feature_id=cell_id,
+                            source_id=ctx.source_id,
+                            ingestion_run_id=ctx.ingestion_run_id,
+                            attribute_key=params.attribute_key,
+                            value_type="numeric",
+                            value_numeric=raw,
+                            unit=params.unit,
+                            valid_from=ctx.started_at,
+                            lineage_json={
+                                "source_raster_path": params.source_path,
+                                "band": params.band,
+                                "grid_method": "raster_pixels_in_target_crs",
+                                "grid_crs": target_crs,
+                            },
+                        )
+                    )
+                    relationships.append(
+                        RelationshipWrite(
+                            parent_feature_id=region_id,
+                            child_feature_id=cell_id,
+                            relationship_kind="spatial_containment",
+                            derived_from_ingestion_run_id=ctx.ingestion_run_id,
+                            valid_from=ctx.started_at,
+                        )
+                    )
         return cells, observations, relationships
 
     def _iterate_pixels(

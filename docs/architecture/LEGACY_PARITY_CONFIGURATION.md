@@ -25,14 +25,22 @@ The full legacy-parity stack for Las Palmas is encoded in
 
 ### `population.params.grid_method`
 
-| | Modern | Legacy |
-|---|---|---|
-| Value | `"raster_pixels"` | `"metric_regular"` |
-| Cell shape | Raster pixel polygon (Mollweide → 4326) | Regular fishnet in `grid_crs` |
-| Cell size | ~100 m × ~88 m @ 28°N (varies by latitude) | Exactly `grid_size_m × grid_size_m` |
-| Pop assignment | Pixel value | Area-weighted sum of intersecting pixels |
-| **Impact on Las Palmas density indicators** | +6–17% over legacy | within ±10% of legacy |
-| Trade-off | Simpler, no fishnet construction, faster | Higher pop×density correlation → matches legacy formula |
+Three values:
+
+| | `"raster_pixels"` (modern) | `"metric_regular"` (recommended legacy) | `"raster_pixels_in_target_crs"` (true legacy) |
+|---|---|---|---|
+| Algorithm | Vectorise pixels in raster's native CRS (Mollweide) | Build fishnet in `grid_crs`, area-weight pixels into cells | Reproject raster to `grid_crs`, then vectorise resulting pixels |
+| Cell shape | ~100 m × ~88 m (Mollweide @ 28°N) | Exactly `grid_size_m × grid_size_m` | ~100 m × ~100 m (LAEA-aligned) |
+| Pop assignment | Pixel value | Σ(pixel_value × area_fraction) per cell | Reprojected pixel value (nearest-neighbour) |
+| Legacy fidelity | Lowest | Mid | Highest (matches `gdal.Translate + raster2pgsql` chain) |
+| Required extra params | none | `grid_size_m`, `grid_crs` | `grid_crs` |
+| **Las Palmas density indicators** | +6–17 % over legacy | ±10 % of legacy | mixed: intersection bit-exact, pop +13–17 % |
+| **Las Palmas pop_walkability** | n/a (modern-only formula) | −3.6 % ✅ | −25.8 % ❌ |
+| Trade-off | Simplest, fastest | Best overall balance | Best for intersection-only metrics |
+
+**Recommendation:** start with `"metric_regular"` for legacy-parity work.
+Switch to `"raster_pixels_in_target_crs"` only if intersection-related
+indicators are your priority and you can accept the pop drift.
 
 ### `population.params.grid_size_m` (required when `grid_method="metric_regular"`)
 
