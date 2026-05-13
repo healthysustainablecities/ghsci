@@ -201,6 +201,25 @@ class NetworkLoaderParams(BaseModel):
 
     Only meaningful when ``pbf_reader="overpass"``."""
 
+    region_buffer_m: float | None = None
+    """Distance in metres to buffer the region polygon before passing
+    it to the reader (``pyrosm`` or ``ox.graph_from_polygon``). The
+    buffer is computed in the project's metric CRS (typically
+    EPSG:5635 / ETRS89-extended for European cities), not in
+    EPSG:4326 degrees.
+
+    Legacy GHSCI v0 sets ``study_buffer: 1600`` (1.6 km) in
+    ``configuration/templates/config.yml`` (see
+    ``_01_create_study_region.py:188`` which applies
+    ``ST_Buffer(geom, study_buffer)`` to the urban region before
+    network derivation). The 1.6 km buffer captures network nodes
+    just outside the urban polygon that pedestrians might walk
+    through to reach destinations in the urban area.
+
+    ``None`` (default) uses the bare urban polygon — matches
+    pre-v2.6 behavior, no legacy parity.
+    """
+
     network_walk_excludes: list[str] | None = None
     """Override pyrosm's default ``walking`` exclude list (the
     highway tag values pyrosm drops from a "walking" network).
@@ -367,6 +386,28 @@ class NetworkLoader:
 
         region_result: LoaderRunResult = upstreams["region"]
         region_polygon = self._region_polygon(region_result, params.region_record_ref)
+
+        if params.region_buffer_m is not None and params.region_buffer_m > 0:
+            # Legacy GHSCI v0 parity: buffer the urban polygon by
+            # ``study_buffer`` metres (default 1600 m) in the project's
+            # metric CRS before passing to the network reader. See
+            # _01_create_study_region.py:188 in legacy.
+            from pyproj import Transformer
+            from shapely.ops import transform as _shp_transform
+
+            to_metric = Transformer.from_crs(
+                "EPSG:4326", params.target_crs, always_xy=True
+            ).transform
+            to_geo = Transformer.from_crs(
+                params.target_crs, "EPSG:4326", always_xy=True
+            ).transform
+            poly_metric = _shp_transform(
+                lambda x, y, z=None: to_metric(x, y), region_polygon
+            )
+            poly_buf_metric = poly_metric.buffer(float(params.region_buffer_m))
+            region_polygon = _shp_transform(
+                lambda x, y, z=None: to_geo(x, y), poly_buf_metric
+            )
 
         graph = self._build_graph(
             pbf_path=pbf_path,
