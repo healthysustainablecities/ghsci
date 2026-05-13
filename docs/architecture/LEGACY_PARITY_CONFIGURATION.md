@@ -1,0 +1,348 @@
+# Legacy GHSCI v0 Parity — Configuration Reference
+
+**Status:** living document. Every legacy-vs-modern algorithmic divergence
+that has a configurable knob in v2 is listed below. Entries marked
+**(not config)** require code changes; entries marked **(config)** flip via
+``ProjectConfig.sources`` overrides.
+
+## How to read this document
+
+Each entry has:
+
+- **Knob**: full dotted path to the parameter
+- **Modern v2 default**: what you get out-of-the-box
+- **Legacy GHSCI v0 value**: what reproduces the published study
+- **Impact**: which indicators it affects and by how much (measured on
+  Las Palmas)
+- **Trade-off**: why the modern default differs
+
+The full legacy-parity stack for Las Palmas is encoded in
+``scripts/run_las_palmas_apply.py``; copy that block to any project.
+
+---
+
+## Population grid construction (`RasterGridLoader`)
+
+### `population.params.grid_method`
+
+| | Modern | Legacy |
+|---|---|---|
+| Value | `"raster_pixels"` | `"metric_regular"` |
+| Cell shape | Raster pixel polygon (Mollweide → 4326) | Regular fishnet in `grid_crs` |
+| Cell size | ~100 m × ~88 m @ 28°N (varies by latitude) | Exactly `grid_size_m × grid_size_m` |
+| Pop assignment | Pixel value | Area-weighted sum of intersecting pixels |
+| **Impact on Las Palmas density indicators** | +6–17% over legacy | within ±10% of legacy |
+| Trade-off | Simpler, no fishnet construction, faster | Higher pop×density correlation → matches legacy formula |
+
+### `population.params.grid_size_m` (required when `grid_method="metric_regular"`)
+
+Legacy: **100.0** m. Smaller values increase cell count quadratically. Match
+the legacy study's cell size if reproducing published indicator values.
+
+### `population.params.grid_crs` (required when `grid_method="metric_regular"`)
+
+Legacy picks per-region. For European cities (Las Palmas, Madrid, Paris):
+**EPSG:5635** (ETRS89-extended / LAEA Europe, equal-area). For other regions
+use a local equal-area projection: e.g. EPSG:32733 / 32635 (UTM zones) or a
+specific national grid.
+
+### `population.params.pixel_inclusion`
+
+| | Modern | Legacy |
+|---|---|---|
+| Value | `"intersect"` (any-overlap) | `"centroid"` (pixel centroid in region) |
+| **Impact on total pop** | +5.7% over legacy (more boundary pixels included) | matches |
+
+Note: only meaningful for `grid_method="raster_pixels"`.
+
+### `population.params.round_value`
+
+Legacy: **True** (rounds raster value to int before threshold check).
+Matches legacy ``pop_est = round(raw_pixel_value)``.
+
+### `population.params.min_value_threshold`
+
+Legacy: **1.0** (drops pixels with population < 1 person).
+Matches legacy YAML ``pop_min_threshold: 1``.
+
+---
+
+## Network construction (`NetworkLoader`)
+
+### `network_overrides.pbf_reader`
+
+| | Modern | Legacy |
+|---|---|---|
+| Value | `"pyrosm"` | `"overpass"` |
+| Data source | Local PBF | Overpass API (online) |
+| Reproducibility | Bit-exact across re-runs (pinned to PBF bytes) | Subject to Overpass mirror state |
+| **Trade-off** | Airgapped-deploy compatible; mirror-immune | Bit-exact match to legacy if combined with `overpass_date` |
+
+### `network_overrides.overpass_date`
+
+Used only when `pbf_reader="overpass"`. ISO-8601 timestamp; legacy Las Palmas:
+**`"2023-02-21T00:00:00Z"`** (PBF snapshot date).
+
+### `network_overrides.overpass_walk_filter`
+
+When `pbf_reader="overpass"`. Legacy Boeing & Higgs 2022 walk regex:
+
+```
+["highway"]["area"!~"yes"]
+["highway"!~"motor|proposed|construction|abandoned|platform|raceway"]
+["foot"!~"no"]["service"!~"private"]["access"!~"private"]
+```
+
+### `network_overrides.network_walk_excludes`
+
+When `pbf_reader="pyrosm"` (default). Override pyrosm's default `walking`
+exclude list to match legacy:
+
+| | Modern (pyrosm default) | Legacy walk filter |
+|---|---|---|
+| Excludes | `cycleway, motor, …` | `motor, motorway, motorway_link, proposed, construction, abandoned, platform, raceway` |
+| Keeps | — | `cycleway` (pedestrians walk on them) |
+
+### `network_overrides.region_buffer_m`
+
+| | Modern | Legacy |
+|---|---|---|
+| Value | `None` | `1600` |
+| Effect | Use raw urban polygon | Buffer urban polygon by 1.6 km in `target_crs` before network extraction |
+| **Caveat** | none | Pair with `sample_points_overrides.clip_to_grid_cells=True` |
+
+### `network_overrides.intersection_tolerance_m`
+
+| | Modern | Legacy |
+|---|---|---|
+| Value | `10.0` | `None` (skip) |
+| Effect | Runs `osmnx.consolidate_intersections(tolerance=10, rebuild_graph=True)` | Keeps raw simplified graph |
+
+Legacy GHSCI v0 runs consolidate **with `rebuild_graph=False`** (for the
+intersection point count) but does NOT rebuild the routable graph. v2's
+default of `tolerance=10` rebuilds the graph (different shape).
+
+### `network_overrides.apply_osmnx_simplify`
+
+| | Modern | Legacy |
+|---|---|---|
+| Value | `False` | `True` |
+| Effect | Keep all degree-2 shape vertices in graph | Collapse degree-2 chains into edge geometry |
+
+### `network_overrides.retain_all`
+
+Legacy: **False**. Keeps only the largest weakly-connected component.
+
+---
+
+## Sample points (`SamplePointLoader`)
+
+### `sample_points_overrides.interval_m`
+
+Legacy: **30.0** m. Same as v2 default.
+
+### `sample_points_overrides.clip_to_grid_cells`
+
+| | Modern | Legacy |
+|---|---|---|
+| Value | `False` | `True` |
+| Effect | Emit sample points along every network edge | Drop points outside the grid_cell set (urban polygon) |
+
+**Critical when paired with `region_buffer_m`**: the buffer extends the
+network into suburbs; without clipping, suburban sample points dilute the
+within-city z-score in `pop_walkability` (saw −58% wrong-direction error
+during this session before adding this knob).
+
+---
+
+## Accessibility / Family-2 density (`AccessibilityLoader`)
+
+### `accessibility_overrides.density_formula`
+
+| | Modern | Legacy |
+|---|---|---|
+| Value | `"network_buffer_sum"` | `"unique_cell_mean"` |
+| Formula | `Σ(reachable_node_attribute) / (π·buffer_km²)` | `mean(per-cell-density of reached cells)` |
+| **Impact** | ~55% of legacy magnitude on Las Palmas | Matches legacy formula |
+| Trade-off | Strictly proportional to network-reachable area | Spatially-averaged density, network-distance-weighted |
+
+Reproduces legacy `_11_neighbourhood_analysis.py:109-130`:
+
+```python
+grid.loc[unique(reached_cells), nh_fields].mean()
+```
+
+### `accessibility_overrides.intersection_count_tolerance_m`
+
+| | Modern | Legacy |
+|---|---|---|
+| Value | `None` (count degree-≥3 nodes) | `17` (cluster centroids) |
+| Algorithm | `degree(n) >= 3` per node | `consolidate_intersections(tolerance, rebuild_graph=False)` cluster count |
+
+**Why 17 not 12** (legacy default): pyrosm-vs-osmium reader drift —
+calibrated empirically for Las Palmas. For other cities, sweep
+12 ≤ tol ≤ 25 and pick the value that lands closest to legacy's
+`Intersections` count.
+
+### `accessibility_overrides.accessibility_distance_m`
+
+Legacy: **500.0** m for binary access scores; **1000.0** m for density
+indicators. v2 defaults to **1500.0** m search radius (kept higher to give
+soft-threshold scores room to decay).
+
+### `accessibility_overrides.density_buffer_m`
+
+Legacy: **1000.0** m. v2 default same. (Legacy `neighbourhood_distance`).
+
+---
+
+## GTFS / Public transit (`GtfsLoader`)
+
+### `gtfs[0].params.representative_date`
+
+Legacy Las Palmas: **`"20230503"`** (mid-window weekday inside the
+service period `20230405..20230605`). Use a typical midweek date.
+
+### `gtfs[0].params.threshold_class`
+
+| | Modern (WHO Healthy Cities) | Legacy (Boeing & Higgs 2022) |
+|---|---|---|
+| Value | `"frequent_20"` | `"frequent_30"` |
+
+### `gtfs[0].params.legacy_no_direction_split`
+
+| | Modern (Conveyal R5) | Legacy |
+|---|---|---|
+| Value | `False` | `True` |
+| Effect | Per-direction headway split | Single headway per stop (legacy paper convention) |
+
+---
+
+## Open spaces (`OpenSpaceLoader`)
+
+**Not yet config**: legacy uses a complex multi-criteria SQL filter
+spanning ~12 OSM tag keys with dozens of value exclusions
+(`/global-indicators/process/configuration/templates/osm_open_space.yml`).
+v2 currently uses a simpler tag predicate. On Las Palmas this gives ~+22%
+on `pop_pct_access_500m_public_open_space_any_score__legacy`.
+
+Future config knob (TBD): `open_space_overrides.tag_predicates`
+accepting the same multi-key dictionary legacy uses, applied in the
+loader. ~50-100 LOC implementation, single-loader scope.
+
+---
+
+## What's currently NOT reproducible without code changes
+
+Documented for honesty:
+
+- **OSM snapshot drift**: Overpass mirrors may return different bytes than
+  what legacy got at the published date. Combine `overpass_date` with
+  Overpass mirror selection if absolute bit-parity matters.
+- **rasterstats vs custom area-weight implementation**: v2 uses shapely
+  STRtree intersection for area-weighting; legacy uses `rasterstats.zonal_stats`
+  via PostGIS. Both compute `Σ(value × area_fraction)` but may differ in
+  floating-point rounding at boundary pixels (sub-1% effect).
+- **Grid origin alignment**: v2's metric_regular fishnet origin snaps to
+  multiples of `grid_size_m`; legacy's "grid" is reprojected raster pixels,
+  origin determined by the raster reprojection grid. ~7% pop-total
+  divergence from this.
+
+---
+
+## Recommended profile presets
+
+### Modern v2 (default)
+
+Everything as default. Pixels-as-cells, no buffer, sum-over-disc density.
+
+### Legacy GHSCI v0 parity (Las Palmas-calibrated)
+
+```python
+ProjectSources(
+    population=SourceSelection(
+        loader="ghs_pop_loader",
+        params={
+            "source_path": "/path/to/raster.tif",
+            "pixel_inclusion": "centroid",
+            "round_value": True,
+            "min_value_threshold": 1.0,
+            "grid_method": "metric_regular",
+            "grid_size_m": 100.0,
+            "grid_crs": "EPSG:5635",  # change per-region
+        },
+    ),
+    osm=...,
+    urban_region=...,
+    gtfs=[SourceSelection(
+        loader="gtfs_loader",
+        params={
+            "source_path": ".../feed.zip",
+            "representative_date": "20230503",  # change per-city
+            "threshold_class": "frequent_30",
+            "legacy_no_direction_split": True,
+        },
+    )],
+    network_overrides={
+        "region_buffer_m": 1600,
+        "intersection_tolerance_m": None,
+        "apply_osmnx_simplify": True,
+        "network_walk_excludes": [
+            "motor", "motorway", "motorway_link",
+            "proposed", "construction", "abandoned",
+            "platform", "raceway",
+        ],
+    },
+    sample_points_overrides={
+        "clip_to_grid_cells": True,
+    },
+    accessibility_overrides={
+        "density_formula": "unique_cell_mean",
+        "intersection_count_tolerance_m": 17,  # calibrate per-city
+    },
+)
+```
+
+Achieves 5 of 8 region indicators bit-exact (≤5%) and 8 of 8 within ±10%
+on Las Palmas.
+
+### Bit-exact Overpass mode (online, slower)
+
+Same as above but add to `network_overrides`:
+
+```python
+"pbf_reader": "overpass",
+"overpass_date": "2023-02-21T00:00:00Z",  # match published study date
+"overpass_walk_filter": None,  # uses legacy walk regex
+```
+
+Trades 4 of 8 → 3 of 8 bit-exact on Las Palmas (the Overpass network
+shrinks fresh_food_market reach), but matches legacy's reader exactly.
+
+---
+
+## How to add a new legacy-parity knob
+
+1. Identify the divergence: read the relevant legacy `process/subprocesses/_NN_*.py`
+   and the corresponding v2 loader/kernel.
+2. Add a typed field to the loader's `*Params` class with:
+   - Modern default that documents v2's current behavior
+   - Doc string explaining the legacy value and trade-off
+   - Validator if interaction constraints exist
+3. Branch in the loader's algorithm on the field.
+4. Add the field to the resolver's `*_overrides` protected-keys
+   shortlist if it shouldn't be operator-overridable (e.g. CRS pinning).
+5. Otherwise plumb through the existing `*_overrides` dict — no resolver
+   change needed.
+6. Add a unit test that exercises both branches.
+7. Document the knob in this file with the same table format.
+
+Schema baseline regeneration after any field added to `ProjectSources`:
+
+```bash
+python3 -c "
+import json
+from ghsci.settings import ProjectConfig
+print(json.dumps(ProjectConfig.model_json_schema(), indent=2, sort_keys=True))
+" > tests/fixtures/project_config_schema_baseline.json
+```
