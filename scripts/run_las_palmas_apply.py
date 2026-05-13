@@ -171,6 +171,15 @@ def main() -> None:
                         "pixel_inclusion": "centroid",
                         "round_value": True,
                         "min_value_threshold": 1.0,
+                        # Legacy GHSCI v0 grid construction: build a
+                        # regular 100m metric grid in EPSG:5635 and
+                        # area-weight raster pixels into it. Tightens
+                        # corr(cell_pop, cell_density) → closer
+                        # pop_nh_* values vs legacy.
+                        # Comment out to use modern raster-pixel grid.
+                        "grid_method": "metric_regular",
+                        "grid_size_m": 100.0,
+                        "grid_crs": "EPSG:5635",
                     },
                 ),
                 urban_region=SourceSelection(

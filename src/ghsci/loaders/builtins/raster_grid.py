@@ -148,6 +148,48 @@ class RasterGridLoaderParams(BaseModel):
     ``pop_est = round(raw_pixel_value)`` convention before the
     threshold filter)."""
 
+    grid_method: Literal["raster_pixels", "metric_regular"] = "raster_pixels"
+    """Grid construction strategy. Selects how grid_cell features are
+    derived from the raster.
+
+    ``"raster_pixels"`` (default, modern v2): each raster pixel is one
+    ``grid_cell``. Cells inherit the raster's native tessellation —
+    typically ~100 m × ~88 m at 28° latitude for GHS-POP in
+    EPSG:54009 (World Mollweide). Architecturally simpler: one read
+    pass over the raster, no separate grid construction. Documented
+    in CLAUDE.md as the canonical v2 choice.
+
+    ``"metric_regular"`` (legacy GHSCI v0 parity): build a regular
+    ``grid_size_m × grid_size_m`` fishnet over the urban polygon in
+    the project's metric CRS, then assign population to each cell by
+    **area-weighted** sum of intersecting raster pixels. Reproduces
+    legacy ``_01_create_study_region.py``'s 100 m grid + legacy
+    ``_05_compile_grid.py``'s area-weighted population assignment.
+
+    When to pick which:
+
+    - ``"raster_pixels"`` — modern, faster, fewer moving parts;
+      density indicators land ~6–17 % over legacy due to the tighter
+      pop × density correlation that legacy's metric grid produces.
+    - ``"metric_regular"`` — legacy parity for population-weighted
+      indicators (``pop_nh_*``, ``pop_walkability``). Requires
+      ``grid_size_m`` and ``grid_crs`` to be set.
+    """
+
+    grid_size_m: float | None = None
+    """Cell size in metres, used only when
+    ``grid_method="metric_regular"``. Legacy GHSCI v0 default is
+    100 m. Reducing increases cell count (and runtime); 100 m matches
+    the legacy 25-city study's reported counts."""
+
+    grid_crs: str | None = None
+    """Metric CRS the fishnet grid is constructed in, used only when
+    ``grid_method="metric_regular"``. Should be an equal-area or
+    near-equal-area projection appropriate for the project's region.
+    Legacy GHSCI v0 picks per-region (e.g. EPSG:5635 for European
+    cities). When unset in ``"metric_regular"`` mode, the loader
+    falls back to the project's ``ProjectConfig.metric_crs``."""
+
     validate_as_cog: bool = True
     """When ``True`` (default), validate the source raster is a
     well-formed Cloud-Optimized GeoTIFF (COG) before reading
@@ -182,6 +224,20 @@ class RasterGridLoaderParams(BaseModel):
                 "pixel_inclusion='intersect' (centroid mode is binary "
                 "in/out by definition)."
             )
+        if self.grid_method == "metric_regular":
+            if self.grid_size_m is None or self.grid_size_m <= 0:
+                raise ValueError(
+                    "grid_method='metric_regular' requires grid_size_m "
+                    f"to be a positive float; got {self.grid_size_m!r}. "
+                    "Legacy GHSCI v0 default is 100 m."
+                )
+            if self.grid_crs is None:
+                raise ValueError(
+                    "grid_method='metric_regular' requires grid_crs "
+                    "to be set explicitly (an equal-area metric CRS "
+                    "appropriate for the project region; e.g. "
+                    "'EPSG:5635' for European cities)."
+                )
         return self
 
 
@@ -281,9 +337,14 @@ class RasterGridLoader:
         )
         region_id: FeatureId = region_feature.id
 
-        cells, observations, relationships = self._iterate_pixels(
-            ctx, params, region_polygon_4326, feature_type_id, region_id
-        )
+        if params.grid_method == "metric_regular":
+            cells, observations, relationships = self._emit_metric_regular_grid(
+                ctx, params, region_polygon_4326, feature_type_id, region_id
+            )
+        else:
+            cells, observations, relationships = self._iterate_pixels(
+                ctx, params, region_polygon_4326, feature_type_id, region_id
+            )
         return CuratedWriteBatch(
             features=cells,
             observations=observations,
@@ -324,6 +385,253 @@ class RasterGridLoader:
             "Set RasterGridLoaderParams.region_record_ref to match the "
             "upstream region's source_record_ref."
         )
+
+    def _emit_metric_regular_grid(
+        self,
+        ctx: LoaderContext,
+        params: RasterGridLoaderParams,
+        region_polygon_4326: Any,
+        feature_type_id: FeatureTypeId,
+        region_id: FeatureId,
+    ) -> tuple[list[FeatureWrite], list[ObservationWrite], list[RelationshipWrite]]:
+        """Legacy-parity grid construction (metric_regular method).
+
+        Build a regular ``grid_size_m × grid_size_m`` fishnet over the
+        urban polygon in ``params.grid_crs``; for each cell, compute
+        an **area-weighted** sum of raster pixels that intersect it;
+        emit one ``grid_cell`` per fishnet cell + one observation
+        carrying the area-weighted ``attribute_key`` value.
+
+        Mirrors legacy GHSCI v0:
+
+        1. ``_01_create_study_region.py`` builds the 100 m metric
+           grid via ``ST_Buffer`` + grid generation in PostGIS.
+        2. ``_05_compile_grid.py`` calls
+           ``zonal_stats(grid_cells, raster, stats='sum')`` (which
+           handles the area-weighting automatically via rasterstats'
+           ``all_touched=False`` default).
+
+        v2 replicates this without rasterstats by:
+
+        - Building the fishnet as shapely boxes in ``params.grid_crs``
+        - Reading the raster once over the bounded window
+        - For each cell, intersecting with all overlapping pixel
+          polygons in the raster's CRS; pop contribution =
+          ``pixel_value × (intersection_area / pixel_area)``
+        - Summing contributions per cell
+
+        Architectural trade-off vs ``raster_pixels``: this method
+        emits cells aligned to a stable metric grid rather than to
+        the raster's native (Mollweide-distorted) pixel layout. The
+        result is a tighter ``corr(cell_pop, cell_density)`` for
+        downstream Family-2 density indicators (see parity report
+        2026-05-12 §3 / §6 for the trade-off rationale).
+        """
+        import math
+
+        import pyproj
+        import rasterio
+        import shapely.ops as sops
+        from rasterio.windows import from_bounds
+
+        cells: list[FeatureWrite] = []
+        observations: list[ObservationWrite] = []
+        relationships: list[RelationshipWrite] = []
+
+        # ---- Step 1: build the fishnet in params.grid_crs --------
+        to_metric = pyproj.Transformer.from_crs(
+            "EPSG:4326", params.grid_crs, always_xy=True
+        ).transform
+        to_4326 = pyproj.Transformer.from_crs(
+            params.grid_crs, "EPSG:4326", always_xy=True
+        ).transform
+        region_metric = sops.transform(to_metric, region_polygon_4326)
+        min_x, min_y, max_x, max_y = region_metric.bounds
+        gsize = float(params.grid_size_m)
+        # Snap origin to multiples of gsize so re-applies produce
+        # deterministic cell ids (legacy uses ST_SnapToGrid).
+        min_x = math.floor(min_x / gsize) * gsize
+        min_y = math.floor(min_y / gsize) * gsize
+        n_cols = int(math.ceil((max_x - min_x) / gsize))
+        n_rows = int(math.ceil((max_y - min_y) / gsize))
+
+        # Pre-build candidate cells whose bbox intersects the region.
+        candidate_cells: list[tuple[int, int, Any]] = []  # (col, row, cell_metric)
+        for row in range(n_rows):
+            for col in range(n_cols):
+                cx0 = min_x + col * gsize
+                cx1 = cx0 + gsize
+                cy0 = min_y + row * gsize
+                cy1 = cy0 + gsize
+                cell_metric = shapely.geometry.box(cx0, cy0, cx1, cy1)
+                # Cheap pre-filter: bbox overlap; precise intersect
+                # check below before emission.
+                if cell_metric.intersects(region_metric):
+                    candidate_cells.append((col, row, cell_metric))
+
+        if not candidate_cells:
+            return cells, observations, relationships
+
+        # ---- Step 2: read raster + build pixel-area index -------
+        with rasterio.open(params.source_path) as src:
+            if not 1 <= params.band <= src.count:
+                raise ValueError(
+                    f"RasterGridLoader: band={params.band} is out of range "
+                    f"for {params.source_path!r} (band_count={src.count})."
+                )
+            nodata = params.nodata if params.nodata is not None else src.nodata
+            raster_crs = str(src.crs)
+
+            to_raster = pyproj.Transformer.from_crs(
+                "EPSG:4326", raster_crs, always_xy=True
+            ).transform
+            metric_to_raster = pyproj.Transformer.from_crs(
+                params.grid_crs, raster_crs, always_xy=True
+            ).transform
+            region_in_raster = sops.transform(to_raster, region_polygon_4326)
+            try:
+                window = from_bounds(*region_in_raster.bounds, transform=src.transform)
+            except Exception as exc:
+                raise ValueError(
+                    f"RasterGridLoader: region bounds don't intersect raster "
+                    f"{params.source_path!r}."
+                ) from exc
+            window = window.round_offsets().round_lengths()
+            band_data = src.read(params.band, window=window, masked=False)
+            window_transform = src.window_transform(window)
+            px_size_x = abs(window_transform.a)
+            px_size_y = abs(window_transform.e)
+            origin_x = window_transform.c
+            origin_y = window_transform.f
+            row_off = int(window.row_off)
+            col_off = int(window.col_off)
+            pixel_area = px_size_x * px_size_y
+
+            # Per-cell area-weighted accumulation.
+            from shapely.strtree import STRtree
+
+            # Build pixel-polygon list once (in raster CRS) for STRtree.
+            pixel_polys: list[Any] = []
+            pixel_values: list[float] = []
+            for r in range(band_data.shape[0]):
+                for c in range(band_data.shape[1]):
+                    raw = float(band_data[r, c])
+                    if math.isnan(raw):
+                        continue
+                    if nodata is not None and raw == float(nodata):
+                        continue
+                    if params.round_value:
+                        raw = round(raw)
+                    if (
+                        params.min_value_threshold is not None
+                        and raw < params.min_value_threshold
+                    ):
+                        continue
+                    minx = origin_x + c * px_size_x
+                    maxx = minx + px_size_x
+                    maxy = origin_y - r * px_size_y
+                    miny = maxy - px_size_y
+                    pixel_polys.append(shapely.geometry.box(minx, miny, maxx, maxy))
+                    pixel_values.append(raw)
+
+            if not pixel_polys:
+                return cells, observations, relationships
+
+            pixel_tree = STRtree(pixel_polys)
+
+            # ---- Step 3: per-cell area-weighted sum + emit -----
+            for col, row, cell_metric in candidate_cells:
+                # Project the cell into raster CRS for intersection
+                # with raster pixels.
+                cell_raster = sops.transform(metric_to_raster, cell_metric)
+                if not region_in_raster.intersects(cell_raster):
+                    continue
+                # Clip cell to region (we don't want to count area
+                # outside the urban polygon).
+                cell_clipped_raster = cell_raster.intersection(region_in_raster)
+                if cell_clipped_raster.is_empty:
+                    continue
+                candidate_idxs = pixel_tree.query(
+                    cell_clipped_raster, predicate="intersects"
+                )
+                if len(candidate_idxs) == 0:
+                    continue
+                pop_sum = 0.0
+                for ci in candidate_idxs:
+                    pix = pixel_polys[int(ci)]
+                    inter = pix.intersection(cell_clipped_raster)
+                    if inter.is_empty or pixel_area == 0:
+                        continue
+                    pop_sum += pixel_values[int(ci)] * (inter.area / pixel_area)
+                if (
+                    params.min_value_threshold is not None
+                    and pop_sum < params.min_value_threshold
+                ):
+                    continue
+
+                # Build the storage-shape cell (geometry in EPSG:4326).
+                cell_4326 = sops.transform(to_4326, cell_metric)
+                record_ref = f"mr_{row + row_off}_{col + col_off}"
+                cell_id = FeatureId(
+                    uuid5(
+                        NAMESPACE_DNS,
+                        f"ghsci.feature|{feature_type_id}|{ctx.source_id}|{record_ref}",
+                    )
+                )
+                # Geodesic area in km² for downstream density
+                # indicators (see Slice 5).
+                area_km2 = (
+                    abs(float(_GEOD.geometry_area_perimeter(cell_4326)[0]))
+                    / 1_000_000.0
+                )
+                cells.append(
+                    FeatureWrite(
+                        id=cell_id,
+                        feature_type_id=feature_type_id,
+                        type_slug="grid_cell",
+                        source_id=ctx.source_id,
+                        ingestion_run_id=ctx.ingestion_run_id,
+                        geometry_wkb_hex=shapely.wkb.dumps(cell_4326).hex().upper(),
+                        source_record_ref=record_ref,
+                        attributes_json={
+                            "row": row,
+                            "col": col,
+                            "area_km2": area_km2,
+                            "grid_method": "metric_regular",
+                            "grid_size_m": gsize,
+                        },
+                        valid_from=ctx.started_at,
+                    )
+                )
+                observations.append(
+                    ObservationWrite(
+                        feature_id=cell_id,
+                        source_id=ctx.source_id,
+                        ingestion_run_id=ctx.ingestion_run_id,
+                        attribute_key=params.attribute_key,
+                        value_type="numeric",
+                        value_numeric=pop_sum,
+                        unit=params.unit,
+                        valid_from=ctx.started_at,
+                        lineage_json={
+                            "source_raster_path": params.source_path,
+                            "band": params.band,
+                            "grid_method": "metric_regular",
+                            "grid_size_m": gsize,
+                            "grid_crs": params.grid_crs,
+                        },
+                    )
+                )
+                relationships.append(
+                    RelationshipWrite(
+                        parent_feature_id=region_id,
+                        child_feature_id=cell_id,
+                        relationship_kind="spatial_containment",
+                        derived_from_ingestion_run_id=ctx.ingestion_run_id,
+                        valid_from=ctx.started_at,
+                    )
+                )
+        return cells, observations, relationships
 
     def _iterate_pixels(
         self,
