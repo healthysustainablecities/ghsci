@@ -257,6 +257,19 @@ def main() -> None:
                     # a smaller network than the legacy reference
                     # (legacy likely used a buffered region polygon
                     # we don't reproduce here).
+                    # Legacy GHSCI v0 buffers the urban polygon by
+                    # study_buffer=1600m (in the project's metric CRS)
+                    # before extracting the network. Captures network
+                    # nodes just outside the urban polygon that
+                    # pedestrians might walk through. Commented out
+                    # for Las Palmas because v2 uses this same polygon
+                    # for SamplePointLoader's extent — buffering then
+                    # adds suburban sample points that distort the
+                    # within-city z-score in pop_walkability. Legacy
+                    # buffers ONLY the network extent (for reachability),
+                    # not the sample-point extent; v2's loader chain
+                    # doesn't yet support that separation.
+                    # "region_buffer_m": 1600,
                     "intersection_tolerance_m": None,
                     # Legacy GHSCI v0 also runs osmnx.simplify_graph,
                     # which collapses degree-2 shape-vertex nodes into
