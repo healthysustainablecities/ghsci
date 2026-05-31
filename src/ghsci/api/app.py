@@ -38,8 +38,12 @@ from ghsci.api.errors import (
     validation_handler,
     yaml_parse_error_handler,
 )
-from ghsci.api.idempotency import IdempotencyError
-from ghsci.api.middleware import RequestContextMiddleware, SecurityHeadersMiddleware
+from ghsci.api.idempotency import IdempotencyError, IdempotencyStore
+from ghsci.api.middleware import (
+    BodySizeLimitMiddleware,
+    RequestContextMiddleware,
+    SecurityHeadersMiddleware,
+)
 from ghsci.api.pagination import (
     InvalidCursorError,
     UnsupportedCursorVersionError,
@@ -93,11 +97,15 @@ _EXPOSE_HEADERS = [
 ]
 
 
+_DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024  # matches ServerSettings default (10 MB)
+
+
 def create_app(
     backend: Any,
     *,
     cors: CorsSettings | None = None,
     reconcile_at_startup: bool = True,
+    max_body_bytes: int = _DEFAULT_MAX_BODY_BYTES,
 ) -> FastAPI:
     """Build the FastAPI app over an already-opened backend.
 
@@ -124,6 +132,11 @@ def create_app(
     # I/O). create_app_from_deployment overwrites with a
     # FileLineageEmitter pointed at DeploymentConfig.lineage.file_path.
     app.state.lineage_emitter = InMemoryLineageEmitter()
+    # Eagerly construct the idempotency store so concurrent first-use
+    # requests can't each lazily create a separate instance (the later
+    # write would clobber the first's in-flight reservation, defeating the
+    # duplicate-request guard). get_store() then only reads it.
+    app.state.idempotency_store = IdempotencyStore()
     # Reconciliation pass per 12_ORCHESTRATION.md "Failure
     # propagation" + 02_DATABASE_ARCHITECTURE.md "Cross-DB references
     # and transaction policy". Marks runs/tasks left in non-terminal
@@ -157,8 +170,11 @@ def create_app(
     #   2. SecurityHeadersMiddleware (adds HSTS, CSP, etc.)
     #   3. CORSMiddleware (handles preflight + emits CORS headers)
     cors_settings = cors if cors is not None else _DEFAULT_CORS
+    # Outermost (added last): reject oversized bodies before any handler
+    # reads them.
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(BodySizeLimitMiddleware, max_body_bytes=max_body_bytes)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_settings.allow_origins,
@@ -248,6 +264,7 @@ def create_app_from_deployment(
         backend,
         cors=cors_settings,
         reconcile_at_startup=deployment.executor.reconcile_orphaned_at_startup,
+        max_body_bytes=deployment.server.body_size_limit_mb * 1024 * 1024,
     )
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment

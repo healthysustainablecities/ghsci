@@ -26,6 +26,9 @@ from starlette.types import ASGIApp
 # 00-<32 hex>-<16 hex>-<2 hex>. Per W3C Trace Context.
 _TRACEPARENT_RE = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
 
+# Accepted client-supplied X-Request-ID: bounded length, header-safe charset.
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+
 
 def _new_traceparent() -> str:
     trace_id = secrets.token_hex(16)
@@ -54,7 +57,16 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         else:
             traceparent = _new_traceparent()
 
-        request_id = request.headers.get("x-request-id") or str(uuid4())
+        # Only honor a client-supplied X-Request-ID when it matches a safe,
+        # bounded charset — it is echoed into the response header and the RFC
+        # 9457 problem body, so an unbounded/odd value is needless surface.
+        # Otherwise mint a server-side UUID.
+        client_request_id = request.headers.get("x-request-id", "")
+        request_id = (
+            client_request_id
+            if _REQUEST_ID_RE.fullmatch(client_request_id)
+            else str(uuid4())
+        )
 
         request.state.request_id = request_id
         request.state.traceparent = traceparent

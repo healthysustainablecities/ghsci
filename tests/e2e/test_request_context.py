@@ -62,3 +62,35 @@ def test_request_id_present_on_problem_json_responses(client: TestClient) -> Non
     body = response.json()
     assert body["request_id"] == response.headers["x-request-id"]
     assert body["trace_id"]
+
+
+# ---- F21: body-size limit guard ------------------------------------------
+
+
+def test_oversized_body_rejected_with_413() -> None:
+    """A request whose Content-Length exceeds the configured limit is
+    rejected up front with an RFC 9457 413, before any handler reads it."""
+    app = create_app(MemoryBackend(), max_body_bytes=1024)
+    small_client = TestClient(app)
+    # 2 KB body > 1 KB limit.
+    resp = small_client.post(
+        "/api/v1/config/validate",
+        content=b"x" * 2048,
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code == 413
+    assert resp.headers["content-type"].startswith("application/problem+json")
+    assert resp.json()["code"] == "payload_too_large"
+
+
+def test_within_limit_body_not_rejected_by_size_guard() -> None:
+    """A body under the limit passes the size guard (the endpoint may still
+    400 on content, but NOT 413)."""
+    app = create_app(MemoryBackend(), max_body_bytes=1024 * 1024)
+    ok_client = TestClient(app)
+    resp = ok_client.post(
+        "/api/v1/config/validate",
+        content=b"{}",
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code != 413

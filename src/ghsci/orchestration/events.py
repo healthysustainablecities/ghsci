@@ -95,9 +95,16 @@ class _Subscriber:
 
     __slots__ = ("loop", "queue")
 
+    # Bound the per-subscriber queue: ``publish`` never blocks (it
+    # ``put_nowait``s), so without a cap a stalled SSE consumer would grow
+    # this queue without limit across a long run. A consumer this far behind
+    # is effectively dead; the bus drops further events for it (with a
+    # warning) rather than leaking memory.
+    _MAXSIZE = 256
+
     def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
         self.loop = loop
-        self.queue: asyncio.Queue[Any] = asyncio.Queue()
+        self.queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=self._MAXSIZE)
 
 
 class OrchestrationEventBus:
@@ -146,24 +153,48 @@ class OrchestrationEventBus:
                 if not self._subs[run_id]:
                     self._subs.pop(run_id, None)
 
+    @staticmethod
+    def _safe_put(queue: asyncio.Queue[Any], item: Any, run_id: RunId) -> None:
+        """Runs on the subscriber's loop. Drops the event (with a warning)
+        when the bounded queue is full rather than raising into the loop."""
+        try:
+            queue.put_nowait(item)
+        except asyncio.QueueFull:
+            _log.warning(
+                "SSE subscriber queue full for run %s; dropping event "
+                "(consumer too slow / stalled)",
+                run_id,
+            )
+
     def publish(self, event: OrchestrationEvent) -> None:
         with self._lock:
             subs = list(self._subs.get(event.run_id, ()))
         # Drop the lock before fanout so a slow consumer can't
         # block other publishers. ``call_soon_threadsafe`` is the
         # canonical thread → loop bridge; if a loop is closed
-        # (subscriber disconnected mid-publish), ``RuntimeError``
-        # is logged and the subscriber is left for the next
-        # ``unsubscribe`` to clean up.
+        # (subscriber disconnected mid-publish), ``RuntimeError`` is
+        # raised — we drop that dead subscriber proactively rather than
+        # leaking it until the next ``unsubscribe``.
         payload = event.model_dump(mode="json")
+        dead: list[_Subscriber] = []
         for sub in subs:
             try:
-                sub.loop.call_soon_threadsafe(sub.queue.put_nowait, payload)
+                sub.loop.call_soon_threadsafe(
+                    self._safe_put, sub.queue, payload, event.run_id
+                )
             except RuntimeError:
                 _log.debug(
-                    "subscriber loop is closed; dropping event for run %s",
+                    "subscriber loop is closed; dropping subscriber for run %s",
                     event.run_id,
                 )
+                dead.append(sub)
+        if dead:
+            with self._lock:
+                current = self._subs.get(event.run_id)
+                if current is not None:
+                    self._subs[event.run_id] = [s for s in current if s not in dead]
+                    if not self._subs[event.run_id]:
+                        self._subs.pop(event.run_id, None)
 
     def request_cancel(self, run_id: RunId) -> None:
         """Idempotent: a second cancel request is a no-op."""

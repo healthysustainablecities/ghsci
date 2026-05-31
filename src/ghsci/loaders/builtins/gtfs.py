@@ -524,11 +524,13 @@ def _compute_in_window_trip_counts(
     or the indicator's per-stop trip count (Codex M9 round-2 #1).
 
     Implementation: filter stop_times to active-on-date trips, then
-    string-compare departure_time to the window. GTFS uses HH:MM:SS
-    (with possible >24h for cross-midnight trips); lexicographic
-    comparison on those zero-padded strings is order-correct
-    within a single day.
+    compare the effective time to the window as seconds-since-midnight.
+    GTFS uses HH:MM:SS (with possible >24h for cross-midnight trips);
+    comparing in seconds (not lexicographically) stays correct for both
+    >24h times and feeds that omit zero-padding ("9:30:00").
     """
+    import pandas as pd
+
     try:
         active_services = feed.get_active_services(representative_date)
     except Exception:
@@ -552,7 +554,14 @@ def _compute_in_window_trip_counts(
     # inventory on such feeds. ``compute_stop_stats`` already does
     # the right thing internally; this helper must match.
     effective_time = st["departure_time"].fillna(st["arrival_time"])
-    in_window = st[(effective_time >= time_start) & (effective_time < time_end)]
+    # Compare as seconds-since-midnight rather than as strings: a feed with
+    # non-zero-padded times ("9:30:00") sorts lexicographically wrong against
+    # a padded window bound ("10:00:00"). ``pd.to_timedelta`` also handles
+    # GTFS >24h times ("25:00:00").
+    eff_secs = pd.to_timedelta(effective_time, errors="coerce").dt.total_seconds()
+    start_secs = pd.to_timedelta(time_start).total_seconds()
+    end_secs = pd.to_timedelta(time_end).total_seconds()
+    in_window = st[(eff_secs >= start_secs) & (eff_secs < end_secs)]
     if in_window.empty:
         return {}
     counts = in_window.groupby("stop_id").size()

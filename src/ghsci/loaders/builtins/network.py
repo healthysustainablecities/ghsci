@@ -875,21 +875,28 @@ class NetworkLoader:
         )
         custom_filter = walk_filter or legacy_walk_filter
 
-        if overpass_date is not None:
-            # Pin the Overpass query to a historical snapshot.
-            # Translates to overpass_settings ``[date:"..."]``. Per
-            # osmnx 2.x convention.
-            ox.settings.overpass_settings = (
-                f'[out:json][timeout:90][date:"{overpass_date}"]'
-            )
+        # ``ox.settings`` is process-global; snapshot and restore so a
+        # date-pinned query here can't bleed into later osmnx calls in the
+        # same process.
+        saved_overpass_settings = ox.settings.overpass_settings
+        try:
+            if overpass_date is not None:
+                # Pin the Overpass query to a historical snapshot.
+                # Translates to overpass_settings ``[date:"..."]``. Per
+                # osmnx 2.x convention.
+                ox.settings.overpass_settings = (
+                    f'[out:json][timeout:90][date:"{overpass_date}"]'
+                )
 
-        return ox.graph_from_polygon(
-            region_polygon,
-            custom_filter=custom_filter,
-            retain_all=retain_all,
-            network_type="walk",
-            simplify=False,
-        )
+            return ox.graph_from_polygon(
+                region_polygon,
+                custom_filter=custom_filter,
+                retain_all=retain_all,
+                network_type="walk",
+                simplify=False,
+            )
+        finally:
+            ox.settings.overpass_settings = saved_overpass_settings
 
     def _read_pbf_to_gdfs(
         self,
@@ -911,18 +918,32 @@ class NetworkLoader:
 
         # Optionally override pyrosm's built-in walking-exclude list.
         # Legacy GHSCI v0 keeps cycleway in the walk network; pyrosm's
-        # default excludes it. Reset by overwriting the global Conf
-        # entry just for this read.
+        # default excludes it. ``Conf.network_filters`` is process-global,
+        # so snapshot the prior value and restore it after the read —
+        # otherwise the override permanently changes pyrosm's filter for
+        # every later NetworkLoader run in the same process.
+        restore_walk_highway = False
+        saved_walk_highway: Any = None
         if network_walk_excludes is not None and network_type == "walking":
             from pyrosm.config import Conf as _PyrosmConf
 
+            saved_walk_highway = _PyrosmConf.network_filters.walking.get("highway")
+            restore_walk_highway = True
             _PyrosmConf.network_filters.walking["highway"] = list(network_walk_excludes)
 
-        # pyrosm's bounding_box accepts shapely geometries directly,
-        # including MultiPolygons — no compose loop needed for
-        # multi-component AOIs.
-        osm = OSM(str(pbf_path), bounding_box=region_polygon)
-        nodes_gdf, edges_gdf = osm.get_network(network_type=network_type, nodes=True)
+        try:
+            # pyrosm's bounding_box accepts shapely geometries directly,
+            # including MultiPolygons — no compose loop needed for
+            # multi-component AOIs.
+            osm = OSM(str(pbf_path), bounding_box=region_polygon)
+            nodes_gdf, edges_gdf = osm.get_network(
+                network_type=network_type, nodes=True
+            )
+        finally:
+            if restore_walk_highway:
+                from pyrosm.config import Conf as _PyrosmConf
+
+                _PyrosmConf.network_filters.walking["highway"] = saved_walk_highway
         if nodes_gdf is None or edges_gdf is None:
             raise ValueError(
                 f"NetworkLoader: pyrosm returned no network for "

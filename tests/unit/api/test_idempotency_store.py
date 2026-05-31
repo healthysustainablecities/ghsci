@@ -116,3 +116,27 @@ def test_cache_key_isolates_method_and_path() -> None:
     b = IdempotencyStore.cache_key("POST", "/cancel", "k")
     c = IdempotencyStore.cache_key("DELETE", "/apply", "k")
     assert len({a, b, c}) == 3
+
+
+# ---- F20: stale in-flight reservations are eventually evicted -------------
+
+
+@pytest.mark.unit
+def test_stale_in_flight_entry_is_evicted() -> None:
+    """A handler that dies between begin() and store()/discard() leaves an
+    in-flight reservation. It must not pin the key forever — after
+    ``stale_in_flight_s`` the next begin() reserves afresh (no 409)."""
+    from ghsci.api.idempotency import STALE_IN_FLIGHT_S
+
+    store = _store()
+    key = IdempotencyStore.cache_key("POST", "/x", "k")
+    assert store.begin(key, "bh") is None  # reserve in-flight, then "crash"
+
+    # Before the stale cutoff: still in-flight (retry blocked).
+    store.advance(STALE_IN_FLIGHT_S - 1)  # type: ignore[attr-defined]
+    with pytest.raises(IdempotencyKeyInFlight):
+        store.begin(key, "bh")
+
+    # Past the stale cutoff: the dead reservation is purged, begin() succeeds.
+    store.advance(2)  # type: ignore[attr-defined]
+    assert store.begin(key, "bh") is None
