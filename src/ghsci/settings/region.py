@@ -17,7 +17,10 @@ class RegionFromFile(_RegionBase):
     path: Path
     layer: str | None = None
     where: str | None = None
-    intersect_with_urban_centre: bool = False
+    # Urban-centre clipping is configured via the ``urban_region`` source
+    # slot (ProjectSources.urban_region), which the resolver wires through to
+    # RegionLoader.urban_clip. There is intentionally no boolean flag here:
+    # a bare flag can't carry the polygon path / layer / where the clip needs.
 
 
 class RegionFromPlace(_RegionBase):
@@ -28,7 +31,11 @@ class RegionFromPlace(_RegionBase):
 class RegionFromBounds(_RegionBase):
     kind: Literal["bounds"] = "bounds"
     bbox: tuple[float, float, float, float]
-    crs: str = "EPSG:4326"
+    # A bounds region is always interpreted in EPSG:4326 (the v1 geometry
+    # invariant): RegionLoader rejects a non-4326 bbox and the resolver never
+    # forwards a CRS for bounds. For a region in another CRS use ``kind="file"``
+    # (auto-reprojected). No ``crs`` knob here, so the user-facing model can't
+    # promise something the loader silently ignores.
 
     @model_validator(mode="after")
     def _bbox_ordered(self) -> RegionFromBounds:
