@@ -459,6 +459,70 @@ def test_resolver_passes_through_urban_clip_from_urban_region_source(
     assert "Las Palmas" in rp["urban_clip"]["where"]
 
 
+def _cfg_with_urban_region_params(
+    raster: Path, urban_params: dict[str, Any]
+) -> ProjectConfig:
+    """Minimal apply config whose ``urban_region`` source carries the given
+    (possibly invalid) clip params."""
+    from ghsci.settings import DatasetMetadata
+
+    return ProjectConfig(
+        name="test-urban-region-validation",
+        codename="test",
+        region=RegionFromBounds(bbox=(-15.6, 27.9, -15.2, 28.3)),
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="ES"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={"source_path": str(raster), "validate_as_cog": False},
+            ),
+            urban_region=SourceSelection(
+                loader="ghs_ucdb",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="x", attribution="x", license="CC-BY-4.0", citations=["x"]
+                ),
+                params=urban_params,
+            ),
+        ),
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "bad_params",
+    [
+        pytest.param({}, id="empty"),
+        pytest.param({"where": "x"}, id="missing_polygon_path"),
+        pytest.param({"path": "/p.gpkg"}, id="path_typo"),
+        pytest.param(
+            {"polygon_path": "/p.gpkg", "buffer_m": 100}, id="unknown_extra_key"
+        ),
+    ],
+)
+def test_resolver_rejects_invalid_urban_region_params(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId],
+    tmp_path: Path,
+    bad_params: dict[str, Any],
+) -> None:
+    """A configured ``urban_region`` whose params don't form a valid
+    ``UrbanClipSpec`` must FAIL, not silently skip clipping — otherwise the
+    apply succeeds with an un-clipped (wrongly larger) region, breaking the
+    legacy urban-intersection parity the slot exists to provide.
+    (Codex adversarial review of RegionLoader, finding #1.)"""
+    from ghsci.orchestration.resolver import UnresolvableConfigError
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    cfg = _cfg_with_urban_region_params(raster, bad_params)
+    with pytest.raises(UnresolvableConfigError, match="urban-clip spec"):
+        resolve_apply_args(cfg, pb)
+
+
 # ---- M10.7.1: OSM + Network chain extension ----------------------
 
 

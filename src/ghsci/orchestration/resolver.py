@@ -1193,16 +1193,33 @@ def resolve_apply_args(
             "where": project_config.region.where,
         }
 
+    # ``urban_region`` is load-bearing for legacy urban-intersection parity
+    # (Las Palmas: ~333,051 urban vs ~401,346 municipal). When it is
+    # configured its ``params`` carry ONLY the clip spec (citation/metadata
+    # live on the separate ``metadata`` field), so validate them against
+    # ``UrbanClipSpec`` and FAIL on a missing ``polygon_path`` or an unknown
+    # key (e.g. a ``path`` typo). Silently skipping — the prior behavior —
+    # emitted an un-clipped, wrongly-larger region that still "succeeded",
+    # breaking the very parity this slot exists to preserve.
     urban_region_sel = project_config.sources.urban_region
-    if urban_region_sel is not None and urban_region_sel.params:
-        urban_params = dict(urban_region_sel.params)
-        polygon_path = urban_params.pop("polygon_path", None)
-        if polygon_path is not None:
-            region_params["urban_clip"] = {
-                "polygon_path": str(polygon_path),
-                "layer": urban_params.pop("layer", None),
-                "where": urban_params.pop("where", None),
-            }
+    if urban_region_sel is not None:
+        from pydantic import ValidationError
+
+        from ghsci.loaders.builtins.region import UrbanClipSpec
+
+        try:
+            clip = UrbanClipSpec.model_validate(urban_region_sel.params)
+        except ValidationError as exc:
+            raise UnresolvableConfigError(
+                "sources.urban_region.params is not a valid urban-clip spec: "
+                "it must provide 'polygon_path' (optional 'layer' / 'where', "
+                f"no other keys). Got {urban_region_sel.params!r}."
+            ) from exc
+        region_params["urban_clip"] = {
+            "polygon_path": str(clip.polygon_path),
+            "layer": clip.layer,
+            "where": clip.where,
+        }
 
     loader_classes: list[type] = [RegionLoader, RasterGridLoader]
     sources_dict: dict[str, Any] = {
