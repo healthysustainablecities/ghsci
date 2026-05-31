@@ -619,3 +619,67 @@ def test_derive_handles_mixed_crs_metric_network_4326_grid(
         f"relationships for 16 sample points; reprojection must run "
         "before _find_container or every point is orphaned."
     )
+
+
+# ---- F6: source_record_ref stable across clip_to_grid_cells toggle -------
+
+
+@pytest.mark.unit
+def test_sample_point_ids_stable_across_clip_toggle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sample point's ``source_record_ref`` must encode its absolute
+    walk-position, not its position among *kept* points — otherwise
+    toggling ``clip_to_grid_cells`` renumbers every point after a clipped
+    one, shifting deterministic feature_ids and breaking scenario replay.
+
+    The edge starts OUTSIDE the 1km grid (y=1500) and walks in, so the
+    early points are clipped: under the old (buggy) counter the first kept
+    point would be ``..._00000000``; with the fix it keeps its true index.
+    """
+    g = nx.MultiDiGraph()
+    g.graph["crs"] = "EPSG:3857"
+    g.add_node(1, x=50, y=1500)  # outside the 0..1000 grid
+    g.add_node(2, x=50, y=0)  # inside
+    g.add_edge(1, 2, key=0)
+    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: g)
+
+    def _ctx(clip: bool) -> LoaderContext:
+        return LoaderContext(
+            project_id=ProjectId(uuid4()),
+            source_id=DataSourceId(uuid4()),
+            ingestion_run_id=IngestionRunId(uuid4()),
+            config_snapshot_id=ConfigSnapshotId(uuid4()),
+            scenario_id=None,
+            raw_dir=tmp_path / "raw",
+            standardized_dir=tmp_path / "std",
+            work_dir=tmp_path / "work",
+            params=SamplePointLoaderParams(
+                feature_type_id=str(uuid4()),
+                interval_m=30.0,
+                grid_crs="EPSG:3857",
+                clip_to_grid_cells=clip,
+            ).model_dump(),
+            started_at=datetime.now(UTC),
+        )
+
+    upstreams = {
+        "region": _make_region_upstream(),
+        "network": _make_network_upstream(g, tmp_path),
+        "raster_grid": _make_grid_upstream(num_cells=4),
+    }
+
+    noclip = SamplePointLoader().derive(_ctx(clip=False), upstreams)
+    clipped = SamplePointLoader().derive(_ctx(clip=True), upstreams)
+
+    # Map each point's geometry → its source_record_ref.
+    refs_noclip = {f.geometry_wkb_hex: f.source_record_ref for f in noclip.features}
+    refs_clip = {f.geometry_wkb_hex: f.source_record_ref for f in clipped.features}
+
+    # Clipping actually dropped some points (otherwise the test is vacuous).
+    assert len(refs_clip) < len(refs_noclip)
+    # Every kept point has the SAME ref with clipping on as off.
+    for geom, ref in refs_clip.items():
+        assert refs_noclip[geom] == ref
+    # And the kept set does NOT restart from index 0 (early points clipped).
+    assert all(not ref.endswith("_00000000") for ref in refs_clip.values())

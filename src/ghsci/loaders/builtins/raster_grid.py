@@ -570,8 +570,6 @@ class RasterGridLoader:
             px_size_y = abs(window_transform.e)
             origin_x = window_transform.c
             origin_y = window_transform.f
-            row_off = int(window.row_off)
-            col_off = int(window.col_off)
             pixel_area = px_size_x * px_size_y
 
             # Per-cell area-weighted accumulation.
@@ -638,7 +636,14 @@ class RasterGridLoader:
 
                 # Build the storage-shape cell (geometry in EPSG:4326).
                 cell_4326 = sops.transform(to_4326, cell_metric)
-                record_ref = f"mr_{row + row_off}_{col + col_off}"
+                # ``row``/``col`` are fishnet grid indices in the snapped
+                # metric grid (stable for a given region+grid_size). They must
+                # NOT be offset by the raster window's pixel offsets (a
+                # different coordinate space) — doing so made the ref shift when
+                # the source raster changed, breaking deterministic replay. The
+                # pixel-grid path (below) is the one that is legitimately
+                # raster-global.
+                record_ref = f"mr_{row}_{col}"
                 cell_id = FeatureId(
                     uuid5(
                         NAMESPACE_DNS,

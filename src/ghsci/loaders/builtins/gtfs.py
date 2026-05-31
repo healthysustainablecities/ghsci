@@ -598,7 +598,10 @@ def _interpolate_stop_times(feed: Any) -> tuple[Any, bool]:
     flag enabled)."""
     import pandas as pd
 
-    st = feed.stop_times.copy()
+    # Reset to a clean unique RangeIndex so the per-trip interpolation can be
+    # written back by label alignment without ambiguity (see the assignment at
+    # the end of this function).
+    st = feed.stop_times.copy().reset_index(drop=True)
     has_arrival_null = st["arrival_time"].isna().any()
     has_departure_null = st["departure_time"].isna().any()
     if not (has_arrival_null or has_departure_null):
@@ -624,15 +627,24 @@ def _interpolate_stop_times(feed: Any) -> tuple[Any, bool]:
     # fallbacks for each other when one is missing.
     a = a.fillna(d)
     d = d.fillna(a)
-    # Group-wise linear interpolation against stop_sequence.
-    grouped = (
+
+    # Group-wise linear interpolation, ordered by stop_sequence within each
+    # trip. ``group_keys=False`` keeps each group's original (reset) index
+    # labels, so the concatenated result aligns back to ``st`` by label — every
+    # interpolated value lands on its own stop row regardless of grouped order.
+    # (The previous ``reset_index()`` produced a fresh order-shuffled index that
+    # pandas label-aligned against ``st``, scrambling times across rows.)
+    def _interp_group(g: pd.DataFrame) -> pd.DataFrame:
+        ordered = g.sort_values("stop_sequence")
+        return ordered[["_a", "_d"]].interpolate()
+
+    filled = (
         st.assign(_a=a, _d=d)
-        .groupby("trip_id", sort=False)[["stop_sequence", "_a", "_d"]]
-        .apply(lambda g: g.set_index("stop_sequence").interpolate())
-        .reset_index()
+        .groupby("trip_id", sort=False, group_keys=False)[["stop_sequence", "_a", "_d"]]
+        .apply(_interp_group)
     )
-    st["arrival_time"] = _from_seconds(grouped["_a"])
-    st["departure_time"] = _from_seconds(grouped["_d"])
+    st["arrival_time"] = _from_seconds(filled["_a"])
+    st["departure_time"] = _from_seconds(filled["_d"])
     new_feed = feed.copy()
     new_feed.stop_times = st
     return new_feed, True

@@ -394,9 +394,11 @@ class AccessibilityExpectations(ExpectationSet):
     # 8 distance keys are the ``DESTINATION_CATEGORIES`` slugs (kept
     # in lockstep with the table above); the 2 density keys assume
     # the default ``density_buffer_m=1000`` (Family 2's catalog
-    # contract). Operators who override the buffer get an
-    # observation under a different key — schedulable feasibility
-    # then naturally excludes Family 2 from that override scenario.
+    # contract). When an operator overrides the buffer the emitted
+    # density keys carry that buffer instead, so the planner reads them
+    # from ``dynamic_observation_keys`` (below) rather than this static
+    # list — otherwise a non-default buffer silently de-schedules
+    # Family 2/3 density indicators.
     produces_observation_keys=[
         "distance_to_nearest_fresh_food_market_m",
         "distance_to_nearest_convenience_m",
@@ -413,6 +415,26 @@ class AccessibilityExpectations(ExpectationSet):
 class AccessibilityLoader:
     """Computes per-sample-point distance to nearest destination
     across 8 categories via pandana's batch shortest-path engine."""
+
+    @classmethod
+    def dynamic_observation_keys(cls, params: dict[str, Any]) -> list[str]:
+        """Per-instance density observation keys, derived from the
+        configured ``density_buffer_m``.
+
+        The density keys emitted by ``_compute_density_observations`` embed
+        the buffer distance (``population_within_<buffer>m_network_per_sqkm``
+        and the intersection-density counterpart). The static
+        ``produces_observation_keys`` only declares the 1000m default, so the
+        planner merges these (see
+        ``resolver._resolve_schedulable_indicator_slugs``) to keep Family-2/3
+        density indicators schedulable under a non-default buffer.
+        """
+        buffer_m = params.get("density_buffer_m", 1000.0)
+        b = int(buffer_m)
+        return [
+            f"population_within_{b}m_network_per_sqkm",
+            f"intersection_density_within_{b}m_network_per_sqkm",
+        ]
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
@@ -857,7 +879,7 @@ class AccessibilityLoader:
         (
             pop_per_node,
             int_flag_per_node,
-            node_to_cell,
+            node_to_cells,
             cell_pop_per_sqkm,
             cell_int_per_sqkm,
         ) = self._build_density_node_attrs(
@@ -892,12 +914,13 @@ class AccessibilityLoader:
                 # over the unique cells touched by the reach set.
                 # Reproduces ``grid.loc[unique(reached_cells), ...].mean()``
                 # from ``_11_neighbourhood_analysis.py``. Cells with no
-                # nodes inside don't appear in ``node_to_cell`` so they
+                # nodes inside don't appear in ``node_to_cells`` so they
                 # can't be reached; cells with at least one node
                 # contribute once regardless of how many nodes the
-                # walk hit.
+                # walk hit. A border node maps to every cell that covers
+                # it, so union those cell lists.
                 touched_cells = {
-                    node_to_cell[n] for n in reachable if n in node_to_cell
+                    c for n in reachable if n in node_to_cells for c in node_to_cells[n]
                 }
                 if touched_cells:
                     pop_density_val = sum(
@@ -986,8 +1009,8 @@ class AccessibilityLoader:
         equally over its internal nodes (population-preserving).
         ``int_flag_per_node`` (modern formula): 1 iff degree ≥ 3 in
         the undirected PyGraph; else 0.
-        ``node_to_cell`` (legacy formula): rx_node_idx → cell_id of
-        the cell that contains it.
+        ``node_to_cells`` (legacy formula): rx_node_idx → list of cell_ids
+        that cover it (a node on a shared border belongs to several cells).
         ``cell_pop_per_sqkm`` (legacy formula): per-cell population
         density (people / km²), computed once from RasterGridLoader's
         ``attributes_json['area_km2']`` (Slice-5 precompute).
@@ -1032,7 +1055,7 @@ class AccessibilityLoader:
                 _, snap_idxs = kdtree.query(coords, k=1)
                 for ni in np.atleast_1d(snap_idxs):
                     int_flag_per_node[int(ni)] = 1
-        node_to_cell: dict[int, Any] = {}
+        node_to_cells: dict[int, list[Any]] = {}
         cell_pop_per_sqkm: dict[Any, float] = {}
         cell_int_per_sqkm: dict[Any, float] = {}
 
@@ -1048,7 +1071,7 @@ class AccessibilityLoader:
             return (
                 pop_per_node,
                 int_flag_per_node,
-                node_to_cell,
+                node_to_cells,
                 cell_pop_per_sqkm,
                 cell_int_per_sqkm,
             )
@@ -1097,12 +1120,18 @@ class AccessibilityLoader:
             share = pop / len(in_cell_node_idxs)
             for nidx in in_cell_node_idxs:
                 pop_per_node[int(nidx)] = pop_per_node.get(int(nidx), 0.0) + share
-                node_to_cell[int(nidx)] = cell_id
+                # A node on a shared cell border is covered by every cell that
+                # contains it; record all of them (deduped) rather than letting
+                # the last cell processed win — otherwise unique_cell_mean
+                # undercounts the cells in reach at borders.
+                cells_for_node = node_to_cells.setdefault(int(nidx), [])
+                if cell_id not in cells_for_node:
+                    cells_for_node.append(cell_id)
 
         return (
             pop_per_node,
             int_flag_per_node,
-            node_to_cell,
+            node_to_cells,
             cell_pop_per_sqkm,
             cell_int_per_sqkm,
         )

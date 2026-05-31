@@ -806,3 +806,170 @@ def test_grouped_by_rejects_transitive_request(
 
     with pytest.raises(IndicatorWorkerError, match="not the direct parent"):
         worker.run_indicator("m10test_bad_transitive")
+
+
+# ---- F9: scenario-path aggregation (Family 4/5 must not crash) -----------
+
+
+def _register_scenario_aggregators() -> tuple[Any, Any, Any]:
+    """Family-4 (mean) + Family-5 (weighted_mean) style aggregators whose
+    kernels expect the worker to deliver ``dict[parent, scalar]`` — the
+    modern catalog shape (see grid_aggregations / city_aggregations). Before
+    the scenario-path fix the worker delivered ``dict[parent, list[row]]``
+    under a scenario (the SQL pushdown was gated on ``scenario_id is None``)
+    and these ``float(val)`` calls raised ``TypeError`` for every scenario
+    apply."""
+    indicator_registry.clear()
+
+    @indicator(
+        slug="m10test_sp_metric",
+        name="sample point metric",
+        computation_kind="direct",
+        result_grain="sample_point",
+        value_type="numeric",
+        unit="x",
+        valid_min=0.0,
+        valid_max=10000.0,
+        aggregation_method="mean",
+        inputs={
+            "obs": ObservationInput(
+                attribute_key="metric",
+                feature_type_slug="sample_point",
+            ),
+        },
+    )
+    def sp_metric(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> Iterable[IndicatorResultRow]:
+        for obs in inputs["obs"]:
+            yield IndicatorResultRow(
+                feature_id=obs.feature_id,
+                value=float(obs.value_numeric or 0.0),
+            )
+
+    @indicator(
+        slug="m10test_grid_mean",
+        name="grid mean (scalar kernel)",
+        computation_kind="composite",
+        result_grain="grid_cell",
+        value_type="numeric",
+        unit="mean",
+        valid_min=0.0,
+        valid_max=10000.0,
+        aggregation_method="mean",
+        inputs={
+            "vals": IndicatorResultInput(
+                dependency_indicator_slug="m10test_sp_metric",
+                grouped_by="grid_cell",
+                aggregation="mean",
+            ),
+        },
+    )
+    def grid_mean(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> Iterable[IndicatorResultRow]:
+        # Mirrors _grid_mean_kernel: REQUIRES dict[parent, scalar].
+        for parent_id, val in inputs["vals"].items():
+            yield IndicatorResultRow(feature_id=parent_id, value=float(val))
+
+    @indicator(
+        slug="m10test_grid_wmean",
+        name="grid population-weighted mean (scalar kernel)",
+        computation_kind="composite",
+        result_grain="grid_cell",
+        value_type="numeric",
+        unit="mean",
+        valid_min=0.0,
+        valid_max=10000.0,
+        aggregation_method="weighted_mean",
+        inputs={
+            "vals": IndicatorResultInput(
+                dependency_indicator_slug="m10test_sp_metric",
+                grouped_by="grid_cell",
+                aggregation="weighted_mean",
+                weight_input="w",
+            ),
+            "w": ObservationInput(
+                attribute_key="weight",
+                feature_type_slug="sample_point",
+            ),
+        },
+    )
+    def grid_wmean(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> Iterable[IndicatorResultRow]:
+        # Mirrors _city_weighted_mean_kernel: REQUIRES dict[parent, scalar].
+        for parent_id, val in inputs["vals"].items():
+            yield IndicatorResultRow(feature_id=parent_id, value=float(val))
+
+    return sp_metric, grid_mean, grid_wmean
+
+
+def test_family4_5_aggregation_runs_under_scenario(
+    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+) -> None:
+    backend, project_id, snap_id = project_backend
+    _, _, grids, sps, src_id, run_id = _seed_minimal_project(backend)
+    # metric: grid0 sps[0,1]=4,6 (mean 5); grid1 sps[2,3]=10,20 (mean 15).
+    # weight: grid0 sps[0,1]=1,3; grid1 sps[2,3]=2,2.
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=sps[i].id,
+                attribute_key="metric",
+                value_type="numeric",
+                value_numeric=v,
+                source_id=src_id,
+                ingestion_run_id=run_id,
+                valid_from=_now(),
+            )
+            for i, v in enumerate([4.0, 6.0, 10.0, 20.0])
+        ]
+        + [
+            ObservationWrite(
+                feature_id=sps[i].id,
+                attribute_key="weight",
+                value_type="numeric",
+                value_numeric=w,
+                source_id=src_id,
+                ingestion_run_id=run_id,
+                valid_from=_now(),
+            )
+            for i, w in enumerate([1.0, 3.0, 2.0, 2.0])
+        ]
+    )
+
+    _register_scenario_aggregators()
+    backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    scenario_id = backend.scenario.create_scenario(
+        project_id=project_id,
+        name="baseline-overlay-empty",
+        config_snapshot_id=snap_id,
+    )
+    worker = IndicatorWorker(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=snap_id,
+        registry=indicator_registry,
+        scratch_dir=Path("/tmp"),
+    )
+    # Everything under the (empty-overlay) scenario: exercises the
+    # scenario_id is not None aggregation path.
+    worker.run_indicator("m10test_sp_metric", scenario_id=scenario_id)
+
+    rs_mean = worker.run_indicator("m10test_grid_mean", scenario_id=scenario_id)
+    mean_rows = {
+        r.feature_id: r.value_numeric
+        for r in backend.indicator_result.list_results(rs_mean.id)
+    }
+    assert mean_rows[grids[0].id] == 5.0
+    assert mean_rows[grids[1].id] == 15.0
+
+    rs_w = worker.run_indicator("m10test_grid_wmean", scenario_id=scenario_id)
+    w_rows = {
+        r.feature_id: r.value_numeric
+        for r in backend.indicator_result.list_results(rs_w.id)
+    }
+    # grid0: (4*1 + 6*3) / (1+3) = 5.5 ; grid1: (10*2 + 20*2) / (2+2) = 15.0
+    assert w_rows[grids[0].id] == 5.5
+    assert w_rows[grids[1].id] == 15.0

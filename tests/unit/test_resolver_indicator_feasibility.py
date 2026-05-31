@@ -260,3 +260,82 @@ def test_filter_returns_topological_order(empty_backend: Any) -> None:
     # and sp_access_pt_gtfs_any_score (composite Family 3.1). The
     # population chain doesn't exercise that path.
     assert slugs == ["population_per_sqkm"]
+
+
+# ---- F10: AccessibilityLoader buffer-derived density keys ----------------
+
+
+def test_accessibility_dynamic_observation_keys_track_buffer() -> None:
+    """The density observation keys embed the configured buffer; the
+    classmethod the planner reads must reflect it (default 1000m, override
+    500m)."""
+    from ghsci.loaders.builtins.accessibility import AccessibilityLoader
+
+    assert AccessibilityLoader.dynamic_observation_keys({}) == [
+        "population_within_1000m_network_per_sqkm",
+        "intersection_density_within_1000m_network_per_sqkm",
+    ]
+    assert AccessibilityLoader.dynamic_observation_keys(
+        {"density_buffer_m": 500.0}
+    ) == [
+        "population_within_500m_network_per_sqkm",
+        "intersection_density_within_500m_network_per_sqkm",
+    ]
+
+
+def test_resolver_merges_buffer_derived_density_keys(empty_backend: Any) -> None:
+    """A non-default ``density_buffer_m`` makes AccessibilityLoader emit
+    ``population_within_<buffer>m_network_per_sqkm``. The planner must merge
+    that per-instance key (via ``dynamic_observation_keys``) so an indicator
+    consuming it is schedulable; with the default buffer the same indicator is
+    NOT schedulable (the loader emits the 1000m key instead). This guards the
+    plumbing that keeps Family-2/3 density indicators schedulable under an
+    overridden buffer."""
+    import ghsci.indicators.builtins  # noqa: F401  (register builtins)
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.decorator import indicator
+    from ghsci.indicators.idl import (
+        IndicatorContext,
+        IndicatorResultRow,
+        ObservationInput,
+    )
+    from ghsci.loaders.builtins.accessibility import AccessibilityLoader
+
+    @indicator(
+        slug="f10test_density_500_consumer",
+        name="consumes the 500m density key",
+        computation_kind="direct",
+        result_grain="sample_point",
+        value_type="numeric",
+        unit="people_per_km2",
+        valid_min=0.0,
+        valid_max=1000000.0,
+        aggregation_method="mean",
+        inputs={
+            "obs": ObservationInput(
+                attribute_key="population_within_500m_network_per_sqkm",
+                feature_type_slug="sample_point",
+            ),
+        },
+    )
+    def _consumer(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> Any:  # pragma: no cover - never executed in this planner test
+        yield IndicatorResultRow(feature_id=None, value=0.0)
+
+    try:
+        with_override = _resolve_schedulable_indicator_slugs(
+            loader_classes=[AccessibilityLoader],
+            project_backend=empty_backend,
+            params_by_role={"accessibility": {"density_buffer_m": 500.0}},
+        )
+        without_override = _resolve_schedulable_indicator_slugs(
+            loader_classes=[AccessibilityLoader],
+            project_backend=empty_backend,
+            params_by_role={"accessibility": {}},
+        )
+    finally:
+        indicator_registry.unregister("f10test_density_500_consumer")
+
+    assert "f10test_density_500_consumer" in with_override
+    assert "f10test_density_500_consumer" not in without_override
