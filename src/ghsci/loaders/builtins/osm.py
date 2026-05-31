@@ -269,10 +269,14 @@ class OsmLoader:
     """
 
     @classmethod
-    def source_fingerprint(cls, params: dict[str, Any]) -> str | None:
+    def source_fingerprint(cls, params: dict[str, Any]) -> str:
         """Return a SHA-256 fingerprint of the source PBF so the
         runner can fold content identity into the ingestion
         idempotency key (Codex M6 review #3).
+
+        Always returns a hash or raises — never ``None`` (the runner
+        contract: a ``None`` return would collapse the idempotency key to
+        params-only and silently reuse a stale ingestion_run).
 
         Mode A (``source_path`` set): hash the file bytes.
 
@@ -296,13 +300,10 @@ class OsmLoader:
                     "does not exist; cannot compute the content "
                     "fingerprint."
                 )
+            from ghsci.loaders._fingerprint import stream_file_into
+
             digest = hashlib.sha256()
-            with src.open("rb") as fp:
-                while True:
-                    chunk = fp.read(64 * 1024)
-                    if not chunk:
-                        break
-                    digest.update(chunk)
+            stream_file_into(digest, src)
             return digest.hexdigest()
 
         # Mode B: AOI-driven auto-fetch.

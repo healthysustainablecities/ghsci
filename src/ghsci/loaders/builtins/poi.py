@@ -387,6 +387,38 @@ class PoiLoader:
     """Derives Curated POI features from OsmLoader's Standardized
     GeoParquet under the WHO destinations Layer 2 taxonomy."""
 
+    @classmethod
+    def source_fingerprint(cls, params: dict[str, Any]) -> str:
+        """Content fingerprint of the operator-supplied taxonomy files.
+
+        The primary input (OSM features) arrives via the ``osm`` upstream,
+        whose ingestion_run_id the runner already folds into the
+        idempotency key. The params-supplied files this loader reads —
+        ``who_destinations_path``, ``layer2_overlay_path`` and every file
+        under ``id_presets_dir`` — are NOT covered by upstream lineage, so
+        a change to one at the same path must move the fingerprint (runner
+        contract). When none are set the loader uses packaged, immutable
+        taxonomies (tracked by code_version); return a stable constant so
+        the key is deterministic and never ``None``.
+        """
+        import hashlib
+
+        from ghsci.loaders._fingerprint import sha256_files
+
+        paths: list[str] = []
+        for key in ("who_destinations_path", "layer2_overlay_path"):
+            value = params.get(key)
+            if value:
+                paths.append(value)
+        presets_dir = params.get("id_presets_dir")
+        if presets_dir:
+            paths.extend(
+                str(f) for f in sorted(Path(presets_dir).rglob("*")) if f.is_file()
+            )
+        if paths:
+            return sha256_files(paths, error_prefix="PoiLoader.source_fingerprint")
+        return hashlib.sha256(b"PoiLoader:packaged-defaults").hexdigest()
+
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:

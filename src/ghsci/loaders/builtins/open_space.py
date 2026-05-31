@@ -685,6 +685,29 @@ class OpenSpaceLoader:
     """Derives Public Open Space polygons from OsmLoader's
     Standardized parquet via a configurable cascade."""
 
+    @classmethod
+    def source_fingerprint(cls, params: dict[str, Any]) -> str:
+        """Content fingerprint of the operator-supplied ``overlay_path``.
+
+        The OSM features arrive via the ``osm`` upstream (its
+        ingestion_run_id is already in the idempotency key). The optional
+        ``overlay_path`` YAML this loader reads is not covered by upstream
+        lineage, so a change at the same path must move the fingerprint
+        (runner contract). When unset the loader uses the packaged,
+        immutable base taxonomy (tracked by code_version); return a stable
+        constant so the key is deterministic and never ``None``.
+        """
+        import hashlib
+
+        from ghsci.loaders._fingerprint import sha256_files
+
+        overlay_path = params.get("overlay_path")
+        if overlay_path:
+            return sha256_files(
+                [overlay_path], error_prefix="OpenSpaceLoader.source_fingerprint"
+            )
+        return hashlib.sha256(b"OpenSpaceLoader:packaged-defaults").hexdigest()
+
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
