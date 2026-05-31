@@ -678,3 +678,26 @@ def test_clustering_mixed_type_no_id_collision_keeps_lower_element_id() -> None:
             "element_id, not element_type — element_type is tie-break only"
         )
         assert out[0].element_id == "1"
+
+
+# ---- F3: OpenSpaceLoader.source_fingerprint ------------------------------
+
+
+@pytest.mark.unit
+def test_open_space_source_fingerprint_tracks_overlay(tmp_path: Path) -> None:
+    from ghsci.loaders.builtins.open_space import OpenSpaceLoader
+
+    overlay = tmp_path / "overlay.yml"
+    overlay.write_bytes(b"overlay v1")
+    fp1 = OpenSpaceLoader.source_fingerprint({"overlay_path": str(overlay)})
+    overlay.write_bytes(b"overlay v2")
+    assert OpenSpaceLoader.source_fingerprint({"overlay_path": str(overlay)}) != fp1
+
+
+@pytest.mark.unit
+def test_open_space_source_fingerprint_constant_without_overlay() -> None:
+    from ghsci.loaders.builtins.open_space import OpenSpaceLoader
+
+    fp = OpenSpaceLoader.source_fingerprint({})
+    assert isinstance(fp, str) and fp
+    assert fp == OpenSpaceLoader.source_fingerprint({"overlay_path": None})

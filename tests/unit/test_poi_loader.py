@@ -387,3 +387,45 @@ def test_select_preset_without_registry_raises_clear_error(tmp_path: Path) -> No
             overlay_path=overlay_path,
             preset_registry=None,
         )
+
+
+# ---- F2: PoiLoader.source_fingerprint ------------------------------------
+
+
+@pytest.mark.unit
+def test_poi_source_fingerprint_tracks_operator_files(tmp_path: Path) -> None:
+    from ghsci.loaders.builtins.poi import PoiLoader
+
+    who = tmp_path / "who.yml"
+    who.write_bytes(b"who v1")
+    fp1 = PoiLoader.source_fingerprint({"who_destinations_path": str(who)})
+    who.write_bytes(b"who v2 - revised destinations")
+    fp2 = PoiLoader.source_fingerprint({"who_destinations_path": str(who)})
+    assert fp1 != fp2
+    # id_presets_dir files are hashed too.
+    presets = tmp_path / "presets"
+    presets.mkdir()
+    (presets / "a.yml").write_bytes(b"preset a")
+    fp3 = PoiLoader.source_fingerprint(
+        {"who_destinations_path": str(who), "id_presets_dir": str(presets)}
+    )
+    assert fp3 != fp2
+
+
+@pytest.mark.unit
+def test_poi_source_fingerprint_stable_constant_without_paths() -> None:
+    from ghsci.loaders.builtins.poi import PoiLoader
+
+    fp = PoiLoader.source_fingerprint({})
+    assert isinstance(fp, str) and fp
+    assert fp == PoiLoader.source_fingerprint({"who_destinations_path": None})
+
+
+@pytest.mark.unit
+def test_poi_source_fingerprint_missing_file_raises(tmp_path: Path) -> None:
+    from ghsci.loaders.builtins.poi import PoiLoader
+
+    with pytest.raises(FileNotFoundError):
+        PoiLoader.source_fingerprint(
+            {"who_destinations_path": str(tmp_path / "absent.yml")}
+        )
