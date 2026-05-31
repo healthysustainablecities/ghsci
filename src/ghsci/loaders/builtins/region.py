@@ -7,14 +7,10 @@ population workflow attaches observations to. RegionLoader reads the
 ``ctx.params``) and writes a single ``region`` feature to
 ``curated.feature``.
 
-v1 supports ``RegionFromBounds`` only (a bbox tuple). The other two
-``RegionDefinition`` variants are deferred:
-
-- ``RegionFromFile`` — needs ``pyogrio`` to read GeoJSON / Shapefile
-  / GeoPackage layers; lands when M5 slice 5 introduces the file-IO
-  toolchain for ``RasterGridLoader``.
-- ``RegionFromPlace`` — needs an external geocoder (Nominatim or
-  similar); v1.x or v2.
+The loader supports two region definitions: ``kind="bounds"`` (a
+bbox tuple, the modern v2 default) and ``kind="file"`` (a polygon
+read from disk via geopandas). ``kind="place"`` — geocoding a place
+name via Nominatim or similar — is deferred to v1.x or v2.
 
 The loader is decorated as ``provider="derived"`` with empty
 ``upstream_loaders`` (it consumes project intent, not another
@@ -28,8 +24,10 @@ from typing import Any
 from uuid import UUID
 
 import shapely.geometry  # type: ignore[import-untyped]
+import shapely.ops  # type: ignore[import-untyped]
 import shapely.wkb  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, model_validator
+from shapely.geometry.base import BaseMultipartGeometry  # type: ignore[import-untyped]
 
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.types import (
@@ -39,6 +37,57 @@ from ghsci.loaders.types import (
 )
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
+
+REGION_SOURCE_RECORD_REF = "project_region"
+"""The fixed ``source_record_ref`` stamped on the project region feature.
+
+v1 has exactly one region per project, so this is a module constant rather
+than a configurable parameter. Downstream loaders (Grid, RasterGrid, …)
+default their ``region_record_ref`` to the same value. If multi-region
+projects land later, re-introduce a per-instance parameter then."""
+
+
+def _coerce_to_polygonal(geom: Any, *, context: str) -> Any:
+    """Reduce ``geom`` to its polygonal area, dropping non-areal parts.
+
+    ``shapely``'s ``intersection`` and ``union_all`` can return a
+    ``GeometryCollection`` mixing polygons with dangling lines/points —
+    e.g. when two polygons touch only along an edge. Only the polygonal
+    part is a valid region; the slivers must be dropped before the
+    geometry is stored as a ``region`` feature, or downstream raster /
+    network steps operate on a degenerate shape.
+
+    Raises ``ValueError`` when nothing polygonal with positive area
+    survives — an all-line/point result is a mis-configured polygon
+    file or ``where`` filter, not a region. (``is_empty`` alone does
+    not catch this: a collection of only lines is non-empty but has
+    zero area.)
+    """
+    polygonal: Any
+    if isinstance(geom, shapely.geometry.Polygon | shapely.geometry.MultiPolygon):
+        polygonal = geom
+    elif isinstance(geom, BaseMultipartGeometry):
+        parts = [
+            part
+            for part in geom.geoms
+            if isinstance(
+                part, shapely.geometry.Polygon | shapely.geometry.MultiPolygon
+            )
+        ]
+        polygonal = (
+            shapely.ops.unary_union(parts) if parts else shapely.geometry.Polygon()
+        )
+    else:  # LineString, Point, LinearRing, …
+        polygonal = shapely.geometry.Polygon()
+    if polygonal.is_empty or polygonal.area == 0.0:
+        raise ValueError(
+            f"RegionLoader: {context} produced no polygonal area (the "
+            "result was empty or contained only lines/points). This "
+            "usually means a mis-configured polygon file, layer, or "
+            "`where` filter — or two polygons that only touch at their "
+            "boundary."
+        )
+    return polygonal
 
 
 class UrbanClipSpec(BaseModel):
@@ -150,11 +199,6 @@ class RegionLoaderParams(BaseModel):
     ``feature_type`` repository territory); it just stamps the id
     on the feature row."""
 
-    source_record_ref: str = "project_region"
-    """Stable upstream key. v1 always uses ``project_region`` since
-    a project has one region; if multi-region projects land later,
-    this becomes a per-region slug."""
-
     urban_clip: UrbanClipSpec | None = None
     """When set, intersect the base region (bbox or file polygon)
     with the urban polygon read from the spec. Reproduces legacy
@@ -198,6 +242,20 @@ class RegionLoaderParams(BaseModel):
                     "bbox must be (lon_min, lat_min, lon_max, lat_max) with "
                     "lon_min < lon_max and lat_min < lat_max"
                 )
+            # crs is pinned to EPSG:4326 above, so the lon/lat ranges
+            # are well-defined; a bbox outside them is a config typo
+            # that would otherwise fail confusingly deep in the raster
+            # or network loaders.
+            if not (-180.0 <= lon_min and lon_max <= 180.0):
+                raise ValueError(
+                    f"RegionLoader: bbox longitudes must be within "
+                    f"[-180, 180]; got lon_min={lon_min}, lon_max={lon_max}."
+                )
+            if not (-90.0 <= lat_min and lat_max <= 90.0):
+                raise ValueError(
+                    f"RegionLoader: bbox latitudes must be within "
+                    f"[-90, 90]; got lat_min={lat_min}, lat_max={lat_max}."
+                )
         else:  # kind == "file"
             if self.region_file is None:
                 raise ValueError(
@@ -213,9 +271,10 @@ class RegionLoaderParams(BaseModel):
 
 class RegionExpectations(ExpectationSet):
     """Validation suite for the region feature. v1 region projects
-    have exactly one region feature; ``expected_min_features=1``
-    rejects the run if the loader produces zero (e.g. degenerate
-    bbox)."""
+    have exactly one region feature, so ``expected_min_features=1``
+    is a backstop — ``derive`` either returns exactly one feature or
+    raises (degenerate bbox, empty file polygon, and empty urban-clip
+    intersection are all rejected before this check)."""
 
     expected_min_features: int = 1
 
@@ -234,6 +293,58 @@ class RegionLoader:
     """Root derived loader; consumes project region intent, writes
     one ``region`` feature."""
 
+    @classmethod
+    def source_fingerprint(cls, params: dict[str, Any]) -> str:
+        """Content fingerprint extending the ingestion idempotency key.
+
+        ``kind="file"`` and ``urban_clip`` read external polygon files;
+        without a byte fingerprint a re-apply after one of those files
+        changes at the same path could reuse a stale ``succeeded``
+        ingestion_run and silently rewrite the region under the prior
+        run's lineage (runner contract, ``loaders/runner.py``). Hash the
+        bytes of every external polygon file (region_file first, then
+        urban_clip). ``kind="bounds"`` with no ``urban_clip`` reads no
+        files — its content lives entirely in params, so return a stable
+        hash of the region-defining params instead (never ``None``).
+        """
+        import hashlib
+        import json
+
+        from ghsci.loaders._fingerprint import sha256_files
+
+        def _polygon_path(spec: Any) -> str | None:
+            if isinstance(spec, dict):
+                return spec.get("polygon_path")
+            return getattr(spec, "polygon_path", None)
+
+        file_paths: list[str] = []
+        region_path = _polygon_path(params.get("region_file"))
+        if region_path:
+            file_paths.append(region_path)
+        urban_path = _polygon_path(params.get("urban_clip"))
+        if urban_path:
+            file_paths.append(urban_path)
+
+        if file_paths:
+            return sha256_files(
+                file_paths, error_prefix="RegionLoader.source_fingerprint"
+            )
+
+        # No external file (kind="bounds", no urban_clip): the region is
+        # fully determined by params. Hash the region-defining fields so
+        # the fingerprint stays stable across re-runs and shifts when the
+        # bbox changes.
+        material = json.dumps(
+            {
+                "kind": params.get("kind", "bounds"),
+                "bbox": params.get("bbox"),
+                "crs": params.get("crs", "EPSG:4326"),
+            },
+            sort_keys=True,
+            default=str,
+        )
+        return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
@@ -246,17 +357,13 @@ class RegionLoader:
             attrs["bbox"] = list(params.bbox)
         else:  # kind == "file"
             assert params.region_file is not None  # validator guarantees
+            # `_read_polygon_from_file` returns a coerced polygonal
+            # geometry and raises loud on an empty / non-areal result.
             polygon = self._read_polygon_from_file(
                 params.region_file.polygon_path,
                 params.region_file.layer,
                 params.region_file.where,
             )
-            if polygon.is_empty:
-                raise ValueError(
-                    "RegionLoader: file-based region polygon is empty. "
-                    f"Check {params.region_file.polygon_path!r} (and any "
-                    f"`where` filter {params.region_file.where!r})."
-                )
             attrs["region_file_path"] = params.region_file.polygon_path
             if params.region_file.layer is not None:
                 attrs["region_file_layer"] = params.region_file.layer
@@ -269,16 +376,17 @@ class RegionLoader:
                 params.urban_clip.layer,
                 params.urban_clip.where,
             )
-            polygon = polygon.intersection(urban_polygon)
-            if polygon.is_empty:
-                # Fail loud — empty intersection is almost always a
-                # mis-configured `where` filter or wrong polygon file.
-                raise ValueError(
-                    "RegionLoader: urban-clip intersection is empty. "
-                    f"Check that {params.urban_clip.polygon_path!r} actually "
-                    "intersects the base region (and that any "
-                    f"`where` filter {params.urban_clip.where!r} is correct)."
-                )
+            # `intersection` can return a GeometryCollection mixing
+            # polygons with boundary-touch lines/points; keep only the
+            # polygonal area, failing loud on an empty / non-areal
+            # result (almost always a wrong polygon file or `where`).
+            polygon = _coerce_to_polygonal(
+                polygon.intersection(urban_polygon),
+                context=(
+                    f"urban-clip intersection of the base region with "
+                    f"{params.urban_clip.polygon_path!r}"
+                ),
+            )
             attrs["urban_clip_polygon_path"] = params.urban_clip.polygon_path
             if params.urban_clip.layer is not None:
                 attrs["urban_clip_layer"] = params.urban_clip.layer
@@ -293,7 +401,7 @@ class RegionLoader:
             source_id=ctx.source_id,
             ingestion_run_id=ctx.ingestion_run_id,
             geometry_wkb_hex=wkb_hex,
-            source_record_ref=params.source_record_ref,
+            source_record_ref=REGION_SOURCE_RECORD_REF,
             attributes_json=attrs,
             # Reuse the run's start time so feature.valid_from
             # matches the ingestion_run's timestamp (per
@@ -336,7 +444,10 @@ class RegionLoader:
             gdf = gdf.set_crs("EPSG:4326")
         elif gdf.crs.to_epsg() != 4326:
             gdf = gdf.to_crs("EPSG:4326")
-        return gdf.geometry.union_all()
+        return _coerce_to_polygonal(
+            gdf.geometry.union_all(),
+            context=f"polygon file {polygon_path!r}",
+        )
 
 
 __all__ = [

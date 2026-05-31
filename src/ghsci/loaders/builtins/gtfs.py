@@ -199,7 +199,7 @@ class GtfsLoader:
         them in operator-config order); reordering produces a
         different fingerprint, which is the correct behavior because
         per-feed namespacing of stop_ids depends on entry order."""
-        import hashlib
+        from ghsci.loaders._fingerprint import sha256_files
 
         feed_paths = params.get("feed_paths") or []
         if not feed_paths:
@@ -208,30 +208,16 @@ class GtfsLoader:
                 "GtfsLoaderParams._at_least_one_feed should have rejected "
                 "this at param-parse time",
             )
-        digest = hashlib.sha256()
-        for path_str in feed_paths:
-            p = Path(path_str)
-            # Reject symlinks: the resolver does NOT stage GTFS feeds
-            # through the uploads sandbox (no _stage_source_file call),
-            # so a symlink here could be swapped to point at a different
-            # file mid-life and the fingerprint over the target's bytes
-            # would silently shift lineage. Require regular files.
-            if p.is_symlink():
-                raise ValueError(
-                    f"GtfsLoader.source_fingerprint: feed {p!s} is a "
-                    "symlink; pass the regular-file target directly so "
-                    "the idempotency key tracks bytes the operator "
-                    "intended.",
-                )
-            if not p.is_file():
-                raise FileNotFoundError(
-                    f"GtfsLoader.source_fingerprint: feed {p!s} not found",
-                )
-            with p.open("rb") as f:
-                for chunk in iter(lambda: f.read(65536), b""):
-                    digest.update(chunk)
-            digest.update(b"|")  # explicit separator between feeds
-        return digest.hexdigest()
+        # Reject symlinks: the resolver does NOT stage GTFS feeds through the
+        # uploads sandbox (no _stage_source_file call), so a symlink here could
+        # be swapped to point at a different file mid-life and the fingerprint
+        # over the target's bytes would silently shift lineage. ``sha256_files``
+        # writes a ``b"|"`` separator after each feed, so entry order matters.
+        return sha256_files(
+            feed_paths,
+            reject_symlinks=True,
+            error_prefix="GtfsLoader.source_fingerprint: feed",
+        )
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
