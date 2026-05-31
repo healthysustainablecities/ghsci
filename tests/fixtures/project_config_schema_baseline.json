@@ -388,11 +388,6 @@
           "title": "Bbox",
           "type": "array"
         },
-        "crs": {
-          "default": "EPSG:4326",
-          "title": "Crs",
-          "type": "string"
-        },
         "kind": {
           "const": "bounds",
           "default": "bounds",
@@ -409,11 +404,6 @@
     "RegionFromFile": {
       "additionalProperties": false,
       "properties": {
-        "intersect_with_urban_centre": {
-          "default": false,
-          "title": "Intersect With Urban Centre",
-          "type": "boolean"
-        },
         "kind": {
           "const": "file",
           "default": "file",

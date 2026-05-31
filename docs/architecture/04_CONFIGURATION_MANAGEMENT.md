@@ -212,7 +212,8 @@ RegionDefinition  (tagged union; discriminator = "kind")
     path                              Path                         # geojson / shp / gpkg
     layer                             str | None                   = None
     where                             str | None                   = None  # SQL-style filter
-    intersect_with_urban_centre       bool                         = False  # GHS-UCDB intersection
+    # urban-centre intersection: via the urban_region source slot
+    # (-> RegionLoader.urban_clip), not a flag here.
 
   RegionFromPlace
     kind                              Literal["place"]             = "place"
@@ -222,7 +223,7 @@ RegionDefinition  (tagged union; discriminator = "kind")
     kind                              Literal["bounds"]            = "bounds"
     bbox                              tuple[float, float,
                                             float, float]          # lon_min, lat_min, lon_max, lat_max
-    crs                               str                          = "EPSG:4326"
+    # always EPSG:4326 (no crs knob); use kind="file" for other CRS
 ```
 
 ##### Sub-models — Sources
@@ -554,7 +555,7 @@ These rules apply across **every** Pydantic schema in the architecture (`Project
 - **Plural for collections** (`slugs`, `authors`, `images`, `languages`, `scenarios`, `deltas`); singular for single-valued fields.
 - **`_path`** for filesystem paths (typed as `Path`), **`_url`** for URLs (typed as `AnyUrl`), **`_id`** for UUIDs / catalog IDs, **`_slug`** for stable URL-safe string identifiers (lowercase, hyphens / underscores).
 - **`_at`** for timestamps (typed as `datetime`, always RFC 3339 UTC): `created_at`, `started_at`, `completed_at`, `emitted_at`. Validity intervals use `_from` / `_to` (`valid_from`, `valid_to`) per SQL temporal convention.
-- **Booleans as states**, readable as adjectives: `publication_ready`, `is_critical`, `is_immutable`, `interpolate_missing_stop_times`, `intersect_with_urban_centre`. Use `is_*` only when ambiguity helps.
+- **Booleans as states**, readable as adjectives: `publication_ready`, `is_critical`, `is_immutable`, `interpolate_missing_stop_times`, `validate_as_cog`. Use `is_*` only when ambiguity helps.
 - **No abbreviations**: `documentation` not `docs`, `aggregation` not `agg`, `description` not `desc`, `parameters` not `params` (in field names — `params` is fine as a local variable inside a kernel).
 - **Don't repeat the parent name** in nested fields: `region.codename` not `region.region_codename`; `documentation.contact_email` not `documentation.documentation_contact_email`.
 - **Nested rather than flat** when there is a natural grouping: `server.port` not `server_port`; `cors.allow_origins` not `cors_allow_origins`.
