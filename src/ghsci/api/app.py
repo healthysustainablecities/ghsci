@@ -256,6 +256,17 @@ def create_app_from_deployment(
                 close()
 
     cors_settings = cors if cors is not None else deployment.cors
+    # Wildcard CORS lets any web origin POST to the mutating API. Fine for a
+    # local single-tenant dev box (the v1 model), but surface it so it isn't
+    # silently shipped to a networked deployment.
+    if "*" in cors_settings.allow_origins:
+        import logging
+
+        logging.getLogger("ghsci.api").warning(
+            "CORS allow_origins includes '*' — any origin can call the API. "
+            "Set DeploymentConfig.cors.allow_origins explicitly for any "
+            "non-local deployment."
+        )
     # Reconciliation-at-startup is configurable via
     # ``DeploymentConfig.executor.reconcile_orphaned_at_startup``
     # (default True for single-process v1; multi-worker
