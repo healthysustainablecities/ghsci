@@ -352,6 +352,8 @@ class RasterGridLoader:
         import hashlib
         from pathlib import Path as _Path
 
+        from ghsci.loaders._fingerprint import stream_file_into
+
         try:
             source_path = params["source_path"]
         except KeyError as exc:
@@ -376,12 +378,10 @@ class RasterGridLoader:
                 "by RasterGridLoader; use a single GeoTIFF (consider "
                 "RasterGridLoader's mosaic feature for multi-tile inputs)."
             )
-        # Stream-hash to support large rasters without loading the
-        # whole file into memory.
+        # Stream-hash (shared helper) to support large rasters without
+        # loading the whole file into memory.
         h = hashlib.sha256()
-        with src.open("rb") as f:
-            for chunk in iter(lambda: f.read(8192 * 16), b""):
-                h.update(chunk)
+        stream_file_into(h, src)
         return h.hexdigest()
 
     def derive(
