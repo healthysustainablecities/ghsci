@@ -94,3 +94,16 @@ def test_bounds_with_urban_clip_hashes_the_file(tmp_path: Path) -> None:
     fp1 = RegionLoader.source_fingerprint(params)
     urban.write_bytes(b"urban centre polygon - revised")
     assert RegionLoader.source_fingerprint(params) != fp1
+
+
+@pytest.mark.unit
+def test_fingerprint_rejects_symlink(tmp_path: Path) -> None:
+    """Parity with the GtfsLoader guard: a symlinked polygon path is
+    rejected so the fingerprint can't be silently retargeted by swapping
+    the link's destination."""
+    real = tmp_path / "real.geojson"
+    real.write_bytes(b"polygon bytes")
+    link = tmp_path / "link.geojson"
+    link.symlink_to(real)
+    with pytest.raises(ValueError, match="symlink"):
+        RegionLoader.source_fingerprint(_file_params(link))

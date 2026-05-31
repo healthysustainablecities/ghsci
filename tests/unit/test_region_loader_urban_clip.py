@@ -18,12 +18,14 @@ import geopandas as gpd
 import pytest
 import shapely.wkb
 from pydantic import ValidationError
-from shapely.geometry import box
+from shapely.geometry import GeometryCollection, LineString, Point, box
 
 from ghsci.loaders.builtins.region import (
+    RegionFromFileSpec,
     RegionLoader,
     RegionLoaderParams,
     UrbanClipSpec,
+    _coerce_to_polygonal,
 )
 from ghsci.loaders.types import LoaderContext
 from ghsci.storage.ids import (
@@ -395,3 +397,168 @@ def test_derive_kind_file_reprojects_non_4326(tmp_path: Path) -> None:
     assert not geom.is_empty
     minx, _, maxx, _ = geom.bounds
     assert -1.0 < minx < 0.5 and 1.0 < maxx < 3.0
+
+
+# ====================================================================
+# Deep-test pass — branch & edge-case coverage (RegionLoader)
+# ====================================================================
+
+
+# ---- Tier A: _coerce_to_polygonal (pure shapely, no I/O) ----------
+
+
+@pytest.mark.unit
+def test_coerce_passes_through_polygon() -> None:
+    poly = box(0.0, 0.0, 1.0, 1.0)
+    assert _coerce_to_polygonal(poly, context="x").equals(poly)
+
+
+@pytest.mark.unit
+def test_coerce_extracts_polygon_from_mixed_collection() -> None:
+    """A GeometryCollection mixing a polygon with a dangling line (the
+    classic edge-touch ``intersection`` result) keeps only the polygon."""
+    poly = box(0.0, 0.0, 1.0, 1.0)
+    line = LineString([(2.0, 2.0), (3.0, 3.0)])
+    result = _coerce_to_polygonal(GeometryCollection([poly, line]), context="x")
+    assert result.equals(poly)
+
+
+@pytest.mark.unit
+def test_coerce_unions_multiple_polygon_parts_in_collection() -> None:
+    a = box(0.0, 0.0, 1.0, 1.0)
+    b = box(2.0, 2.0, 3.0, 3.0)
+    line = LineString([(5.0, 5.0), (6.0, 6.0)])
+    result = _coerce_to_polygonal(GeometryCollection([a, b, line]), context="x")
+    assert result.geom_type == "MultiPolygon"
+    assert result.contains(a.centroid) and result.contains(b.centroid)
+
+
+@pytest.mark.unit
+def test_coerce_collection_without_polygon_raises() -> None:
+    gc = GeometryCollection([LineString([(0.0, 0.0), (1.0, 1.0)]), Point(2.0, 2.0)])
+    with pytest.raises(ValueError, match="no polygonal area"):
+        _coerce_to_polygonal(gc, context="ctx-label")
+
+
+@pytest.mark.unit
+def test_coerce_bare_linestring_raises() -> None:
+    with pytest.raises(ValueError, match="no polygonal area"):
+        _coerce_to_polygonal(LineString([(0.0, 0.0), (1.0, 1.0)]), context="x")
+
+
+# ---- Tier B: _consistent_kind validator branches ------------------
+
+
+@pytest.mark.unit
+def test_bounds_requires_bbox() -> None:
+    with pytest.raises(ValidationError, match="requires bbox"):
+        RegionLoaderParams(kind="bounds", feature_type_id=str(uuid4()))
+
+
+@pytest.mark.unit
+def test_bounds_rejects_non_4326_crs() -> None:
+    with pytest.raises(ValidationError, match="EPSG:4326"):
+        RegionLoaderParams(
+            kind="bounds",
+            bbox=(0.0, 0.0, 1.0, 1.0),
+            crs="EPSG:3857",
+            feature_type_id=str(uuid4()),
+        )
+
+
+@pytest.mark.unit
+def test_bounds_rejects_out_of_range_longitude() -> None:
+    with pytest.raises(ValidationError, match="longitudes must be within"):
+        RegionLoaderParams(bbox=(-181.0, 0.0, 1.0, 1.0), feature_type_id=str(uuid4()))
+
+
+@pytest.mark.unit
+def test_bounds_rejects_out_of_range_latitude() -> None:
+    with pytest.raises(ValidationError, match="latitudes must be within"):
+        RegionLoaderParams(bbox=(0.0, -1.0, 1.0, 91.0), feature_type_id=str(uuid4()))
+
+
+# ---- Tier C: _read_polygon_from_file edges ------------------------
+
+
+@pytest.mark.unit
+def test_file_without_crs_metadata_assumed_4326(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A polygon file whose read returns ``crs=None`` is assumed EPSG:4326
+    (set_crs labels, does NOT reproject — so coordinates are unchanged)."""
+    gdf = gpd.GeoDataFrame({"x": [1]}, geometry=[box(0.0, 0.0, 1.0, 1.0)], crs=None)
+    monkeypatch.setattr(gpd, "read_file", lambda *a, **k: gdf)
+    poly = RegionLoader._read_polygon_from_file("/fake.gpkg", None, None)
+    # Coords intact → set_crs (label-only), not to_crs (transform).
+    assert poly.equals(box(0.0, 0.0, 1.0, 1.0))
+
+
+@pytest.mark.unit
+def test_multi_row_file_unions_to_single_geometry(tmp_path: Path) -> None:
+    """Several rows in the source union into one (Multi)Polygon."""
+    path = tmp_path / "multi.gpkg"
+    _write_urban_gpkg(path, [box(0.0, 0.0, 1.0, 1.0), box(2.0, 2.0, 3.0, 3.0)])
+    poly = RegionLoader._read_polygon_from_file(str(path), None, None)
+    assert poly.geom_type == "MultiPolygon"
+    assert poly.contains(box(0.0, 0.0, 1.0, 1.0).centroid)
+    assert poly.contains(box(2.0, 2.0, 3.0, 3.0).centroid)
+
+
+@pytest.mark.unit
+def test_multi_layer_gpkg_reads_named_layer(tmp_path: Path) -> None:
+    """The ``layer`` kwarg is threaded to ``read_file`` — the named layer
+    is read, not the first."""
+    path = tmp_path / "multi_layer.gpkg"
+    gpd.GeoDataFrame(
+        {"n": ["a"]}, geometry=[box(0.0, 0.0, 1.0, 1.0)], crs="EPSG:4326"
+    ).to_file(path, driver="GPKG", layer="layer_a")
+    gpd.GeoDataFrame(
+        {"n": ["b"]}, geometry=[box(5.0, 5.0, 6.0, 6.0)], crs="EPSG:4326"
+    ).to_file(path, driver="GPKG", layer="layer_b")
+
+    poly = RegionLoader._read_polygon_from_file(str(path), "layer_b", None)
+    assert poly.equals(box(5.0, 5.0, 6.0, 6.0))
+
+
+@pytest.mark.unit
+def test_derive_kind_file_records_layer_attr(tmp_path: Path) -> None:
+    """``region_file.layer`` lands in attributes_json for lineage."""
+    path = tmp_path / "multi_layer.gpkg"
+    gpd.GeoDataFrame(
+        {"n": ["a"]}, geometry=[box(0.0, 0.0, 1.0, 1.0)], crs="EPSG:4326"
+    ).to_file(path, driver="GPKG", layer="layer_a")
+    gpd.GeoDataFrame(
+        {"n": ["b"]}, geometry=[box(5.0, 5.0, 6.0, 6.0)], crs="EPSG:4326"
+    ).to_file(path, driver="GPKG", layer="layer_b")
+
+    p = RegionLoaderParams(
+        kind="file",
+        region_file=RegionFromFileSpec(polygon_path=str(path), layer="layer_b"),
+        feature_type_id=str(uuid4()),
+    )
+    ctx = _make_ctx(p.model_dump(), tmp_path)
+    [feat] = RegionLoader().derive(ctx, upstreams={}).features
+    assert feat.attributes_json["kind"] == "file"
+    assert feat.attributes_json["region_file_layer"] == "layer_b"
+
+
+# ---- Geometry/CRS invariants on the emitted feature ----------------
+
+
+@pytest.mark.unit
+def test_derive_bounds_emits_4326_wkb_with_fixed_record_ref(tmp_path: Path) -> None:
+    """The region feature carries the canonical record_ref and round-trips
+    to the bbox geometry in EPSG:4326."""
+    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+
+    bbox = (-15.5, 28.0, -15.3, 28.2)
+    ctx = _make_ctx(
+        RegionLoaderParams(bbox=bbox, feature_type_id=str(uuid4())).model_dump(),
+        tmp_path,
+    )
+    [feat] = RegionLoader().derive(ctx, upstreams={}).features
+    assert feat.source_record_ref == REGION_SOURCE_RECORD_REF
+    assert feat.valid_from == ctx.started_at
+    geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
+    assert geom.equals(box(*bbox))
