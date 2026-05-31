@@ -28,6 +28,10 @@ from fastapi import Request
 
 DEFAULT_TTL_S = 24 * 60 * 60
 IN_FLIGHT_RETRY_AFTER_S = 5
+# Backstop eviction for in-flight reservations stranded by a handler crash
+# (1 hour — orders of magnitude longer than the synchronous handler, which
+# only opens the run and returns).
+STALE_IN_FLIGHT_S = 60 * 60
 
 # UUIDv4 or v7 per the spec recommendation.
 _UUID_RE = re.compile(
@@ -84,6 +88,13 @@ class _Entry:
 @dataclass
 class IdempotencyStore:
     ttl_s: int = DEFAULT_TTL_S
+    # In-flight entries are normally cleared by store()/discard() when the
+    # handler finishes. If a handler dies between begin() and either (a crash
+    # the outer except can't catch), the in-flight reservation would pin the
+    # key forever — every retry then gets 409 in-flight. Evict in-flight
+    # entries older than this as a backstop (far longer than any real handler,
+    # which only prepares the run and returns).
+    stale_in_flight_s: int = STALE_IN_FLIGHT_S
     _entries: dict[str, _Entry] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _now: Callable[[], float] = time.time
@@ -96,11 +107,14 @@ class IdempotencyStore:
         return digest
 
     def _purge_expired_locked(self) -> None:
-        cutoff = self._now() - self.ttl_s
+        now = self._now()
+        completed_cutoff = now - self.ttl_s
+        in_flight_cutoff = now - self.stale_in_flight_s
         for key in [
             k
             for k, e in self._entries.items()
-            if not e.in_flight and e.created_at < cutoff
+            if (e.created_at < completed_cutoff if not e.in_flight else False)
+            or (e.created_at < in_flight_cutoff if e.in_flight else False)
         ]:
             del self._entries[key]
 

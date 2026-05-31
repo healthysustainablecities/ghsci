@@ -264,6 +264,10 @@ def _resolve_schedulable_indicator_slugs(
                 attribute_key=attribute_key,
                 feature_type_slug=feature_type_slug,
                 scenario_id=None,
+                # Presence probe only — fetch one row, not the whole table.
+                # The DuckDB adapter otherwise fetchall()s and materializes
+                # every matching ObservationRow just for this bool().
+                limit=1,
             )
         except (AttributeError, NotImplementedError):
             return False

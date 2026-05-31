@@ -460,3 +460,39 @@ def test_interpolate_stop_times_aligns_per_row() -> None:
     # Non-null rows untouched.
     assert res.loc[("A", 1), "arrival_time"] == "09:00:00"
     assert res.loc[("B", 3), "arrival_time"] == "08:10:00"
+
+
+# ---- F23: in-window trip counts use seconds, not string compare ----------
+
+
+@pytest.mark.unit
+def test_in_window_counts_handle_non_zero_padded_times() -> None:
+    """A feed with a non-zero-padded departure ("9:30:00") must count in
+    the AM-peak window [07:00:00, 10:00:00). String comparison ranked
+    "9:30:00" > "10:00:00" and silently dropped it."""
+    import pandas as pd
+
+    from ghsci.loaders.builtins.gtfs import _compute_in_window_trip_counts
+
+    class _WindowFeed:
+        def __init__(self) -> None:
+            self.trips = pd.DataFrame({"service_id": ["s1"], "trip_id": ["t1"]})
+            self.stop_times = pd.DataFrame(
+                {
+                    "trip_id": ["t1", "t1"],
+                    "stop_id": ["A", "B"],
+                    "departure_time": ["9:30:00", "11:00:00"],  # B is out of window
+                    "arrival_time": ["9:30:00", "11:00:00"],
+                }
+            )
+
+        def get_active_services(self, date: str) -> list[str]:
+            return ["s1"]
+
+    counts = _compute_in_window_trip_counts(
+        feed=_WindowFeed(),
+        representative_date="20240117",
+        time_start="07:00:00",
+        time_end="10:00:00",
+    )
+    assert counts == {"A": 1}
