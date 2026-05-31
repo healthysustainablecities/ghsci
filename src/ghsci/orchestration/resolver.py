@@ -165,6 +165,17 @@ def _resolve_schedulable_indicator_slugs(
             instance_attr_key = instance_params.get("attribute_key")
             if isinstance(instance_attr_key, str):
                 produced_observation_keys.add(instance_attr_key)
+            # Loaders whose emitted observation keys depend on params
+            # beyond a single ``attribute_key`` expose a
+            # ``dynamic_observation_keys(params)`` classmethod. Example:
+            # AccessibilityLoader's density keys embed the configured
+            # ``density_buffer_m`` (``population_within_<buffer>m_...``), so a
+            # non-default buffer would otherwise make the planner believe no
+            # loader produces them and silently schedule zero Family-2/3
+            # density indicators.
+            dynamic_keys_fn = getattr(cls, "dynamic_observation_keys", None)
+            if callable(dynamic_keys_fn):
+                produced_observation_keys.update(dynamic_keys_fn(instance_params))
 
     # Project state from prior applies. Reads are best-effort —
     # missing list/list_attribute_keys methods are treated as

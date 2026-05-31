@@ -229,6 +229,14 @@ class SamplePointLoader:
             if edge_geom is None or edge_geom.length == 0:
                 continue
             for sub_point in self._walk_edge(edge_geom, params.interval_m):
+                # Assign the id from the absolute walk-position and advance
+                # the counter for EVERY sub-point, before the clip decision
+                # below. If the counter only advanced for kept points, toggling
+                # clip_to_grid_cells would shift every following point's
+                # source_record_ref (and thus its deterministic feature_id),
+                # breaking scenario replay across a flag change.
+                current_index = point_index
+                point_index += 1
                 # Containment: point-in-polygon via the STRtree.
                 # First matching cell wins (sample points should
                 # fall in exactly one cell; on a shared boundary
@@ -247,7 +255,7 @@ class SamplePointLoader:
                 if params.clip_to_grid_cells and container is None:
                     continue
                 source_record_ref = (
-                    f"{params.source_record_ref_prefix}_{point_index:08d}"
+                    f"{params.source_record_ref_prefix}_{current_index:08d}"
                 )
                 feature_id = FeatureId(
                     uuid5(
@@ -269,7 +277,7 @@ class SamplePointLoader:
                         attributes_json={
                             "edge_u": str(u),
                             "edge_v": str(v),
-                            "point_index": point_index,
+                            "point_index": current_index,
                         },
                         valid_from=ctx.started_at,
                     )
@@ -284,7 +292,6 @@ class SamplePointLoader:
                             valid_from=ctx.started_at,
                         )
                     )
-                point_index += 1
 
         return CuratedWriteBatch(features=features, relationships=relationships)
 

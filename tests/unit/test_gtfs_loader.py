@@ -395,3 +395,68 @@ def test_expectations_default_min_features_zero() -> None:
     expects 0. Real-city applies tighten via project config."""
     e = GtfsExpectations()
     assert e.expected_min_features == 0
+
+
+# ---------------------------------------------------------------------
+# _interpolate_stop_times — index-alignment regression (Phase 2 / F8).
+# ---------------------------------------------------------------------
+
+
+class _FakeFeed:
+    """Minimal gtfs-kit Feed stand-in exposing ``stop_times`` + ``copy``."""
+
+    def __init__(self, stop_times: Any) -> None:
+        self.stop_times = stop_times
+
+    def copy(self) -> _FakeFeed:
+        return _FakeFeed(self.stop_times.copy())
+
+
+@pytest.mark.unit
+def test_interpolate_stop_times_aligns_per_row() -> None:
+    """Interleaved trips (file order != grouped order) used to scramble
+    interpolated times: ``groupby(...).reset_index()`` produced a fresh
+    order-shuffled index that pandas label-aligned against the original
+    ``stop_times``. The fix keeps each row's identity, so each null fills
+    from its OWN trip's neighbours."""
+    import pandas as pd
+
+    from ghsci.loaders.builtins.gtfs import _interpolate_stop_times
+
+    # Trips A and B interleaved by row; the middle stop of each trip is
+    # null and must interpolate to that trip's own midpoint.
+    st = pd.DataFrame(
+        {
+            "trip_id": ["B", "A", "B", "A", "B", "A"],
+            "stop_sequence": [1, 1, 2, 2, 3, 3],
+            "arrival_time": [
+                "08:00:00",
+                "09:00:00",
+                None,
+                None,
+                "08:10:00",
+                "09:30:00",
+            ],
+            "departure_time": [
+                "08:00:00",
+                "09:00:00",
+                None,
+                None,
+                "08:10:00",
+                "09:30:00",
+            ],
+        }
+    )
+    new_feed, did_interpolate = _interpolate_stop_times(_FakeFeed(st))
+
+    assert did_interpolate is True
+    res = new_feed.stop_times.set_index(["trip_id", "stop_sequence"])
+    # Each trip's middle stop fills from its OWN neighbours (equal-spaced
+    # linear over 3 stops → midpoint), not the other trip's.
+    assert res.loc[("B", 2), "arrival_time"] == "08:05:00"
+    assert res.loc[("A", 2), "arrival_time"] == "09:15:00"
+    assert res.loc[("B", 2), "departure_time"] == "08:05:00"
+    assert res.loc[("A", 2), "departure_time"] == "09:15:00"
+    # Non-null rows untouched.
+    assert res.loc[("A", 1), "arrival_time"] == "09:00:00"
+    assert res.loc[("B", 3), "arrival_time"] == "08:10:00"

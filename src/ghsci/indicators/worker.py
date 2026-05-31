@@ -266,18 +266,18 @@ class IndicatorWorker:
         """
         # Slice 3: when an IndicatorResultInput declares
         # aggregation='weighted_mean' + weight_input=<alias>, the
-        # sibling ObservationInput is consumed BY the SQL pushdown's
-        # JOIN — the worker must not resolve it as a standalone input
-        # (it would do redundant work, and its result_set would have
-        # to land in the kernel's inputs dict where the kernel doesn't
-        # expect it).
+        # sibling ObservationInput is consumed BY the weighted-mean
+        # aggregation (the SQL pushdown's JOIN when scenario_id is None,
+        # or the Python-side aggregation under a scenario). Either way the
+        # worker must not resolve it as a standalone input — it would do
+        # redundant work and land a result the kernel doesn't expect. The
+        # skip is unconditional (the kernel never reads the weight alias).
         weight_alias_skip: set[str] = set()
         for input_obj in spec.inputs.values():
             if (
                 isinstance(input_obj, IndicatorResultInput)
                 and input_obj.aggregation == "weighted_mean"
                 and input_obj.weight_input is not None
-                and scenario_id is None
             ):
                 weight_alias_skip.add(input_obj.weight_input)
 
@@ -406,6 +406,46 @@ class IndicatorWorker:
                         upstream_result_set=upstream_rs,
                     )
                     continue
+                # Scenario path (Slice 2 generalisation): the SQL pushdown
+                # above is gated on ``scenario_id is None`` because it
+                # cannot apply the scenario overlay to the grouping
+                # relationships or the weight observations. Under a
+                # scenario, materialise the overlaid rows and run the SAME
+                # aggregation Python-side so the kernel still receives
+                # ``dict[parent, float]`` — the shape Family-4/5 kernels
+                # require. Without this their ``float(value)`` crashed on a
+                # ``list[row]`` for every scenario apply.
+                if (
+                    input_obj.grouped_by is not None
+                    and input_obj.aggregation is not None
+                ):
+                    self._validate_direct_grouping(
+                        alias=alias,
+                        indicator_slug=spec.slug,
+                        child_type_slug=child_type_slug,
+                        parent_type_slug=input_obj.grouped_by,
+                    )
+                    value_rows = self._backend.indicator_result.list_results(
+                        upstream_rs.id
+                    )
+                    value_grouped, relationships = self._group_rows_by_parent(
+                        value_rows,
+                        child_type_slug=child_type_slug,
+                        parent_type_slug=input_obj.grouped_by,
+                        scenario_id=scenario_id,
+                    )
+                    out[alias] = _ResolvedInput(
+                        data=self._aggregate_grouped_python(
+                            spec=spec,
+                            alias=alias,
+                            input_obj=input_obj,
+                            value_grouped=value_grouped,
+                            scenario_id=scenario_id,
+                        ),
+                        relationships=relationships,
+                        upstream_result_set=upstream_rs,
+                    )
+                    continue
                 # Per-feature values pushdown for non-grouped IR inputs.
                 # Slice 10: same Pydantic-skip pattern as Slice 9 for
                 # ObservationInput. Family-3 composites (4 upstream IR
@@ -463,6 +503,69 @@ class IndicatorWorker:
                     upstream_result_set=upstream_rs,
                 )
         return out
+
+    def _aggregate_grouped_python(
+        self,
+        *,
+        spec: IndicatorSpec,
+        alias: str,
+        input_obj: IndicatorResultInput,
+        value_grouped: dict[Any, list[Any]],
+        scenario_id: ScenarioId | None,
+    ) -> dict[Any, float]:
+        """Collapse ``dict[parent, list[row]]`` to ``dict[parent, float]``
+        for the scenario path, reusing the same aggregation kernels the
+        Family-4/5 indicators are built on so baseline (SQL pushdown) and
+        scenario (Python) results stay consistent.
+
+        ``mean`` averages each group; ``weighted_mean`` fetches the
+        sibling ``weight_input`` observations (scenario-overlaid), groups
+        them by the same parent, and population-weights value by weight
+        aligned on child feature_id.
+        """
+        from ghsci.indicators.builtins._kernels import (
+            grouped_mean,
+            grouped_population_weighted_mean,
+        )
+
+        if input_obj.aggregation == "weighted_mean":
+            if input_obj.weight_input is None:
+                raise IndicatorWorkerError(
+                    f"IndicatorResultInput {alias!r} on {spec.slug!r}: "
+                    "aggregation='weighted_mean' requires weight_input "
+                    "pointing at a sibling ObservationInput alias"
+                )
+            weight_obs = spec.inputs.get(input_obj.weight_input)
+            if weight_obs is None or not isinstance(weight_obs, ObservationInput):
+                raise IndicatorWorkerError(
+                    f"IndicatorResultInput {alias!r} on {spec.slug!r}: "
+                    f"weight_input {input_obj.weight_input!r} must point at "
+                    "an ObservationInput in the same spec"
+                )
+            if weight_obs.feature_type_slug is None:
+                raise IndicatorWorkerError(
+                    f"weight_input {input_obj.weight_input!r} requires "
+                    "feature_type_slug"
+                )
+            weight_rows = self._backend.observation.list_current_observations(
+                attribute_key=weight_obs.attribute_key,
+                feature_type_slug=weight_obs.feature_type_slug,
+                scenario_id=scenario_id,
+            )
+            weight_grouped, _ = self._group_rows_by_parent(
+                weight_rows,
+                child_type_slug=weight_obs.feature_type_slug,
+                parent_type_slug=input_obj.grouped_by,  # type: ignore[arg-type]
+                scenario_id=scenario_id,
+            )
+            return {
+                row.feature_id: row.value
+                for row in grouped_population_weighted_mean(
+                    value_grouped, weight_grouped
+                )
+            }
+        # ``mean`` (the only other aggregation Family-4 / Family-2-gc use).
+        return {row.feature_id: row.value for row in grouped_mean(value_grouped)}
 
     def _lookup_indicator_result_grain(self, slug: str) -> str:
         """Return the ``result_grain`` (which is the child feature_type_slug
