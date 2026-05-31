@@ -6,6 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 GHSCI (Global Healthy and Sustainable City Indicators) is a 2025+ rebuild of the urban-indicator analysis tool used by the Global Observatory of Healthy and Sustainable Cities. **The legacy v0 codebase has been deleted.** The repo is a working v2 implementation at roughly the **M9–M10 milestone** (numbering per the original roadmap): a full FastAPI service, durable orchestrator with SSE event streams, lineage emission, scenario compare endpoints, and a complete indicator catalog. Population, network, and grid pipelines run end-to-end through the resolver.
 
+**Legacy reference (binding).** The authoritative "legacy code" is [`healthysustainablecities/global-indicators`](https://github.com/healthysustainablecities/global-indicators), checked out locally at `/Users/rschifan/Desktop/projects/ghsci-example/global-indicators` (kept on `main`). **Always use this checkout as the canonical legacy reference** for algorithm porting, per-milestone legacy audits, and parity validation. The v0 *engine* is deleted from this repo's working tree, but the legacy behaviour source-of-truth lives in that external checkout — it is what `tests/parity/` and `scripts/run_las_palmas_apply.py` resolve against.
+
 ## Architecture (read first)
 
 The full target architecture lives in [`docs/architecture/`](docs/architecture/) — 20 numbered docs read in order, plus working references:
