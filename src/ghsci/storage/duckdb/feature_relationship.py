@@ -273,10 +273,9 @@ class DuckdbFeatureRelationshipRepository:
                     f"AND child_feature_id IN ({placeholders})",
                     [now, kind, *chunk],
                 )
-        for parent, child in edges_to_retire_in_closure:
-            self._retire_closure_for_edge(
-                parent=parent, child=child, kind=kind, scenario_id=None, now=now
-            )
+        self._retire_closure_for_edges(
+            edges=edges_to_retire_in_closure, kind=kind, scenario_id=None, now=now
+        )
 
         # ---- 3. Bulk INSERT into feature_relationship --------------
         # Vectorized Arrow ingestion — same pattern as observation /
@@ -711,17 +710,14 @@ class DuckdbFeatureRelationshipRepository:
             "AND relationship_kind = ? AND child_feature_id = ?",
             [now, write.relationship_kind, str(write.child_feature_id)],
         )
-        for parent, child in existing:
-            self._retire_closure_for_edge(
-                # Stringify so the path comparison (which lives as JSON
-                # string-form UUIDs) matches; DuckDB's UUID type returns
-                # ``UUID`` Python objects from row tuples.
-                parent=str(parent),
-                child=str(child),
-                kind=write.relationship_kind,
-                scenario_id=None,
-                now=now,
-            )
+        # Stringify happens inside ``_retire_closure_for_edges`` so the path
+        # comparison (JSON string-form UUIDs) matches DuckDB's UUID objects.
+        self._retire_closure_for_edges(
+            edges=existing,
+            kind=write.relationship_kind,
+            scenario_id=None,
+            now=now,
+        )
 
     def _retire_existing_proximity(
         self, write: RelationshipWrite, *, now: datetime
@@ -855,7 +851,7 @@ class DuckdbFeatureRelationshipRepository:
         # parent (last node of x_path), child (first node of y_path),
         # and descendant-of-child. Both endpoints of the just-inserted
         # (parent, child) edge must appear adjacent in the resulting
-        # path so _retire_closure_for_edge can match them on retirement
+        # path so _retire_closure_for_edges can match them on retirement
         # — concatenate the two paths verbatim (no slicing).
         for x_anc, _x_desc, x_depth, x_path_json in ancestors_of_parent:
             x_path = json.loads(x_path_json)
@@ -917,17 +913,25 @@ class DuckdbFeatureRelationshipRepository:
             ],
         )
 
-    def _retire_closure_for_edge(
+    def _retire_closure_for_edges(
         self,
         *,
-        parent: str,
-        child: str,
+        edges: Iterable[tuple[Any, Any]],
         kind: RelationshipKind,
         scenario_id: ScenarioId | None,
         now: datetime,
     ) -> None:
-        """Retire every closure row whose path contains ``parent``
-        immediately followed by ``child``."""
+        """Retire every closure row whose path contains ANY of the given
+        ``(parent, child)`` pairs as consecutive nodes.
+
+        Batched: scans the current closure rows for this kind ONCE and
+        matches every pair in a single Python pass, instead of a
+        full-table scan per edge (the prior per-edge version was O(edges ×
+        closure_rows) inside one transaction — quadratic at city scale).
+        """
+        pairs = {(str(p), str(c)) for p, c in edges}
+        if not pairs:
+            return
 
         scenario_clause = (
             "scenario_id IS NULL" if scenario_id is None else "scenario_id = ?"
@@ -945,7 +949,7 @@ class DuckdbFeatureRelationshipRepository:
         for row_id, path_json in rows:
             path = json.loads(path_json)
             for i in range(len(path) - 1):
-                if path[i] == parent and path[i + 1] == child:
+                if (path[i], path[i + 1]) in pairs:
                     retire_ids.append(str(row_id))
                     break
 
