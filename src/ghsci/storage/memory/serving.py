@@ -64,22 +64,37 @@ class InMemoryServingRepository:
         limit: int | None = None,
         cursor: str | None = None,
     ) -> list[ServingIndicatorResultRow]:
+        # Most-recent succeeded result_set per (indicator_slug, scenario_id)
+        # wins — parity with serving.indicator_result_set_v (migration 0009).
+        # A re-apply creates a NEW succeeded result_set; emitting rows from
+        # every succeeded set would return duplicate feature_ids (and
+        # double-count in compare). Pick the latest by completed_at, then
+        # created_at, then id for a deterministic tie-break.
+        candidates = [
+            rs
+            for rs in self._results._sets.values()  # noqa: SLF001 — canonical state
+            if rs.indicator_slug == indicator_slug
+            and rs.status == "succeeded"
+            and rs.scenario_id == scenario_id
+        ]
         out: list[ServingIndicatorResultRow] = []
-        for rs in self._results._sets.values():  # noqa: SLF001 — canonical state
-            if rs.indicator_slug != indicator_slug:
-                continue
-            if rs.status != "succeeded":
-                continue
-            if rs.scenario_id != scenario_id:
-                continue
-            for r in self._results._rows.get(rs.id, []):  # noqa: SLF001
+        if candidates:
+            latest = max(
+                candidates,
+                key=lambda rs: (
+                    rs.completed_at or rs.created_at,
+                    rs.created_at,
+                    str(rs.id),
+                ),
+            )
+            for r in self._results._rows.get(latest.id, []):  # noqa: SLF001
                 if r.status != "ok":
                     continue
                 out.append(
                     ServingIndicatorResultRow(
                         feature_id=r.feature_id,
                         indicator_slug=indicator_slug,
-                        result_set_id=rs.id,
+                        result_set_id=latest.id,
                         value_numeric=r.value_numeric,
                         value_text=r.value_text,
                         value_json=r.value_json,

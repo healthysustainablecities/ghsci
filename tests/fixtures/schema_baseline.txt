@@ -537,7 +537,7 @@
   baseline_value_numeric	DOUBLE	NULL
   delta_numeric	DOUBLE	NULL
   feature_id	UUID	NOT NULL
-  indicator_slug	VARCHAR	NOT NULL
+  indicator_slug	VARCHAR	NULL
   scenario_id	UUID	NULL
   scenario_value_json	JSON	NULL
   scenario_value_numeric	DOUBLE	NULL
@@ -545,9 +545,9 @@
 # VIEW serving.indicator_result_current_v
   computed_at	TIMESTAMP	NOT NULL
   feature_id	UUID	NOT NULL
-  indicator_slug	VARCHAR	NOT NULL
+  indicator_slug	VARCHAR	NULL
   quality_flag	VARCHAR	NOT NULL
-  result_set_id	UUID	NOT NULL
+  result_set_id	UUID	NULL
   scenario_id	UUID	NULL
   unit	VARCHAR	NULL
   value_json	JSON	NULL
@@ -555,20 +555,20 @@
   value_text	VARCHAR	NULL
 
 # VIEW serving.indicator_result_set_v
-  code_version	VARCHAR	NOT NULL
+  code_version	VARCHAR	NULL
   completed_at	TIMESTAMP	NULL
-  config_snapshot_id	UUID	NOT NULL
-  created_at	TIMESTAMP	NOT NULL
-  id	UUID	NOT NULL
-  indicator_slug	VARCHAR	NOT NULL
-  input_fingerprint	VARCHAR	NOT NULL
-  lineage_json	JSON	NOT NULL
-  parameters_hash	VARCHAR	NOT NULL
-  parameters_json	JSON	NOT NULL
+  config_snapshot_id	UUID	NULL
+  created_at	TIMESTAMP	NULL
+  id	UUID	NULL
+  indicator_slug	VARCHAR	NULL
+  input_fingerprint	VARCHAR	NULL
+  lineage_json	JSON	NULL
+  parameters_hash	VARCHAR	NULL
+  parameters_json	JSON	NULL
   scenario_id	UUID	NULL
   source_ingestion_run_id	UUID	NULL
-  status	VARCHAR	NOT NULL
-  task_id	UUID	NOT NULL
+  status	VARCHAR	NULL
+  task_id	UUID	NULL
 
 # VIEW serving.observation_current_v
   attribute_key	VARCHAR	NOT NULL

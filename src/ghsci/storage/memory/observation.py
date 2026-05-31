@@ -101,13 +101,6 @@ class InMemoryObservationRepository:
         limit: int | None = None,
         cursor: str | None = None,
     ) -> list[ObservationRow]:
-        # ``feature_type_slug`` is required by the contract; the
-        # in-memory implementation can't directly filter on the
-        # observation row (no type_slug stored), so callers depend on
-        # the caller's per-type query loop. v1 contract tests pass a
-        # dummy filter; M5 will introduce a real cross-port join.
-        del feature_type_slug
-
         rows = [
             r
             for r in self._rows.values()
@@ -121,6 +114,21 @@ class InMemoryObservationRepository:
                 scenario_id=scenario_id,
                 attribute_key=attribute_key,
             )
+        # Filter to observations whose feature is of the requested type —
+        # parity with the DuckDB adapter's ``JOIN curated.feature ON ...
+        # f.type_slug = ?``. The feature repo is wired by
+        # MemoryProjectBackend. Applied after the overlay so scenario rows
+        # are constrained to the requested type too. Without this, the same
+        # attribute_key on two feature types collides and indicators read a
+        # superset (memory passes, DuckDB diverges).
+        if self._features is not None:
+            feat_rows = self._features._rows  # noqa: SLF001
+            rows = [
+                r
+                for r in rows
+                if (fr := feat_rows.get(r.feature_id)) is not None
+                and fr.type_slug == feature_type_slug
+            ]
         rows.sort(key=lambda r: (r.created_at, str(r.id)))
 
         if cursor is not None:

@@ -356,3 +356,72 @@ def test_observation_scenario_baseline_passthrough(
         scenario_id=sid,
     )
     assert {r.feature_id for r in rows} == {feat.id}
+
+
+# ---- F11: observation list filters by feature_type_slug (parity) ---------
+
+
+@pytest.mark.contract
+def test_list_current_observations_filters_by_feature_type(
+    project_backend: Any,
+) -> None:
+    """The same attribute_key on two feature types must NOT collide:
+    ``list_current_observations`` / ``list_current_values`` return only the
+    requested type's rows (DuckDB JOINs on f.type_slug; memory must match,
+    or indicators read a cross-type superset on the memory backend only)."""
+    ftype_grid, src, run = _seed(project_backend)
+    region_ftype = project_backend.feature_type.upsert_feature_type(
+        type_slug="region",
+        name="Region",
+        geometry_family="polygon",
+    )
+    [grid_feat] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype_grid, src_id=src, run_id=run)]
+    )
+    [region_feat] = project_backend.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=region_ftype.id,
+                type_slug="region",
+                source_id=src,
+                ingestion_run_id=run,
+                geometry_wkb_hex=_POLY_WKB_HEX,
+                source_record_ref="project_region",
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+    # Same attribute_key on BOTH feature types, distinct values.
+    project_backend.observation.bulk_upsert_current_observations(
+        [
+            _obs_write(
+                feature_id=grid_feat.id,
+                src_id=src,
+                run_id=run,
+                attribute_key="population_total",
+                value_numeric=100.0,
+            ),
+            _obs_write(
+                feature_id=region_feat.id,
+                src_id=src,
+                run_id=run,
+                attribute_key="population_total",
+                value_numeric=999.0,
+            ),
+        ]
+    )
+
+    grid_rows = project_backend.observation.list_current_observations(
+        attribute_key="population_total", feature_type_slug="grid_cell"
+    )
+    assert {r.feature_id for r in grid_rows} == {grid_feat.id}
+
+    region_rows = project_backend.observation.list_current_observations(
+        attribute_key="population_total", feature_type_slug="region"
+    )
+    assert {r.feature_id for r in region_rows} == {region_feat.id}
+
+    grid_vals = project_backend.observation.list_current_values(
+        attribute_key="population_total", feature_type_slug="grid_cell"
+    )
+    assert grid_vals == {grid_feat.id: 100.0}
