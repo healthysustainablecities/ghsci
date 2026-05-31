@@ -90,7 +90,7 @@ npm run build
 
 ## Reference
 
-- Legacy v0 reference: <https://github.com/global-healthy-liveable-cities/global-indicators>
+- Legacy v0 reference: <https://github.com/healthysustainablecities/global-indicators>
 - Software-planning notes: <https://github.com/healthysustainablecities/ghsci-software-planning>
 - Architecture: [`docs/architecture/`](docs/architecture/)
 - Implementation roadmap: `~/.claude/plans/foamy-bubbling-whisper.md`
