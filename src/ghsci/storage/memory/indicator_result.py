@@ -323,16 +323,17 @@ class InMemoryIndicatorResultRepository:
             )
         if result_set_id not in self._sets:
             raise NotFoundError(str(result_set_id))
-        if (
-            self._features is None
-            or self._relationships is None
-            or not hasattr(self, "_obs_repo_hint")
-        ):
-            # The InMemory backend doesn't wire the observation repo in
-            # — we have to reach across via the backend's locals. Fall
-            # back: look up observations via the feature_repo's bound
-            # ObservationRepository (set at backend construction).
-            pass
+        # Wiring precondition: MemoryProjectBackend binds the feature,
+        # relationship, and observation repos onto this repo at
+        # construction. Fail loud if any is missing rather than
+        # AttributeError-ing deep in the aggregation below.
+        obs_repo = getattr(self, "_observation_repo", None)
+        if self._features is None or self._relationships is None or obs_repo is None:
+            raise PreconditionFailedError(
+                "aggregate_weighted_by_parent requires the indicator-result "
+                "repo to be wired with feature, relationship, and observation "
+                "repo handles; check InMemoryBackend construction."
+            )
 
         # Resolve parents.
         valid_parent_ids = {
@@ -352,18 +353,9 @@ class InMemoryIndicatorResultRepository:
             if r.parent_feature_id in valid_parent_ids
         }
 
-        # Fetch weight observations (filtered to current).
-        # Memory observation repo accessible via backend wiring: use a
-        # stashed reference if the backend bound one; otherwise this
-        # path is not reachable from the worker (DuckDB only).
+        # Fetch weight observations (filtered to current) via the bound
+        # observation repo (checked in the wiring precondition above).
         weights: dict[Any, float] = {}
-        obs_repo = getattr(self, "_observation_repo", None)
-        if obs_repo is None:
-            raise PreconditionFailedError(
-                "aggregate_weighted_by_parent requires the indicator-result "
-                "repo to be wired with an observation repo handle; check "
-                "InMemoryBackend construction."
-            )
         for o in obs_repo.list_current_observations(
             attribute_key=weight_attribute_key,
             feature_type_slug=weight_feature_type_slug,

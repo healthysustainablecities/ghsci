@@ -610,3 +610,86 @@ def test_serving_indicator_compare_baseline_vs_scenario(
 
 # silence unused-import warnings for IDs used only in synthesized rows
 _ = (IndicatorResultSetId,)
+
+
+# ---- F13: serving dedup to the most-recent succeeded result_set ----------
+
+
+@pytest.mark.contract
+def test_serving_results_dedup_to_latest_succeeded_set(
+    project_backend: Any,
+) -> None:
+    """A re-apply creates a SECOND succeeded result_set for the same
+    (indicator_slug, scenario_id). The serving read must return at most one
+    row per feature_id — the most-recent set's value — not duplicates from
+    every succeeded set (migration 0009 + memory parity)."""
+    from datetime import timedelta
+
+    _seed_indicator(project_backend)
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    t1 = datetime.now(UTC)
+    t2 = t1 + timedelta(minutes=1)
+
+    # First succeeded result_set: value 1.0, completed at t1.
+    rs1 = project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp_v1",
+        code_version="test",
+    )
+    project_backend.indicator_result.write_indicator_results(
+        rs1.id,
+        [
+            IndicatorResultRow(
+                result_set_id=rs1.id,
+                feature_id=feat_id,
+                value_type="numeric",
+                value_numeric=1.0,
+                computed_at=t1,
+            )
+        ],
+    )
+    project_backend.indicator_result.complete_result_set(
+        rs1.id, status="succeeded", completed_at=t1
+    )
+
+    # Re-apply: second succeeded result_set (distinct fingerprint), same
+    # feature, value 2.0, completed later at t2.
+    rs2 = project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp_v2",
+        code_version="test",
+    )
+    project_backend.indicator_result.write_indicator_results(
+        rs2.id,
+        [
+            IndicatorResultRow(
+                result_set_id=rs2.id,
+                feature_id=feat_id,
+                value_type="numeric",
+                value_numeric=2.0,
+                computed_at=t2,
+            )
+        ],
+    )
+    project_backend.indicator_result.complete_result_set(
+        rs2.id, status="succeeded", completed_at=t2
+    )
+
+    rows = project_backend.serving.list_current_indicator_results(
+        indicator_slug="pop_per_sqkm"
+    )
+    # Exactly one row (no duplicate feature_id), and the newer value wins.
+    assert len(rows) == 1
+    assert rows[0].feature_id == feat_id
+    assert rows[0].value_numeric == 2.0
+    assert rows[0].result_set_id == rs2.id
