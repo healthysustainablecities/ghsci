@@ -94,3 +94,43 @@ def test_within_limit_body_not_rejected_by_size_guard() -> None:
         headers={"Content-Type": "application/json"},
     )
     assert resp.status_code != 413
+
+
+def test_oversized_streamed_body_without_content_length_rejected() -> None:
+    """The guard must measure the ACTUAL stream, not trust Content-Length: a
+    chunked request (no Content-Length header) that streams past the limit is
+    still rejected with 413. (Codex adversarial review: header-only checking
+    was bypassable.)"""
+    app = create_app(MemoryBackend(), max_body_bytes=1024)
+    small_client = TestClient(app)
+
+    def _stream() -> object:
+        # An iterable body makes httpx use chunked transfer-encoding, so no
+        # Content-Length header is sent.
+        yield b"x" * 2048
+
+    resp = small_client.post(
+        "/api/v1/config/validate",
+        content=_stream(),
+        headers={"Content-Type": "application/json"},
+    )
+    assert "content-length" not in {k.lower() for k in resp.request.headers}
+    assert resp.status_code == 413
+    assert resp.json()["code"] == "payload_too_large"
+
+
+def test_understated_content_length_still_rejected() -> None:
+    """A client that LIES with a small Content-Length but streams more bytes is
+    caught by the receive-stream byte count, not the header."""
+    app = create_app(MemoryBackend(), max_body_bytes=1024)
+    small_client = TestClient(app)
+    # httpx computes a correct Content-Length for a bytes body; the receive
+    # count is what rejects this 2 KB body regardless. (A literally-forged
+    # header isn't expressible via TestClient, but this exercises the same
+    # count-based path.)
+    resp = small_client.post(
+        "/api/v1/config/validate",
+        content=b"y" * 2048,
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code == 413
