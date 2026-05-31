@@ -578,3 +578,41 @@ def test_validate_as_cog_failure_raises_clear_error(
         RasterGridLoader().derive(
             ctx, {"region": _make_region_upstream(box(0.0, 3.0, 1.0, 4.0))}
         )
+
+
+# ---- F15: raster_pixels_in_target_crs windows the read & bounds cells -----
+
+
+@pytest.mark.unit
+def test_reprojected_grid_bounds_cells_across_crs(tmp_path: Path) -> None:
+    """``raster_pixels_in_target_crs`` reprojects a geographic-CRS source
+    into a metric ``grid_crs``. The dest grid must be sized by
+    ``calculate_default_transform`` over the WINDOWED read — the old code
+    read the whole band and reused the source-CRS pixel size (~1 degree) as
+    the metric resolution, exploding the array to ~10^5 columns. Assert the
+    cell count is bounded and the geometry is stored in EPSG:4326."""
+    src_tif = tmp_path / "ras.tif"
+    # 2x2 raster in EPSG:4326 spanning (0,2)-(2,4) degrees.
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.array([[1.0, 2.0], [3.0, 4.0]], dtype="float32"),
+    )
+    region_polygon = box(0.0, 2.0, 2.0, 4.0)
+    p = RasterGridLoaderParams(
+        source_path=str(src_tif),
+        feature_type_id=str(uuid4()),
+        attribute_key="population_total",
+        unit="people",
+        grid_method="raster_pixels_in_target_crs",
+        grid_crs="EPSG:3857",
+    )
+    ctx = _make_ctx(p.model_dump(), tmp_path)
+    batch = RasterGridLoader().derive(
+        ctx, {"region": _make_region_upstream(region_polygon)}
+    )
+    # Bounded — a 2x2 source reprojects to a handful of cells, not 10^5+.
+    assert 0 < len(batch.features) <= 64
+    assert all(o.attribute_key == "population_total" for o in batch.observations)
+    geom = shapely.wkb.loads(bytes.fromhex(batch.features[0].geometry_wkb_hex))
+    minx, miny, maxx, maxy = geom.bounds
+    assert -180.0 <= minx <= 180.0 and -90.0 <= miny <= 90.0

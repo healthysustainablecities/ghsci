@@ -741,8 +741,11 @@ class RasterGridLoader:
         import shapely.ops as sops
         from rasterio.warp import (
             Resampling,
+            calculate_default_transform,
             reproject,
         )
+        from rasterio.windows import bounds as window_bounds
+        from rasterio.windows import from_bounds as window_from_bounds
 
         cells: list[FeatureWrite] = []
         observations: list[ObservationWrite] = []
@@ -757,38 +760,63 @@ class RasterGridLoader:
                 )
             nodata = params.nodata if params.nodata is not None else src.nodata
 
-            # Reproject the source raster to target_crs (one pass).
-            # Use the source's window bounds as the destination extent
-            # to avoid reprojecting the entire global raster.
+            # Read ONLY the window covering the region, not the whole
+            # (possibly global) raster — project the region bounds into the
+            # source CRS and window the read there.
+            to_src = pyproj.Transformer.from_crs(
+                "EPSG:4326", src.crs, always_xy=True
+            ).transform
+            region_in_src = sops.transform(to_src, region_polygon_4326)
+            try:
+                window = window_from_bounds(
+                    *region_in_src.bounds, transform=src.transform
+                )
+            except Exception as exc:
+                raise ValueError(
+                    f"RasterGridLoader: region bounds don't intersect raster "
+                    f"{params.source_path!r}."
+                ) from exc
+            window = window.round_offsets().round_lengths()
+            src_data = src.read(params.band, window=window, masked=False).astype(
+                np.float64
+            )
+            if src_data.size == 0:
+                return cells, observations, relationships
+            src_window_transform = src.window_transform(window)
+            win_left, win_bottom, win_right, win_top = window_bounds(
+                window, src.transform
+            )
+
+            # Destination grid in target_crs. ``calculate_default_transform``
+            # derives the destination dimensions + transform correctly across
+            # CRS units (the old code reused the source-CRS pixel size as the
+            # target-CRS resolution, which exploded the array to millions of
+            # columns when the source was geographic and the target metric).
+            dst_transform, n_cols_t, n_rows_t = calculate_default_transform(
+                src.crs,
+                target_crs,
+                src_data.shape[1],
+                src_data.shape[0],
+                left=win_left,
+                bottom=win_bottom,
+                right=win_right,
+                top=win_top,
+            )
             to_target = pyproj.Transformer.from_crs(
                 "EPSG:4326", target_crs, always_xy=True
             ).transform
             region_target = sops.transform(to_target, region_polygon_4326)
-            min_x, min_y, max_x, max_y = region_target.bounds
-            # Inflate by one pixel to be safe at boundaries
-            src_res = (abs(src.transform.a) + abs(src.transform.e)) / 2.0
-            # Compute target resolution that preserves source area
-            # (approximation: native pixel size scaled by reprojection
-            # warp factor). Use src_res for a reasonable default.
-            target_res = src_res
-            # Build target transform + dims
-            from rasterio.transform import from_bounds as _from_bounds
-
-            n_cols_t = max(1, int(math.ceil((max_x - min_x) / target_res)))
-            n_rows_t = max(1, int(math.ceil((max_y - min_y) / target_res)))
-            dst_transform = _from_bounds(min_x, min_y, max_x, max_y, n_cols_t, n_rows_t)
 
             dst_array = np.full(
                 (n_rows_t, n_cols_t),
                 fill_value=(nodata if nodata is not None else np.nan),
                 dtype=np.float64,
             )
-            src_data = src.read(params.band, masked=False).astype(np.float64)
             resampling_alg = getattr(Resampling, params.resampling_method)
             reproject(
                 source=src_data,
                 destination=dst_array,
-                src_transform=src.transform,
+                src_transform=src_window_transform,
                 src_crs=src.crs,
                 dst_transform=dst_transform,
                 dst_crs=target_crs,
