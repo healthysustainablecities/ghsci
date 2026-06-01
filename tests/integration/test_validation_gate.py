@@ -158,7 +158,7 @@ def test_raster_grid_loader_aborts_when_all_pixels_nodata(
             },
             params_by_role={
                 "region": {
-                    "bbox": (0.0, 0.0, 1.0, 1.0),
+                    "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
                     "feature_type_id": str(seeded["region_ftype"].id),
                 },
                 "raster_grid": {
@@ -221,7 +221,7 @@ def test_ingestion_run_marked_failed_on_expectation_failure(
             },
             params_by_role={
                 "region": {
-                    "bbox": (0.0, 0.0, 1.0, 1.0),
+                    "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
                     "feature_type_id": str(seeded["region_ftype"].id),
                 },
                 "raster_grid": {

@@ -14,8 +14,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, Literal
 
-import shapely.geometry
-import shapely.wkb
+import shapely.geometry  # type: ignore[import-untyped]
+import shapely.wkb  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, Field
 from pyproj import Geod
 
@@ -51,14 +51,18 @@ from ghsci.storage.interfaces.feature import FeatureRow
 _GEOD = Geod(ellps="WGS84")
 
 try:  # pragma: no cover - depends on geopandas engine extras present at runtime
-    from pyogrio.errors import DataSourceError as _PyogrioDataSourceError
+    from pyogrio.errors import (  # type: ignore[import-untyped]
+        DataSourceError as _PyogrioDataSourceError,
+    )
 except Exception:  # pragma: no cover
-    _PyogrioDataSourceError = None  # type: ignore[assignment]
+    _PyogrioDataSourceError = None
 
 try:  # pragma: no cover - fiona is optional in this environment
-    from fiona.errors import DriverError as _FionaDriverError
+    from fiona.errors import (  # type: ignore[import-untyped]
+        DriverError as _FionaDriverError,
+    )
 except Exception:  # pragma: no cover
-    _FionaDriverError = None  # type: ignore[assignment]
+    _FionaDriverError = None
 
 
 class RegionPreviewRequest(BaseModel):
@@ -134,7 +138,8 @@ def _geometry_geojson(
     out = geom
     if simplify_tolerance is not None and simplify_tolerance > 0:
         out = geom.simplify(simplify_tolerance, preserve_topology=True)
-    return shapely.geometry.mapping(out)
+    mapped: dict[str, Any] = shapely.geometry.mapping(out)
+    return mapped
 
 
 def _sha256_file(path: Path) -> str:
@@ -166,7 +171,12 @@ def _summary_from_roi(
     return RegionSummary(
         kind=kind,
         crs=roi.crs,
-        bbox=tuple(float(v) for v in roi.geometry.bounds),
+        bbox=(
+            float(roi.geometry.bounds[0]),
+            float(roi.geometry.bounds[1]),
+            float(roi.geometry.bounds[2]),
+            float(roi.geometry.bounds[3]),
+        ),
         centroid=(float(centroid.x), float(centroid.y)),
         area_sqkm=_geodesic_area_sqkm(roi.geometry),
         provenance=roi.provenance,
@@ -307,7 +317,7 @@ def preview_region(
         )
     except RegionResolutionError:
         raise
-    except (
+    except (  # type: ignore[misc]  # mypy can't verify the *splat derives from BaseException
         GeocodingError,
         ROIError,
         RuntimeError,

@@ -183,7 +183,7 @@ def test_orchestrator_runs_apply_end_to_end(
         },
         params_by_role={
             "region": {
-                "bbox": (0.0, 0.0, 1.0, 1.0),
+                "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
                 "feature_type_id": str(seeded["region_ftype"]),
             },
             "raster_grid": {
@@ -272,7 +272,7 @@ def test_orchestrator_loader_failure_marks_run_failed_and_skips_descendants(
         },
         params_by_role={
             "region": {
-                "bbox": (0.0, 0.0, 1.0, 1.0),
+                "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
                 "feature_type_id": str(seeded["region_ftype"]),
             },
             "raster_grid": {
@@ -512,7 +512,7 @@ def test_orchestrator_plumbs_artifact_dir_to_loader_runner(
             sources={"region": seeded["region_src"], role_name: custom_src.id},
             params_by_role={
                 "region": {
-                    "bbox": (0.0, 0.0, 1.0, 1.0),
+                    "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
                     "feature_type_id": str(seeded["region_ftype"]),
                 },
             },

@@ -109,7 +109,7 @@ def test_osm_auto_fetch_monaco_end_to_end(
         },
         params_by_role={
             "region": {
-                "bbox": monaco_bbox,
+                "bounds": {"bbox": monaco_bbox},
                 "feature_type_id": str(seeded["region_ftype"]),
             },
             "osm": {

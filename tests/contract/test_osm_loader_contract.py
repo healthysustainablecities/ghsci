@@ -138,7 +138,7 @@ def test_osm_loader_runs_end_to_end_on_both_backends(
         },
         params_by_role={
             "region": {
-                "bbox": (7.41, 43.72, 7.43, 43.74),
+                "bounds": {"bbox": (7.41, 43.72, 7.43, 43.74)},
                 "feature_type_id": str(seeded["region_ftype"]),
             },
             "osm": {
@@ -192,7 +192,7 @@ def test_osm_loader_repeat_ingest_reuses_prior_run(
             },
             params_by_role={
                 "region": {
-                    "bbox": (7.41, 43.72, 7.43, 43.74),
+                    "bounds": {"bbox": (7.41, 43.72, 7.43, 43.74)},
                     "feature_type_id": str(seeded["region_ftype"]),
                 },
                 "osm": {
