@@ -109,10 +109,6 @@ def _resolve_inputs() -> dict[str, Path]:
         / "Example"
         / "GHS_POP_E2020_GLOBE_R2022A_54009_100_V1_0_R6_C17"
         / "GHS_POP_E2020_GLOBE_R2022A_54009_100_V1_0_R6_C17.tif",
-        "region_geojson": _DATA
-        / "region_boundaries"
-        / "Example"
-        / "Las Palmas de Gran Canaria - Centro Nacional de Información Geográfica - WGS84 - EPSG4326.geojson",
         "urban_gpkg": _DATA
         / "urban_regions"
         / "Example"
@@ -148,13 +144,16 @@ def main() -> None:
         cfg = ProjectConfig(
             name="Las Palmas de Gran Canaria",
             codename="las-palmas",
-            # Legacy-equivalent region: municipal boundary GeoJSON
-            # (kind="file") intersected with the GHS UCDB urban centre
-            # polygon (urban_region source). The resolver wires both
-            # through to RegionLoader.urban_clip — this is the
-            # "ProjectConfig path" closure that the parity probes earlier
-            # achieved by bypassing the resolver.
-            region=RegionFromFile(path=inputs["region_geojson"]),
+            # Legacy-equivalent region: the GHS-UCDB urban-centre polygon
+            # IS the region (kind="file" + a where filter selecting Las
+            # Palmas). Reproduces legacy v0's urban-intersection (~333,051
+            # urban vs ~401,346 municipal) without a separate clip step —
+            # the urban polygon is contained in the municipal boundary, so
+            # using it directly is equivalent.
+            region=RegionFromFile(
+                path=inputs["urban_gpkg"],
+                where='UC_NM_MN.str.contains("Las Palmas", na=False)',
+            ),
             metric_crs=CRSReference(id="EPSG:5635"),
             target_year=2020,
             country=CountryReference(code="ES"),
@@ -187,27 +186,9 @@ def main() -> None:
                         #   only parity but degrades pop_walkability
                         #   (run 31 measured pop_walkability at -26%
                         #   vs metric_regular's -3.6%).
-                        "grid_method": "raster_pixels_in_target_crs",
+                        "grid_method": "metric_regular",
+                        "grid_size_m": 100.0,
                         "grid_crs": "EPSG:5635",
-                        # Resampling method when reprojecting raster.
-                        # "average" smooths the dense tail; eliminates
-                        # the +9% high-density-cell over-count that
-                        # "nearest" produces.
-                        "resampling_method": "average",
-                    },
-                ),
-                urban_region=SourceSelection(
-                    loader="ghs_ucdb_loader",
-                    preset=None,
-                    metadata=DatasetMetadata(
-                        title="GHS Urban Centres Database (Las Palmas)",
-                        attribution="© European Commission, JRC",
-                        license="CC-BY-4.0",
-                        citations=["GHS-UCDB R2019A"],
-                    ),
-                    params={
-                        "polygon_path": str(inputs["urban_gpkg"]),
-                        "where": 'UC_NM_MN.str.contains("Las Palmas", na=False)',
                     },
                 ),
                 # M10.7.1: OSM PBF -> NetworkLoader chain. When set, the
@@ -435,8 +416,7 @@ def main() -> None:
         summary = {
             "computed_at": datetime.now(UTC).isoformat(),
             "input_raster": str(inputs["raster"]),
-            "region_geojson": str(inputs["region_geojson"]),
-            "urban_gpkg": str(inputs["urban_gpkg"]),
+            "region_gpkg": str(inputs["urban_gpkg"]),
             "input_osm_pbf": str(inputs["osm_pbf"]),
             "loader_chain": [c.__name__ for c in args.loader_classes],
             "indicator_mode": _indicator_mode(),
