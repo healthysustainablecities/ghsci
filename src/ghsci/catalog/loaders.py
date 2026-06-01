@@ -20,7 +20,7 @@ class LoaderEntry(BaseModel):
     slug: str
     provider: str
     integration_role: Literal[
-        "population", "osm", "gtfs", "urban_region", "reference_benchmark", "custom"
+        "population", "osm", "gtfs", "region", "reference_benchmark", "custom"
     ]
     storage_type: Literal["raster", "vector", "tabular", "network", "gtfs"]
     description: str | None = None
@@ -64,12 +64,6 @@ _PLACEHOLDER_LOADERS: tuple[LoaderEntry, ...] = (
         integration_role="osm",
         storage_type="vector",
         description="OSM PBF extract (M7 implementation).",
-    ),
-    LoaderEntry(
-        slug="ghs_ucdb_loader",
-        provider="GHS-UCDB",
-        integration_role="urban_region",
-        storage_type="vector",
     ),
     LoaderEntry(
         slug="gtfs_loader",

@@ -86,10 +86,10 @@ def _seed_features(
         geometry_family="polygon",
     )
     source = backend.source_catalog.register_or_get_source(
-        slot_name="urban_region",
+        slot_name="region",
         provider="custom",
         storage_type="vector",
-        integration_role="urban_region",
+        integration_role="region",
         loader="custom_loader",
         upstream_version="v1",
         preset_id=None,

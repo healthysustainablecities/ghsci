@@ -163,7 +163,7 @@ Registers source identity **and structured dataset metadata**. Three orthogonal 
 - `slot_name` — the user-facing identifier within the project's `ProjectConfig.sources` (e.g. `population`, `osm`, `gtfs.0`, `gtfs.1`, `custom_data.0`). Becomes the multi-instance discriminator: two GTFS feeds (metro + bus) get distinct `slot_name` values. Stable across the project lifetime.
 - `provider` — the organization or service publishing the data (e.g. `GHS-POP`, `OpenStreetMap`, `user`).
 - `storage_type` — `raster`, `vector`, `tabular`, `network`, `gtfs`.
-- `integration_role` — `population`, `osm`, `gtfs`, `urban_region`, `reference_benchmark`, `custom`.
+- `integration_role` — `population`, `osm`, `gtfs`, `region`, `reference_benchmark`, `custom`.
 - `loader` — which loader handled this source (application-level reference to the registered loader catalog by slug).
 - `preset_id` — when populated, the `catalog.dataset_preset.id` from which metadata was inherited; null for custom uploads.
 

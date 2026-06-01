@@ -60,7 +60,6 @@ class ProjectSources(BaseModel):
 
     population: SourceSelection
     osm: SourceSelection | None = None
-    urban_region: SourceSelection | None = None
     gtfs: list[SourceSelection] = []
     custom_data: list[SourceSelection] = []
 
