@@ -88,7 +88,9 @@ def _auto_utm_crs(geom: Any) -> str:
     """UTM CRS for ``geom``'s centroid (EPSG:326## north / 327## south)."""
     centroid = geom.centroid
     lon = max(-180.0, min(180.0, float(centroid.x)))
-    zone = int((lon + 180.0) / 6.0) + 1
+    # Clamp to 1..60: a centroid at exactly +180° would otherwise yield zone 61
+    # (EPSG:32661 / 32761, which don't exist) and crash pyproj.
+    zone = min(60, int((lon + 180.0) / 6.0) + 1)
     base = 32600 if centroid.y >= 0 else 32700
     return f"EPSG:{base + zone}"
 

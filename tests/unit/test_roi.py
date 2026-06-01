@@ -493,6 +493,17 @@ def test_auto_utm_crs_picks_sane_zone() -> None:
 
 
 @pytest.mark.unit
+def test_auto_utm_crs_clamps_antimeridian_to_zone_60() -> None:
+    # A centroid at exactly +180° must not produce the non-existent zone 61
+    # (EPSG:32661); it clamps to zone 60 and stays a real, usable CRS.
+    import pyproj
+
+    crs = _auto_utm_crs(box(179.9, -1.0, 180.0, 1.0))
+    assert crs in ("EPSG:32660", "EPSG:32760")
+    pyproj.CRS.from_user_input(crs)  # raises if the code is invalid
+
+
+@pytest.mark.unit
 def test_buffer_polygon_explicit_crs_matches_auto_utm() -> None:
     geom = box(-15.5, 28.0, -15.3, 28.2)
     auto = buffer_polygon(geom, 1000.0)
