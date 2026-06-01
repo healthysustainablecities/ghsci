@@ -34,6 +34,7 @@ from ghsci.roi._geometry import (
     geometry_from_wkt,
     read_polygon_from_file_with_provenance,
     validate_lonlat_bounds,
+    validate_where_expression,
 )
 from ghsci.testing import FakeGeocodingService, make_geocode_result
 
@@ -190,6 +191,52 @@ def test_where_filter_no_match_raises(tmp_path: Path) -> None:
     _write_gpkg(path, [box(0.0, 0.0, 1.0, 1.0)], [{"name": "a"}])
     with pytest.raises(ValueError, match="zero rows"):
         read_polygon_from_file(str(path), None, 'name == "z"')
+
+
+# ---- where-filter safe grammar -----------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "expr",
+    [
+        'name == "alpha"',
+        "population > 1000",
+        'admin_level >= 8 and country == "ES"',
+        'code in ["A", "B"] or pop < 5',
+        "min_pop <= max_pop",
+        "not disabled",
+        '(area > 100) & (name != "x")',
+    ],
+)
+def test_validate_where_accepts_column_comparisons(expr: str) -> None:
+    validate_where_expression(expr)  # must not raise
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "expr",
+    [
+        '@__import__("os").system("echo pwned")',  # @-local + call
+        'name.str.contains("x")',  # attribute + call
+        "pop.__class__",  # dunder attribute
+        "1 ** (10 ** 9)",  # arithmetic (pow) — DoS / not a comparison
+        "`my col` == 1",  # backtick column (not plain identifier)
+        "",  # empty
+    ],
+)
+def test_validate_where_rejects_unsafe_constructs(expr: str) -> None:
+    with pytest.raises(ValueError, match="where filter"):
+        validate_where_expression(expr)
+
+
+@pytest.mark.unit
+def test_read_file_rejects_injection_before_reading(tmp_path: Path) -> None:
+    # An unsafe filter fails on the grammar check, NOT after reading the file
+    # (the file here is never created — read would FileNotFoundError if reached).
+    missing = tmp_path / "never_read.gpkg"
+    with pytest.raises(ValueError, match="disallowed construct|not a valid"):
+        read_polygon_from_file(str(missing), None, 'name.str.contains("x")')
 
 
 @pytest.mark.unit
