@@ -82,7 +82,7 @@ class ProjectSources(BaseModel):
 
     - ``clip_to_grid_cells``: ``True`` drops sample points that fall
       outside any grid_cell — required for legacy parity when paired
-      with ``NetworkLoader.region_buffer_m``. The buffered network
+      with ``ProjectConfig.region_buffer_m``. The buffered network
       extends outside the urban polygon; without clipping, suburban
       sample points corrupt within-city z-scores.
     - ``interval_m``: sample-point spacing (default 30 m; legacy = 30).

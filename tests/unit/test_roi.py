@@ -27,6 +27,8 @@ from ghsci.roi import (
     resolve_roi,
 )
 from ghsci.roi._geometry import (
+    _auto_utm_crs,
+    buffer_polygon,
     coerce_to_polygonal,
     geometry_from_geojson,
     geometry_from_wkt,
@@ -455,3 +457,53 @@ def test_resolve_place_rejects_invalid_final_lonlat_bounds() -> None:
 def test_resolve_place_without_geocoder_raises() -> None:
     with pytest.raises(ROIError, match="needs a geocoder"):
         resolve_roi(PlaceSpec(query="Nowhere"))
+
+
+# ---- buffer_polygon -----------------------------------------------
+
+
+@pytest.mark.unit
+def test_buffer_polygon_zero_is_noop() -> None:
+    geom = box(-15.5, 28.0, -15.3, 28.2)
+    assert buffer_polygon(geom, 0.0) is geom
+    assert buffer_polygon(geom, -10.0) is geom
+
+
+@pytest.mark.unit
+def test_buffer_polygon_grows_area_and_stays_4326() -> None:
+    # A ~22 km square near Las Palmas (Canary Islands).
+    geom = box(-15.5, 28.0, -15.3, 28.2)
+    buffered = buffer_polygon(geom, 1600.0)
+    # Buffering outward strictly enlarges the footprint and contains the original.
+    assert buffered.area > geom.area
+    assert buffered.contains(geom)
+    # Output is valid EPSG:4326 lon/lat.
+    validate_lonlat_bounds(buffered, context="test")
+    min_x, min_y, max_x, max_y = buffered.bounds
+    assert min_x < -15.5 and max_x > -15.3
+    assert min_y < 28.0 and max_y > 28.2
+
+
+@pytest.mark.unit
+def test_auto_utm_crs_picks_sane_zone() -> None:
+    # Las Palmas (~28N, 15W) → UTM zone 28N → EPSG:32628.
+    assert _auto_utm_crs(box(-15.5, 28.0, -15.3, 28.2)) == "EPSG:32628"
+    # Southern hemisphere uses the 327xx band.
+    assert _auto_utm_crs(box(150.0, -34.0, 151.0, -33.0)) == "EPSG:32756"
+
+
+@pytest.mark.unit
+def test_buffer_polygon_explicit_crs_matches_auto_utm() -> None:
+    geom = box(-15.5, 28.0, -15.3, 28.2)
+    auto = buffer_polygon(geom, 1000.0)
+    explicit = buffer_polygon(geom, 1000.0, crs="EPSG:32628")
+    assert auto.equals_exact(explicit, tolerance=1e-9)
+
+
+@pytest.mark.unit
+def test_resolve_roi_buffer_m_enlarges_and_records_provenance() -> None:
+    base = resolve_roi(BoundsSpec(bbox=(-15.5, 28.0, -15.3, 28.2)))
+    buffered = resolve_roi(BoundsSpec(bbox=(-15.5, 28.0, -15.3, 28.2)), buffer_m=1600.0)
+    assert buffered.geometry.area > base.geometry.area
+    assert buffered.provenance["buffer_m"] == 1600.0
+    assert buffered.provenance["buffer_crs"] is None

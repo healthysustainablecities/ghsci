@@ -63,7 +63,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.indicators import indicator_registry
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
-from ghsci.loaders.builtins.region import RegionLoader
+from ghsci.loaders.builtins.region import (
+    REGION_BUFFERED_SOURCE_RECORD_REF,
+    REGION_SOURCE_RECORD_REF,
+    RegionLoader,
+)
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.region import RegionFromBounds
 from ghsci.storage.errors import StorageError
@@ -807,6 +811,16 @@ def _wire_osm_chain(
     if project_config.sources.osm is None:
         return
 
+    # Acquisition loaders read the buffered region when a buffer is configured
+    # (RegionLoader emits ``project_region_buffered``); otherwise the unbuffered
+    # analysis region. RasterGridLoader (population grid / analysis) always
+    # stays on the unbuffered ``project_region``.
+    acquisition_region_record_ref = (
+        REGION_BUFFERED_SOURCE_RECORD_REF
+        if project_config.region_buffer_m > 0
+        else REGION_SOURCE_RECORD_REF
+    )
+
     from ghsci.indicators.builtins.walkability_benchmark import (
         bootstrap_walkability_benchmark,
     )
@@ -899,8 +913,30 @@ def _wire_osm_chain(
         if osm_params_canonical is not None
         else dict(project_config.sources.osm.params)
     )
+    # When a buffer is configured and the region is a plan-time-known bbox, the
+    # auto-fetched PBF must cover the *buffered* region or the buffered network
+    # would be truncated at the bbox edge. Widen the OSM ``aoi_bbox`` to the
+    # buffered bbox (operator-supplied aoi_bbox wins). For place/file regions the
+    # bbox is only known at run time, so aoi_bbox stays operator-supplied there.
+    if (
+        project_config.region_buffer_m > 0
+        and isinstance(project_config.region, RegionFromBounds)
+        and params_by_role["osm"].get("aoi_bbox") is None
+    ):
+        import shapely.geometry  # type: ignore[import-untyped]
+
+        from ghsci.roi._geometry import buffer_polygon
+
+        buffered_aoi = buffer_polygon(
+            shapely.geometry.box(*project_config.region.bbox),
+            project_config.region_buffer_m,
+            crs=project_config.metric_crs.id,
+        )
+        params_by_role["osm"]["aoi_bbox"] = list(buffered_aoi.bounds)
+
     network_params: dict[str, Any] = {
         "feature_type_id": str(network_ftype.id),
+        "region_record_ref": acquisition_region_record_ref,
     }
     # Legacy-parity escape hatch: ProjectSources.network_overrides
     # forwards NetworkLoaderParams field overrides. Most common use:
@@ -948,6 +984,7 @@ def _wire_osm_chain(
     sample_points_params: dict[str, Any] = {
         "feature_type_id": str(sample_point_ftype.id),
         "grid_crs": "EPSG:4326",  # RasterGridLoader stores cells in 4326
+        "region_record_ref": acquisition_region_record_ref,
     }
     # Operator-facing SamplePointLoaderParams overrides. Resolver-owned
     # keys (feature_type_id, grid_crs) cannot be overridden.
@@ -956,8 +993,14 @@ def _wire_osm_chain(
         sp_overrides.pop(protected, None)
     sample_points_params.update(sp_overrides)
     params_by_role["sample_points"] = sample_points_params
-    params_by_role["poi"] = {"feature_type_id": str(poi_ftype.id)}
-    params_by_role["open_space"] = {"feature_type_id": str(open_space_ftype.id)}
+    params_by_role["poi"] = {
+        "feature_type_id": str(poi_ftype.id),
+        "region_record_ref": acquisition_region_record_ref,
+    }
+    params_by_role["open_space"] = {
+        "feature_type_id": str(open_space_ftype.id),
+        "region_record_ref": acquisition_region_record_ref,
+    }
 
     # CRS invariant (v1): every upstream loader emits in EPSG:4326.
     # Pinned by each loader's emit path. A future contributor adding
@@ -1059,6 +1102,9 @@ def _wire_osm_chain(
         "feature_type_id": str(pt_stop_ftype.id),
         "feed_paths": feed_paths,
         "representative_date": rep_date,
+        # GtfsLoader clips transit stops to the region polygon, so (like the
+        # other acquisition loaders) it reads the buffered region when set.
+        "region_record_ref": acquisition_region_record_ref,
     }
     # Apply-window knobs are taken from the FIRST entry's params —
     # they describe the apply window, not the individual feed (v1
@@ -1311,6 +1357,15 @@ def resolve_apply_args(
         region_params["geojson"] = project_config.region.model_dump(
             mode="json", exclude={"kind"}
         )
+
+    # Edge-effect-mitigation buffer (legacy ``study_buffer``): when configured,
+    # RegionLoader emits a second ``project_region_buffered`` feature (the
+    # analysis region buffered by this distance in ``metric_crs``) that the
+    # acquisition loaders select via ``region_record_ref`` (set in
+    # ``_wire_osm_chain``). The analysis region stays unbuffered.
+    if project_config.region_buffer_m > 0:
+        region_params["region_buffer_m"] = project_config.region_buffer_m
+        region_params["buffer_crs"] = project_config.metric_crs.id
 
     loader_classes: list[type] = [RegionLoader, RasterGridLoader]
     sources_dict: dict[str, Any] = {

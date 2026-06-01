@@ -73,12 +73,20 @@ class ROI(BaseModel):
         return shapely.geometry.mapping(self.geometry)  # type: ignore[no-any-return]
 
 
-def resolve_roi(spec: ROISpec, *, geocoder: GeocodingService | None = None) -> ROI:
+def resolve_roi(
+    spec: ROISpec,
+    *,
+    geocoder: GeocodingService | None = None,
+    buffer_m: float | None = None,
+    buffer_crs: str | None = None,
+) -> ROI:
     """Resolve a ``spec`` into a :class:`ROI` — one EPSG:4326 polygon plus
     provenance.
 
     ``geocoder`` (a ``GeocodingService``) is **required** for a ``PlaceSpec``
-    and ignored otherwise.
+    and ignored otherwise. When ``buffer_m`` is set the resolved polygon is
+    buffered by that many metres (in ``buffer_crs``, or an auto-picked UTM zone)
+    — the standard edge-effect-mitigation buffer.
     """
     import shapely.geometry
 
@@ -147,6 +155,10 @@ def resolve_roi(spec: ROISpec, *, geocoder: GeocodingService | None = None) -> R
         }
     else:  # pragma: no cover - exhaustive over ROISpec
         raise ROIError(f"resolve_roi: unsupported spec type {type(spec).__name__}")
+
+    if buffer_m:
+        geom = g.buffer_polygon(geom, buffer_m, crs=buffer_crs)
+        provenance = {**provenance, "buffer_m": buffer_m, "buffer_crs": buffer_crs}
 
     return ROI(geometry=geom, crs="EPSG:4326", provenance=provenance, raw_bytes=raw)
 

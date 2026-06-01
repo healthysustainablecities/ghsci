@@ -114,10 +114,11 @@ class SamplePointLoaderParams(BaseModel):
     every sample point along every network edge regardless of
     grid_cell coverage.
 
-    Legacy GHSCI v0 parity: when ``NetworkLoader.region_buffer_m``
-    is set (the legacy ``study_buffer`` step), the network extends
-    outside the urban polygon to capture peripheral edges that
-    pedestrians might walk through. Sample points along those
+    Legacy GHSCI v0 parity: when ``ProjectConfig.region_buffer_m``
+    is set (the legacy ``study_buffer`` step), the network is built
+    from the buffered region (``project_region_buffered``) and so
+    extends outside the urban polygon to capture peripheral edges
+    that pedestrians might walk through. Sample points along those
     buffer edges fall OUTSIDE the urban polygon — and outside the
     grid_cell set, which is clipped to the urban polygon by
     RasterGridLoader.
@@ -245,8 +246,9 @@ class SamplePointLoader:
                 container = self._find_container_via_tree(
                     sub_point, cell_tree, cell_polygons
                 )
-                # Legacy GHSCI v0 parity: when NetworkLoader.region_buffer_m
-                # is set, the network extends outside the urban
+                # Legacy GHSCI v0 parity: when region_buffer_m is set,
+                # the network is built from the buffered region and
+                # extends outside the urban
                 # polygon; without clipping, sample points along
                 # those buffer edges get density observations that
                 # corrupt within-city z-scores. clip_to_grid_cells

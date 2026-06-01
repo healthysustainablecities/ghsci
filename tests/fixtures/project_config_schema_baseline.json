@@ -704,6 +704,12 @@
       ],
       "title": "Region"
     },
+    "region_buffer_m": {
+      "default": 0.0,
+      "minimum": 0.0,
+      "title": "Region Buffer M",
+      "type": "number"
+    },
     "sources": {
       "$ref": "#/$defs/ProjectSources"
     },
