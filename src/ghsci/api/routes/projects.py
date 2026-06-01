@@ -279,16 +279,16 @@ async def apply(
             staging_dir = Path(_tempfile.gettempdir()) / "ghsci-staging"
         else:
             staging_dir = None
-        (
-            canonical_pop_params,
-            canonical_osm_params,
-            content_sha256,
-        ) = validate_static_apply_config(
+        static_apply = validate_static_apply_config(
             config,
             uploads_dir=uploads_dir,
             uploads_max_size_bytes=uploads_max,
             staging_dir=staging_dir,
         )
+        canonical_pop_params = static_apply.canonical_pop_params
+        canonical_osm_params = static_apply.canonical_osm_params
+        canonical_region_params = static_apply.canonical_region_params
+        content_sha256 = static_apply.content_sha256
 
         # Apply identity = config_hash + content_sha256. When the
         # sandbox is off, content_sha256 is None and identity ==
@@ -303,19 +303,10 @@ async def apply(
         # instead of leaving copies per retry. Codex M6 review #15
         # caught the original pop-only leak; M10.7.1 review extended
         # the staging to OSM, which extends the cleanup too.
-        staged_pop_str = (
-            canonical_pop_params.get("source_path") if uploads_dir is not None else None
-        )
-        staged_osm_str = (
-            canonical_osm_params.get("source_path")
-            if uploads_dir is not None and canonical_osm_params is not None
-            else None
-        )
+        staged_paths = list(static_apply.staged_paths)
 
         def _cleanup_staged_copy() -> None:
-            for path_str in (staged_pop_str, staged_osm_str):
-                if path_str is None:
-                    continue
+            for path_str in staged_paths:
                 try:
                     Path(path_str).unlink(missing_ok=True)
                 except OSError:
@@ -445,6 +436,7 @@ async def apply(
                 staging_dir=staging_dir,
                 canonical_pop_params=canonical_pop_params,
                 canonical_osm_params=canonical_osm_params,
+                canonical_region_params=canonical_region_params,
             )
         except Exception as exc:
             from datetime import UTC
@@ -464,11 +456,7 @@ async def apply(
         # The orchestrator owns the staged file from this point —
         # it will unlink it when the run reaches terminal status,
         # closing the leak path that Codex M6 review #16 caught.
-        cleanup_paths: list[Path] = []
-        if staged_pop_str is not None:
-            cleanup_paths.append(Path(staged_pop_str))
-        if staged_osm_str is not None:
-            cleanup_paths.append(Path(staged_osm_str))
+        cleanup_paths = [Path(path_str) for path_str in staged_paths]
         orch = Orchestrator(
             global_backend=backend,
             project_backend=project_backend,

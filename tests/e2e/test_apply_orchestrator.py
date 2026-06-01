@@ -766,20 +766,20 @@ def test_unresolvable_config_apply_does_not_strand_a_pending_run(
     client: TestClient,
 ) -> None:
     """Regression (Codex M6 review #9, finding 1): if
-    ``resolve_apply_args`` raises (e.g., region.kind='place' which
-    v1 rejects), the apply must NOT have already opened a durable
-    pending run. Previously the run was opened BEFORE resolve, so
-    a 4xx response left the project blocked by an in-flight row
-    until startup reconciliation.
+    ``resolve_apply_args`` raises (here: a population source missing
+    the required ``source_path``, which v1 rejects), the apply must
+    NOT have already opened a durable pending run. Previously the run
+    was opened BEFORE resolve, so a 4xx response left the project
+    blocked by an in-flight row until startup reconciliation.
 
-    Drive: post a config with a place region (unsupported in v1) →
-    expect 400. Then check ``find_in_flight`` for the project —
-    must be None (no stranded pending row)."""
+    Drive: post a config that fails static validation → expect 400.
+    Then check ``find_in_flight`` for the project — must be None (no
+    stranded pending row)."""
     pid = str(uuid4())
     payload = {
         "name": "X",
         "codename": "x",
-        "region": {"kind": "place", "query": "Atlas"},
+        "region": {"kind": "bounds", "bbox": [0.0, 0.0, 1.0, 1.0]},
         "metric_crs": {"id": "EPSG:32633"},
         "target_year": 2024,
         "country": {"code": "IT"},
@@ -787,7 +787,7 @@ def test_unresolvable_config_apply_does_not_strand_a_pending_run(
             "population": {
                 "loader": "ghs_pop_loader",
                 "preset": "ghs_pop_2023a",
-                "params": {"source_path": "/tmp/x.csv"},
+                "params": {},
             }
         },
     }
@@ -1333,11 +1333,11 @@ def test_rejected_apply_does_not_create_orphan_project_db(
     tmp_path: Path,
 ) -> None:
     """Regression (Codex M6 review #13, finding 2): a rejected
-    apply (e.g., place-region 400) used to call
-    ``open_project_backend`` BEFORE ``save_intent``, creating a
-    per-project DB file with v1 migrations applied even though no
-    project row was ever recorded. Mass spam with random UUIDs
-    could exhaust disk/inodes.
+    apply (here: a population source missing ``source_path`` → 400)
+    used to call ``open_project_backend`` BEFORE ``save_intent``,
+    creating a per-project DB file with v1 migrations applied even
+    though no project row was ever recorded. Mass spam with random
+    UUIDs could exhaust disk/inodes.
 
     With the fix, static validation runs FIRST. A rejected request
     returns 400 with no project DB created and no project row in
@@ -1363,14 +1363,15 @@ def test_rejected_apply_does_not_create_orphan_project_db(
         client = TestClient(app)
         bogus_pid = str(uuid4())
 
-        # Place region → 400 unresolvable_config; static validation
-        # rejects before any backend mutation.
+        # Population source missing source_path → 400
+        # unresolvable_config; static validation rejects before any
+        # backend mutation.
         response = client.post(
             f"/api/v1/projects/{bogus_pid}/apply",
             json={
                 "name": "X",
                 "codename": "x",
-                "region": {"kind": "place", "query": "Anywhere"},
+                "region": {"kind": "bounds", "bbox": [0.0, 0.0, 1.0, 1.0]},
                 "metric_crs": {"id": "EPSG:32633"},
                 "target_year": 2024,
                 "country": {"code": "IT"},
@@ -1378,7 +1379,7 @@ def test_rejected_apply_does_not_create_orphan_project_db(
                     "population": {
                         "loader": "ghs_pop_loader",
                         "preset": "ghs_pop_2023a",
-                        "params": {"source_path": "/tmp/x.csv"},
+                        "params": {},
                     }
                 },
             },
@@ -2274,14 +2275,15 @@ def test_in_flight_run_without_identity_hash_does_not_match(
 def test_apply_with_unresolvable_config_returns_400_problem_json(
     client: TestClient,
 ) -> None:
-    """v1 only resolves region.kind=bounds; place/file regions
-    map to RFC 9457 400 ``unresolvable_config`` so the frontend
-    can surface a "not yet supported" UX."""
+    """A config that fails static validation (here: a population
+    source missing the required ``source_path``) maps to RFC 9457 400
+    ``unresolvable_config`` so the frontend can surface a "not yet
+    supported" / "fix your config" UX."""
     pid = str(uuid4())
     payload = {
         "name": "X",
         "codename": "x",
-        "region": {"kind": "place", "query": "Anywhere"},
+        "region": {"kind": "bounds", "bbox": [0.0, 0.0, 1.0, 1.0]},
         "metric_crs": {"id": "EPSG:32633"},
         "target_year": 2024,
         "country": {"code": "IT"},
@@ -2289,7 +2291,7 @@ def test_apply_with_unresolvable_config_returns_400_problem_json(
             "population": {
                 "loader": "ghs_pop_loader",
                 "preset": "ghs_pop_2023a",
-                "params": {"source_path": "/tmp/x.csv"},
+                "params": {},
             }
         },
     }
