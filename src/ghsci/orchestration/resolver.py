@@ -46,21 +46,20 @@ vertical slice only):
   loader's ``integration_role``; ``SourceSelection.params`` from
   the project config carries loader-specific knobs (``source_path``,
   ``cell_size_deg``).
-- ``params_by_role`` is built from ``ProjectConfig.region`` (bbox)
-  + ``SourceSelection.params``.
+- ``params_by_role`` is built from ``ProjectConfig.region``
+  (``bounds`` / ``file`` / ``place``) + ``SourceSelection.params``.
 
-Anything outside this v1 envelope (file/place region, custom OSM
-source, GTFS feeds, scenario-overlay materialization knobs) raises
-``UnresolvableConfigError`` so the API surface returns a 400 with
-a clear "not yet supported" detail rather than silently erroring
-mid-apply.
+Anything outside this v1 envelope (scenario-overlay materialization
+knobs) raises ``UnresolvableConfigError`` so the API surface returns a
+400 with a clear "not yet supported" detail rather than silently
+erroring mid-apply.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.indicators import indicator_registry
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
@@ -73,8 +72,8 @@ from ghsci.storage.ids import DataSourceId
 
 class UnresolvableConfigError(StorageError):
     """Raised when the project config can't be turned into an apply
-    plan (e.g. file/place region, missing required params). v1's API
-    surface maps this to RFC 9457 400 ``unresolvable_config``."""
+    plan (e.g. an unsupported region kind, missing required params).
+    v1's API surface maps this to RFC 9457 400 ``unresolvable_config``."""
 
     code = "unresolvable_config"
 
@@ -101,6 +100,50 @@ class ResolvedApplyArgs(BaseModel):
     indicator_slugs: list[str]
     sources: dict[str, DataSourceId]
     params_by_role: dict[str, dict[str, Any]]
+
+
+class StaticApplyConfigResult(BaseModel):
+    """Backend-free apply validation/canonicalization result."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    canonical_pop_params: dict[str, Any]
+    canonical_osm_params: dict[str, Any] | None = None
+    canonical_region_params: dict[str, Any] | None = None
+    content_sha256: str | None = None
+    staged_paths: list[str] = Field(default_factory=list)
+
+
+_SINGLE_FILE_VECTOR_EXTENSIONS = frozenset({".fgb", ".geojson", ".gpkg", ".json"})
+
+
+def _ensure_single_file_vector_upload(path: Any, *, field_label: str) -> None:
+    """Production uploads mode supports single-file vector datasets only."""
+    from pathlib import Path as _Path
+
+    suffix = _Path(path).suffix.lower()
+    if suffix not in _SINGLE_FILE_VECTOR_EXTENSIONS:
+        allowed = ", ".join(sorted(_SINGLE_FILE_VECTOR_EXTENSIONS))
+        raise UnresolvableConfigError(
+            f"{field_label} uses {suffix or 'no'} extension; production uploads "
+            f"mode accepts single-file vector formats only ({allowed}). Convert "
+            "Shapefile/sidecar datasets to GeoPackage before upload."
+        )
+
+
+def _combine_content_hashes(parts: list[tuple[str, str | None]]) -> str | None:
+    present = [(name, digest) for name, digest in parts if digest is not None]
+    if not present:
+        return None
+    if len(present) == 1 and present[0][0] == "population":
+        # Preserve the existing one-file identity shape for the common path.
+        return present[0][1]
+
+    import hashlib
+    import json
+
+    material = json.dumps(present, separators=(",", ":"), sort_keys=True)
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
 def _resolve_schedulable_indicator_slugs(
@@ -578,12 +621,12 @@ def validate_static_apply_config(
     uploads_dir: Any | None = None,
     uploads_max_size_bytes: int | None = None,
     staging_dir: Any | None = None,
-) -> tuple[dict[str, Any], dict[str, Any] | None, str | None]:
+) -> StaticApplyConfigResult:
     """Backend-free apply-config validation. Run BEFORE
     ``save_intent`` / ``open_project_backend`` so a rejected config
     doesn't create a stranded project DB on disk (Codex M6 review
-    #13). Returns ``(canonical_pop_params, canonical_osm_params,
-    content_sha256)``:
+    #13). Returns a named result with canonical source params, staged paths,
+    and a content hash for upload-mode identity checks:
 
     - ``canonical_pop_params``: the population params dict with
       ``source_path`` replaced by a staged copy when ``uploads_dir``
@@ -594,27 +637,48 @@ def validate_static_apply_config(
       OSM isn't configured or auto-fetch (Mode B) is in use. Closes
       the same TOCTOU + symlink-escape window for the OSM PBF that
       the population sandbox closes for the raster (M10.7.1 review).
-    - ``content_sha256``: SHA-256 of the staged-file bytes when
-      ``uploads_dir`` is set, ``None`` otherwise. When BOTH the pop
-      raster and OSM PBF are staged, the returned sha256 covers the
-      concatenated `(pop_sha256, osm_sha256)` pair so the apply
-      identity changes if EITHER source's bytes change.
+    - ``canonical_region_params``: region file params with ``source_crs``
+      filled and ``path`` replaced by a staged copy in uploads mode.
+    - ``content_sha256``: SHA-256 identity material for staged bytes when
+      ``uploads_dir`` is set, ``None`` otherwise. Population, OSM, and
+      region-file hashes all contribute when present so the apply identity
+      changes if any staged source's bytes change.
 
     Raises ``UnresolvableConfigError`` on any v1-unsupported config
     shape or sandbox violation."""
-    from ghsci.settings.region import RegionFromFile
+    from ghsci.settings.region import (
+        RegionFromFile,
+        RegionFromGeoJSON,
+        RegionFromPlace,
+        RegionFromWKT,
+    )
 
-    if not isinstance(project_config.region, RegionFromBounds | RegionFromFile):
+    if not isinstance(
+        project_config.region,
+        RegionFromBounds
+        | RegionFromFile
+        | RegionFromPlace
+        | RegionFromWKT
+        | RegionFromGeoJSON,
+    ):
         raise UnresolvableConfigError(
-            "v1 apply supports region: kind in {bounds, file}; "
-            f"got kind={project_config.region.kind!r}. kind='place' lands "
-            "alongside the geocoder integration."
+            "v1 apply supports region: kind in {bounds, file, place, wkt, geojson}; "
+            f"got kind={project_config.region.kind!r}."
         )
     # Note: antimeridian-crossing bboxes (west > east) are rejected
     # at ProjectConfig construction time by RegionFromBounds's
     # Pydantic validator — no resolver-level guard needed. For
     # transpacific regions, operators use region.kind='file' with a
     # polygon that wraps the antimeridian via valid GeoJSON.
+    if (
+        isinstance(project_config.region, RegionFromPlace)
+        and project_config.region.osm_type is None
+    ):
+        raise UnresolvableConfigError(
+            "v1 apply requires region.kind='place' to pin osm_type and osm_id "
+            "for reproducible boundary resolution. Use ROI/place lookup for "
+            "exploration, then save the resolved OSM identity in project config."
+        )
     pop_params = dict(project_config.sources.population.params)
     if "source_path" not in pop_params:
         raise UnresolvableConfigError(
@@ -626,8 +690,21 @@ def validate_static_apply_config(
     if project_config.sources.osm is not None:
         osm_params = dict(project_config.sources.osm.params)
 
+    region_params: dict[str, Any] | None = None
+    if isinstance(project_config.region, RegionFromFile):
+        region_params = project_config.region.model_dump(
+            mode="json", exclude={"kind"}, exclude_none=True
+        )
+        if "source_crs" not in region_params:
+            default_source_crs = project_config.default_source_crs
+            region_params["source_crs"] = (
+                default_source_crs.id if default_source_crs is not None else "EPSG:4326"
+            )
+
     pop_sha256: str | None = None
     osm_sha256: str | None = None
+    region_sha256: str | None = None
+    staged_paths: list[str] = []
     if uploads_dir is not None:
         if staging_dir is None:
             raise UnresolvableConfigError(
@@ -641,6 +718,7 @@ def validate_static_apply_config(
             max_size_bytes=uploads_max_size_bytes,
         )
         pop_params["source_path"] = staged_pop
+        staged_paths.append(staged_pop)
 
         # Stage the OSM PBF too if Mode A is in use. Mode B (auto-
         # fetch via aoi_bbox) doesn't have a local file to sandbox.
@@ -653,30 +731,37 @@ def validate_static_apply_config(
                 max_size_bytes=uploads_max_size_bytes,
             )
             osm_params["source_path"] = staged_osm
+            staged_paths.append(staged_osm)
 
-    # Compose content_sha256 so the apply identity changes if either
-    # source's bytes change.
-    #
-    # Backward-compat shape: when no OSM staging happens (the only
-    # case before M10.7.1), ``content_sha256`` is exactly the
-    # population file's sha256 — preserving the upstream
-    # ``_apply_identity = sha256(config_hash + content_sha256)``
-    # contract. When OSM IS staged, fold both hashes into a combined
-    # sha256 of ``"pop_sha256|osm_sha256"`` so any byte change in
-    # either source invalidates the identity.
-    content_sha256: str | None = None
-    if pop_sha256 is not None and osm_sha256 is None:
-        content_sha256 = pop_sha256  # backward-compat path
-    elif pop_sha256 is not None or osm_sha256 is not None:
-        import hashlib
+        if region_params is not None:
+            _ensure_single_file_vector_upload(
+                region_params["path"], field_label="region.path"
+            )
+            staged_region, region_sha256 = _stage_source_file(
+                region_params["path"],
+                uploads_dir=uploads_dir,
+                staging_dir=staging_dir,
+                field_label="region.path",
+                max_size_bytes=uploads_max_size_bytes,
+            )
+            region_params["path"] = staged_region
+            staged_paths.append(staged_region)
 
-        h = hashlib.sha256()
-        h.update((pop_sha256 or "").encode())
-        h.update(b"|")
-        h.update((osm_sha256 or "").encode())
-        content_sha256 = h.hexdigest()
+    content_sha256 = _combine_content_hashes(
+        [
+            ("population", pop_sha256),
+            ("osm", osm_sha256),
+            ("region", region_sha256),
+        ]
+    )
 
-    return pop_params, osm_params, content_sha256
+    return StaticApplyConfigResult(
+        canonical_pop_params=pop_params,
+        canonical_osm_params=osm_params,
+        canonical_region_params=region_params,
+        content_sha256=content_sha256,
+        staged_paths=staged_paths,
+    )
 
 
 def _wire_osm_chain(
@@ -1032,6 +1117,7 @@ def resolve_apply_args(
     staging_dir: Any | None = None,
     canonical_pop_params: dict[str, Any] | None = None,
     canonical_osm_params: dict[str, Any] | None = None,
+    canonical_region_params: dict[str, Any] | None = None,
 ) -> ResolvedApplyArgs:
     """Map a project config to orchestrator arguments.
 
@@ -1058,25 +1144,40 @@ def resolve_apply_args(
     # the static validation (e.g., direct unit tests), fall through
     # to it here.
     if canonical_pop_params is None:
-        pop_params, osm_params_canonical, _ = validate_static_apply_config(
+        static_result = validate_static_apply_config(
             project_config,
             uploads_dir=uploads_dir,
             uploads_max_size_bytes=uploads_max_size_bytes,
             staging_dir=staging_dir,
         )
+        pop_params = static_result.canonical_pop_params
+        osm_params_canonical = static_result.canonical_osm_params
+        region_params_canonical = static_result.canonical_region_params
     else:
         pop_params = canonical_pop_params
         # When the API caller pre-validated, it owns OSM staging too
-        # and passes the canonical osm_params via the new optional kwarg.
+        # and passes canonical source params via the optional kwargs.
         osm_params_canonical = canonical_osm_params
+        region_params_canonical = canonical_region_params
     # ``validate_static_apply_config`` enforced ``isinstance(region,
-    # RegionFromBounds | RegionFromFile)`` above; the assert narrows
-    # the type for mypy without re-running the validation. Build the
-    # region-loader params dict at the bottom based on which kind we
-    # got — the rest of the resolver doesn't care.
+    # RegionFromBounds | RegionFromFile | RegionFromPlace | RegionFromWKT |
+    # RegionFromGeoJSON)`` above; the
+    # assert narrows the type for mypy without re-running the validation.
+    # Build the region-loader params dict at the bottom based on which kind
+    # we got — the rest of the resolver doesn't care.
     from ghsci.settings.region import RegionFromFile as _RegionFromFile
+    from ghsci.settings.region import RegionFromGeoJSON as _RegionFromGeoJSON
+    from ghsci.settings.region import RegionFromPlace as _RegionFromPlace
+    from ghsci.settings.region import RegionFromWKT as _RegionFromWKT
 
-    assert isinstance(project_config.region, RegionFromBounds | _RegionFromFile)
+    assert isinstance(
+        project_config.region,
+        RegionFromBounds
+        | _RegionFromFile
+        | _RegionFromPlace
+        | _RegionFromWKT
+        | _RegionFromGeoJSON,
+    )
 
     region_ftype = project_backend.feature_type.upsert_feature_type(
         type_slug="region",
@@ -1103,12 +1204,8 @@ def resolve_apply_args(
         slot_name="region",
         provider="custom",
         storage_type="vector",
-        # ``integration_role`` here is the data-source CATEGORY in the
-        # catalog (urban_region | population | osm | …), distinct from
-        # the loader's spec.integration_role (which routes the source
-        # through the loader DAG). RegionLoader's spec uses "region"
-        # — the catalog row stays "urban_region" for category purposes.
-        integration_role="urban_region",
+        # The data-source catalog CATEGORY for the project's region (AOI).
+        integration_role="region",
         loader="region",
         upstream_version="v1",
         preset_id=None,
@@ -1169,57 +1266,51 @@ def resolve_apply_args(
         **pop_params,  # source_path + any operator overrides
     }
 
-    # Build RegionLoaderParams-shaped dict from the project config's
-    # region definition. Two alternative shapes:
-    #   - kind="bounds": bbox passthrough (modern default)
-    #   - kind="file":   region_file dict pointing at a polygon file
-    # Plus an optional urban_clip from ProjectSources.urban_region —
-    # when set, the resolver wires its params (polygon_path, layer,
-    # where) as the RegionLoader's urban_clip spec. This reproduces
-    # legacy v0's ``urban_intersection: true`` semantics without
-    # needing to bypass the orchestrator.
+    # Build RegionLoaderParams-shaped dict from the project config's region
+    # definition (the project AOI). Each kind maps to a same-named source field
+    # carrying its ghsci.roi spec; the settings DTO fields dump straight through.
+    # (Legacy urban-centre intersection is done by pointing kind="file" at the
+    # urban polygon with a `where` filter — no separate clip step.)
     region_params: dict[str, Any] = {
         "feature_type_id": str(region_ftype.id),
     }
     if isinstance(project_config.region, RegionFromBounds):
         region_params["kind"] = "bounds"
-        region_params["bbox"] = project_config.region.bbox
-    else:
-        assert isinstance(project_config.region, _RegionFromFile)
+        region_params["bounds"] = {"bbox": list(project_config.region.bbox)}
+    elif isinstance(project_config.region, _RegionFromFile):
         region_params["kind"] = "file"
-        region_params["region_file"] = {
-            "polygon_path": str(project_config.region.path),
-            "layer": project_config.region.layer,
-            "where": project_config.region.where,
-        }
-
-    # ``urban_region`` is load-bearing for legacy urban-intersection parity
-    # (Las Palmas: ~333,051 urban vs ~401,346 municipal). When it is
-    # configured its ``params`` carry ONLY the clip spec (citation/metadata
-    # live on the separate ``metadata`` field), so validate them against
-    # ``UrbanClipSpec`` and FAIL on a missing ``polygon_path`` or an unknown
-    # key (e.g. a ``path`` typo). Silently skipping — the prior behavior —
-    # emitted an un-clipped, wrongly-larger region that still "succeeded",
-    # breaking the very parity this slot exists to preserve.
-    urban_region_sel = project_config.sources.urban_region
-    if urban_region_sel is not None:
-        from pydantic import ValidationError
-
-        from ghsci.loaders.builtins.region import UrbanClipSpec
-
-        try:
-            clip = UrbanClipSpec.model_validate(urban_region_sel.params)
-        except ValidationError as exc:
-            raise UnresolvableConfigError(
-                "sources.urban_region.params is not a valid urban-clip spec: "
-                "it must provide 'polygon_path' (optional 'layer' / 'where', "
-                f"no other keys). Got {urban_region_sel.params!r}."
-            ) from exc
-        region_params["urban_clip"] = {
-            "polygon_path": str(clip.polygon_path),
-            "layer": clip.layer,
-            "where": clip.where,
-        }
+        file_spec = (
+            dict(region_params_canonical)
+            if region_params_canonical is not None
+            else project_config.region.model_dump(
+                mode="json", exclude={"kind"}, exclude_none=True
+            )
+        )
+        if "source_crs" not in file_spec:
+            # Source CRS is an input interpretation hint for CRS-less files only.
+            # It must stay separate from metric_crs, which is an operation CRS for
+            # workflows that need projected coordinates.
+            default_source_crs = project_config.default_source_crs
+            file_spec["source_crs"] = (
+                default_source_crs.id if default_source_crs is not None else "EPSG:4326"
+            )
+        region_params["file"] = file_spec
+    elif isinstance(project_config.region, _RegionFromPlace):
+        region_params["kind"] = "place"
+        region_params["place"] = project_config.region.model_dump(
+            mode="json", exclude={"kind"}
+        )
+    elif isinstance(project_config.region, _RegionFromWKT):
+        region_params["kind"] = "wkt"
+        region_params["wkt"] = project_config.region.model_dump(
+            mode="json", exclude={"kind"}
+        )
+    else:
+        assert isinstance(project_config.region, _RegionFromGeoJSON)
+        region_params["kind"] = "geojson"
+        region_params["geojson"] = project_config.region.model_dump(
+            mode="json", exclude={"kind"}
+        )
 
     loader_classes: list[type] = [RegionLoader, RasterGridLoader]
     sources_dict: dict[str, Any] = {

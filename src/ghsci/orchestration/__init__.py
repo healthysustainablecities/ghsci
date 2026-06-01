@@ -29,6 +29,7 @@ from ghsci.orchestration.lineage import (
 from ghsci.orchestration.orchestrator import Orchestrator
 from ghsci.orchestration.resolver import (
     ResolvedApplyArgs,
+    StaticApplyConfigResult,
     UnresolvableConfigError,
     resolve_apply_args,
     validate_static_apply_config,
@@ -45,6 +46,7 @@ __all__ = [
     "OrchestrationEventBus",
     "ResolvedApplyArgs",
     "RunStatusEvent",
+    "StaticApplyConfigResult",
     "TaskStatusEvent",
     "UnresolvableConfigError",
     "build_apply_dag",

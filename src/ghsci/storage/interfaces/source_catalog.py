@@ -21,7 +21,7 @@ from ghsci.storage.ids import DataSourceId
 
 StorageType = Literal["raster", "vector", "tabular", "network", "gtfs"]
 IntegrationRole = Literal[
-    "population", "osm", "gtfs", "urban_region", "reference_benchmark", "custom"
+    "population", "osm", "gtfs", "region", "reference_benchmark", "custom"
 ]
 UpdateFrequency = Literal[
     "continuous", "daily", "weekly", "monthly", "annual", "irregular", "static"

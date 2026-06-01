@@ -42,12 +42,11 @@ class LasPalmasInputs:
     early if anything is missing).
     """
 
-    region_geojson: Path
     osm_pbf: Path
     population_raster_dir: Path
     population_raster_tif: Path
     gtfs_zip: Path
-    urban_region_gpkg: Path
+    region_gpkg: Path
 
     @property
     def bbox_epsg4326(self) -> tuple[float, float, float, float]:
@@ -98,12 +97,6 @@ def las_palmas_inputs(ghsci_example_root: Path) -> LasPalmasInputs:
         / "GHS_POP_E2020_GLOBE_R2022A_54009_100_V1_0_R6_C17"
     )
     inputs = LasPalmasInputs(
-        region_geojson=(
-            data_root
-            / "region_boundaries"
-            / "Example"
-            / "Las Palmas de Gran Canaria - Centro Nacional de Información Geográfica - WGS84 - EPSG4326.geojson"
-        ),
         osm_pbf=(
             data_root
             / "OpenStreetMap"
@@ -119,7 +112,7 @@ def las_palmas_inputs(ghsci_example_root: Path) -> LasPalmasInputs:
             / "Example"
             / "gtfs_es_las_palmas_de_gran_canaria_guaguas_20230222.zip"
         ),
-        urban_region_gpkg=(
+        region_gpkg=(
             data_root
             / "urban_regions"
             / "Example"
@@ -129,11 +122,10 @@ def las_palmas_inputs(ghsci_example_root: Path) -> LasPalmasInputs:
     missing = [
         p
         for p in (
-            inputs.region_geojson,
             inputs.osm_pbf,
             inputs.population_raster_tif,
             inputs.gtfs_zip,
-            inputs.urban_region_gpkg,
+            inputs.region_gpkg,
         )
         if not p.exists()
     ]

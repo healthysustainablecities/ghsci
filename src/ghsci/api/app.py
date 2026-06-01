@@ -25,11 +25,13 @@ from pydantic import ValidationError
 from ghsci.api.body import JsonParseError
 from ghsci.api.errors import (
     InFlightConfigConflictError,
+    RegionResolutionError,
     idempotency_error_handler,
     in_flight_config_conflict_handler,
     invalid_cursor_handler,
     json_parse_error_handler,
     not_found_handler,
+    region_resolution_handler,
     unhandled_exception_handler,
     unknown_project_handler,
     unknown_snapshot_handler,
@@ -52,6 +54,8 @@ from ghsci.api.routes.catalog import router as catalog_router
 from ghsci.api.routes.compare import compare_router
 from ghsci.api.routes.config import router as config_router
 from ghsci.api.routes.projects import router as projects_router
+from ghsci.api.routes.regions import project_router as project_regions_router
+from ghsci.api.routes.regions import router as regions_router
 from ghsci.api.routes.runs import project_runs_router, runs_router
 from ghsci.orchestration import (
     FileLineageEmitter,
@@ -192,6 +196,7 @@ def create_app(
     app.add_exception_handler(
         InFlightConfigConflictError, in_flight_config_conflict_handler
     )
+    app.add_exception_handler(RegionResolutionError, region_resolution_handler)
     app.add_exception_handler(ValidationError, validation_handler)
     app.add_exception_handler(InvalidCursorError, invalid_cursor_handler)
     app.add_exception_handler(
@@ -203,6 +208,8 @@ def create_app(
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
     app.include_router(projects_router)
+    app.include_router(regions_router)
+    app.include_router(project_regions_router)
     app.include_router(runs_router)
     app.include_router(project_runs_router)
     app.include_router(compare_router)

@@ -2,7 +2,7 @@
 
 Drives the modern raster-native population stack:
 
-    RegionLoader (kind='file', urban_clip)
+    RegionLoader (kind='file' = the GHS-UCDB urban-centre polygon)
         → RasterGridLoader (vectorize raster pixels in region)
 
 The raster IS the grid — no separate GridLoader, no centroid
@@ -29,14 +29,10 @@ from ghsci.loaders.builtins.raster_grid import (
     RasterGridLoader,
     RasterGridLoaderParams,
 )
-from ghsci.loaders.builtins.region import (
-    RegionFromFileSpec,
-    RegionLoader,
-    RegionLoaderParams,
-    UrbanClipSpec,
-)
+from ghsci.loaders.builtins.region import RegionLoader, RegionLoaderParams
 from ghsci.loaders.runner import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
+from ghsci.roi import FileSpec
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -106,12 +102,15 @@ def _region_to_loader_run_result(
 
 @pytest.mark.slow
 def test_raster_grid_population_total_matches_legacy_within_1_pct(
-    las_palmas_inputs: Any, tmp_path: Path
+    las_palmas_inputs: Any, las_palmas_reference: Any, tmp_path: Path
 ) -> None:
     """Modern raster-native population recipe:
 
-    - RegionLoader.kind='file' (legacy municipal-boundary GeoJSON)
-    - RegionLoader.urban_clip → GHS UCDB Las Palmas polygon
+    - RegionLoader.kind='file' = legacy's precomputed **urban_study_region**
+      polygon (legacy computes it once as `ST_Intersection(study_boundary,
+      urban_region)` — `_01_create_study_region.py`; we read it back from the
+      reference `indicators_region` layer). v2 takes the region as a single
+      ready-made polygon — no intersection/clip step in v2.
     - RasterGridLoader sources the GHS-POP raster, vectorises pixels
       intersecting the region into grid_cell features + per-pixel
       observations.
@@ -137,15 +136,17 @@ def test_raster_grid_population_total_matches_legacy_within_1_pct(
     integral over the region polygon.
     """
     # ---- 1. Region ------------------------------------------------
+    # Feed legacy's precomputed urban_study_region polygon directly (the
+    # `indicators_region` layer = study_boundary ∩ urban_region, 81.2 km²).
+    # v2 consumes a ready-made region polygon; the intersection is legacy's
+    # concern, not v2's (no clip step). This isolates the raster→cells
+    # primitive: any cell delta is RasterGridLoader's, not a region mismatch.
     region_params = RegionLoaderParams(
         kind="file",
         feature_type_id=str(uuid4()),
-        region_file=RegionFromFileSpec(
-            polygon_path=str(las_palmas_inputs.region_geojson),
-        ),
-        urban_clip=UrbanClipSpec(
-            polygon_path=str(las_palmas_inputs.urban_region_gpkg),
-            where='UC_NM_MN.str.contains("Las Palmas", na=False)',
+        file=FileSpec(
+            path=str(las_palmas_reference.buffer_gpkg),
+            layer="indicators_region",
         ),
     )
     region_ctx = _make_ctx(region_params.model_dump(), tmp_path / "region")

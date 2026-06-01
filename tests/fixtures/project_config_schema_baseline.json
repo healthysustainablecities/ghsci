@@ -346,17 +346,6 @@
           "default": {},
           "title": "Sample Points Overrides",
           "type": "object"
-        },
-        "urban_region": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SourceSelection"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
         }
       },
       "required": [
@@ -427,6 +416,18 @@
           "title": "Path",
           "type": "string"
         },
+        "source_crs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Crs"
+        },
         "where": {
           "anyOf": [
             {
@@ -446,24 +447,123 @@
       "title": "RegionFromFile",
       "type": "object"
     },
+    "RegionFromGeoJSON": {
+      "additionalProperties": false,
+      "properties": {
+        "geojson": {
+          "additionalProperties": true,
+          "title": "Geojson",
+          "type": "object"
+        },
+        "kind": {
+          "const": "geojson",
+          "default": "geojson",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "geojson"
+      ],
+      "title": "RegionFromGeoJSON",
+      "type": "object"
+    },
     "RegionFromPlace": {
       "additionalProperties": false,
       "properties": {
+        "country_code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Country Code"
+        },
         "kind": {
           "const": "place",
           "default": "place",
           "title": "Kind",
           "type": "string"
         },
+        "osm_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Osm Id"
+        },
+        "osm_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "node",
+                "way",
+                "relation"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Osm Type"
+        },
         "query": {
           "title": "Query",
           "type": "string"
+        },
+        "which_result": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Which Result"
         }
       },
       "required": [
         "query"
       ],
       "title": "RegionFromPlace",
+      "type": "object"
+    },
+    "RegionFromWKT": {
+      "additionalProperties": false,
+      "properties": {
+        "crs": {
+          "default": "EPSG:4326",
+          "title": "Crs",
+          "type": "string"
+        },
+        "kind": {
+          "const": "wkt",
+          "default": "wkt",
+          "title": "Kind",
+          "type": "string"
+        },
+        "wkt": {
+          "title": "Wkt",
+          "type": "string"
+        }
+      },
+      "required": [
+        "wkt"
+      ],
+      "title": "RegionFromWKT",
       "type": "object"
     },
     "SourceSelection": {
@@ -520,6 +620,17 @@
     "country": {
       "$ref": "#/$defs/CountryReference"
     },
+    "default_source_crs": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CRSReference"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "description": {
       "anyOf": [
         {
@@ -568,7 +679,9 @@
         "mapping": {
           "bounds": "#/$defs/RegionFromBounds",
           "file": "#/$defs/RegionFromFile",
-          "place": "#/$defs/RegionFromPlace"
+          "geojson": "#/$defs/RegionFromGeoJSON",
+          "place": "#/$defs/RegionFromPlace",
+          "wkt": "#/$defs/RegionFromWKT"
         },
         "propertyName": "kind"
       },
@@ -578,6 +691,12 @@
         },
         {
           "$ref": "#/$defs/RegionFromPlace"
+        },
+        {
+          "$ref": "#/$defs/RegionFromWKT"
+        },
+        {
+          "$ref": "#/$defs/RegionFromGeoJSON"
         },
         {
           "$ref": "#/$defs/RegionFromBounds"

@@ -1,0 +1,188 @@
+"""Pure-geometry helpers for resolving a Region of Interest to a polygon.
+
+Everything here outputs an EPSG:4326 shapely (Multi)Polygon, coerced to its
+polygonal area. No ghsci coupling — depends only on shapely / geopandas /
+pyproj.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import shapely.geometry  # type: ignore[import-untyped]
+import shapely.ops  # type: ignore[import-untyped]
+from shapely.geometry.base import BaseMultipartGeometry  # type: ignore[import-untyped]
+
+
+@dataclass(frozen=True)
+class FilePolygonResult:
+    geometry: Any
+    declared_file_crs: str | None
+    source_crs: str | None
+    source_crs_used: bool
+    output_crs: str = "EPSG:4326"
+
+
+def coerce_to_polygonal(geom: Any, *, context: str) -> Any:
+    """Reduce ``geom`` to its polygonal area, dropping non-areal parts.
+
+    ``shapely``'s ``intersection`` / ``union_all`` can return a
+    ``GeometryCollection`` mixing polygons with dangling lines/points (e.g.
+    two polygons touching only along an edge). Only the polygonal part is a
+    valid ROI; the slivers are dropped.
+
+    Raises ``ValueError`` when nothing polygonal with positive area survives —
+    an all-line/point result is a mis-configured source, not a region.
+    (``is_empty`` alone misses this: a line-only collection is non-empty but
+    has zero area.)
+    """
+    polygonal: Any
+    if isinstance(geom, shapely.geometry.Polygon | shapely.geometry.MultiPolygon):
+        polygonal = geom
+    elif isinstance(geom, BaseMultipartGeometry):
+        parts = [
+            part
+            for part in geom.geoms
+            if isinstance(
+                part, shapely.geometry.Polygon | shapely.geometry.MultiPolygon
+            )
+        ]
+        polygonal = (
+            shapely.ops.unary_union(parts) if parts else shapely.geometry.Polygon()
+        )
+    else:  # LineString, Point, LinearRing, …
+        polygonal = shapely.geometry.Polygon()
+    if polygonal.is_empty or polygonal.area == 0.0:
+        raise ValueError(
+            f"ROI: {context} produced no polygonal area (the result was empty "
+            "or contained only lines/points). This usually means a "
+            "mis-configured source, layer, or `where` filter — or two polygons "
+            "that only touch at their boundary."
+        )
+    return polygonal
+
+
+def reproject_to_4326(geom: Any, src_crs: str) -> Any:
+    """Reproject ``geom`` from ``src_crs`` to EPSG:4326 (no-op if already 4326)."""
+    import pyproj
+
+    if pyproj.CRS.from_user_input(src_crs).to_epsg() == 4326:
+        return geom
+    transformer = pyproj.Transformer.from_crs(src_crs, "EPSG:4326", always_xy=True)
+    return shapely.ops.transform(transformer.transform, geom)
+
+
+def validate_lonlat_bounds(geom: Any, *, context: str) -> None:
+    """Raise unless a final EPSG:4326 geometry has valid lon/lat bounds."""
+    min_x, min_y, max_x, max_y = geom.bounds
+    if not (-180.0 <= min_x and max_x <= 180.0 and -90.0 <= min_y and max_y <= 90.0):
+        raise ValueError(
+            f"ROI: {context} has EPSG:4326 bounds "
+            f"({min_x:.1f}, {min_y:.1f}, {max_x:.1f}, {max_y:.1f}) outside valid "
+            "lon/lat ranges. Check the source CRS and geometry coordinates."
+        )
+
+
+def read_polygon_from_file_with_provenance(
+    path: str,
+    layer: str | None,
+    where: str | None,
+    *,
+    source_crs: str = "EPSG:4326",
+) -> FilePolygonResult:
+    """Read a polygon (or polygons) from a vector file, apply optional
+    ``layer`` + ``where`` filter, reproject to EPSG:4326, union into a single
+    (Multi)Polygon. Returns the geometry plus CRS provenance.
+
+    ``source_crs`` is used ONLY when the file carries no CRS metadata (common
+    for shapefiles that lost their ``.prj`` sidecar). A final lon/lat bounds
+    check fails loud when the source CRS hint is wrong (e.g. a metre-coordinate
+    file) instead of emitting a garbage AOI.
+    """
+    import geopandas as gpd
+
+    read_kwargs: dict[str, Any] = {}
+    if layer is not None:
+        read_kwargs["layer"] = layer
+    gdf = gpd.read_file(path, **read_kwargs)
+    if where is not None:
+        gdf = gdf.query(where)
+        if len(gdf) == 0:
+            raise ValueError(
+                f"ROI: where filter {where!r} matched zero rows in {path!r}. "
+                "Check the filter expression — pandas .query() syntax."
+            )
+    declared_file_crs = str(gdf.crs) if gdf.crs is not None else None
+    source_crs_used = gdf.crs is None
+    if source_crs_used:
+        # No CRS metadata: interpret coordinates in the source CRS (rather than
+        # blindly as lon/lat). The bounds check below catches a wrong guess.
+        gdf = gdf.set_crs(source_crs)
+    if gdf.crs.to_epsg() != 4326:
+        gdf = gdf.to_crs("EPSG:4326")
+    polygon = coerce_to_polygonal(
+        gdf.geometry.union_all(), context=f"polygon file {path!r}"
+    )
+    try:
+        validate_lonlat_bounds(polygon, context=f"polygon from {path!r}")
+    except ValueError as exc:
+        raise ValueError(
+            f"{exc} The file likely has no CRS metadata and is not in the "
+            f"configured source CRS ({source_crs!r}); add CRS metadata to the "
+            "file or set the spec's source_crs to the file's CRS."
+        ) from exc
+    return FilePolygonResult(
+        geometry=polygon,
+        declared_file_crs=declared_file_crs,
+        source_crs=source_crs if source_crs_used else None,
+        source_crs_used=source_crs_used,
+    )
+
+
+def geometry_from_wkt(wkt: str, crs: str = "EPSG:4326") -> Any:
+    """Parse a WKT string to an EPSG:4326 polygon (reprojected from ``crs``)."""
+    import shapely.wkt  # type: ignore[import-untyped]
+
+    geom = reproject_to_4326(shapely.wkt.loads(wkt), crs)
+    geom = coerce_to_polygonal(geom, context="WKT geometry")
+    validate_lonlat_bounds(geom, context="WKT geometry")
+    return geom
+
+
+def geometry_from_geojson(obj: dict[str, Any]) -> Any:
+    """Build an EPSG:4326 polygon from a GeoJSON geometry / Feature /
+    FeatureCollection (RFC 7946 coordinates are EPSG:4326)."""
+    obj_type = obj.get("type")
+    if obj_type == "FeatureCollection":
+        geoms = [
+            shapely.geometry.shape(f["geometry"])
+            for f in obj.get("features", [])
+            if f.get("geometry") is not None
+        ]
+        if not geoms:
+            raise ValueError("ROI: GeoJSON FeatureCollection has no geometries.")
+        geom = shapely.ops.unary_union(geoms)
+    elif obj_type == "Feature":
+        if obj.get("geometry") is None:
+            # RFC 7946 §3.2 allows an "unlocated" Feature with null geometry —
+            # raise ValueError (not the AttributeError shapely.shape(None) gives)
+            # so the failure class matches every other ROI validation path.
+            raise ValueError("ROI: GeoJSON Feature has a null geometry.")
+        geom = shapely.geometry.shape(obj["geometry"])
+    else:
+        geom = shapely.geometry.shape(obj)
+    geom = coerce_to_polygonal(geom, context="GeoJSON geometry")
+    validate_lonlat_bounds(geom, context="GeoJSON geometry")
+    return geom
+
+
+__all__ = [
+    "coerce_to_polygonal",
+    "FilePolygonResult",
+    "geometry_from_geojson",
+    "geometry_from_wkt",
+    "read_polygon_from_file_with_provenance",
+    "reproject_to_4326",
+    "validate_lonlat_bounds",
+]

@@ -12,18 +12,15 @@ as nested settings models so M6 (orchestration) and v2 (auth) can
 populate them without touching the public surface.
 """
 
-from __future__ import annotations
-
 import os
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import AnyUrl, Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import AnyUrl, BaseModel, ConfigDict, Field, field_validator
 
 
-class StorageSettings(BaseSettings):
-    model_config = SettingsConfigDict(extra="forbid")
+class StorageSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
     backend: Literal["duckdb"] = "duckdb"
     data_dir: Path = Path("data")
@@ -58,8 +55,8 @@ class StorageSettings(BaseSettings):
     intentional."""
 
 
-class ExecutorSettings(BaseSettings):
-    model_config = SettingsConfigDict(extra="forbid")
+class ExecutorSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
     cpu_workers: int = Field(default_factory=lambda: max(1, (os.cpu_count() or 2) - 1))
     io_concurrency: int = 16
@@ -81,8 +78,8 @@ class ExecutorSettings(BaseSettings):
     factory not exposing the underlying ``create_app`` parameter)."""
 
 
-class ServerSettings(BaseSettings):
-    model_config = SettingsConfigDict(extra="forbid")
+class ServerSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
     host: str = "0.0.0.0"  # noqa: S104 — operator-controlled bind address
     port: int = 8000
@@ -92,16 +89,16 @@ class ServerSettings(BaseSettings):
     body_size_limit_mb: int = 10
 
 
-class CorsSettings(BaseSettings):
-    model_config = SettingsConfigDict(extra="forbid")
+class CorsSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
     allow_origins: list[str] = ["*"]
     allow_credentials: bool = False
     max_age_s: int = 86400
 
 
-class LineageSettings(BaseSettings):
-    model_config = SettingsConfigDict(extra="forbid")
+class LineageSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
     transport: Literal["file", "http"] = "file"
     file_path: Path | None = Path("logs/openlineage")
@@ -109,58 +106,129 @@ class LineageSettings(BaseSettings):
     emit_per_task: bool = False
 
 
-class LogSettings(BaseSettings):
-    model_config = SettingsConfigDict(extra="forbid")
+class LogSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     format: Literal["json", "text"] = "json"
     audit_log_path: Path | None = Path("logs/audit.jsonl")
 
 
-class CacheSettings(BaseSettings):
-    model_config = SettingsConfigDict(extra="forbid")
+class CacheSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
     tile_ttl_s: int = 3600
     idempotency_ttl_s: int = 86400
 
 
-class UiSettings(BaseSettings):
-    model_config = SettingsConfigDict(extra="forbid")
+class GeocodingSettings(BaseModel):
+    """Operator knobs for ``RegionLoader``'s ``kind="place"`` mode.
+
+    The default backend is the public OSM Nominatim endpoint — free, global,
+    and the only widely-available open geocoder that returns boundary
+    *polygons*. Its usage policy is binding (descriptive User-Agent, ≤1
+    request/second, client-side caching); the defaults below keep an
+    out-of-the-box deployment compliant, and operators pointing at a
+    self-hosted Nominatim override ``endpoint`` (and can relax
+    ``min_interval_s``).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["nominatim"] = "nominatim"
+    endpoint: str = "https://nominatim.openstreetmap.org"
+    user_agent: str = (
+        "ghsci-global-indicators/2 "
+        "(+https://github.com/healthysustainablecities/global-indicators)"
+    )
+    """Descriptive User-Agent sent on every geocoding request. Nominatim's
+    usage policy requires one that identifies the application; the default
+    identifies GHSCI. Override with a contact address for production use."""
+
+    timeout_s: int = 30
+    max_results: int = 10
+    min_interval_s: float = 1.0
+    """Minimum seconds between requests (Nominatim public-endpoint cap is 1
+    req/s). Lower only when targeting a self-hosted instance."""
+
+    max_retries: int = 3
+    """Retries with exponential backoff on 429 / 503 / 5xx responses."""
+
+    @field_validator("user_agent")
+    @classmethod
+    def _non_empty_user_agent(cls, value: str) -> str:
+        if not value or not value.strip():
+            raise ValueError(
+                "geocoding.user_agent must be a non-empty, descriptive "
+                "string (Nominatim usage policy)."
+            )
+        return value
+
+
+class UiSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
     default_project_codename: str | None = None
     default_timezone: str = "UTC"
 
 
-class AuthSettings(BaseSettings):
+class AuthSettings(BaseModel):
     """v2 reservation; v1 leaves provider=none."""
 
-    model_config = SettingsConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid")
 
     provider: Literal["none", "oidc", "api_key"] = "none"
     issuer_url: AnyUrl | None = None
     audience: str | None = None
 
 
-class DeploymentConfig(BaseSettings):
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _env_tree() -> dict[str, Any]:
+    prefix = "GHSCI_"
+    out: dict[str, Any] = {}
+    for key, value in os.environ.items():
+        if not key.upper().startswith(prefix):
+            continue
+        path = key[len(prefix) :].lower().split("__")
+        cursor = out
+        for part in path[:-1]:
+            nested = cursor.setdefault(part, {})
+            if not isinstance(nested, dict):
+                nested = {}
+                cursor[part] = nested
+            cursor = nested
+        cursor[path[-1]] = value
+    return out
+
+
+class DeploymentConfig(BaseModel):
     """Top-level deployment configuration.
 
     Read once at process start. Environment variables override file
     values; both validate through this model.
     """
 
-    model_config = SettingsConfigDict(
-        env_prefix="GHSCI_",
-        env_nested_delimiter="__",
-        extra="forbid",
-        case_sensitive=False,
-    )
+    model_config = ConfigDict(extra="forbid")
 
-    storage: StorageSettings = StorageSettings()
-    executor: ExecutorSettings = ExecutorSettings()
-    server: ServerSettings = ServerSettings()
-    cors: CorsSettings = CorsSettings()
-    lineage: LineageSettings = LineageSettings()
-    log: LogSettings = LogSettings()
-    cache: CacheSettings = CacheSettings()
-    ui: UiSettings = UiSettings()
-    auth: AuthSettings = AuthSettings()
+    storage: StorageSettings = Field(default_factory=StorageSettings)
+    executor: ExecutorSettings = Field(default_factory=ExecutorSettings)
+    server: ServerSettings = Field(default_factory=ServerSettings)
+    cors: CorsSettings = Field(default_factory=CorsSettings)
+    lineage: LineageSettings = Field(default_factory=LineageSettings)
+    log: LogSettings = Field(default_factory=LogSettings)
+    cache: CacheSettings = Field(default_factory=CacheSettings)
+    geocoding: GeocodingSettings = Field(default_factory=GeocodingSettings)
+    ui: UiSettings = Field(default_factory=UiSettings)
+    auth: AuthSettings = Field(default_factory=AuthSettings)
+
+    def __init__(self, **data: Any) -> None:
+        super().__init__(**_deep_merge(_env_tree(), data))
