@@ -118,7 +118,7 @@ def test_grid_loader_writes_cells_and_containment(
         sources={"region": region_src.id, "grid_cells": grid_src.id},
         params_by_role={
             "region": {
-                "bbox": (0.0, 0.0, 1.0, 1.0),
+                "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
                 "feature_type_id": str(region_ftype.id),
             },
             "grid_cells": {
@@ -160,7 +160,7 @@ def test_grid_loader_closure_populated(
         sources={"region": region_src.id, "grid_cells": grid_src.id},
         params_by_role={
             "region": {
-                "bbox": (0.0, 0.0, 1.0, 1.0),
+                "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
                 "feature_type_id": str(region_ftype.id),
             },
             "grid_cells": {
@@ -197,7 +197,7 @@ def test_grid_loader_reapply_with_new_size_retires_prior_cells(
         sources={"region": region_src.id, "grid_cells": grid_src.id},
         params_by_role={
             "region": {
-                "bbox": (0.0, 0.0, 1.0, 1.0),
+                "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
                 "feature_type_id": str(region_ftype.id),
             },
             "grid_cells": {
@@ -211,7 +211,7 @@ def test_grid_loader_reapply_with_new_size_retires_prior_cells(
         sources={"region": region_src.id, "grid_cells": grid_src.id},
         params_by_role={
             "region": {
-                "bbox": (0.0, 0.0, 1.0, 1.0),
+                "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
                 "feature_type_id": str(region_ftype.id),
             },
             "grid_cells": {
@@ -243,7 +243,7 @@ def test_grid_loader_rejects_unknown_region_record_ref(
             sources={"region": region_src.id, "grid_cells": grid_src.id},
             params_by_role={
                 "region": {
-                    "bbox": (0.0, 0.0, 1.0, 1.0),
+                    "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
                     "feature_type_id": str(region_ftype.id),
                 },
                 "grid_cells": {
@@ -272,7 +272,7 @@ def test_grid_loader_validates_cell_size(
             sources={"region": region_src.id, "grid_cells": grid_src.id},
             params_by_role={
                 "region": {
-                    "bbox": (0.0, 0.0, 1.0, 1.0),
+                    "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
                     "feature_type_id": str(region_ftype.id),
                 },
                 "grid_cells": {

@@ -100,22 +100,5 @@ for _preset in (
             update_frequency="weekly",
         ),
     ),
-    DatasetPreset(
-        id="ghs_ucdb_2023a",
-        loader="ghs_ucdb_loader",
-        default_params={"vintage": "2023A"},
-        metadata=DatasetMetadata(
-            title="Global Human Settlement Urban Centre Database (GHS-UCDB)",
-            short_name="GHS-UCDB",
-            citations=[
-                "Florczyk A. et al. (2019). GHS Urban Centre Database 2015. "
-                "European Commission, Joint Research Centre.",
-            ],
-            attribution="© European Commission JRC",
-            license="CC-BY-4.0",
-            coverage_spatial="Global",
-            update_frequency="irregular",
-        ),
-    ),
 ):
     preset_registry.register(_preset)

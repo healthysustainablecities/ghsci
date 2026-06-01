@@ -50,12 +50,14 @@ def _json_response(payload: dict[str, Any], *, status_code: int = 200) -> Respon
 
 
 def _geocoder_from_request(request: Request) -> GeocodingService:
-    injected = getattr(request.app.state, "geocoder", None)
+    injected: GeocodingService | None = getattr(request.app.state, "geocoder", None)
     if injected is not None:
         return injected
-    injected = getattr(request.app.state, "region_geocoder", None)
-    if injected is not None:
-        return injected
+    region_injected: GeocodingService | None = getattr(
+        request.app.state, "region_geocoder", None
+    )
+    if region_injected is not None:
+        return region_injected
 
     from ghsci.geocoding.provider import region_geocoder_from_deployment
 
