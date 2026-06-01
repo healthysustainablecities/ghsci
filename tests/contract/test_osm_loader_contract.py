@@ -71,7 +71,7 @@ def project_apply(
         slot_name="region",
         provider="custom",
         storage_type="vector",
-        integration_role="urban_region",
+        integration_role="region",
         loader="region",
         upstream_version="v1",
         preset_id=None,

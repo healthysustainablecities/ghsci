@@ -300,7 +300,6 @@ ProjectSources(
         },
     ),
     osm=...,
-    urban_region=...,
     gtfs=[SourceSelection(
         loader="gtfs_loader",
         params={

@@ -126,11 +126,6 @@ def resolve_project_sources_json(config: ProjectConfig) -> str:
     out: dict[str, Any] = {
         "population": _resolve_one(sources.population),
         "osm": _resolve_one(sources.osm) if sources.osm is not None else None,
-        "urban_region": (
-            _resolve_one(sources.urban_region)
-            if sources.urban_region is not None
-            else None
-        ),
         "gtfs": [_resolve_one(s) for s in sources.gtfs],
         "custom_data": [_resolve_one(s) for s in sources.custom_data],
     }

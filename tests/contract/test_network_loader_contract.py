@@ -165,7 +165,7 @@ def _make_region_upstream(backend: Any) -> LoaderRunResult:
         slot_name="region",
         provider="x",
         storage_type="vector",
-        integration_role="urban_region",
+        integration_role="region",
         loader="RegionLoader",
         upstream_version="v1",
         preset_id=None,
