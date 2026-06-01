@@ -10,7 +10,10 @@ from ghsci.settings import (
     CRSReference,
     ProjectConfig,
     ProjectSources,
+    RegionFromFile,
+    RegionFromGeoJSON,
     RegionFromPlace,
+    RegionFromWKT,
     SourceSelection,
 )
 from ghsci.settings.serialization import (
@@ -42,6 +45,52 @@ def test_yaml_round_trip_preserves_config() -> None:
     text = project_config_to_yaml(_config())
     rebuilt = project_config_from_yaml(text)
     assert rebuilt == _config()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "region, expected",
+    [
+        (
+            RegionFromWKT(wkt="POLYGON((0 0,1 0,1 1,0 1,0 0))"),
+            "region:\n  kind: wkt",
+        ),
+        (
+            RegionFromGeoJSON(
+                geojson={
+                    "type": "Polygon",
+                    "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
+                }
+            ),
+            "region:\n  kind: geojson",
+        ),
+    ],
+)
+def test_wkt_and_geojson_regions_round_trip_via_yaml(
+    region: object, expected: str
+) -> None:
+    cfg = _config().model_copy(update={"region": region})
+    text = project_config_to_yaml(cfg)
+    rebuilt = project_config_from_yaml(text)
+    assert expected in text
+    assert rebuilt == cfg
+
+
+@pytest.mark.unit
+def test_file_region_source_crs_and_project_default_source_crs_round_trip_via_yaml() -> (
+    None
+):
+    cfg = _config().model_copy(
+        update={
+            "region": RegionFromFile(path="/data/region.gpkg", source_crs="EPSG:3857"),
+            "default_source_crs": CRSReference(id="EPSG:25830"),
+        }
+    )
+    text = project_config_to_yaml(cfg)
+    rebuilt = project_config_from_yaml(text)
+    assert "source_crs: EPSG:3857" in text
+    assert "default_source_crs:" in text
+    assert rebuilt == cfg
 
 
 @pytest.mark.unit

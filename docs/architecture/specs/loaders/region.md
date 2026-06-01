@@ -11,7 +11,8 @@ produces_feature_types: [region]
 produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: RegionLoaderParams
-parameters_fields: [bbox, crs, feature_type_id, kind, region_file, urban_clip]
+parameters_fields:
+  [bounds, feature_type_id, file, geojson, kind, place, wkt]
 expectation_set: RegionExpectations
 expectation_fields:
   [
@@ -25,11 +26,12 @@ expectation_fields:
 # RegionLoader specification
 
 > **Status note.** The YAML front matter above describes the **shipped**
-> code and is enforced by `tests/unit/test_loader_spec_parity.py`. This
-> spec also describes **planned** behavior — the `place` mode and broader
-> file-format support — in the prose below. Planned items are tagged
-> `Planned`; they are intentionally absent from the front matter until
-> they ship. See §10.
+> code and is enforced by `tests/unit/test_loader_spec_parity.py`. The
+> `bounds`, `file`, `place`, `wkt`, and `geojson` modes are all shipped.
+> This spec also describes remaining **planned** behavior — broader
+> file-format support for the `file` mode — in the prose below, tagged
+> `Planned`; planned parameters are intentionally absent from the front
+> matter until they ship. See §10.
 
 ## 1. Purpose
 
@@ -40,16 +42,20 @@ anchor every downstream loader (grid, raster grid, network, …) reads to
 bound its work. It has no upstream loader — it reads project config, not
 another loader's output.
 
-A project region can be acquired three ways, selected by `kind`:
+A project region can be acquired five ways, selected by `kind`:
 
 - **`bounds`** — a rectangular bounding box. *Implemented.*
 - **`file`** — a polygon read from a standard geometry file. *Implemented*
   for `geopandas.read_file` formats; GeoParquet / GeoArrow support is
   *Planned* (§9, §10).
 - **`place`** — a place-name string geocoded into an administrative-
-  boundary polygon via an online service. *Planned* (§9, §10).
+  boundary polygon via the `GeocodingService` port (OSM Nominatim by
+  default). *Implemented* (§9).
+- **`wkt`** — an inline WKT polygon string. *Implemented.*
+- **`geojson`** — an inline GeoJSON geometry, Feature, or FeatureCollection
+  in EPSG:4326. *Implemented.*
 
-All three modes produce the **same output** — one `region` feature in the
+All modes produce the **same output** — one `region` feature in the
 `vector_v1` contract. They differ only in how the polygon is *acquired*.
 
 ## 2. Identity
@@ -70,23 +76,29 @@ described here but are not yet on the model or in the front matter.
 
 | Field | Type | Default | Required when | Status | Semantics |
 | ----- | ---- | ------- | ------------- | ------ | --------- |
-| `kind` | `str` | `bounds` | always | Implemented (`bounds`, `file`); `place` Planned | `"bounds"`, `"file"`, or `"place"`. Selects the acquisition strategy. |
+| `kind` | `str` | `bounds` | always | Implemented (`bounds`, `file`, `place`, `wkt`, `geojson`) | Selects the acquisition strategy. |
 | `bbox` | `tuple[float,float,float,float] \| None` | `None` | `kind="bounds"` | Implemented | `(lon_min, lat_min, lon_max, lat_max)` in `crs`. |
-| `crs` | `str` | `EPSG:4326` | — | Implemented | v1 stores all geometry as EPSG:4326. A non-4326 `bbox` is rejected; file regions auto-reproject. |
-| `region_file` | `RegionFromFileSpec \| None` | `None` | `kind="file"` | Implemented | Polygon read from disk — `polygon_path`, optional `layer`, optional pandas `where` filter. |
+| `crs` | `str` | `EPSG:4326` | `kind="bounds"` only | Implemented | The bbox CRS for `kind="bounds"` — must be EPSG:4326 (stored geometry is always EPSG:4326). It is **bounds-only**: every other kind carries its own CRS on its spec (`region_file.source_crs` is used only for CRS-less files; `region_wkt.crs` for inline WKT), so a non-default top-level `crs` on a non-`bounds` kind is **rejected** (it would otherwise be silently ignored). |
+| `region_file` | `ghsci.roi.FileSpec \| None` | `None` | `kind="file"` | Implemented | Polygon read from disk — `path`, optional `layer`, optional pandas `where` filter, optional `source_crs` fallback for files without embedded CRS metadata. Production uploads mode accepts single-file vector formats (`.gpkg`, `.geojson`, `.json`, `.fgb`); convert Shapefile sidecar datasets to GeoPackage before upload. To reproduce legacy urban-intersection, point this at the urban-centre polygon with a `where` filter. |
 | `feature_type_id` | `str` | — | always | Implemented | The pre-registered `feature_type.id` for `region`, stamped on the feature row. |
-| `urban_clip` | `UrbanClipSpec \| None` | `None` | — | Implemented | When set, intersect the base region with an urban-centre polygon — `polygon_path`, optional `layer`, optional `where`. |
-| `region_place` | `RegionFromPlaceSpec \| None` | `None` | `kind="place"` | **Planned** | The geocoding request: a `query` place-name string, plus optional `service` (geocoder backend) and `which_result` (disambiguation index). Mirrors `RegionFromPlace.query` in `src/ghsci/settings/region.py`. |
+| `region_place` | `ghsci.roi.PlaceSpec \| None` | `None` | `kind="place"` | Implemented | The geocoding request: a `query` place-name string, optional `country_code` (ISO 3166-1 alpha-2 bias), `which_result` (1-based disambiguation index, osmnx convention), and `osm_type` + `osm_id` (pin an exact OSM boundary for reproducible re-resolution — both or neither). Mirrors `RegionFromPlace` in `src/ghsci/settings/region.py`. |
+| `region_wkt` | `ghsci.roi.WKTSpec \| None` | `None` | `kind="wkt"` | Implemented | Inline WKT geometry with optional source `crs`; resolved and reprojected to EPSG:4326. |
+| `region_geojson` | `ghsci.roi.GeoJSONSpec \| None` | `None` | `kind="geojson"` | Implemented | Inline GeoJSON geometry, Feature, or FeatureCollection. GeoJSON is interpreted as EPSG:4326 per RFC 7946. |
 
 The `kind`-consistency model validator enforces the combinations: `bounds`
-requires `bbox` and rejects `region_file` (and rejects a non-4326 `crs`);
-`file` requires `region_file` and rejects `bbox`. When `place` ships it
-will require `region_place` and reject both `bbox` and `region_file`.
-`bbox` lon/lat must be ordered and within `[-180,180]` / `[-90,90]`.
+requires `bbox`; `file` requires `region_file`; `place` requires
+`region_place`; `wkt` requires `region_wkt`; and `geojson` requires
+`region_geojson`. Each kind rejects every other source field, and any kind
+other than `bounds` rejects a non-default top-level `crs` (it would otherwise
+be silently ignored — put the source CRS on the spec instead). Bounds
+also reject a non-4326 `crs`; place requires `osm_type` + `osm_id` together or
+not at all, and project apply requires that pin for reproducibility.
+Every resolved ROI is validated to final EPSG:4326 lon/lat bounds within
+`[-180,180]` / `[-90,90]`.
 
 ## 4. Behavior
 
-`derive` is a dispatch over three **acquisition strategies** (one
+`derive` is a dispatch over five **acquisition strategies** (one
 `RegionSource` per `kind`); all converge on the same feature-emission tail:
 
 1. Validate `ctx.params` into `RegionLoaderParams`.
@@ -94,24 +106,42 @@ will require `region_place` and reject both `bbox` and `region_file`.
    - **`bounds`** (`BoundsRegionSource`) — `shapely.geometry.box(*bbox)`.
    - **`file`** (`FileRegionSource`) — `_read_polygon_from_file()`:
      geopandas read, optional `layer` + `where` filter, reproject to
-     EPSG:4326, union all rows into one (Multi)Polygon. *Planned:* dispatch
+     EPSG:4326, union all rows into one (Multi)Polygon. If the file has
+     embedded CRS metadata, that declared CRS wins; `source_crs` is recorded
+     only when it is used as the fallback for a CRS-less file. Attributes
+     distinguish `region_file_declared_crs`, `region_file_source_crs`, and
+     `region_file_source_crs_used`. When the API is running with an
+     uploads sandbox, the file is staged before apply/preview and must be a
+     single-file vector format (`.gpkg`, `.geojson`, `.json`, `.fgb`);
+     Shapefile sidecar uploads are rejected with guidance to convert to
+     GeoPackage. *Planned:* dispatch
      on file extension so GeoParquet (`.parquet`) and GeoArrow / Feather
      (`.arrow`, `.feather`) are read via `read_parquet` / `read_feather`
      instead of `read_file` (§9).
-   - **`place`** (`PlaceRegionSource`) — *Planned.* Geocode `region_place`
-     via the `GeocodingService` port (§9): resolve the place name to an
-     administrative-boundary polygon, cache the geocoder response in the
-     content-addressed Raw zone, and reproject to EPSG:4326.
-3. If `urban_clip` is set, read the urban polygon the same way and
-   intersect it with the base region; `_coerce_to_polygonal` drops any
-   non-areal slivers from the intersection result.
-4. WKB-encode the polygon and emit one `region` `FeatureWrite` with
+   - **`place`** — `_geocode_region_polygon()`: geocode `region_place`
+     via the `GeocodingService` port (§9). The adapter selects the first
+     **areal** (Polygon/MultiPolygon) result — Nominatim returns points for
+     many places, which are rejected — or validates the explicit
+     `which_result`. The raw response is cached in the content-addressed Raw
+     zone (ToS-mandated client-side caching + audit trail); the geometry is
+     already EPSG:4326. Provenance + ODbL attribution (`place_query`,
+     `geocoder_display_name`, `osm_type`, `osm_id`, `source`, `licence`) is
+     recorded in `attributes_json`, and the resolved `osm_type`/`osm_id` is
+     logged so operators can pin it for reproducible re-resolution. Production
+     project apply requires that pin.
+   - **`wkt`** — parse `region_wkt` through `ghsci.roi.WKTSpec`, reproject
+     from its `crs` to EPSG:4326, and retain the WKT string in feature
+     attributes for lineage.
+   - **`geojson`** — parse `region_geojson` through `ghsci.roi.GeoJSONSpec`;
+     GeoJSON is treated as EPSG:4326 and the GeoJSON `type` is retained in
+     feature attributes for lineage.
+3. WKB-encode the polygon and emit one `region` `FeatureWrite` with
    `valid_from = ctx.started_at`, an `attributes_json` recording `crs`,
-   `kind`, and the bbox / file / place / urban-clip provenance, and the
+   `kind`, and the bbox / file / place / WKT / GeoJSON provenance, and the
    fixed `source_record_ref` `"project_region"` (the module constant
    `REGION_SOURCE_RECORD_REF` — downstream loaders join to the region on
    this value; v1 has one region per project so it is not configurable).
-5. Return a `CuratedWriteBatch` with that single feature.
+4. Return a `CuratedWriteBatch` with that single feature.
 
 ## 5. Validation & expectations
 
@@ -130,32 +160,44 @@ registry error):
 - Invalid `kind`, or a `kind` / `bbox` / `region_file` combination the
   model validator rejects.
 - `bbox` out of lon/lat range or with reversed bounds.
+- A polygon file that reprojects to EPSG:4326 bounds outside valid lon/lat
+  ranges — typically a CRS-less file whose coordinates are not in the
+  configured `source_crs`; fail loud rather than emit a garbage AOI.
+- Any resolved WKT, GeoJSON, file, bounds, or place geometry whose final
+  EPSG:4326 bounds fall outside valid lon/lat ranges.
 - A `where` filter matching zero rows in the polygon file.
 - An intersection or file union that yields no polygonal area (empty, or
   only lines/points) — typically a wrong polygon file or `where` filter,
   or two polygons that only touch at their boundary.
 
-*Planned* error conditions for the unbuilt modes:
+`place`-mode geocoding errors are raised from the `GeocodingService` adapter
+(subclasses of `GeocodingError` in `ghsci.loaders.geocoding`):
 
-- **`file`** — an unsupported / unrecognised file extension once
-  extension-based format dispatch lands.
-- **`place`** — the geocoder returns **zero matches** for the query; the
-  geocoder returns an **ambiguous** result and no `which_result` was given
-  to disambiguate; the geocoding service **times out** or is unreachable;
-  the resolved geometry is a point, not an areal boundary.
+- `GeocodingNotFound` — the geocoder returns **zero matches**, **no areal
+  boundary** (only points/lines; the candidate names are listed), or an
+  explicit `which_result` that is out of range or non-areal.
+- `GeocodingUnavailable` — the service **times out** or keeps returning
+  `429` / `5xx` after the configured retries/backoff, or returns a
+  non-JSON / unexpected payload.
+
+*Planned* error condition for the `file` mode:
+
+- An unsupported / unrecognised file extension once extension-based format
+  dispatch lands.
 
 ## 7. Legacy parity
 
-`urban_clip` reproduces legacy GHSCI v0's `urban_intersection: true` YAML
-flag: the study region becomes the intersection of the base region and a
-GHS Urban Centres Database polygon. For Las Palmas this drops the rural
-periphery and shifts region-level population from the full-municipal
-~401,346 to the urban ~333,051. The `where` field mirrors legacy
-`urban_query`. Modern v2 analyses leave `urban_clip` unset.
+Legacy GHSCI v0's `urban_intersection: true` (the study region clipped to a
+GHS Urban Centres Database polygon) is reproduced **without a separate clip
+step**: point `kind="file"` at the urban-centre polygon with a `where` filter
+— the urban polygon IS the region. For Las Palmas this is the urban ~333,051
+(vs the full-municipal ~401,346). Equivalent because the urban centre is
+contained in the municipal boundary; the `where` field mirrors legacy
+`urban_query`.
 
-Legacy v0 defined the study region from a **static municipal-boundary
-polygon file** (the `file` mode), never by geocoding a place name. The
-`place` mode is a modern v2 convenience with no legacy analogue.
+Legacy v0 defined the study region from a **static polygon file** (the `file`
+mode), never by geocoding a place name. The `place` mode is a modern v2
+convenience with no legacy analogue.
 
 ## 8. References
 
@@ -166,9 +208,18 @@ polygon file** (the `file` mode), never by geocoding a place name. The
 
 ## 9. Design rationale & modularity
 
-### One loader, three strategies — not three loaders
+> **Delegation to `ghsci.roi`.** The spec→polygon work (the bounds / file /
+> place strategies, the geometry helpers, the geocoder dispatch) lives in the
+> **reusable, GHSCI-decoupled `ghsci.roi`** module (`resolve_roi(spec) ->
+> ROI`). `RegionLoader` is a thin adapter: it maps
+> `RegionLoaderParams` to an `ghsci.roi` spec, calls `resolve_roi`, and wraps
+> the polygon into a `FeatureWrite` (keeping the GHSCI-only concerns —
+> `source_fingerprint`, Raw-zone caching, the `DeploymentConfig`-aware geocoder
+> factory). The "strategies" below describe `ghsci.roi`'s internal shape.
 
-The three region-definition modes are implemented as **one `RegionLoader`
+### One loader, five strategies — not five loaders
+
+The five region-definition modes are implemented as **one `RegionLoader`
 with internal acquisition strategies**, not as separate loader classes.
 This is a deliberate decision:
 
@@ -205,19 +256,27 @@ and a `raw_fetch` transformation step. The recommendation here is to
 external data source the catalog tracks. To keep this honest and
 reproducible:
 
-- Encapsulate geocoding behind a small **`GeocodingService` port** — a
-  narrow interface with one real adapter and one fake. This makes the
-  `place` mode mockable and **offline-testable** (Tier 1–3), and lets the
-  geocoder backend be swapped without touching the loader.
-- **Recommended adapter:** OSM **Nominatim** via `osmnx.geocode_to_gdf`.
-  `osmnx` is already a dependency, and `geocode_to_gdf` returns
-  administrative-boundary *polygons* (not just centroid points), which is
-  exactly what a region needs.
-- **Cache + fingerprint the geocoder response.** Write the raw geocoder
-  response to the content-addressed Raw zone and add a `source_fingerprint`
-  keyed on the response bytes, so a re-apply is deterministic and a changed
-  upstream boundary is detected (the pattern `OsmLoader`'s auto-fetch
-  already follows).
+- Geocoding is encapsulated behind a small **`GeocodingService` port**
+  (`ghsci.loaders.geocoding`) — a narrow `Protocol` with one real adapter
+  (`NominatimGeocoder`) and a fake injected in tests. This makes the `place`
+  mode **offline-testable** (Tier 1–3) and lets the backend be swapped (a
+  self-hosted Nominatim, or a future offline gazetteer) without touching the
+  loader. The loader reaches it through the module-level `_make_geocoder()`
+  seam, which tests monkeypatch (mirroring `OsmLoader._resolve_auto_extract`).
+- **Backend:** OSM **Nominatim** via a thin **custom `httpx` adapter**
+  (`nominatim.py`), not `osmnx.geocode_to_gdf`. The custom adapter is the
+  same shape as `OsmLoader`'s network code and gives full control of the
+  three things the public-endpoint usage policy makes binding: a descriptive
+  **User-Agent**, a **≤1 req/s throttle**, and **retry/backoff** on
+  `429`/`5xx` (honouring `Retry-After`), plus a configurable `endpoint` for
+  self-hosting. It also selects the first **areal** result (Nominatim returns
+  points for many places) and supports an `osm_id` **pin** (`/lookup`) for
+  deterministic re-resolution. `osmnx` stays for network extraction; it is
+  not used here because its global caching / User-Agent state makes the
+  endpoint, ToS-compliant UA, and Raw-zone caching harder to control.
+- **Cache the geocoder response.** The raw response is written to the
+  content-addressed Raw zone — Nominatim's policy requires client-side
+  caching, and it gives an audit trail of the resolved boundary.
 
 ### File-format support for the `file` mode
 
@@ -230,17 +289,32 @@ KML, and similar. **GeoParquet and GeoArrow / Feather are not read by
 `.feather` → `read_feather`, everything else → `read_file`. `pyarrow` is
 already a dependency, so no new package is required.
 
+When the HTTP API runs in production uploads mode, region-file previews and
+applies stage one file into the uploads sandbox before reading it. That mode
+therefore accepts only single-file vector formats (`.gpkg`, `.geojson`,
+`.json`, `.fgb`). Shapefile sidecar datasets remain readable in trusted
+dev/direct-loader mode, but API uploads should be converted to GeoPackage.
+
 ### `source_fingerprint`
 
-`RegionLoader.source_fingerprint` hashes the bytes of every external polygon
-file it reads — the `kind="file"` `region_file.polygon_path` and the
-`urban_clip.polygon_path` (in that order) — via the shared
-`ghsci.loaders._fingerprint.sha256_files` helper. `kind="bounds"` with no
-`urban_clip` reads no files, so its fingerprint is a stable SHA-256 over the
-region-defining params (`kind`, `bbox`, `crs`). The method never returns
-`None`, per the runner contract: a missing file raises rather than collapsing
-the idempotency key to params-only. The geocoder-response fingerprint for the
-unbuilt `kind="place"` mode remains Planned (§10).
+`RegionLoader.source_fingerprint` hashes the bytes of the `kind="file"`
+`region_file.path` via the shared
+`ghsci.loaders._fingerprint.sha256_files` helper. `kind="bounds"` reads no
+files, so its fingerprint is a stable SHA-256 over the region-defining params
+(`kind`, `bbox`, `crs`). The method never returns `None`, per the runner
+contract: a missing file raises rather than collapsing the idempotency key to
+params-only.
+
+`kind="place"` is geocoded at run time, and `source_fingerprint` is a
+classmethod the runner calls **before** the fetch — it has no access to the
+response, so it cannot hash the resolved geometry. Its fingerprint is the
+**request identity** (`query` + `country_code` + `which_result` + `osm_type`
++ `osm_id`), which is stable across re-applies of the same place. Re-applies still re-geocode (one call) per the
+runner's documented data-path-on-reuse behaviour; cross-apply determinism of
+the stored boundary relies on Nominatim stability or an explicit `osm_id`
+pin. A request-identity fingerprint means a changed upstream OSM boundary at
+the *same* query is **not** auto-detected — pin `osm_id` (or use `file` mode)
+when that matters.
 
 ### Alternatives rejected
 
@@ -260,12 +334,13 @@ unbuilt `kind="place"` mode remains Planned (§10).
 | Capability | Status | Notes |
 | ---------- | ------ | ----- |
 | `kind="bounds"` | **Shipped** | Bounding box; modern v2 default. |
-| `kind="file"` | **Shipped** | `geopandas.read_file` formats (GeoJSON, GPKG, Shapefile, FlatGeobuf, …). |
+| `kind="file"` | **Shipped** | `geopandas.read_file` formats in direct/dev mode; production API uploads are limited to single-file vector formats (`.gpkg`, `.geojson`, `.json`, `.fgb`). |
 | `file` GeoParquet / GeoArrow | **Planned** | Extension-based dispatch to `read_parquet` / `read_feather` (§9). |
-| `kind="place"` | **Planned** | Geocoding via the `GeocodingService` port; Nominatim adapter (§9). |
-| `place_query` parameter | **Planned** | `RegionFromPlaceSpec` on `RegionLoaderParams`; settings-layer `RegionFromPlace` already exists. |
-| `RegionLoader.source_fingerprint` | **Shipped** | Hashes `region_file` + `urban_clip` file bytes (shared `sha256_files`); params-hash for `bounds`. Geocoder-response fingerprint for `place` still Planned (§9). |
-| Resolver `place` gate | **Planned** | `resolver.py` currently rejects `kind="place"`; un-gate when the mode ships. |
+| `kind="place"` | **Shipped** | Geocoding via the `GeocodingService` port; custom-httpx Nominatim adapter (§9). |
+| `region_place` parameter | **Shipped** | `ghsci.roi.PlaceSpec` on `RegionLoaderParams`; settings-layer `RegionFromPlace` (`query`, `country_code`, `which_result`, `osm_type`, `osm_id`). |
+| `kind="wkt"` / `kind="geojson"` | **Shipped** | Inline region geometries via `ghsci.roi.WKTSpec` and `ghsci.roi.GeoJSONSpec`. |
+| `RegionLoader.source_fingerprint` | **Shipped** | Hashes `region_file` bytes (shared `sha256_files`); params-hash for `bounds`, `wkt`, and `geojson`; request-identity hash for `place` (the classmethod runs pre-fetch, so it cannot hash the response — cross-apply determinism relies on Nominatim stability or an `osm_id` pin). |
+| Resolver `place` / inline gates | **Shipped** | `validate_static_apply_config` accepts `kind in {bounds, file, place, wkt, geojson}`; `resolve_apply_args` maps `RegionFromPlace` → `region_place`, `RegionFromWKT` → `region_wkt`, and `RegionFromGeoJSON` → `region_geojson` params. |
 
 When a `Planned` row ships, move it to **Shipped**, update the prose, and —
 if it adds a parameter — add the field to `RegionLoaderParams` **and** to

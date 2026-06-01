@@ -1,0 +1,457 @@
+"""Tier 2 — the reusable ``ghsci.roi`` module.
+
+Covers the geometry helpers (``coerce_to_polygonal``, ``read_polygon_from_file``,
+``geometry_from_wkt`` / ``geometry_from_geojson``), the ``require_osm_pin_pair``
+validator, and ``resolve_roi`` over every source (bounds / file / place / wkt /
+geojson). ``place`` uses an injected fake geocoder — no network.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import geopandas as gpd
+import pytest
+from shapely.geometry import GeometryCollection, LineString, Point, box
+
+from ghsci.roi import (
+    BoundsSpec,
+    FileSpec,
+    GeoJSONSpec,
+    PlaceSpec,
+    ROIError,
+    WKTSpec,
+    require_osm_pin_pair,
+    require_valid_lonlat_bbox,
+    resolve_roi,
+)
+from ghsci.roi._geometry import (
+    coerce_to_polygonal,
+    geometry_from_geojson,
+    geometry_from_wkt,
+    read_polygon_from_file_with_provenance,
+    validate_lonlat_bounds,
+)
+from ghsci.testing import FakeGeocodingService, make_geocode_result
+
+
+def read_polygon_from_file(
+    path: str, layer: str | None, where: str | None, *, source_crs: str = "EPSG:4326"
+) -> Any:
+    """Geometry-only convenience for these tests (the public helper returns a
+    ``FilePolygonResult``; tests here only assert on the geometry)."""
+    return read_polygon_from_file_with_provenance(
+        path, layer, where, source_crs=source_crs
+    ).geometry
+
+
+def _write_gpkg(
+    path: Path, polygons: list[Any], attrs: list[dict] | None = None
+) -> None:
+    rows = attrs or [{} for _ in polygons]
+    gpd.GeoDataFrame(rows, geometry=polygons, crs="EPSG:4326").to_file(
+        path, driver="GPKG"
+    )
+
+
+# ---- coerce_to_polygonal -----------------------------------------
+
+
+@pytest.mark.unit
+def test_coerce_passes_through_polygon() -> None:
+    poly = box(0.0, 0.0, 1.0, 1.0)
+    assert coerce_to_polygonal(poly, context="x").equals(poly)
+
+
+@pytest.mark.unit
+def test_coerce_extracts_polygon_from_mixed_collection() -> None:
+    poly = box(0.0, 0.0, 1.0, 1.0)
+    line = LineString([(2.0, 2.0), (3.0, 3.0)])
+    result = coerce_to_polygonal(GeometryCollection([poly, line]), context="x")
+    assert result.equals(poly)
+
+
+@pytest.mark.unit
+def test_coerce_unions_multiple_polygon_parts() -> None:
+    a = box(0.0, 0.0, 1.0, 1.0)
+    b = box(2.0, 2.0, 3.0, 3.0)
+    line = LineString([(5.0, 5.0), (6.0, 6.0)])
+    result = coerce_to_polygonal(GeometryCollection([a, b, line]), context="x")
+    assert result.geom_type == "MultiPolygon"
+    assert result.contains(a.centroid) and result.contains(b.centroid)
+
+
+@pytest.mark.unit
+def test_coerce_without_polygon_raises() -> None:
+    gc = GeometryCollection([LineString([(0.0, 0.0), (1.0, 1.0)]), Point(2.0, 2.0)])
+    with pytest.raises(ValueError, match="no polygonal area"):
+        coerce_to_polygonal(gc, context="ctx-label")
+
+
+@pytest.mark.unit
+def test_coerce_bare_linestring_raises() -> None:
+    with pytest.raises(ValueError, match="no polygonal area"):
+        coerce_to_polygonal(LineString([(0.0, 0.0), (1.0, 1.0)]), context="x")
+
+
+@pytest.mark.unit
+def test_validate_lonlat_bounds_reports_context() -> None:
+    with pytest.raises(ValueError, match="custom context.*outside valid"):
+        validate_lonlat_bounds(
+            box(400000.0, 5000000.0, 401000.0, 5001000.0),
+            context="custom context",
+        )
+
+
+# ---- read_polygon_from_file --------------------------------------
+
+
+@pytest.mark.unit
+def test_file_without_crs_metadata_uses_default_source_crs_4326(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gdf = gpd.GeoDataFrame({"x": [1]}, geometry=[box(0.0, 0.0, 1.0, 1.0)], crs=None)
+    monkeypatch.setattr(gpd, "read_file", lambda *a, **k: gdf)
+    poly = read_polygon_from_file("/fake.gpkg", None, None)
+    assert poly.equals(box(0.0, 0.0, 1.0, 1.0))  # label-only, no transform
+
+
+@pytest.mark.unit
+def test_crsless_file_interpreted_in_source_crs_and_reprojected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gdf = gpd.GeoDataFrame(
+        {"x": [1]}, geometry=[box(0.0, 0.0, 1000.0, 1000.0)], crs=None
+    )
+    monkeypatch.setattr(gpd, "read_file", lambda *a, **k: gdf)
+    poly = read_polygon_from_file("/fake.gpkg", None, None, source_crs="EPSG:3857")
+    min_x, min_y, max_x, max_y = poly.bounds
+    assert 0.0 <= min_x < 0.02 and 0.0 <= min_y < 0.02
+    assert max_x < 0.02 and max_y < 0.02
+
+
+@pytest.mark.unit
+def test_crsless_file_records_source_crs_provenance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gdf = gpd.GeoDataFrame(
+        {"x": [1]}, geometry=[box(0.0, 0.0, 1000.0, 1000.0)], crs=None
+    )
+    monkeypatch.setattr(gpd, "read_file", lambda *a, **k: gdf)
+    roi = resolve_roi(FileSpec(path="/fake.gpkg", source_crs="EPSG:3857"))
+    assert roi.provenance["declared_file_crs"] is None
+    assert roi.provenance["source_crs"] == "EPSG:3857"
+    assert roi.provenance["source_crs_used"] is True
+    assert roi.provenance["output_crs"] == "EPSG:4326"
+
+
+@pytest.mark.unit
+def test_file_embedded_crs_wins_over_source_crs_hint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gdf = gpd.GeoDataFrame(
+        {"x": [1]}, geometry=[box(0.0, 0.0, 1000.0, 1000.0)], crs="EPSG:3857"
+    )
+    monkeypatch.setattr(gpd, "read_file", lambda *a, **k: gdf)
+    poly = read_polygon_from_file("/fake.gpkg", None, None, source_crs="EPSG:4326")
+    assert poly.bounds[2] < 0.02
+
+
+@pytest.mark.unit
+def test_file_embedded_crs_records_declared_crs_provenance(tmp_path: Path) -> None:
+    path = tmp_path / "embedded_3857.gpkg"
+    gpd.GeoDataFrame(
+        {"x": [1]}, geometry=[box(0.0, 0.0, 1000.0, 1000.0)], crs="EPSG:3857"
+    ).to_file(path, driver="GPKG")
+    roi = resolve_roi(FileSpec(path=str(path), source_crs="EPSG:4326"))
+    assert roi.provenance["declared_file_crs"] == "EPSG:3857"
+    assert roi.provenance["source_crs"] is None
+    assert roi.provenance["source_crs_used"] is False
+
+
+@pytest.mark.unit
+def test_crsless_file_in_wrong_crs_fails_bounds_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gdf = gpd.GeoDataFrame(
+        {"x": [1]}, geometry=[box(400000.0, 5000000.0, 401000.0, 5001000.0)], crs=None
+    )
+    monkeypatch.setattr(gpd, "read_file", lambda *a, **k: gdf)
+    with pytest.raises(ValueError, match="outside valid lon/lat ranges"):
+        read_polygon_from_file("/fake.gpkg", None, None)
+
+
+@pytest.mark.unit
+def test_where_filter_no_match_raises(tmp_path: Path) -> None:
+    path = tmp_path / "r.gpkg"
+    _write_gpkg(path, [box(0.0, 0.0, 1.0, 1.0)], [{"name": "a"}])
+    with pytest.raises(ValueError, match="zero rows"):
+        read_polygon_from_file(str(path), None, 'name == "z"')
+
+
+@pytest.mark.unit
+def test_multi_row_file_unions(tmp_path: Path) -> None:
+    path = tmp_path / "multi.gpkg"
+    _write_gpkg(path, [box(0.0, 0.0, 1.0, 1.0), box(2.0, 2.0, 3.0, 3.0)])
+    poly = read_polygon_from_file(str(path), None, None)
+    assert poly.geom_type == "MultiPolygon"
+
+
+@pytest.mark.unit
+def test_named_layer_read(tmp_path: Path) -> None:
+    path = tmp_path / "ml.gpkg"
+    gpd.GeoDataFrame(
+        {"n": ["a"]}, geometry=[box(0.0, 0.0, 1.0, 1.0)], crs="EPSG:4326"
+    ).to_file(path, driver="GPKG", layer="layer_a")
+    gpd.GeoDataFrame(
+        {"n": ["b"]}, geometry=[box(5.0, 5.0, 6.0, 6.0)], crs="EPSG:4326"
+    ).to_file(path, driver="GPKG", layer="layer_b")
+    poly = read_polygon_from_file(str(path), "layer_b", None)
+    assert poly.equals(box(5.0, 5.0, 6.0, 6.0))
+
+
+@pytest.mark.unit
+def test_missing_file_propagates_read_error(tmp_path: Path) -> None:
+    with pytest.raises(Exception, match="missing"):
+        read_polygon_from_file(str(tmp_path / "missing.gpkg"), None, None)
+
+
+@pytest.mark.unit
+def test_invalid_source_crs_for_crsless_file_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gdf = gpd.GeoDataFrame({"x": [1]}, geometry=[box(0.0, 0.0, 1.0, 1.0)], crs=None)
+    monkeypatch.setattr(gpd, "read_file", lambda *a, **k: gdf)
+    with pytest.raises(Exception, match="NOT_A_CRS|Invalid projection|crs"):
+        read_polygon_from_file("/fake.gpkg", None, None, source_crs="NOT_A_CRS")
+
+
+# ---- wkt / geojson builders --------------------------------------
+
+
+@pytest.mark.unit
+def test_geometry_from_wkt() -> None:
+    poly = geometry_from_wkt("POLYGON((0 0,2 0,2 2,0 2,0 0))")
+    assert abs(poly.area - 4.0) < 1e-9
+
+
+@pytest.mark.unit
+def test_geometry_from_wkt_reprojects() -> None:
+    # A ~1km box in EPSG:3857 near origin → tiny degrees near (0,0).
+    poly = geometry_from_wkt(
+        "POLYGON((0 0,1000 0,1000 1000,0 1000,0 0))", crs="EPSG:3857"
+    )
+    assert poly.bounds[2] < 0.02
+
+
+@pytest.mark.unit
+def test_geometry_from_wkt_rejects_invalid_final_lonlat_bounds() -> None:
+    with pytest.raises(ValueError, match="outside valid lon/lat ranges"):
+        geometry_from_wkt(
+            "POLYGON((400000 5000000,401000 5000000,401000 5001000,"
+            "400000 5001000,400000 5000000))"
+        )
+
+
+@pytest.mark.unit
+def test_geometry_from_wkt_malformed_input_fails() -> None:
+    with pytest.raises(Exception, match="ParseException|Expected word"):
+        geometry_from_wkt("NOT WKT")
+
+
+@pytest.mark.unit
+def test_geometry_from_wkt_non_polygon_fails() -> None:
+    with pytest.raises(ValueError, match="no polygonal area"):
+        geometry_from_wkt("POINT(0 0)")
+
+
+@pytest.mark.unit
+def test_geometry_from_geojson_feature_collection() -> None:
+    fc = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
+                },
+            },
+            {
+                "type": "Feature",
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[2, 2], [3, 2], [3, 3], [2, 3], [2, 2]]],
+                },
+            },
+        ],
+    }
+    poly = geometry_from_geojson(fc)
+    assert poly.geom_type == "MultiPolygon"
+    assert abs(poly.area - 2.0) < 1e-9
+
+
+@pytest.mark.unit
+def test_geometry_from_geojson_bare_geometry() -> None:
+    g = {"type": "Polygon", "coordinates": [[[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]]]}
+    assert abs(geometry_from_geojson(g).area - 4.0) < 1e-9
+
+
+@pytest.mark.unit
+def test_geometry_from_geojson_rejects_invalid_final_lonlat_bounds() -> None:
+    g = {
+        "type": "Polygon",
+        "coordinates": [
+            [
+                [400000, 5000000],
+                [401000, 5000000],
+                [401000, 5001000],
+                [400000, 5001000],
+                [400000, 5000000],
+            ]
+        ],
+    }
+    with pytest.raises(ValueError, match="outside valid lon/lat ranges"):
+        geometry_from_geojson(g)
+
+
+@pytest.mark.unit
+def test_geometry_from_geojson_empty_feature_collection_fails() -> None:
+    with pytest.raises(ValueError, match="no geometries"):
+        geometry_from_geojson({"type": "FeatureCollection", "features": []})
+
+
+@pytest.mark.unit
+def test_geometry_from_geojson_feature_without_geometry_fails() -> None:
+    with pytest.raises(Exception, match="geometry|None"):
+        geometry_from_geojson({"type": "Feature", "geometry": None})
+
+
+@pytest.mark.unit
+def test_geometry_from_geojson_non_polygon_fails() -> None:
+    with pytest.raises(ValueError, match="no polygonal area"):
+        geometry_from_geojson({"type": "Point", "coordinates": [0, 0]})
+
+
+# ---- require_osm_pin_pair -----------------------------------------
+
+
+@pytest.mark.unit
+def test_require_osm_pin_pair() -> None:
+    require_osm_pin_pair(None, None)  # ok
+    require_osm_pin_pair("relation", 1)  # ok
+    with pytest.raises(ValueError, match="BOTH"):
+        require_osm_pin_pair("relation", None)
+    with pytest.raises(ValueError, match="BOTH"):
+        require_osm_pin_pair(None, 1)
+
+
+@pytest.mark.unit
+def test_require_valid_lonlat_bbox_accepts_ordered_bounds() -> None:
+    require_valid_lonlat_bbox((-15.5, 28.0, -15.3, 28.2))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "bbox, match",
+    [
+        ((1.0, 0.0, 0.0, 1.0), "lon_min < lon_max"),
+        ((-181.0, 0.0, 1.0, 1.0), "longitudes"),
+        ((0.0, -91.0, 1.0, 1.0), "latitudes"),
+    ],
+)
+def test_require_valid_lonlat_bbox_rejects_invalid_bounds(
+    bbox: tuple[float, float, float, float], match: str
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        require_valid_lonlat_bbox(bbox)
+
+
+# ---- resolve_roi --------------------------------------------------
+
+
+@pytest.mark.unit
+def test_resolve_bounds() -> None:
+    roi = resolve_roi(BoundsSpec(bbox=(0.0, 0.0, 1.0, 1.0)))
+    assert roi.geometry.equals(box(0.0, 0.0, 1.0, 1.0))
+    assert roi.crs == "EPSG:4326"
+    assert roi.provenance == {
+        "source_kind": "bounds",
+        "bbox": [0.0, 0.0, 1.0, 1.0],
+        "output_crs": "EPSG:4326",
+    }
+    assert roi.raw_bytes is None
+    assert roi.bounds == (0.0, 0.0, 1.0, 1.0)
+    assert roi.geojson["type"] == "Polygon"
+
+
+@pytest.mark.unit
+def test_resolve_bounds_reprojects_non_4326() -> None:
+    roi = resolve_roi(BoundsSpec(bbox=(0.0, 0.0, 1000.0, 1000.0), crs="EPSG:3857"))
+    assert roi.geometry.bounds[2] < 0.02
+
+
+@pytest.mark.unit
+def test_resolve_bounds_rejects_invalid_final_lonlat_bounds() -> None:
+    with pytest.raises(ValueError, match="outside valid lon/lat ranges"):
+        resolve_roi(BoundsSpec(bbox=(400000.0, 5000000.0, 401000.0, 5001000.0)))
+
+
+@pytest.mark.unit
+def test_resolve_file(tmp_path: Path) -> None:
+    from shapely.geometry import Polygon
+
+    tri = Polygon([(0.0, 0.0), (2.0, 0.0), (1.0, 2.0)])
+    path = tmp_path / "r.gpkg"
+    _write_gpkg(path, [tri])
+    roi = resolve_roi(FileSpec(path=str(path)))
+    assert roi.geometry.equals(tri)
+    assert roi.provenance["source_kind"] == "file"
+
+
+@pytest.mark.unit
+def test_resolve_wkt_and_geojson() -> None:
+    assert (
+        resolve_roi(WKTSpec(wkt="POLYGON((0 0,1 0,1 1,0 1,0 0))")).geometry.area == 1.0
+    )
+    g = {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]}
+    assert resolve_roi(GeoJSONSpec(geojson=g)).geometry.area == 1.0
+
+
+@pytest.mark.unit
+def test_resolve_place_with_fake_geocoder() -> None:
+    fake = FakeGeocodingService(make_geocode_result(display_name="Las Palmas"))
+    roi = resolve_roi(PlaceSpec(query="Las Palmas", country_code="ES"), geocoder=fake)
+    assert roi.geometry.equals(box(0.0, 0.0, 1.0, 1.0))
+    assert roi.provenance["source_kind"] == "place"
+    assert roi.provenance["display_name"] == "Las Palmas"
+    assert roi.provenance["licence"] == "ODbL"
+    assert roi.raw_bytes is not None
+    assert fake.calls[0]["query"] == "Las Palmas"
+    assert fake.calls[0]["country_code"] == "ES"
+
+
+@pytest.mark.unit
+def test_resolve_place_rejects_invalid_final_lonlat_bounds() -> None:
+    invalid = {
+        "type": "Polygon",
+        "coordinates": [
+            [
+                [400000, 5000000],
+                [401000, 5000000],
+                [401000, 5001000],
+                [400000, 5001000],
+                [400000, 5000000],
+            ]
+        ],
+    }
+    fake = FakeGeocodingService(make_geocode_result(geojson_geometry=invalid))
+    with pytest.raises(ValueError, match="outside valid lon/lat ranges"):
+        resolve_roi(PlaceSpec(query="Projected place"), geocoder=fake)
+
+
+@pytest.mark.unit
+def test_resolve_place_without_geocoder_raises() -> None:
+    with pytest.raises(ROIError, match="needs a geocoder"):
+        resolve_roi(PlaceSpec(query="Nowhere"))

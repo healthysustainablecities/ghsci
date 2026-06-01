@@ -94,7 +94,7 @@ def _seed_feature_type_and_source(
     integration_role: str = "custom",
 ) -> tuple[Any, Any]:
     """``integration_role`` on the data_source row is a closed enum
-    (population/osm/gtfs/urban_region/reference_benchmark/custom);
+    (population/osm/gtfs/region/reference_benchmark/custom);
     the loader's integration_role is finer-grained — they differ.
     Tests use ``custom`` for synthetic loaders unless they need a
     semantic match."""
@@ -203,7 +203,7 @@ def test_runner_writes_features_in_topo_order(
 ) -> None:
     backend, project_id = project_backend
     region_ft, region_src = _seed_feature_type_and_source(
-        backend, type_slug="region", slot_name="region", integration_role="urban_region"
+        backend, type_slug="region", slot_name="region", integration_role="region"
     )
     grid_ft, grid_src = _seed_feature_type_and_source(
         backend,
@@ -239,7 +239,7 @@ def test_runner_records_ingestion_runs(
 ) -> None:
     backend, project_id = project_backend
     region_ft, region_src = _seed_feature_type_and_source(
-        backend, type_slug="region", slot_name="region", integration_role="urban_region"
+        backend, type_slug="region", slot_name="region", integration_role="region"
     )
     region_loader = _make_region_loader(region_ft.id, region_src.id)
 
@@ -262,7 +262,7 @@ def test_runner_writes_relationships_atomically(
     CuratedWriteBatch with relationships is applied atomically."""
     backend, project_id = project_backend
     region_ft, region_src = _seed_feature_type_and_source(
-        backend, type_slug="region", slot_name="region", integration_role="urban_region"
+        backend, type_slug="region", slot_name="region", integration_role="region"
     )
     grid_ft, grid_src = _seed_feature_type_and_source(
         backend,
@@ -341,7 +341,7 @@ def test_runner_rejects_external_loader(
         pass
 
     region_ft, region_src = _seed_feature_type_and_source(
-        backend, type_slug="region", slot_name="region", integration_role="urban_region"
+        backend, type_slug="region", slot_name="region", integration_role="region"
     )
     runner = _make_runner(backend, project_id, tmp_path)
     with pytest.raises(LoaderRegistryError, match="must expose"):

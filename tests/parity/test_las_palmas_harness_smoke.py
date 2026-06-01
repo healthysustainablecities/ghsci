@@ -21,14 +21,13 @@ pytestmark = pytest.mark.parity
 
 
 def test_las_palmas_inputs_resolve(las_palmas_inputs):
-    """All 5 input files exist + are non-empty."""
+    """All 4 input files exist + are non-empty."""
     inputs = las_palmas_inputs
     for path in (
-        inputs.region_geojson,
         inputs.osm_pbf,
         inputs.population_raster_tif,
         inputs.gtfs_zip,
-        inputs.urban_region_gpkg,
+        inputs.region_gpkg,
     ):
         assert path.exists(), f"missing: {path}"
         assert path.stat().st_size > 0, f"empty: {path}"

@@ -58,7 +58,7 @@ def _seed(backend: Any) -> tuple[Any, Any]:
         slot_name="region",
         provider="custom",
         storage_type="vector",
-        integration_role="urban_region",
+        integration_role="region",
         loader="region",
         upstream_version="v1",
         preset_id=None,
@@ -93,8 +93,7 @@ def test_region_loader_writes_one_feature(
         params_by_role={
             "region": {
                 "kind": "bounds",
-                "bbox": (0.0, 0.0, 1.0, 1.0),
-                "crs": "EPSG:4326",
+                "bounds": {"bbox": [0.0, 0.0, 1.0, 1.0]},
                 "feature_type_id": str(ftype.id),
             }
         },
@@ -114,6 +113,64 @@ def test_region_loader_writes_one_feature(
     # repeats this assertion for grid_cell features so the runner's
     # geometry round-trip stays solid as more loaders land.
     assert feat.geometry_wkb_hex.upper().startswith("0103")
+
+
+@pytest.mark.integration
+def test_region_loader_place_mode_end_to_end(
+    project_backend: tuple[Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``kind="place"`` resolves a polygon via the (faked) geocoder and
+    writes one region feature with OSM provenance + ODbL attribution; a
+    re-apply reuses the same succeeded ingestion_run (stable identity)."""
+    from ghsci.loaders.builtins import region as region_module
+    from ghsci.testing import FakeGeocodingService, make_geocode_result
+
+    backend, project_id = project_backend
+    ftype, source = _seed(backend)
+    monkeypatch.setattr(
+        region_module,
+        "_make_geocoder",
+        lambda: FakeGeocodingService(make_geocode_result(display_name="Las Palmas")),
+    )
+
+    runner = LoaderRunner(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        orchestrator_run_id=RunId(uuid4()),
+        scratch_dir=tmp_path / "scratch",
+        registry=loader_registry,
+    )
+    params_by_role = {
+        "region": {
+            "kind": "place",
+            "place": {"query": "Las Palmas de Gran Canaria", "country_code": "ES"},
+            "feature_type_id": str(ftype.id),
+        }
+    }
+    results = runner.run(
+        [RegionLoader], sources={"region": source.id}, params_by_role=params_by_role
+    )
+    first_ingestion_id = results["region"].ingestion_run_id
+
+    region_features = backend.feature.list_current_features(feature_type_slug="region")
+    assert len(region_features) == 1
+    feat = region_features[0]
+    assert feat.source_record_ref == "project_region"
+    assert feat.attributes_json["kind"] == "place"
+    assert feat.attributes_json["query"] == "Las Palmas de Gran Canaria"
+    assert feat.attributes_json["attribution"] == "OpenStreetMap via Nominatim"
+    assert feat.attributes_json["license"] == "ODbL"
+    assert feat.geometry_wkb_hex.upper().startswith("0103")  # polygon header
+
+    # Re-apply with identical place params → same idempotency key → the
+    # succeeded ingestion_run is reused (request-identity fingerprint).
+    results2 = runner.run(
+        [RegionLoader], sources={"region": source.id}, params_by_role=params_by_role
+    )
+    assert results2["region"].ingestion_run_id == first_ingestion_id
 
 
 @pytest.mark.integration
@@ -139,7 +196,7 @@ def test_region_loader_reapply_creates_new_current_row(
         sources={"region": source.id},
         params_by_role={
             "region": {
-                "bbox": (0.0, 0.0, 1.0, 1.0),
+                "bounds": {"bbox": [0.0, 0.0, 1.0, 1.0]},
                 "feature_type_id": str(ftype.id),
             }
         },
@@ -149,7 +206,7 @@ def test_region_loader_reapply_creates_new_current_row(
         sources={"region": source.id},
         params_by_role={
             "region": {
-                "bbox": (5.0, 5.0, 6.0, 6.0),
+                "bounds": {"bbox": [5.0, 5.0, 6.0, 6.0]},
                 "feature_type_id": str(ftype.id),
             }
         },
@@ -184,7 +241,7 @@ def test_region_loader_validates_bbox(
             sources={"region": source.id},
             params_by_role={
                 "region": {
-                    "bbox": (1.0, 1.0, 0.0, 0.0),  # inverted
+                    "bounds": {"bbox": [1.0, 1.0, 0.0, 0.0]},  # inverted
                     "feature_type_id": str(ftype.id),
                 }
             },
@@ -202,8 +259,7 @@ def test_region_loader_validates_bbox(
 def test_region_loader_unsupported_kind_raises(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
-    """``kind='place'`` must surface a clear ValidationError —
-    the geocoder needed to resolve a place name isn't shipped yet."""
+    """An unknown ``kind`` must surface a clear ValidationError."""
     backend, project_id = project_backend
     ftype, source = _seed(backend)
     runner = LoaderRunner(
@@ -217,14 +273,14 @@ def test_region_loader_unsupported_kind_raises(
     # The Pydantic model's validator raises ValueError; Pydantic v2
     # wraps it as ValidationError; the runner re-raises as
     # LoaderRegistryError with the original message preserved.
-    with pytest.raises(LoaderRegistryError, match="bounds.*file"):
+    with pytest.raises(LoaderRegistryError, match="bounds.*file.*place"):
         runner.run(
             [RegionLoader],
             sources={"region": source.id},
             params_by_role={
                 "region": {
-                    "kind": "place",
-                    "bbox": (0.0, 0.0, 1.0, 1.0),
+                    "kind": "hexgrid",
+                    "bounds": {"bbox": [0.0, 0.0, 1.0, 1.0]},
                     "feature_type_id": str(ftype.id),
                 }
             },

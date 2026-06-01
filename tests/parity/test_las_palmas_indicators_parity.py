@@ -229,34 +229,29 @@ def test_within_city_z_sum_matches_legacy_walkability(
         )
 
 
-# ---- RegionLoader urban_clip parity ------------------------------
+# ---- RegionLoader urban-centre region parity ---------------------
 
 
-def test_region_loader_urban_clip_against_real_gpkg(
+def test_region_loader_urban_centre_via_file(
     las_palmas_inputs: Any, tmp_path: Any
 ) -> None:
-    """Drive RegionLoader with the real Las Palmas urban GPKG via
-    the new ``urban_clip`` parameter; assert the resulting region
-    geometry is the bbox ∩ urban polygon (matching what the
-    earlier-written ``_load_urban_intersected_region`` parity helper
-    produced when run inline in M10.6.4 measurements).
+    """Drive RegionLoader with the real Las Palmas urban-centre GPKG as a
+    ``kind="file"`` region (the urban polygon IS the region, selected by a
+    ``where`` filter). This reproduces legacy v0's urban-intersection
+    (~333,051 urban vs municipal) WITHOUT a separate clip step.
 
-    This is the integration check for the new knob — proves the
-    config → loader → file-read → reproject → intersect chain
-    works on real GHS UCDB data, not just synthetic fixtures.
+    Integration check on real GHS-UCDB data: config → loader → file-read →
+    reproject → emit.
     """
     from datetime import UTC, datetime
     from uuid import uuid4
 
     import shapely.wkb
-    from shapely.geometry import box
+    from shapely.geometry import Point, box
 
-    from ghsci.loaders.builtins.region import (
-        RegionLoader,
-        RegionLoaderParams,
-        UrbanClipSpec,
-    )
+    from ghsci.loaders.builtins.region import RegionLoader, RegionLoaderParams
     from ghsci.loaders.types import LoaderContext
+    from ghsci.roi import FileSpec
     from ghsci.storage.ids import (
         ConfigSnapshotId,
         DataSourceId,
@@ -267,10 +262,10 @@ def test_region_loader_urban_clip_against_real_gpkg(
     bbox_lonmin, bbox_latmin, bbox_lonmax, bbox_latmax = las_palmas_inputs.bbox_epsg4326
 
     p = RegionLoaderParams(
-        bbox=(bbox_lonmin, bbox_latmin, bbox_lonmax, bbox_latmax),
+        kind="file",
         feature_type_id=str(uuid4()),
-        urban_clip=UrbanClipSpec(
-            polygon_path=str(las_palmas_inputs.urban_region_gpkg),
+        file=FileSpec(
+            path=str(las_palmas_inputs.region_gpkg),
             where='UC_NM_MN.str.contains("Las Palmas", na=False)',
         ),
     )
@@ -292,22 +287,16 @@ def test_region_loader_urban_clip_against_real_gpkg(
     [feat] = batch.features
     region_geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
 
-    # Sanity: non-empty, bounded by the bbox, smaller than the bbox
-    # (urban clip strictly removes area).
+    # The urban polygon is non-empty, smaller than the municipal bbox, and
+    # contains the Las Palmas city centre (28.124°N, -15.43°W).
     bbox_polygon = box(bbox_lonmin, bbox_latmin, bbox_lonmax, bbox_latmax)
     assert not region_geom.is_empty
     assert region_geom.area < bbox_polygon.area
-    # And intersects the centre of Las Palmas (28.124°N, -15.43°W
-    # is the city centre — well within the urban polygon).
-    from shapely.geometry import Point
-
     assert region_geom.contains(Point(-15.43, 28.124))
 
     # Provenance lands in attributes_json.
-    assert feat.attributes_json["urban_clip_polygon_path"] == str(
-        las_palmas_inputs.urban_region_gpkg
-    )
-    assert "Las Palmas" in feat.attributes_json["urban_clip_where"]
+    assert feat.attributes_json["path"] == str(las_palmas_inputs.region_gpkg)
+    assert "Las Palmas" in feat.attributes_json["where"]
 
 
 # ---- Family-4: grid-cell aggregations ----------------------------

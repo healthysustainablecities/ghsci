@@ -24,13 +24,16 @@ from ghsci.testing.factories import (
     make_observation,
     make_scenario,
 )
+from ghsci.testing.geocoding import FakeGeocodingService, make_geocode_result
 
 __all__ = [
+    "FakeGeocodingService",
     "assert_fingerprint_deterministic",
     "assert_result_rows",
     "assert_value_type_conformance",
     "make_feature",
     "make_feature_relationship",
+    "make_geocode_result",
     "make_indicator_result_set",
     "make_observation",
     "make_scenario",

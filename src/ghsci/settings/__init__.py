@@ -23,7 +23,9 @@ from ghsci.settings.region import (
     RegionDefinition,
     RegionFromBounds,
     RegionFromFile,
+    RegionFromGeoJSON,
     RegionFromPlace,
+    RegionFromWKT,
 )
 from ghsci.settings.sources import ProjectSources, SourceSelection
 
@@ -39,6 +41,8 @@ __all__ = [
     "RegionDefinition",
     "RegionFromBounds",
     "RegionFromFile",
+    "RegionFromGeoJSON",
     "RegionFromPlace",
+    "RegionFromWKT",
     "SourceSelection",
 ]

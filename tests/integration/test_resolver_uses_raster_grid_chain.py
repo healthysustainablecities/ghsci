@@ -39,7 +39,7 @@ from ghsci.indicators import indicator_registry
 from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
-from ghsci.orchestration import resolve_apply_args
+from ghsci.orchestration import resolve_apply_args, validate_static_apply_config
 from ghsci.settings import (
     CountryReference,
     CRSReference,
@@ -345,7 +345,7 @@ def test_population_user_override_still_wins(
     assert rg_params["unit"] == "custom_unit"
 
 
-# ---- File-based region + urban_clip plumbing --------------------
+# ---- File-based region plumbing ---------------------------------
 
 
 @pytest.mark.integration
@@ -353,7 +353,7 @@ def test_resolver_passes_through_file_based_region(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
     """When ``ProjectConfig.region`` is ``RegionFromFile``, the resolver
-    passes ``kind='file'`` + a region_file spec into RegionLoader's
+    passes ``kind='file'`` + a file spec into RegionLoader's
     params (instead of the bounds shape)."""
     import geopandas as gpd
     from shapely.geometry import box
@@ -390,39 +390,125 @@ def test_resolver_passes_through_file_based_region(
     args = resolve_apply_args(cfg, pb)
     rp = args.params_by_role["region"]
     assert rp["kind"] == "file"
-    assert rp["region_file"]["polygon_path"] == str(region_path)
-    assert rp["region_file"]["where"] == 'name == "alpha"'
+    assert rp["file"]["path"] == str(region_path)
+    assert rp["file"]["where"] == 'name == "alpha"'
     assert "bbox" not in rp
+    # No explicit source CRS and no project default: keep the conservative
+    # EPSG:4326 fallback. metric_crs is an operation CRS, not a file source CRS.
+    assert rp["file"]["source_crs"] == "EPSG:4326"
+    assert rp["file"]["source_crs"] != "EPSG:32633"
 
 
 @pytest.mark.integration
-def test_resolver_passes_through_urban_clip_from_urban_region_source(
+def test_resolver_region_file_source_crs_precedence(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
-    """When ``ProjectSources.urban_region`` is set with a polygon_path,
-    the resolver wires it as RegionLoader's urban_clip spec — closing
-    the loop on legacy v0's ``urban_intersection: true`` semantics
-    via the ProjectConfig path (not just the parity bypass)."""
     import geopandas as gpd
     from shapely.geometry import box
 
-    from ghsci.settings import DatasetMetadata
+    from ghsci.settings.region import RegionFromFile
 
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
     _make_synthetic_cog(raster)
-
-    urban_path = tmp_path / "urban.gpkg"
+    region_path = tmp_path / "region.gpkg"
     gpd.GeoDataFrame(
-        {"UC_NM_MN": ["Las Palmas"]},
-        geometry=[box(-15.5, 28.0, -15.3, 28.2)],
-        crs="EPSG:4326",
-    ).to_file(urban_path, driver="GPKG")
+        {"name": ["alpha"]}, geometry=[box(0.0, 0.0, 0.5, 0.5)], crs="EPSG:4326"
+    ).to_file(region_path, driver="GPKG")
+
+    base = _project_config(raster)
+    cfg = base.model_copy(
+        update={
+            "region": RegionFromFile(path=region_path, source_crs="EPSG:3857"),
+            "default_source_crs": CRSReference(id="EPSG:25830"),
+            "metric_crs": CRSReference(id="EPSG:32633"),
+        }
+    )
+    rp = resolve_apply_args(cfg, pb).params_by_role["region"]
+    assert rp["file"]["source_crs"] == "EPSG:3857"
+
+    cfg = base.model_copy(
+        update={
+            "region": RegionFromFile(path=region_path),
+            "default_source_crs": CRSReference(id="EPSG:25830"),
+            "metric_crs": CRSReference(id="EPSG:32633"),
+        }
+    )
+    rp = resolve_apply_args(cfg, pb).params_by_role["region"]
+    assert rp["file"]["source_crs"] == "EPSG:25830"
+    assert rp["file"]["source_crs"] != "EPSG:32633"
+
+
+@pytest.mark.integration
+def test_resolver_uses_canonical_staged_region_file_params(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    from ghsci.settings.region import RegionFromFile
+
+    _backend, pb, _pid, _snap = project_backend
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    raster = uploads / "ras.tif"
+    region_path = uploads / "region.gpkg"
+    _make_synthetic_cog(raster)
+    gpd.GeoDataFrame(
+        {"name": ["alpha"]}, geometry=[box(0.0, 0.0, 0.5, 0.5)], crs="EPSG:4326"
+    ).to_file(region_path, driver="GPKG")
+
+    cfg = _project_config(raster).model_copy(
+        update={"region": RegionFromFile(path=region_path)}
+    )
+    canonical = validate_static_apply_config(
+        cfg, uploads_dir=uploads, staging_dir=staging
+    )
+    args = resolve_apply_args(
+        cfg,
+        pb,
+        uploads_dir=uploads,
+        staging_dir=staging,
+        canonical_pop_params=canonical.canonical_pop_params,
+        canonical_osm_params=canonical.canonical_osm_params,
+        canonical_region_params=canonical.canonical_region_params,
+    )
+
+    rp = args.params_by_role["region"]
+    assert rp["file"]["path"] != str(region_path)
+    assert Path(rp["file"]["path"]).is_relative_to(staging)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("expected_kind", ["wkt", "geojson"])
+def test_resolver_passes_through_inline_region_sources(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId],
+    tmp_path: Path,
+    expected_kind: str,
+) -> None:
+    from ghsci.settings.region import RegionFromGeoJSON, RegionFromWKT
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    if expected_kind == "wkt":
+        region = RegionFromWKT(wkt="POLYGON((0 0,1 0,1 1,0 1,0 0))")
+        expected_key = "wkt"
+    else:
+        region = RegionFromGeoJSON(
+            geojson={
+                "type": "Polygon",
+                "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
+            }
+        )
+        expected_key = "geojson"
 
     cfg = ProjectConfig(
-        name="test-urban-clip-via-config",
+        name=f"test-region-{expected_kind}",
         codename="test",
-        region=RegionFromBounds(bbox=(-15.6, 27.9, -15.2, 28.3)),
+        region=region,
         metric_crs=CRSReference(id="EPSG:32633"),
         target_year=2024,
         country=CountryReference(code="ES"),
@@ -435,41 +521,34 @@ def test_resolver_passes_through_urban_clip_from_urban_region_source(
                     "validate_as_cog": False,
                 },
             ),
-            urban_region=SourceSelection(
-                loader="ghs_ucdb",
-                preset=None,
-                metadata=DatasetMetadata(
-                    title="GHS UCDB Las Palmas",
-                    attribution="JRC",
-                    license="CC-BY-4.0",
-                    citations=["GHS UCDB"],
-                ),
-                params={
-                    "polygon_path": str(urban_path),
-                    "where": 'UC_NM_MN.str.contains("Las Palmas", na=False)',
-                },
-            ),
         ),
     )
     args = resolve_apply_args(cfg, pb)
     rp = args.params_by_role["region"]
-    assert rp["kind"] == "bounds"
-    assert "urban_clip" in rp
-    assert rp["urban_clip"]["polygon_path"] == str(urban_path)
-    assert "Las Palmas" in rp["urban_clip"]["where"]
+    assert rp["kind"] == expected_kind
+    assert expected_key in rp
+    assert "bbox" not in rp
 
 
-def _cfg_with_urban_region_params(
-    raster: Path, urban_params: dict[str, Any]
-) -> ProjectConfig:
-    """Minimal apply config whose ``urban_region`` source carries the given
-    (possibly invalid) clip params."""
-    from ghsci.settings import DatasetMetadata
+@pytest.mark.integration
+def test_resolver_passes_through_pinned_place_region_source(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId],
+    tmp_path: Path,
+) -> None:
+    from ghsci.settings.region import RegionFromPlace
 
-    return ProjectConfig(
-        name="test-urban-region-validation",
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    cfg = ProjectConfig(
+        name="test-region-place",
         codename="test",
-        region=RegionFromBounds(bbox=(-15.6, 27.9, -15.2, 28.3)),
+        region=RegionFromPlace(
+            query="Las Palmas",
+            country_code="ES",
+            osm_type="relation",
+            osm_id=123,
+        ),
         metric_crs=CRSReference(id="EPSG:32633"),
         target_year=2024,
         country=CountryReference(code="ES"),
@@ -479,48 +558,13 @@ def _cfg_with_urban_region_params(
                 preset="ghs_pop_2023a",
                 params={"source_path": str(raster), "validate_as_cog": False},
             ),
-            urban_region=SourceSelection(
-                loader="ghs_ucdb",
-                preset=None,
-                metadata=DatasetMetadata(
-                    title="x", attribution="x", license="CC-BY-4.0", citations=["x"]
-                ),
-                params=urban_params,
-            ),
         ),
     )
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize(
-    "bad_params",
-    [
-        pytest.param({}, id="empty"),
-        pytest.param({"where": "x"}, id="missing_polygon_path"),
-        pytest.param({"path": "/p.gpkg"}, id="path_typo"),
-        pytest.param(
-            {"polygon_path": "/p.gpkg", "buffer_m": 100}, id="unknown_extra_key"
-        ),
-    ],
-)
-def test_resolver_rejects_invalid_urban_region_params(
-    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId],
-    tmp_path: Path,
-    bad_params: dict[str, Any],
-) -> None:
-    """A configured ``urban_region`` whose params don't form a valid
-    ``UrbanClipSpec`` must FAIL, not silently skip clipping — otherwise the
-    apply succeeds with an un-clipped (wrongly larger) region, breaking the
-    legacy urban-intersection parity the slot exists to provide.
-    (Codex adversarial review of RegionLoader, finding #1.)"""
-    from ghsci.orchestration.resolver import UnresolvableConfigError
-
-    _backend, pb, _pid, _snap = project_backend
-    raster = tmp_path / "ras.tif"
-    _make_synthetic_cog(raster)
-    cfg = _cfg_with_urban_region_params(raster, bad_params)
-    with pytest.raises(UnresolvableConfigError, match="urban-clip spec"):
-        resolve_apply_args(cfg, pb)
+    rp = resolve_apply_args(cfg, pb).params_by_role["region"]
+    assert rp["kind"] == "place"
+    assert rp["place"]["osm_type"] == "relation"
+    assert rp["place"]["osm_id"] == 123
+    assert "bbox" not in rp
 
 
 # ---- M10.7.1: OSM + Network chain extension ----------------------

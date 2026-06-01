@@ -72,7 +72,8 @@ class ProjectConfig(BaseModel):
 
     region: RegionDefinition
     metric_crs: CRSReference
-    """Operator-declared metric CRS for the project. v2 raster-native
+    """Operator-declared operation CRS for workflows that need projected
+    coordinates. v2 raster-native
     indicators (population_per_sqkm, density observations) compute
     areas via ``pyproj.Geod(ellps="WGS84").geometry_area_perimeter``
     on lat/lon polygons, which is latitude-independent — no projection
@@ -83,6 +84,10 @@ class ProjectConfig(BaseModel):
     A Reykjavik or Singapore project sets this for documentation,
     but the indicator results are computed correctly regardless of
     the chosen CRS in v1."""
+    default_source_crs: CRSReference | None = None
+    """Fallback CRS for source files that carry no embedded CRS metadata.
+    This is not a project CRS and never overrides file metadata or explicit
+    source-level CRS settings."""
     target_year: int = Field(ge=1900, le=2100)
     country: CountryReference
 

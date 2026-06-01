@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from ghsci.roi import require_osm_pin_pair, require_valid_lonlat_bbox
 
 
 class _RegionBase(BaseModel):
@@ -17,15 +19,46 @@ class RegionFromFile(_RegionBase):
     path: Path
     layer: str | None = None
     where: str | None = None
-    # Urban-centre clipping is configured via the ``urban_region`` source
-    # slot (ProjectSources.urban_region), which the resolver wires through to
-    # RegionLoader.urban_clip. There is intentionally no boolean flag here:
-    # a bare flag can't carry the polygon path / layer / where the clip needs.
+    source_crs: str | None = None
+    """CRS used only when the file carries no embedded CRS metadata. Embedded
+    file metadata wins; the project-level default_source_crs fills this when
+    omitted."""
+    # To reproduce legacy v0's urban-centre intersection, point ``path`` at
+    # the urban-centre polygon (e.g. GHS-UCDB) with a ``where`` filter — the
+    # urban polygon IS the region. There is no separate clip step.
 
 
 class RegionFromPlace(_RegionBase):
     kind: Literal["place"] = "place"
     query: str
+    # Optional disambiguators for the geocoder. ``country_code`` (ISO 3166-1
+    # alpha-2) biases the search; ``which_result`` (1-based, matching the
+    # osmnx convention) picks among ranked matches. ``osm_type`` + ``osm_id``
+    # PIN an exact OSM boundary so re-resolution is reproducible regardless of
+    # ranking drift — the values to use are logged on the first resolve.
+    country_code: str | None = None
+    which_result: int | None = None
+    osm_type: Literal["node", "way", "relation"] | None = None
+    osm_id: int | None = None
+
+    @model_validator(mode="after")
+    def _osm_pin_complete(self) -> RegionFromPlace:
+        # Single source of truth for the osm-pin rule (also used by
+        # ghsci.roi.PlaceSpec) — no duplicated check.
+        require_osm_pin_pair(self.osm_type, self.osm_id)
+        return self
+
+
+class RegionFromWKT(_RegionBase):
+    kind: Literal["wkt"] = "wkt"
+    wkt: str
+    crs: str = "EPSG:4326"
+
+
+class RegionFromGeoJSON(_RegionBase):
+    kind: Literal["geojson"] = "geojson"
+    geojson: dict[str, Any]
+    # GeoJSON is interpreted as EPSG:4326 per RFC 7946.
 
 
 class RegionFromBounds(_RegionBase):
@@ -38,17 +71,18 @@ class RegionFromBounds(_RegionBase):
     # promise something the loader silently ignores.
 
     @model_validator(mode="after")
-    def _bbox_ordered(self) -> RegionFromBounds:
-        lon_min, lat_min, lon_max, lat_max = self.bbox
-        if not (lon_min < lon_max and lat_min < lat_max):
-            raise ValueError(
-                "bbox must be (lon_min, lat_min, lon_max, lat_max) with "
-                "lon_min < lon_max and lat_min < lat_max"
-            )
+    def _bbox_valid(self) -> RegionFromBounds:
+        # Single source of truth for the bbox-validity rule (also used by
+        # RegionLoaderParams) — no duplicated check.
+        require_valid_lonlat_bbox(self.bbox)
         return self
 
 
 RegionDefinition = Annotated[
-    RegionFromFile | RegionFromPlace | RegionFromBounds,
+    RegionFromFile
+    | RegionFromPlace
+    | RegionFromWKT
+    | RegionFromGeoJSON
+    | RegionFromBounds,
     Field(discriminator="kind"),
 ]

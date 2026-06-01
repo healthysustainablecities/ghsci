@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS catalog.data_source (
     created_at                  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CHECK (storage_type IN ('raster', 'vector', 'tabular', 'network', 'gtfs')),
     CHECK (integration_role IN (
-        'population', 'osm', 'gtfs', 'urban_region', 'reference_benchmark', 'custom'
+        'population', 'osm', 'gtfs', 'region', 'reference_benchmark', 'custom'
     )),
     CHECK (
         expected_update_frequency IS NULL

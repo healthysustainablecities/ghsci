@@ -63,6 +63,10 @@ class InFlightConfigConflictError(Exception):
         )
 
 
+class RegionResolutionError(Exception):
+    """A region preview/resolve request could not be turned into a valid ROI."""
+
+
 def _problem(
     request: Request,
     *,
@@ -151,6 +155,17 @@ async def in_flight_config_conflict_handler(
             "in_flight_config_hash": exc.in_flight_config_hash,
             "request_config_hash": exc.request_config_hash,
         },
+    )
+
+
+async def region_resolution_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, RegionResolutionError)
+    return _problem(
+        request,
+        status=400,
+        code="region_resolution_failed",
+        title="Region could not be resolved",
+        detail=str(exc),
     )
 
 

@@ -11,7 +11,10 @@ from ghsci.settings import (
     DatasetMetadata,
     ProjectConfig,
     ProjectSources,
+    RegionFromFile,
+    RegionFromGeoJSON,
     RegionFromPlace,
+    RegionFromWKT,
     SourceSelection,
 )
 
@@ -37,6 +40,41 @@ def _valid_config() -> ProjectConfig:
 @pytest.mark.unit
 def test_round_trip_via_json_is_lossless() -> None:
     cfg = _valid_config()
+    payload = cfg.model_dump_json(by_alias=True)
+    rebuilt = ProjectConfig.model_validate_json(payload)
+    assert rebuilt == cfg
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "region",
+    [
+        RegionFromWKT(wkt="POLYGON((0 0,1 0,1 1,0 1,0 0))"),
+        RegionFromGeoJSON(
+            geojson={
+                "type": "Polygon",
+                "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
+            }
+        ),
+    ],
+)
+def test_wkt_and_geojson_regions_round_trip_via_json(region: object) -> None:
+    cfg = _valid_config().model_copy(update={"region": region})
+    payload = cfg.model_dump_json(by_alias=True)
+    rebuilt = ProjectConfig.model_validate_json(payload)
+    assert rebuilt == cfg
+
+
+@pytest.mark.unit
+def test_file_region_source_crs_and_project_default_source_crs_round_trip_via_json() -> (
+    None
+):
+    cfg = _valid_config().model_copy(
+        update={
+            "region": RegionFromFile(path="/data/region.gpkg", source_crs="EPSG:3857"),
+            "default_source_crs": CRSReference(id="EPSG:25830"),
+        }
+    )
     payload = cfg.model_dump_json(by_alias=True)
     rebuilt = ProjectConfig.model_validate_json(payload)
     assert rebuilt == cfg
