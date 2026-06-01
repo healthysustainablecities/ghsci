@@ -12,7 +12,17 @@ produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: RegionLoaderParams
 parameters_fields:
-  [bounds, feature_type_id, file, geojson, kind, place, wkt]
+  [
+    bounds,
+    buffer_crs,
+    feature_type_id,
+    file,
+    geojson,
+    kind,
+    place,
+    region_buffer_m,
+    wkt,
+  ]
 expectation_set: RegionExpectations
 expectation_fields:
   [
@@ -81,6 +91,8 @@ described here but are not yet on the model or in the front matter.
 | `crs` | `str` | `EPSG:4326` | `kind="bounds"` only | Implemented | The bbox CRS for `kind="bounds"` — must be EPSG:4326 (stored geometry is always EPSG:4326). It is **bounds-only**: every other kind carries its own CRS on its spec (`region_file.source_crs` is used only for CRS-less files; `region_wkt.crs` for inline WKT), so a non-default top-level `crs` on a non-`bounds` kind is **rejected** (it would otherwise be silently ignored). |
 | `region_file` | `ghsci.roi.FileSpec \| None` | `None` | `kind="file"` | Implemented | Polygon read from disk — `path`, optional `layer`, optional pandas `where` filter, optional `source_crs` fallback for files without embedded CRS metadata. Production uploads mode accepts single-file vector formats (`.gpkg`, `.geojson`, `.json`, `.fgb`); convert Shapefile sidecar datasets to GeoPackage before upload. To reproduce legacy urban-intersection, point this at the urban-centre polygon with a `where` filter. |
 | `feature_type_id` | `str` | — | always | Implemented | The pre-registered `feature_type.id` for `region`, stamped on the feature row. |
+| `region_buffer_m` | `float` | `0.0` | optional | Implemented | Edge-effect-mitigation buffer (metres) for **data acquisition**. `0` emits only the analysis `project_region`. When `> 0`, `derive` also emits a second `project_region_buffered` feature — the analysis region buffered by this distance in `buffer_crs` — which acquisition loaders (network / POIs / open-space / sample-points) select via their `region_record_ref`. The analysis region (population grid, indicators, area, reporting) stays unbuffered. Legacy `study_buffer` ≈ `1600`. |
+| `buffer_crs` | `str \| None` | `None` | optional | Implemented | Metric CRS the buffer is computed in (the resolver passes the project's `metric_crs`). `None` auto-picks the UTM zone from the region centroid. |
 | `region_place` | `ghsci.roi.PlaceSpec \| None` | `None` | `kind="place"` | Implemented | The geocoding request: a `query` place-name string, optional `country_code` (ISO 3166-1 alpha-2 bias), `which_result` (1-based disambiguation index, osmnx convention), and `osm_type` + `osm_id` (pin an exact OSM boundary for reproducible re-resolution — both or neither). Mirrors `RegionFromPlace` in `src/ghsci/settings/region.py`. |
 | `region_wkt` | `ghsci.roi.WKTSpec \| None` | `None` | `kind="wkt"` | Implemented | Inline WKT geometry with optional source `crs`; resolved and reprojected to EPSG:4326. |
 | `region_geojson` | `ghsci.roi.GeoJSONSpec \| None` | `None` | `kind="geojson"` | Implemented | Inline GeoJSON geometry, Feature, or FeatureCollection. GeoJSON is interpreted as EPSG:4326 per RFC 7946. |
@@ -141,13 +153,26 @@ Every resolved ROI is validated to final EPSG:4326 lon/lat bounds within
    fixed `source_record_ref` `"project_region"` (the module constant
    `REGION_SOURCE_RECORD_REF` — downstream loaders join to the region on
    this value; v1 has one region per project so it is not configurable).
-4. Return a `CuratedWriteBatch` with that single feature.
+4. When `region_buffer_m > 0`, also emit a second `region` `FeatureWrite`
+   whose geometry is the analysis polygon buffered by `region_buffer_m`
+   metres (in `buffer_crs`, or an auto-picked UTM zone) via
+   `ghsci.roi.buffer_polygon`, stamped with `source_record_ref`
+   `"project_region_buffered"` (the constant `REGION_BUFFERED_SOURCE_RECORD_REF`)
+   and an `attributes_json` recording `buffered_from`, `region_buffer_m`, and
+   `buffer_crs`. The two features coexist because current-row uniqueness is on
+   `(feature_type_id, source_id, source_record_ref)`. This is the
+   edge-effect-mitigation buffer: acquisition loaders select the buffered
+   region; the analysis region stays unbuffered.
+5. Return a `CuratedWriteBatch` with one feature (no buffer) or two
+   (buffer configured).
 
 ## 5. Validation & expectations
 
 `RegionExpectations` sets `expected_min_features = 1` — a v1 region
-project has exactly one region feature. This is a backstop: `derive`
-either returns exactly one feature or raises before this check.
+project has at least one region feature (the analysis region), plus a
+second buffered region when `region_buffer_m > 0`. The floor of `1` is a
+backstop: `derive` either returns that feature (or two) or raises before
+this check.
 `expected_min_observations`, `expected_min_relationships`, and
 `suite_failure_threshold` keep their `ExpectationSet` defaults (`0`, `0`,
 `0.2`).
@@ -304,6 +329,10 @@ files, so its fingerprint is a stable SHA-256 over the region-defining params
 (`kind`, `bbox`, `crs`). The method never returns `None`, per the runner
 contract: a missing file raises rather than collapsing the idempotency key to
 params-only.
+
+Every kind also folds `region_buffer_m` + `buffer_crs` into the hashed
+material, so changing the buffer invalidates the prior ingestion (the buffered
+feature it emits changes) rather than silently reusing a stale run.
 
 `kind="place"` is geocoded at run time, and `source_fingerprint` is a
 classmethod the runner calls **before** the fetch — it has no access to the

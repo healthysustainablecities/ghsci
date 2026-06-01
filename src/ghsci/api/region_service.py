@@ -66,6 +66,13 @@ class RegionPreviewRequest(BaseModel):
 
     region: RegionDefinition
     default_source_crs: CRSReference | None = None
+    region_buffer_m: float = Field(default=0.0, ge=0.0)
+    """Edge-effect-mitigation buffer (metres) — preview the buffered acquisition
+    footprint (``0`` = the unbuffered analysis region). Mirrors
+    ``ProjectConfig.region_buffer_m``."""
+    buffer_crs: CRSReference | None = None
+    """Metric CRS the buffer is computed in (typically the project ``metric_crs``).
+    ``None`` auto-picks the UTM zone from the region centroid."""
     include_geometry: bool = True
     simplify_tolerance: float | None = Field(default=None, ge=0.0)
 
@@ -272,6 +279,7 @@ def preview_region(
             default_source_crs=request.default_source_crs,
             deployment=deployment,
         )
+        buffer_crs = request.buffer_crs.id if request.buffer_crs is not None else None
         identity = {
             "region": request.region.model_dump(mode="json"),
             "default_source_crs": (
@@ -279,12 +287,16 @@ def preview_region(
                 if request.default_source_crs is not None
                 else None
             ),
+            "region_buffer_m": request.region_buffer_m,
+            "buffer_crs": buffer_crs,
             "file_content_sha256": content_sha256,
         }
         preview_hash = hashlib.sha256(_canonical_json(identity).encode()).hexdigest()
         roi = resolve_roi(
             spec,
             geocoder=geocoder if isinstance(spec, PlaceSpec) else None,
+            buffer_m=request.region_buffer_m,
+            buffer_crs=buffer_crs,
         )
         return _summary_from_roi(
             roi,

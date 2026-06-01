@@ -1356,3 +1356,141 @@ def test_gtfs_rejects_divergent_threshold_class_across_feeds(
     )
     with pytest.raises(UnresolvableConfigError, match="threshold_class"):
         resolve_apply_args(cfg, pb)
+
+
+# ---- Region buffer (edge-effect mitigation) ----------------------
+
+
+def _osm_buffer_config(
+    raster: Path, pbf: Path, *, region_buffer_m: float, gtfs: Path | None = None
+) -> Any:
+    from ghsci.settings import DatasetMetadata
+
+    gtfs_sources = (
+        [
+            SourceSelection(
+                loader="gtfs_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="GTFS",
+                    attribution="agency",
+                    license="CC-BY-4.0",
+                    citations=["agency"],
+                ),
+                params={
+                    "source_path": str(gtfs),
+                    "representative_date": "20240515",
+                },
+            )
+        ]
+        if gtfs is not None
+        else []
+    )
+    return ProjectConfig(
+        name="buffer-test",
+        codename="buffer",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
+        region_buffer_m=region_buffer_m,
+        metric_crs=CRSReference(id="EPSG:32633"),
+        target_year=2024,
+        country=CountryReference(code="ES"),
+        sources=ProjectSources(
+            population=SourceSelection(
+                loader="ghs_pop_loader",
+                preset="ghs_pop_2023a",
+                params={"source_path": str(raster), "validate_as_cog": False},
+            ),
+            osm=SourceSelection(
+                loader="osm_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="OSM",
+                    attribution="OSM contributors",
+                    license="ODbL",
+                    citations=["OSM"],
+                ),
+                params={"source_path": str(pbf)},
+            ),
+            gtfs=gtfs_sources,
+        ),
+    )
+
+
+@pytest.mark.integration
+def test_buffer_points_acquisition_loaders_at_buffered_region(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """With ``region_buffer_m > 0``: the region params carry the buffer (in
+    ``metric_crs``), the acquisition loaders (network / sample_points / poi /
+    open_space) read ``project_region_buffered``, and the analysis grid
+    (raster_grid) stays on the unbuffered ``project_region``."""
+    from ghsci.loaders.builtins.region import (
+        REGION_BUFFERED_SOURCE_RECORD_REF,
+        REGION_SOURCE_RECORD_REF,
+    )
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    pbf = tmp_path / "fake.pbf"
+    pbf.write_bytes(b"fake")
+    gtfs = tmp_path / "feed.zip"
+    gtfs.write_bytes(b"fake-gtfs")
+
+    args = resolve_apply_args(
+        _osm_buffer_config(raster, pbf, region_buffer_m=1600.0, gtfs=gtfs), pb
+    )
+
+    region_params = args.params_by_role["region"]
+    assert region_params["region_buffer_m"] == 1600.0
+    assert region_params["buffer_crs"] == "EPSG:32633"
+
+    # Every acquisition loader that clips to the region polygon — including GTFS
+    # (transit stops) — reads the buffered region.
+    for slot in ("network", "sample_points", "poi", "open_space", "gtfs"):
+        assert (
+            args.params_by_role[slot]["region_record_ref"]
+            == REGION_BUFFERED_SOURCE_RECORD_REF
+        ), f"{slot} should read the buffered region"
+
+    # RasterGridLoader has no region_record_ref override → defaults to the
+    # unbuffered analysis region.
+    assert (
+        args.params_by_role["raster_grid"].get(
+            "region_record_ref", REGION_SOURCE_RECORD_REF
+        )
+        == REGION_SOURCE_RECORD_REF
+    )
+
+    # The OSM fetch AOI is widened to the buffered bbox so the PBF covers the
+    # buffered network.
+    aoi = args.params_by_role["osm"]["aoi_bbox"]
+    assert aoi[0] < 0.0 and aoi[1] < 0.0 and aoi[2] > 0.5 and aoi[3] > 0.5
+
+
+@pytest.mark.integration
+def test_no_buffer_keeps_acquisition_loaders_on_analysis_region(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """Default (``region_buffer_m=0``): no buffer params on the region, and the
+    acquisition loaders read the unbuffered analysis region — preserving the
+    pre-buffer behaviour exactly."""
+    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    pbf = tmp_path / "fake.pbf"
+    pbf.write_bytes(b"fake")
+
+    args = resolve_apply_args(_osm_buffer_config(raster, pbf, region_buffer_m=0.0), pb)
+
+    region_params = args.params_by_role["region"]
+    assert "region_buffer_m" not in region_params
+    assert "buffer_crs" not in region_params
+
+    for slot in ("network", "sample_points", "poi", "open_space"):
+        assert (
+            args.params_by_role[slot]["region_record_ref"] == REGION_SOURCE_RECORD_REF
+        )
+    assert args.params_by_role["osm"].get("aoi_bbox") is None

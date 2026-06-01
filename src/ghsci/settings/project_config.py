@@ -71,6 +71,14 @@ class ProjectConfig(BaseModel):
     description: str | None = None
 
     region: RegionDefinition
+    region_buffer_m: float = Field(default=0.0, ge=0.0)
+    """Edge-effect buffer applied to the study region for **data acquisition**,
+    in metres (``0`` = no buffer; legacy/recommended value ``1600``). When set,
+    ``RegionLoader`` also emits a ``project_region_buffered`` feature: the
+    network / POIs / open-space / sample-points are acquired against the buffered
+    region (so edge-adjacent data isn't lost), while the population grid,
+    indicators, area and reporting stay on the unbuffered ``project_region``.
+    Buffering is done in ``metric_crs``."""
     metric_crs: CRSReference
     """Operator-declared operation CRS for workflows that need projected
     coordinates. v2 raster-native

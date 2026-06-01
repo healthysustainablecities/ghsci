@@ -159,6 +159,75 @@ def test_derive_bounds_emits_4326_wkb_with_fixed_record_ref(tmp_path: Path) -> N
 
 
 @pytest.mark.unit
+def test_derive_without_buffer_emits_single_feature(tmp_path: Path) -> None:
+    p = RegionLoaderParams(
+        bounds=BoundsSpec(bbox=(-15.5, 28.0, -15.3, 28.2)),
+        feature_type_id=str(uuid4()),
+    )
+    features = (
+        RegionLoader()
+        .derive(_make_ctx(p.model_dump(), tmp_path), upstreams={})
+        .features
+    )
+    assert len(features) == 1
+
+
+@pytest.mark.unit
+def test_derive_with_buffer_emits_buffered_acquisition_feature(tmp_path: Path) -> None:
+    from ghsci.loaders.builtins.region import (
+        REGION_BUFFERED_SOURCE_RECORD_REF,
+        REGION_SOURCE_RECORD_REF,
+    )
+
+    bbox = (-15.5, 28.0, -15.3, 28.2)
+    p = RegionLoaderParams(
+        bounds=BoundsSpec(bbox=bbox),
+        feature_type_id=str(uuid4()),
+        region_buffer_m=1600.0,
+        buffer_crs="EPSG:32628",
+    )
+    features = (
+        RegionLoader()
+        .derive(_make_ctx(p.model_dump(), tmp_path), upstreams={})
+        .features
+    )
+    by_ref = {f.source_record_ref: f for f in features}
+    assert set(by_ref) == {
+        REGION_SOURCE_RECORD_REF,
+        REGION_BUFFERED_SOURCE_RECORD_REF,
+    }
+
+    analysis = shapely.wkb.loads(
+        bytes.fromhex(by_ref[REGION_SOURCE_RECORD_REF].geometry_wkb_hex)
+    )
+    buffered = shapely.wkb.loads(
+        bytes.fromhex(by_ref[REGION_BUFFERED_SOURCE_RECORD_REF].geometry_wkb_hex)
+    )
+    # The analysis region is unbuffered (exactly the bbox); the buffered region
+    # is strictly larger and contains it.
+    assert analysis.equals(box(*bbox))
+    assert buffered.area > analysis.area
+    assert buffered.contains(analysis)
+
+    buf_attrs = by_ref[REGION_BUFFERED_SOURCE_RECORD_REF].attributes_json
+    assert buf_attrs["buffered_from"] == REGION_SOURCE_RECORD_REF
+    assert buf_attrs["region_buffer_m"] == 1600.0
+    assert buf_attrs["buffer_crs"] == "EPSG:32628"
+
+
+@pytest.mark.unit
+def test_fingerprint_shifts_when_buffer_changes() -> None:
+    fp = RegionLoader.source_fingerprint
+    base = RegionLoaderParams(
+        bounds=BoundsSpec(bbox=(-15.5, 28.0, -15.3, 28.2)),
+        feature_type_id=str(uuid4()),
+    ).model_dump(mode="json")
+    buffered = {**base, "region_buffer_m": 1600.0}
+    assert fp(base) != fp(buffered)
+    assert fp(buffered) == fp(buffered)
+
+
+@pytest.mark.unit
 def test_derive_rejects_bad_feature_type_id(tmp_path: Path) -> None:
     ctx = _make_ctx(
         RegionLoaderParams(

@@ -48,18 +48,28 @@ from ghsci.roi import (
     require_valid_lonlat_bbox,
     resolve_roi,
 )
+from ghsci.roi._geometry import buffer_polygon
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 
 _LOG = logging.getLogger("ghsci.loaders.region")
 
 REGION_SOURCE_RECORD_REF = "project_region"
-"""The fixed ``source_record_ref`` stamped on the project region feature.
+"""The fixed ``source_record_ref`` stamped on the analysis region feature.
 
-v1 has exactly one region per project, so this is a module constant rather
-than a configurable parameter. Downstream loaders (Grid, RasterGrid, …)
-default their ``region_record_ref`` to the same value. If multi-region
-projects land later, re-introduce a per-instance parameter then."""
+A second ``project_region_buffered`` feature is also emitted when
+``RegionLoaderParams.region_buffer_m > 0`` (edge-effect-mitigation buffer used
+for data acquisition); see ``REGION_BUFFERED_SOURCE_RECORD_REF``.
+
+Analysis loaders (RasterGrid → population grid, indicators, area) default their
+``region_record_ref`` to this analysis region; acquisition loaders (Network,
+Poi, OpenSpace, SamplePoint) are pointed at the buffered region by the resolver
+when a buffer is configured."""
+
+REGION_BUFFERED_SOURCE_RECORD_REF = "project_region_buffered"
+"""``source_record_ref`` of the buffered acquisition region (emitted only when
+``region_buffer_m > 0``). Same ``feature_type`` as the analysis region; the two
+features coexist because they differ by ``source_record_ref``."""
 
 
 _REGION_KINDS = ("bounds", "file", "place", "wkt", "geojson")
@@ -145,6 +155,15 @@ class RegionLoaderParams(BaseModel):
     """The pre-registered ``feature_type.id`` for ``region``. The loader
     doesn't manage the feature_type lifecycle; it just stamps the id on the
     feature row."""
+
+    region_buffer_m: float = 0.0
+    """Edge-effect buffer (metres) for data acquisition. ``0`` = analysis region
+    only. When ``> 0``, ``derive`` also emits a ``project_region_buffered``
+    feature (the analysis region buffered by this distance in ``buffer_crs``)."""
+
+    buffer_crs: str | None = None
+    """Metric CRS the buffer is computed in (the resolver passes the project's
+    ``metric_crs``). ``None`` → an auto-picked UTM zone."""
 
     @model_validator(mode="after")
     def _consistent_kind(self) -> RegionLoaderParams:
@@ -239,15 +258,12 @@ class RegionLoader:
 
         from ghsci.loaders._fingerprint import sha256_files
 
-        if params.get("kind") == "place":
-            # Request identity = the whole PlaceSpec (query + disambiguators).
-            place = _spec_as_plain(params.get("place")) or {}
-            material = json.dumps(
-                {"kind": "place", **place},
-                sort_keys=True,
-                default=str,
-            )
-            return hashlib.sha256(material.encode("utf-8")).hexdigest()
+        # The buffer changes the emitted (buffered) feature for every kind, so it
+        # is part of every fingerprint material below.
+        material: dict[str, Any] = {
+            "region_buffer_m": params.get("region_buffer_m", 0.0),
+            "buffer_crs": params.get("buffer_crs"),
+        }
 
         file_spec = params.get("file")
         file_path = (
@@ -255,35 +271,37 @@ class RegionLoader:
             if isinstance(file_spec, dict)
             else getattr(file_spec, "path", None)
         )
-        if file_path:
-            file_digest = sha256_files(
-                [file_path], error_prefix="RegionLoader.source_fingerprint"
+        if params.get("kind") == "place":
+            # Request identity = the whole PlaceSpec (query + disambiguators).
+            material.update(
+                {"kind": "place", **(_spec_as_plain(params.get("place")) or {})}
             )
-            material = json.dumps(
+        elif file_path:
+            # ``kind="file"`` reads external bytes — hash them so a same-path edit
+            # shifts the key (rather than reusing a stale succeeded run).
+            material.update(
                 {
                     "kind": "file",
-                    "file_sha256": file_digest,
+                    "file_sha256": sha256_files(
+                        [file_path], error_prefix="RegionLoader.source_fingerprint"
+                    ),
                     "file": _spec_as_plain(file_spec),
-                },
-                sort_keys=True,
-                default=str,
+                }
             )
-            return hashlib.sha256(material.encode("utf-8")).hexdigest()
+        else:
+            # No external file (bounds / wkt / geojson): the region is fully
+            # determined by params, so hash the region-defining spec.
+            material.update(
+                {
+                    "kind": params.get("kind", "bounds"),
+                    "bounds": _spec_as_plain(params.get("bounds")),
+                    "wkt": _spec_as_plain(params.get("wkt")),
+                    "geojson": _spec_as_plain(params.get("geojson")),
+                }
+            )
 
-        # No external file (bounds / wkt / geojson): the region is fully
-        # determined by params. Hash the region-defining spec so the fingerprint
-        # stays stable across re-runs and shifts when the geometry changes.
-        material = json.dumps(
-            {
-                "kind": params.get("kind", "bounds"),
-                "bounds": _spec_as_plain(params.get("bounds")),
-                "wkt": _spec_as_plain(params.get("wkt")),
-                "geojson": _spec_as_plain(params.get("geojson")),
-            },
-            sort_keys=True,
-            default=str,
-        )
-        return hashlib.sha256(material.encode("utf-8")).hexdigest()
+        blob = json.dumps(material, sort_keys=True, default=str)
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
@@ -332,21 +350,49 @@ class RegionLoader:
         elif params.kind == "file":
             attrs.update(_file_attributes(roi.provenance))
 
-        wkb_hex = shapely.wkb.dumps(roi.geometry).hex().upper()
+        feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
 
-        feature = FeatureWrite(
-            feature_type_id=FeatureTypeId(UUID(params.feature_type_id)),
-            type_slug="region",
-            source_id=ctx.source_id,
-            ingestion_run_id=ctx.ingestion_run_id,
-            geometry_wkb_hex=wkb_hex,
-            source_record_ref=REGION_SOURCE_RECORD_REF,
-            attributes_json=attrs,
-            # Reuse the run's start time so feature.valid_from matches the
-            # ingestion_run's timestamp (per 06_CANONICAL_DATA_MODEL.md).
-            valid_from=ctx.started_at,
-        )
-        return CuratedWriteBatch(features=[feature])
+        def _region_feature(
+            geom: Any, record_ref: str, feat_attrs: dict[str, Any]
+        ) -> FeatureWrite:
+            return FeatureWrite(
+                feature_type_id=feature_type_id,
+                type_slug="region",
+                source_id=ctx.source_id,
+                ingestion_run_id=ctx.ingestion_run_id,
+                geometry_wkb_hex=shapely.wkb.dumps(geom).hex().upper(),
+                source_record_ref=record_ref,
+                attributes_json=feat_attrs,
+                # Reuse the run's start time so feature.valid_from matches the
+                # ingestion_run's timestamp (per 06_CANONICAL_DATA_MODEL.md).
+                valid_from=ctx.started_at,
+            )
+
+        # The analysis region (unbuffered): population grid, indicators, area.
+        features = [_region_feature(roi.geometry, REGION_SOURCE_RECORD_REF, attrs)]
+
+        # Optional buffered acquisition region (edge-effect mitigation): the
+        # network / POIs / open-space / sample-points are acquired against this.
+        if params.region_buffer_m > 0:
+            buffered_attrs: dict[str, Any] = {
+                "crs": "EPSG:4326",
+                "kind": params.kind,
+                "buffered_from": REGION_SOURCE_RECORD_REF,
+                "region_buffer_m": params.region_buffer_m,
+            }
+            if params.buffer_crs is not None:
+                buffered_attrs["buffer_crs"] = params.buffer_crs
+            features.append(
+                _region_feature(
+                    buffer_polygon(
+                        roi.geometry, params.region_buffer_m, crs=params.buffer_crs
+                    ),
+                    REGION_BUFFERED_SOURCE_RECORD_REF,
+                    buffered_attrs,
+                )
+            )
+
+        return CuratedWriteBatch(features=features)
 
 
 def _place_attributes(provenance: dict[str, Any]) -> dict[str, Any]:

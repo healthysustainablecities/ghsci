@@ -144,6 +144,27 @@ def test_region_preview_inline_success(
 
 
 @pytest.mark.e2e
+def test_region_preview_buffer_enlarges_footprint(client: TestClient) -> None:
+    """``region_buffer_m`` previews the buffered acquisition footprint: a larger
+    area and a wider bbox than the unbuffered region, and it perturbs the
+    preview hash (so a buffer change busts a cached preview)."""
+    region = {"kind": "bounds", "bbox": [-15.5, 28.0, -15.3, 28.2]}
+    base = client.post("/api/v1/regions/preview", json={"region": region})
+    buffered = client.post(
+        "/api/v1/regions/preview",
+        json={"region": region, "region_buffer_m": 1600.0},
+    )
+
+    assert base.status_code == 200, base.text
+    assert buffered.status_code == 200, buffered.text
+    base_body, buf_body = base.json(), buffered.json()
+    assert buf_body["area_sqkm"] > base_body["area_sqkm"]
+    assert buf_body["bbox"][0] < base_body["bbox"][0]
+    assert buf_body["bbox"][2] > base_body["bbox"][2]
+    assert buf_body["preview_hash"] != base_body["preview_hash"]
+
+
+@pytest.mark.e2e
 def test_region_preview_can_omit_geometry(client: TestClient) -> None:
     response = client.post(
         "/api/v1/regions/preview",
@@ -687,7 +708,13 @@ def test_region_preview_uses_roi_layer_not_region_loader(
 
     calls: list[Any] = []
 
-    def fake_resolve_roi(spec: Any, *, geocoder: Any = None) -> ROI:
+    def fake_resolve_roi(
+        spec: Any,
+        *,
+        geocoder: Any = None,
+        buffer_m: float | None = None,
+        buffer_crs: str | None = None,
+    ) -> ROI:
         calls.append((spec, geocoder))
         return ROI(geometry=box(0.0, 0.0, 1.0, 1.0), provenance={"source_kind": "x"})
 

@@ -84,6 +84,40 @@ def validate_lonlat_bounds(geom: Any, *, context: str) -> None:
         )
 
 
+def _auto_utm_crs(geom: Any) -> str:
+    """UTM CRS for ``geom``'s centroid (EPSG:326## north / 327## south)."""
+    centroid = geom.centroid
+    lon = max(-180.0, min(180.0, float(centroid.x)))
+    zone = int((lon + 180.0) / 6.0) + 1
+    base = 32600 if centroid.y >= 0 else 32700
+    return f"EPSG:{base + zone}"
+
+
+def buffer_polygon(geom: Any, distance_m: float, *, crs: str | None = None) -> Any:
+    """Buffer an EPSG:4326 polygon by ``distance_m`` metres; return EPSG:4326.
+
+    The buffer is computed in a projected **metric** CRS (``crs``; auto-picked
+    UTM zone from the centroid when ``None``) so the distance is true metres,
+    then reprojected back to EPSG:4326. ``distance_m <= 0`` is a no-op.
+
+    Standard edge-effect-mitigation buffer (cf. legacy ``ST_Buffer`` in the
+    projected CRS, OSMnx ``buffer_dist``).
+    """
+    if distance_m <= 0.0:
+        return geom
+    import pyproj
+
+    metric_crs = crs or _auto_utm_crs(geom)
+    to_metric = pyproj.Transformer.from_crs("EPSG:4326", metric_crs, always_xy=True)
+    buffered_metric = shapely.ops.transform(to_metric.transform, geom).buffer(
+        distance_m
+    )
+    buffered = reproject_to_4326(buffered_metric, metric_crs)
+    buffered = coerce_to_polygonal(buffered, context="buffered region")
+    validate_lonlat_bounds(buffered, context="buffered region")
+    return buffered
+
+
 def read_polygon_from_file_with_provenance(
     path: str,
     layer: str | None,
@@ -178,6 +212,7 @@ def geometry_from_geojson(obj: dict[str, Any]) -> Any:
 
 
 __all__ = [
+    "buffer_polygon",
     "coerce_to_polygonal",
     "FilePolygonResult",
     "geometry_from_geojson",
