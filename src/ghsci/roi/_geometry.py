@@ -7,12 +7,78 @@ pyproj.
 
 from __future__ import annotations
 
+import ast
 from dataclasses import dataclass
 from typing import Any
 
 import shapely.geometry  # type: ignore[import-untyped]
 import shapely.ops  # type: ignore[import-untyped]
 from shapely.geometry.base import BaseMultipartGeometry  # type: ignore[import-untyped]
+
+# Safe grammar for the ``where`` row filter (passed to ``DataFrame.query``,
+# which evaluates Python with the python engine — arbitrary calls / attribute
+# access / ``@``-locals would otherwise be a code-injection sink). We allow only
+# comparisons of columns/literals combined with and/or/not (& / |), and reject
+# everything else by AST-node allowlist rather than a leaky string blacklist.
+_ALLOWED_WHERE_NODES: tuple[type[ast.AST], ...] = (
+    ast.Expression,
+    ast.BoolOp,
+    ast.And,
+    ast.Or,
+    ast.UnaryOp,
+    ast.Not,
+    ast.USub,
+    ast.UAdd,
+    ast.Invert,
+    ast.BinOp,
+    ast.BitAnd,
+    ast.BitOr,
+    ast.Compare,
+    ast.Eq,
+    ast.NotEq,
+    ast.Lt,
+    ast.LtE,
+    ast.Gt,
+    ast.GtE,
+    ast.In,
+    ast.NotIn,
+    ast.Is,
+    ast.IsNot,
+    ast.Name,
+    ast.Load,
+    ast.Constant,
+    ast.List,
+    ast.Tuple,
+)
+
+
+def validate_where_expression(where: str) -> None:
+    """Raise ``ValueError`` unless ``where`` is a safe column-comparison filter.
+
+    The grammar is comparisons of columns to literals (or other columns),
+    combined with ``and`` / ``or`` / ``not`` (and ``&`` / ``|``) and ``in``
+    lists — e.g. ``admin_level >= 8 and country == "ES"``. Function calls,
+    attribute access (``.str.contains``), ``@``-locals, and backtick column
+    names are rejected: they are unnecessary for selecting a region polygon and
+    are the route to code execution through ``DataFrame.query``.
+    """
+    try:
+        tree = ast.parse(where, mode="eval")
+    except SyntaxError as exc:
+        raise ValueError(
+            f"ROI: where filter {where!r} is not a valid column-comparison "
+            f"expression ({exc.msg}). Use comparisons of columns to literals "
+            'combined with and/or — e.g. admin_level >= 8 and country == "ES". '
+            "Column names must be plain identifiers (no spaces/backticks)."
+        ) from exc
+    for node in ast.walk(tree):
+        if not isinstance(node, _ALLOWED_WHERE_NODES):
+            raise ValueError(
+                f"ROI: where filter {where!r} uses a disallowed construct "
+                f"({type(node).__name__}). Only column/literal comparisons "
+                "combined with and/or/not are allowed — function calls, "
+                "attribute access, and @-variables are rejected for safety."
+            )
 
 
 @dataclass(frozen=True)
@@ -138,6 +204,11 @@ def read_polygon_from_file_with_provenance(
     """
     import geopandas as gpd
 
+    # Validate the filter BEFORE touching the filesystem: ``query`` is an eval
+    # sink, so a malformed/unsafe expression must fail loud, not read the file.
+    if where is not None:
+        validate_where_expression(where)
+
     read_kwargs: dict[str, Any] = {}
     if layer is not None:
         read_kwargs["layer"] = layer
@@ -147,7 +218,7 @@ def read_polygon_from_file_with_provenance(
         if len(gdf) == 0:
             raise ValueError(
                 f"ROI: where filter {where!r} matched zero rows in {path!r}. "
-                "Check the filter expression — pandas .query() syntax."
+                "Check the filter expression — safe column-comparison grammar."
             )
     declared_file_crs = str(gdf.crs) if gdf.crs is not None else None
     source_crs_used = gdf.crs is None
@@ -222,4 +293,5 @@ __all__ = [
     "read_polygon_from_file_with_provenance",
     "reproject_to_4326",
     "validate_lonlat_bounds",
+    "validate_where_expression",
 ]
