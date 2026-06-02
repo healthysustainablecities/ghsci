@@ -42,9 +42,9 @@ Ctrl-C stops both.
 ## Remote (same two processes, with HTTPS)
 
 On a Linux VM: clone the repo, create the venv, `npm ci && npm run build`, copy
-`.env`, set `ORIGIN=https://your.domain.org` and `GHSCI_API_INTERNAL_URL` as
-needed. Run the two processes under **systemd** so they restart on failure and
-boot. Example (`/etc/systemd/system/ghsci-api.service`):
+`.env`, set `ORIGIN=https://your.domain.org` (and `API_INTERNAL_URL` only if the
+API runs elsewhere). Run the two processes under **systemd** so they restart on
+failure and boot. Example (`/etc/systemd/system/ghsci-api.service`):
 
 ```ini
 [Unit]
@@ -63,8 +63,9 @@ WantedBy=multi-user.target
 ```
 
 Analogous unit for `ghsci-web` (`ExecStart=/usr/bin/node /opt/ghsci/svelte/build`,
-`EnvironmentFile` for `PORT`/`ORIGIN`/`GHSCI_API_INTERNAL_URL`). Then
-`systemctl enable --now ghsci-api ghsci-web`.
+`EnvironmentFile` for `PORT`/`ORIGIN`). Then
+`systemctl enable --now ghsci-api ghsci-web`. (`PM2` is the common Node-idiomatic
+alternative to a systemd unit for the web process.)
 
 **TLS:** terminate HTTPS with whatever your host already uses — e.g. nginx or
 the platform's load balancer — in front of the node server. The app needs no

@@ -1,0 +1,729 @@
+# Configuration Reference
+
+**Exhaustive reference for every user-facing configuration field in GHSCI v2.**
+
+This document is the source-of-truth for all Pydantic configuration models exposed
+to operators, frontends, and YAML/JSON callers. Every field is listed with its
+type, default, validators, and a complete explanation. Sourced directly from the
+Pydantic v2 models in `src/ghsci/settings/` and `src/ghsci/loaders/builtins/`.
+
+> **All models use `extra="forbid"`.** Unknown keys cause `ValidationError`.
+> If a field is not listed here, it is not accepted.
+
+Companion documents:
+- [`LOADER_CONFIGURATION.md`](LOADER_CONFIGURATION.md) — recipe-oriented loader cookbook
+- [`LEGACY_PARITY_CONFIGURATION.md`](LEGACY_PARITY_CONFIGURATION.md) — legacy-v0 parity playbook
+- [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md) — architecture overview
+
+---
+
+## Table of contents
+
+1. [Configuration layers](#1-configuration-layers)
+2. [Layer B: `ProjectConfig` (user intent)](#2-layer-b-projectconfig-user-intent)
+   - 2.1 [`ProjectConfig` top-level](#21-projectconfig-top-level)
+   - 2.2 [`RegionDefinition` (discriminated union)](#22-regiondefinition-discriminated-union)
+   - 2.3 [`CRSReference`](#23-crsreference)
+   - 2.4 [`CountryReference`](#24-countryreference)
+   - 2.5 [`ProjectDocumentation`](#25-projectdocumentation)
+3. [`ProjectSources` and `SourceSelection`](#3-projectsources-and-sourceselection)
+   - 3.1 [`ProjectSources`](#31-projectsources)
+   - 3.2 [`SourceSelection`](#32-sourceselection)
+   - 3.3 [`DatasetMetadata`](#33-datasetmetadata)
+   - 3.4 [`DateRange`](#34-daterange)
+4. [Layer A: `DeploymentConfig` (operator knobs)](#4-layer-a-deploymentconfig-operator-knobs)
+   - 4.1 [`DeploymentConfig` top-level](#41-deploymentconfig-top-level)
+   - 4.2 [`StorageSettings`](#42-storagesettings)
+   - 4.3 [`ExecutorSettings`](#43-executorsettings)
+   - 4.4 [`ServerSettings`](#44-serversettings)
+   - 4.5 [`CorsSettings`](#45-corssettings)
+   - 4.6 [`LineageSettings`](#46-lineagesettings)
+   - 4.7 [`GeocodingSettings`](#47-geocodingsettings)
+5. [Loader parameter models](#5-loader-parameter-models)
+   - 5.1 [`RegionLoaderParams`](#51-regionloaderparams)
+   - 5.2 [`RasterGridLoaderParams`](#52-rastergridloaderparams)
+   - 5.3 [`GridLoaderParams`](#53-gridloaderparams)
+   - 5.4 [`NetworkLoaderParams`](#54-networkloaderparams)
+   - 5.5 [`OsmLoaderParams`](#55-osmloaderparams)
+   - 5.6 [`GtfsLoaderParams`](#56-gtfsloaderparams)
+   - 5.7 [`AccessibilityLoaderParams`](#57-accessibilityloaderparams)
+   - 5.8 [`PoiLoaderParams`](#58-poiloaderparams)
+   - 5.9 [`SamplePointLoaderParams`](#59-samplepointloaderparams)
+   - 5.10 [`OpenSpaceLoaderParams`](#510-openspaceloaderparams)
+6. [Indicator parameters](#6-indicator-parameters)
+7. [API and pagination configuration](#7-api-and-pagination-configuration)
+8. [Environment-variable mapping](#8-environment-variable-mapping)
+9. [End-to-end YAML example](#9-end-to-end-yaml-example)
+
+---
+
+## 1. Configuration layers
+
+GHSCI splits configuration into two independent layers, each with one root
+Pydantic model:
+
+| Layer | Model | Concern | Source | Mutability |
+|---|---|---|---|---|
+| **A — Deployment** | `DeploymentConfig` | Operator infrastructure: backend, ports, CORS, lineage, auth | `pydantic-settings` from env vars (prefix `GHSCI_`) or `.env` | Per-deploy |
+| **B — Project** | `ProjectConfig` | User intent: region, target year, data sources, indicators | YAML / API POST | Per-project; snapshotted to global DB on apply |
+
+The two never reach into each other. Operators do not set per-project sources via
+env vars; users do not change ports via YAML.
+
+> **Pattern (per `04_CONFIGURATION_MANAGEMENT.md`):** Layer A defines the
+> machine; Layer B defines the analysis. Layer B is hashed into an
+> immutable `project_config_snapshot` row at apply-time so lineage stays
+> reproducible even when the user edits the YAML later.
+
+---
+
+## 2. Layer B: `ProjectConfig` (user intent)
+
+`src/ghsci/settings/project_config.py`
+
+### 2.1 `ProjectConfig` top-level
+
+The user-facing project definition. Everything the analyst chooses lives here.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `name` | `str` (min 1) | required | Human-readable project name shown in UI and reports. |
+| `codename` | `str` | required | Lowercase machine slug; validated against `^[a-z][a-z0-9-]*[a-z0-9]$\|^[a-z]$`. Must start with a letter, contain only `[a-z0-9-]`, end with letter or digit. Used in file paths (`data/projects/<codename>/project.duckdb`), URL routes (`/projects/<codename>`), and as the partition key in the global DB. **Immutable after first apply.** |
+| `description` | `str \| None` | `None` | Optional long-form narrative. Surfaces in reports' methodology section. |
+| `region` | `RegionDefinition` | required | Discriminated union — see §2.2. Defines the analysis polygon. |
+| `metric_crs` | `CRSReference` | required | Operator-declared operation CRS for workflows that need projected coordinates (§2.3). v2 raster-native indicators compute areas via `pyproj.Geod` directly on EPSG:4326, so `metric_crs` is **not** used in the indicator math and is **not** used to interpret source files. Retained for: (1) legacy `GridLoader` vector mode, (2) report rendering, (3) operator-suggested CRSes per country. |
+| `default_source_crs` | `CRSReference \| None` | `None` | Optional fallback CRS for source files that carry no embedded CRS metadata. Explicit source-level CRS wins, and embedded file metadata wins over both. This is not a project CRS. |
+| `target_year` | `int` (1900–2100) | required | Temporal scope. Used to: (a) suffix population observation `attribute_key` (`population_total_<year>`), (b) tag indicator runs in lineage, (c) drive `AccessibilityLoader.target_year` for density emission. |
+| `country` | `CountryReference` | required | ISO 3166-1 alpha-2 (§2.4). Reports use this to pull country-level baselines for relative scoring. |
+| `sources` | `ProjectSources` | required | Data source bindings — see §3.1. |
+| `documentation` | `ProjectDocumentation` | `ProjectDocumentation()` | Author and contact info — see §2.5. |
+| `policy_review_path` | `Path \| None` | `None` | Optional path to a policy-review markdown/PDF; surfaces verbatim in the project report. |
+| `timezone` | `str \| None` | `None` | IANA timezone (e.g. `"Europe/Madrid"`). Used for SSE timestamp rendering and report date formatting. Falls back to `DeploymentConfig.ui.default_timezone` when `None`. |
+
+**Validators:**
+- `codename`: regex enforcement (`project_config.py:96-104`).
+
+### 2.2 `RegionDefinition` (discriminated union)
+
+`src/ghsci/settings/region.py`
+
+Three concrete variants discriminated by `kind`. Pick exactly one per project.
+
+#### `RegionFromBounds` (`kind="bounds"`)
+
+Define the analysis area by a bounding box.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `kind` | `Literal["bounds"]` | `"bounds"` | Discriminator. |
+| `bbox` | `tuple[float, float, float, float]` | required | `(lon_min, lat_min, lon_max, lat_max)` in **EPSG:4326**. Validator enforces `lon_min < lon_max and lat_min < lat_max`. |
+
+A bounds region is always EPSG:4326 (the v1 geometry invariant) — there is no `crs` field. For a region in another CRS, use `RegionFromFile`, which auto-reprojects.
+
+**When to use:** quick exploratory projects, synthetic regions, test fixtures.
+
+#### `RegionFromFile` (`kind="file"`)
+
+Define the analysis area by a polygon read from disk.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `kind` | `Literal["file"]` | `"file"` | Discriminator. |
+| `path` | `Path` | required | File path to a vector dataset readable by `geopandas.read_file`. In production uploads mode (`DeploymentConfig.storage.uploads_dir` set), region files must be single-file vector formats (`.gpkg`, `.geojson`, `.json`, `.fgb`); convert Shapefile sidecar datasets to GeoPackage before upload. |
+| `layer` | `str \| None` | `None` | Layer name (required for multi-layer formats: GeoPackage, FileGDB). |
+| `where` | `str \| None` | `None` | Pandas-style query filter (e.g. `"name == 'Las Palmas de Gran Canaria'"`). Applied after read. |
+| `source_crs` | `str \| None` | `None` | CRS used only when the file has no embedded CRS metadata. Explicit file metadata wins; if omitted, `ProjectConfig.default_source_crs` may fill it before the EPSG:4326 fallback. |
+
+To reproduce legacy v0's `urban_intersection: true` (clip the region to a GHS-UCDB urban centre), point `kind="file"` at the urban-centre polygon with a `where` filter — the urban polygon IS the region. There is no separate clip step.
+
+**When to use:** production projects with administrative or study-area polygons.
+
+#### `RegionFromPlace` (`kind="place"`)
+
+Geocoded place-name query. ROI utilities may resolve exploratory unpinned
+queries, but project apply requires an explicit `osm_type` + `osm_id` pin so
+the production boundary is reproducible.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `kind` | `Literal["place"]` | `"place"` | Discriminator. |
+| `query` | `str` | required | Place-name string for geocoder. |
+| `country_code` | `str \| None` | `None` | Optional ISO 3166-1 alpha-2 search bias. |
+| `which_result` | `int \| None` | `None` | Optional exploration disambiguator. Not sufficient for project apply reproducibility. |
+| `osm_type` | `Literal["node","way","relation"] \| None` | `None` | OSM object type. Required with `osm_id` for project apply. |
+| `osm_id` | `int \| None` | `None` | OSM object id. Required with `osm_type` for project apply. |
+
+### 2.3 `CRSReference`
+
+`src/ghsci/settings/project_config.py:24-36`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `id` | `str` | required | Authority code, e.g. `"EPSG:5635"`. Validator enforces `"AUTHORITY:CODE"` format with non-empty code. |
+
+### 2.4 `CountryReference`
+
+`src/ghsci/settings/project_config.py:39-51`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `code` | `str` (length 2) | required | ISO 3166-1 alpha-2 country code. Validator enforces uppercase alpha (e.g. `"ES"`, `"AU"`, `"BR"`). |
+
+### 2.5 `ProjectDocumentation`
+
+`src/ghsci/settings/project_config.py:54-61`
+
+Author/contact metadata for reports.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `authors` | `list[str]` | `[]` | Author names rendered on report title page. |
+| `contact_name` | `str \| None` | `None` | Primary contact full name. |
+| `contact_email` | `EmailStr \| None` | `None` | Primary contact email (Pydantic `EmailStr` validation). |
+| `contact_position` | `str \| None` | `None` | Job title or institutional position. |
+| `project_url` | `AnyUrl \| None` | `None` | Project / organisation website URL. |
+
+---
+
+## 3. `ProjectSources` and `SourceSelection`
+
+### 3.1 `ProjectSources`
+
+`src/ghsci/settings/sources.py:58-107`
+
+Container for all data sources a project consumes. Slots are typed by role
+(population, OSM, GTFS, etc.). The optional `*_overrides` dicts forward
+loader-specific knobs to downstream loaders without making every loader knob a
+first-class `SourceSelection`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `population` | `SourceSelection` | required | Population raster source. Drives `RasterGridLoader`. Typically GHS-POP, WorldPop, or a national gridded census product. |
+| `osm` | `SourceSelection \| None` | `None` | OpenStreetMap source. Required for any indicator in Families 1–4 (anything that needs a pedestrian network or POIs). |
+| `gtfs` | `list[SourceSelection]` | `[]` | Zero or more GTFS feeds. When non-empty, `GtfsLoader` runs and PT-related indicators activate. |
+| `custom_data` | `list[SourceSelection]` | `[]` | Reserved for custom user-provided datasets (M11+). |
+| `network_overrides` | `dict[str, Any]` | `{}` | Pass-through to `NetworkLoaderParams`. The dict itself is typed `dict[str, Any]` so any key is accepted at *Pydantic* validation; keys are validated when the resolver forwards them to `NetworkLoaderParams.model_validate(...)`. See §5.4 for accepted keys. |
+| `sample_points_overrides` | `dict[str, Any]` | `{}` | Pass-through to `SamplePointLoaderParams`. Validated downstream by `SamplePointLoaderParams.model_validate(...)`. See §5.9. Most operationally important: `clip_to_grid_cells`, `interval_m`. |
+| `accessibility_overrides` | `dict[str, Any]` | `{}` | Pass-through to `AccessibilityLoaderParams`. Validated downstream by `AccessibilityLoaderParams.model_validate(...)`. See §5.7. Most operationally important: `density_formula`, `accessibility_distance_m`, `density_buffer_m`. |
+
+> **Why `*_overrides` instead of full `SourceSelection`?** These loaders don't
+> ingest external data; they derive from upstream loaders' outputs. Treating
+> them as full sources would clutter the YAML with synthetic "loader, no
+> preset, no metadata" rows. The override dicts are validated when the
+> resolver passes them to the loader's `*Params` model — invalid keys are
+> caught there.
+
+### 3.2 `SourceSelection`
+
+`src/ghsci/settings/sources.py:26-55`
+
+Uniform shape for every populated source slot.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `loader` | `str` | required | Loader name (e.g. `"RasterGridLoader"`, `"GtfsLoader"`). Must match a registered `@source_loader`. |
+| `preset` | `str \| None` | `None` | Catalog dataset preset ID (e.g. `"ghs_pop_2020_100m"`). When set, `params` and `metadata` are pre-filled from the preset and may be overridden field-by-field. When `None`, this is a **custom** selection. |
+| `params` | `dict[str, Any]` | `{}` | Loader-specific parameters. Validated by the loader's `*LoaderParams` model at apply time. |
+| `metadata` | `DatasetMetadata \| None` | `None` | Citation, attribution, licence — see §3.3. **Required** for custom sources (no preset). |
+
+**Validator (`_custom_requires_metadata`):** when `preset is None`, `metadata` must
+be present AND have non-empty `title`, `attribution`, `license`, and at least one
+`citations` entry. Anonymous custom uploads are rejected at validation time.
+
+### 3.3 `DatasetMetadata`
+
+`src/ghsci/settings/metadata.py:49-77`
+
+DCAT-aligned dataset metadata.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `title` | `str \| None` | `None` | Dataset name. **Required** for custom sources. |
+| `short_name` | `str \| None` | `None` | Abbreviated name for UI. |
+| `citations` | `list[str]` | `[]` | Bibliographic citations. **Required non-empty** for custom sources. |
+| `attribution` | `str \| None` | `None` | Data provider / copyright string. **Required** for custom sources. |
+| `license` | `str \| None` | `None` | License identifier or text. **Required** for custom sources. |
+| `methodology_url` | `HttpUrl \| None` | `None` | URL to methodology documentation. |
+| `coverage_temporal` | `DateRange \| None` | `None` | Temporal extent. |
+| `coverage_spatial` | `str \| None` | `None` | Free-text spatial coverage description. |
+| `upstream_version` | `str \| None` | `None` | Upstream dataset version string. |
+| `retrieved_at` | `datetime \| None` | `None` | When the data was fetched. |
+| `source_url` | `HttpUrl \| None` | `None` | Canonical URL of upstream dataset. |
+| `update_frequency` | `UpdateFrequency \| None` | `None` | DCAT `accrualPeriodicity`: `"continuous"`, `"daily"`, `"weekly"`, `"monthly"`, `"annual"`, `"irregular"`, `"static"`. |
+| `notes` | `str \| None` | `None` | Operator notes. |
+
+### 3.4 `DateRange`
+
+`src/ghsci/settings/metadata.py:27-46`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `from_` (alias `"from"`) | `date` | required | Start date. |
+| `to` | `date` | required | End date. Validator enforces `to >= from_`. |
+
+---
+
+## 4. Layer A: `DeploymentConfig` (operator knobs)
+
+`src/ghsci/settings/deployment.py:144-166`
+
+Operator-level deployment configuration. Driven by `pydantic-settings`:
+environment variables prefixed `GHSCI_` with `__` for nested keys.
+
+> Example: `GHSCI_STORAGE__DATA_DIR=/var/lib/ghsci` sets
+> `DeploymentConfig.storage.data_dir`.
+
+### 4.1 `DeploymentConfig` top-level
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `storage` | `StorageSettings` | `StorageSettings()` | Backend choice, data directories, uploads sandbox. §4.2 |
+| `executor` | `ExecutorSettings` | `ExecutorSettings()` | Worker concurrency, orphan reconciliation. §4.3 |
+| `server` | `ServerSettings` | `ServerSettings()` | HTTP host/port, timeouts. §4.4 |
+| `cors` | `CorsSettings` | `CorsSettings()` | CORS allowed origins, credentials. §4.5 |
+| `lineage` | `LineageSettings` | `LineageSettings()` | OpenLineage emission. §4.6 |
+| `geocoding` | `GeocodingSettings` | `GeocodingSettings()` | Nominatim client for `region.kind="place"`. §4.7 |
+
+### 4.2 `StorageSettings`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `backend` | `Literal["duckdb"]` | `"duckdb"` | Backend type. Only DuckDB supported in v1; PostgreSQL/PostGIS is a forward constraint via the repository ports. |
+| `data_dir` | `Path` | `Path("data")` | Root data directory. |
+| `global_db_path` | `Path` | `Path("data/global.duckdb")` | Path to the global orchestration DuckDB. Derived as `data_dir/global.duckdb` unless set explicitly. |
+| `project_db_dir` | `Path` | `Path("data/projects")` | Directory holding per-project DuckDB files. Derived as `data_dir/projects` unless set explicitly. |
+| `uploads_dir` | `Path \| None` | `None` | **Sandbox root** for client-supplied file paths (population, OSM, and file-based regions). When set, the resolver rejects paths outside this root, symlinks leaving the root, and files exceeding `uploads_max_size_bytes`. File-based regions additionally accept only single-file vector formats (`.gpkg`, `.geojson`, `.json`, `.fgb`) in uploads mode. When `None`, no restriction — full filesystem access. **Production deployments MUST set this** unless `allow_unrestricted_uploads=True`. |
+| `uploads_max_size_bytes` | `int` | `1_073_741_824` (1 GiB) | Per-file size cap when `uploads_dir` is set. |
+| `allow_unrestricted_uploads` | `bool` | `False` | Explicit operator opt-in to "no source-path sandbox". The factory `create_app_from_deployment` refuses to start unless either `uploads_dir` is set or this is `True`. Dev-only. |
+
+### 4.3 `ExecutorSettings`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `cpu_workers` | `int` | `max(1, (os.cpu_count() or 2) - 1)` | Worker thread count. |
+| `io_concurrency` | `int` | `16` | Max concurrent I/O operations. |
+| `apply_concurrency_per_project` | `int` | `1` | Parallel applies per project. Defaults to 1 for single-tenant safety. |
+| `reconcile_orphaned_at_startup` | `bool` | `True` | Run orphan reconciliation pass during app construction. **Set `False`** for multi-worker uvicorn deployments to avoid split-brain. |
+
+### 4.4 `ServerSettings`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `host` | `str` | `"0.0.0.0"` | Bind address. |
+| `port` | `int` | `8000` | HTTP listen port. |
+| `timeout_keep_alive_s` | `int` | `2` | TCP keep-alive timeout. |
+| `timeout_graceful_shutdown_s` | `int` | `10` | Graceful shutdown timeout. |
+| `request_timeout_default_s` | `int` | `30` | Default per-request timeout. |
+| `body_size_limit_mb` | `int` | `10` | Request body size cap. |
+
+### 4.5 `CorsSettings`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `allow_origins` | `list[str]` | `["*"]` | Allowed CORS origins. **Tighten in production.** |
+| `allow_credentials` | `bool` | `False` | Whether to allow credentials in cross-origin requests. |
+| `max_age_s` | `int` | `86400` | CORS preflight cache max-age (24 h). |
+
+### 4.6 `LineageSettings`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `transport` | `Literal["file", "http"]` | `"file"` | Where OpenLineage events go. |
+| `file_path` | `Path \| None` | `Path("logs/openlineage")` | Lineage log path (file transport). |
+| `endpoint_url` | `AnyUrl \| None` | `None` | OpenLineage HTTP endpoint (http transport). |
+| `emit_per_task` | `bool` | `False` | When `True`, emit one event per task; `False` emits run-level only (default). Per `12_ORCHESTRATION.md`. |
+
+### 4.7 `GeocodingSettings`
+
+Nominatim client for `RegionLoader`'s `kind="place"` mode. Defaults keep an
+out-of-the-box deployment compliant with Nominatim's usage policy.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `provider` | `Literal["nominatim"]` | `"nominatim"` | Geocoding backend. |
+| `endpoint` | `str` | `"https://nominatim.openstreetmap.org"` | Nominatim base URL (override for a self-hosted instance). |
+| `user_agent` | `str` | `"ghsci-global-indicators/2 (+…)"` | Descriptive UA (ToS requires non-empty; add a contact for production). |
+| `timeout_s` | `int` | `30` | Per-request timeout. |
+| `max_results` | `int` | `10` | Max candidate results. |
+| `min_interval_s` | `float` | `1.0` | Min seconds between requests (public-endpoint cap is 1 req/s). |
+| `max_retries` | `int` | `3` | Retries with backoff on 429 / 503 / 5xx. |
+
+> `log`, `cache`, `ui`, and `auth` sections are intentionally absent in v1 — they
+> are re-introduced when actually wired (e.g. `auth` in v2). v1 `DeploymentConfig`
+> ships only the sections it consumes.
+
+---
+
+## 5. Loader parameter models
+
+All loader params share these conventions:
+- `extra="forbid"`, `frozen=True`.
+- Passed in via `SourceSelection.params` (for ingestion loaders) or via the
+  `*_overrides` dicts on `ProjectSources` (for derive-only loaders).
+- Validated at apply-time. Errors surface as RFC 9457 problem responses on the
+  API.
+
+### 5.1 `RegionLoaderParams`
+
+`src/ghsci/loaders/builtins/region.py:106-211`
+
+Defines the **project's analysis region** as one feature row of type `region`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `kind` | `str` | `"bounds"` | `"bounds"`, `"file"`, `"place"`, `"wkt"`, or `"geojson"`. Selects which source field is required. |
+| `bbox` | `tuple[float,float,float,float] \| None` | `None` | `(lon_min, lat_min, lon_max, lat_max)` in `crs`. Required when `kind="bounds"`. |
+| `crs` | `str` | `"EPSG:4326"` | v1 stores all geometry as EPSG:4326. Non-4326 bbox rejected; file-based regions auto-reprojected. |
+| `region_file` | `ghsci.roi.FileSpec \| None` | `None` | Required when `kind="file"`. |
+| `region_place` | `ghsci.roi.PlaceSpec \| None` | `None` | Required when `kind="place"`. |
+| `region_wkt` | `ghsci.roi.WKTSpec \| None` | `None` | Required when `kind="wkt"`. Inline WKT with optional `crs`; defaults to EPSG:4326 and reprojects to storage CRS. |
+| `region_geojson` | `ghsci.roi.GeoJSONSpec \| None` | `None` | Required when `kind="geojson"`. GeoJSON geometry, Feature, or FeatureCollection interpreted as EPSG:4326 per RFC 7946. |
+| `feature_type_id` | `str` | required | Pre-registered `feature_type.id` for `region`. |
+| `source_record_ref` | `str` | `"project_region"` | Stable upstream key. v1 single-region projects keep the default. |
+
+**`ghsci.roi.FileSpec`**
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `path` | `str` | required | Path to GeoJSON/GPKG/SHP. |
+| `layer` | `str \| None` | `None` | Layer name. |
+| `where` | `str \| None` | `None` | Pandas-style attribute filter. To reproduce legacy urban-intersection, point `path` at the urban-centre polygon and filter to it here. |
+| `source_crs` | `str` | `"EPSG:4326"` | CRS used only when the file carries no CRS metadata; embedded file CRS metadata wins. The resolver fills this from `RegionFromFile.source_crs`, then `ProjectConfig.default_source_crs`, then EPSG:4326. |
+
+### 5.2 `RasterGridLoaderParams`
+
+`src/ghsci/loaders/builtins/raster_grid.py:60-303`
+
+Vectorises a raster (typically population) into `grid_cell` features and emits
+one observation per cell.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `source_path` | `str` | required | Path to a rasterio-readable raster. Single file (no mosaicking). |
+| `feature_type_id` | `str` | required | Pre-registered `feature_type.id` for `grid_cell`. |
+| `region_record_ref` | `str` | `"project_region"` | Upstream RegionLoader feature whose polygon clips the raster. |
+| `band` | `int` | `1` | 1-indexed band. |
+| `attribute_key` | `str` | `"raster_value"` | Observation `attribute_key`. Use `"population_total"` for GHS-POP, `"elevation_m"` for DEMs, etc. |
+| `unit` | `str` | `"raster_unit"` | Observation `unit`. |
+| `nodata` | `float \| None` | `None` | Override raster's embedded NoData. `None` honours metadata. NoData pixels emit no row. |
+| `pixel_inclusion` | `Literal["intersect","centroid"]` | `"intersect"` | `"intersect"`: every pixel whose geometry touches the region (modern). `"centroid"`: only pixels whose centroid is inside (legacy v0 convention; faster). |
+| `min_intersection_pct` | `float \| None` | `None` | Drop pixels whose region-intersection coverage < this fraction (0–1). Legacy v0 uses `0.1` (10 %). Each emitted cell carries `attributes_json.area_intersection_pct`. |
+| `min_value_threshold` | `float \| None` | `None` | Drop pixels whose value (after optional rounding) is below threshold. Legacy GHS-POP parity: `1.0`. |
+| `round_value` | `bool` | `False` | When `True`, emit `round(raw)` as value. Legacy parity: `True`. |
+| `grid_method` | `Literal["raster_pixels","metric_regular","raster_pixels_in_target_crs"]` | `"raster_pixels"` | Grid construction strategy. See table below. |
+| `grid_size_m` | `float \| None` | `None` | Fishnet cell size in metres. Required when `grid_method="metric_regular"`. Legacy: `100.0`. |
+| `grid_crs` | `str \| None` | `None` | Metric CRS for fishnet (`metric_regular`) or reprojection target (`raster_pixels_in_target_crs`). Falls back to `ProjectConfig.metric_crs`. Should be equal-area (e.g. `"EPSG:5635"` for Europe). |
+| `resampling_method` | `Literal["nearest","average","bilinear","cubic","sum","med","mode"]` | `"nearest"` | `rasterio.warp.Resampling` algorithm. Only meaningful for `grid_method="raster_pixels_in_target_crs"`. |
+| `validate_as_cog` | `bool` | `True` | Run `rio-cogeo` COG-validation before reading. Set `False` for dev workflows with plain GeoTIFFs. |
+
+**`grid_method` comparison:**
+
+| Method | What it does | Use when |
+|---|---|---|
+| `"raster_pixels"` | One `grid_cell` per raster pixel in the raster's native CRS (typically Mollweide for GHS-POP) | Default / modern v2. Fastest. |
+| `"metric_regular"` | Tessellate a fishnet in `grid_crs` at `grid_size_m`; area-weight pixels into cells | Legacy v0 parity; balanced parity profile across pop + intersection indicators |
+| `"raster_pixels_in_target_crs"` | Reproject raster to `grid_crs` with `resampling_method`, then vectorise pixels | True legacy mode. Best for intersection-density parity; degrades pop_walkability |
+
+### 5.3 `GridLoaderParams`
+
+`src/ghsci/loaders/builtins/grid.py:50-145`
+
+Synthetic tessellation for non-raster grid cases (testing, custom analysis).
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `cell_size_deg` | `float \| None` | `None` | Cell edge in degrees (degree mode). Mutually exclusive with `cell_size_m`. |
+| `cell_size_m` | `float \| None` | `None` | Cell edge in metres (metric mode). Requires `metric_crs`. Legacy default: `100.0`. |
+| `metric_crs` | `str \| None` | `None` | Metric CRS for tessellation. Cells built in this CRS, then reprojected to EPSG:4326. |
+| `feature_type_id` | `str` | required | `feature_type.id` for `grid_cell`. |
+| `region_record_ref` | `str` | `"project_region"` | Upstream region. |
+| `source_record_ref_prefix` | `str` | `"cell"` | Stable record-ref prefix; indices appended (`cell_0_0`, …). |
+| `min_intersection_pct` | `float \| None` | `None` | Drop cells with < this region-coverage fraction. Legacy v0 uses `0.1`. |
+
+**Validator:** exactly one of `cell_size_deg` / `cell_size_m` must be set.
+
+### 5.4 `NetworkLoaderParams`
+
+`src/ghsci/loaders/builtins/network.py:141-334`
+
+Builds the pedestrian network as one `network` sentinel feature with edge
+geometries stored in `attributes_json`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `feature_type_id` | `str` | required | `feature_type.id` for `network`. |
+| `region_record_ref` | `str` | `"project_region"` | Upstream region (bbox bounds the extraction). |
+| `network_type` | `str` | `"walking"` | pyrosm filter: `"walking"`, `"driving"`, `"cycling"`, `"walking+cycling"`, `"all"`. v1 pedestrian-centric → `"walking"`. |
+| `pbf_reader` | `Literal["pyrosm","overpass"]` | `"pyrosm"` | `"pyrosm"`: offline reproducible from local PBF (recommended). `"overpass"`: legacy v0 path using Overpass API with `osmnx.graph_from_polygon`. |
+| `overpass_date` | `str \| None` | `None` | ISO-8601 snapshot timestamp; only used when `pbf_reader="overpass"`. Legacy Las Palmas: `"2023-02-21T00:00:00Z"`. |
+| `overpass_walk_filter` | `str \| None` | `None` | Custom Overpass-QL filter. `None` uses the Boeing & Higgs 2022 walk regex. |
+| `region_buffer_m` | `float \| None` | `None` | Buffer applied to the region polygon before fetching the network. Legacy v0: `1600.0`. Pair with `SamplePointLoaderParams.clip_to_grid_cells=True`. |
+| `network_walk_excludes` | `list[str] \| None` | `None` | Override pyrosm's default walking exclude list. |
+| `retain_all` | `bool` | `False` | `False`: keep largest weakly-connected component (legacy default). `True`: keep every island. |
+| `intersection_tolerance_m` | `float \| None` | `10.0` | Pass to `osmnx.consolidate_intersections(tolerance)`. Set `None` to skip consolidation entirely. |
+| `connection_threshold` | `int \| None` | `None` | Drop weakly-connected components below this node count. |
+| `target_crs` | `str` | `"EPSG:3857"` | Metric CRS for `project_graph`. Override for high-latitude regions (use local UTM). |
+| `apply_osmnx_simplify` | `bool` | `False` | Run `osmnx.simplify_graph` before consolidate/project. Collapses degree-2 chain nodes. |
+
+### 5.5 `OsmLoaderParams`
+
+`src/ghsci/loaders/builtins/osm.py:173-232`
+
+Ingests an OSM PBF (local file or auto-fetched from extract mirror).
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `source_path` | `str \| None` | `None` | Local `*.osm.pbf` path. Takes precedence over auto-fetch. |
+| `tags_filter` | `dict[str,Any] \| None` | `None` | Tag-filter passed to QuackOSM at standardise time. Lets you avoid persisting OSM objects you don't need (e.g. `{"amenity": True, "highway": True}`). `None` keeps everything. |
+| `keep_all_tags` | `bool` | `True` | When `tags_filter` is set, controls whether QuackOSM keeps **other** tags on matched objects (`True`) or drops them (`False`). |
+| `aoi_bbox` | `tuple[float,float,float,float] \| None` | `None` | EPSG:4326 bbox to clip the PBF (standardise) or pick the smallest containing extract (auto-fetch). Usually wired by the resolver from `RegionLoader.params.bbox`. |
+| `osm_extract_source` | `str` | `"any"` | Auto-fetch provider. Field type is plain `str`; QuackOSM accepts `"any"`, `"Geofabrik"`, `"BBBike"`, `"OSMfr"` by convention but no Pydantic `Literal` constraint is applied. `"Geofabrik"` recommended for reproducibility. |
+| `fetch_timeout_seconds` | `float` | `600.0` | HTTP timeout for auto-fetch PBF download. |
+| `sidecar_timeout_seconds` | `float` | `30.0` | HTTP timeout for `.md5` sidecar GET/HEAD. |
+
+### 5.6 `GtfsLoaderParams`
+
+`src/ghsci/loaders/builtins/gtfs.py:64-138`
+
+Parses one or more GTFS feeds into `pt_stop` features with headway observations.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `feature_type_id` | `str` | required | `feature_type.id` for `pt_stop`. |
+| `region_record_ref` | `str` | `"project_region"` | Upstream region. |
+| `feed_paths` | `list[str]` | required (≥1) | One or more GTFS `.zip` paths. Multi-feed regions merge at feature level via `stop_id` namespacing. |
+| `representative_date` | `str` | required | `YYYYMMDD` date used for headway computation. Loader fails loud if the feed doesn't run on that date. |
+| `time_window` | `TCQSMTimeWindow` | `"weekday_am_peak"` | TCQSM time-of-day bucket (default = legacy paper's weekday AM peak 07:00–10:00). |
+| `threshold_class` | `NACTOFrequencyClass` | `"frequent_20"` | NACTO frequency-class threshold. Stops with `headway_min ≤ class` pass. Use `"frequent_30"` for Boeing & Higgs (2022) v0 parity. |
+| `route_types` | `list[RouteType] \| None` | `None` | GTFS route_type filter (codes 0/1/2/3/4/5/6/7/11/12). `None` keeps all. |
+| `agency_ids` | `list[str] \| None` | `None` | Agency-id filter. |
+| `interpolate_stop_times` | `bool` | `False` | Fill nulls in `arrival_time` / `departure_time` via gtfs-kit interpolation. Opt-in for older feeds. |
+| `legacy_no_direction_split` | `bool` | `False` | Skip per-direction split + min-across-directions aggregation. Restores bit-exact GHSCI v0 paper parity (which under-reported headway on bidirectional rail). |
+| `source_record_ref_prefix` | `str` | `"pt_stop"` | Record-ref prefix. |
+
+### 5.7 `AccessibilityLoaderParams`
+
+`src/ghsci/loaders/builtins/accessibility.py:177-326`
+
+Derive-only loader that computes nearest-POI distances and density observations
+per sample point. Configurable via `ProjectSources.accessibility_overrides`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `accessibility_distance_m` | `float` | `1500.0` | Max search radius for nearest-POI queries (validator `_positive` enforces > 0). Default 1500 m gives headroom around the indicator-side 500 m threshold. **Note:** legacy v0 uses 500 m here (the same value as the indicator threshold), not 1500 m. |
+| `poi_crs` | `str` | required | CRS of upstream `PoiLoader` features. v1: `"EPSG:4326"`. |
+| `open_space_crs` | `str` | required | CRS of upstream `OpenSpaceLoader` features. v1: `"EPSG:4326"`. |
+| `gtfs_crs` | `str` | required | CRS of upstream `GtfsLoader` features. v1: `"EPSG:4326"`. |
+| `grid_cells_crs` | `str \| None` | `None` | CRS of upstream `GridLoader`/`RasterGridLoader` cells. Required when density emission is active (`target_year` set). |
+| `density_buffer_m` | `float` | `1000.0` | Network-buffer radius for population + intersection density (validator `_density_buffer_positive` enforces finite > 0). Legacy / Higgs et al. 2019: 1000 m. |
+| `target_year` | `int \| None` | `None` | Year suffix to construct `population_total_<year>` attribute key. `None` skips density emission. |
+| `pop_attribute_key` | `str \| None` | `None` | Override for the population observation attribute_key the density path reads. `None` falls back to `f"population_total_{target_year}"`. Resolver passes `raster_grid_params["attribute_key"]` so density stays consistent with whatever `RasterGridLoader` wrote. |
+| `intersection_count_tolerance_m` | `float \| None` | `None` | `None` (modern v2): count `degree >= 3` in the post-projection graph. `<positive float>` (legacy v0): cluster via `osmnx.consolidate_intersections(tolerance=...)`. On Las Palmas these differ ~60% before any other knob. |
+| `density_formula` | `Literal["network_buffer_sum","unique_cell_mean"]` | `"network_buffer_sum"` | `"network_buffer_sum"` (modern): Σ(reachable_attribute) / (π · buffer_km²). `"unique_cell_mean"` (legacy v0): mean of unique reached cells' pre-computed densities. ~55% divergence on Las Palmas. |
+
+### 5.8 `PoiLoaderParams`
+
+`src/ghsci/loaders/builtins/poi.py:127-160`
+
+Extracts points-of-interest from OSM using the WHO destinations taxonomy.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `feature_type_id` | `str` | required | `feature_type.id` for `poi`. |
+| `region_record_ref` | `str` | `"project_region"` | Upstream region. |
+| `who_destinations_path` | `str \| None` | `None` | Override packaged Layer 2 destination YAML. Rarely used. |
+| `layer2_overlay_path` | `str \| None` | `None` | Operator overlay YAML appended to packaged Layer 2. Same kind-id → replaces; new id → extends. |
+| `id_presets_dir` | `str \| None` | `None` | Path to vendored `openstreetmap/id-tagging-schema` release. Required only if any rule uses `select_preset`. |
+| `source_record_ref_prefix` | `str` | `"poi"` | Record-ref prefix. OSM element type+id appended (`poi_node_12345`). |
+
+### 5.9 `SamplePointLoaderParams`
+
+`src/ghsci/loaders/builtins/sample_point.py:73-140`
+
+Generates regularly-spaced sample points along the network edges.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `feature_type_id` | `str` | required | `feature_type.id` for `sample_point`. |
+| `region_record_ref` | `str` | `"project_region"` | Upstream region. |
+| `interval_m` | `float` | `30.0` | Spacing along each network edge. Legacy / Higgs et al. 2019: 30 m. |
+| `grid_crs` | `str` | required | CRS of upstream grid_cell features. **No default** — must be set explicitly. v1: `"EPSG:4326"`. |
+| `source_record_ref_prefix` | `str` | `"sp"` | Record-ref prefix. |
+| `clip_to_grid_cells` | `bool` | `False` | When `True`, drop sample points that don't fall inside any upstream `grid_cell`. **Required for legacy parity** when `NetworkLoader.region_buffer_m` is set — without clipping, suburban points along buffered edges corrupt within-city z-scores. |
+
+### 5.10 `OpenSpaceLoaderParams`
+
+`src/ghsci/loaders/builtins/open_space.py:223-253`
+
+Extracts public open-space polygons from OSM.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `feature_type_id` | `str` | required | `feature_type.id` for `open_space`. |
+| `region_record_ref` | `str` | `"project_region"` | Upstream region. |
+| `base_taxonomy` | `str` | `"v2"` | `"v2"` (recommended) loads `data/who_open_space_v2.yaml`; `"legacy_v0"` loads `data/who_open_space_legacy.yaml` for bit-exact GHSCI v0 replication. |
+| `overlay_path` | `str \| None` | `None` | Operator overlay YAML. Same-id kinds replace base entries; new ids extend. |
+| `source_record_ref_prefix` | `str` | `"open_space"` | Record-ref prefix. |
+
+---
+
+## 6. Indicator parameters
+
+Per `08_INDICATOR_AUTHORING.md`, the `@indicator` decorator accepts an optional
+`parameters_model: type[BaseModel]`. Kernels read params via the typed model.
+
+**v1 status:** No registered indicator in the M9/M10 catalog uses
+`parameters_model`. All 45 catalog slugs have their parameters hard-coded in
+the kernel registration (slug, name, description, inputs, output). Family-1
+soft-threshold kernels still use the deprecated `params` constants at module
+scope.
+
+Future indicators (Family 6, user-defined composites) will adopt
+`parameters_model` and surface knobs through this reference.
+
+---
+
+## 7. API and pagination configuration
+
+### `PageEnvelope[T]`
+
+`src/ghsci/api/pagination.py:57-71`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `items` | `list[T]` | required | Page items. |
+| `next_page_token` | `str \| None` | `None` | Opaque cursor: base64url-encoded JSON dict prefixed `v1.`. Pass back as `?page_token=` to fetch the next page. |
+| `total_estimate` | `int \| None` | `None` | Optional total count hint. Frontends must treat as estimate, not contract. |
+
+Other API knobs (Idempotency TTL, body size, rate limits) live in
+`DeploymentConfig` — see §4.
+
+---
+
+## 8. Environment-variable mapping
+
+`DeploymentConfig` uses `pydantic-settings` with prefix `GHSCI_` and nested
+delimiter `__`. Examples:
+
+| Env var | Sets |
+|---|---|
+| `GHSCI_STORAGE__BACKEND` | `storage.backend` |
+| `GHSCI_STORAGE__DATA_DIR` | `storage.data_dir` |
+| `GHSCI_STORAGE__GLOBAL_DB_PATH` | `storage.global_db_path` |
+| `GHSCI_STORAGE__UPLOADS_DIR` | `storage.uploads_dir` |
+| `GHSCI_EXECUTOR__CPU_WORKERS` | `executor.cpu_workers` |
+| `GHSCI_SERVER__HOST` | `server.host` |
+| `GHSCI_SERVER__PORT` | `server.port` |
+| `GHSCI_CORS__ALLOW_ORIGINS` | `cors.allow_origins` (comma-separated list) |
+| `GHSCI_LINEAGE__TRANSPORT` | `lineage.transport` |
+| `GHSCI_LINEAGE__EMIT_PER_TASK` | `lineage.emit_per_task` |
+| `GHSCI_LOG__LEVEL` | `log.level` |
+| `GHSCI_CACHE__IDEMPOTENCY_TTL_S` | `cache.idempotency_ttl_s` |
+| `GHSCI_AUTH__PROVIDER` | `auth.provider` |
+
+A `.env` file at the working directory is loaded automatically.
+
+`ProjectConfig` is **never** populated from env vars; it is loaded from
+YAML/JSON or the API.
+
+---
+
+## 9. End-to-end YAML example
+
+A complete project YAML demonstrating every commonly-used knob, including
+legacy-v0 parity overrides:
+
+```yaml
+name: "Las Palmas — legacy parity"
+codename: "es-las-palmas-legacy"
+description: "Bit-exact replication of Boeing & Higgs (2022) for Las Palmas."
+
+region:
+  kind: "file"
+  path: "/data/regions/las_palmas_admin.gpkg"
+  layer: "admin_l4"
+  where: "name == 'Las Palmas de Gran Canaria'"
+
+metric_crs:
+  id: "EPSG:5635"           # ETRS89-extended / LAEA Europe (equal-area)
+
+target_year: 2023
+country:
+  code: "ES"
+
+documentation:
+  authors: ["Rossano Schifanella"]
+  contact_email: "rossano.schifanella@isi.it"
+
+timezone: "Atlantic/Canary"
+
+sources:
+  population:
+    loader: "RasterGridLoader"
+    preset: "ghs_pop_2020_100m"
+    params:
+      attribute_key: "population_total"
+      pixel_inclusion: "centroid"
+      round_value: true
+      min_value_threshold: 1.0
+      grid_method: "metric_regular"
+      grid_size_m: 100.0
+      grid_crs: "EPSG:5635"
+
+  osm:
+    loader: "OsmLoader"
+    preset: "geofabrik_canary_islands_2023_02"
+    params:
+      osm_extract_source: "Geofabrik"
+
+  gtfs:
+    - loader: "GtfsLoader"
+      preset: "guaguas_lp_2023"
+      params:
+        representative_date: "20230315"
+        time_window: "weekday_am_peak"
+        threshold_class: "frequent_30"
+
+  network_overrides:
+    region_buffer_m: 1600.0
+    pbf_reader: "pyrosm"
+    intersection_tolerance_m: 10.0
+    target_crs: "EPSG:3857"
+
+  sample_points_overrides:
+    interval_m: 30.0
+    grid_crs: "EPSG:4326"
+    clip_to_grid_cells: true
+
+  accessibility_overrides:
+    accessibility_distance_m: 1500.0
+    density_buffer_m: 1000.0
+    density_formula: "unique_cell_mean"
+    intersection_count_tolerance_m: 10.0
+    poi_crs: "EPSG:4326"
+    open_space_crs: "EPSG:4326"
+    gtfs_crs: "EPSG:4326"
+    grid_cells_crs: "EPSG:4326"
+```
+
+The matching deployment env (`.env`):
+
+```bash
+GHSCI_STORAGE__DATA_DIR=/var/lib/ghsci
+GHSCI_STORAGE__UPLOADS_DIR=/var/lib/ghsci/uploads
+GHSCI_EXECUTOR__RECONCILE_ORPHANED_AT_STARTUP=true
+GHSCI_SERVER__HOST=127.0.0.1
+GHSCI_SERVER__PORT=8000
+GHSCI_CORS__ALLOW_ORIGINS=https://ghsci.example.org
+GHSCI_LINEAGE__TRANSPORT=file
+GHSCI_LINEAGE__FILE_PATH=/var/log/ghsci/openlineage
+GHSCI_LOG__LEVEL=INFO
+GHSCI_LOG__FORMAT=json
+```
+
+---
+
+**Last updated:** 2026-05-13 (post commit `796ebea`).
+**Maintained by:** keep in sync with `src/ghsci/settings/*.py` and
+`src/ghsci/loaders/builtins/*.py`. When a Pydantic field is added or its
+default changes, update this document in the same PR.

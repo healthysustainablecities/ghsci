@@ -16,7 +16,6 @@ def test_defaults_are_self_consistent() -> None:
     assert cfg.storage.backend == "duckdb"
     assert cfg.lineage.emit_per_task is False  # off by default in v1
     assert cfg.executor.apply_concurrency_per_project == 1
-    assert cfg.cache.idempotency_ttl_s == 86_400
 
 
 @pytest.mark.unit

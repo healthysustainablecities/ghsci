@@ -8,7 +8,7 @@ The single most important architectural distinction in configuration is:
 
 | Layer | Owns | Who can change it | Where it lives |
 |---|---|---|---|
-| **A. App-dependent** (not user-dependent) | The catalog of *what the app can do*: registered indicators, loaders, reports, materializers; supported languages and their fonts; standard CRS definitions; reference benchmark datasets shipped with the platform; default loader-config assets (e.g. default `osm_destination_definitions.csv`); default indicator parameters. Also the deployment knobs: storage backend, worker pool sizes, OpenLineage transport, identity provider hooks (v2). | The operator (deployment knobs) or the engineering team (app catalog ships with each release). | (a) Environment variables / a small `deployment.yml` for deployment knobs. (b) Code + bundled assets for the app catalog. Exposed read-only to clients via `GET /api/v1/catalog/*` endpoints. |
+| **A. App-dependent** (not user-dependent) | The catalog of *what the app can do*: registered indicators, loaders, reports, materializers; supported languages and their fonts; standard CRS definitions; reference benchmark datasets shipped with the platform; default loader-config assets (e.g. default `osm_destination_definitions.csv`); default indicator parameters. Also the deployment knobs: storage backend, worker pool sizes, OpenLineage transport. | The operator (deployment knobs) or the engineering team (app catalog ships with each release). | (a) `GHSCI_*` environment variables for deployment knobs. (b) Code + bundled assets for the app catalog. Exposed read-only to clients via `GET /api/v1/catalog/*` endpoints. |
 | **B. Project/user-dependent** | The user's intent for *this* project: region definition, source selections, indicator selections, scenarios, custom aggregations, custom destinations, project documentation, report selections, project-specific data files (policy review xlsx, GTFS feeds, custom intersection data), and project-level overrides of indicator parameters where the app default is wrong for this project. | The user (via web form, YAML, or API). | A typed `ProjectConfig` Pydantic model, snapshotted to `project_config_snapshot.config_json` per `06_CANONICAL_DATA_MODEL.md`. |
 
 **This distinction is load-bearing.** A user editing their project never needs to know whether a value is a deployment knob or an app-catalog default — they see only their project intent. But the architecture must keep the layers separate so that:
@@ -23,7 +23,7 @@ The legacy GHSCI mixes these. A legacy region YAML carries indicator catalog met
 
 ### Layer A in detail
 
-- **A1 — Deployment config (`DeploymentConfig`).** Pydantic settings model. Read once at process start from environment variables and an optional `deployment.yml`. Per `16_SECURITY_AND_DEPLOYMENT.md`. Operator- changeable; users never see it.
+- **A1 — Deployment config (`DeploymentConfig`).** `pydantic-settings` model. Read once at process start from `GHSCI_*` environment variables. Per `16_SECURITY_AND_DEPLOYMENT.md`. Operator-changeable; users never see it.
 - **A2 — App catalog.** Ships with the app codebase + bundled assets. Includes registered indicators / loaders / reports / materializers (synced from Python decorators per `09_INDICATOR_LIFECYCLE.md`); supported languages with font requirements (`13_REPORTS.md`, `18_FRONTEND_ARCHITECTURE.md`); standard CRS lookups; reference benchmark datasets (25-city p25/p50/p75; walkability z-score mean/sd — shipped as `data_source` rows with `integration_role='reference_benchmark'`); default loader-config assets (default OSM destination tag rules, default open-space SQL fragments) under `src/ghsci/loaders/defaults/`; default indicator parameter values (declared in `@indicator` `parameters` JSON Schemas); closed enum vocabularies (relationship kinds, value types, computation kinds, quality flags). Exposed to clients via the catalog API surface (see "App catalog API endpoints" below).
 
 #### Deployment config schema (Layer A1)
@@ -34,14 +34,18 @@ DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
 
   storage: StorageSettings
     backend                          Literal["duckdb"]   = "duckdb"  # postgres in v2
-    data_dir                         Path                = "data"
-    global_db_path                   Path                = "data/global.duckdb"
-    project_db_dir                   Path                = "data/projects"  # one .duckdb per project
+    data_dir                         Path                = "data"    # single storage root
+    global_db_path                   Path                = "data/global.duckdb"   # derives from data_dir if unset
+    project_db_dir                   Path                = "data/projects"        # derives from data_dir if unset
+    uploads_dir                      Path | None         = None      # upload sandbox; required for prod
+    uploads_max_size_bytes           int                 = 1073741824 # 1 GiB cap per upload
+    allow_unrestricted_uploads       bool                = False     # explicit opt-out of the sandbox (dev only)
 
   executor: ExecutorSettings
     cpu_workers                      int                 = max(1, cpu_count - 1)
     io_concurrency                   int                 = 16
     apply_concurrency_per_project    int                 = 1   # v1: one apply at a time per project
+    reconcile_orphaned_at_startup    bool                = True # stale-row reconciliation on boot
 
   server: ServerSettings
     host                             str                 = "0.0.0.0"
@@ -69,26 +73,19 @@ DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
                                                                   # Run-level events always
                                                                   # emit regardless.
 
-  log: LogSettings
-    level                            Literal["DEBUG","INFO","WARNING","ERROR"] = "INFO"
-    format                           Literal["json", "text"] = "json"
-    audit_log_path                   Path | None         = "logs/audit.jsonl"
-
-  cache: CacheSettings
-    tile_ttl_s                       int                 = 3600
-    idempotency_ttl_s                int                 = 86400   # 24h per 17_API_DESIGN.md
-
-  ui: UiSettings
-    default_project_codename         str | None          = None    # initial selection in the web UI
-    default_timezone                 IANATimezone        = "UTC"   # presentation; project may override
-
-  auth: AuthSettings                 # v2; v1 reserves the surface
-    provider                         Literal["none","oidc","api_key"] = "none"
-    issuer_url                       AnyUrl | None       = None
-    audience                         str | None          = None
+  geocoding: GeocodingSettings       # RegionLoader kind="place" (Nominatim)
+    provider                         Literal["nominatim"] = "nominatim"
+    endpoint                         str                 = "https://nominatim.openstreetmap.org"
+    user_agent                       str                 = "ghsci-global-indicators/2 (+…)"  # ToS: descriptive, non-empty
+    timeout_s                        int                 = 30
+    max_results                      int                 = 10
+    min_interval_s                   float               = 1.0   # ToS: ≤1 req/s on the public endpoint
+    max_retries                      int                 = 3
 ```
 
-Loaded once at process start. Environment variables take precedence over `deployment.yml`; both are validated through the same Pydantic model.
+Loaded once at process start from environment variables (`pydantic-settings`).
+v1 ships only the sections it consumes; `log` / `cache` / `ui` / `auth` are
+re-introduced when actually wired (v2 auth, etc.).
 
 #### App catalog API endpoints (Layer A2)
 
@@ -156,7 +153,7 @@ When a project doesn't override a default, the catalog default is used. When a p
 
 | Sub-model | Implemented in | Notes |
 |---|---|---|
-| `name`, `codename`, `description`, `region`, `metric_crs`, `target_year`, `country`, `sources`, `documentation`, `policy_review_path`, `timezone` | **M1** | The fields needed to validate, snapshot, and apply (stub). |
+| `name`, `codename`, `description`, `region`, `metric_crs`, `default_source_crs`, `target_year`, `country`, `sources`, `documentation`, `policy_review_path`, `timezone` | **M1** | The fields needed to validate, snapshot, and apply (stub). `default_source_crs` is only a fallback for CRS-less source files; it is not a project CRS. |
 | `indicators: IndicatorSelection` | M5 + M8 | Lands alongside the `@indicator` registry and indicator catalog API. |
 | `reports: ReportSelection` (and `LanguageContext`, `ProjectImage`) | M12 | Lands with the `@report` decorator + multilingual rendering. |
 | `scenarios: list[ScenarioDeclaration]` | M14 | Lands with scenario CRUD + delta application. |
@@ -212,12 +209,21 @@ RegionDefinition  (tagged union; discriminator = "kind")
     path                              Path                         # geojson / shp / gpkg
     layer                             str | None                   = None
     where                             str | None                   = None  # SQL-style filter
-    # urban-centre intersection: via the urban_region source slot
-    # (-> RegionLoader.urban_clip), not a flag here.
+    # legacy urban-centre intersection: point `path` at the urban polygon
+    # with a `where` filter — the urban polygon IS the region.
 
   RegionFromPlace
     kind                              Literal["place"]             = "place"
     query                             str  # natural-language place query (Nominatim-resolvable)
+
+  RegionFromWKT
+    kind                              Literal["wkt"]               = "wkt"
+    wkt                               str
+    crs                               str                          = "EPSG:4326"
+
+  RegionFromGeoJSON
+    kind                              Literal["geojson"]           = "geojson"
+    geojson                           dict[str, Any]               # RFC 7946 / EPSG:4326
 
   RegionFromBounds
     kind                              Literal["bounds"]            = "bounds"
@@ -235,7 +241,6 @@ ProjectSources
 
   population            SourceSelection                            # required
   osm                   SourceSelection | None              = None
-  urban_region          SourceSelection | None              = None # supplemental, e.g. GHS-UCDB
   gtfs                  list[SourceSelection]               = []
   custom_data           list[SourceSelection]               = []
 ```
