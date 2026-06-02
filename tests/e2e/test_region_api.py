@@ -395,6 +395,33 @@ def test_region_preview_rejects_invalid_request_shapes(
 
 
 @pytest.mark.e2e
+def test_region_preview_custom_validator_error_is_400_not_500(
+    client: TestClient,
+) -> None:
+    # A custom Pydantic validator (bbox ordering) raises ValueError, which lands
+    # in the error's ``ctx``. The handler must drop that non-serializable object
+    # and still return a clean 400 — not a 500 from a JSON-encode failure.
+    resp = client.post(
+        "/api/v1/regions/preview",
+        json={"region": {"kind": "bounds", "bbox": [0.0, 0.0, 0.0, 0.0]}},
+    )
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "request_validation_failed"
+
+
+@pytest.mark.e2e
+def test_region_preview_unparseable_wkt_is_400_not_500(client: TestClient) -> None:
+    # Bad WKT raises a raw shapely GEOSException deep in resolve_roi; the roi layer
+    # must surface it as a ValueError so it becomes a clean region_resolution_failed.
+    resp = client.post(
+        "/api/v1/regions/preview",
+        json={"region": {"kind": "wkt", "wkt": "NOT WKT"}},
+    )
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "region_resolution_failed"
+
+
+@pytest.mark.e2e
 def test_region_preview_rejects_unreadable_file_as_region_resolution_error(
     client: TestClient, tmp_path: Path
 ) -> None:

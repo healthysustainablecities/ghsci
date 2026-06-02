@@ -167,9 +167,16 @@ class NominatimGeocoder:
                     self._backoff(attempt, resp.headers.get("retry-after"))
                     continue
                 # 4xx other than 429 — a client error that won't fix on retry.
+                hint = ""
+                if resp.status_code == 403:
+                    hint = (
+                        " — Nominatim blocks invalid/placeholder User-Agents; set "
+                        "GHSCI_GEOCODING__USER_AGENT to a real contact "
+                        "(not an example.org address)."
+                    )
                 raise GeocodingUnavailable(
                     f"Nominatim returned {resp.status_code} for {url}: "
-                    f"{resp.text[:200]!r}"
+                    f"{resp.text[:200]!r}{hint}"
                 )
         raise GeocodingUnavailable(
             f"Nominatim unreachable after {self._max_retries + 1} attempts "

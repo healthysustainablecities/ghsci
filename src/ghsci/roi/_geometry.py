@@ -249,9 +249,16 @@ def read_polygon_from_file_with_provenance(
 
 def geometry_from_wkt(wkt: str, crs: str = "EPSG:4326") -> Any:
     """Parse a WKT string to an EPSG:4326 polygon (reprojected from ``crs``)."""
+    import shapely.errors  # type: ignore[import-untyped]
     import shapely.wkt  # type: ignore[import-untyped]
 
-    geom = reproject_to_4326(shapely.wkt.loads(wkt), crs)
+    try:
+        parsed = shapely.wkt.loads(wkt)
+    except shapely.errors.ShapelyError as exc:
+        # Surface a parse failure as ValueError (the ROI/service error class) so it
+        # becomes a clean 400 — not a raw shapely GEOSException that would 500.
+        raise ValueError(f"ROI: could not parse WKT — {exc}") from exc
+    geom = reproject_to_4326(parsed, crs)
     geom = coerce_to_polygonal(geom, context="WKT geometry")
     validate_lonlat_bounds(geom, context="WKT geometry")
     return geom
@@ -260,10 +267,20 @@ def geometry_from_wkt(wkt: str, crs: str = "EPSG:4326") -> Any:
 def geometry_from_geojson(obj: dict[str, Any]) -> Any:
     """Build an EPSG:4326 polygon from a GeoJSON geometry / Feature /
     FeatureCollection (RFC 7946 coordinates are EPSG:4326)."""
+    import shapely.errors  # type: ignore[import-untyped]
+
+    def _shape(g: Any) -> Any:
+        # Surface a malformed geometry as ValueError (clean 400), never a raw
+        # shapely error that would 500.
+        try:
+            return shapely.geometry.shape(g)
+        except (shapely.errors.ShapelyError, TypeError, KeyError, ValueError) as exc:
+            raise ValueError(f"ROI: invalid GeoJSON geometry — {exc}") from exc
+
     obj_type = obj.get("type")
     if obj_type == "FeatureCollection":
         geoms = [
-            shapely.geometry.shape(f["geometry"])
+            _shape(f["geometry"])
             for f in obj.get("features", [])
             if f.get("geometry") is not None
         ]
@@ -276,9 +293,9 @@ def geometry_from_geojson(obj: dict[str, Any]) -> Any:
             # raise ValueError (not the AttributeError shapely.shape(None) gives)
             # so the failure class matches every other ROI validation path.
             raise ValueError("ROI: GeoJSON Feature has a null geometry.")
-        geom = shapely.geometry.shape(obj["geometry"])
+        geom = _shape(obj["geometry"])
     else:
-        geom = shapely.geometry.shape(obj)
+        geom = _shape(obj)
     geom = coerce_to_polygonal(geom, context="GeoJSON geometry")
     validate_lonlat_bounds(geom, context="GeoJSON geometry")
     return geom
