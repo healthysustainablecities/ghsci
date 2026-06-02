@@ -205,7 +205,10 @@ async def validation_handler(request: Request, exc: Exception) -> JSONResponse:
         code="request_validation_failed",
         title="Request validation failed",
         detail="The request body did not validate against the expected schema.",
-        context={"errors": exc.errors(include_url=False)},
+        # include_context=False drops the raw exception object that custom
+        # validators put in ``ctx`` (e.g. a ValueError) — it isn't JSON
+        # serializable and would otherwise 500. ``msg`` already carries the text.
+        context={"errors": exc.errors(include_url=False, include_context=False)},
     )
 
 
