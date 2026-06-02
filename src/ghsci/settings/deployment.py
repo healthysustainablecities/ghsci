@@ -16,7 +16,14 @@ import os
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import AnyUrl, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AnyUrl,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 
 class StorageSettings(BaseModel):
@@ -53,6 +60,20 @@ class StorageSettings(BaseModel):
     ``True`` only for development setups where the API process
     runs as a trusted local user and unsandboxed paths are
     intentional."""
+
+    @model_validator(mode="after")
+    def _derive_db_paths_from_data_dir(self) -> "StorageSettings":
+        """Make ``data_dir`` the single knob for storage location: derive
+        ``global_db_path`` / ``project_db_dir`` from it unless they were set
+        explicitly. Setting only ``GHSCI_STORAGE__DATA_DIR`` then relocates the
+        whole tree (otherwise the DB silently stays at ``data/`` regardless).
+        ``uploads_dir`` is intentionally NOT derived — it's a security gate that
+        must be chosen explicitly."""
+        if "global_db_path" not in self.model_fields_set:
+            self.global_db_path = self.data_dir / "global.duckdb"
+        if "project_db_dir" not in self.model_fields_set:
+            self.project_db_dir = self.data_dir / "projects"
+        return self
 
 
 class ExecutorSettings(BaseModel):

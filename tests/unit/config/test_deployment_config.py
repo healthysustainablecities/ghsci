@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from ghsci.settings import DeploymentConfig
+from ghsci.settings.deployment import StorageSettings
 
 
 @pytest.mark.unit
@@ -57,3 +60,24 @@ def test_geocoding_empty_user_agent_rejected(
     monkeypatch.setenv("GHSCI_GEOCODING__USER_AGENT", "   ")
     with pytest.raises(ValidationError, match="user_agent"):
         DeploymentConfig()
+
+
+@pytest.mark.unit
+def test_data_dir_derives_db_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Default layout is unchanged.
+    s = StorageSettings()
+    assert s.global_db_path == Path("data/global.duckdb")
+    assert s.project_db_dir == Path("data/projects")
+
+    # Setting only data_dir relocates the whole storage tree.
+    monkeypatch.setenv("GHSCI_STORAGE__DATA_DIR", "/var/lib/ghsci")
+    cfg = DeploymentConfig()
+    assert cfg.storage.global_db_path == Path("/var/lib/ghsci/global.duckdb")
+    assert cfg.storage.project_db_dir == Path("/var/lib/ghsci/projects")
+
+
+@pytest.mark.unit
+def test_explicit_db_path_overrides_data_dir_derivation() -> None:
+    s = StorageSettings(data_dir=Path("/foo"), global_db_path=Path("/bar/g.duckdb"))
+    assert s.global_db_path == Path("/bar/g.duckdb")  # explicit wins
+    assert s.project_db_dir == Path("/foo/projects")  # still derived from data_dir
