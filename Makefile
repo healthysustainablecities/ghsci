@@ -96,12 +96,18 @@ install-dev:
 
 # --- run / deploy (vertical-slice walking skeleton) -------------------------
 # Prereqs: an active venv (`pip install -e .`) and Node on PATH.
-# Both targets load .env, run the processes, and stop them together on Ctrl-C.
+# `dev`/`run` create .env from the template on first run, load it, ensure the
+# data dirs exist, run the processes, and stop them together on Ctrl-C.
+
+# First-run bootstrap: a local .env from the committed template.
+.env:
+	@cp .env.example .env && echo "Created .env from .env.example — edit as needed."
 
 # Fast dev inner loop: API (auto-reload) + Vite dev server (proxies /api). No
-# build, no reverse proxy needed — open the Vite URL it prints (http://localhost:5173).
-dev:
-	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
+# build needed — open the Vite URL it prints (http://localhost:5173).
+dev: .env
+	@set -a; . ./.env; set +a; \
+	mkdir -p "$${GHSCI_STORAGE__DATA_DIR:-./data}" "$${GHSCI_STORAGE__UPLOADS_DIR:-./data/uploads}"; \
 	trap 'kill 0' INT TERM EXIT; \
 	.venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --reload --host 127.0.0.1 --port 8000 & \
 	npm --prefix svelte run dev & \
@@ -109,8 +115,9 @@ dev:
 
 # Built single-origin run: API + SvelteKit node server (which proxies /api).
 # Run `cd svelte && npm run build` first, then open http://localhost:3000.
-run:
-	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
+run: .env
+	@set -a; . ./.env; set +a; \
+	mkdir -p "$${GHSCI_STORAGE__DATA_DIR:-./data}" "$${GHSCI_STORAGE__UPLOADS_DIR:-./data/uploads}"; \
 	trap 'kill 0' INT TERM EXIT; \
 	.venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --host 127.0.0.1 --port 8000 & \
 	node svelte/build & \

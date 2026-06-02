@@ -1,20 +1,16 @@
 """``DeploymentConfig`` — Layer A1 (operator-tunable knobs).
 
 Per ``docs/architecture/04_CONFIGURATION_MANAGEMENT.md``. Loaded once at
-process start. Environment variables (``GHSCI_*`` prefix, nested
-delimiter ``__``) take precedence over any ``deployment.yml`` the
-operator drops next to the binary.
-
-The full schema in the architecture doc covers every operator knob;
-this module ships the subset M1+ actually consumes (storage, server,
-cors, lineage, log, cache, ui). ``executor`` and ``auth`` are sketched
-as nested settings models so M6 (orchestration) and v2 (auth) can
-populate them without touching the public surface.
+process start from environment variables via ``pydantic-settings``:
+``GHSCI_<section>__<field>`` (prefix ``GHSCI_``, nested delimiter ``__``;
+e.g. ``GHSCI_STORAGE__DATA_DIR``). Ships only the sections v1 actually
+consumes: ``storage``, ``executor``, ``server``, ``cors``, ``lineage``,
+``geocoding``.
 """
 
 import os
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import (
     AnyUrl,
@@ -24,6 +20,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class StorageSettings(BaseModel):
@@ -127,21 +124,6 @@ class LineageSettings(BaseModel):
     emit_per_task: bool = False
 
 
-class LogSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
-    format: Literal["json", "text"] = "json"
-    audit_log_path: Path | None = Path("logs/audit.jsonl")
-
-
-class CacheSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    tile_ttl_s: int = 3600
-    idempotency_ttl_s: int = 86400
-
-
 class GeocodingSettings(BaseModel):
     """Operator knobs for ``RegionLoader``'s ``kind="place"`` mode.
 
@@ -186,70 +168,26 @@ class GeocodingSettings(BaseModel):
         return value
 
 
-class UiSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    default_project_codename: str | None = None
-    default_timezone: str = "UTC"
-
-
-class AuthSettings(BaseModel):
-    """v2 reservation; v1 leaves provider=none."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    provider: Literal["none", "oidc", "api_key"] = "none"
-    issuer_url: AnyUrl | None = None
-    audience: str | None = None
-
-
-def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
-    merged = dict(base)
-    for key, value in override.items():
-        if isinstance(value, dict) and isinstance(merged.get(key), dict):
-            merged[key] = _deep_merge(merged[key], value)
-        else:
-            merged[key] = value
-    return merged
-
-
-def _env_tree() -> dict[str, Any]:
-    prefix = "GHSCI_"
-    out: dict[str, Any] = {}
-    for key, value in os.environ.items():
-        if not key.upper().startswith(prefix):
-            continue
-        path = key[len(prefix) :].lower().split("__")
-        cursor = out
-        for part in path[:-1]:
-            nested = cursor.setdefault(part, {})
-            if not isinstance(nested, dict):
-                nested = {}
-                cursor[part] = nested
-            cursor = nested
-        cursor[path[-1]] = value
-    return out
-
-
-class DeploymentConfig(BaseModel):
+class DeploymentConfig(BaseSettings):
     """Top-level deployment configuration.
 
-    Read once at process start. Environment variables override file
-    values; both validate through this model.
+    Read once at process start. Standard ``pydantic-settings`` loading:
+    ``GHSCI_<section>__<field>`` environment variables populate the nested
+    models (precedence: explicit kwargs > env > defaults). ``extra="forbid"``
+    rejects unknown ``GHSCI_*`` vars (typo / removed-knob detection); env vars
+    without the ``GHSCI_`` prefix are ignored, so web-server vars (``PORT``,
+    ``ORIGIN``, …) can share the same ``.env`` without colliding.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = SettingsConfigDict(
+        env_prefix="GHSCI_",
+        env_nested_delimiter="__",
+        extra="forbid",
+    )
 
     storage: StorageSettings = Field(default_factory=StorageSettings)
     executor: ExecutorSettings = Field(default_factory=ExecutorSettings)
     server: ServerSettings = Field(default_factory=ServerSettings)
     cors: CorsSettings = Field(default_factory=CorsSettings)
     lineage: LineageSettings = Field(default_factory=LineageSettings)
-    log: LogSettings = Field(default_factory=LogSettings)
-    cache: CacheSettings = Field(default_factory=CacheSettings)
     geocoding: GeocodingSettings = Field(default_factory=GeocodingSettings)
-    ui: UiSettings = Field(default_factory=UiSettings)
-    auth: AuthSettings = Field(default_factory=AuthSettings)
-
-    def __init__(self, **data: Any) -> None:
-        super().__init__(**_deep_merge(_env_tree(), data))
