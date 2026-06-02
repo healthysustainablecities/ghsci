@@ -1,10 +1,11 @@
 import { sveltekit } from '@sveltejs/kit/vite';
+import tailwindcss from '@tailwindcss/vite';
 import { playwright } from '@vitest/browser-playwright';
 import devtoolsJson from 'vite-plugin-devtools-json';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
-	plugins: [sveltekit(), devtoolsJson()],
+	plugins: [tailwindcss(), sveltekit(), devtoolsJson()],
 	server: {
 		proxy: {
 			'/api': {
@@ -13,9 +14,6 @@ export default defineConfig({
 				rewrite: (path) => path.replace(/^\/api/, '/api')
 			}
 		}
-	},
-	ssr: {
-		noExternal: ['carbon-components-svelte', 'carbon-icons-svelte']
 	},
 	optimizeDeps: {
 		include: [

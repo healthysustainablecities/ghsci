@@ -1,0 +1,28 @@
+import { render } from 'vitest-browser-svelte';
+import { expect, test, vi } from 'vitest';
+import RegionEditor from './RegionEditor.svelte';
+
+test('Preview emits the assembled bounds region', async () => {
+	const onpreview = vi.fn();
+	const screen = render(RegionEditor, { onpreview });
+
+	await screen.getByRole('button', { name: /preview/i }).click();
+
+	expect(onpreview).toHaveBeenCalledTimes(1);
+	expect(onpreview.mock.calls[0][0]).toMatchObject({
+		kind: 'bounds',
+		bbox: [-15.5, 28, -15.3, 28.2]
+	});
+});
+
+test('invalid GeoJSON shows an error and does not emit', async () => {
+	const onpreview = vi.fn();
+	const screen = render(RegionEditor, { onpreview });
+
+	await screen.getByRole('combobox').selectOptions('geojson');
+	await screen.getByRole('textbox').fill('{ not json');
+	await screen.getByRole('button', { name: /preview/i }).click();
+
+	await expect.element(screen.getByText(/invalid geojson/i)).toBeInTheDocument();
+	expect(onpreview).not.toHaveBeenCalled();
+});
