@@ -6,6 +6,7 @@
 .PHONY: test-decorator test-unit test-contract test-integration test-e2e
 .PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-migrations test-parity
 .PHONY: lint type-check install-dev
+.PHONY: dev run dump-openapi generate-api
 
 help:
 	@echo "GHSCI test targets (see docs/architecture/15_TESTING.md):"
@@ -92,3 +93,33 @@ type-check:
 
 install-dev:
 	pip install -e .[test]
+
+# --- run / deploy (vertical-slice walking skeleton) -------------------------
+# Prereqs: an active venv (`pip install -e .`) and Node on PATH.
+# Both targets load .env, run the processes, and stop them together on Ctrl-C.
+
+# Fast dev inner loop: API (auto-reload) + Vite dev server (proxies /api). No
+# build, no reverse proxy needed — open the Vite URL it prints (http://localhost:5173).
+dev:
+	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
+	trap 'kill 0' INT TERM EXIT; \
+	.venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --reload --host 127.0.0.1 --port 8000 & \
+	npm --prefix svelte run dev & \
+	wait
+
+# Built single-origin run: API + SvelteKit node server (which proxies /api).
+# Run `cd svelte && npm run build` first, then open http://localhost:3000.
+run:
+	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
+	trap 'kill 0' INT TERM EXIT; \
+	.venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --host 127.0.0.1 --port 8000 & \
+	node svelte/build & \
+	wait
+
+# Dump the OpenAPI contract to ./openapi.json (no server; reproducible).
+dump-openapi:
+	.venv/bin/python -c "import json,sys; from ghsci.api.app import create_app; from ghsci.storage.memory import MemoryBackend; sys.stdout.write(json.dumps(create_app(MemoryBackend()).openapi(), indent=2)+chr(10))" > openapi.json
+
+# Regenerate the committed contract + the frontend typed client from it.
+generate-api: dump-openapi
+	npm --prefix svelte run generate:api
