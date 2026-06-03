@@ -59,12 +59,26 @@ class BodySizeLimitMiddleware:
     """Reject requests whose body exceeds ``max_body_bytes`` (measured on the
     receive stream, independent of the declared ``Content-Length``)."""
 
-    def __init__(self, app: ASGIApp, *, max_body_bytes: int) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        max_body_bytes: int,
+        exempt_prefixes: tuple[str, ...] = (),
+    ) -> None:
         self.app = app
         self._max_body_bytes = max_body_bytes
+        # Paths exempt from the buffer-and-count guard. The file-upload route
+        # streams to disk under its own per-profile size cap, so buffering its
+        # (potentially large) body in memory here would defeat the purpose.
+        self._exempt_prefixes = exempt_prefixes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        if any(scope["path"].startswith(p) for p in self._exempt_prefixes):
             await self.app(scope, receive, send)
             return
 
