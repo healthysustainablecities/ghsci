@@ -1,9 +1,19 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { Settings } from '@lucide/svelte';
 	import { api } from '$lib/api/client';
 	import { Button } from '$lib/components/ui/button';
+	import { projectStore } from '$lib/stores/project.svelte';
+	import { settingsSections } from '$lib/settings/sections';
+	import ProjectSelector from '$lib/components/project/ProjectSelector.svelte';
 
 	let status = $state<'loading' | 'ok' | 'error'>('loading');
+	// Show the picker when no project is open, or on an explicit "Switch".
+	let browsing = $state(false);
+
+	// One entry point into Settings — the shell's section nav handles the
+	// rest, so adding sections never adds dashboard buttons.
+	const settingsHref = `/settings/${settingsSections[0].slug}`;
 
 	onMount(async () => {
 		const { data, error } = await api.GET('/api/v1/catalog/enums');
@@ -11,17 +21,92 @@
 	});
 </script>
 
-<svelte:head><title>GHSCI</title></svelte:head>
+<svelte:head><title>GHSCI — Dashboard</title></svelte:head>
 
-<main class="mx-auto max-w-2xl px-6 py-20">
-	<h1 class="text-4xl font-bold tracking-tight">GHSCI</h1>
-	<p class="text-muted-foreground mt-2">Global Healthy &amp; Sustainable City Indicators</p>
+{#if !projectStore.id || browsing}
+	<ProjectSelector
+		currentId={projectStore.id}
+		onopen={(id) => {
+			void projectStore.open(id);
+			browsing = false;
+		}}
+		oncreate={(name) => {
+			void projectStore.create(name);
+			browsing = false;
+		}}
+	/>
+{:else}
+	<main class="mx-auto max-w-3xl px-6 py-20 space-y-10">
+		<div class="space-y-2">
+			<h1
+				class="text-5xl font-black tracking-tight bg-gradient-to-r from-emerald-400 via-teal-500 to-indigo-500 bg-clip-text text-transparent"
+			>
+				GHSCI
+			</h1>
+			<p class="text-muted-foreground text-lg">Global Healthy &amp; Sustainable City Indicators</p>
+		</div>
 
-	<div class="mt-8 flex items-center gap-4">
-		<Button href="/settings/region">Define a region →</Button>
-		<span class="text-muted-foreground text-sm">
-			{#if status === 'loading'}Checking API…{:else if status === 'ok'}● API connected{:else}● API
-				unreachable{/if}
-		</span>
-	</div>
-</main>
+		<!-- Active Project Overview Card -->
+		<div class="bg-card text-card-foreground rounded-2xl border shadow-lg p-8 space-y-6">
+			<div class="flex items-start justify-between">
+				<div class="space-y-1">
+					<span class="text-xs font-semibold tracking-wider text-emerald-500 uppercase"
+						>Active Workspace</span
+					>
+					<h2 class="text-3xl font-extrabold tracking-tight">
+						{projectStore.config.name || 'Unnamed Project'}
+					</h2>
+					{#if projectStore.config.description}
+						<p class="text-muted-foreground text-sm max-w-xl">
+							{projectStore.config.description}
+						</p>
+					{/if}
+				</div>
+
+				<div class="text-right">
+					<span
+						class="inline-flex items-center rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-400 border border-emerald-500/20"
+					>
+						{projectStore.config.target_year} Analysis
+					</span>
+				</div>
+			</div>
+
+			<!-- Quick Info Grid -->
+			<div class="grid grid-cols-2 gap-4 border-t border-b py-6 text-sm">
+				<div>
+					<span class="text-muted-foreground block text-xs uppercase font-medium">Codename</span>
+					<span class="font-mono text-foreground font-semibold"
+						>{projectStore.config.codename || 'none'}</span
+					>
+				</div>
+				<div>
+					<span class="text-muted-foreground block text-xs uppercase font-medium">Country</span>
+					<span class="font-mono text-foreground font-semibold uppercase"
+						>{projectStore.config.country.code || 'none'}</span
+					>
+				</div>
+			</div>
+
+			<div class="flex items-center justify-between pt-2">
+				<div class="flex items-center gap-4">
+					<Button href={settingsHref} variant="default" class="gap-2 shadow-sm">
+						<Settings class="size-4" />
+						Settings
+					</Button>
+					<Button variant="ghost" onclick={() => (browsing = true)}>Switch project</Button>
+				</div>
+
+				<span class="text-muted-foreground text-xs flex items-center gap-2">
+					<span
+						class={status === 'ok'
+							? 'h-2 w-2 rounded-full bg-emerald-500'
+							: 'h-2 w-2 rounded-full bg-destructive'}
+					></span>
+					{#if status === 'loading'}Checking API…{:else if status === 'ok'}API connected{:else}API
+						offline{/if}
+				</span>
+			</div>
+		</div>
+	</main>
+{/if}

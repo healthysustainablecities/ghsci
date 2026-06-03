@@ -1,6 +1,8 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
+	import { projectStore } from '$lib/stores/project.svelte';
 	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
 	import RegionEditor from '$lib/components/region/RegionEditor.svelte';
 	import MapPreview from '$lib/components/widgets/MapPreview.svelte';
@@ -44,6 +46,12 @@
 		geometry = (data.geometry_geojson as GeoJSON.Geometry | null) ?? null;
 		bbox = data.bbox;
 	}
+
+	onMount(() => {
+		if (projectStore.config.region) {
+			preview(projectStore.config.region as Record<string, unknown>);
+		}
+	});
 
 	const fmt = (n: number, d = 4) => n.toFixed(d);
 </script>

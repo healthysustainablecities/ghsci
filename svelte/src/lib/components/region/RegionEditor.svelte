@@ -1,12 +1,12 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { cn } from '$lib/utils';
+	import { projectStore, type ProjectConfig } from '$lib/stores/project.svelte';
 
-	// The Region editor body. Owns the per-kind inputs and emits an assembled
-	// RegionDefinition (matching settings/region.py) via `onpreview`.
 	let {
 		onpreview,
 		busy = false
@@ -35,29 +35,77 @@
 	let formError = $state<string | null>(null);
 
 	const selectClass = cn(
-		'border-input flex h-9 w-full rounded-md border bg-transparent px-3 py-1 text-sm shadow-sm',
-		'focus-visible:ring-ring focus-visible:ring-1 focus-visible:outline-none'
+		'dark:bg-input/30 border-input focus-visible:border-ring focus-visible:ring-ring/50',
+		'h-8 rounded-lg border bg-transparent px-2.5 py-1 text-base transition-colors focus-visible:ring-3',
+		'md:text-sm w-full min-w-0 outline-none cursor-pointer'
 	);
+
+	// Sync from store on mount / store change
+	$effect(() => {
+		const reg = projectStore.config.region;
+		if (reg) {
+			kind = reg.kind;
+			if (reg.kind === 'bounds' && reg.bbox) {
+				minLon = reg.bbox[0];
+				minLat = reg.bbox[1];
+				maxLon = reg.bbox[2];
+				maxLat = reg.bbox[3];
+			} else if (reg.kind === 'place') {
+				query = reg.query || '';
+				country = reg.country_code || '';
+			} else if (reg.kind === 'wkt') {
+				wkt = reg.wkt || '';
+				wktCrs = reg.crs || 'EPSG:4326';
+			} else if (reg.kind === 'geojson') {
+				geojsonText = reg.geojson ? JSON.stringify(reg.geojson, null, 2) : '';
+			}
+		}
+	});
+
+	// Sync back to store on local changes (autosaving / updating state instantly)
+	$effect(() => {
+		const currentKind = kind;
+		const updated: ProjectConfig['region'] = { kind: currentKind };
+		try {
+			if (currentKind === 'bounds') {
+				updated.bbox = [Number(minLon), Number(minLat), Number(maxLon), Number(maxLat)];
+			} else if (currentKind === 'place') {
+				updated.query = query;
+				if (country) updated.country_code = country;
+			} else if (currentKind === 'wkt') {
+				updated.wkt = wkt;
+				updated.crs = wktCrs;
+			} else if (currentKind === 'geojson') {
+				if (geojsonText) {
+					updated.geojson = JSON.parse(geojsonText);
+					formError = null;
+				}
+			}
+
+			const oldJson = untrack(() => JSON.stringify(projectStore.config.region));
+			const newJson = JSON.stringify(updated);
+			if (oldJson !== newJson) {
+				projectStore.config.region = updated;
+			}
+		} catch {
+			// Don't throw parsing errors while typing JSON
+			formError = 'Invalid GeoJSON — please paste valid JSON.';
+		}
+	});
 
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
-		formError = null;
-		let region: Record<string, unknown>;
-		try {
-			if (kind === 'bounds') {
-				region = { kind, bbox: [minLon, minLat, maxLon, maxLat] };
-			} else if (kind === 'place') {
-				region = { kind, query, ...(country ? { country_code: country } : {}) };
-			} else if (kind === 'wkt') {
-				region = { kind, wkt, crs: wktCrs };
-			} else {
-				region = { kind, geojson: JSON.parse(geojsonText) };
+		if (kind === 'geojson') {
+			try {
+				JSON.parse(geojsonText);
+				formError = null;
+			} catch {
+				formError = 'Invalid GeoJSON — please paste valid JSON.';
+				return;
 			}
-		} catch {
-			formError = 'Invalid GeoJSON — please paste valid JSON.';
-			return;
 		}
-		onpreview(region);
+		if (formError) return;
+		onpreview(projectStore.config.region as Record<string, unknown>);
 	}
 </script>
 
