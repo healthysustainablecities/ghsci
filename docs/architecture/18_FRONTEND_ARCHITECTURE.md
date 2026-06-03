@@ -71,7 +71,9 @@ Existing top-level routes (`/bulk-run`, `/map`, `/results`, `/settings`) are pre
 - **Page loaders** (`+page.ts`) for server-fetched data. SvelteKit's `data` prop carries it into the page.
 - **Cross-route stores** in `src/lib/stores/` **only** when state genuinely spans routes: - `projectStore` (`project.svelte.ts`) — the **current project** and its **draft config** (see below). - `runsLiveStore` — runs in flight; observed by every page that shows a run-progress badge. - `toastStore` — global notifications. - `themeStore` — light/dark mode preference.
 
-**No Redux.** No `connect`/`mapStateToProps` patterns. No `Provider` trees. Svelte 5's reactivity is sufficient for everything we'll ship in v1.
+**No Redux.** No `connect`/`mapStateToProps` patterns. Svelte 5's reactivity is sufficient for client state.
+
+**Server reads go through a query cache.** `@tanstack/svelte-query` v6 (runes-native) dedups + caches API reads in-session — reusable factories live in `src/lib/api/queries.ts` (e.g. `regionPreviewQuery`, keyed by the region input with `staleTime: Infinity`, so re-entering a view is an instant cache hit, not a re-POST). The `QueryClient` is provided per-app-instance in the root layout (SSR-safe). This is distinct from `projectStore`, which holds the *editable draft* (local state), not server cache. Cross-reload persistence is handled server-side — see [`CACHING.md`](CACHING.md).
 
 ### Current project + draft authoring (`projectStore`)
 
@@ -145,6 +147,16 @@ Conventions:
 - **Snippets over slots** (Svelte 5).
 - **Composition over inheritance.** Primitives compose into domain components; domain components compose into page sections.
 - **Storybook is deferred** to v2; isolated component examples live in `*.stories.svelte` files for now (rendered via Playwright tests).
+
+**Reusable file upload (`lib/components/ui/file-dropzone/`).** A container/presentational pair,
+both region-agnostic so any feature reuses them: **`FileDropzone`** — a presentational primitive
+(native `<input type=file>` + HTML5 drag-drop, client-side type/size validation, a11y) that emits a
+`File`; **`FileUploadField`** — composes it with the upload call (`lib/api/uploads.ts`), owns the
+`idle → uploading → uploaded → error` state, and emits the stored server `path`. Its constraints
+come from the backend profile (`uploadProfilesQuery`), so client limits can't drift from what the
+server enforces. The **region "file" kind** is the first consumer
+(`<FileUploadField kind="region_boundary" …/>`); population raster / GTFS zip / config import reuse
+it unchanged.
 
 ## Settings sections + schema-driven forms
 

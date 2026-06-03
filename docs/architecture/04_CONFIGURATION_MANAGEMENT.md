@@ -81,11 +81,19 @@ DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
     max_results                      int                 = 10
     min_interval_s                   float               = 1.0   # ToS: ≤1 req/s on the public endpoint
     max_retries                      int                 = 3
+
+  cache: CacheSettings               # server-side caching (cachelib) — see CACHING.md
+    enabled                          bool                = True   # global kill-switch
+    dir                              Path                = "data/cache"  # derives from data_dir if unset
+    geocoding                        {backend,ttl_s,threshold} = {file, 7d, 2048}  # Nominatim policy
+    region_preview                   {backend,ttl_s,threshold} = {file, 30d, 2048}
+    default                          {backend,ttl_s,threshold} = {memory, 1h, 2048}
 ```
 
 Loaded once at process start from environment variables (`pydantic-settings`).
-v1 ships only the sections it consumes; `log` / `cache` / `ui` / `auth` are
-re-introduced when actually wired (v2 auth, etc.).
+v1 ships only the sections it consumes (`cache` is now wired — see
+[`CACHING.md`](CACHING.md)); `log` / `ui` / `auth` are re-introduced when
+actually wired (v2 auth, etc.).
 
 #### App catalog API endpoints (Layer A2)
 

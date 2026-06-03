@@ -102,6 +102,25 @@ GHSCI's persistent state is the project directory tree (per [`20_MIGRATION_STRAT
 
 The frequency, target, and rotation policy are deployer concerns (cron, restic, borg, S3 versioning — pick the deployer's standard). GHSCI does not ship a backup daemon.
 
+### Cache directory
+
+Server-side caches (`cachelib` file backends — geocoding boundaries, region previews) live under
+`<data_dir>/cache/`, **separate from the DuckDB state**. It is **disposable** — safe to delete (the
+next request repopulates it) and **not** part of backup. It should sit on a persistent volume (not
+`/tmp`) so a reload/restart serves a resolved boundary without re-hitting Nominatim — caching is
+required by Nominatim's usage policy. Full design + compliance checklist: [`CACHING.md`](CACHING.md).
+
+### Uploads directory
+
+Client-uploaded files (e.g. a `region.path` boundary) land under `storage.uploads_dir` (the dev
+default is `<data_dir>/uploads`). This is the **sandbox root**: `POST /api/v1/uploads` stores files
+here under server-chosen uuid names with a per-profile type+size gate (see `17_API_DESIGN.md`), and
+the apply path validates every config file path resolves under it (`_stage_source_file`,
+NOFOLLOW + size checks). Set it to an operator-controlled directory; `create_app_from_deployment`
+**refuses to start** unless `uploads_dir` is set or `allow_unrestricted_uploads=True` (dev only).
+**Deferred:** GC of orphaned uploads (a file uploaded but never applied lingers) — the directory is
+operator-managed; a TTL sweep is a later add.
+
 ### DuckDB-file corruption recovery
 
 If a `project.duckdb` file becomes unreadable (disk failure, mid-write process kill, container OOM):
