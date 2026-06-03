@@ -30,6 +30,7 @@ class InMemoryProjectConfigRepository:
 
     def __init__(self) -> None:
         self._projects: dict[ProjectId, ProjectRecord] = {}
+        self._drafts: dict[ProjectId, dict[str, object]] = {}
         self._snapshots: dict[ConfigSnapshotId, ConfigSnapshot] = {}
         self._by_project: dict[ProjectId, list[ConfigSnapshotId]] = defaultdict(list)
         self._by_hash: dict[tuple[ProjectId, str], ConfigSnapshotId] = {}
@@ -94,6 +95,34 @@ class InMemoryProjectConfigRepository:
             return self._projects[project_id]
         except KeyError as exc:
             raise UnknownProjectError(str(project_id)) from exc
+
+    def list_projects(self) -> list[ProjectRecord]:
+        return sorted(self._projects.values(), key=lambda r: r.created_at, reverse=True)
+
+    def save_draft(
+        self,
+        project_id: ProjectId,
+        *,
+        name: str,
+        codename: str,
+        config: dict[str, object],
+    ) -> ProjectRecord:
+        existing = self._projects.get(project_id)
+        if existing is None:
+            record = ProjectRecord(
+                id=project_id,
+                codename=codename,
+                name=name,
+                created_at=datetime.now(UTC),
+            )
+        else:
+            record = existing.model_copy(update={"codename": codename, "name": name})
+        self._projects[project_id] = record
+        self._drafts[project_id] = config
+        return record
+
+    def get_draft(self, project_id: ProjectId) -> dict[str, object] | None:
+        return self._drafts.get(project_id)
 
     def get_snapshot(self, snapshot_id: ConfigSnapshotId) -> ConfigSnapshot:
         try:

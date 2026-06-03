@@ -12,6 +12,7 @@ agree on snapshot content byte-for-byte.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -168,6 +169,68 @@ class DuckdbProjectConfigRepository:
         if record is None:
             raise UnknownProjectError(str(project_id))
         return record
+
+    def list_projects(self) -> list[ProjectRecord]:
+        rows = self._con.execute(
+            "SELECT id, codename, name, created_at, owner_id FROM projects "
+            "ORDER BY created_at DESC"
+        ).fetchall()
+        return [
+            ProjectRecord(
+                id=ProjectId(r[0]),
+                codename=r[1],
+                name=r[2],
+                created_at=r[3],
+                owner_id=r[4],
+            )
+            for r in rows
+        ]
+
+    def save_draft(
+        self,
+        project_id: ProjectId,
+        *,
+        name: str,
+        codename: str,
+        config: dict[str, object],
+    ) -> ProjectRecord:
+        existing = self._get_project_record(project_id)
+        payload = json.dumps(config)
+        now = datetime.now(UTC)
+        if existing is None:
+            self._con.execute(
+                "INSERT INTO projects "
+                "(id, codename, name, created_at, draft_config_json) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [str(project_id), codename, name, now, payload],
+            )
+            return ProjectRecord(
+                id=project_id,
+                codename=codename,
+                name=name,
+                created_at=now,
+            )
+        # Authoring phase: identity is still editable (immutability is
+        # enforced only once an apply has produced a snapshot — see
+        # routes/projects.py apply Phase 2a). DuckDB ≥1.5 permits this
+        # UPDATE of non-key columns even though ``project_config_snapshot``
+        # may FK-reference the row.
+        self._con.execute(
+            "UPDATE projects SET codename = ?, name = ?, draft_config_json = ? "
+            "WHERE id = ?",
+            [codename, name, payload, str(project_id)],
+        )
+        return existing.model_copy(update={"codename": codename, "name": name})
+
+    def get_draft(self, project_id: ProjectId) -> dict[str, object] | None:
+        row = self._con.execute(
+            "SELECT draft_config_json FROM projects WHERE id = ?",
+            [str(project_id)],
+        ).fetchone()
+        if row is None or row[0] is None:
+            return None
+        parsed: dict[str, object] = json.loads(row[0])
+        return parsed
 
     def get_snapshot(self, snapshot_id: ConfigSnapshotId) -> ConfigSnapshot:
         row = self._con.execute(

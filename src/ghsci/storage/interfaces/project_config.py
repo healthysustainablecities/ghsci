@@ -107,6 +107,37 @@ class ProjectConfigRepository(Protocol):
         opens a fresh per-project backend on first call."""
         ...
 
+    def list_projects(self) -> list[ProjectRecord]:
+        """All projects, newest-first. Powers the web project
+        selector (``GET /api/v1/projects``)."""
+        ...
+
+    def save_draft(
+        self,
+        project_id: ProjectId,
+        *,
+        name: str,
+        codename: str,
+        config: dict[str, object],
+    ) -> ProjectRecord:
+        """Upsert the project's **work-in-progress draft** config.
+
+        Unlike ``save_intent`` (which takes a fully-validated
+        ``ProjectConfig``), the draft is **permissive**: ``config`` is
+        an arbitrary, possibly-incomplete JSON object stored verbatim
+        as ``projects.draft_config_json``. This is the incremental
+        authoring path — sections are filled over time and the config
+        only needs to be complete at apply. ``name``/``codename`` keep
+        the ``projects`` identity row in sync so the selector lists a
+        live label. Creates the project row on first save."""
+        ...
+
+    def get_draft(self, project_id: ProjectId) -> dict[str, object] | None:
+        """The stored draft config object, or ``None`` when the
+        project is unknown or has no draft yet. Callers treat ``None``
+        as "nothing to hydrate" (fall back to defaults)."""
+        ...
+
     def get_snapshot(self, snapshot_id: ConfigSnapshotId) -> ConfigSnapshot:
         """Fetch one snapshot. Raises ``UnknownSnapshotError`` if absent."""
 

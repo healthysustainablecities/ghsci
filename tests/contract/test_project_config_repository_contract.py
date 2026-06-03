@@ -174,3 +174,62 @@ def test_list_snapshots_newest_first(repo: Any) -> None:
     b = repo.create_snapshot(pid, cfg2, source="api", code_version="abc/0.1.0")
     snapshots = repo.list_snapshots(pid)
     assert [s.id for s in snapshots] == [b.id, a.id]
+
+
+# ---- Draft (work-in-progress) config -------------------------------
+
+
+def _partial_draft(codename: str = "atlas") -> dict[str, Any]:
+    """A deliberately INCOMPLETE config (no metric_crs / country /
+    sources) — exactly what incremental authoring persists."""
+    return {
+        "name": "Atlas",
+        "codename": codename,
+        "region": {"kind": "bounds", "bbox": [1.0, 2.0, 3.0, 4.0]},
+    }
+
+
+@pytest.mark.contract
+def test_save_draft_round_trips_partial_config(repo: Any) -> None:
+    pid = uuid4()
+    draft = _partial_draft()
+    record = repo.save_draft(pid, name="Atlas", codename="atlas", config=draft)
+    assert record.id == pid
+    assert record.codename == "atlas"
+    # A partial config (no metric_crs / sources) persists verbatim — the
+    # whole point of the permissive draft path.
+    assert repo.get_draft(pid) == draft
+
+
+@pytest.mark.contract
+def test_save_draft_overwrites_and_syncs_identity(repo: Any) -> None:
+    pid = uuid4()
+    repo.save_draft(pid, name="Atlas", codename="atlas", config=_partial_draft())
+    updated = {"name": "Atlas 2", "codename": "atlas2", "target_year": 2030}
+    repo.save_draft(pid, name="Atlas 2", codename="atlas2", config=updated)
+    assert repo.get_draft(pid) == updated
+    record = repo.get_project(pid)
+    assert record.name == "Atlas 2"
+    assert record.codename == "atlas2"
+
+
+@pytest.mark.contract
+def test_get_draft_unknown_returns_none(repo: Any) -> None:
+    assert repo.get_draft(uuid4()) is None
+
+
+@pytest.mark.contract
+def test_list_projects_includes_drafted_projects(repo: Any) -> None:
+    p1, p2 = uuid4(), uuid4()
+    repo.save_draft(p1, name="A", codename="a", config=_partial_draft("a"))
+    repo.save_draft(p2, name="B", codename="b", config=_partial_draft("b"))
+    ids = {r.id for r in repo.list_projects()}
+    assert ids == {p1, p2}
+
+
+@pytest.mark.contract
+def test_save_intent_project_has_no_draft(repo: Any) -> None:
+    """save_intent persists identity only — it must not invent a draft."""
+    pid = uuid4()
+    repo.save_intent(pid, _config())
+    assert repo.get_draft(pid) is None
