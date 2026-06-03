@@ -25,11 +25,14 @@ polygon is available rather than silently accepting a point.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import threading
 import time
 from typing import Any
 
+from ghsci.caching import Cache
 from ghsci.geocoding import (
     GeocodeResult,
     GeocodingNotFound,
@@ -56,6 +59,8 @@ class NominatimGeocoder:
         max_results: int = 10,
         min_interval_s: float = 1.0,
         max_retries: int = 3,
+        cache: Cache | None = None,
+        cache_version: str = "v1",
     ) -> None:
         if not user_agent or not user_agent.strip():
             # Calling the public endpoint without a descriptive UA violates
@@ -73,6 +78,40 @@ class NominatimGeocoder:
         self._max_retries = max_retries
         self._last_request_monotonic: float | None = None
         self._request_lock = threading.Lock()
+        # Result cache (Nominatim policy *requires* caching). ``None`` disables
+        # it. ``cache_version`` is folded into the key so a parse-logic change
+        # on deploy invalidates old entries rather than serving stale shapes.
+        self._cache = cache
+        self._cache_version = cache_version
+
+    def _cache_key(
+        self,
+        query: str,
+        country_code: str | None,
+        which_result: int | None,
+        osm_type: str | None,
+        osm_id: int | None,
+    ) -> str:
+        payload = {
+            "q": (query or "").strip().lower(),
+            "cc": ((country_code or "").strip().lower() or None),
+            "wr": which_result,
+            "ot": ((osm_type or "").strip().lower() or None),
+            "oid": osm_id,
+        }
+        digest = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        return f"geocode:{self._cache_version}:{digest}"
+
+    def _result_from_cache(self, data: Any) -> GeocodeResult | None:
+        """Rebuild a cached result, or ``None`` if the stored shape no longer
+        validates (schema drift) — treat that as a miss, not an error."""
+        try:
+            return GeocodeResult.model_validate(data)
+        except Exception:  # noqa: BLE001
+            _LOG.warning("discarding unreadable geocoding cache entry")
+            return None
 
     def geocode(
         self,
@@ -83,21 +122,56 @@ class NominatimGeocoder:
         osm_type: str | None = None,
         osm_id: int | None = None,
     ) -> GeocodeResult:
-        if osm_type is not None and osm_id is not None:
-            url, params = self._lookup_request(osm_type, osm_id)
-        else:
-            url, params = self._search_request(query, country_code)
-
-        raw = self._get(url, params)
-        results = self._parse(raw, url)
-        chosen = self._select(results, which_result=which_result, query=query)
-        return GeocodeResult(
-            geojson_geometry=chosen["geojson"],
-            display_name=chosen.get("display_name", query),
-            osm_type=chosen.get("osm_type"),
-            osm_id=int(chosen["osm_id"]) if chosen.get("osm_id") is not None else None,
-            raw_bytes=raw,
+        key = (
+            self._cache_key(query, country_code, which_result, osm_type, osm_id)
+            if self._cache is not None
+            else None
         )
+        # Fast path: cache hit returns WITHOUT taking the throttle lock.
+        if key is not None and self._cache is not None:
+            hit = self._cache.get(key)
+            if hit is not None:
+                result = self._result_from_cache(hit)
+                if result is not None:
+                    return result
+
+        # Miss path: hold the request lock across the whole resolve so (a) the
+        # ≤1 req/s throttle is honoured and (b) N concurrent identical misses
+        # collapse to ONE upstream call (single-flight) — a stampede would
+        # breach the policy and get us banned.
+        with self._request_lock:
+            # Double-checked: another thread may have populated it while we
+            # waited for the lock.
+            if key is not None and self._cache is not None:
+                hit = self._cache.get(key)
+                if hit is not None:
+                    result = self._result_from_cache(hit)
+                    if result is not None:
+                        return result
+
+            if osm_type is not None and osm_id is not None:
+                url, params = self._lookup_request(osm_type, osm_id)
+            else:
+                url, params = self._search_request(query, country_code)
+
+            raw = self._get(url, params)
+            results = self._parse(raw, url)
+            chosen = self._select(results, which_result=which_result, query=query)
+            result = GeocodeResult(
+                geojson_geometry=chosen["geojson"],
+                display_name=chosen.get("display_name", query),
+                osm_type=chosen.get("osm_type"),
+                osm_id=(
+                    int(chosen["osm_id"]) if chosen.get("osm_id") is not None else None
+                ),
+                raw_bytes=raw,
+            )
+            # Cache successful resolutions only — GeocodingNotFound /
+            # GeocodingUnavailable propagate above WITHOUT being cached, so a
+            # transient outage isn't frozen in.
+            if key is not None and self._cache is not None:
+                self._cache.set(key, result.model_dump())
+            return result
 
     # ---- request construction ---------------------------------------
 
@@ -136,48 +210,50 @@ class NominatimGeocoder:
     def _get(self, url: str, params: dict[str, Any]) -> bytes:
         """GET with ≤1 req/s throttle and bounded exponential backoff.
 
-        Returns the raw response body bytes. Raises
+        The caller (``geocode``) holds ``self._request_lock`` for the whole
+        miss path, so this method does NOT re-acquire it (the lock is not
+        reentrant). That single lock provides both the throttle and the
+        single-flight guarantee. Returns the raw body bytes; raises
         :class:`GeocodingUnavailable` once retries are exhausted.
         """
         import httpx
 
         headers = {"User-Agent": self._user_agent}
         last_exc: Exception | None = None
-        with self._request_lock:
-            for attempt in range(self._max_retries + 1):
-                self._throttle()
-                try:
-                    resp = httpx.get(
-                        url,
-                        params=params,
-                        headers=headers,
-                        timeout=self._timeout_s,
-                        follow_redirects=True,
-                    )
-                except httpx.HTTPError as exc:
-                    last_exc = exc
-                    self._backoff(attempt, None)
-                    continue
-                if resp.status_code == 200:
-                    return resp.content
-                if resp.status_code in (429, 503) or resp.status_code >= 500:
-                    last_exc = GeocodingUnavailable(
-                        f"Nominatim returned {resp.status_code} for {url}"
-                    )
-                    self._backoff(attempt, resp.headers.get("retry-after"))
-                    continue
-                # 4xx other than 429 — a client error that won't fix on retry.
-                hint = ""
-                if resp.status_code == 403:
-                    hint = (
-                        " — Nominatim blocks invalid/placeholder User-Agents; set "
-                        "GHSCI_GEOCODING__USER_AGENT to a real contact "
-                        "(not an example.org address)."
-                    )
-                raise GeocodingUnavailable(
-                    f"Nominatim returned {resp.status_code} for {url}: "
-                    f"{resp.text[:200]!r}{hint}"
+        for attempt in range(self._max_retries + 1):
+            self._throttle()
+            try:
+                resp = httpx.get(
+                    url,
+                    params=params,
+                    headers=headers,
+                    timeout=self._timeout_s,
+                    follow_redirects=True,
                 )
+            except httpx.HTTPError as exc:
+                last_exc = exc
+                self._backoff(attempt, None)
+                continue
+            if resp.status_code == 200:
+                return resp.content
+            if resp.status_code in (429, 503) or resp.status_code >= 500:
+                last_exc = GeocodingUnavailable(
+                    f"Nominatim returned {resp.status_code} for {url}"
+                )
+                self._backoff(attempt, resp.headers.get("retry-after"))
+                continue
+            # 4xx other than 429 — a client error that won't fix on retry.
+            hint = ""
+            if resp.status_code == 403:
+                hint = (
+                    " — Nominatim blocks invalid/placeholder User-Agents; set "
+                    "GHSCI_GEOCODING__USER_AGENT to a real contact "
+                    "(not an example.org address)."
+                )
+            raise GeocodingUnavailable(
+                f"Nominatim returned {resp.status_code} for {url}: "
+                f"{resp.text[:200]!r}{hint}"
+            )
         raise GeocodingUnavailable(
             f"Nominatim unreachable after {self._max_retries + 1} attempts "
             f"({url}): {last_exc}"

@@ -252,3 +252,126 @@ def test_non_json_payload_raises_unavailable(monkeypatch: pytest.MonkeyPatch) ->
 def test_empty_user_agent_rejected() -> None:
     with pytest.raises(ValueError, match="User-Agent"):
         NominatimGeocoder(endpoint="https://x", user_agent="   ")
+
+
+# ---- Result caching (Nominatim policy requires it) -----------------
+
+
+@pytest.mark.unit
+def test_cache_dedupes_identical_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    from cachelib import SimpleCache
+
+    calls = _capture_get(
+        monkeypatch, [_FakeResponse(content=_FIXTURE_BYTES)]
+    )  # ONE response only
+    geo = _geocoder(cache=SimpleCache())
+    first = geo.geocode("Las Palmas", country_code="ES")
+    second = geo.geocode("Las Palmas", country_code="ES")  # served from cache
+    assert len(calls) == 1
+    assert first.osm_id == second.osm_id == 6543210
+
+
+@pytest.mark.unit
+def test_cache_persists_across_instances(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A reload/restart proof: a fresh geocoder over the same file cache dir
+    returns the boundary with ZERO upstream calls."""
+    from cachelib import FileSystemCache
+
+    calls = _capture_get(monkeypatch, [_FakeResponse(content=_FIXTURE_BYTES)])
+    cache_dir = str(tmp_path / "geocoding")
+    _geocoder(cache=FileSystemCache(cache_dir)).geocode("Turin", country_code="IT")
+    assert len(calls) == 1
+
+    # New geocoder, new FileSystemCache over the SAME dir — no httpx responses
+    # queued, so any HTTP call would raise IndexError.
+    revived = _geocoder(cache=FileSystemCache(cache_dir))
+    result = revived.geocode("Turin", country_code="IT")
+    assert len(calls) == 1  # still one — nothing new hit the network
+    assert result.osm_id == 6543210
+
+
+@pytest.mark.unit
+def test_single_flight_collapses_concurrent_misses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """N concurrent identical misses → exactly ONE upstream call (the 1 req/s
+    policy would ban us on a stampede)."""
+    from cachelib import SimpleCache
+
+    calls: list[str] = []
+    calls_lock = threading.Lock()
+
+    def fake_get(url: str, **_kwargs: Any) -> _FakeResponse:
+        with calls_lock:
+            calls.append(url)
+        return _FakeResponse(content=_FIXTURE_BYTES)
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    geo = _geocoder(cache=SimpleCache())
+
+    threads = [
+        threading.Thread(target=lambda: geo.geocode("Turin", country_code="IT"))
+        for _ in range(8)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=2.0)
+
+    assert len(calls) == 1
+
+
+@pytest.mark.unit
+def test_cache_version_bump_invalidates(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from cachelib import FileSystemCache
+
+    cache_dir = str(tmp_path / "geocoding")
+    calls = _capture_get(
+        monkeypatch,
+        [_FakeResponse(content=_FIXTURE_BYTES), _FakeResponse(content=_FIXTURE_BYTES)],
+    )
+    _geocoder(cache=FileSystemCache(cache_dir), cache_version="v1").geocode("Turin")
+    # Same query + same dir but a new schema version → old entry ignored.
+    _geocoder(cache=FileSystemCache(cache_dir), cache_version="v2").geocode("Turin")
+    assert len(calls) == 2
+
+
+@pytest.mark.unit
+def test_transient_error_is_not_cached(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A 503-then-success across two separate calls must NOT freeze the error
+    — the second call returns the success."""
+    from cachelib import SimpleCache
+
+    cache = SimpleCache()
+    _capture_get(monkeypatch, [_FakeResponse(status_code=503) for _ in range(4)])
+    with pytest.raises(GeocodingUnavailable):
+        _geocoder(cache=cache, max_retries=3).geocode("Turin")
+    # Nothing cached → a later good response resolves.
+    _capture_get(monkeypatch, [_FakeResponse(content=_FIXTURE_BYTES)])
+    result = _geocoder(cache=cache, max_retries=3).geocode("Turin")
+    assert result.osm_id == 6543210
+
+
+@pytest.mark.unit
+def test_fail_open_when_cache_backend_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A faulting cache must degrade to the source, never break the request."""
+    from ghsci.caching import _FailOpen
+
+    class _Raising:
+        def get(self, key: str) -> Any:
+            raise OSError("disk on fire")
+
+        def set(self, key: str, value: Any, timeout: int | None = None) -> bool:
+            raise OSError("disk on fire")
+
+    calls = _capture_get(monkeypatch, [_FakeResponse(content=_FIXTURE_BYTES)])
+    geo = _geocoder(cache=_FailOpen(_Raising(), "geocoding"))
+    result = geo.geocode("Turin")
+    assert result.osm_id == 6543210
+    assert len(calls) == 1

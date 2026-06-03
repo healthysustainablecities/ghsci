@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pyproj import Geod
 
 from ghsci.api.errors import RegionResolutionError
+from ghsci.caching import get_cache
 from ghsci.geocoding import GeocodingError, GeocodingService
 from ghsci.orchestration.resolver import (
     UnresolvableConfigError,
@@ -302,19 +303,40 @@ def preview_region(
             "file_content_sha256": content_sha256,
         }
         preview_hash = hashlib.sha256(_canonical_json(identity).encode()).hexdigest()
+
+        # Memoize the resolved summary on disk. The key folds in the two output-
+        # shaping params (geometry inclusion + simplification) since they change
+        # the result for the same region, plus a schema version so a geometry/
+        # area-logic change on deploy invalidates rather than serving stale
+        # shapes. Geocoding inside resolve_roi is *also* cached, so a miss here
+        # still won't re-hit Nominatim.
+        cache = get_cache("region_preview", deployment)
+        cache_key = (
+            f"region_preview:v1:{preview_hash}:"
+            f"{int(request.include_geometry)}:{request.simplify_tolerance}"
+        )
+        cached = cache.get(cache_key)
+        if cached is not None:
+            try:
+                return RegionSummary.model_validate(cached)
+            except Exception:  # noqa: BLE001 — stale shape → recompute
+                pass
+
         roi = resolve_roi(
             spec,
             geocoder=geocoder if isinstance(spec, PlaceSpec) else None,
             buffer_m=request.region_buffer_m,
             buffer_crs=buffer_crs,
         )
-        return _summary_from_roi(
+        summary = _summary_from_roi(
             roi,
             kind=request.region.kind,
             include_geometry=request.include_geometry,
             simplify_tolerance=request.simplify_tolerance,
             preview_hash=preview_hash,
         )
+        cache.set(cache_key, summary.model_dump(mode="json"))
+        return summary
     except RegionResolutionError:
         raise
     except (  # type: ignore[misc]  # mypy can't verify the *splat derives from BaseException
