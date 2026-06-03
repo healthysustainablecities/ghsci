@@ -23,6 +23,7 @@ dependencies = [
     "starlette>=0.50.0",               # constrained by fastapi 0.136
     "python-multipart>=0.0.27",
     "httpx>=0.28.0",                   # M5 conditional fetches; test client
+    "cachelib>=0.13.0",                # multi-backend cache (file/memory) — geocoding + preview
 
     # --- Geospatial libraries (M3+) — see 05_DATA_PIPELINE.md "Tooling" ------
     "shapely>=2.1.2",                  # geometry algebra (M3+)

@@ -5,7 +5,7 @@ process start from environment variables via ``pydantic-settings``:
 ``GHSCI_<section>__<field>`` (prefix ``GHSCI_``, nested delimiter ``__``;
 e.g. ``GHSCI_STORAGE__DATA_DIR``). Ships only the sections v1 actually
 consumes: ``storage``, ``executor``, ``server``, ``cors``, ``lineage``,
-``geocoding``.
+``geocoding``, ``cache``.
 """
 
 import os
@@ -168,6 +168,53 @@ class GeocodingSettings(BaseModel):
         return value
 
 
+class CacheNamespacePolicy(BaseModel):
+    """Per-namespace cache policy (backend + TTL + size bound)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    backend: Literal["file", "memory"] = "file"
+    ttl_s: int = 604_800  # 7 days
+    threshold: int = 2_048
+    """Max entries before LRU pruning — bounds the on-disk/in-memory size."""
+
+
+class CacheSettings(BaseModel):
+    """Server-side caching (see ``docs/architecture/CACHING.md``).
+
+    Backed by ``cachelib`` — no Redis in v1 (``file``/``memory`` only). The
+    cache is an optimization (fail-open): a fault degrades to the source. The
+    ``geocoding`` namespace persists to files so a reload/restart serves a
+    previously-resolved boundary **without** re-hitting Nominatim (whose policy
+    *requires* result caching).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    """Global kill-switch — ``False`` disables all caching (debugging)."""
+
+    dir: Path = Path("data/cache")
+    """Root for ``file`` backends. Derived from ``storage.data_dir`` unless set
+    explicitly. Must be a persistent path (not ``/tmp``). Disposable."""
+
+    geocoding: CacheNamespacePolicy = CacheNamespacePolicy(
+        backend="file", ttl_s=604_800
+    )
+    region_preview: CacheNamespacePolicy = CacheNamespacePolicy(
+        backend="file",
+        ttl_s=2_592_000,  # 30 days
+    )
+    default: CacheNamespacePolicy = CacheNamespacePolicy(backend="memory", ttl_s=3_600)
+    """Fallback policy for any namespace without an explicit entry."""
+
+    def policy_for(self, namespace: str) -> CacheNamespacePolicy:
+        return {
+            "geocoding": self.geocoding,
+            "region_preview": self.region_preview,
+        }.get(namespace, self.default)
+
+
 class DeploymentConfig(BaseSettings):
     """Top-level deployment configuration.
 
@@ -191,3 +238,12 @@ class DeploymentConfig(BaseSettings):
     cors: CorsSettings = Field(default_factory=CorsSettings)
     lineage: LineageSettings = Field(default_factory=LineageSettings)
     geocoding: GeocodingSettings = Field(default_factory=GeocodingSettings)
+    cache: CacheSettings = Field(default_factory=CacheSettings)
+
+    @model_validator(mode="after")
+    def _derive_cache_dir_from_data_dir(self) -> "DeploymentConfig":
+        """Keep ``storage.data_dir`` the single storage knob: place the cache
+        under ``<data_dir>/cache`` unless ``cache.dir`` was set explicitly."""
+        if "dir" not in self.cache.model_fields_set:
+            self.cache.dir = self.storage.data_dir / "cache"
+        return self
