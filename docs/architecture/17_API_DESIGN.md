@@ -585,6 +585,20 @@ Single-source-of-truth list. Detail (request bodies, response shapes, example pa
 
 **Draft write granularity (v1 vs forward).** `PUT …/draft` replaces the whole draft document — the web store holds the entire config and ships it on each autosave. Last-write-wins is acceptable at v1's single-user/single-machine scale. **Forward upgrade (next version), kept open deliberately:** switch to a `PATCH …/draft` accepting an [RFC 7386 JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7386) of only the changed section, deep-merged server-side (the Sanity/Kubernetes idiom — per-section `.set()` rather than replace). This removes cross-tab/device clobber once multi-device editing matters. Until then, PUT-replace is the documented v1 behavior, not an oversight.
 
+### Uploads
+
+| Method | Path | Owner doc |
+|---|---|---|
+| `POST` | `/api/v1/uploads?kind=<profile>` | multipart file upload → stores under `uploads_dir`, returns the server `path` (for e.g. `region.path`) |
+| `GET` | `/api/v1/uploads/profiles` | per-kind accepted file types + size caps (the read-only single source the web upload component configures itself from) |
+
+Constraints are **server-authoritative per upload profile** (`ghsci.api.upload_profiles`): the
+extension must be in the profile's allowlist, and the size is enforced **mid-stream** (never from a
+spoofable `Content-Length`) → `413` on exceed. The route is exempt from `BodySizeLimitMiddleware`
+(which buffers small JSON bodies) and streams to disk under the profile cap. The server names the
+file (uuid), so the client filename can't cause traversal. Disabled (`400`) when `uploads_dir` is
+unset.
+
 ### Runs
 
 | Method | Path | Owner doc |
