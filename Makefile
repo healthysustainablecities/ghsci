@@ -8,6 +8,12 @@
 .PHONY: lint type-check install-dev
 .PHONY: dev run dump-openapi generate-api
 
+# Run every Python tool through the project venv (DuckDB 1.5.2+). Bare
+# `pytest`/`ruff`/`mypy` may resolve to a different interpreter whose DuckDB
+# renders a different system schema and fails the version-sensitive schema
+# baseline. See docs/architecture/02_DATABASE_ARCHITECTURE.md.
+PY := .venv/bin/python
+
 help:
 	@echo "GHSCI test targets (see docs/architecture/15_TESTING.md):"
 	@echo ""
@@ -31,23 +37,23 @@ help:
 # --- per-tier targets -------------------------------------------------------
 
 test-decorator:
-	pytest -q -m decorator tests/decorator
+	$(PY) -m pytest -q -m decorator tests/decorator
 
 test-unit:
-	pytest -q -m unit tests/unit
+	$(PY) -m pytest -q -m unit tests/unit
 
 test-contract:
-	pytest -q -m contract tests/contract
+	$(PY) -m pytest -q -m contract tests/contract
 
 test-integration:
-	pytest -q -m integration tests/integration
+	$(PY) -m pytest -q -m integration tests/integration
 
 test-e2e:
-	pytest -q -m e2e tests/e2e
+	$(PY) -m pytest -q -m e2e tests/e2e
 
 test-perf:
 	@mkdir -p reports/benchmarks
-	pytest -q -m performance tests/perf \
+	$(PY) -m pytest -q -m performance tests/perf \
 	  --benchmark-only \
 	  --benchmark-columns=min,median,mean,stddev,rounds \
 	  --benchmark-sort=mean \
@@ -56,18 +62,18 @@ test-perf:
 # Compare any two committed benchmark JSON files. Usage:
 #   make test-perf-compare A=reports/benchmarks/20260101.json B=reports/benchmarks/20260201.json
 test-perf-compare:
-	pytest-benchmark compare $(A) $(B)
+	$(PY) -m pytest_benchmark compare $(A) $(B)
 
 # Las Palmas legacy-v0 parity harness — opt-in, requires
 # /Users/rschifan/Desktop/projects/ghsci-example/ checkout. See
 # docs/architecture/M10_LEGACY_PARITY_PLAN.md.
 test-parity:
-	pytest -q -m parity tests/parity
+	$(PY) -m pytest -q -m parity tests/parity
 
 # Apply v1 migrations to a fresh in-memory DuckDB and run the schema-
 # invariants suite. Acceptance gate for M3.
 test-migrations:
-	pytest -q tests/contract/duckdb tests/unit/storage/test_migration_runner.py
+	$(PY) -m pytest -q tests/contract/duckdb tests/unit/storage/test_migration_runner.py
 
 test-performance: test-perf
 
@@ -85,11 +91,11 @@ test-all: test-pre-merge test-e2e
 # --- quality gates ----------------------------------------------------------
 
 lint:
-	ruff check src/ tests/
-	ruff format --check src/ tests/
+	$(PY) -m ruff check src/ tests/
+	$(PY) -m ruff format --check src/ tests/
 
 type-check:
-	mypy src/ghsci
+	$(PY) -m mypy src/ghsci
 
 install-dev:
 	pip install -e .[test]
