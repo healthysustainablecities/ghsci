@@ -1,13 +1,12 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { Settings } from '@lucide/svelte';
-	import { api } from '$lib/api/client';
+	import { useQueryClient } from '@tanstack/svelte-query';
 	import { Button } from '$lib/components/ui/button';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { settingsSections } from '$lib/settings/sections';
+	import { catalogEnumsQuery } from '$lib/api/queries';
 	import ProjectSelector from '$lib/components/project/ProjectSelector.svelte';
 
-	let status = $state<'loading' | 'ok' | 'error'>('loading');
 	// Show the picker when no project is open, or on an explicit "Switch".
 	let browsing = $state(false);
 
@@ -15,26 +14,30 @@
 	// rest, so adding sections never adds dashboard buttons.
 	const settingsHref = `/settings/${settingsSections[0].slug}`;
 
-	onMount(async () => {
-		const { data, error } = await api.GET('/api/v1/catalog/enums');
-		status = error || !data ? 'error' : 'ok';
-	});
+	// API health doubles as the catalog-enums fetch (cached for later forms).
+	const enums = catalogEnumsQuery();
+	const status = $derived(enums.isLoading ? 'loading' : enums.isError ? 'error' : 'ok');
+
+	const queryClient = useQueryClient();
+
+	function openProject(id: string, identity: { name: string; codename: string }) {
+		void projectStore.open(id, identity);
+		browsing = false;
+	}
+
+	function createProject(name: string) {
+		// Refresh the selector's list so the new project shows next time.
+		void projectStore
+			.create(name)
+			.then(() => queryClient.invalidateQueries({ queryKey: ['projects'] }));
+		browsing = false;
+	}
 </script>
 
 <svelte:head><title>GHSCI — Dashboard</title></svelte:head>
 
 {#if !projectStore.id || browsing}
-	<ProjectSelector
-		currentId={projectStore.id}
-		onopen={(id) => {
-			void projectStore.open(id);
-			browsing = false;
-		}}
-		oncreate={(name) => {
-			void projectStore.create(name);
-			browsing = false;
-		}}
-	/>
+	<ProjectSelector currentId={projectStore.id} onopen={openProject} oncreate={createProject} />
 {:else}
 	<main class="mx-auto max-w-3xl px-6 py-20 space-y-10">
 		<div class="space-y-2">

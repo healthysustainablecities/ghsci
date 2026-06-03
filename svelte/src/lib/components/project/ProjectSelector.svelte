@@ -1,20 +1,19 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import { api } from '$lib/api/client';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
+	import { projectsQuery } from '$lib/api/queries';
 
-	// Self-contained project picker: fetches its own list and emits the
-	// chosen action. The parent wires these to the project store
-	// (open / create) — the component itself stays store-agnostic.
+	// Self-contained project picker: fetches its own list (cached/deduped via the
+	// query layer) and emits the chosen action. The parent wires these to the
+	// project store (open / create) — the component stays store-agnostic.
 	let {
 		currentId = '',
 		onopen,
 		oncreate
 	}: {
 		currentId?: string;
-		onopen: (id: string) => void;
+		onopen: (id: string, identity: { name: string; codename: string }) => void;
 		oncreate: (name: string) => void;
 	} = $props();
 
@@ -25,19 +24,11 @@
 		created_at: string;
 	};
 
-	let projects = $state<ProjectRow[]>([]);
-	let status = $state<'loading' | 'ok' | 'error'>('loading');
 	let newName = $state('');
 
-	onMount(async () => {
-		const { data, error } = await api.GET('/api/v1/projects');
-		if (error || !data) {
-			status = 'error';
-			return;
-		}
-		projects = data as ProjectRow[];
-		status = 'ok';
-	});
+	const query = projectsQuery();
+	const projects = $derived((query.data ?? []) as ProjectRow[]);
+	const status = $derived(query.isLoading ? 'loading' : query.isError ? 'error' : 'ok');
 
 	function create(event: SubmitEvent) {
 		event.preventDefault();
@@ -92,7 +83,11 @@
 								{p.codename} · {fmtDate(p.created_at)}
 							</p>
 						</div>
-						<Button variant="outline" onclick={() => onopen(p.project_id)}>Open</Button>
+						<Button
+							variant="outline"
+							onclick={() => onopen(p.project_id, { name: p.name, codename: p.codename })}
+							>Open</Button
+						>
 					</li>
 				{/each}
 			</ul>

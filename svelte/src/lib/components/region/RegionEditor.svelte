@@ -6,31 +6,40 @@
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { cn } from '$lib/utils';
 	import { projectStore, type ProjectConfig } from '$lib/stores/project.svelte';
+	import { FileUploadField } from '$lib/components/ui/file-dropzone';
 
 	let {
 		onpreview,
+		onkindchange,
 		busy = false
 	}: {
 		onpreview: (region: Record<string, unknown>) => void;
+		onkindchange?: () => void;
 		busy?: boolean;
 	} = $props();
 
-	type Kind = 'bounds' | 'place' | 'wkt' | 'geojson';
+	type Kind = 'bounds' | 'place' | 'wkt' | 'geojson' | 'file';
 	let kind = $state<Kind>('bounds');
 
-	// bounds (default: Las Palmas-ish)
-	let minLon = $state(-15.5);
-	let minLat = $state(28.0);
-	let maxLon = $state(-15.3);
-	let maxLat = $state(28.2);
+	// No pre-filled values — the user fills these in. (`null` number inputs
+	// render empty.)
+	// bounds
+	let minLon = $state<number | null>(null);
+	let minLat = $state<number | null>(null);
+	let maxLon = $state<number | null>(null);
+	let maxLat = $state<number | null>(null);
 	// place
-	let query = $state('Las Palmas de Gran Canaria, Spain');
+	let query = $state('');
 	let country = $state('');
-	// wkt
-	let wkt = $state('POLYGON((-15.5 28.0, -15.3 28.0, -15.3 28.2, -15.5 28.2, -15.5 28.0))');
+	// wkt (EPSG:4326 is a sensible CRS default, not a Las-Palmas value)
+	let wkt = $state('');
 	let wktCrs = $state('EPSG:4326');
 	// geojson
 	let geojsonText = $state('');
+	// file (path is the server path returned by the upload endpoint). The CRS
+	// is NOT set here: the accepted formats carry it (GeoJSON is EPSG:4326;
+	// GPKG/FGB embed it), and the project handles any fallback — see project CRS.
+	let filePath = $state<string | null>(null);
 
 	let formError = $state<string | null>(null);
 
@@ -58,6 +67,8 @@
 				wktCrs = reg.crs || 'EPSG:4326';
 			} else if (reg.kind === 'geojson') {
 				geojsonText = reg.geojson ? JSON.stringify(reg.geojson, null, 2) : '';
+			} else if (reg.kind === 'file') {
+				filePath = reg.path ?? null;
 			}
 		}
 	});
@@ -68,18 +79,24 @@
 		const updated: ProjectConfig['region'] = { kind: currentKind };
 		try {
 			if (currentKind === 'bounds') {
-				updated.bbox = [Number(minLon), Number(minLat), Number(maxLon), Number(maxLat)];
+				if (minLon != null && minLat != null && maxLon != null && maxLat != null) {
+					updated.bbox = [minLon, minLat, maxLon, maxLat];
+				}
 			} else if (currentKind === 'place') {
-				updated.query = query;
+				if (query) updated.query = query;
 				if (country) updated.country_code = country;
 			} else if (currentKind === 'wkt') {
-				updated.wkt = wkt;
-				updated.crs = wktCrs;
+				if (wkt) {
+					updated.wkt = wkt;
+					updated.crs = wktCrs;
+				}
 			} else if (currentKind === 'geojson') {
 				if (geojsonText) {
 					updated.geojson = JSON.parse(geojsonText);
 					formError = null;
 				}
+			} else if (currentKind === 'file') {
+				if (filePath) updated.path = filePath;
 			}
 
 			const oldJson = untrack(() => JSON.stringify(projectStore.config.region));
@@ -112,11 +129,17 @@
 <form onsubmit={submit} class="space-y-4">
 	<div class="space-y-2">
 		<Label for="region-kind">Kind</Label>
-		<select id="region-kind" bind:value={kind} class={selectClass}>
+		<select
+			id="region-kind"
+			bind:value={kind}
+			onchange={() => onkindchange?.()}
+			class={selectClass}
+		>
 			<option value="bounds">Bounding box</option>
 			<option value="place">Place name</option>
 			<option value="wkt">WKT</option>
 			<option value="geojson">GeoJSON</option>
+			<option value="file">Boundary file</option>
 		</select>
 	</div>
 
@@ -159,7 +182,7 @@
 			<Label for="wkt-crs">CRS</Label>
 			<Input id="wkt-crs" bind:value={wktCrs} />
 		</div>
-	{:else}
+	{:else if kind === 'geojson'}
 		<div class="space-y-1.5">
 			<Label for="geojson">GeoJSON geometry / Feature</Label>
 			<Textarea
@@ -168,6 +191,22 @@
 				placeholder={'{ "type": "Polygon", "coordinates": [...] }'}
 				bind:value={geojsonText}
 			/>
+		</div>
+	{:else}
+		<div class="space-y-1.5">
+			<Label>Boundary file</Label>
+			<FileUploadField
+				kind="region_boundary"
+				onuploaded={(path) => {
+					filePath = path;
+					onpreview({ kind: 'file', path });
+				}}
+			/>
+			{#if filePath}
+				<p class="text-muted-foreground text-xs">
+					A boundary file is set — upload a new file to replace it.
+				</p>
+			{/if}
 		</div>
 	{/if}
 

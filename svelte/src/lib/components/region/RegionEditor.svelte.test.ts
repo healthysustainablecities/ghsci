@@ -2,10 +2,15 @@ import { render } from 'vitest-browser-svelte';
 import { expect, test, vi } from 'vitest';
 import RegionEditor from './RegionEditor.svelte';
 
-test('Preview emits the assembled bounds region', async () => {
+test('Preview emits the assembled bounds region from entered values', async () => {
 	const onpreview = vi.fn();
 	const screen = render(RegionEditor, { onpreview });
 
+	// Fields start empty (no Las Palmas pre-fill) — enter a bbox.
+	await screen.getByRole('spinbutton', { name: 'Min lon' }).fill('-15.5');
+	await screen.getByRole('spinbutton', { name: 'Min lat' }).fill('28');
+	await screen.getByRole('spinbutton', { name: 'Max lon' }).fill('-15.3');
+	await screen.getByRole('spinbutton', { name: 'Max lat' }).fill('28.2');
 	await screen.getByRole('button', { name: /preview/i }).click();
 
 	expect(onpreview).toHaveBeenCalledTimes(1);
