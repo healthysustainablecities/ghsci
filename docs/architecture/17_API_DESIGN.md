@@ -569,9 +569,11 @@ Single-source-of-truth list. Detail (request bodies, response shapes, example pa
 
 | Method | Path | Owner doc |
 |---|---|---|
-| `GET` | `/api/v1/projects` | (project list — config) |
+| `GET` | `/api/v1/projects` | `04_CONFIGURATION_MANAGEMENT.md` (project list — id/codename/name/created_at; powers the web selector) |
 | `GET` | `/api/v1/projects/{id}` | `04_CONFIGURATION_MANAGEMENT.md` |
-| `POST` | `/api/v1/projects/{id}` | `04_CONFIGURATION_MANAGEMENT.md` (save intent — upsert) |
+| `POST` | `/api/v1/projects/{id}` | `04_CONFIGURATION_MANAGEMENT.md` (save intent — **complete**, validated `ProjectConfig`) |
+| `PUT` | `/api/v1/projects/{id}/draft` | `04_CONFIGURATION_MANAGEMENT.md` (**save draft** — permissive; a partial config object stored verbatim; only `name`/`codename` required) |
+| `GET` | `/api/v1/projects/{id}/draft` | `04_CONFIGURATION_MANAGEMENT.md` (current draft, or 404 when none) |
 | `POST` | `/api/v1/config/validate` | `04_CONFIGURATION_MANAGEMENT.md` (stateless `ProjectConfig` validation; JSON or YAML, in and out) |
 | `POST` | `/api/v1/projects/{id}/apply` | `12_ORCHESTRATION.md` |
 | `GET` | `/api/v1/projects/{id}/runs` | `12_ORCHESTRATION.md` |
@@ -580,6 +582,8 @@ Single-source-of-truth list. Detail (request bodies, response shapes, example pa
 | `GET` | `/api/v1/projects/{id}/scenarios` | `14_SCENARIO_ARCHITECTURE.md` |
 | `POST` | `/api/v1/projects/{id}/scenarios` | `14_SCENARIO_ARCHITECTURE.md` |
 | `POST` | `/api/v1/projects/{id}/reports/{slug}` | `13_REPORTS.md` |
+
+**Draft write granularity (v1 vs forward).** `PUT …/draft` replaces the whole draft document — the web store holds the entire config and ships it on each autosave. Last-write-wins is acceptable at v1's single-user/single-machine scale. **Forward upgrade (next version), kept open deliberately:** switch to a `PATCH …/draft` accepting an [RFC 7386 JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7386) of only the changed section, deep-merged server-side (the Sanity/Kubernetes idiom — per-section `.set()` rather than replace). This removes cross-tab/device clobber once multi-device editing matters. Until then, PUT-replace is the documented v1 behavior, not an oversight.
 
 ### Runs
 
