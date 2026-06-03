@@ -161,7 +161,13 @@ def stage_source_file(
     # exposed.
     nofollow = getattr(os, "O_NOFOLLOW", 0)
     try:
-        cur_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        # NOFOLLOW the root too — it is the last link in the walk that would
+        # otherwise be unguarded. ``root`` is already ``resolve()``-canonicalised,
+        # so a legitimately symlinked ``uploads_dir`` is unaffected; NOFOLLOW only
+        # rejects a post-resolve swap of the root to a symlink (the TOCTOU the
+        # per-component NOFOLLOW closes for every child). O_DIRECTORY already
+        # enforces that the root is a directory.
+        cur_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | nofollow)
     except OSError as exc:
         raise UnresolvableConfigError(
             f"could not open uploads_dir {root!s}: {exc}"

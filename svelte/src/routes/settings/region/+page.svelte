@@ -33,25 +33,44 @@
 	// `dirty` = the editor has user edits not yet applied. Set on every edit,
 	// cleared once an Update commits — drives the "Unsaved changes" status.
 	let dirty = $state(false);
+	// Monotonic token (plain, non-reactive): each Update claims one, so a stale or
+	// out-of-order resolve can tell it's been superseded.
+	let commitSeq = 0;
 
 	// Update = validate (the backend resolves the area) THEN commit. The query is
 	// the TanStack Query we already use; fetchQuery throws on an invalid area.
+	// staleTime:0 forces a real backend validation even for a region previewed
+	// earlier — the cached display query must not stand in for re-validation
+	// (a file's bytes at the same path can change between preview and Update).
 	async function commitRegion(region: RegionInput): Promise<void> {
+		// Capture identity BEFORE the await: a superseding Update bumps `commitSeq`;
+		// a project switch changes `projectStore.id`; an external config reassignment
+		// (hydrate()/open()/create()/forget()) replaces the `config` proxy object —
+		// whereas our own `config.region = …` mutation keeps it. So `=== configRef`
+		// distinguishes "nothing external changed" from "the store moved under us".
+		const mine = ++commitSeq;
+		const projectId = projectStore.id;
+		const configRef = projectStore.config;
+		const stillCurrent = () =>
+			mine === commitSeq && projectStore.id === projectId && projectStore.config === configRef;
+
 		validating = true;
 		attemptError = null;
 		try {
 			await queryClient.fetchQuery({
 				queryKey: ['region-preview', region],
 				queryFn: () => fetchRegionPreview(region),
-				staleTime: Infinity
+				staleTime: 0
 			});
+			if (!stillCurrent()) return; // a newer commit / project / config won
 			committed = { ...region }; // valid → becomes the good region (drives map)
 			projectStore.config.region = region; // persist
 			dirty = false; // applied — no pending edits
 		} catch (e) {
+			if (mine !== commitSeq) return; // a newer commit owns the UI now
 			attemptError = e instanceof Error ? e.message : 'Preview failed';
 		} finally {
-			validating = false;
+			if (mine === commitSeq) validating = false;
 		}
 	}
 
