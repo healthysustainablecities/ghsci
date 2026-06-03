@@ -426,10 +426,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/uploads/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Profiles
+         * @description The accepted file types + size caps per upload kind — the read-only
+         *     single source the web file-upload component configures itself from.
+         */
+        get: operations["list_profiles_api_v1_uploads_profiles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload */
+        post: operations["upload_api_v1_uploads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Body_upload_api_v1_uploads_post */
+        Body_upload_api_v1_uploads_post: {
+            /** File */
+            file: string;
+        };
         /**
          * CancelResponse
          * @description ``POST /runs/{id}/cancel`` 202 body.
@@ -864,6 +907,28 @@ export interface components {
             created_at: string;
             /** Error */
             error: string | null;
+        };
+        /**
+         * UploadProfileInfo
+         * @description Read-only profile shape returned to the browser — `accept` is the HTML
+         *     input filter (the client splits it for its own validation).
+         */
+        UploadProfileInfo: {
+            /** Accept */
+            accept: string;
+            /** Max Size Bytes */
+            max_size_bytes: number;
+        };
+        /** UploadResponse */
+        UploadResponse: {
+            /** Path */
+            path: string;
+            /** Filename */
+            filename: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Kind */
+            kind: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -1485,6 +1550,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    list_profiles_api_v1_uploads_profiles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: components["schemas"]["UploadProfileInfo"];
+                    };
+                };
+            };
+        };
+    };
+    upload_api_v1_uploads_post: {
+        parameters: {
+            query: {
+                /** @description Upload profile (e.g. region_boundary) */
+                kind: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_api_v1_uploads_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -25,13 +25,16 @@ export interface ProjectConfig {
 		id: string;
 	};
 	region: {
-		kind: 'bounds' | 'place' | 'wkt' | 'geojson';
+		kind: 'bounds' | 'place' | 'wkt' | 'geojson' | 'file';
 		bbox?: [number, number, number, number];
 		query?: string;
 		wkt?: string;
 		crs?: string;
 		geojson?: unknown;
 		country_code?: string;
+		// Boundary-file kind: the uploaded file's server path. CRS comes from the
+		// file itself / project config — not set per-region here.
+		path?: string;
 	};
 	sources: {
 		population: {
@@ -64,7 +67,7 @@ function defaultConfig(): ProjectConfig {
 		target_year: 2026,
 		country: { code: 'ES' },
 		metric_crs: { id: 'EPSG:32628' },
-		region: { kind: 'bounds', bbox: [-15.5, 28.0, -15.3, 28.2] },
+		region: { kind: 'bounds' },
 		sources: {
 			population: {
 				loader: 'raster_grid_loader',
@@ -108,13 +111,63 @@ class ProjectStore {
 		this.setupAutosave();
 	}
 
-	/** Open an existing project (from the selector) and resume it on reload. */
-	async open(id: string): Promise<void> {
-		this.id = id;
+	/** Best-effort write of the current config to the offline cache. */
+	private cacheConfig(): void {
+		try {
+			localStorage.setItem(CACHE_KEY, this.lastSavedJson);
+		} catch (e) {
+			console.warn('LocalStorage quota exceeded; saving to backend only.', e);
+		}
+	}
+
+	/** Forget the current project and return to the selector. Clears the
+	 *  resume pointer + offline cache (used when a remembered project turns
+	 *  out to no longer exist on the backend). */
+	private forget(): void {
+		this.id = '';
 		this.config = defaultConfig();
 		this.lastSavedJson = JSON.stringify(this.config);
+		try {
+			localStorage.removeItem(ID_KEY);
+			localStorage.removeItem(CACHE_KEY);
+		} catch {
+			/* best-effort */
+		}
+	}
+
+	/** Open an existing project (from the selector) and resume it on reload.
+	 *  `identity` (name/codename, known from the project list) lets us repair a
+	 *  project that exists but has no draft yet — e.g. one created before drafts
+	 *  existed, or via the API — by seeding a draft instead of 404-bouncing. */
+	async open(id: string, identity?: { name: string; codename: string }): Promise<void> {
+		this.id = id;
 		localStorage.setItem(ID_KEY, id);
-		await this.hydrate();
+
+		const { data, error, response } = await api.GET('/api/v1/projects/{project_id}/draft', {
+			params: { path: { project_id: id } }
+		});
+
+		if (data && !error) {
+			this.config = { ...defaultConfig(), ...(data as Partial<ProjectConfig>) };
+			this.lastSavedJson = JSON.stringify(this.config);
+			this.cacheConfig();
+			return;
+		}
+
+		if (response?.status === 404) {
+			// The project exists (it's in the list) but has no draft. Adopt it:
+			// seed a draft from its identity + defaults and persist, so it's
+			// editable now and loads normally next time.
+			this.config = { ...defaultConfig(), ...(identity ?? {}) };
+			this.lastSavedJson = JSON.stringify(this.config);
+			this.cacheConfig();
+			await this.persist();
+			return;
+		}
+
+		// Transient error (network/backend down) → show defaults; don't persist.
+		this.config = defaultConfig();
+		this.lastSavedJson = JSON.stringify(this.config);
 	}
 
 	/** Create a new project: mint an id, seed defaults + the given name, and
@@ -126,11 +179,7 @@ class ProjectStore {
 		this.config = config;
 		this.lastSavedJson = JSON.stringify(config);
 		localStorage.setItem(ID_KEY, id);
-		try {
-			localStorage.setItem(CACHE_KEY, this.lastSavedJson);
-		} catch {
-			/* cache is best-effort */
-		}
+		this.cacheConfig();
 		await this.persist();
 	}
 
@@ -157,21 +206,25 @@ class ProjectStore {
 		});
 	}
 
-	/** Pull the authoritative draft from the backend. 404 = no draft yet
-	 *  (keep defaults/cache; the first edit will create it). */
+	/** Pull the authoritative draft from the backend.
+	 *  - 404 = the remembered project no longer exists (e.g. the DB was reset).
+	 *    Drop the dangling pointer and fall back to the selector rather than
+	 *    leaving a phantom project "open" — which would re-404 every reload and
+	 *    resurrect a ghost project under that id on the first autosave.
+	 *  - other errors = transient (network/backend down): keep cache/defaults. */
 	private async hydrate(): Promise<void> {
-		const { data, error } = await api.GET('/api/v1/projects/{project_id}/draft', {
+		const { data, error, response } = await api.GET('/api/v1/projects/{project_id}/draft', {
 			params: { path: { project_id: this.id } }
 		});
+		if (response?.status === 404) {
+			this.forget();
+			return;
+		}
 		if (error || !data) return;
 		const merged = { ...defaultConfig(), ...(data as Partial<ProjectConfig>) };
 		this.lastSavedJson = JSON.stringify(merged);
 		this.config = merged;
-		try {
-			localStorage.setItem(CACHE_KEY, this.lastSavedJson);
-		} catch {
-			/* cache is best-effort */
-		}
+		this.cacheConfig();
 	}
 
 	/** Persist the current draft (whole-document PUT — permissive, partial
