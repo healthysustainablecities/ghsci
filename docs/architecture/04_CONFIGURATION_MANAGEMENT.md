@@ -698,25 +698,37 @@ Rules:
 - Imported YAML must validate through the same typed model as web forms.
 - YAML import updates current project intent, but does not automatically prove that canonical data has been loaded.
 
+## Draft vs snapshot
+
+A project's config is authored **incrementally** — one settings section at a time (general + region first; population, OSM, indicators in later iterations). It must therefore be persistable while still **partial/incomplete**. Two tiers make this safe:
+
+- **Draft** — `projects.draft_config_json` (global DB). The mutable, possibly-incomplete config the user is editing. Written by the repository's `save_draft` and the `PUT /api/v1/projects/{id}/draft` endpoint **permissively**: the body is an arbitrary config object stored verbatim, with **no full `ProjectConfig` validation** — only the identity (`name`/`codename`) needed for the `projects` row is required. This is the autosave target for the web authoring UI, which holds the whole config and ships it on each change (whole-document PUT; see `17_API_DESIGN.md` for the deferred JSON-Merge-Patch upgrade).
+- **Snapshot** — `project_config_snapshot` (immutable). Created only at **apply**, where the draft is validated as a *complete* `ProjectConfig` and frozen for reproducible execution.
+
+So **completeness is enforced only at apply**, never during authoring — mirroring Terraform `plan/apply`, Kubernetes desired-spec vs admission, and CMS draft-vs-publish. A project may sit indefinitely as a region-only draft; apply is what demands the rest.
+
 ## Applying configuration
 
-Saving config and applying config are related but distinct.
+Saving and applying config are related but distinct.
 
-Saving config:
+**Saving a draft** (`PUT …/draft`):
 
-- Validates raw user input.
-- Normalizes defaults.
-- Stores current project intent.
-- Does not necessarily download, ingest, or recompute.
+- Stores the work-in-progress config **as-is** (permissive — may be incomplete).
+- Keeps the `projects` identity row in sync (`name`/`codename`) so the selector shows a live label.
+- Does not validate completeness, normalize, download, ingest, or recompute.
 
-Applying config:
+**Saving intent** (`POST /projects/{id}`):
 
-- Creates an immutable config snapshot.
+- Validates a **complete** `ProjectConfig` and upserts project identity. (Distinct from the draft path; the web UI autosaves via the draft path.)
+
+**Applying config** (`POST …/apply`):
+
+- Validates the config as complete, then creates an immutable config snapshot.
 - Compares desired sources against catalog state.
 - Starts required ingestion or recomputation work.
 - Records all actual work in the project spatial storage backend.
 
-This separation lets a user edit a project safely before running expensive or network-dependent tasks.
+This separation lets a user author a project incrementally and safely before running expensive or network-dependent tasks.
 
 ## Config snapshots
 

@@ -91,8 +91,10 @@ The legacy `jobs` and `artifacts` tables from the pre-rebuild schema are **not p
 
 The global DB owns application execution state:
 
-- Project registry and active-project metadata.
-- Current project intent and immutable config snapshots (`project_config_snapshot`).
+- **Project registry** — the `projects` table: `id`, `codename` (unique), `name`, `created_at`, `owner_id` (v2 multi-tenancy reservation, nullable in v1), and `draft_config_json` (the work-in-progress draft config; see below).
+- **Two config tiers, kept distinct:**
+  - **Draft** (`projects.draft_config_json`) — the *mutable, possibly-incomplete* config a user authors incrementally, section by section (general + region first; population/OSM later). Written permissively (no full `ProjectConfig` validation) by `save_draft`; this is the autosave target for the web authoring UI. Stored as one whole-document JSON blob.
+  - **Snapshot** (`project_config_snapshot`) — an *immutable, fully-validated* config frozen at **apply**. Completeness is enforced only here. The lifecycle and the draft↔snapshot distinction are owned by `04_CONFIGURATION_MANAGEMENT.md`, "Draft vs snapshot".
 - **Run lifecycle** (`runs` table — one row per project apply, includes `scenario_id` active in v1) and **task lifecycle** (`tasks` table — one row per DAG node within a run). Full column-level schema is owned by `12_ORCHESTRATION.md`, "Run model" and "Task model".
 
 The global DB **must not** become the canonical spatial data store. It may carry application-level identifiers pointing at per-project records (next section) but it does not duplicate curated features, observations, or indicator results.

@@ -69,12 +69,20 @@ Existing top-level routes (`/bulk-run`, `/map`, `/results`, `/settings`) are pre
 - **`$derived`** for computed views. Filtered lists, formatted strings, validation flags.
 - **`$effect`** for side effects (subscribing to SSE, syncing with `localStorage`).
 - **Page loaders** (`+page.ts`) for server-fetched data. SvelteKit's `data` prop carries it into the page.
-- **Cross-route stores** in `src/lib/stores/` **only** when state genuinely spans routes: - `currentProjectStore` — selected project id + name; survives navigation. - `runsLiveStore` — runs in flight; observed by every page that shows a run-progress badge. - `toastStore` — global notifications. - `themeStore` — light/dark mode preference.
+- **Cross-route stores** in `src/lib/stores/` **only** when state genuinely spans routes: - `projectStore` (`project.svelte.ts`) — the **current project** and its **draft config** (see below). - `runsLiveStore` — runs in flight; observed by every page that shows a run-progress badge. - `toastStore` — global notifications. - `themeStore` — light/dark mode preference.
 
 **No Redux.** No `connect`/`mapStateToProps` patterns. No `Provider` trees. Svelte 5's reactivity is sufficient for everything we'll ship in v1.
 
+### Current project + draft authoring (`projectStore`)
+
+The web app authors **one current project at a time**. `projectStore` is a runes singleton holding that project's `id` and its `config` (a partial, incrementally-authored draft — see `04_CONFIGURATION_MANAGEMENT.md`, "Draft vs snapshot"):
+
+- **Source of truth** is the backend draft (`GET/PUT /api/v1/projects/{id}/draft`). On open the store **hydrates** from it; on every edit it **autosaves** the whole document (debounced `PUT …/draft`, surfacing a `syncStatus` of synced/saving/error).
+- **`localStorage`** holds an offline cache for instant paint **and the current-project-id pointer** (`ghsci_current_project_id`) — so the app **resumes the same project on reload** without a round-trip.
+- **Creating a project is minimal** — name only (→ codename → new uuid → `PUT draft`). The remaining identity/metadata is filled in the **General** settings section, not a multi-step wizard (which would duplicate that section). A self-contained **`ProjectSelector`** (over `GET /api/v1/projects`) resumes the current project or offers create when none is open.
+
 **Persistence:**
-- `localStorage` for user preferences (theme, last-selected project).
+- `localStorage` for the current-project pointer + draft cache, and user preferences (theme).
 - IndexedDB (via `idb-keyval` if needed) for offline cache of large catalogs — deferred until proven needed.
 
 ## API client
@@ -138,19 +146,18 @@ Conventions:
 - **Composition over inheritance.** Primitives compose into domain components; domain components compose into page sections.
 - **Storybook is deferred** to v2; isolated component examples live in `*.stories.svelte` files for now (rendered via Playwright tests).
 
-## JSON-Schema-driven forms
+## Settings sections + schema-driven forms
 
-Two surfaces:
+Config authoring is **modular**: the project config is edited through a registry of **settings sections** (`src/lib/settings/sections.ts`), each `{ slug, label }` mapped to a route under `settings/<slug>/` and a `ConfigSection` editor. **Adding a section = one registry entry + one editor** — general and region ship first; population/OSM/indicators are later iterations. The settings shell renders the nav from the registry; each editor binds its slice of `projectStore.config` and rides the store's autosave. No monolithic config form.
 
-1. **Project config web form** — generated from the typed config model's JSON Schema (Pydantic v2 → schema → form). Per `04_CONFIGURATION_MANAGEMENT.md`, the YAML editor and the web form are equivalent surfaces over the same model.
-2. **Scenario authoring** — generated form for declaring scenario deltas.
+The dashboard exposes a **single Settings entry point** (one button, the standard `Settings` gear icon from shadcn-svelte's bundled `@lucide/svelte` set) that routes into the settings shell — the registry-driven **section nav inside the shell** is how sections are reached. So adding a section never adds buttons or chrome anywhere else.
 
-Library decision (deferred to first deliverable; candidates):
+Section editors come in two flavours:
 
-- **`@jsonforms/svelte`** — popular JSON Forms library; SvelteKit bindings exist.
-- **Custom thin renderer** — most config forms have a small set of field types (string, number, boolean, enum, ref to feature_type slug); a 200-line bespoke renderer may be simpler.
+1. **Custom widgets** for sections that need bespoke UX (e.g. the Region editor with its map preview).
+2. **Schema-driven forms** — generated from the typed config model's JSON Schema (Pydantic v2 `model_json_schema()` → form) for plain sections. Per `04_CONFIGURATION_MANAGEMENT.md`, a **form ⇄ YAML editor** toggle presents two equivalent views over the same draft document (the YAML editor validates/autocompletes against the same schema). This surface (SJSF + CodeMirror + `codemirror-json-schema`) is a **later slice**; the commitment is **forms are generated from typed schemas**, not a specific library.
 
-The buildout milestone makes this call based on the first form's complexity. The architecture commitment is **forms are generated from typed schemas**, not the specific library.
+**Scenario authoring** reuses the same schema-driven generation for declaring scenario deltas.
 
 ## Map and charts
 
