@@ -1,15 +1,18 @@
 <script lang="ts">
+	import { useQueryClient } from '@tanstack/svelte-query';
 	import { projectStore } from '$lib/stores/project.svelte';
-	import { regionPreviewQuery, type RegionInput } from '$lib/api/queries';
+	import { regionPreviewQuery, fetchRegionPreview, type RegionInput } from '$lib/api/queries';
 	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
 	import RegionEditor from '$lib/components/region/RegionEditor.svelte';
 	import MapPreview from '$lib/components/widgets/MapPreview.svelte';
+	import { StatusPill } from '$lib/components/ui/status-pill';
+	import { cn } from '$lib/utils';
 
-	// A region is previewable only once it has the data its kind needs — so a
-	// fresh (empty) project doesn't auto-fire a failing preview.
+	// A region is complete enough to preview only once it has the data its kind
+	// needs — so a fresh (empty) project doesn't auto-fire a failing preview.
 	function previewable(r: RegionInput | null): boolean {
 		if (!r) return false;
-		if (r.kind === 'bounds') return Array.isArray(r.bbox) && (r.bbox as unknown[]).length === 4;
+		if (r.kind === 'bounds') return Array.isArray(r.bbox) && r.bbox.length === 4;
 		if (r.kind === 'place') return !!r.query;
 		if (r.kind === 'wkt') return !!r.wkt;
 		if (r.kind === 'geojson') return !!r.geojson;
@@ -17,41 +20,82 @@
 		return false;
 	}
 
-	// The region we've asked to preview — the map reflects ONLY this. Seeded on
-	// open from the saved region when it's complete, and cleared when the user
-	// switches kind, so the map never shows a stale region for a different kind.
-	const initial = projectStore.config.region as RegionInput;
-	let submitted = $state<RegionInput | null>(previewable(initial) ? { ...initial } : null);
+	// `committed` = the last region that previewed successfully. It drives the
+	// map AND is what's persisted to the draft. It's replaced ONLY by a NEW
+	// successful preview — switching kind or a failed preview never touch it, so
+	// you never lose the last valid region (the user's "valid area" rule).
+	const initial = projectStore.config.region;
+	let committed = $state<RegionInput | null>(previewable(initial) ? { ...initial } : null);
 
-	const query = regionPreviewQuery(() => submitted);
+	const queryClient = useQueryClient();
+	let validating = $state(false);
+	let attemptError = $state<string | null>(null);
+	// `dirty` = the editor has user edits not yet applied. Set on every edit,
+	// cleared once an Update commits — drives the "Unsaved changes" status.
+	let dirty = $state(false);
 
+	// Update = validate (the backend resolves the area) THEN commit. The query is
+	// the TanStack Query we already use; fetchQuery throws on an invalid area.
+	async function commitRegion(region: RegionInput): Promise<void> {
+		validating = true;
+		attemptError = null;
+		try {
+			await queryClient.fetchQuery({
+				queryKey: ['region-preview', region],
+				queryFn: () => fetchRegionPreview(region),
+				staleTime: Infinity
+			});
+			committed = { ...region }; // valid → becomes the good region (drives map)
+			projectStore.config.region = region; // persist
+			dirty = false; // applied — no pending edits
+		} catch (e) {
+			attemptError = e instanceof Error ? e.message : 'Preview failed';
+		} finally {
+			validating = false;
+		}
+	}
+
+	// The map shows the committed (last-known-good) region — a cache hit once
+	// commitRegion has validated it.
+	const query = regionPreviewQuery(() => committed);
 	const data = $derived(query.data);
-	const error = $derived(query.error ? (query.error as Error).message : null);
 	const geometry = $derived((data?.geometry_geojson as GeoJSON.Geometry | null) ?? null);
 	const bbox = $derived(data?.bbox ?? null);
 	const provenance = $derived((data?.provenance ?? {}) as Record<string, unknown>);
 	const displayName = $derived(
 		typeof provenance.display_name === 'string' ? provenance.display_name : undefined
 	);
-	// Show the map only while previewing or when there's a result — otherwise a
-	// neutral prompt (never a leftover region from a kind you've switched away).
-	const showMap = $derived(query.isFetching || geometry != null);
+	const loading = $derived(validating || query.isFetching);
+	const error = $derived(attemptError ?? (query.error ? (query.error as Error).message : null));
+	const showMap = $derived(loading || geometry != null);
+	// The map column appears only once there's a region to show — a fresh project
+	// gets a full-width editor (no empty placeholder). First validation counts too,
+	// so the map fades in with the loading curtain rather than popping in after.
+	const showMapColumn = $derived(committed != null || validating);
+
+	// One status line speaking the same visual language as the shell sync pill.
+	const status = $derived.by(() => {
+		if (validating) return { variant: 'working', label: 'Updating…' } as const;
+		if (error) return { variant: 'error', label: error } as const;
+		if (!committed) return { variant: 'idle', label: 'No region defined yet' } as const;
+		if (dirty)
+			return { variant: 'pending', label: 'Unsaved changes — press Update to apply' } as const;
+		return { variant: 'saved', label: 'Region up to date' } as const;
+	});
 
 	const fmt = (n: number, d = 4) => n.toFixed(d);
 </script>
 
-<ConfigSection
-	title="Region"
-	description="Define the study area and preview it on the map."
-	{error}
->
-	<div class="grid gap-6 lg:grid-cols-2">
+<ConfigSection title="Region" description="Define the study area and preview it on the map.">
+	<div class={cn('grid gap-6', showMapColumn && 'lg:grid-cols-2')}>
 		<div class="space-y-6">
 			<RegionEditor
-				onpreview={(region) => (submitted = { ...region })}
-				onkindchange={() => (submitted = null)}
-				busy={query.isFetching}
+				onupdate={(region) => commitRegion(region)}
+				onedit={() => (dirty = true)}
+				busy={loading}
 			/>
+
+			<StatusPill variant={status.variant} label={status.label} />
 
 			{#if data}
 				<dl class="bg-muted/30 grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg border p-4 text-sm">
@@ -74,16 +118,19 @@
 			{/if}
 		</div>
 
-		<div class="min-h-[420px]">
-			{#if showMap}
-				<MapPreview {geometry} {bbox} loading={query.isFetching} />
-			{:else}
-				<div
-					class="border-border text-muted-foreground flex h-full min-h-[420px] items-center justify-center rounded-lg border border-dashed p-6 text-center text-sm"
+		{#if showMapColumn}
+			<div class="relative min-h-[420px]">
+				{#if showMap}
+					<MapPreview {geometry} {bbox} {loading} />
+				{/if}
+				<!-- Labels the map as the SAVED region — so when you edit a different
+					kind, it's clear the map isn't your in-progress edit. -->
+				<span
+					class="bg-background/85 text-muted-foreground absolute top-3 left-3 z-10 rounded-md border px-2 py-1 text-xs font-medium backdrop-blur"
 				>
-					Define the region and press Preview to see it on the map.
-				</div>
-			{/if}
-		</div>
+					Current region
+				</span>
+			</div>
+		{/if}
 	</div>
 </ConfigSection>

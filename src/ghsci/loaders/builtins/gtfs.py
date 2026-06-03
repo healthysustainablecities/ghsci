@@ -209,7 +209,7 @@ class GtfsLoader:
                 "this at param-parse time",
             )
         # Reject symlinks: the resolver does NOT stage GTFS feeds through the
-        # uploads sandbox (no _stage_source_file call), so a symlink here could
+        # uploads sandbox (no stage_source_file call), so a symlink here could
         # be swapped to point at a different file mid-life and the fingerprint
         # over the target's bytes would silently shift lineage. ``sha256_files``
         # writes a ``b"|"`` separator after each feed, so entry order matters.

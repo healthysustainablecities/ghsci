@@ -10,8 +10,13 @@ import { browser } from '$app/environment';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
 import { problemMessage } from '$lib/api/submit';
+import type { ProjectConfig } from '$lib/stores/project.svelte';
 
-export type RegionInput = Record<string, unknown>;
+// The region as the editor assembles it / the store holds it — a single shape
+// across the editor, the store, and the preview query (type-only import, so no
+// runtime cycle). Every field but `kind` is optional, so an in-progress region
+// still fits.
+export type RegionInput = ProjectConfig['region'];
 
 /** Turn an openapi-fetch `{ data, error }` result into the data, or throw a
  *  human-readable error — the single error contract for every query. */

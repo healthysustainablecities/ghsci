@@ -411,10 +411,34 @@
           "default": null,
           "title": "Layer"
         },
+        "original_filename": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Original Filename"
+        },
         "path": {
           "format": "path",
           "title": "Path",
           "type": "string"
+        },
+        "size_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Size Bytes"
         },
         "source_crs": {
           "anyOf": [

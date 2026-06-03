@@ -23,6 +23,15 @@ class RegionFromFile(_RegionBase):
     """CRS used only when the file carries no embedded CRS metadata. Embedded
     file metadata wins; the project-level default_source_crs fills this when
     omitted."""
+    original_filename: str | None = None
+    """Provenance/UI only: the human filename the user uploaded (``path`` is an
+    opaque server path). Recorded in the snapshot so lineage shows which file
+    backs the region, and re-shown by the web editor after a tab switch. The
+    resolver excludes it from the RegionLoader file spec — it never influences
+    geometry resolution."""
+    size_bytes: int | None = None
+    """Provenance/UI only: the uploaded file's size in bytes. Same exclusion
+    as ``original_filename`` — display/lineage, not a loader input."""
     # To reproduce legacy v0's urban-centre intersection, point ``path`` at
     # the urban-centre polygon (e.g. GHS-UCDB) with a ``where`` filter — the
     # urban polygon IS the region. There is no separate clip step.
