@@ -24,9 +24,9 @@ from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-from ghsci.api.body import parse_project_config
+from ghsci.api.body import JsonParseError, parse_project_config
 from ghsci.api.dependencies import ProjectConfigRepoDep
 from ghsci.api.errors import InFlightConfigConflictError
 from ghsci.api.idempotency import (
@@ -64,6 +64,33 @@ class SaveIntentResponse(BaseModel):
     codename: str
     name: str
     created_at: datetime
+
+
+class ProjectSummary(BaseModel):
+    """One row of ``GET /api/v1/projects`` — identity only, for the
+    web project selector."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: UUID
+    codename: str
+    name: str
+    created_at: datetime
+
+
+class DraftBody(BaseModel):
+    """Permissive validation for ``PUT …/draft``. The draft is a
+    work-in-progress, possibly-incomplete config (see
+    ``04_CONFIGURATION_MANAGEMENT.md`` "Draft vs snapshot"), so the
+    only hard requirement is the identity needed for the ``projects``
+    row; every other section is optional and passes through via
+    ``extra="allow"``. Full ``ProjectConfig`` validation is deferred
+    to apply."""
+
+    model_config = ConfigDict(extra="allow")
+
+    name: str = Field(min_length=1)
+    codename: str = Field(min_length=1)
 
 
 class ApplyResponse(BaseModel):
@@ -123,6 +150,20 @@ def _artifact_root(request: Request, project_id: ProjectId) -> Path:
     return Path(tempfile.gettempdir()) / "ghsci-artifacts" / str(project_id)
 
 
+@router.get("", status_code=status.HTTP_200_OK)
+def list_projects(repo: ProjectConfigRepoDep) -> list[ProjectSummary]:
+    """All projects, newest-first — powers the web project selector."""
+    return [
+        ProjectSummary(
+            project_id=record.id,
+            codename=record.codename,
+            name=record.name,
+            created_at=record.created_at,
+        )
+        for record in repo.list_projects()
+    ]
+
+
 @router.post("/{project_id}", status_code=status.HTTP_200_OK)
 async def save_intent(
     project_id: UUID,
@@ -137,6 +178,55 @@ async def save_intent(
         name=record.name,
         created_at=record.created_at,
     )
+
+
+@router.put("/{project_id}/draft", status_code=status.HTTP_200_OK)
+async def save_draft(
+    project_id: UUID,
+    repo: ProjectConfigRepoDep,
+    request: Request,
+) -> SaveIntentResponse:
+    """Persist the project's work-in-progress draft config.
+
+    Unlike ``POST /{project_id}`` (save_intent — a complete, validated
+    ``ProjectConfig``), this accepts a **partial** config object and
+    stores it verbatim. Only ``name``/``codename`` are required (for
+    the ``projects`` identity row); every other section is optional.
+    Completeness is validated only at apply."""
+    body = await request.body()
+    text = body.decode("utf-8") if body else ""
+    try:
+        raw: Any = json.loads(text) if text else {}
+    except json.JSONDecodeError as exc:
+        raise JsonParseError(str(exc)) from exc
+    draft = DraftBody.model_validate(raw)
+    record = repo.save_draft(
+        ProjectId(project_id),
+        name=draft.name,
+        codename=draft.codename,
+        config=draft.model_dump(),
+    )
+    return SaveIntentResponse(
+        project_id=record.id,
+        codename=record.codename,
+        name=record.name,
+        created_at=record.created_at,
+    )
+
+
+@router.get("/{project_id}/draft", status_code=status.HTTP_200_OK)
+def get_draft(
+    project_id: UUID,
+    repo: ProjectConfigRepoDep,
+) -> dict[str, Any]:
+    """The project's current draft config, or 404 when there is no
+    draft yet (the web store treats 404 as "hydrate from defaults")."""
+    draft = repo.get_draft(ProjectId(project_id))
+    if draft is None:
+        from ghsci.storage.interfaces.project_config import UnknownProjectError
+
+        raise UnknownProjectError(str(project_id))
+    return draft
 
 
 def _build_apply_payload(

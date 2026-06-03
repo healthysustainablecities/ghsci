@@ -5,6 +5,32 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/v1/projects": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "List Projects",
+        "description": "All projects, newest-first \u2014 powers the web project selector.",
+        "operationId": "list_projects_api_v1_projects_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectSummary"
+                  },
+                  "type": "array",
+                  "title": "Response List Projects Api V1 Projects Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}": {
       "post": {
         "tags": [
@@ -31,6 +57,94 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SaveIntentResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/draft": {
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Save Draft",
+        "description": "Persist the project's work-in-progress draft config.\n\nUnlike ``POST /{project_id}`` (save_intent \u2014 a complete, validated\n``ProjectConfig``), this accepts a **partial** config object and\nstores it verbatim. Only ``name``/``codename`` are required (for\nthe ``projects`` identity row); every other section is optional.\nCompleteness is validated only at apply.",
+        "operationId": "save_draft_api_v1_projects__project_id__draft_put",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveIntentResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Get Draft",
+        "description": "The project's current draft config, or 404 when there is no\ndraft yet (the web store treats 404 as \"hydrate from defaults\").",
+        "operationId": "get_draft_api_v1_projects__project_id__draft_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Draft Api V1 Projects  Project Id  Draft Get"
                 }
               }
             }
@@ -1320,6 +1434,38 @@
           "region"
         ],
         "title": "PlaceResolveResponse"
+      },
+      "ProjectSummary": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Project Id"
+          },
+          "codename": {
+            "type": "string",
+            "title": "Codename"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "codename",
+          "name",
+          "created_at"
+        ],
+        "title": "ProjectSummary",
+        "description": "One row of ``GET /api/v1/projects`` \u2014 identity only, for the\nweb project selector."
       },
       "RegionSummary": {
         "properties": {

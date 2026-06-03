@@ -68,6 +68,9 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
         "name",
         "created_at",
         "owner_id",
+        # Work-in-progress draft config (0003_project_draft.sql) — partial,
+        # permissive, distinct from the immutable project_config_snapshot.
+        "draft_config_json",
     },
     ("main", "project_config_snapshot"): {
         "id",
