@@ -6,6 +6,6 @@ export type SettingsSection = {
 };
 
 export const settingsSections: SettingsSection[] = [
+	{ slug: 'general', label: 'General' },
 	{ slug: 'region', label: 'Region' }
-	// next: { slug: 'population', label: 'Population' }, …
 ];

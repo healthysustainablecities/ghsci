@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/v1/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Projects
+         * @description All projects, newest-first — powers the web project selector.
+         */
+        get: operations["list_projects_api_v1_projects_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}": {
         parameters: {
             query?: never;
@@ -15,6 +35,37 @@ export interface paths {
         put?: never;
         /** Save Intent */
         post: operations["save_intent_api_v1_projects__project_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Draft
+         * @description The project's current draft config, or 404 when there is no
+         *     draft yet (the web store treats 404 as "hydrate from defaults").
+         */
+        get: operations["get_draft_api_v1_projects__project_id__draft_get"];
+        /**
+         * Save Draft
+         * @description Persist the project's work-in-progress draft config.
+         *
+         *     Unlike ``POST /{project_id}`` (save_intent — a complete, validated
+         *     ``ProjectConfig``), this accepts a **partial** config object and
+         *     stores it verbatim. Only ``name``/``codename`` are required (for
+         *     the ``projects`` identity row); every other section is optional.
+         *     Completeness is validated only at apply.
+         */
+        put: operations["save_draft_api_v1_projects__project_id__draft_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -571,6 +622,27 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * ProjectSummary
+         * @description One row of ``GET /api/v1/projects`` — identity only, for the
+         *     web project selector.
+         */
+        ProjectSummary: {
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /** Codename */
+            codename: string;
+            /** Name */
+            name: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /** RegionSummary */
         RegionSummary: {
             /** Kind */
@@ -815,7 +887,91 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_projects_api_v1_projects_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSummary"][];
+                };
+            };
+        };
+    };
     save_intent_api_v1_projects__project_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaveIntentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_draft_api_v1_projects__project_id__draft_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_draft_api_v1_projects__project_id__draft_put: {
         parameters: {
             query?: never;
             header?: never;
