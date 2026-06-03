@@ -5,16 +5,20 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { cn } from '$lib/utils';
-	import { projectStore, type ProjectConfig } from '$lib/stores/project.svelte';
+	import { projectStore } from '$lib/stores/project.svelte';
 	import { FileUploadField } from '$lib/components/ui/file-dropzone';
+	import type { RegionInput } from '$lib/api/queries';
 
+	// Transient editor: it assembles a region and hands it to `onupdate` (the
+	// page validates + commits). It does NOT write to the draft on every edit —
+	// that previously clobbered a valid saved region when you switched kind.
 	let {
-		onpreview,
-		onkindchange,
+		onupdate,
+		onedit,
 		busy = false
 	}: {
-		onpreview: (region: Record<string, unknown>) => void;
-		onkindchange?: () => void;
+		onupdate: (region: RegionInput) => void;
+		onedit?: () => void;
 		busy?: boolean;
 	} = $props();
 
@@ -39,9 +43,20 @@
 	// file (path is the server path returned by the upload endpoint). The CRS
 	// is NOT set here: the accepted formats carry it (GeoJSON is EPSG:4326;
 	// GPKG/FGB embed it), and the project handles any fallback — see project CRS.
+	// fileName/fileSize are provenance carried alongside the opaque server path so
+	// the upload field re-shows which file is set after a tab switch.
 	let filePath = $state<string | null>(null);
+	let fileName = $state<string | null>(null);
+	let fileSize = $state<number | null>(null);
 
 	let formError = $state<string | null>(null);
+
+	// JSON of the region we last emitted (Update / upload). The seed $effect reads
+	// it via `untrack` to skip re-seeding when a store change is merely the echo of
+	// our own commit — which would otherwise reformat the user's in-progress text.
+	// `untrack` keeps it OUT of the effect's dependency set, so setting it can't
+	// re-fire the effect mid-commit.
+	let lastEmittedJson = $state<string | null>(null);
 
 	const selectClass = cn(
 		'dark:bg-input/30 border-input focus-visible:border-ring focus-visible:ring-ring/50',
@@ -49,9 +64,12 @@
 		'md:text-sm w-full min-w-0 outline-none cursor-pointer'
 	);
 
-	// Sync from store on mount / store change
+	// Seed the fields from the store — on mount, and on external changes (the async
+	// draft hydrate / a project switch). Skip the echo of our OWN commit (the store
+	// now equals what we just emitted) so an Update never reformats in-progress text.
 	$effect(() => {
 		const reg = projectStore.config.region;
+		if (reg && JSON.stringify(reg) === untrack(() => lastEmittedJson)) return;
 		if (reg) {
 			kind = reg.kind;
 			if (reg.kind === 'bounds' && reg.bbox) {
@@ -69,72 +87,69 @@
 				geojsonText = reg.geojson ? JSON.stringify(reg.geojson, null, 2) : '';
 			} else if (reg.kind === 'file') {
 				filePath = reg.path ?? null;
+				fileName = reg.original_filename ?? null;
+				fileSize = reg.size_bytes ?? null;
 			}
 		}
 	});
 
-	// Sync back to store on local changes (autosaving / updating state instantly)
-	$effect(() => {
-		const currentKind = kind;
-		const updated: ProjectConfig['region'] = { kind: currentKind };
-		try {
-			if (currentKind === 'bounds') {
-				if (minLon != null && minLat != null && maxLon != null && maxLat != null) {
-					updated.bbox = [minLon, minLat, maxLon, maxLat];
-				}
-			} else if (currentKind === 'place') {
-				if (query) updated.query = query;
-				if (country) updated.country_code = country;
-			} else if (currentKind === 'wkt') {
-				if (wkt) {
-					updated.wkt = wkt;
-					updated.crs = wktCrs;
-				}
-			} else if (currentKind === 'geojson') {
-				if (geojsonText) {
-					updated.geojson = JSON.parse(geojsonText);
-					formError = null;
-				}
-			} else if (currentKind === 'file') {
-				if (filePath) updated.path = filePath;
-			}
-
-			const oldJson = untrack(() => JSON.stringify(projectStore.config.region));
-			const newJson = JSON.stringify(updated);
-			if (oldJson !== newJson) {
-				projectStore.config.region = updated;
-			}
-		} catch {
-			// Don't throw parsing errors while typing JSON
-			formError = 'Invalid GeoJSON — please paste valid JSON.';
+	// Build the typed region from the current fields (only when Update / upload
+	// fires). Every branch returns a well-formed `RegionInput`; incomplete input
+	// yields just `{ kind }`, which the page treats as not-yet-previewable.
+	function assembleRegion(): RegionInput {
+		if (kind === 'bounds') {
+			return minLon != null && minLat != null && maxLon != null && maxLat != null
+				? { kind, bbox: [minLon, minLat, maxLon, maxLat] }
+				: { kind };
 		}
-	});
+		if (kind === 'place') {
+			return { kind, ...(query ? { query } : {}), ...(country ? { country_code: country } : {}) };
+		}
+		if (kind === 'wkt') {
+			return wkt ? { kind, wkt, crs: wktCrs } : { kind };
+		}
+		if (kind === 'geojson') {
+			return geojsonText ? { kind, geojson: JSON.parse(geojsonText) } : { kind };
+		}
+		return filePath
+			? {
+					kind,
+					path: filePath,
+					...(fileName ? { original_filename: fileName } : {}),
+					...(fileSize != null ? { size_bytes: fileSize } : {})
+				}
+			: { kind };
+	}
+
+	// Record what we emit so the seed effect can skip its echo, then hand it to the
+	// page to validate + commit. Both Update and a file upload go through here.
+	function emit(region: RegionInput): void {
+		lastEmittedJson = JSON.stringify(region);
+		onupdate(region);
+	}
 
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
+		formError = null;
 		if (kind === 'geojson') {
 			try {
 				JSON.parse(geojsonText);
-				formError = null;
 			} catch {
 				formError = 'Invalid GeoJSON — please paste valid JSON.';
 				return;
 			}
 		}
-		if (formError) return;
-		onpreview(projectStore.config.region as Record<string, unknown>);
+		emit(assembleRegion());
 	}
 </script>
 
-<form onsubmit={submit} class="space-y-4">
+<!-- Form-level `oninput` fires only on user edits (typing, changing the kind
+	select) — not on the mount sync-from-store $effect — so it's a reliable
+	"the user has unsaved changes" signal. -->
+<form onsubmit={submit} oninput={() => onedit?.()} class="space-y-4">
 	<div class="space-y-2">
 		<Label for="region-kind">Kind</Label>
-		<select
-			id="region-kind"
-			bind:value={kind}
-			onchange={() => onkindchange?.()}
-			class={selectClass}
-		>
+		<select id="region-kind" bind:value={kind} class={selectClass}>
 			<option value="bounds">Bounding box</option>
 			<option value="place">Place name</option>
 			<option value="wkt">WKT</option>
@@ -197,16 +212,15 @@
 			<Label>Boundary file</Label>
 			<FileUploadField
 				kind="region_boundary"
-				onuploaded={(path) => {
+				initialFilename={fileName}
+				initialSize={fileSize}
+				onuploaded={({ path, filename, sizeBytes }) => {
 					filePath = path;
-					onpreview({ kind: 'file', path });
+					fileName = filename;
+					fileSize = sizeBytes;
+					emit({ kind: 'file', path, original_filename: filename, size_bytes: sizeBytes });
 				}}
 			/>
-			{#if filePath}
-				<p class="text-muted-foreground text-xs">
-					A boundary file is set — upload a new file to replace it.
-				</p>
-			{/if}
 		</div>
 	{/if}
 
@@ -214,5 +228,5 @@
 		<p class="text-destructive text-sm">{formError}</p>
 	{/if}
 
-	<Button type="submit" disabled={busy}>{busy ? 'Resolving…' : 'Preview'}</Button>
+	<Button type="submit" disabled={busy}>{busy ? 'Updating…' : 'Update'}</Button>
 </form>

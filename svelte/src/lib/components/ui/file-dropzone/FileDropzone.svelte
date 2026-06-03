@@ -1,24 +1,10 @@
-<script lang="ts" module>
+<script lang="ts">
+	import { cn, formatBytes } from '$lib/utils';
+
 	function extensionOf(name: string): string {
 		const i = name.lastIndexOf('.');
 		return i >= 0 ? name.slice(i).toLowerCase() : '';
 	}
-
-	export function formatBytes(n: number): string {
-		if (n < 1024) return `${n} B`;
-		const units = ['KB', 'MB', 'GB'];
-		let v = n / 1024;
-		let u = 0;
-		while (v >= 1024 && u < units.length - 1) {
-			v /= 1024;
-			u++;
-		}
-		return `${v.toFixed(v < 10 ? 1 : 0)} ${units[u]}`;
-	}
-</script>
-
-<script lang="ts">
-	import { cn } from '$lib/utils';
 
 	// Presentational, reusable file-select primitive: a styled drop area backed
 	// by a real <input type=file> (progressive enhancement — works without the

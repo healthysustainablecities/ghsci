@@ -1,20 +1,31 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
+	import { formatBytes } from '$lib/utils';
 	import { uploadFile, type UploadKind } from '$lib/api/uploads';
 	import { uploadProfilesQuery } from '$lib/api/queries';
-	import FileDropzone, { formatBytes } from './FileDropzone.svelte';
+	import FileDropzone from './FileDropzone.svelte';
 
 	// The reusable "pick/drop a file → get a server path" unit. Composes the
 	// presentational FileDropzone with the upload call and owns the
 	// idle → uploading → uploaded → error state. Its type/size constraints are
 	// read from the backend `kind` profile (single source of truth — the client
-	// can't drift from what the server enforces). Emits the stored path.
+	// can't drift from what the server enforces). Emits the stored path plus the
+	// human filename + size so callers can persist them for re-display.
+	//
+	// `initialFilename`/`initialSize` let a caller restore the "uploaded" summary
+	// for a file chosen in a previous session (the component is stateless across
+	// remounts) — so switching tabs and coming back still shows the file.
 	let {
 		kind,
 		onuploaded,
+		initialFilename = null,
+		initialSize = null,
 		disabled = false
 	}: {
 		kind: UploadKind;
-		onuploaded: (path: string) => void;
+		onuploaded: (result: { path: string; filename: string; sizeBytes: number }) => void;
+		initialFilename?: string | null;
+		initialSize?: number | null;
 		disabled?: boolean;
 	} = $props();
 
@@ -23,9 +34,14 @@
 	const accept = $derived(profile?.accept ?? '');
 	const maxSizeBytes = $derived(profile?.max_size_bytes);
 
-	let status = $state<'idle' | 'uploading' | 'uploaded' | 'error'>('idle');
-	let filename = $state<string | null>(null);
-	let sizeBytes = $state<number | null>(null);
+	// Seed once from the caller's restored values: a known filename → show the
+	// summary. `untrack` marks this as a deliberate initial read of the props
+	// (not a reactive dependency) — the fields are owned locally afterwards.
+	let status = $state<'idle' | 'uploading' | 'uploaded' | 'error'>(
+		untrack(() => initialFilename) ? 'uploaded' : 'idle'
+	);
+	let filename = $state<string | null>(untrack(() => initialFilename));
+	let sizeBytes = $state<number | null>(untrack(() => initialSize));
 	let error = $state<string | null>(null);
 
 	async function handleSelect(file: File): Promise<void> {
@@ -37,7 +53,7 @@
 			filename = result.filename;
 			sizeBytes = result.size_bytes;
 			status = 'uploaded';
-			onuploaded(result.path);
+			onuploaded({ path: result.path, filename: result.filename, sizeBytes: result.size_bytes });
 		} catch (e) {
 			status = 'error';
 			error = e instanceof Error ? e.message : 'Upload failed';

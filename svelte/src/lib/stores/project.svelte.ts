@@ -35,6 +35,11 @@ export interface ProjectConfig {
 		// Boundary-file kind: the uploaded file's server path. CRS comes from the
 		// file itself / project config — not set per-region here.
 		path?: string;
+		// Provenance/UI only (not forwarded to the loader): the human filename the
+		// user uploaded and its size, so the editor can re-show them after a tab
+		// switch and the snapshot records which file backs the region.
+		original_filename?: string;
+		size_bytes?: number;
 	};
 	sources: {
 		population: {

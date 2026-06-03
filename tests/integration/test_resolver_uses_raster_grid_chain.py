@@ -400,6 +400,44 @@ def test_resolver_passes_through_file_based_region(
 
 
 @pytest.mark.integration
+def test_resolver_region_file_strips_provenance_fields(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """``RegionFromFile`` provenance fields (``original_filename`` / ``size_bytes``)
+    are UI/lineage only — the resolver must NOT forward them into the RegionLoader
+    file spec, whose ``FileSpec`` is ``extra="forbid"``. Without the exclusion, an
+    uploaded-file region would raise on apply."""
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    from ghsci.settings.region import RegionFromFile
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    region_path = tmp_path / "region.gpkg"
+    gpd.GeoDataFrame(
+        {"name": ["alpha"]}, geometry=[box(0.0, 0.0, 0.5, 0.5)], crs="EPSG:4326"
+    ).to_file(region_path, driver="GPKG")
+
+    cfg = _project_config(raster).model_copy(
+        update={
+            "region": RegionFromFile(
+                path=region_path,
+                original_filename="cork_boundary.gpkg",
+                size_bytes=2_415_919,
+            ),
+        }
+    )
+    # Must not raise (FileSpec would reject the extra keys), and the file spec
+    # carries only the geometry-relevant fields.
+    rp = resolve_apply_args(cfg, pb).params_by_role["region"]
+    assert rp["file"]["path"] == str(region_path)
+    assert "original_filename" not in rp["file"]
+    assert "size_bytes" not in rp["file"]
+
+
+@pytest.mark.integration
 def test_resolver_region_file_source_crs_precedence(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:

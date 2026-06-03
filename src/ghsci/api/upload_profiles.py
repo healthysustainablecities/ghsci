@@ -14,10 +14,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
-# The region boundary allowlist is owned by the apply-staging path (the single
-# authoritative definition); import it so the upload gate and apply can never
-# disagree on accepted formats.
-from ghsci.orchestration.resolver import _SINGLE_FILE_VECTOR_EXTENSIONS
+# The region boundary allowlist is owned by the shared upload-staging module
+# (the single authoritative definition); import it so the upload gate and apply
+# can never disagree on accepted formats.
+from ghsci.uploads import SINGLE_FILE_VECTOR_EXTENSIONS
 
 # A per-profile ceiling well under the global ``storage.uploads_max_size_bytes``
 # (1 GiB) — a vector boundary is rarely above a few tens of MB.
@@ -54,7 +54,7 @@ class UploadProfileInfo(BaseModel):
 UPLOAD_PROFILES: dict[str, UploadProfile] = {
     "region_boundary": UploadProfile(
         kind="region_boundary",
-        extensions=_SINGLE_FILE_VECTOR_EXTENSIONS,
+        extensions=SINGLE_FILE_VECTOR_EXTENSIONS,
         max_size_bytes=_REGION_BOUNDARY_MAX_BYTES,
     ),
 }

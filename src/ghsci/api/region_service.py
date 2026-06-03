@@ -22,11 +22,6 @@ from pyproj import Geod
 from ghsci.api.errors import RegionResolutionError
 from ghsci.caching import get_cache
 from ghsci.geocoding import GeocodingError, GeocodingService
-from ghsci.orchestration.resolver import (
-    UnresolvableConfigError,
-    _ensure_single_file_vector_upload,
-    _stage_source_file,
-)
 from ghsci.roi import (
     ROI,
     BoundsSpec,
@@ -47,7 +42,9 @@ from ghsci.settings.region import (
     RegionFromPlace,
     RegionFromWKT,
 )
+from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.storage.interfaces.feature import FeatureRow
+from ghsci.uploads import ensure_single_file_vector_upload, stage_source_file
 
 _GEOD = Geod(ellps="WGS84")
 
@@ -124,6 +121,12 @@ class CurrentRegionResponse(RegionSummary):
 
 def _canonical_json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _sha256_canonical(value: Any) -> str:
+    """SHA-256 hex of the canonical JSON of ``value`` — the shared identity /
+    preview-hash / ETag digest (callers slice it as needed)."""
+    return hashlib.sha256(_canonical_json(value).encode()).hexdigest()
 
 
 def _geodesic_area_sqkm(geom: Any) -> float:
@@ -223,8 +226,8 @@ def _file_spec_for_preview(
 
     staging_root = Path(tempfile.mkdtemp(prefix="ghsci-region-preview-"))
     try:
-        _ensure_single_file_vector_upload(path, field_label="region.path")
-        staged_path, content_sha256 = _stage_source_file(
+        ensure_single_file_vector_upload(path, field_label="region.path")
+        staged_path, content_sha256 = stage_source_file(
             path,
             uploads_dir=uploads_dir,
             staging_dir=staging_root,
@@ -302,7 +305,7 @@ def preview_region(
             "buffer_crs": buffer_crs,
             "file_content_sha256": content_sha256,
         }
-        preview_hash = hashlib.sha256(_canonical_json(identity).encode()).hexdigest()
+        preview_hash = _sha256_canonical(identity)
 
         # Memoize the resolved summary on disk. The key folds in the two output-
         # shaping params (geometry inclusion + simplification) since they change
@@ -368,7 +371,7 @@ def resolve_place(
             osm_id=request.osm_id,
         )
         identity = request.model_dump(mode="json")
-        preview_hash = hashlib.sha256(_canonical_json(identity).encode()).hexdigest()
+        preview_hash = _sha256_canonical(identity)
         roi = resolve_roi(spec, geocoder=geocoder)
         summary = _summary_from_roi(
             roi,
@@ -423,6 +426,4 @@ def current_region_response(
 
 
 def response_etag(payload: dict[str, Any]) -> str:
-    return (
-        '"' + hashlib.sha256(_canonical_json(payload).encode()).hexdigest()[:32] + '"'
-    )
+    return '"' + _sha256_canonical(payload)[:32] + '"'

@@ -5,7 +5,7 @@ import { QueryClient } from '@tanstack/svelte-query';
 const { post } = vi.hoisted(() => ({ post: vi.fn() }));
 vi.mock('$lib/api/client', () => ({ api: { POST: post } }));
 
-import { fetchRegionPreview } from './queries';
+import { fetchRegionPreview, type RegionInput } from './queries';
 
 beforeEach(() => {
 	post.mockReset();
@@ -18,7 +18,7 @@ beforeEach(() => {
 describe('region preview query cache', () => {
 	it('dedupes identical query keys into a single request', async () => {
 		const client = new QueryClient();
-		const region = { kind: 'bounds', bbox: [0, 0, 1, 1] };
+		const region: RegionInput = { kind: 'bounds', bbox: [0, 0, 1, 1] };
 		const opts = {
 			queryKey: ['region-preview', region],
 			queryFn: () => fetchRegionPreview(region)
@@ -28,7 +28,7 @@ describe('region preview query cache', () => {
 		expect(post).toHaveBeenCalledTimes(1);
 
 		// A different region is a different key → a new request.
-		const other = { kind: 'bounds', bbox: [2, 2, 3, 3] };
+		const other: RegionInput = { kind: 'bounds', bbox: [2, 2, 3, 3] };
 		await client.fetchQuery({
 			queryKey: ['region-preview', other],
 			queryFn: () => fetchRegionPreview(other)

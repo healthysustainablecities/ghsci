@@ -49,6 +49,21 @@ class StorageError(Exception):
         return body
 
 
+# --- 400 Bad Request -------------------------------------------------
+
+
+class UnresolvableConfigError(StorageError):
+    """Raised when the project config can't be turned into an apply
+    plan (e.g. an unsupported region kind, missing required params).
+    v1's API surface maps this to RFC 9457 400 ``unresolvable_config``.
+
+    Lives here (not in the resolver) so the shared upload-staging
+    helpers in ``ghsci.uploads`` can raise it without importing the
+    resolver — the resolver re-exports the name for back-compat."""
+
+    code = "unresolvable_config"
+
+
 # --- 409 Conflict ----------------------------------------------------
 
 

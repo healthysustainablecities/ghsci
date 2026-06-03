@@ -4,6 +4,7 @@
 	import { settingsSections } from '$lib/settings/sections';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { cn } from '$lib/utils';
+	import { StatusPill } from '$lib/components/ui/status-pill';
 	import type { Snippet } from 'svelte';
 
 	let { children }: { children: Snippet } = $props();
@@ -57,19 +58,19 @@
 		</div>
 
 		<!-- Sync Status Indicator -->
-		<div class="border-t pt-4 text-xs">
-			<div class="flex items-center gap-2">
-				{#if projectStore.syncStatus === 'synced'}
-					<span class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
-					<span class="text-muted-foreground">Changes saved</span>
-				{:else if projectStore.syncStatus === 'saving'}
-					<span class="h-2 w-2 rounded-full bg-amber-500 animate-ping"></span>
-					<span class="text-muted-foreground font-medium">Autosaving…</span>
-				{:else}
-					<span class="h-2 w-2 rounded-full bg-destructive"></span>
-					<span class="text-destructive font-medium">Sync error</span>
-				{/if}
-			</div>
+		<div class="border-t pt-4">
+			<StatusPill
+				variant={projectStore.syncStatus === 'synced'
+					? 'saved'
+					: projectStore.syncStatus === 'saving'
+						? 'working'
+						: 'error'}
+				label={projectStore.syncStatus === 'synced'
+					? 'Changes saved'
+					: projectStore.syncStatus === 'saving'
+						? 'Autosaving…'
+						: 'Sync error'}
+			/>
 		</div>
 	</nav>
 

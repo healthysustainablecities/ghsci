@@ -2,7 +2,7 @@
 
 Per the M10.7.1 review (security finding 2): when ``uploads_dir`` is
 set, both the population raster AND the OSM PBF must be staged through
-``_stage_source_file`` so any source-path that resolves outside the
+``stage_source_file`` so any source-path that resolves outside the
 sandbox or via a symlink is rejected up-front. Without OSM staging,
 an attacker-controlled PBF path bypasses the sandbox the population
 raster respects.
