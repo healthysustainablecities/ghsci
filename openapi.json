@@ -893,10 +893,104 @@
           }
         }
       }
+    },
+    "/api/v1/uploads/profiles": {
+      "get": {
+        "tags": [
+          "uploads"
+        ],
+        "summary": "List Profiles",
+        "description": "The accepted file types + size caps per upload kind \u2014 the read-only\nsingle source the web file-upload component configures itself from.",
+        "operationId": "list_profiles_api_v1_uploads_profiles_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/UploadProfileInfo"
+                  },
+                  "type": "object",
+                  "title": "Response List Profiles Api V1 Uploads Profiles Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/uploads": {
+      "post": {
+        "tags": [
+          "uploads"
+        ],
+        "summary": "Upload",
+        "operationId": "upload_api_v1_uploads_post",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Upload profile (e.g. region_boundary)",
+              "title": "Kind"
+            },
+            "description": "Upload profile (e.g. region_boundary)"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_api_v1_uploads_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "Body_upload_api_v1_uploads_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_api_v1_uploads_post"
+      },
       "CancelResponse": {
         "properties": {
           "run_id": {
@@ -1984,6 +2078,55 @@
           "error"
         ],
         "title": "TaskResponse"
+      },
+      "UploadProfileInfo": {
+        "properties": {
+          "accept": {
+            "type": "string",
+            "title": "Accept"
+          },
+          "max_size_bytes": {
+            "type": "integer",
+            "title": "Max Size Bytes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "accept",
+          "max_size_bytes"
+        ],
+        "title": "UploadProfileInfo",
+        "description": "Read-only profile shape returned to the browser \u2014 `accept` is the HTML\ninput filter (the client splits it for its own validation)."
+      },
+      "UploadResponse": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path",
+          "filename",
+          "size_bytes",
+          "kind"
+        ],
+        "title": "UploadResponse"
       },
       "ValidationError": {
         "properties": {

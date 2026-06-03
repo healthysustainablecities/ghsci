@@ -1,0 +1,165 @@
+"""Tier 5 — file-upload endpoint (`POST /api/v1/uploads`).
+
+Covers the authoritative server-side constraints (type + size + profile) and the
+round-trip into a file-kind region preview. Built against
+``create_app_from_deployment`` so a real ``uploads_dir`` + the body-size
+middleware are bound.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from ghsci.api import create_app
+from ghsci.api.app import create_app_from_deployment
+from ghsci.settings import DeploymentConfig
+from ghsci.storage.memory import MemoryBackend
+
+_GEOJSON = json.dumps(
+    {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [
+                        [
+                            [-15.5, 28.0],
+                            [-15.3, 28.0],
+                            [-15.3, 28.2],
+                            [-15.5, 28.2],
+                            [-15.5, 28.0],
+                        ]
+                    ],
+                },
+            }
+        ],
+    }
+).encode()
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "uploads_dir": str(tmp_path / "uploads"),
+            },
+            "server": {"body_size_limit_mb": 10},
+        }
+    )
+    app = create_app_from_deployment(deployment)
+    with TestClient(app) as c:
+        yield c
+
+
+def _upload(
+    client: TestClient, name: str, content: bytes, kind: str = "region_boundary"
+):
+    return client.post(
+        f"/api/v1/uploads?kind={kind}",
+        files={"file": (name, content, "application/octet-stream")},
+    )
+
+
+@pytest.mark.e2e
+def test_valid_geojson_upload(client: TestClient, tmp_path: Path) -> None:
+    resp = _upload(client, "boundary.geojson", _GEOJSON)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["kind"] == "region_boundary"
+    assert body["size_bytes"] == len(_GEOJSON)
+    stored = Path(body["path"])
+    assert stored.exists()
+    assert stored.parent == (tmp_path / "uploads").resolve()
+    assert stored.suffix == ".geojson"  # server-chosen uuid name + ext
+
+
+@pytest.mark.e2e
+def test_bad_extension_rejected(client: TestClient) -> None:
+    resp = _upload(client, "boundary.txt", b"nope")
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["code"] == "upload_rejected"
+
+
+@pytest.mark.e2e
+def test_unknown_kind_rejected(client: TestClient) -> None:
+    resp = _upload(client, "boundary.geojson", _GEOJSON, kind="not_a_profile")
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "upload_rejected"
+
+
+@pytest.mark.e2e
+def test_oversize_rejected_413(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ghsci.api import upload_profiles
+
+    tiny = upload_profiles.UPLOAD_PROFILES["region_boundary"].model_copy(
+        update={"max_size_bytes": 10}
+    )
+    monkeypatch.setitem(upload_profiles.UPLOAD_PROFILES, "region_boundary", tiny)
+    resp = _upload(client, "boundary.geojson", b"x" * 50)
+    assert resp.status_code == 413, resp.text
+    assert resp.json()["code"] == "payload_too_large"
+
+
+@pytest.mark.e2e
+def test_large_upload_bypasses_body_size_guard(tmp_path: Path) -> None:
+    """A file larger than the body-size limit still uploads — the route is
+    exempt from BodySizeLimitMiddleware and self-enforces the profile cap."""
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "uploads_dir": str(tmp_path / "uploads"),
+            },
+            "server": {"body_size_limit_mb": 1},  # 1 MiB body guard
+        }
+    )
+    with TestClient(create_app_from_deployment(deployment)) as c:
+        big = b'{"x":"' + b"A" * (1_300_000) + b'"}'  # ~1.3 MiB > 1 MiB guard
+        resp = _upload(c, "boundary.geojson", big)
+        assert resp.status_code == 200, resp.text  # not 413 from the middleware
+
+
+@pytest.mark.e2e
+def test_uploads_disabled_without_uploads_dir() -> None:
+    """No deployment bound (e.g. create_app for tests) → uploads disabled."""
+    with TestClient(create_app(MemoryBackend())) as c:
+        resp = _upload(c, "boundary.geojson", _GEOJSON)
+        assert resp.status_code == 400
+        assert "UPLOADS_DIR" in resp.json()["detail"]
+
+
+@pytest.mark.e2e
+def test_profiles_endpoint(client: TestClient) -> None:
+    resp = client.get("/api/v1/uploads/profiles")
+    assert resp.status_code == 200, resp.text
+    profiles = resp.json()
+    region = profiles["region_boundary"]
+    assert ".geojson" in region["accept"]
+    assert region["max_size_bytes"] > 0
+
+
+@pytest.mark.e2e
+def test_upload_then_file_region_preview(client: TestClient) -> None:
+    """The whole point: upload a boundary, then preview it as a file region."""
+    path = _upload(client, "boundary.geojson", _GEOJSON).json()["path"]
+    resp = client.post(
+        "/api/v1/regions/preview",
+        json={"region": {"kind": "file", "path": path}, "include_geometry": True},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["kind"] == "file"
+    assert body["area_sqkm"] > 0
+    assert body["geometry_geojson"]["type"] in ("Polygon", "MultiPolygon")

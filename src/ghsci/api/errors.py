@@ -67,6 +67,23 @@ class RegionResolutionError(Exception):
     """A region preview/resolve request could not be turned into a valid ROI."""
 
 
+class UploadRejectedError(Exception):
+    """A file upload was rejected before/at storage — uploads disabled (no
+    ``uploads_dir``), unknown profile ``kind``, or a disallowed file type.
+    Maps to RFC 9457 400."""
+
+
+class PayloadTooLargeError(Exception):
+    """An upload exceeded its profile's ``max_size_bytes`` (enforced mid-stream,
+    not from a spoofable ``Content-Length``). Maps to RFC 9457 413."""
+
+    def __init__(self, max_bytes: int) -> None:
+        self.max_bytes = max_bytes
+        super().__init__(
+            f"upload exceeds the {max_bytes}-byte limit for this file type"
+        )
+
+
 def _problem(
     request: Request,
     *,
@@ -166,6 +183,29 @@ async def region_resolution_handler(request: Request, exc: Exception) -> JSONRes
         code="region_resolution_failed",
         title="Region could not be resolved",
         detail=str(exc),
+    )
+
+
+async def upload_rejected_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, UploadRejectedError)
+    return _problem(
+        request,
+        status=400,
+        code="upload_rejected",
+        title="Upload rejected",
+        detail=str(exc),
+    )
+
+
+async def payload_too_large_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, PayloadTooLargeError)
+    return _problem(
+        request,
+        status=413,
+        code="payload_too_large",
+        title="Payload Too Large",
+        detail=str(exc),
+        context={"max_bytes": exc.max_bytes},
     )
 
 

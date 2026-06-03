@@ -25,18 +25,22 @@ from pydantic import ValidationError
 from ghsci.api.body import JsonParseError
 from ghsci.api.errors import (
     InFlightConfigConflictError,
+    PayloadTooLargeError,
     RegionResolutionError,
+    UploadRejectedError,
     idempotency_error_handler,
     in_flight_config_conflict_handler,
     invalid_cursor_handler,
     json_parse_error_handler,
     not_found_handler,
+    payload_too_large_handler,
     region_resolution_handler,
     unhandled_exception_handler,
     unknown_project_handler,
     unknown_snapshot_handler,
     unresolvable_config_handler,
     unsupported_cursor_version_handler,
+    upload_rejected_handler,
     validation_handler,
     yaml_parse_error_handler,
 )
@@ -57,6 +61,7 @@ from ghsci.api.routes.projects import router as projects_router
 from ghsci.api.routes.regions import project_router as project_regions_router
 from ghsci.api.routes.regions import router as regions_router
 from ghsci.api.routes.runs import project_runs_router, runs_router
+from ghsci.api.routes.uploads import router as uploads_router
 from ghsci.orchestration import (
     FileLineageEmitter,
     InMemoryLineageEmitter,
@@ -178,7 +183,13 @@ def create_app(
     # reads them.
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
-    app.add_middleware(BodySizeLimitMiddleware, max_body_bytes=max_body_bytes)
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        max_body_bytes=max_body_bytes,
+        # File uploads stream to disk under their own per-profile size cap;
+        # exempt them from the in-memory buffer-and-count guard.
+        exempt_prefixes=("/api/v1/uploads",),
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_settings.allow_origins,
@@ -197,6 +208,8 @@ def create_app(
         InFlightConfigConflictError, in_flight_config_conflict_handler
     )
     app.add_exception_handler(RegionResolutionError, region_resolution_handler)
+    app.add_exception_handler(UploadRejectedError, upload_rejected_handler)
+    app.add_exception_handler(PayloadTooLargeError, payload_too_large_handler)
     app.add_exception_handler(ValidationError, validation_handler)
     app.add_exception_handler(InvalidCursorError, invalid_cursor_handler)
     app.add_exception_handler(
@@ -215,6 +228,7 @@ def create_app(
     app.include_router(compare_router)
     app.include_router(catalog_router)
     app.include_router(config_router)
+    app.include_router(uploads_router)
     return app
 
 
