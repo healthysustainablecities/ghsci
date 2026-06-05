@@ -5,14 +5,14 @@ integration_role: sample_points
 provider: derived
 standardized_contract: vector_v1
 transformation_steps: [derive]
-upstream_loaders: [network, raster_grid, region]
+upstream_loaders: [network, raster_grid]
 optional_upstream_loaders: []
 produces_feature_types: [sample_point]
 produces_relationship_kinds: [spatial_containment]
 produces_observation_keys: []
 parameters_model: SamplePointLoaderParams
 parameters_fields:
-  [clip_to_grid_cells, feature_type_id, grid_crs, interval_m, origin_model, region_record_ref, source_record_ref_prefix]
+  [clip_to_grid_cells, feature_type_id, grid_crs, interval_m, origin_model, source_record_ref_prefix]
 expectation_set: SamplePointExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships, suite_failure_threshold]
@@ -48,7 +48,7 @@ downstream indicator graph identical — the indicators stay input-agnostic:
 - **Integration role** — `sample_points`
 - **Provider** — `derived` (no external fetch; consumes upstream loader output)
 - **Standardized contract** — `vector_v1`
-- **Required upstreams** — `region`, `network`, `raster_grid`
+- **Required upstreams** — `network`, `raster_grid` (the region is reached transitively through `raster_grid`; this loader never reads it directly)
 - **Optional upstreams** — none
 - **Produces** — feature type `sample_point`; relationship kind `spatial_containment`; no observations
 
@@ -59,7 +59,6 @@ downstream indicator graph identical — the indicators stay input-agnostic:
 | Field | Type | Default | Required when | Semantics |
 | ----- | ---- | ------- | ------------- | --------- |
 | `feature_type_id` | `str` | — | always | The pre-registered `feature_type.id` for `sample_point` (`geometry_family="point"`), stamped on every emitted feature row. |
-| `region_record_ref` | `str` | `project_region` | — | Source-record-ref of the upstream region feature. |
 | `origin_model` | `Literal["street_sample_points","grid"]` | `street_sample_points` | — | Where origins come from (set by the resolver from `street_network.origin_model`). `street_sample_points` interpolates along the network; `grid` emits one origin per grid-cell centroid (1:1 containment). Under `grid` the per-edge knobs (`interval_m`, `clip_to_grid_cells`, `source_record_ref_prefix`) do not apply. |
 | `interval_m` | `float` | `30.0` | `origin_model="street_sample_points"` | Spacing between consecutive sample points along each network edge, in metres. Default 30 m matches GHSCI v0 + Higgs et al. 2019. Must be `> 0`; values `<10` start producing coincident points within OSMnx's edge-resolution noise floor. |
 | `grid_crs` | `str` | — | always | The CRS the upstream grid loader writes its grid_cell polygons in. No default — making it explicit keeps the contract visible and drift detectable. For v1 `GridLoader` set `"EPSG:4326"`. The loader reprojects grid cells into the network CRS before the containment test. |
