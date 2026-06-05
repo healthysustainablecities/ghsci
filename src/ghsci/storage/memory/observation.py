@@ -41,11 +41,18 @@ class InMemoryObservationRepository:
         self, observations: Iterable[ObservationWrite]
     ) -> list[ObservationRow]:
         writes = list(observations)
-        # App-layer FK validation: feature_id must exist (parity
-        # with DuckDB adapter; SQL FK dropped in migration 0002).
-        if self._features is not None and writes:
-            from ghsci.storage.errors import NotFoundError
+        # App-layer FK validation: feature_id must exist (parity with the DuckDB
+        # adapter; SQL FK dropped in migration 0002). Unconditional when there
+        # are writes — a missing feature handle is a wiring bug, not a reason to
+        # silently skip validation and diverge from DuckDB (which always checks).
+        if writes:
+            from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 
+            if self._features is None:
+                raise PreconditionFailedError(
+                    "observation repository has no feature handle bound "
+                    "(_bind_features); cannot validate feature_id references."
+                )
             distinct = {w.feature_id for w in writes}
             existing = {fid for fid in distinct if fid in self._features._rows}  # noqa: SLF001
             missing = distinct - existing
