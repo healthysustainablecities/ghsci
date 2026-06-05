@@ -14,7 +14,11 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import uuid4
 
-from ghsci.storage.errors import DuplicateRunError, NotFoundError
+from ghsci.storage.errors import (
+    DuplicateRunError,
+    NotFoundError,
+    PreconditionFailedError,
+)
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     IndicatorResultSetId,
@@ -116,9 +120,16 @@ class InMemoryIndicatorResultRepository:
             raise NotFoundError(str(result_set_id))
         materialized = list(rows)
 
-        # Application-layer FK validation for feature_id (parity with
-        # the DuckDB adapter; SQL FK was dropped in migration 0006).
-        if self._features is not None and materialized:
+        # Application-layer FK validation for feature_id (parity with the DuckDB
+        # adapter; SQL FK was dropped in migration 0006). Unconditional when
+        # there are rows — a missing feature handle is a wiring bug, not a reason
+        # to silently skip validation and diverge from DuckDB.
+        if materialized:
+            if self._features is None:
+                raise PreconditionFailedError(
+                    "indicator-result repository has no feature handle bound "
+                    "(features=); cannot validate feature_id references."
+                )
             distinct_fids = {r.feature_id for r in materialized}
             existing_fids = {
                 fid
@@ -253,8 +264,6 @@ class InMemoryIndicatorResultRepository:
         """Parity impl of the SQL-pushdown aggregation. Walks the
         in-memory row dict by hand; the DuckDB version pushes the
         equivalent join + GROUP BY into the engine."""
-        from ghsci.storage.errors import PreconditionFailedError
-
         if agg != "mean":
             raise PreconditionFailedError(
                 f"aggregate_by_parent: agg={agg!r} not implemented; "
