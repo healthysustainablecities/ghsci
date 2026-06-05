@@ -76,3 +76,14 @@ export function uploadProfilesQuery() {
 		queryFn: async () => unwrap(await api.GET('/api/v1/uploads/profiles'))
 	}));
 }
+
+/** The generated ProjectConfig JSON Schema — the YAML editor's validation
+ *  contract (and the future schema-driven forms'). Changes only on release. */
+export function configSchemaQuery() {
+	return createQuery(() => ({
+		queryKey: ['config', 'schema'],
+		enabled: browser,
+		staleTime: 60 * 60_000,
+		queryFn: async () => unwrap(await api.GET('/api/v1/config/schema')) as Record<string, unknown>
+	}));
+}

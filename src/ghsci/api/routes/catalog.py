@@ -12,12 +12,11 @@ M1 ships ``presets``, ``loaders``, ``enums``. Other catalog endpoints
 
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any
 
-from fastapi import APIRouter, Query, Request, Response, status
+from fastapi import APIRouter, Query, Request, Response
 
+from ghsci.api.etag import etagged_json
 from ghsci.catalog import (
     DatasetPreset,
     EnumsPayload,
@@ -33,18 +32,7 @@ _CACHE_CONTROL = "public, max-age=300, must-revalidate"
 
 
 def _etagged(payload: Any, request: Request) -> Response:
-    body = json.dumps(payload, default=str, sort_keys=True).encode("utf-8")
-    etag = '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
-    if request.headers.get("if-none-match") == etag:
-        return Response(
-            status_code=status.HTTP_304_NOT_MODIFIED,
-            headers={"ETag": etag, "Cache-Control": _CACHE_CONTROL},
-        )
-    return Response(
-        content=body,
-        media_type="application/json",
-        headers={"ETag": etag, "Cache-Control": _CACHE_CONTROL},
-    )
+    return etagged_json(payload, request, cache_control=_CACHE_CONTROL)
 
 
 @router.get("/presets")
