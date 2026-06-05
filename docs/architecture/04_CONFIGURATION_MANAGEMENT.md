@@ -132,7 +132,7 @@ The `ProjectConfig` Pydantic model carries **only project-level intent**. Concre
 - **Region**: name, country, year, boundary file (or place query), optional metric CRS override.
 - **Source selections**: which population dataset, which OSM extract, which GTFS feeds (paths or service refs); plus provenance the user records for their own benefit (citation, licence note).
 - **Indicator selection**: an explicit list of indicator slugs to compute (subset of the catalog from `GET /api/v1/indicators`).
-- **Scenarios**: declared scenario overlays per `14_SCENARIO_ARCHITECTURE.md` (active in v1).
+- **Scenarios**: declared scenario overlays per `14_SCENARIO_ARCHITECTURE.md` (data model implemented; `ProjectConfig` has no `scenarios` section yet — config authoring is parked, see 14 "Status").
 - **Custom aggregations**: user-defined areas of interest (school districts, building footprints, etc.) with aggregation rules.
 - **Custom destinations / data**: user-supplied vector data the user wants treated as destinations or as project-specific source.
 - **Project documentation**: authors, contact, citation overrides for this project's outputs.

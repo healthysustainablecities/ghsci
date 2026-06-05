@@ -1,5 +1,7 @@
 # Reports and Outputs
 
+**Status: target design — not yet implemented (M12).** The `@report` decorator, the report registry, the renderers (`src/ghsci/reports/`), and report catalog-sync described below are **not built**. What exists today is scaffolding only: the `ReportRepository` storage interface (`src/ghsci/storage/interfaces/report.py`) and the `report_run` migration (`0008_reports.sql`). There is no `/reports` HTTP route. This document is the design those will follow; treat the code references below as the intended layout, not current files.
+
 This document defines how GHSCI produces user-facing reports — multilingual policy reports, validation reports, comparison reports, spatial-distribution figures — without falling back to the procedural script pattern that produced them in the legacy codebase. Reports are treated as a **third kind of typed transformation** alongside loaders and indicators, sharing the same authoring discipline (Pydantic IDL, catalog sync, lineage).
 
 The architectural commitment: **reports are typed, declarative, and catalog-synced.** They are never "scripts that read indicator outputs and produce PDFs."
@@ -257,7 +259,7 @@ Comparison reports (city-vs-city benchmarking) are a v2 concern but the surface 
 - v1: rejected at sync time (cross-project reads not yet implemented in serving views).
 - v2: a `MultiProjectIndicatorResultInput` typed input; comparison serving views aggregate across projects.
 
-This is a **v2 surface reservation** — the column / typed-input is documented now so v1 reports do not paint into a corner; cross-project behavior itself ships when multi-project deployments demand it. (Distinct from scenarios, which are fully implemented in v1 — see `14_SCENARIO_ARCHITECTURE.md`.)
+This is a **v2 surface reservation** — the column / typed-input is documented now so v1 reports do not paint into a corner; cross-project behavior itself ships when multi-project deployments demand it. (Distinct from scenarios, whose *data model* is implemented in v1 though the authoring API is parked — see `14_SCENARIO_ARCHITECTURE.md` "Status".)
 
 ## Citing data: reports read structured `data_source` metadata
 

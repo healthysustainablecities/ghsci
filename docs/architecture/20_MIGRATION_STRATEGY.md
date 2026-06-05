@@ -241,7 +241,7 @@ API consolidation and frontend buildout share a tight dependency loop: every dri
 Core scenario behavior shipped in Phases 4–7; the frontend has basic scenario consumption from Phase 9. Phase 10 adds the polish:
 
 1. **Frontend scenario authoring UI.** Drop-a-pin to add a POI, drag-to-edit region boundary, table editor for observation overrides. Builds on the form components from Phase 9b.
-2. **Multi-scenario comparison reports.** `@report` declarations that consume N scenarios at once (e.g. baseline vs scenario-A vs scenario-B side by side). Per-indicator comparison via `GET /api/v1/indicators/{slug}/compare` shipped in Phase 7; this phase adds the per-scenario aggregate endpoints (`GET /api/v1/scenarios/{a}/vs/{b}`) and the UI.
+2. **Multi-scenario comparison reports.** `@report` declarations that consume N scenarios at once (e.g. baseline vs scenario-A vs scenario-B side by side). The per-indicator comparison **serving view** (`indicator_result_compare_v`) exists, but its HTTP endpoint was parked in slice 2c; this phase re-adds it plus the per-scenario aggregate endpoints (`GET /api/v1/scenarios/{a}/vs/{b}`) and the UI.
 3. **Materialization-on-apply** for very large scenarios where on-the-fly overlay resolution is too slow. Behind the same `ScenarioRepository` contract; per-scenario `materialize_on_apply: bool`.
 4. **Scenario chaining beyond depth 5.** Addressed only if user workflows require it.
 5. **Multilingual policy reports** at scale — every shipped report localized to the configured project languages.
