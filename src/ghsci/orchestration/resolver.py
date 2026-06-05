@@ -754,57 +754,40 @@ def _wire_osm_chain(
         sources_dict[slot] = src_row.id
     loader_classes.extend(accessibility_chain_loaders)
 
+    # Typed accessibility-pipeline sections map directly into params_by_role.
+    # Resolver-owned identity/CRS/origin keys are set here; the typed sections
+    # carry only operator-facing knobs (they structurally cannot supply a
+    # resolver-owned key — Pydantic ``extra="forbid"`` has no field for it), so
+    # no protected-key filtering is needed.
+    sample_points_cfg = project_config.sample_points
     sample_points_params: dict[str, Any] = {
         "feature_type_id": str(sample_point_ftype.id),
         "grid_crs": "EPSG:4326",  # RasterGridLoader stores cells in 4326
         "region_record_ref": acquisition_region_record_ref,
-        # Origin model is Layer-B intent on street_network, not an override.
+        # Origin model is Layer-B intent on street_network.
         "origin_model": project_config.street_network.origin_model,
+        "interval_m": sample_points_cfg.interval_m,
+        "clip_to_grid_cells": sample_points_cfg.clip_to_grid_cells,
     }
-    # Operator-facing SamplePointLoaderParams overrides. Resolver-owned
-    # keys (feature_type_id, grid_crs, origin_model) cannot be overridden.
-    sp_overrides = dict(project_config.sources.sample_points_overrides or {})
-    for protected in ("feature_type_id", "grid_crs", "origin_model"):
-        sp_overrides.pop(protected, None)
-    sample_points_params.update(sp_overrides)
     params_by_role["sample_points"] = sample_points_params
+
+    poi_cfg = project_config.poi
     poi_params: dict[str, Any] = {
         "feature_type_id": str(poi_ftype.id),
         "region_record_ref": acquisition_region_record_ref,
+        "who_destinations_path": poi_cfg.who_destinations_path,
+        "layer2_overlay_path": poi_cfg.layer2_overlay_path,
+        "id_presets_dir": poi_cfg.id_presets_dir,
     }
-    # Operator-facing PoiLoaderParams overrides (per-project POI redefinition:
-    # layer2_overlay_path / who_destinations_path / id_presets_dir). Resolver-
-    # owned keys cannot be overridden.
-    poi_overrides = dict(project_config.sources.poi_overrides or {})
-    # ``source_record_ref_prefix`` feeds the uuid5 feature-id derivation;
-    # letting it drift per-project would retire+replace every POI feature on
-    # re-apply and break lineage/scenario feature-id links — so it's protected
-    # alongside the resolver-owned ids.
-    for protected in (
-        "feature_type_id",
-        "region_record_ref",
-        "source_record_ref_prefix",
-    ):
-        poi_overrides.pop(protected, None)
-    poi_params.update(poi_overrides)
     params_by_role["poi"] = poi_params
 
+    open_space_cfg = project_config.open_space
     open_space_params: dict[str, Any] = {
         "feature_type_id": str(open_space_ftype.id),
         "region_record_ref": acquisition_region_record_ref,
+        "base_taxonomy": open_space_cfg.base_taxonomy,
+        "overlay_path": open_space_cfg.overlay_path,
     }
-    # Operator-facing OpenSpaceLoaderParams overrides (per-project public-open-
-    # space redefinition: overlay_path / base_taxonomy). Resolver-owned keys
-    # cannot be overridden.
-    os_overrides = dict(project_config.sources.open_space_overrides or {})
-    # Same feature-id-stability guard as POI (see above).
-    for protected in (
-        "feature_type_id",
-        "region_record_ref",
-        "source_record_ref_prefix",
-    ):
-        os_overrides.pop(protected, None)
-    open_space_params.update(os_overrides)
     params_by_role["open_space"] = open_space_params
 
     # CRS invariant (v1): every upstream loader emits in EPSG:4326.
@@ -816,6 +799,9 @@ def _wire_osm_chain(
     # accessibility chain is wired. ``pop_attribute_key`` is pulled
     # from raster_grid_params so an operator override of
     # RasterGridLoader's attribute_key stays consistent end-to-end.
+    # Resolver-owned CRS pins + year + pop key; the typed ``accessibility``
+    # section supplies the operator-facing routing/density/scoring knobs.
+    accessibility_cfg = project_config.accessibility
     accessibility_params: dict[str, Any] = {
         "poi_crs": "EPSG:4326",
         "open_space_crs": "EPSG:4326",
@@ -823,25 +809,13 @@ def _wire_osm_chain(
         "target_year": project_config.target_year,
         "grid_cells_crs": "EPSG:4326",
         "pop_attribute_key": raster_grid_params["attribute_key"],
+        "accessibility_distance_m": accessibility_cfg.accessibility_distance_m,
+        "density_buffer_m": accessibility_cfg.density_buffer_m,
+        "intersection_count_tolerance_m": (
+            accessibility_cfg.intersection_count_tolerance_m
+        ),
+        "density_formula": accessibility_cfg.density_formula,
     }
-    # Operator-facing AccessibilityLoaderParams overrides (still a dict knob
-    # pending its own typed-section conversion). Most operationally significant
-    # is ``density_formula`` (default "network_buffer_sum"; set to
-    # "unique_cell_mean" for legacy GHSCI v0 parity). CRS keys above
-    # are owned by the resolver — refuse to let operators override
-    # them (would corrupt cross-loader CRS alignment).
-    _accessibility_protected = {
-        "poi_crs",
-        "open_space_crs",
-        "gtfs_crs",
-        "grid_cells_crs",
-        "pop_attribute_key",
-        "target_year",
-    }
-    a_overrides = dict(project_config.sources.accessibility_overrides or {})
-    for protected_key in _accessibility_protected:
-        a_overrides.pop(protected_key, None)
-    accessibility_params.update(a_overrides)
     params_by_role["accessibility"] = accessibility_params
 
     # ---- GTFS (M10.7.3) -------------------------------------------

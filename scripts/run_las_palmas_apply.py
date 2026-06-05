@@ -30,11 +30,14 @@ from ghsci.indicators import indicator_registry
 from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.orchestration import resolve_apply_args
 from ghsci.settings import (
+    AccessibilityConfig,
     CountryReference,
     CRSReference,
     ProjectConfig,
     ProjectSources,
+    SamplePointsConfig,
     SourceSelection,
+    StreetNetworkConfig,
 )
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.settings.metadata import DatasetMetadata
@@ -157,6 +160,60 @@ def main() -> None:
             metric_crs=CRSReference(id="EPSG:5635"),
             target_year=2020,
             country=CountryReference(code="ES"),
+            # Legacy GHSCI v0 buffers the urban polygon by study_buffer=1600 m
+            # (in the project's metric CRS) before extracting the network, so it
+            # captures network nodes just outside the urban polygon that
+            # pedestrians might walk through. Paired with
+            # sample_points.clip_to_grid_cells=True so sample points stay inside
+            # the urban polygon while the network extends to the buffer.
+            region_buffer_m=1600,
+            # Travel-mode + topology (typed section; replaces network_overrides).
+            # intersection_tolerance_m=None skips osmnx.consolidate_intersections
+            # so the network is preserved as-read from pyrosm — without it the
+            # NetworkLoader consolidates (tol=12, rebuild_graph=True), synthesizes
+            # detour geometries, and the repair fallback straight-lines ~71% of
+            # edges, driving local_nh_population_density to -70% of legacy.
+            street_network=StreetNetworkConfig(
+                # Overpass (online) legacy-reproducibility mode — uncomment to
+                # query Overpass at the pinned date (matches legacy
+                # _03_create_network_resources.py); pyrosm (offline) achieves
+                # equal-or-better Las Palmas parity, so it is the default.
+                #   reader="overpass",
+                #   overpass_date="2023-02-21T00:00:00Z",
+                intersection_tolerance_m=None,
+                # Legacy also runs osmnx.simplify_graph (collapses degree-2
+                # shape-vertex nodes); without it v2 over-reports intersection
+                # density by ~50% on Las Palmas (9,067 vs 5,405 legacy).
+                simplify=True,
+                # Legacy walk filter KEEPS cycleway (pedestrians often walk on
+                # cycleways); pyrosm's default excludes them. This list matches
+                # the Boeing & Higgs 2022 walk filter regex exactly.
+                edge_filter_overrides=[
+                    "motor",
+                    "motorway",
+                    "motorway_link",
+                    "proposed",
+                    "construction",
+                    "abandoned",
+                    "platform",
+                    "raceway",
+                ],
+            ),
+            # Legacy parity (paired with region_buffer_m=1600): drop sample
+            # points outside grid cells so the network can extend into the
+            # buffer while the sample-point set stays inside the urban polygon.
+            sample_points=SamplePointsConfig(clip_to_grid_cells=True),
+            # Legacy-parity density: mean of pre-computed per-cell densities over
+            # the unique grid cells reached within the network buffer
+            # (_11_neighbourhood_analysis.py). Modern default
+            # ("network_buffer_sum") computes Σ(reachable)/π·km², ~55% of legacy.
+            accessibility=AccessibilityConfig(
+                density_formula="unique_cell_mean",
+                # Legacy counts intersections via consolidate_intersections
+                # clusters; with pyrosm's denser graph, tol≈17 yields ~5,769
+                # clusters (within 7% of legacy 5,405) — compensating reader drift.
+                intersection_count_tolerance_m=17,
+            ),
             sources=ProjectSources(
                 population=SourceSelection(
                     loader="ghs_pop_loader",
@@ -233,92 +290,6 @@ def main() -> None:
                         },
                     ),
                 ],
-                # Legacy-parity escape hatch: skip
-                # osmnx.consolidate_intersections so the network is
-                # preserved as-read from pyrosm. Without this knob
-                # the v2 NetworkLoader runs consolidate(tolerance=12,
-                # rebuild_graph=True), which synthesizes detour
-                # geometries between merged super-nodes; the
-                # _repair_consolidated_edges fallback then straight-
-                # lines 71% of edges and produces a network ~3x
-                # sparser than legacy, driving local_nh_population_density
-                # to -70% of legacy magnitude. Setting None matches
-                # the legacy GHSCI v0 default and is the recommended
-                # configuration when parity with the published study
-                # (Boeing & Higgs 2022) is the goal.
-                network_overrides={
-                    # Overpass reader (commented out — alternative
-                    # legacy-reproducibility mode). Uncomment to
-                    # query Overpass API directly at the pinned date,
-                    # matching legacy _03_create_network_resources.py.
-                    # Requires internet; bypasses local PBF.
-                    #
-                    # "pbf_reader": "overpass",
-                    # "overpass_date": "2023-02-21T00:00:00Z",
-                    #
-                    # pyrosm (offline) mode achieves equal-or-better
-                    # parity for Las Palmas because Overpass returns
-                    # a smaller network than the legacy reference
-                    # (legacy likely used a buffered region polygon
-                    # we don't reproduce here).
-                    # Legacy GHSCI v0 buffers the urban polygon by
-                    # study_buffer=1600m (in the project's metric CRS)
-                    # before extracting the network. Captures network
-                    # nodes just outside the urban polygon that
-                    # pedestrians might walk through. Paired with
-                    # sample_points_overrides.clip_to_grid_cells=True
-                    # so sample points stay inside the urban polygon
-                    # while the network extends to the buffer.
-                    "region_buffer_m": 1600,
-                    "intersection_tolerance_m": None,
-                    # Legacy GHSCI v0 also runs osmnx.simplify_graph,
-                    # which collapses degree-2 shape-vertex nodes into
-                    # edge geometry. Without this, v2 over-reports
-                    # intersection density by ~50% on Las Palmas
-                    # (9,067 v2 intersections vs 5,405 legacy).
-                    "apply_osmnx_simplify": True,
-                    # Legacy GHSCI v0 walk filter KEEPS cycleway
-                    # (pedestrians often walk on cycleways); pyrosm's
-                    # default excludes them. Removing cycleway from
-                    # the exclude list matches the Boeing & Higgs
-                    # 2022 walk filter regex exactly.
-                    "network_walk_excludes": [
-                        "motor",
-                        "motorway",
-                        "motorway_link",
-                        "proposed",
-                        "construction",
-                        "abandoned",
-                        "platform",
-                        "raceway",
-                    ],
-                },
-                # Legacy-parity density formula: mean of pre-computed
-                # per-cell densities across the unique grid cells
-                # reached within the network buffer. Reproduces
-                # _11_neighbourhood_analysis.py's
-                # ``grid.loc[unique(reached), nh_fields].mean()``.
-                # Modern default ("network_buffer_sum") computes
-                # Σ(reachable)/π·km² which is ~55% of the legacy
-                # value on Las Palmas (network reach < geometric disc).
-                sample_points_overrides={
-                    # Legacy parity (paired with network region_buffer_m=1600):
-                    # drop sample points outside grid cells so the
-                    # network can extend into the buffer while the
-                    # sample-point set stays inside the urban polygon.
-                    "clip_to_grid_cells": True,
-                },
-                accessibility_overrides={
-                    "density_formula": "unique_cell_mean",
-                    # Legacy GHSCI v0 counts intersections via
-                    # osmnx.consolidate_intersections(rebuild_graph=False)
-                    # clusters. With pyrosm's denser graph, tol=12
-                    # gives ~8,626 clusters vs legacy's 5,405.
-                    # Empirically tol=20 yields ~5,769 clusters
-                    # (within 7% of legacy) — compensating for the
-                    # pyrosm-vs-osmium reader drift.
-                    "intersection_count_tolerance_m": 17,
-                },
             ),
         )
 

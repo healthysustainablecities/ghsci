@@ -3,7 +3,10 @@
 **Status:** living document. Every legacy-vs-modern algorithmic divergence
 that has a configurable knob in v2 is listed below. Entries marked
 **(not config)** require code changes; entries marked **(config)** flip via
-``ProjectConfig.sources`` overrides.
+typed top-level ``ProjectConfig`` sections — `street_network`, `sample_points`,
+`accessibility`, `open_space` (and `region_buffer_m`). The former
+``ProjectSources.*_overrides`` dicts were removed; the dotted paths below name
+the section + field.
 
 ## How to read this document
 
@@ -96,7 +99,7 @@ Matches legacy YAML ``pop_min_threshold: 1``.
 
 ## Network construction (`NetworkLoader`)
 
-### `network_overrides.pbf_reader`
+### `street_network.reader`
 
 | | Modern | Legacy |
 |---|---|---|
@@ -105,14 +108,14 @@ Matches legacy YAML ``pop_min_threshold: 1``.
 | Reproducibility | Bit-exact across re-runs (pinned to PBF bytes) | Subject to Overpass mirror state |
 | **Trade-off** | Airgapped-deploy compatible; mirror-immune | Bit-exact match to legacy if combined with `overpass_date` |
 
-### `network_overrides.overpass_date`
+### `street_network.overpass_date`
 
-Used only when `pbf_reader="overpass"`. ISO-8601 timestamp; legacy Las Palmas:
+Used only when `reader="overpass"`. ISO-8601 timestamp; legacy Las Palmas:
 **`"2023-02-21T00:00:00Z"`** (PBF snapshot date).
 
-### `network_overrides.overpass_walk_filter`
+### `street_network.overpass_filter_override`
 
-When `pbf_reader="overpass"`. Legacy Boeing & Higgs 2022 walk regex:
+When `reader="overpass"`. Legacy Boeing & Higgs 2022 walk regex:
 
 ```
 ["highway"]["area"!~"yes"]
@@ -120,9 +123,9 @@ When `pbf_reader="overpass"`. Legacy Boeing & Higgs 2022 walk regex:
 ["foot"!~"no"]["service"!~"private"]["access"!~"private"]
 ```
 
-### `network_overrides.network_walk_excludes`
+### `street_network.edge_filter_overrides`
 
-When `pbf_reader="pyrosm"` (default). Override pyrosm's default `walking`
+When `reader="pyrosm"` (default). Override pyrosm's default `walking`
 exclude list to match legacy:
 
 | | Modern (pyrosm default) | Legacy walk filter |
@@ -130,15 +133,15 @@ exclude list to match legacy:
 | Excludes | `cycleway, motor, …` | `motor, motorway, motorway_link, proposed, construction, abandoned, platform, raceway` |
 | Keeps | — | `cycleway` (pedestrians walk on them) |
 
-### `network_overrides.region_buffer_m`
+### `region_buffer_m`
 
 | | Modern | Legacy |
 |---|---|---|
 | Value | `None` | `1600` |
 | Effect | Use raw urban polygon | Buffer urban polygon by 1.6 km in `target_crs` before network extraction |
-| **Caveat** | none | Pair with `sample_points_overrides.clip_to_grid_cells=True` |
+| **Caveat** | none | Pair with `sample_points.clip_to_grid_cells=True` |
 
-### `network_overrides.intersection_tolerance_m`
+### `street_network.intersection_tolerance_m`
 
 | | Modern | Legacy |
 |---|---|---|
@@ -149,14 +152,14 @@ Legacy GHSCI v0 runs consolidate **with `rebuild_graph=False`** (for the
 intersection point count) but does NOT rebuild the routable graph. v2's
 default of `tolerance=10` rebuilds the graph (different shape).
 
-### `network_overrides.apply_osmnx_simplify`
+### `street_network.simplify`
 
 | | Modern | Legacy |
 |---|---|---|
 | Value | `False` | `True` |
 | Effect | Keep all degree-2 shape vertices in graph | Collapse degree-2 chains into edge geometry |
 
-### `network_overrides.retain_all`
+### `street_network.retain_all`
 
 Legacy: **False**. Keeps only the largest weakly-connected component.
 
@@ -164,11 +167,11 @@ Legacy: **False**. Keeps only the largest weakly-connected component.
 
 ## Sample points (`SamplePointLoader`)
 
-### `sample_points_overrides.interval_m`
+### `sample_points.interval_m`
 
 Legacy: **30.0** m. Same as v2 default.
 
-### `sample_points_overrides.clip_to_grid_cells`
+### `sample_points.clip_to_grid_cells`
 
 | | Modern | Legacy |
 |---|---|---|
@@ -184,7 +187,7 @@ during this session before adding this knob).
 
 ## Accessibility / Family-2 density (`AccessibilityLoader`)
 
-### `accessibility_overrides.density_formula`
+### `accessibility.density_formula`
 
 | | Modern | Legacy |
 |---|---|---|
@@ -199,7 +202,7 @@ Reproduces legacy `_11_neighbourhood_analysis.py:109-130`:
 grid.loc[unique(reached_cells), nh_fields].mean()
 ```
 
-### `accessibility_overrides.intersection_count_tolerance_m`
+### `accessibility.intersection_count_tolerance_m`
 
 | | Modern | Legacy |
 |---|---|---|
@@ -211,13 +214,13 @@ calibrated empirically for Las Palmas. For other cities, sweep
 12 ≤ tol ≤ 25 and pick the value that lands closest to legacy's
 `Intersections` count.
 
-### `accessibility_overrides.accessibility_distance_m`
+### `accessibility.accessibility_distance_m`
 
 Legacy: **500.0** m for binary access scores; **1000.0** m for density
 indicators. v2 defaults to **1500.0** m search radius (kept higher to give
 soft-threshold scores room to decay).
 
-### `accessibility_overrides.density_buffer_m`
+### `accessibility.density_buffer_m`
 
 Legacy: **1000.0** m. v2 default same. (Legacy `neighbourhood_distance`).
 
@@ -253,7 +256,7 @@ spanning ~12 OSM tag keys with dozens of value exclusions
 v2 currently uses a simpler tag predicate. On Las Palmas this gives ~+22%
 on `pop_pct_access_500m_public_open_space_any_score__legacy`.
 
-Future config knob (TBD): `open_space_overrides.tag_predicates`
+Future config knob (TBD): `open_space.tag_predicates`
 accepting the same multi-key dictionary legacy uses, applied in the
 loader. ~50-100 LOC implementation, single-loader scope.
 
@@ -285,47 +288,51 @@ Everything as default. Pixels-as-cells, no buffer, sum-over-disc density.
 
 ### Legacy GHSCI v0 parity (Las Palmas-calibrated)
 
+The data sources and the typed parity sections are siblings on `ProjectConfig`
+(the full runnable stack is in `scripts/run_las_palmas_apply.py`):
+
 ```python
-ProjectSources(
-    population=SourceSelection(
-        loader="ghs_pop_loader",
-        params={
-            "source_path": "/path/to/raster.tif",
-            "pixel_inclusion": "centroid",
-            "round_value": True,
-            "min_value_threshold": 1.0,
-            "grid_method": "metric_regular",
-            "grid_size_m": 100.0,
-            "grid_crs": "EPSG:5635",  # change per-region
-        },
-    ),
-    osm=...,
-    gtfs=[SourceSelection(
-        loader="gtfs_loader",
-        params={
-            "source_path": ".../feed.zip",
-            "representative_date": "20230503",  # change per-city
-            "threshold_class": "frequent_30",
-            "legacy_no_direction_split": True,
-        },
-    )],
-    network_overrides={
-        "region_buffer_m": 1600,
-        "intersection_tolerance_m": None,
-        "apply_osmnx_simplify": True,
-        "network_walk_excludes": [
+ProjectConfig(
+    # … name / region / metric_crs / target_year / country …
+    region_buffer_m=1600,                       # was network_overrides.region_buffer_m
+    street_network=StreetNetworkConfig(
+        intersection_tolerance_m=None,          # skip consolidate_intersections
+        simplify=True,                          # was apply_osmnx_simplify
+        edge_filter_overrides=[                 # was network_walk_excludes
             "motor", "motorway", "motorway_link",
             "proposed", "construction", "abandoned",
             "platform", "raceway",
         ],
-    },
-    sample_points_overrides={
-        "clip_to_grid_cells": True,
-    },
-    accessibility_overrides={
-        "density_formula": "unique_cell_mean",
-        "intersection_count_tolerance_m": 17,  # calibrate per-city
-    },
+    ),
+    sample_points=SamplePointsConfig(clip_to_grid_cells=True),
+    accessibility=AccessibilityConfig(
+        density_formula="unique_cell_mean",
+        intersection_count_tolerance_m=17,      # calibrate per-city
+    ),
+    sources=ProjectSources(
+        population=SourceSelection(
+            loader="ghs_pop_loader",
+            params={
+                "source_path": "/path/to/raster.tif",
+                "pixel_inclusion": "centroid",
+                "round_value": True,
+                "min_value_threshold": 1.0,
+                "grid_method": "metric_regular",
+                "grid_size_m": 100.0,
+                "grid_crs": "EPSG:5635",  # change per-region
+            },
+        ),
+        osm=...,
+        gtfs=[SourceSelection(
+            loader="gtfs_loader",
+            params={
+                "source_path": ".../feed.zip",
+                "representative_date": "20230503",  # change per-city
+                "threshold_class": "frequent_30",
+                "legacy_no_direction_split": True,
+            },
+        )],
+    ),
 )
 ```
 
@@ -334,12 +341,12 @@ on Las Palmas.
 
 ### Bit-exact Overpass mode (online, slower)
 
-Same as above but add to `network_overrides`:
+Same as above but set on `street_network`:
 
 ```python
-"pbf_reader": "overpass",
-"overpass_date": "2023-02-21T00:00:00Z",  # match published study date
-"overpass_walk_filter": None,  # uses legacy walk regex
+reader="overpass",
+overpass_date="2023-02-21T00:00:00Z",        # match published study date
+overpass_filter_override=None,                # uses legacy walk regex
 ```
 
 Trades 4 of 8 → 3 of 8 bit-exact on Las Palmas (the Overpass network
@@ -356,10 +363,13 @@ shrinks fresh_food_market reach), but matches legacy's reader exactly.
    - Doc string explaining the legacy value and trade-off
    - Validator if interaction constraints exist
 3. Branch in the loader's algorithm on the field.
-4. Add the field to the resolver's `*_overrides` protected-keys
-   shortlist if it shouldn't be operator-overridable (e.g. CRS pinning).
-5. Otherwise plumb through the existing `*_overrides` dict — no resolver
-   change needed.
+4. Expose it as an **operator-facing field on the matching typed config
+   section** (`street_network` / `sample_points` / `accessibility` / `poi` /
+   `open_space`, in `src/ghsci/settings/`). Resolver-owned plumbing (CRS pins,
+   ids) is *not* a config field — the resolver sets it directly.
+5. Map the section field into `params_by_role` in the resolver's
+   `_wire_osm_chain` (a one-line assignment; no protected-key filtering — typed
+   sections structurally cannot carry resolver-owned keys).
 6. Add a unit test that exercises both branches.
 7. Document the knob in this file with the same table format.
 

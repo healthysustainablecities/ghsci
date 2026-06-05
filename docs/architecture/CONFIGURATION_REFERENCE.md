@@ -97,6 +97,10 @@ The user-facing project definition. Everything the analyst chooses lives here.
 | `country` | `CountryReference` | required | ISO 3166-1 alpha-2 (§2.4). Reports use this to pull country-level baselines for relative scoring. |
 | `sources` | `ProjectSources` | required | Data source bindings — see §3.1. |
 | `street_network` | `StreetNetworkConfig` | `StreetNetworkConfig()` | How the routable street network is built from OSM (travel-mode profile, origin model, topology, reader) — see §2.6. Replaces the former `sources.network_overrides`. |
+| `sample_points` | `SamplePointsConfig` | `SamplePointsConfig()` | Origin sampling along the network (§2.7). Replaces `sources.sample_points_overrides`. |
+| `accessibility` | `AccessibilityConfig` | `AccessibilityConfig()` | Routing radius / density buffer / scoring formula (§2.7). Replaces `sources.accessibility_overrides`. |
+| `poi` | `PoiConfig` | `PoiConfig()` | Per-project POI (destination) taxonomy overlays (§2.7). Replaces `sources.poi_overrides`. |
+| `open_space` | `OpenSpaceConfig` | `OpenSpaceConfig()` | Per-project public-open-space taxonomy/cascade (§2.7). Replaces `sources.open_space_overrides`. |
 | `documentation` | `ProjectDocumentation` | `ProjectDocumentation()` | Author and contact info — see §2.5. |
 | `policy_review_path` | `Path \| None` | `None` | Optional path to a policy-review markdown/PDF; surfaces verbatim in the project report. |
 | `timezone` | `str \| None` | `None` | IANA timezone (e.g. `"Europe/Madrid"`). Used for SSE timestamp rendering and report date formatting. Falls back to `DeploymentConfig.ui.default_timezone` when `None`. |
@@ -210,6 +214,50 @@ The concrete mode-specific edge rules live in the declarative profile registry
 `ghsci.loaders.builtins.network_profiles.NETWORK_PROFILES` (walking / cycling /
 driving) — adding a mode is a one-line registry entry, with no loader change.
 
+### 2.7 Accessibility-pipeline sections
+
+`src/ghsci/settings/accessibility.py`
+
+Four typed top-level sections configure the OSM-derived accessibility pipeline.
+They replace the former `ProjectSources.*_overrides` dicts (same defaults, now
+validated). Each holds **only operator-facing** knobs; resolver-owned identity
+(`feature_type_id`, `region_record_ref`, CRS pins, `pop_attribute_key`,
+`target_year`, `origin_model`) is wired by the resolver and structurally absent
+from these models (`extra="forbid"`).
+
+**`sample_points: SamplePointsConfig`** — origin sampling (only when
+`street_network.origin_model="street_sample_points"`).
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `interval_m` | `PositiveFloat` | `30.0` | Spacing between sample points along each edge (m). Legacy = 30. |
+| `clip_to_grid_cells` | `bool` | `False` | Drop sample points outside every grid cell — legacy parity when paired with `region_buffer_m`. |
+
+**`accessibility: AccessibilityConfig`** — routing radius, density buffer, scoring.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `accessibility_distance_m` | `PositiveFloat` | `1500.0` | Nearest-destination Dijkstra search radius (m). |
+| `density_buffer_m` | `PositiveFloat` | `1000.0` | Family-2 network-density buffer radius (m). |
+| `intersection_count_tolerance_m` | `PositiveFloat \| None` | `None` | Node-merge tolerance for intersection counting (legacy 12 m). `None` = raw graph nodes. |
+| `density_formula` | `Literal["network_buffer_sum","unique_cell_mean"]` | `"network_buffer_sum"` | v2 modern (`Σ/πr²`) vs legacy v0 parity (`unique_cell_mean`). Diverge ~55% on Las Palmas. |
+
+**`poi: PoiConfig`** — per-project redefinition of which OSM features are
+destinations (overlay files fingerprinted → re-apply re-derives on change).
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `who_destinations_path` | `str \| None` | `None` | Replace the packaged WHO base taxonomy outright. |
+| `layer2_overlay_path` | `str \| None` | `None` | Additive destination-category overlay (id-keyed merge, `MatchExpression` grammar). |
+| `id_presets_dir` | `str \| None` | `None` | Vendored iD-tagging-schema presets for `select_preset` rules. |
+
+**`open_space: OpenSpaceConfig`** — per-project redefinition of public open space.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `base_taxonomy` | `Literal["v2","legacy_v0"]` | `"v2"` | Base open-space cascade (modern vs legacy parity). |
+| `overlay_path` | `str \| None` | `None` | Per-kind/per-stage cascade overlay (inclusion / exclusion / public-access / water / clustering). |
+
 ---
 
 ## 3. `ProjectSources` and `SourceSelection`
@@ -219,9 +267,9 @@ driving) — adding a mode is a one-line registry entry, with no loader change.
 `src/ghsci/settings/sources.py:60-141`
 
 Container for all data sources a project consumes. Slots are typed by role
-(population, OSM, GTFS, etc.). The optional `*_overrides` dicts forward
-loader-specific knobs to downstream loaders without making every loader knob a
-first-class `SourceSelection`.
+(population, OSM, GTFS, etc.). `ProjectSources` now carries **only source
+selections** — loader processing knobs live in typed top-level sections (§2.6,
+§2.7), not in dict overrides.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -229,17 +277,16 @@ first-class `SourceSelection`.
 | `osm` | `SourceSelection` | required | OpenStreetMap source. **Mandatory** (no default) — 44/45 indicators need a pedestrian network or POIs, so there is no population-only product mode; a config omitting `osm` is rejected at `ProjectConfig` construction. |
 | `gtfs` | `list[SourceSelection]` | `[]` | Zero or more GTFS feeds. When non-empty, `GtfsLoader` runs and PT-related indicators activate. |
 | `custom_data` | `list[SourceSelection]` | `[]` | Reserved for custom user-provided datasets (M11+). |
-| `sample_points_overrides` | `dict[str, Any]` | `{}` | Pass-through to `SamplePointLoaderParams`. Validated downstream by `SamplePointLoaderParams.model_validate(...)`. See §5.9. Most operationally important: `clip_to_grid_cells`, `interval_m`. |
-| `accessibility_overrides` | `dict[str, Any]` | `{}` | Pass-through to `AccessibilityLoaderParams`. Validated downstream by `AccessibilityLoaderParams.model_validate(...)`. See §5.7. Most operationally important: `density_formula`, `accessibility_distance_m`, `density_buffer_m`. |
-| `poi_overrides` | `dict[str, Any]` | `{}` | Pass-through to `PoiLoaderParams`. Validated downstream by `PoiLoaderParams.model_validate(...)`. See §5.8. The per-project seam for **redefining which POIs count** without editing packaged taxonomies: `layer2_overlay_path` (additive destination-category overlay), `who_destinations_path` (replace the base taxonomy), `id_presets_dir` (vendored iD presets for `select_preset`). Overlay files are fingerprinted, so a re-apply re-derives POIs on change. |
-| `open_space_overrides` | `dict[str, Any]` | `{}` | Pass-through to `OpenSpaceLoaderParams`. Validated downstream by `OpenSpaceLoaderParams.model_validate(...)`. See §5.10. The per-project seam for **redefining public open space**: `overlay_path` (per-kind/per-stage cascade overlay), `base_taxonomy` (`"v2"` default or `"legacy_v0"` for parity). The overlay is fingerprinted, so a re-apply re-derives open space on change. |
 
-> **Why `*_overrides` instead of full `SourceSelection`?** These loaders don't
-> ingest external data; they derive from upstream loaders' outputs. Treating
-> them as full sources would clutter the YAML with synthetic "loader, no
-> preset, no metadata" rows. The override dicts are validated when the
-> resolver passes them to the loader's `*Params` model — invalid keys are
-> caught there.
+> **Breaking change (fast-follow):** the former `sample_points_overrides` /
+> `accessibility_overrides` / `poi_overrides` / `open_space_overrides` dicts on
+> `ProjectSources` are **removed**. Their knobs are now typed top-level sections
+> — `sample_points`, `accessibility`, `poi`, `open_space` (§2.7) — exactly like
+> `street_network` (§2.6) replaced `network_overrides`. A stale config carrying
+> the old keys is rejected by `extra="forbid"`. These loaders derive from
+> upstream loader output (not external data), so they were never full
+> `SourceSelection` rows; the typed sections give them validation,
+> attribute-docstring schema, and form generation without synthetic source rows.
 
 ### 3.2 `SourceSelection`
 
@@ -386,8 +433,10 @@ out-of-the-box deployment compliant with Nominatim's usage policy.
 
 All loader params share these conventions:
 - `extra="forbid"`, `frozen=True`.
-- Passed in via `SourceSelection.params` (for ingestion loaders) or via the
-  `*_overrides` dicts on `ProjectSources` (for derive-only loaders).
+- Passed in via `SourceSelection.params` (for ingestion loaders) or mapped by
+  the resolver from typed config sections — `street_network` (§2.6) and the
+  accessibility-pipeline sections `sample_points` / `accessibility` / `poi` /
+  `open_space` (§2.7) — for derive-only loaders.
 - Validated at apply-time. Errors surface as RFC 9457 problem responses on the
   API.
 
@@ -535,7 +584,9 @@ Parses one or more GTFS feeds into `pt_stop` features with headway observations.
 `src/ghsci/loaders/builtins/accessibility.py:177-326`
 
 Derive-only loader that computes nearest-POI distances and density observations
-per sample point. Configurable via `ProjectSources.accessibility_overrides`.
+per sample point. Operator-facing knobs are configured via the typed
+`ProjectConfig.accessibility` section (§2.7); the resolver maps them, plus
+resolver-owned CRS/year/pop-key plumbing, into these params.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -713,28 +764,30 @@ sources:
         time_window: "weekday_am_peak"
         threshold_class: "frequent_30"
 
-  sample_points_overrides:
-    interval_m: 30.0
-    grid_crs: "EPSG:4326"
-    clip_to_grid_cells: true
-
-  accessibility_overrides:
-    accessibility_distance_m: 1500.0
-    density_buffer_m: 1000.0
-    density_formula: "unique_cell_mean"
-    intersection_count_tolerance_m: 10.0
-    poi_crs: "EPSG:4326"
-    open_space_crs: "EPSG:4326"
-    gtfs_crs: "EPSG:4326"
-    grid_cells_crs: "EPSG:4326"
-
-# Top-level (sibling of `sources`) — how the street network is built.
+# Top-level sections (siblings of `sources`) — how the network is built and
+# how the accessibility pipeline runs. CRS/identity plumbing is resolver-owned
+# and not configurable here.
 street_network:
   profile: "walking"        # walking | cycling | driving
+  origin_model: "street_sample_points"   # or "grid"
   simplify: false
   intersection_tolerance_m: 10.0
   retain_all: false
   reader: "pyrosm"
+
+sample_points:
+  interval_m: 30.0
+  clip_to_grid_cells: true
+
+accessibility:
+  accessibility_distance_m: 1500.0
+  density_buffer_m: 1000.0
+  density_formula: "unique_cell_mean"
+  intersection_count_tolerance_m: 10.0
+
+# poi / open_space accept taxonomy overlays; omitted = packaged defaults.
+open_space:
+  base_taxonomy: "v2"
 ```
 
 The matching deployment env (`.env`):

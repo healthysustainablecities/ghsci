@@ -85,9 +85,11 @@ def make_project_sources(
     **overrides: Any,
 ) -> ProjectSources:
     """``ProjectSources`` with all mandatory sources filled. Pass a source to
-    override its default; ``**overrides`` covers any other field (e.g.
-    ``sample_points_overrides``). (Street-network config lives on
-    ``ProjectConfig.street_network`` — pass it to ``make_project_config``.)"""
+    override its default; ``**overrides`` covers any other field (e.g. ``gtfs``,
+    ``custom_data``). (Processing config — ``street_network`` and the
+    accessibility-pipeline sections ``sample_points`` / ``accessibility`` /
+    ``poi`` / ``open_space`` — lives on ``ProjectConfig``, not here; pass it to
+    ``make_project_config``.)"""
     defaults: dict[str, Any] = {
         "population": population or make_population_source(),
         "osm": osm or make_osm_source(),

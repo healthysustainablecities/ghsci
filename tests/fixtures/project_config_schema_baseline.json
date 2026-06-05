@@ -1,5 +1,51 @@
 {
   "$defs": {
+    "AccessibilityConfig": {
+      "additionalProperties": false,
+      "description": "Routing radius, density buffer, and scoring formula for the\naccessibility loader (Layer-B intent).",
+      "properties": {
+        "accessibility_distance_m": {
+          "default": 1500.0,
+          "description": "Nearest-destination Dijkstra search radius, in metres (default 1500 m).\nFamily-1 access-score kernels apply their own binary threshold on top.",
+          "exclusiveMinimum": 0,
+          "title": "Accessibility Distance M",
+          "type": "number"
+        },
+        "density_buffer_m": {
+          "default": 1000.0,
+          "description": "Family-2 network-density buffer radius, in metres (default 1000 m;\nlegacy default also 1000 m).",
+          "exclusiveMinimum": 0,
+          "title": "Density Buffer M",
+          "type": "number"
+        },
+        "density_formula": {
+          "default": "network_buffer_sum",
+          "description": "Family-2 density formula. ``network_buffer_sum`` (v2 default, modern):\n``\u03a3(reachable_attribute) / (\u03c0 \u00b7 buffer_km\u00b2)``. ``unique_cell_mean`` (legacy\nGHSCI v0 parity): ``mean`` of reached cells' pre-computed densities. The two\ndiverge by ~55% on Las Palmas \u2014 pick the one matching your target study.",
+          "enum": [
+            "network_buffer_sum",
+            "unique_cell_mean"
+          ],
+          "title": "Density Formula",
+          "type": "string"
+        },
+        "intersection_count_tolerance_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Node-merge tolerance for intersection-density counting, in metres.\n``None`` (default) counts raw graph nodes; set it (e.g. legacy 12 m) to\nde-duplicate clustered intersection nodes before counting.",
+          "title": "Intersection Count Tolerance M"
+        }
+      },
+      "title": "AccessibilityConfig",
+      "type": "object"
+    },
     "CRSReference": {
       "additionalProperties": false,
       "description": "Reference into the app catalog's CRS lookup.",
@@ -230,6 +276,84 @@
       "title": "DateRange",
       "type": "object"
     },
+    "OpenSpaceConfig": {
+      "additionalProperties": false,
+      "description": "Per-project redefinition of public open space, without editing packaged\ncascades or code. The overlay is fingerprinted, so a re-apply re-derives\nopen space whenever the definition changes.",
+      "properties": {
+        "base_taxonomy": {
+          "default": "v2",
+          "description": "Base open-space cascade: ``v2`` (modern, default) or ``legacy_v0``\n(legacy GHSCI v0 parity).",
+          "enum": [
+            "v2",
+            "legacy_v0"
+          ],
+          "title": "Base Taxonomy",
+          "type": "string"
+        },
+        "overlay_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML overlay over the base cascade \u2014 per-kind, per-stage rules\n(inclusion / hard-exclusion / public-access / water-subtraction /\nlinear-filter / attributes / clustering). ``None`` applies no overlay.",
+          "title": "Overlay Path"
+        }
+      },
+      "title": "OpenSpaceConfig",
+      "type": "object"
+    },
+    "PoiConfig": {
+      "additionalProperties": false,
+      "description": "Per-project redefinition of which OSM features count as destinations,\nwithout editing packaged taxonomies or code. Overlay files are\nfingerprinted, so a re-apply re-derives POIs whenever they change.",
+      "properties": {
+        "id_presets_dir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Directory of vendored ``openstreetmap/id-tagging-schema`` presets for\n``select_preset`` rules. ``None`` if no preset rules are used.",
+          "title": "Id Presets Dir"
+        },
+        "layer2_overlay_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML overlay that adds/replaces destination categories\n(id-keyed merge over the base, via the ``MatchExpression`` rule grammar).\n``None`` applies no overlay.",
+          "title": "Layer2 Overlay Path"
+        },
+        "who_destinations_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file replacing the packaged WHO base destination\ntaxonomy outright. ``None`` uses the packaged base.",
+          "title": "Who Destinations Path"
+        }
+      },
+      "title": "PoiConfig",
+      "type": "object"
+    },
     "ProjectDocumentation": {
       "additionalProperties": false,
       "properties": {
@@ -299,13 +423,6 @@
     "ProjectSources": {
       "additionalProperties": false,
       "properties": {
-        "accessibility_overrides": {
-          "additionalProperties": true,
-          "default": {},
-          "description": "Pass-through overrides for AccessibilityLoaderParams (forwarded\nby the resolver when sources.osm is set). Keys must be valid\nAccessibilityLoaderParams field names. Most operationally important:\n\n- ``density_formula``: ``\"network_buffer_sum\"`` (v2 default, modern)\n  computes Family-2 density as ``\u03a3(reachable_attribute) /\n  (\u03c0 \u00b7 buffer_km\u00b2)``. ``\"unique_cell_mean\"`` (legacy GHSCI v0\n  parity) computes it as ``mean(unique_reached_cells'\n  pre-computed densities)``. The two formulas diverge by ~55%\n  on Las Palmas \u2014 pick the one that matches the published-study\n  methodology you're targeting.\n- ``accessibility_distance_m``: nearest-destination Dijkstra\n  radius (default 1500 m).\n- ``density_buffer_m``: Family-2 buffer radius (default 1000 m;\n  legacy default also 1000 m).",
-          "title": "Accessibility Overrides",
-          "type": "object"
-        },
         "custom_data": {
           "default": [],
           "items": {
@@ -322,33 +439,12 @@
           "title": "Gtfs",
           "type": "array"
         },
-        "open_space_overrides": {
-          "additionalProperties": true,
-          "default": {},
-          "description": "Pass-through overrides for OpenSpaceLoaderParams (forwarded by the\nresolver). Keys must be valid OpenSpaceLoaderParams field names. This is\nthe per-project seam for **redefining public open space** without editing\npackaged cascades or code:\n\n- ``overlay_path``: YAML overlay over the base cascade \u2014 per-kind,\n  per-stage rules (inclusion / hard-exclusion / public-access OA-RA-XA /\n  water-subtraction / linear-filter / attributes / clustering).\n- ``base_taxonomy``: ``\"v2\"`` (modern, default) or ``\"legacy_v0\"`` (parity).\n\nThe overlay is fingerprinted, so a re-apply re-derives open space whenever\nthe definition changes.",
-          "title": "Open Space Overrides",
-          "type": "object"
-        },
         "osm": {
           "$ref": "#/$defs/SourceSelection",
           "description": "Mandatory. OSM powers the network \u2192 POI / open-space \u2192 accessibility chain\n(44 of 45 indicators need it), so a project cannot be applied without it. There\nis no population-only mode. Required exactly like ``population``; enforced\nstructurally at ``ProjectConfig`` construction (apply-time validation)."
         },
-        "poi_overrides": {
-          "additionalProperties": true,
-          "default": {},
-          "description": "Pass-through overrides for PoiLoaderParams (forwarded by the\nresolver). Keys must be valid PoiLoaderParams field names. This is the\nper-project seam for **redefining which POIs count** without editing\npackaged taxonomies or code:\n\n- ``layer2_overlay_path``: path to a YAML overlay that adds/replaces\n  destination categories (id-keyed merge over the packaged WHO base).\n  The declarative ``MatchExpression`` rule grammar (``tag_eq``/``tag_in``/\n  ``tag_present``/``tag_matches``/``and``/``or``/``not``/``select_preset``).\n- ``who_destinations_path``: replace the packaged base taxonomy outright.\n- ``id_presets_dir``: vendored ``openstreetmap/id-tagging-schema`` presets\n  for ``select_preset`` rules.\n\nOverlay files are fingerprinted (``source_fingerprint``), so a re-apply\nre-derives POIs whenever the overlay changes.",
-          "title": "Poi Overrides",
-          "type": "object"
-        },
         "population": {
           "$ref": "#/$defs/SourceSelection"
-        },
-        "sample_points_overrides": {
-          "additionalProperties": true,
-          "default": {},
-          "description": "Pass-through overrides for SamplePointLoaderParams (forwarded\nby the resolver when sources.osm is set). Keys must be valid\nSamplePointLoaderParams field names. Most operationally important:\n\n- ``clip_to_grid_cells``: ``True`` drops sample points that fall\n  outside any grid_cell \u2014 required for legacy parity when paired\n  with ``ProjectConfig.region_buffer_m``. The buffered network\n  extends outside the urban polygon; without clipping, suburban\n  sample points corrupt within-city z-scores.\n- ``interval_m``: sample-point spacing (default 30 m; legacy = 30).",
-          "title": "Sample Points Overrides",
-          "type": "object"
         }
       },
       "required": [
@@ -597,6 +693,27 @@
       "title": "RegionFromWKT",
       "type": "object"
     },
+    "SamplePointsConfig": {
+      "additionalProperties": false,
+      "description": "Origin sampling along the street network (Layer-B intent).\n\nOnly applies under ``street_network.origin_model=\"street_sample_points\"``;\nthe ``grid`` origin model places one origin per grid-cell centroid and\nignores these knobs.",
+      "properties": {
+        "clip_to_grid_cells": {
+          "default": false,
+          "description": "When ``True``, drop sample points that fall outside every grid cell.\nRequired for legacy parity when paired with ``region_buffer_m``: the\nbuffered network extends outside the urban polygon, and unclipped suburban\nsample points corrupt within-city z-scores.",
+          "title": "Clip To Grid Cells",
+          "type": "boolean"
+        },
+        "interval_m": {
+          "default": 30.0,
+          "description": "Spacing between consecutive sample points along each network edge, in\nmetres. Default 30 m matches GHSCI v0 + Higgs et al. 2019; values `<10`\nstart producing coincident points within OSMnx's edge-resolution noise\nfloor.",
+          "exclusiveMinimum": 0,
+          "title": "Interval M",
+          "type": "number"
+        }
+      },
+      "title": "SamplePointsConfig",
+      "type": "object"
+    },
     "SourceSelection": {
       "additionalProperties": false,
       "properties": {
@@ -765,6 +882,16 @@
   "additionalProperties": false,
   "description": "User intent for one project \u2014 Layer B per 04_CONFIGURATION_MANAGEMENT.",
   "properties": {
+    "accessibility": {
+      "$ref": "#/$defs/AccessibilityConfig",
+      "default": {
+        "accessibility_distance_m": 1500.0,
+        "density_buffer_m": 1000.0,
+        "density_formula": "network_buffer_sum",
+        "intersection_count_tolerance_m": null
+      },
+      "description": "Accessibility routing radius, density buffer, and scoring formula.\nReplaces ``sources.accessibility_overrides``."
+    },
     "codename": {
       "title": "Codename",
       "type": "string"
@@ -814,6 +941,23 @@
       "minLength": 1,
       "title": "Name",
       "type": "string"
+    },
+    "open_space": {
+      "$ref": "#/$defs/OpenSpaceConfig",
+      "default": {
+        "base_taxonomy": "v2",
+        "overlay_path": null
+      },
+      "description": "Per-project public-open-space taxonomy/cascade. Replaces\n``sources.open_space_overrides``."
+    },
+    "poi": {
+      "$ref": "#/$defs/PoiConfig",
+      "default": {
+        "id_presets_dir": null,
+        "layer2_overlay_path": null,
+        "who_destinations_path": null
+      },
+      "description": "Per-project POI (destination) taxonomy overlays. Replaces\n``sources.poi_overrides``."
     },
     "policy_review_path": {
       "anyOf": [
@@ -865,6 +1009,14 @@
       "title": "Region Buffer M",
       "type": "number"
     },
+    "sample_points": {
+      "$ref": "#/$defs/SamplePointsConfig",
+      "default": {
+        "clip_to_grid_cells": false,
+        "interval_m": 30.0
+      },
+      "description": "Origin sampling along the network (``interval_m``, ``clip_to_grid_cells``).\nReplaces ``sources.sample_points_overrides``."
+    },
     "sources": {
       "$ref": "#/$defs/ProjectSources"
     },
@@ -882,7 +1034,7 @@
         "retain_all": false,
         "simplify": false
       },
-      "description": "How the routable street network is built from OSM (travel-mode profile,\ntopology tuning, reader). Replaces the former ``sources.network_overrides``.\nOmitted = walking defaults (identical to prior behaviour)."
+      "description": "How the routable street network is built from OSM (travel-mode profile,\norigin model, topology tuning, reader). Replaces the former\n``sources.network_overrides``. Omitted = walking defaults (identical to\nprior behaviour)."
     },
     "target_year": {
       "maximum": 2100,
