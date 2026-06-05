@@ -360,6 +360,7 @@ class AccessibilityExpectations(ExpectationSet):
     provider="derived",
     integration_role="accessibility",
     upstream_loaders=[
+        "region",
         "network",
         "sample_points",
         "poi",
