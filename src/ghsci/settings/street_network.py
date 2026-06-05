@@ -14,9 +14,14 @@ Resolver-owned plumbing (``feature_type_id``, ``region_record_ref``) and the
 metric ``target_crs`` (derived from the project's ``metric_crs``) are *not* here
 — the user configures intent, the resolver wires identity.
 
-Sampling (``interval_m`` / ``clip_to_grid_cells``) and the ``origin_model``
-selector are intentionally *not* in this model yet — they belong to the
-accessibility/origin work and arrive in the travel-mode-dimension slice.
+``origin_model`` selects where accessibility origins come from: the GHSCI
+street-sample-point method (points interpolated along the network) or the
+industry-standard grid method (one origin per population grid-cell centroid).
+Both feed the *same* indicator graph at ``sample_point`` grain — the selector
+only changes how origin points are generated, never the indicator definitions
+(indicators stay input-agnostic). Per-edge ``interval_m`` /
+``clip_to_grid_cells`` remain ``SamplePointLoaderParams`` knobs (the fast-follow
+typed ``sample_points`` section), not Layer-B intent.
 """
 
 from __future__ import annotations
@@ -30,6 +35,13 @@ from pydantic import BaseModel, ConfigDict, PositiveFloat, PositiveInt
 # import the loaders layer.
 NetworkProfile = Literal["walking", "cycling", "driving"]
 
+# Where accessibility origins come from. ``street_sample_points`` = the GHSCI
+# method (Liu et al. 2022): points interpolated along the network. ``grid`` =
+# the industry-standard method (r5py / Conveyal / IPEA): one origin per
+# population grid-cell centroid. Both produce ``sample_point`` features feeding
+# the same indicator graph.
+OriginModel = Literal["street_sample_points", "grid"]
+
 
 class StreetNetworkConfig(BaseModel):
     """How the routable street network is built from OSM (Layer B intent)."""
@@ -40,6 +52,16 @@ class StreetNetworkConfig(BaseModel):
     """Travel mode the network is built for. Selects the OSM edge filter
     (which ways are traversable): ``walking`` (default; v1 indicators are
     pedestrian) / ``cycling`` / ``driving``."""
+
+    origin_model: OriginModel = "street_sample_points"
+    """Where accessibility origins come from. ``street_sample_points``
+    (default) is the GHSCI method — points interpolated every ``interval_m``
+    along the network (Liu et al. 2022). ``grid`` is the industry-standard
+    method — one origin per population grid-cell centroid (r5py / Conveyal /
+    IPEA). Both emit ``sample_point`` features into the *same* indicator graph,
+    so the choice never changes an indicator's definition; with ``grid`` each
+    cell carries exactly one origin (its centroid), so per-cell aggregation is
+    an identity rather than a mean over many points."""
 
     simplify: bool = False
     """Run ``osmnx.simplify_graph`` (collapse degree-2 chain nodes into edge

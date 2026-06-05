@@ -96,7 +96,7 @@ The user-facing project definition. Everything the analyst chooses lives here.
 | `target_year` | `int` (1900–2100) | required | Temporal scope. Used to: (a) suffix population observation `attribute_key` (`population_total_<year>`), (b) tag indicator runs in lineage, (c) drive `AccessibilityLoader.target_year` for density emission. |
 | `country` | `CountryReference` | required | ISO 3166-1 alpha-2 (§2.4). Reports use this to pull country-level baselines for relative scoring. |
 | `sources` | `ProjectSources` | required | Data source bindings — see §3.1. |
-| `street_network` | `StreetNetworkConfig` | `StreetNetworkConfig()` | How the routable street network is built from OSM (travel-mode profile, topology, reader) — see §2.6. Replaces the former `sources.network_overrides`. |
+| `street_network` | `StreetNetworkConfig` | `StreetNetworkConfig()` | How the routable street network is built from OSM (travel-mode profile, origin model, topology, reader) — see §2.6. Replaces the former `sources.network_overrides`. |
 | `documentation` | `ProjectDocumentation` | `ProjectDocumentation()` | Author and contact info — see §2.5. |
 | `policy_review_path` | `Path \| None` | `None` | Optional path to a policy-review markdown/PDF; surfaces verbatim in the project report. |
 | `timezone` | `str \| None` | `None` | IANA timezone (e.g. `"Europe/Madrid"`). Used for SSE timestamp rendering and report date formatting. Falls back to `DeploymentConfig.ui.default_timezone` when `None`. |
@@ -196,6 +196,7 @@ this into `NetworkLoaderParams` (§5.4), supplying identity + `target_crs` itsel
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `profile` | `Literal["walking","cycling","driving"]` | `"walking"` | Travel mode the network is built for — selects the OSM edge filter. One mode per apply; every indicator result_set is stamped with this as its `network_mode` (the travel-mode run dimension) so walk/bike/car results from separate applies coexist and compare. |
+| `origin_model` | `Literal["street_sample_points","grid"]` | `"street_sample_points"` | Where accessibility origins come from. `street_sample_points` (GHSCI method, Liu et al. 2022) interpolates points along the network every `interval_m`; `grid` (industry-standard — r5py / Conveyal / IPEA) places one origin per population grid-cell centroid. Both emit `sample_point` features into the **same** indicator graph — the selector never changes an indicator's definition; under `grid` each cell has exactly one origin so per-cell aggregation is an identity. |
 | `simplify` | `bool` | `False` | Run `osmnx.simplify_graph` (collapse degree-2 chain nodes). |
 | `intersection_tolerance_m` | `PositiveFloat \| None` | `10.0` | `osmnx.consolidate_intersections` merge tolerance (metres). `None` skips consolidation. |
 | `retain_all` | `bool` | `False` | `False` keeps only the largest weakly-connected component; `True` keeps every island. |

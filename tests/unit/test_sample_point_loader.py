@@ -406,6 +406,102 @@ def test_derive_distributes_points_across_grid_cells(
     assert len(parents) == 1
 
 
+def _grid_origin_ctx(tmp_path: Path) -> LoaderContext:
+    return LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()),
+            grid_crs="EPSG:3857",
+            origin_model="grid",
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+
+
+@pytest.mark.unit
+def test_grid_origin_model_emits_one_point_per_cell_centroid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``origin_model="grid"``: exactly one sample point per grid cell,
+    placed at the cell centroid, with a 1:1 containment edge to its
+    cell — regardless of the network edge layout."""
+    graph = _build_synthetic_graph()
+    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
+
+    grid_upstream = _make_grid_upstream(num_cells=4)
+    ctx = _grid_origin_ctx(tmp_path)
+
+    batch = SamplePointLoader().derive(
+        ctx,
+        {
+            "region": _make_region_upstream(),
+            "network": _make_network_upstream(graph, tmp_path),
+            "raster_grid": grid_upstream,
+        },
+    )
+
+    # One origin per cell; one containment edge per origin; each edge
+    # targets a distinct parent cell (1:1, not many-to-one).
+    assert len(batch.features) == 4
+    assert len(batch.relationships) == 4
+    assert len({rel.parent_feature_id for rel in batch.relationships}) == 4
+    assert len({rel.child_feature_id for rel in batch.relationships}) == 4
+
+    # Every origin sits at its cell's centroid. The 2x2 grid of 500m
+    # cells over a 1km AOI has centroids at (250,250)…(750,750).
+    expected_centroids = {
+        (250.0, 250.0),
+        (250.0, 750.0),
+        (750.0, 250.0),
+        (750.0, 750.0),
+    }
+    actual = set()
+    for feat in batch.features:
+        assert feat.type_slug == "sample_point"
+        assert feat.attributes_json["origin_model"] == "grid"
+        pt = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
+        actual.add((round(pt.x, 3), round(pt.y, 3)))
+    assert actual == expected_centroids
+
+
+@pytest.mark.unit
+def test_grid_origin_model_ids_are_deterministic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-running ``grid`` derivation with the same feature_type_id,
+    source_id, and cell refs yields identical feature ids (keyed off
+    the cell's stable source_record_ref) — required for deterministic
+    scenario replay. The cell refs (``cell_0_0`` …) are fixed by the
+    upstream, so reusing the same grid upstream + ctx must reproduce
+    the same uuid5 ids."""
+    graph = _build_synthetic_graph()
+    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
+    grid_upstream = _make_grid_upstream(num_cells=4)
+    ctx = _grid_origin_ctx(tmp_path)  # fixed feature_type_id + source_id
+
+    def run() -> set[Any]:
+        batch = SamplePointLoader().derive(
+            ctx,
+            {
+                "region": _make_region_upstream(),
+                "network": _make_network_upstream(graph, tmp_path),
+                "raster_grid": grid_upstream,
+            },
+        )
+        return {f.id for f in batch.features}
+
+    first = run()
+    assert first == run()
+    assert len(first) == 4
+
+
 @pytest.mark.unit
 def test_derive_raises_when_grid_cells_empty(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

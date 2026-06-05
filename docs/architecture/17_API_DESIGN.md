@@ -63,9 +63,12 @@ Resource-style URLs, plural nouns, no verbs:
 /api/v1/indicators
 /api/v1/indicators/{slug}
 /api/v1/indicators/{slug}/dependencies
-/api/v1/projects/{project_id}/indicators/compare   # ?indicator_slug=&scenario_id=
-/api/v1/scenarios/{scenario_id}
-/api/v1/projects/{project_id}/scenarios
+# Scenario API surface is PARKED (slice 2c) — data model + serving views remain,
+# but these have no live route: the compare endpoint was removed and the scenario
+# CRUD endpoints were never built. See 14_SCENARIO_ARCHITECTURE.md "Status".
+#   /api/v1/projects/{project_id}/indicators/compare   # ?indicator_slug=&scenario_id=
+#   /api/v1/scenarios/{scenario_id}
+#   /api/v1/projects/{project_id}/scenarios
 /api/v1/reports/{slug}
 /api/v1/projects/{project_id}/reports/{slug}  # render
 /api/v1/file-assets/{asset_id}                # artifact download
@@ -616,15 +619,20 @@ unset.
 | `GET` | `/api/v1/indicators` | `07_INDICATOR_ARCHITECTURE.md` |
 | `GET` | `/api/v1/indicators/{slug}` | `07_INDICATOR_ARCHITECTURE.md` |
 | `GET` | `/api/v1/indicators/{slug}/dependencies` | `07_INDICATOR_ARCHITECTURE.md` |
-| `GET` | `/api/v1/indicators/{slug}/compare?baseline=…&scenario=…` | `14_SCENARIO_ARCHITECTURE.md` |
 | `GET` | `/api/v1/indicators/{slug}/results?project_id=…&scenario_id=…` | `10_INDICATOR_EXECUTION.md` |
 
-### Scenarios
+### Scenarios — **parked (slice 2c)**
 
-| Method | Path | Owner doc |
-|---|---|---|
-| `GET` | `/api/v1/scenarios/{scenario_id}` | `14_SCENARIO_ARCHITECTURE.md` |
-| `GET` | `/api/v1/scenarios/{scenario_id}/deltas` | `14_SCENARIO_ARCHITECTURE.md` |
+The scenario data model, overlays, and worker plumbing ship and are tested, but
+no scenario HTTP route is live: the per-indicator compare endpoint was removed
+and the CRUD/deltas endpoints below were never built. They are retained here as
+the unpark target. See `14_SCENARIO_ARCHITECTURE.md` "Status".
+
+| Method | Path | Owner doc | Status |
+|---|---|---|---|
+| `GET` | `/api/v1/projects/{project_id}/indicators/compare?indicator_slug=…&scenario_id=…` | `14_SCENARIO_ARCHITECTURE.md` | parked |
+| `GET` | `/api/v1/scenarios/{scenario_id}` | `14_SCENARIO_ARCHITECTURE.md` | not built |
+| `GET` | `/api/v1/scenarios/{scenario_id}/deltas` | `14_SCENARIO_ARCHITECTURE.md` | not built |
 
 ### Catalog metadata (Layer A app catalog)
 

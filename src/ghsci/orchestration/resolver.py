@@ -758,11 +758,13 @@ def _wire_osm_chain(
         "feature_type_id": str(sample_point_ftype.id),
         "grid_crs": "EPSG:4326",  # RasterGridLoader stores cells in 4326
         "region_record_ref": acquisition_region_record_ref,
+        # Origin model is Layer-B intent on street_network, not an override.
+        "origin_model": project_config.street_network.origin_model,
     }
     # Operator-facing SamplePointLoaderParams overrides. Resolver-owned
-    # keys (feature_type_id, grid_crs) cannot be overridden.
+    # keys (feature_type_id, grid_crs, origin_model) cannot be overridden.
     sp_overrides = dict(project_config.sources.sample_points_overrides or {})
-    for protected in ("feature_type_id", "grid_crs"):
+    for protected in ("feature_type_id", "grid_crs", "origin_model"):
         sp_overrides.pop(protected, None)
     sample_points_params.update(sp_overrides)
     params_by_role["sample_points"] = sample_points_params

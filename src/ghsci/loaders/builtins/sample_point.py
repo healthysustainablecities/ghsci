@@ -1,6 +1,6 @@
-"""``SamplePointLoader`` — generates evenly-spaced sample points
-along the pedestrian network and writes spatial_containment
-relationships from grid cells to sample points (M10 slice 10.1).
+"""``SamplePointLoader`` — generates accessibility origin points and
+writes spatial_containment relationships from grid cells to those
+points (M10 slice 10.1; origin-model selector slice 2b).
 
 Per ``docs/architecture/M10_PLAN.md`` slice 10.1: the foundation
 loader for the indicator subsystem. Every sample-point indicator
@@ -8,16 +8,28 @@ loader for the indicator subsystem. Every sample-point indicator
 emits; every grid-cell + city-grain indicator (Family 4-5) walks
 the closure ``region → grid_cell → sample_point`` written here.
 
+**Two origin models** (``origin_model`` param), both producing
+``sample_point`` features that feed the *same* indicator graph —
+the choice only changes how origin points are placed, never an
+indicator's definition:
+
+- ``street_sample_points`` (default; the GHSCI method, Liu et al.
+  2022): walk each network edge, emit a point every ``interval_m``
+  (default 30 m — legacy GHSCI v0 + Higgs et al. 2019), then
+  point-in-polygon each against the grid cells for containment.
+- ``grid`` (the industry-standard method — r5py / Conveyal / IPEA):
+  emit exactly one origin at each grid cell's centroid, with a 1:1
+  containment edge to that cell. Per-cell aggregation (Family 4)
+  becomes an identity rather than a mean over many points.
+
 Workflow (linear; no cascade — single loader, single derivation):
 1. Read upstream ``network`` sentinel feature; rebuild the OSMnx
    graph from its GeoArrow GeoParquet ``nodes_path``/``edges_path``.
-2. Load upstream grid_cell features (M5 GridLoader output).
-3. Walk each network edge geometry; emit a ``sample_point``
-   feature every ``interval_m`` (default 30 m — legacy GHSCI v0
-   + Higgs et al. 2019).
-4. For each sample_point, point-in-polygon test against the grid
-   cells; emit a ``RelationshipWrite(parent=grid_cell,
-   child=sample_point, kind="spatial_containment")``.
+2. Load upstream grid_cell features (RasterGridLoader output).
+3. Generate ``sample_point`` features per the selected
+   ``origin_model`` (edge-walk or cell-centroid).
+4. Emit a ``RelationshipWrite(parent=grid_cell,
+   child=sample_point, kind="spatial_containment")`` per point.
 5. Atomic CuratedWriteBatch — features + relationships land
    together. The closure-table maintenance handles the
    ``region → grid_cell → sample_point`` ancestor chain that
@@ -43,7 +55,7 @@ GridLoader) reprojects on the fly via shapely + pyproj.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Literal
 from uuid import NAMESPACE_DNS, UUID, uuid5
 
 import shapely.geometry
@@ -76,6 +88,14 @@ class SamplePointLoaderParams(BaseModel):
     (``geometry_family="point"``)."""
 
     region_record_ref: str = "project_region"
+
+    origin_model: Literal["street_sample_points", "grid"] = "street_sample_points"
+    """Where origin points come from (set by the resolver from
+    ``street_network.origin_model``). ``street_sample_points`` (default)
+    interpolates points every ``interval_m`` along the network;
+    ``grid`` emits one origin at each grid-cell centroid (1:1 containment).
+    Under ``grid`` the per-edge knobs (``interval_m``, ``clip_to_grid_cells``,
+    ``source_record_ref_prefix``) do not apply."""
 
     interval_m: float = 30.0
     """Spacing between consecutive sample points along each network
@@ -199,13 +219,21 @@ class SamplePointLoader:
         # set it accordingly rather than relying on a hidden
         # assumption.
         network_crs = self._network_crs(graph)
-        cell_polygons = [
+        reprojected = [
             (
                 cell_id,
+                cell_ref,
                 _reproject_to(polygon, src_crs=params.grid_crs, dst_crs=network_crs),
             )
-            for cell_id, polygon in grid_cells
+            for cell_id, cell_ref, polygon in grid_cells
         ]
+
+        # The ``grid`` origin model needs no edge walk and no STRtree:
+        # each origin IS a cell centroid, so containment is known 1:1.
+        if params.origin_model == "grid":
+            return self._emit_grid_origins(ctx, feature_type_id, reprojected)
+
+        cell_polygons = [(cell_id, polygon) for cell_id, _ref, polygon in reprojected]
         # Build an STRtree over the reprojected cell polygons for
         # fast O(log n) point-in-polygon queries. Replaces the
         # previous O(n × m) linear scan: a typical city has ~1M
@@ -295,6 +323,65 @@ class SamplePointLoader:
 
         return CuratedWriteBatch(features=features, relationships=relationships)
 
+    def _emit_grid_origins(
+        self,
+        ctx: LoaderContext,
+        feature_type_id: FeatureTypeId,
+        reprojected_cells: list[tuple[Any, str, BaseGeometry]],
+    ) -> CuratedWriteBatch:
+        """``origin_model="grid"``: emit one origin per grid cell at its
+        centroid (in the network's metric CRS, like every other sample
+        point), with a 1:1 ``spatial_containment`` edge back to its cell.
+
+        The sample point's identity is keyed off the cell's stable
+        ``source_record_ref`` so re-applies are deterministic and a
+        cell maps to the same origin id across runs. The centroid is
+        taken in network CRS (the polygons are already reprojected), so
+        AccessibilityLoader snaps it to the graph exactly as it does an
+        edge-walk point — no downstream code distinguishes the two
+        origin models."""
+        features: list[FeatureWrite] = []
+        relationships: list[RelationshipWrite] = []
+        for cell_id, cell_ref, polygon in reprojected_cells:
+            if polygon.is_empty:
+                continue
+            centroid = polygon.centroid
+            source_record_ref = f"gc_{cell_ref}"
+            feature_id = FeatureId(
+                uuid5(
+                    NAMESPACE_DNS,
+                    f"ghsci.feature|{feature_type_id}|"
+                    f"{ctx.source_id}|{source_record_ref}",
+                )
+            )
+            features.append(
+                FeatureWrite(
+                    id=feature_id,
+                    feature_type_id=feature_type_id,
+                    type_slug="sample_point",
+                    source_id=ctx.source_id,
+                    ingestion_run_id=ctx.ingestion_run_id,
+                    geometry_wkb_hex=shapely.wkb.dumps(centroid).hex().upper(),
+                    name=None,
+                    source_record_ref=source_record_ref,
+                    attributes_json={
+                        "origin_model": "grid",
+                        "grid_cell_ref": cell_ref,
+                    },
+                    valid_from=ctx.started_at,
+                )
+            )
+            relationships.append(
+                RelationshipWrite(
+                    parent_feature_id=cell_id,
+                    child_feature_id=feature_id,
+                    relationship_kind="spatial_containment",
+                    derived_from_ingestion_run_id=ctx.ingestion_run_id,
+                    valid_from=ctx.started_at,
+                )
+            )
+        return CuratedWriteBatch(features=features, relationships=relationships)
+
     def _load_network_graph(self, network_result: LoaderRunResult) -> Any:
         """Rebuild the osmnx graph from the network sentinel's GeoArrow
         GeoParquet nodes+edges (shared with AccessibilityLoader)."""
@@ -304,15 +391,19 @@ class SamplePointLoader:
 
     def _load_grid_cells(
         self, grid_result: LoaderRunResult
-    ) -> Iterable[tuple[Any, BaseGeometry]]:
-        """Yield ``(grid_cell_id, polygon)`` pairs from the upstream
-        GridLoader's applied features."""
+    ) -> Iterable[tuple[Any, str, BaseGeometry]]:
+        """Yield ``(grid_cell_id, source_record_ref, polygon)`` triples
+        from the upstream RasterGridLoader's applied features. The
+        ``source_record_ref`` (e.g. ``px_12_34``) is the cell's stable,
+        raster-global identity — the ``grid`` origin model keys each
+        cell-centroid sample point off it so re-applies are
+        deterministic."""
         feats = grid_result.applied.get("features", [])
         for feat in feats:
             if feat.type_slug != "grid_cell":
                 continue
             polygon = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
-            yield feat.id, polygon
+            yield feat.id, feat.source_record_ref, polygon
 
     def _edge_geometry(
         self, graph: Any, u: Any, v: Any, edge_data: dict[str, Any]

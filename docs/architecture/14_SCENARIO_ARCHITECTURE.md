@@ -1,8 +1,8 @@
 # Scenario Architecture
 
-**Status:** **implemented in v1.** The data model, repository overlays, worker propagation, fingerprint participation, and core API endpoints are part of the v1 architectural commitment. UX polish (authoring UI, comparison reports, scenario chaining beyond depth 5) remains a v2-stage follow-up.
+**Status:** **data model implemented; API surface parked (slice 2c).** The data model, repository overlays, worker propagation, and fingerprint participation are complete, tested, and part of the v1 architectural commitment — `scenario_id` is a fully-wired run dimension end-to-end through the orchestrator and worker (a sibling of `network_mode`). What is **parked** is the *outward* surface: there is no scenario-authoring API (`POST/GET /scenarios…` were never built), `POST …/apply` does not yet accept a `scenario_id`, and the per-indicator `GET …/indicators/compare` endpoint was removed in slice 2c. Scenario is a planning what-if feature, not observatory-core; the travel-mode dimension does not depend on it. The data tables, repositories, and worker plumbing stay so the feature can be unparked (wire the apply entry point + a scenarios CRUD router) without re-architecting. UX polish (authoring UI, comparison reports, scenario chaining beyond depth 5) remains a later follow-up.
 
-GHSCI exists to support "what-if" analysis for healthy, sustainable cities: *"what would walkability look like if we added five parks here?"*, *"how does population density change under this rezoning proposal?"*. Those are scenarios — first-class in v1. The data model, repository overlay, worker propagation, fingerprint participation, and per-indicator comparison endpoint all ship in v1; only authoring UX polish (web forms, multi-scenario aggregate reports) is deferred to Phase 9.
+GHSCI exists to support "what-if" analysis for healthy, sustainable cities: *"what would walkability look like if we added five parks here?"*, *"how does population density change under this rezoning proposal?"*. Those are scenarios. The data model, repository overlay, worker propagation, and fingerprint participation all ship and are tested; the API trigger surface is parked per the status note above.
 
 This document is the single home for the scenario story. It cuts across data model, storage, configuration, indicators, and serving, so reviewers can challenge the story in one place rather than chasing it across six files.
 
@@ -209,14 +209,14 @@ Indicators do not know about scenarios. The reasons:
 
 The contract: **kernels read `inputs`. The worker decides whether `inputs` came from baseline or a scenario.** Kernels that branch on `ctx.scenario_id` are not portable across scenarios and are rejected in review.
 
-## Comparison and serving (v1 minimal; v2 polish)
+## Comparison and serving (data model present; HTTP endpoint parked)
 
-Comparison reads ship in v1 in their minimum form:
+The comparison **data model** is in place:
 
-- `serving.indicator_result_compare_v(baseline_set_id, scenario_set_id)` serving view — one row per `feature_id` with both values and a delta column.
-- API endpoint `GET /api/v1/projects/{project_id}/indicators/compare?indicator_slug=...&scenario_id=...` (project-scoped; slug + scenario are query params; the view keys off `(scenario_id, indicator_slug)`), generated from the same Pydantic models that drive the catalog API.
+- `serving.indicator_result_compare_v(baseline_set_id, scenario_set_id)` serving view — one row per `feature_id` with both values and a delta column — **stays** (migration `0007`), as does `ServingRepository.list_indicator_compare`.
+- The HTTP endpoint that wrapped it (`GET /api/v1/projects/{project_id}/indicators/compare`) was **removed in slice 2c**: with no API to author scenarios it could only ever return baseline rows, so it was unreachable for its purpose. Unparking it is a thin re-add of the router over the view that already exists.
 
-The data model's long-format shape (one row per feature, `scenario_id` first-class) makes comparison a mechanical join.
+The data model's long-format shape (one row per feature, `scenario_id` first-class) keeps comparison a mechanical join whenever the surface is unparked.
 
 V2 stage adds:
 
@@ -232,7 +232,7 @@ The questions previously listed as "open" are now resolved by the v1 implementat
 2. **Scenario chaining depth** → **chained, capped at 5**. The chain is walked via `parent_scenario_id` and produces an ordered ancestor list applied to baseline reads. Cycles rejected at write time.
 3. **Override semantics for observations** → **transparent**. Indicator kernels depending on an overridden observation see the override automatically when running under the scenario; the kernel is scenario-blind by contract.
 4. **Snapshot vs live scenario** → **immutable on first use**. A scenario referenced by any `indicator_result_set` cannot accept new deltas. Modifying creates a new scenario id; the old scenario remains for historical comparison.
-5. **Comparison API ergonomics** → **per-indicator** in v1 (`GET /api/v1/projects/{project_id}/indicators/compare?indicator_slug=…&scenario_id=…`). Per-scenario aggregate endpoints (`GET /api/v1/scenarios/{a}/vs/{b}`) are v2 polish.
+5. **Comparison API ergonomics** → **per-indicator** when unparked (a `GET …/indicators/compare?indicator_slug=…&scenario_id=…` router over `indicator_result_compare_v`). The endpoint is parked in slice 2c (the view remains); per-scenario aggregate endpoints (`GET /api/v1/scenarios/{a}/vs/{b}`) stay later polish.
 
 ## What v1 must *not* do
 

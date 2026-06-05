@@ -317,3 +317,54 @@ def test_sample_point_loader_round_trips_features_and_relationships(
     # Every sample point has a containment parent (no orphans).
     # Verify by checking the relationship count matches feature count.
     assert len(batch.relationships) == len(rows)
+
+
+@pytest.mark.contract
+def test_grid_origin_model_round_trips_one_point_per_cell(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    """``origin_model="grid"`` emits exactly one sample_point per grid
+    cell at its centroid, with a 1:1 ``spatial_containment`` edge — and
+    the same ``region → grid_cell → sample_point`` closure the
+    street-sample-point model produces, applied atomically on both
+    backends. Proves the grid origin model feeds the unchanged indicator
+    graph (same feature type + containment) at sample_point grain."""
+    backend, project_id = project_backend
+
+    region_upstream = _make_region_upstream(backend)
+    network_upstream = _make_network_upstream(backend, tmp_path)
+    grid_upstream = _make_grid_upstream(backend)
+    sp_ftype, sp_source = _seed_sample_point_feature_type_and_source(backend)
+
+    ctx = LoaderContext(
+        project_id=project_id,
+        source_id=sp_source.id,
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(sp_ftype.id),
+            grid_crs="EPSG:3857",
+            origin_model="grid",
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+
+    batch = SamplePointLoader().derive(
+        ctx,
+        {
+            "region": region_upstream,
+            "network": network_upstream,
+            "raster_grid": grid_upstream,
+        },
+    )
+    backend.apply_curated_write_batch(batch)
+
+    # The fixture grid is 2×2 = 4 cells → exactly 4 origins, 1:1 to cells.
+    rows = backend.feature.list_current_features(feature_type_slug="sample_point")
+    assert len(rows) == 4
+    assert len(batch.relationships) == 4
+    assert len({rel.parent_feature_id for rel in batch.relationships}) == 4
