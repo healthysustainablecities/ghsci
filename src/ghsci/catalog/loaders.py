@@ -1,14 +1,19 @@
 """Source-loader catalog — a read-only view derived from the real
-``@source_loader`` registry (single source of truth).
+``@source_loader`` definitions (single source of truth).
 
 The catalog lists the **source-selectable** loaders: the ones a user picks
 in a ``SourceSelection`` (population / OSM / GTFS), against which
 ``catalog.resolution`` validates a config's ``loader`` slug. It is derived
-live from ``ghsci.loaders.registry.loader_registry`` (populated by the
-``@source_loader`` decorators) rather than hand-maintained, so it can never
-drift from the loaders that actually ship. The internal pipeline loaders
-(network, sample_point, poi, open_space, accessibility) are never selected
-as sources, so they are intentionally excluded.
+from those loaders' ``@source_loader`` specs rather than hand-maintained, so
+it can never drift from the loaders that actually ship. The internal pipeline
+loaders (network, sample_point, poi, open_space, accessibility) are never
+selected as sources, so they are intentionally excluded.
+
+The spec is read off the loader **class** (stamped at decoration time), not
+the process-global ``loader_registry`` — so the catalog stays stable even
+while a test fixture temporarily clears/replaces that registry to install
+stub loaders; a user's config still names the real loaders, so resolution
+must keep validating against them.
 
 Slug convention (matches the frontend + presets): ``{integration_role}_loader``
 (e.g. ``raster_grid`` → ``raster_grid_loader``).
@@ -62,19 +67,18 @@ class LoaderRegistry:
     process has registered — no separate state to seed or keep in sync."""
 
     def _entries(self) -> dict[str, LoaderEntry]:
-        # Import for the registration side-effect: the source-selectable +
-        # foundational builtins register here (light geo deps only), so the
-        # catalog is populated regardless of import order. Cached by Python's
-        # import machinery, so this is cheap after the first call.
-        import ghsci.loaders.builtins  # noqa: F401
-        from ghsci.loaders.registry import loader_registry as runtime_registry
+        # The source-selectable loaders, read from their @source_loader specs on
+        # the classes (not the mutable global registry — see module docstring).
+        # These modules import only light geo deps at module level, so this is
+        # cheap. Adding a user-selectable source = add its class here.
+        from ghsci.loaders.builtins import GtfsLoader, OsmLoader, RasterGridLoader
 
         out: dict[str, LoaderEntry] = {}
-        for _cls, spec in runtime_registry.all_specs():
-            meta = _SOURCE_ROLES.get(spec.integration_role)
-            if meta is None:
-                continue  # internal pipeline loader — not user-selectable
-            catalog_role, storage_type, description = meta
+        for cls in (RasterGridLoader, OsmLoader, GtfsLoader):
+            spec = cls.__loader_spec__  # type: ignore[attr-defined]
+            catalog_role, storage_type, description = _SOURCE_ROLES[
+                spec.integration_role
+            ]
             slug = _slug(spec.integration_role)
             out[slug] = LoaderEntry(
                 slug=slug,
