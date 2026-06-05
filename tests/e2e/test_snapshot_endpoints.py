@@ -12,11 +12,14 @@ from ghsci.storage.memory import MemoryBackend
 from ghsci.testing import make_project_config
 
 
-def _payload(year: int = 2024) -> dict:
+def _payload(year: int = 2024, codename: str = "test") -> dict:
     # Complete, apply-valid config (bounds region, raster population,
     # mandatory Mode-B OSM + metadata) via the shared factory; the
-    # ``target_year`` is the only knob these snapshot tests vary.
-    return make_project_config(target_year=year).model_dump(mode="json", by_alias=True)
+    # ``target_year`` is the only knob these snapshot tests vary. ``codename`` is
+    # per-project so cross-project tests don't collide on the UNIQUE column.
+    return make_project_config(target_year=year, codename=codename).model_dump(
+        mode="json", by_alias=True
+    )
 
 
 @pytest.fixture
@@ -25,10 +28,14 @@ def client() -> TestClient:
 
 
 def _seed(client: TestClient, project_id: str, *years: int) -> list[str]:
+    # Codename derived from the project id: codename is a UNIQUE identity, so
+    # seeding two distinct projects in one test must not reuse it.
+    codename = f"snap-{project_id[:8]}"
     snapshot_ids: list[str] = []
     for year in years:
         response = client.post(
-            f"/api/v1/projects/{project_id}/apply", json=_payload(year=year)
+            f"/api/v1/projects/{project_id}/apply",
+            json=_payload(year=year, codename=codename),
         )
         assert response.status_code == 202, response.text
         snapshot_ids.append(response.json()["snapshot_id"])
