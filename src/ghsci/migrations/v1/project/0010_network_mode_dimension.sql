@@ -14,7 +14,11 @@
 
 ALTER TABLE curated.indicator_result_set ADD COLUMN network_mode TEXT;
 
--- Pre-2a result sets were all walking (the only mode that existed).
+-- Pre-2a result sets were all walking (the only mode that existed). NB: their
+-- stored ``input_fingerprint`` was computed before ``network_mode`` joined the
+-- fingerprint payload, so the first post-migration walking re-apply recomputes
+-- once (new fingerprint ≠ stored) — expected and harmless for a pre-production
+-- system; thereafter the dup-guard is stable.
 UPDATE curated.indicator_result_set SET network_mode = 'walking'
 WHERE network_mode IS NULL;
 

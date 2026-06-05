@@ -72,6 +72,23 @@ def write_network_parquet(graph: Any, nodes_path: Path, edges_path: Path) -> Non
     _write_geoparquet(edges_flat, edges_path)
 
 
+def read_network_target_crs(network_result: LoaderRunResult) -> str:
+    """Read the network's metric ``target_crs`` from the upstream ``network``
+    sentinel's ``attributes_json`` — without deserialising the GeoParquet or
+    rebuilding the graph. Use this when only the CRS is needed (e.g. the
+    ``grid`` origin model reprojects grid-cell centroids into the network's
+    metric space but never walks edges). Raises if the sentinel is missing."""
+    feats = network_result.applied.get("features", [])
+    sentinel = next((f for f in feats if f.type_slug == "network"), None)
+    if sentinel is None:
+        raise ValueError(
+            "upstream 'network' loader produced no sentinel feature; "
+            "cannot read the network CRS."
+        )
+    crs = sentinel.attributes_json.get("target_crs")
+    return str(crs) if crs else "EPSG:3857"
+
+
 def load_network_graph(network_result: LoaderRunResult) -> Any:
     """Rebuild the osmnx graph from the upstream ``network`` sentinel's
     GeoParquet nodes+edges. Raises if the sentinel or either file is missing."""

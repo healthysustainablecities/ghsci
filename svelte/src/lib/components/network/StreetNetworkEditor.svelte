@@ -1,21 +1,14 @@
 <script lang="ts">
-	import { projectStore } from '$lib/stores/project.svelte';
+	import { projectStore, defaultStreetNetwork } from '$lib/stores/project.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import type { StreetNetwork } from '$lib/stores/project.svelte';
 
 	// Seed the section for legacy drafts created before it existed, so the editor
-	// always has a concrete object to bind to (mirrors the OSM editor's seed).
+	// always has a concrete object to bind to (single source of truth for the
+	// defaults — no inline duplicate of defaultStreetNetwork()).
 	if (!projectStore.config.street_network) {
-		projectStore.config.street_network = {
-			profile: 'walking',
-			origin_model: 'street_sample_points',
-			simplify: false,
-			intersection_tolerance_m: 10.0,
-			retain_all: false,
-			connection_threshold: null,
-			reader: 'pyrosm'
-		};
+		projectStore.config.street_network = defaultStreetNetwork();
 	}
 	const sn = $derived(projectStore.config.street_network as StreetNetwork);
 

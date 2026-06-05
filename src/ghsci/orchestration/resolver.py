@@ -149,6 +149,7 @@ def _resolve_schedulable_indicator_slugs(
     loader_classes: list[type],
     project_backend: Any,
     params_by_role: dict[str, dict[str, Any]] | None = None,
+    network_mode: str | None = None,
 ) -> list[str]:
     """Filter the registered indicator catalog to those whose
     declared inputs are satisfiable in this apply.
@@ -328,14 +329,20 @@ def _resolve_schedulable_indicator_slugs(
 
     def _upstream_result_present_in_prior_state(slug: str) -> bool:
         """Probe whether the upstream indicator has a current
-        succeeded result_set in the project — matches the worker's
-        own resolution path for ``IndicatorResultInput`` (per
-        ``10_INDICATOR_EXECUTION.md`` "Worker contract" item 2).
+        succeeded result_set in the project **for this apply's travel
+        mode** — matches the worker's own resolution path for
+        ``IndicatorResultInput`` (per ``10_INDICATOR_EXECUTION.md``
+        "Worker contract" item 2), which looks results up by
+        ``network_mode``. Passing the current ``network_mode`` keeps the
+        planner's prior-state feasibility check consistent with what the
+        worker will actually find at execution time (a walking baseline
+        does not satisfy a cycling apply's upstream dependency).
         """
         try:
             rs = project_backend.indicator_result.find_current_succeeded_result_set(
                 indicator_slug=slug,
                 scenario_id=None,
+                network_mode=network_mode,
             )
         except (AttributeError, NotImplementedError):
             return False
@@ -755,68 +762,44 @@ def _wire_osm_chain(
     loader_classes.extend(accessibility_chain_loaders)
 
     # Typed accessibility-pipeline sections map directly into params_by_role.
-    # Resolver-owned identity/CRS/origin keys are set here; the typed sections
-    # carry only operator-facing knobs (they structurally cannot supply a
-    # resolver-owned key — Pydantic ``extra="forbid"`` has no field for it), so
-    # no protected-key filtering is needed.
-    sample_points_cfg = project_config.sample_points
-    sample_points_params: dict[str, Any] = {
+    # Each section's operator-facing fields flow via ``model_dump()`` (their
+    # field names match the loader's *Params field names by design; a mismatch
+    # fails loud at the loader's ``extra="forbid"``). Resolver-owned identity /
+    # CRS / origin keys are spread LAST so they always win and can never be
+    # shadowed by a config field. The typed sections structurally cannot supply
+    # a resolver-owned key (``extra="forbid"`` has no field for it).
+    params_by_role["sample_points"] = {
+        **project_config.sample_points.model_dump(mode="json"),
         "feature_type_id": str(sample_point_ftype.id),
         "grid_crs": "EPSG:4326",  # RasterGridLoader stores cells in 4326
         "region_record_ref": acquisition_region_record_ref,
-        # Origin model is Layer-B intent on street_network.
+        # Origin model is Layer-B intent on street_network, not sample_points.
         "origin_model": project_config.street_network.origin_model,
-        "interval_m": sample_points_cfg.interval_m,
-        "clip_to_grid_cells": sample_points_cfg.clip_to_grid_cells,
     }
-    params_by_role["sample_points"] = sample_points_params
-
-    poi_cfg = project_config.poi
-    poi_params: dict[str, Any] = {
+    params_by_role["poi"] = {
+        **project_config.poi.model_dump(mode="json"),
         "feature_type_id": str(poi_ftype.id),
         "region_record_ref": acquisition_region_record_ref,
-        "who_destinations_path": poi_cfg.who_destinations_path,
-        "layer2_overlay_path": poi_cfg.layer2_overlay_path,
-        "id_presets_dir": poi_cfg.id_presets_dir,
     }
-    params_by_role["poi"] = poi_params
-
-    open_space_cfg = project_config.open_space
-    open_space_params: dict[str, Any] = {
+    params_by_role["open_space"] = {
+        **project_config.open_space.model_dump(mode="json"),
         "feature_type_id": str(open_space_ftype.id),
         "region_record_ref": acquisition_region_record_ref,
-        "base_taxonomy": open_space_cfg.base_taxonomy,
-        "overlay_path": open_space_cfg.overlay_path,
     }
-    params_by_role["open_space"] = open_space_params
-
-    # CRS invariant (v1): every upstream loader emits in EPSG:4326.
-    # Pinned by each loader's emit path. A future contributor adding
-    # a non-4326 loader variant must plumb its output_crs through
-    # these params rather than subclassing.
-    #
-    # Family 2 density emission (M10.7.5): unconditional whenever the
-    # accessibility chain is wired. ``pop_attribute_key`` is pulled
-    # from raster_grid_params so an operator override of
-    # RasterGridLoader's attribute_key stays consistent end-to-end.
-    # Resolver-owned CRS pins + year + pop key; the typed ``accessibility``
-    # section supplies the operator-facing routing/density/scoring knobs.
-    accessibility_cfg = project_config.accessibility
-    accessibility_params: dict[str, Any] = {
+    # CRS invariant (v1): every upstream loader emits in EPSG:4326, pinned by
+    # each loader's emit path. Family-2 density emission (M10.7.5) is
+    # unconditional whenever the accessibility chain is wired;
+    # ``pop_attribute_key`` is pulled from raster_grid_params so an operator
+    # override of RasterGridLoader's attribute_key stays consistent end-to-end.
+    params_by_role["accessibility"] = {
+        **project_config.accessibility.model_dump(mode="json"),
         "poi_crs": "EPSG:4326",
         "open_space_crs": "EPSG:4326",
         "gtfs_crs": "EPSG:4326",
         "target_year": project_config.target_year,
         "grid_cells_crs": "EPSG:4326",
         "pop_attribute_key": raster_grid_params["attribute_key"],
-        "accessibility_distance_m": accessibility_cfg.accessibility_distance_m,
-        "density_buffer_m": accessibility_cfg.density_buffer_m,
-        "intersection_count_tolerance_m": (
-            accessibility_cfg.intersection_count_tolerance_m
-        ),
-        "density_formula": accessibility_cfg.density_formula,
     }
-    params_by_role["accessibility"] = accessibility_params
 
     # ---- GTFS (M10.7.3) -------------------------------------------
     if not project_config.sources.gtfs:
@@ -1181,6 +1164,7 @@ def resolve_apply_args(
             loader_classes=loader_classes,
             project_backend=project_backend,
             params_by_role=params_by_role,
+            network_mode=project_config.street_network.profile,
         ),
         sources=sources_dict,
         params_by_role=params_by_role,

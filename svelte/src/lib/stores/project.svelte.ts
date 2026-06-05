@@ -182,7 +182,7 @@ function defaultSources(): ProjectConfig['sources'] {
 }
 
 /** Default street-network settings (walking, legacy-friendly topology). */
-function defaultStreetNetwork(): StreetNetwork {
+export function defaultStreetNetwork(): StreetNetwork {
 	return {
 		profile: 'walking',
 		origin_model: 'street_sample_points',
