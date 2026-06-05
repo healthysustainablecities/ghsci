@@ -195,6 +195,17 @@ class PreconditionFailedError(StorageError):
     status = 409
 
 
+def codename_conflict(codename: str) -> PreconditionFailedError:
+    """A new/renamed project's codename is already held by another project.
+    Single source for the message, shared by both repository backends so a
+    codename collision at apply is a typed 409 rather than a raw UNIQUE 500."""
+    return PreconditionFailedError(
+        f"Project codename {codename!r} is already in use by another project; "
+        "choose a different codename.",
+        context={"codename": codename},
+    )
+
+
 __all__ = [
     "CatalogSyncError",
     "CycleDetectedError",

@@ -25,7 +25,7 @@ from ghsci.api.pagination import (
     UnsupportedCursorVersionError,
 )
 from ghsci.settings.serialization import YamlParseError
-from ghsci.storage.errors import NotFoundError
+from ghsci.storage.errors import NotFoundError, StorageError
 from ghsci.storage.interfaces.project_config import (
     UnknownProjectError,
     UnknownSnapshotError,
@@ -222,6 +222,25 @@ async def not_found_handler(request: Request, exc: Exception) -> JSONResponse:
         title="Resource not found",
         detail=str(exc),
         context=getattr(exc, "context", None) or None,
+    )
+
+
+async def storage_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Safety net for typed ``StorageError`` subclasses without a more specific
+    handler (precondition_failed, dependency_cycle, duplicate_run, …). Without
+    it they fall through to the 500 catch-all, discarding their own
+    ``status``/``code``/``context`` — e.g. a 409 codename collision or a 422
+    indicator-cycle would surface as an opaque 500. The more-specific handlers
+    registered above still win by MRO (Starlette walks the exception's
+    ``__mro__``); this only catches the rest."""
+    assert isinstance(exc, StorageError)
+    return _problem(
+        request,
+        status=exc.status,
+        code=exc.code,
+        title=exc.code.replace("_", " ").title(),
+        detail=str(exc),
+        context=exc.context or None,
     )
 
 
