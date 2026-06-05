@@ -102,7 +102,7 @@ def test_metadata_only_required_when_preset_absent() -> None:
 def test_custom_selection_requires_full_metadata() -> None:
     with pytest.raises(ValidationError, match="metadata"):
         SourceSelection(
-            loader="custom_geotiff_loader",
+            loader="raster_grid_loader",
             preset=None,
             params={"path": "./data/heat_2023.tif"},
         )
@@ -111,7 +111,7 @@ def test_custom_selection_requires_full_metadata() -> None:
 @pytest.mark.unit
 def test_custom_selection_with_metadata_validates() -> None:
     selection = SourceSelection(
-        loader="custom_geotiff_loader",
+        loader="raster_grid_loader",
         preset=None,
         params={"path": "./data/heat_2023.tif"},
         metadata=DatasetMetadata(

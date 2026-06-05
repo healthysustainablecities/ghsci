@@ -411,10 +411,10 @@ sources:
         update_frequency: weekly
 
   custom_data:
-    - loader: custom_geotiff_loader
+    - loader: raster_grid_loader            # the general-purpose raster loader
       preset: null
       params:
-        path: ./data/heat_island_2023.tif
+        source_path: ./data/heat_island_2023.tif
         band: 1
       metadata:                          # required for custom uploads
         title: "City heat-island index (2023)"
