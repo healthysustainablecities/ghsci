@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Label } from '$lib/components/ui/label';
+	import { Select } from '$lib/components/ui/select';
 	import { FileUploadField } from '$lib/components/ui/file-dropzone';
 	import {
 		projectStore,
@@ -8,7 +9,6 @@
 		type OsmMetadata,
 		type OsmSource
 	} from '$lib/stores/project.svelte';
-	import { cn } from '$lib/utils';
 
 	// OSM source editor. OSM is mandatory, so there's no enable/disable — the
 	// section always configures a source. It needs no preview/commit dance
@@ -19,12 +19,6 @@
 
 	const LOADER = 'osm_loader';
 	const DEFAULT_PROVIDER: OsmExtractSource = 'Geofabrik';
-
-	const selectClass = cn(
-		'dark:bg-input/30 border-input focus-visible:border-ring focus-visible:ring-ring/50',
-		'h-8 rounded-lg border bg-transparent px-2.5 py-1 text-base transition-colors focus-visible:ring-3',
-		'md:text-sm w-full min-w-0 outline-none cursor-pointer'
-	);
 
 	const osm = $derived(projectStore.config.sources.osm ?? null);
 	const provider = $derived<OsmExtractSource>(osm?.params?.osm_extract_source ?? DEFAULT_PROVIDER);
@@ -89,15 +83,14 @@
 <div class="space-y-6">
 	<div class="space-y-2">
 		<Label for="osm-mode">Source</Label>
-		<select
+		<Select
 			id="osm-mode"
-			class={selectClass}
 			value={mode}
 			onchange={(e) => setMode(e.currentTarget.value as 'download' | 'upload')}
 		>
 			<option value="download">Download for the selected region</option>
 			<option value="upload">Upload a .pbf file</option>
-		</select>
+		</Select>
 	</div>
 
 	<!-- Exactly one of these renders, keyed on the chosen mode — the extract
@@ -105,9 +98,8 @@
 	{#if mode === 'download'}
 		<div class="space-y-2">
 			<Label for="osm-provider">Extract provider</Label>
-			<select
+			<Select
 				id="osm-provider"
-				class={selectClass}
 				value={provider}
 				onchange={(e) => setProvider(e.currentTarget.value as OsmExtractSource)}
 			>
@@ -115,7 +107,7 @@
 				<option value="BBBike">BBBike</option>
 				<option value="OSMfr">OpenStreetMap France</option>
 				<option value="any">Any (auto-pick)</option>
-			</select>
+			</Select>
 			<p class="text-muted-foreground text-xs">
 				The smallest extract covering the region defined in the Region section is fetched
 				automatically at apply. Geofabrik publishes verifiable daily snapshots — the most

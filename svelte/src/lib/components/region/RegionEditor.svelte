@@ -4,7 +4,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { Textarea } from '$lib/components/ui/textarea';
-	import { cn } from '$lib/utils';
+	import { Select } from '$lib/components/ui/select';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { FileUploadField } from '$lib/components/ui/file-dropzone';
 	import type { RegionInput } from '$lib/api/queries';
@@ -57,12 +57,6 @@
 	// `untrack` keeps it OUT of the effect's dependency set, so setting it can't
 	// re-fire the effect mid-commit.
 	let lastEmittedJson = $state<string | null>(null);
-
-	const selectClass = cn(
-		'dark:bg-input/30 border-input focus-visible:border-ring focus-visible:ring-ring/50',
-		'h-8 rounded-lg border bg-transparent px-2.5 py-1 text-base transition-colors focus-visible:ring-3',
-		'md:text-sm w-full min-w-0 outline-none cursor-pointer'
-	);
 
 	// Seed the fields from the store — on mount, and on external changes (the async
 	// draft hydrate / a project switch). Skip the echo of our OWN commit (the store
@@ -149,13 +143,13 @@
 <form onsubmit={submit} oninput={() => onedit?.()} class="space-y-4">
 	<div class="space-y-2">
 		<Label for="region-kind">Kind</Label>
-		<select id="region-kind" bind:value={kind} class={selectClass}>
+		<Select id="region-kind" bind:value={kind}>
 			<option value="bounds">Bounding box</option>
 			<option value="place">Place name</option>
 			<option value="wkt">WKT</option>
 			<option value="geojson">GeoJSON</option>
 			<option value="file">Boundary file</option>
-		</select>
+		</Select>
 	</div>
 
 	{#if kind === 'bounds'}
