@@ -117,8 +117,9 @@ export interface OsmMetadata {
 // OSM provenance is fixed and universal, so the UI supplies it as a constant.
 // Required because `SourceSelection` rejects a preset-less source without
 // metadata (title/attribution/license/citations) — without this an OSM source
-// authored in the UI fails validation at apply. Mirrors the backend resolver's
-// own OSM fallback values.
+// authored in the UI fails validation at apply. MUST mirror the backend
+// canonical `OSM_DATASET_METADATA` (src/ghsci/settings/metadata.py), which the
+// resolver fallback + test factory share.
 export const OSM_METADATA: OsmMetadata = {
 	title: 'OpenStreetMap',
 	attribution: '© OpenStreetMap contributors',

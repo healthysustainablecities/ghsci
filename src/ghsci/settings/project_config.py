@@ -11,7 +11,6 @@ CRUD, and the indicator selection UI.
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 from pydantic import AnyUrl, BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -131,9 +130,6 @@ class ProjectConfig(BaseModel):
     ``sources.open_space_overrides``."""
 
     documentation: ProjectDocumentation = ProjectDocumentation()
-
-    policy_review_path: Path | None = None
-    timezone: str | None = None
 
     @field_validator("codename")
     @classmethod

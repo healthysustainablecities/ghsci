@@ -76,3 +76,18 @@ class DatasetMetadata(BaseModel):
     update_frequency: UpdateFrequency | None = None
 
     notes: str | None = None
+
+
+# Canonical provenance for a *generic* OpenStreetMap source (a preset-less OSM
+# source authored in the UI, or the resolver's fallback when a source carries no
+# metadata). The single source of truth shared by the resolver fallback and the
+# test factory, and mirrored by the frontend's OSM_METADATA constant.
+# NOTE: the Geofabrik planet *preset* (``catalog/presets.py``) is a distinct
+# dataset record with its own SPDX ``ODbL-1.0`` identifier — the same license,
+# a different source — so the two intentionally differ.
+OSM_DATASET_METADATA = DatasetMetadata(
+    title="OpenStreetMap",
+    attribution="© OpenStreetMap contributors",
+    license="ODbL",
+    citations=["OpenStreetMap"],
+)

@@ -68,6 +68,7 @@ from ghsci.loaders.builtins.region import (
     REGION_SOURCE_RECORD_REF,
     RegionLoader,
 )
+from ghsci.settings.metadata import OSM_DATASET_METADATA
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.region import RegionFromBounds
 from ghsci.storage.errors import UnresolvableConfigError
@@ -668,7 +669,7 @@ def _wire_osm_chain(
     bootstrap_walkability_benchmark(project_backend)
 
     # ---- OSM + Network registrations (M10.7.1) --------------------
-    osm_meta = project_config.sources.osm.metadata
+    osm_meta = project_config.sources.osm.metadata or OSM_DATASET_METADATA
     osm_src = project_backend.source_catalog.register_or_get_source(
         slot_name="osm",
         provider="OpenStreetMap",
@@ -678,12 +679,10 @@ def _wire_osm_chain(
         upstream_version="v1",
         preset_id=None,
         citation={
-            "title": osm_meta.title if osm_meta else "OpenStreetMap",
-            "attribution": osm_meta.attribution
-            if osm_meta
-            else "© OpenStreetMap contributors",
-            "license": osm_meta.license if osm_meta else "ODbL",
-            "citations": osm_meta.citations if osm_meta else ["OpenStreetMap"],
+            "title": osm_meta.title,
+            "attribution": osm_meta.attribution,
+            "license": osm_meta.license,
+            "citations": osm_meta.citations,
         },
     )
     # NetworkLoader is fully derived; we register the slot so its
