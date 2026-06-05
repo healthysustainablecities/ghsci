@@ -423,7 +423,3 @@ def current_region_response(
         valid_from=row.valid_from.isoformat(),
         attributes=row.attributes_json,
     )
-
-
-def response_etag(payload: dict[str, Any]) -> str:
-    return '"' + _sha256_canonical(payload)[:32] + '"'

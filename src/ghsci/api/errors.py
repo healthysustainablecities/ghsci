@@ -258,6 +258,14 @@ async def unknown_snapshot_handler(request: Request, exc: Exception) -> JSONResp
 
 async def validation_handler(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, ValidationError)
+    # v1 DELIBERATELY maps both "body is unparseable" (JsonParseError /
+    # YamlParseError) and "body parses but violates the schema" (this Pydantic
+    # ValidationError) to 400, not 422. Rationale: the frontend treats every
+    # client-side input error as one "fix your input" surface (problemMessage
+    # doesn't branch on status), and the actionable detail is in
+    # ``context.errors`` either way. The distinction is carried by ``code``
+    # (request_validation_failed vs *_parse_error), not the status. Revisit if a
+    # client ever needs to branch syntactic-vs-semantic on status alone.
     return _problem(
         request,
         status=400,

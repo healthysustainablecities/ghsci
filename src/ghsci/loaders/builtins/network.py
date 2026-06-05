@@ -129,7 +129,7 @@ from uuid import NAMESPACE_DNS, UUID, uuid5
 
 import shapely.geometry
 import shapely.wkb
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, PositiveFloat, PositiveInt
 
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins.network_profiles import NetworkProfile, resolve_profile
@@ -229,7 +229,7 @@ class NetworkLoaderParams(BaseModel):
     isolates that may snap origin/destination samples to broken
     networks)."""
 
-    intersection_tolerance_m: float | None = 10.0
+    intersection_tolerance_m: PositiveFloat | None = 10.0
     """Pass to ``osmnx.consolidate_intersections``: merge nodes
     within ``tolerance_m`` of each other (legacy default 10 m;
     typical urban range 5–20 m). Set ``None`` to skip
@@ -237,7 +237,7 @@ class NetworkLoaderParams(BaseModel):
     Consolidation runs AFTER projection so the tolerance is
     metric, not degrees."""
 
-    connection_threshold: int | None = None
+    connection_threshold: PositiveInt | None = None
     """When set, drop weakly-connected components whose node count
     falls below the threshold. ``None`` (default) keeps every
     component the largest-component / retain_all logic produced.
@@ -291,22 +291,6 @@ class NetworkLoaderParams(BaseModel):
     for modern slugs by parameterizing two separate sources in
     its ``ProjectConfig``.
     """
-
-    @model_validator(mode="after")
-    def _consistent_consolidation(self) -> NetworkLoaderParams:
-        if (
-            self.intersection_tolerance_m is not None
-            and self.intersection_tolerance_m <= 0
-        ):
-            raise ValueError(
-                f"intersection_tolerance_m must be > 0; "
-                f"got {self.intersection_tolerance_m!r}"
-            )
-        if self.connection_threshold is not None and self.connection_threshold < 1:
-            raise ValueError(
-                f"connection_threshold must be >= 1; got {self.connection_threshold!r}"
-            )
-        return self
 
 
 class NetworkExpectations(ExpectationSet):
