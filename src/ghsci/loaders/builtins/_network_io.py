@@ -89,6 +89,17 @@ def read_network_target_crs(network_result: LoaderRunResult) -> str:
     return str(crs) if crs else "EPSG:3857"
 
 
+def network_crs(graph: Any) -> str:
+    """The CRS a rebuilt graph is stored in (``graph.graph["crs"]``, which
+    ``load_network_graph`` stamps from the sentinel), defaulting to ``EPSG:3857``
+    when absent. The single reader of the in-memory graph's CRS, shared by the
+    sample-point and accessibility consumers."""
+    crs = graph.graph.get("crs") if hasattr(graph, "graph") else None
+    if crs is None:
+        return "EPSG:3857"
+    return crs if isinstance(crs, str) else str(crs)
+
+
 def load_network_graph(network_result: LoaderRunResult) -> Any:
     """Rebuild the osmnx graph from the upstream ``network`` sentinel's
     GeoParquet nodes+edges. Raises if the sentinel or either file is missing."""

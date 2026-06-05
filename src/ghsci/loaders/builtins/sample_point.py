@@ -58,7 +58,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from typing import Any, Literal
-from uuid import NAMESPACE_DNS, UUID, uuid5
+from uuid import UUID
 
 import shapely.geometry
 import shapely.ops
@@ -66,6 +66,7 @@ import shapely.wkb
 from pydantic import BaseModel, ConfigDict, field_validator
 from shapely.geometry.base import BaseGeometry
 
+from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
 from ghsci.loaders.types import (
@@ -73,7 +74,7 @@ from ghsci.loaders.types import (
     ExpectationSet,
     LoaderContext,
 )
-from ghsci.storage.ids import FeatureId, FeatureTypeId
+from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 
@@ -274,12 +275,8 @@ class SamplePointLoader:
                 source_record_ref = (
                     f"{params.source_record_ref_prefix}_{current_index:08d}"
                 )
-                feature_id = FeatureId(
-                    uuid5(
-                        NAMESPACE_DNS,
-                        f"ghsci.feature|{feature_type_id}|"
-                        f"{ctx.source_id}|{source_record_ref}",
-                    )
+                feature_id = feature_id_for(
+                    feature_type_id, ctx.source_id, source_record_ref
                 )
                 features.append(
                     FeatureWrite(
@@ -336,12 +333,8 @@ class SamplePointLoader:
                 continue
             centroid = polygon.centroid
             source_record_ref = f"gc_{cell_ref}"
-            feature_id = FeatureId(
-                uuid5(
-                    NAMESPACE_DNS,
-                    f"ghsci.feature|{feature_type_id}|"
-                    f"{ctx.source_id}|{source_record_ref}",
-                )
+            feature_id = feature_id_for(
+                feature_type_id, ctx.source_id, source_record_ref
             )
             features.append(
                 FeatureWrite(
@@ -455,20 +448,9 @@ class SamplePointLoader:
             d += interval_m
 
     def _network_crs(self, graph: Any) -> str:
-        """Read the CRS the network graph was projected to. OSMnx
-        stamps it on ``graph.graph['crs']`` (NetworkLoader sets this
-        explicitly via ``ox.project_graph(to_crs=...)``). Default to
-        the v1 architectural choice (EPSG:3857) if the attr is
-        somehow missing — better than raising on something operators
-        could legitimately omit, but the M8 NetworkLoader always
-        sets it."""
-        crs = graph.graph.get("crs") if hasattr(graph, "graph") else None
-        if crs is None:
-            return "EPSG:3857"
-        if isinstance(crs, str):
-            return crs
-        # pyproj.CRS or osmnx-style dict — coerce via str()
-        return str(crs)
+        from ghsci.loaders.builtins._network_io import network_crs
+
+        return network_crs(graph)
 
     def _find_container(
         self,
@@ -549,17 +531,11 @@ class SamplePointLoader:
 
 
 def _reproject_to(geom: BaseGeometry, *, src_crs: str, dst_crs: str) -> BaseGeometry:
-    """Reproject a shapely geometry from src_crs to dst_crs via
-    pyproj. No-op when the two CRSes are the same string. Cheap to
-    call — pyproj caches the Transformer; small-region tests with
-    a single transform per grid cell pay zero perf overhead in
-    practice."""
-    if src_crs == dst_crs:
-        return geom
-    from pyproj import Transformer
+    """Reproject a shapely geometry (delegates to the shared ``_geo.reproject``
+    — the single general-reproject impl)."""
+    from ghsci.loaders.builtins._geo import reproject
 
-    transformer = Transformer.from_crs(src_crs, dst_crs, always_xy=True)
-    return shapely.ops.transform(transformer.transform, geom)
+    return reproject(geom, src_crs=src_crs, dst_crs=dst_crs)  # type: ignore[no-any-return]
 
 
 __all__ = [

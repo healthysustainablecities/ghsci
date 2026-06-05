@@ -36,12 +36,13 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from typing import Any
-from uuid import NAMESPACE_DNS, UUID, uuid5
+from uuid import UUID
 
 import shapely.geometry  # type: ignore[import-untyped]
 import shapely.wkb  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
 from ghsci.loaders.types import (
@@ -217,12 +218,8 @@ class GridLoader:
             cell_record_ref_for_id = (
                 f"{params.source_record_ref_prefix}_{index_x}_{index_y}"
             )
-            cell_id = FeatureId(
-                uuid5(
-                    NAMESPACE_DNS,
-                    f"ghsci.feature|{feature_type_id}|"
-                    f"{ctx.source_id}|{cell_record_ref_for_id}",
-                )
+            cell_id = feature_id_for(
+                feature_type_id, ctx.source_id, cell_record_ref_for_id
             )
             wkb_hex = shapely.wkb.dumps(cell_polygon).hex().upper()
             cell_record_ref = f"{params.source_record_ref_prefix}_{index_x}_{index_y}"

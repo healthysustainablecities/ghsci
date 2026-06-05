@@ -56,12 +56,13 @@ import math
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
-from uuid import NAMESPACE_DNS, UUID, uuid5
+from uuid import UUID
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ghsci.loaders.builtins import _upstreams
+from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
 from ghsci.loaders.taxonomies.id_presets import PresetRegistry, load_preset_registry
@@ -74,7 +75,7 @@ from ghsci.loaders.types import (
     ExpectationSet,
     LoaderContext,
 )
-from ghsci.storage.ids import FeatureId, FeatureTypeId
+from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 
 # Packaged Layer 2 default — relative to this file's package.
@@ -476,12 +477,8 @@ class PoiLoader:
             # Deterministic ID (Codex M6 review #28 pattern):
             # uuid5 over feature_type|source|record_ref so re-applies
             # produce identical ids and no churn on identical content.
-            feature_id = FeatureId(
-                uuid5(
-                    NAMESPACE_DNS,
-                    f"ghsci.feature|{feature_type_id}|"
-                    f"{ctx.source_id}|{source_record_ref}",
-                )
+            feature_id = feature_id_for(
+                feature_type_id, ctx.source_id, source_record_ref
             )
             name, attributes = _build_attributes(record, category)
             features.append(
