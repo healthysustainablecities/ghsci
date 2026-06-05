@@ -72,10 +72,12 @@ class LoaderRegistry:
         # These modules import only light geo deps at module level, so this is
         # cheap. Adding a user-selectable source = add its class here.
         from ghsci.loaders.builtins import GtfsLoader, OsmLoader, RasterGridLoader
+        from ghsci.loaders.decorator import LoaderSpec
 
         out: dict[str, LoaderEntry] = {}
-        for cls in (RasterGridLoader, OsmLoader, GtfsLoader):
-            spec = cls.__loader_spec__  # type: ignore[attr-defined]
+        source_loaders: tuple[type, ...] = (RasterGridLoader, OsmLoader, GtfsLoader)
+        for cls in source_loaders:
+            spec: LoaderSpec = cls.__loader_spec__  # type: ignore[attr-defined]
             catalog_role, storage_type, description = _SOURCE_ROLES[
                 spec.integration_role
             ]
