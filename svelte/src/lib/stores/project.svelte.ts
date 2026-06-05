@@ -254,6 +254,20 @@ export function lasPalmasExample(): ProjectConfig {
 	};
 }
 
+// Editor → draft write contract. The settings editors deliberately use one of
+// TWO patterns (not three ad-hoc ones), each fit for purpose:
+//   1. Synchronous editors (General, OSM, Network, Population) mutate
+//      `projectStore.config.<path>` DIRECTLY. There is nothing to validate
+//      before apply, so the edit is final the moment it's made; the autosave
+//      $effect below persists it, and its cross-project `pending.id === this.id`
+//      guard prevents a debounced save from landing under a switched project.
+//   2. The Region editor assembles a region and commits it through an ASYNC
+//      preview/validate round-trip with a monotonic `commitSeq` + `stillCurrent`
+//      staleness guard — needed ONLY because its validation is async, so a slow
+//      result must not clobber a newer edit (or a switched project).
+// A future editor picks the pattern by whether it needs async validation; no
+// shared `commitField` indirection is warranted (it would wrap a plain, already
+// race-guarded assignment).
 class ProjectStore {
 	/** Current project id (uuid). Persisted to localStorage so the app
 	 *  resumes the same project on reload. */

@@ -2,6 +2,7 @@
 	import { projectStore, defaultStreetNetwork } from '$lib/stores/project.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
+	import { Select } from '$lib/components/ui/select';
 	import type { StreetNetwork } from '$lib/stores/project.svelte';
 
 	// Seed the section for legacy drafts created before it existed, so the editor
@@ -13,9 +14,6 @@
 	const sn = $derived(projectStore.config.street_network as StreetNetwork);
 
 	const inputClass = 'transition-all duration-200 focus-visible:ring-2 focus-visible:ring-primary';
-	const selectClass =
-		'flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm ' +
-		'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
 
 	// Nullable number fields: blank input ⇄ null.
 	function numberOrNull(value: string): number | null {
@@ -29,11 +27,11 @@
 	<div class="bg-card text-card-foreground rounded-xl border shadow-sm p-6 space-y-6">
 		<div class="space-y-2">
 			<Label for="sn-profile" class="text-sm font-semibold tracking-wide">Travel mode</Label>
-			<select id="sn-profile" class={selectClass} bind:value={sn.profile}>
+			<Select id="sn-profile" bind:value={sn.profile}>
 				<option value="walking">Walking</option>
 				<option value="cycling">Cycling</option>
 				<option value="driving">Driving</option>
-			</select>
+			</Select>
 			<p class="text-xs text-muted-foreground">
 				The travel mode the routable network is built for — it selects which OpenStreetMap ways are
 				traversable. One mode per apply; results are tagged with the mode, so applying the same
@@ -43,10 +41,10 @@
 
 		<div class="space-y-2">
 			<Label for="sn-origin" class="text-sm font-semibold tracking-wide">Origin model</Label>
-			<select id="sn-origin" class={selectClass} bind:value={sn.origin_model}>
+			<Select id="sn-origin" bind:value={sn.origin_model}>
 				<option value="street_sample_points">Street sample points (GHSCI)</option>
 				<option value="grid">Grid centroids (industry standard)</option>
-			</select>
+			</Select>
 			<p class="text-xs text-muted-foreground">
 				Where accessibility is measured from. <strong>Street sample points</strong> places origins
 				along the network every 30&nbsp;m (Liu et al. 2022). <strong>Grid centroids</strong> places one
@@ -57,10 +55,10 @@
 
 		<div class="space-y-2">
 			<Label for="sn-reader" class="text-sm font-semibold tracking-wide">Reader</Label>
-			<select id="sn-reader" class={selectClass} bind:value={sn.reader}>
+			<Select id="sn-reader" bind:value={sn.reader}>
 				<option value="pyrosm">pyrosm (offline, reproducible)</option>
 				<option value="overpass">overpass (legacy v0; needs internet)</option>
-			</select>
+			</Select>
 			<p class="text-xs text-muted-foreground">
 				<code>pyrosm</code> reads the downloaded OSM extract offline. <code>overpass</code> queries the
 				Overpass API for bit-exact legacy reproduction.
