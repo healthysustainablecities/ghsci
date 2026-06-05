@@ -143,8 +143,8 @@ Migrate indicators individually.
 Recommended order:
 
 1. **Population vertical slice** (`RegionLoader`, `RasterGridLoader`, `population_per_sqkm` indicator). Phase 6.
-2. **OSM-derived features** (the multi-step `OsmLoader`: pedestrian network, destinations, public open spaces) and the `SamplePointLoader` (region + pedestrian_network → sample points).
-3. **Accessibility loader** (produces all network-derived observations on sample points: distance-to-nearest, count-within, aggregate-within). The graph library lives inside this loader.
+2. **OSM-derived features**: `OsmLoader` standardizes the PBF (no curated features), then `NetworkLoader` (→ `network` sentinel), `PoiLoader` (→ `poi`), and `OpenSpaceLoader` (→ `open_space`) each derive one feature type; the `SamplePointLoader` (region + network + raster_grid → sample points).
+3. **Accessibility loader** (produces the network-derived observations on sample points: distance-to-nearest + density (population, intersection)). The graph library lives inside this loader.
 4. **Sample-point indicators** that read accessibility observations (e.g. `dist_to_nearest_fresh_food_market`, `pop_density_within_1000m`, `intersection_density_within_1000m`).
 5. **GTFS loader** (stops as features + per-stop headway observations) and the GTFS-aware accessibility indicators.
 6. **Composite indicators** (`sp_daily_living_score`, `sp_walkability_index`) that read other indicators' results via `IndicatorResultInput`.
@@ -156,15 +156,15 @@ Each migrated indicator should read canonical inputs and write canonical results
 
 Several feature types the indicators depend on are not directly fetched from external sources — they are derived from other features (or from features + assets). In the canonical architecture these are produced by **upstream loaders that chain via `upstream_loaders`**, not by indicators and not by ad-hoc procedural scripts (the legacy `_03 → _07` pattern). The complete set required for v1 indicator migration:
 
-| Derived feature type | Upstream loader(s) | Upstream chain |
+| Derived feature type | Upstream loader (role) | Upstream chain |
 |---|---|---|
-| `pedestrian_network_node` / `_edge` | OSM | `OpenStreetMap` (multi-step: `derive_pedestrian_network`) |
-| `destination` | OSM | `OpenStreetMap` (multi-step: `derive_destinations`, with destination-rule loader-config asset) |
-| `public_open_space` | OSM | `OpenStreetMap` (multi-step: `derive_public_open_space`, with open-space-rule loader-config asset) |
-| `grid_cell` | `region` | derivation loader, no external fetch |
-| `sample_point` | `region` + `pedestrian_network` | derivation loader, no external fetch |
-| `pt_stop` (with headway observations) | GTFS | external loader + headway derivation step |
-| **Accessibility observations** on `sample_point` features (`distance_to_nearest_<category>_m`, `count_<category>_within_<radius>_m`, `population_within_<radius>_m_network`, `intersection_density_within_<radius>_m_network`) | accessibility | derivation loader; `upstream_loaders=[sample_points, pedestrian_network, destinations, population_grid]`; the graph library lives inside this loader only |
+| `network` (sentinel; nodes/edges GeoParquet) | `NetworkLoader` (`network`) | `region` + `osm` |
+| `poi` | `PoiLoader` (`poi`) | `region` + `osm` (with destination-taxonomy overlay) |
+| `open_space` | `OpenSpaceLoader` (`open_space`) | `region` + `osm` (with open-space cascade overlay) |
+| `grid_cell` | `RasterGridLoader` (`raster_grid`); `GridLoader` (`grid_cells`) | `region` |
+| `sample_point` | `SamplePointLoader` (`sample_points`) | `region` + `network` + `raster_grid` |
+| `pt_stop` (with headway observations) | `GtfsLoader` (`gtfs`) | `region` |
+| **Accessibility observations** on `sample_point` features (`distance_to_nearest_<category>_m`, `population_within_<buffer>m_network_per_sqkm`, `intersection_density_within_<buffer>m_network_per_sqkm`) | `AccessibilityLoader` (`accessibility`) | `upstream_loaders=[region, network, sample_points, poi, open_space, raster_grid]` (+ optional `gtfs`); the graph library lives inside this loader only |
 
 This is the **normal loader pattern**, not a special case. The full contract is in `05_DATA_PIPELINE.md`, "Loader contract". Indicator migrations should assume their declared upstream feature types exist; adding a missing derivation is a loader change, not an indicator change.
 

@@ -14,7 +14,7 @@ This document defines how a GHSCI project apply executes end-to-end: the run mod
 - **DAG built at apply time** from typed loader/indicator metadata. Cycles defended in depth (sync should already reject).
 - **Loader DAG runs to completion before indicator DAG** in v1; v2 may interleave.
 - **Bounded concurrency.** asyncio for I/O-bound tasks (default 16 in-flight); `ProcessPoolExecutor` for CPU-bound tasks (default `cpu_count()-1`). Each task declares `worker_profile = "io" | "cpu"`.
-- **Idempotency at task dispatch.** A task that matches an existing `succeeded` per-step record (loader `idempotency_key`; indicator `(slug, fingerprint, scenario_id)`) reuses it without invoking the runtime. **This is the resume mechanism.**
+- **Idempotency at task dispatch.** A task that matches an existing `succeeded` per-step record (loader `idempotency_key`; indicator `(slug, fingerprint, scenario_id, network_mode)`) reuses it without invoking the runtime. **This is the resume mechanism.**
 - **Failure propagates downward.** A failed task marks descendants `skipped`; independent branches continue. **Critical task** = one whose output any indicator transitively requires; failed critical task → run goes to `failed`. Otherwise `partial_success`.
 - **Cancellation is cooperative.** Workers honor a token at boundaries (between transformation steps, between bulk-write batches).
 - **One apply at a time per `(project_id, scenario_id)` in v1.** Re-issuing while one is running returns the in-flight run.
@@ -391,7 +391,7 @@ Both are configurable per-deployment; defaults are conservative for laptop deplo
 Before invoking the loader/indicator runtime, the worker checks the duplicate-run guard for that task's identity:
 
 - **`loader_step` tasks** key on `(idempotency_key)` against `catalog.ingestion_run` (where the key is composed per `06_CANONICAL_DATA_MODEL.md`, "Ingestion idempotency").
-- **`indicator_compute` tasks** key on `(indicator_slug, input_fingerprint, scenario_id)` against `curated.indicator_result_set`.
+- **`indicator_compute` tasks** key on `(indicator_slug, input_fingerprint, scenario_id, network_mode)` against `curated.indicator_result_set`. `network_mode` (the apply's `street_network.profile`) is a parallel run dimension beside `scenario_id` — stamped on `indicator_result_set` (not on `runs`), and folded into `input_fingerprint`, so walk/bike/car applies never collide. See `06_CANONICAL_DATA_MODEL.md`.
 
 If a `succeeded` per-step record already exists with matching identity, the worker:
 
@@ -455,7 +455,7 @@ Each run exposes an SSE stream at `/runs/{run_id}/events`. Frontend clients (and
 
 ```text
 event: task_status
-data: {"task_id": "...", "status": "running", "kind": "loader_step", "node_ref": "OpenStreetMap.osm_extract.derive_pedestrian_network", "started_at": "..."}
+data: {"task_id": "...", "status": "running", "kind": "loader_step", "node_ref": "network.derive", "started_at": "..."}
 
 event: task_status
 data: {"task_id": "...", "status": "succeeded", "completed_at": "...", "ingestion_run_id": "..."}

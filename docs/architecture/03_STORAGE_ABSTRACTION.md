@@ -71,7 +71,7 @@ The v1 inventory splits into two tiers (per [`02_DATABASE_ARCHITECTURE.md`](02_D
 - `FeatureRelationshipRepository` — typed parent/child relationships between features. v1 kinds: `spatial_containment`, `network_proximity`, `euclidean_proximity` (closed enum, additively extensible without schema migration). Backs cross-grain aggregation indicators via the `grouped_by` typed input and accessibility loaders via proximity edges. See `06_CANONICAL_DATA_MODEL.md`, "`curated.feature_relationship`".
 - `ObservationRepository` — `curated.observation` long-format writes + scenario-aware reads.
 - `IndicatorCatalogRepository` — `curated.indicator_definition` / `_input` / `_dependency` (synced from the Python registry).
-- `IndicatorResultRepository` — `curated.indicator_result_set` + `curated.indicator_result`; owns the duplicate-run guard and bulk-write atomicity.
+- `IndicatorResultRepository` — `curated.indicator_result_set` + `curated.indicator_result`; owns the duplicate-run guard (composite key `(indicator_slug, input_fingerprint, scenario_id, network_mode)` — the result-set finders accept both nullable dimensions) and bulk-write atomicity.
 - `ReportCatalogRepository` — `curated.report_definition` (synced from the Python `@report` registry).
 - `ReportRunRepository` — `curated.report_run` lifecycle and lookups.
 - `ServingRepository` — read-only access over `serving.*` views.

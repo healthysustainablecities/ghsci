@@ -161,12 +161,13 @@ When a project doesn't override a default, the catalog default is used. When a p
 
 | Sub-model | Implemented in | Notes |
 |---|---|---|
-| `name`, `codename`, `description`, `region`, `metric_crs`, `default_source_crs`, `target_year`, `country`, `sources`, `documentation`, `policy_review_path`, `timezone` | **M1** | The fields needed to validate, snapshot, and apply (stub). `default_source_crs` is only a fallback for CRS-less source files; it is not a project CRS. |
-| `indicators: IndicatorSelection` | M5 + M8 | Lands alongside the `@indicator` registry and indicator catalog API. |
-| `reports: ReportSelection` (and `LanguageContext`, `ProjectImage`) | M12 | Lands with the `@report` decorator + multilingual rendering. |
-| `scenarios: list[ScenarioDeclaration]` | M14 | Lands with scenario CRUD + delta application. |
-| `custom_aggregations`, `custom_destinations` | M7 | Lands alongside the OSM/sample-points loaders that consume them. |
-| `overrides: ProjectOverrides` | M5 | Lands with the indicator planner that resolves them. |
+| `name`, `codename`, `description`, `region`, `region_buffer_m`, `metric_crs`, `default_source_crs`, `target_year`, `country`, `sources`, `documentation`, `policy_review_path`, `timezone` | **implemented** | The fields needed to validate, snapshot, and apply. `default_source_crs` is only a fallback for CRS-less source files; it is not a project CRS. `region_buffer_m` is the legacy `study_buffer`. |
+| `street_network: StreetNetworkConfig` | **implemented** (slice 1/2b) | Travel-mode `profile` + `origin_model` + topology + reader. Replaces the former `sources.network_overrides`. The profile is stamped as the per-run `network_mode` dimension. |
+| `sample_points`, `accessibility`, `poi`, `open_space` (typed sections) | **implemented** (fast-follow) | The OSM-derived accessibility-pipeline knobs. Replace the former `sources.{sample_points,accessibility,poi,open_space}_overrides` dicts (see `accessibility.py`). |
+| `indicators: IndicatorSelection` | planned | Not a field in v1 — the resolver auto-schedules the catalog (44/45 when `sources.osm` is set). |
+| `reports: ReportSelection` (and `LanguageContext`, `ProjectImage`) | planned (M12) | Lands with the `@report` decorator + multilingual rendering. |
+| `scenarios: list[ScenarioDeclaration]` | data model only | Scenario tables/overlays/worker plumbing ship; the config + API surface is parked (slice 2c). |
+| `custom_aggregations`, `custom_destinations`, `overrides: ProjectOverrides` | planned | Target-design sub-models; not yet fields on the model. |
 
 ```text
 ProjectConfig
@@ -177,35 +178,46 @@ ProjectConfig
   description               str | None        = None
 
   # ---- Region (analytical scope) ----
-  region                    RegionDefinition  # tagged union (file | place | bounds)
+  region                    RegionDefinition  # tagged union (file | place | bounds | wkt | geojson)
+  region_buffer_m           float             = 0.0   # legacy study_buffer; buffers the AOI before extraction
   metric_crs                CRSReference      # references catalog (e.g. {id: "EPSG:5635"})
+  default_source_crs        CRSReference | None = None  # fallback for CRS-less source files (not a project CRS)
   target_year               int               # YYYY
   country                   CountryReference  # references catalog (e.g. {code: "ES"})
 
-  # ---- Sources ----
-  sources                   ProjectSources
+  # ---- Sources (selections only) ----
+  sources                   ProjectSources    # population (req) + osm (req) + gtfs + custom_data
 
-  # ---- What to compute ----
-  indicators                IndicatorSelection
-  reports                   ReportSelection
-  scenarios                 list[ScenarioDeclaration]    = []
+  # ---- Processing config (typed top-level sections; IMPLEMENTED) ----
+  street_network            StreetNetworkConfig = StreetNetworkConfig()  # travel-mode profile, origin model, topology, reader
+  sample_points             SamplePointsConfig  = SamplePointsConfig()   # origin sampling (interval_m, clip_to_grid_cells)
+  accessibility             AccessibilityConfig = AccessibilityConfig()  # routing radius, density buffer, scoring formula
+  poi                       PoiConfig           = PoiConfig()            # POI destination taxonomy overlays
+  open_space                OpenSpaceConfig     = OpenSpaceConfig()      # public-open-space taxonomy/cascade
 
-  # ---- Project-specific extensions ----
-  custom_aggregations       list[CustomAggregation]      = []
-  custom_destinations       list[CustomDestinations]     = []
+  # ---- What to compute (PLANNED — see status table; not yet fields) ----
+  # indicators              IndicatorSelection           # v1: resolver auto-schedules the catalog (44/45 when sources.osm set)
+  # reports                 ReportSelection
+  # scenarios               list[ScenarioDeclaration]    = []   # data model exists; config/API surface parked (slice 2c)
 
-  # ---- Project-specific data files ----
-  policy_review_path        Path | None       = None     # xlsx
+  # ---- Project-specific extensions (PLANNED — not yet fields) ----
+  # custom_aggregations     list[CustomAggregation]      = []
+  # custom_destinations     list[CustomDestinations]     = []
+  # overrides               ProjectOverrides | None = None
 
   # ---- Citation / attribution ----
-  documentation             ProjectDocumentation
+  documentation             ProjectDocumentation = ProjectDocumentation()
 
-  # ---- Optional locale override ----
-  timezone                  IANATimezone | None = None   # defaults to deployment
-
-  # ---- Optional global parameter overrides (rare) ----
-  overrides                 ProjectOverrides | None = None
+  # ---- Project-specific data files + locale ----
+  policy_review_path        Path | None       = None     # xlsx
+  timezone                  str | None        = None      # IANA tz; defaults to deployment
 ```
+
+> The commented groups are target-design sub-models (see the status table above
+> and the sub-model sections below) that are **not yet fields** on the current
+> model. v1 has no `indicators` selection field — the resolver auto-schedules the
+> catalog — and travel mode is a *run dimension* (`street_network.profile` →
+> `indicator_result_set.network_mode`), not a config selection.
 
 ##### Sub-models — Region
 
@@ -253,7 +265,7 @@ ProjectSources
   custom_data           list[SourceSelection]               = []
 ```
 
-Every slot uses one uniform `SourceSelection` shape. Multi-instance roles (multiple GTFS feeds, multiple custom uploads) use a `list`.
+Every slot uses one uniform `SourceSelection` shape. Multi-instance roles (multiple GTFS feeds, multiple custom uploads) use a `list`. Note `ProjectSources` carries **only source selections** — the derive-only loaders' processing knobs live in typed top-level sections (`street_network`, `sample_points`, `accessibility`, `poi`, `open_space`), not in `*_overrides` dicts. See `CONFIGURATION_REFERENCE.md` §2.6–§2.7 for those sections' fields.
 
 ```text
 SourceSelection  (Pydantic; extra="forbid")
@@ -373,7 +385,7 @@ The legacy code used `year: int = 2020` for three different things; the new shap
 | Concept | Lives in | Example |
 |---|---|---|
 | Which *edition* of the dataset to fetch | `preset` (or `metadata.upstream_version`) | `"ghs_pop_2023a"` |
-| Which *temporal slice* within the edition to use | `params.<loader-defined-key>` (each loader picks the natural domain term) | for GHS-POP: `params.year = 2020`; for GTFS: `params.service_period_start / _end`; for satellite imagery: `params.acquisition_date` |
+| Which *temporal slice* within the edition to use | `params.<loader-defined-key>` (each loader picks the natural domain term), or the project `target_year` for the population raster | for population: the project `target_year` (the `raster_grid_loader` has no year param); for GTFS: `params.representative_date`; for satellite imagery: `params.acquisition_date` |
 | What *period the data describes* | `metadata.coverage_temporal` | `DateRange(2020-01-01, 2020-12-31)` |
 
 A reviewer reading the YAML always knows which "2020" they are looking at.
@@ -383,11 +395,13 @@ A reviewer reading the YAML always knows which "2020" they are looking at.
 ```yaml
 sources:
   population:
-    loader: ghs_pop_loader
-    preset: ghs_pop_2023a   # default_params + metadata inherited
+    loader: raster_grid_loader          # the general-purpose raster loader
+    preset: ghs_pop_2023a               # default_params + metadata inherited
     params:
-      year: 2020                        # GHS-POP-specific param; override one
-                                        # knob; rest inherited from preset
+      source_path: ./data/ghs_pop_2020.tif   # the population raster; grid +
+                                             # attribute params are resolver-owned
+                                             # (the temporal slice is the project
+                                             # target_year, not a loader param)
 
   osm:
     loader: osm_loader
@@ -530,19 +544,17 @@ ProjectDocumentation
     contact_position                  str | None                   = None
     project_url                       AnyUrl | None                = None
 
-ProjectOverrides                      # rare; only when an app default
-                                      # is genuinely wrong for this
-                                      # project. Each field optional;
-                                      # omitted fields inherit catalog
-                                      # defaults.
-    accessibility_distance_m          float | None                 = None
-    neighbourhood_distance_m          float | None                 = None
-    soft_threshold_slope              float | None                 = None
-    sample_point_spacing_m            float | None                 = None
-    study_region_buffer_m             float | None                 = None
-    osmnx_intersection_tolerance_m    float | None                 = None
-    pedestrian_network_filter         str | None                   = None
-                                      # custom OSMnx filter expression
+# A single `ProjectOverrides` model is NOT implemented. The processing knobs it
+# was sketched to hold are the typed top-level sections instead (each optional,
+# omitted → catalog/loader defaults):
+#   accessibility_distance_m       -> accessibility.accessibility_distance_m
+#   neighbourhood_distance_m       -> accessibility.density_buffer_m
+#   sample_point_spacing_m         -> sample_points.interval_m
+#   study_region_buffer_m          -> region_buffer_m (top-level)
+#   osmnx_intersection_tolerance_m -> street_network.intersection_tolerance_m
+#   pedestrian_network_filter      -> street_network.edge_filter_overrides /
+#                                     overpass_filter_override
+# (soft_threshold_slope is an indicator-kernel parameter, not project config.)
 ```
 
 ##### Sub-models — Catalog references

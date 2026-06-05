@@ -48,7 +48,7 @@ flowchart LR
       idef["curated.indicator_definition"]
       iinp["curated.indicator_input"]
       idep["curated.indicator_dependency"]
-      irs["curated.indicator_result_set<br/>(scenario_id active)"]
+      irs["curated.indicator_result_set<br/>(scenario_id + network_mode)"]
       ires["curated.indicator_result"]
       rdef["curated.report_definition"]
       rrun["curated.report_run"]

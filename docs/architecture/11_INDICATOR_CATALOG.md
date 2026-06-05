@@ -33,8 +33,8 @@ Soft-threshold scoring of pre-computed accessibility observations against a fixe
 | 1.1 | `sp_access_fresh_food_market_score` | `numeric` (0–1) | `distance_to_nearest_fresh_food_market_m` (`AccessibilityLoader`) | category = `fresh_food_market` |
 | 1.2 | `sp_access_convenience_score` | `numeric` (0–1) | `distance_to_nearest_convenience_m` (`AccessibilityLoader`) | category = `convenience` |
 | 1.3 | `sp_access_pt_osm_any_score` | `numeric` (0–1) | `distance_to_nearest_public_transport_osm_m` (`AccessibilityLoader`) | OSM-tagged stops, any mode |
-| 1.4 | `sp_access_public_open_space_any_score` | `numeric` (0–1) | `distance_to_nearest_public_open_space_any_m` (`OsmLoader`+`AccessibilityLoader`) | any size |
-| 1.5 | `sp_access_public_open_space_large_score` | `numeric` (0–1) | `distance_to_nearest_public_open_space_large_m` (`OsmLoader`+`AccessibilityLoader`) | ≥ 1.5 ha (configurable) |
+| 1.4 | `sp_access_public_open_space_any_score` | `numeric` (0–1) | `distance_to_nearest_public_open_space_any_m` (`OpenSpaceLoader`+`AccessibilityLoader`) | any size |
+| 1.5 | `sp_access_public_open_space_large_score` | `numeric` (0–1) | `distance_to_nearest_public_open_space_large_m` (`OpenSpaceLoader`+`AccessibilityLoader`) | ≥ 1.5 ha (configurable) |
 | 1.6 | `sp_access_pt_gtfs_any_score` | `numeric` (0–1) | `distance_to_nearest_pt_stop_m` (`GtfsLoader`+`AccessibilityLoader`) | any GTFS-derived stop |
 | 1.7 | `sp_access_pt_gtfs_freq_30_score` | `numeric` (0–1) | `distance_to_nearest_pt_stop_with_headway_le_30min_m` (`GtfsLoader`+`AccessibilityLoader`) | filter via `pt_stop_median_headway_min_<period>` ≤ 30 |
 | 1.8 | `sp_access_pt_gtfs_freq_20_score` | `numeric` (0–1) | `distance_to_nearest_pt_stop_with_headway_le_20min_m` (`GtfsLoader`+`AccessibilityLoader`) | filter ≤ 20 |
@@ -210,9 +210,9 @@ For each indicator family, the chain of producing loaders that must run before i
 
 ```text
 Family 1 → AccessibilityLoader (which depends on
-              SamplePointLoader → OsmLoader (pedestrian_network, destinations,
-                                              public_open_space)
-              + RasterGridLoader (population per grid_cell, for items 1.6–1.8 only:
+              NetworkLoader + SamplePointLoader + PoiLoader + OpenSpaceLoader
+              (all derived from OsmLoader's standardized PBF)
+              + RasterGridLoader (population per grid_cell; for items 1.6–1.8 only:
                                                           + GtfsLoader)
 Family 2 → AccessibilityLoader (population observations, intersection observations)
 Family 3 → Family 1 + Family 2 results (no new loaders)
@@ -229,7 +229,7 @@ The DAG planner ([`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md), "Plan
 | `distance_to_nearest_<category>_m` (5 categories) | `AccessibilityLoader` derive step over OSM destinations | [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), `AccessibilityLoader` |
 | `distance_to_nearest_pt_stop_m` + headway-filtered variants | `AccessibilityLoader` over `GtfsLoader` outputs | same |
 | `population_within_1000m_network_per_sqkm` | `AccessibilityLoader` zonal-network aggregation over `population_per_sqkm` observations | same |
-| `intersection_density_within_1000m_network_per_sqkm` | `AccessibilityLoader` (intersections derived inside the loader as `pedestrian_network_node` rows of degree ≥ 3) | [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), `AccessibilityLoader` |
+| `intersection_density_within_1000m_network_per_sqkm` | `AccessibilityLoader` (intersections derived inside the loader as in-memory graph nodes of degree ≥ 3) | [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), `AccessibilityLoader` |
 | `population_total_<year>` per grid_cell | `RasterGridLoader` per-pixel observation step | [`19_POPULATION_VERTICAL_SLICE.md`](19_POPULATION_VERTICAL_SLICE.md) |
 | `pt_stop_median_headway_min_<period>` per pt_stop | `GtfsLoader.compute_headway` step | [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), `GtfsLoader` |
 | `walkability_z_reference` (benchmark mean/sd) | App-catalog reference benchmark dataset (Layer A) | [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md), "App catalog" |
