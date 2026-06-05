@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from json import JSONDecodeError
 from typing import Any
 from uuid import UUID
@@ -11,6 +10,7 @@ from fastapi import APIRouter, Query, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 
 from ghsci.api.body import JsonParseError
+from ghsci.api.etag import etagged_json
 from ghsci.api.region_service import (
     CurrentRegionResponse,
     PlaceResolveRequest,
@@ -20,7 +20,6 @@ from ghsci.api.region_service import (
     current_region_response,
     preview_region,
     resolve_place,
-    response_etag,
 )
 from ghsci.geocoding import GeocodingService
 from ghsci.settings.deployment import DeploymentConfig
@@ -39,14 +38,6 @@ async def _json_model(request: Request, model: type[Any]) -> Any:
     except JSONDecodeError as exc:
         raise JsonParseError(str(exc)) from exc
     return model.model_validate(payload)
-
-
-def _json_response(payload: dict[str, Any], *, status_code: int = 200) -> Response:
-    return Response(
-        content=json.dumps(payload, sort_keys=True, default=str).encode("utf-8"),
-        status_code=status_code,
-        media_type="application/json",
-    )
 
 
 def _geocoder_from_request(request: Request) -> GeocodingService:
@@ -118,10 +109,4 @@ def get_current_region(
     payload = current_region_response(
         rows[0], include_geometry=include_geometry
     ).model_dump(mode="json")
-    etag = response_etag(payload)
-    headers = {"ETag": etag, "Cache-Control": _CURRENT_REGION_CACHE_CONTROL}
-    if request.headers.get("if-none-match") == etag:
-        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
-    response = _json_response(payload)
-    response.headers.update(headers)
-    return response
+    return etagged_json(payload, request, cache_control=_CURRENT_REGION_CACHE_CONTROL)

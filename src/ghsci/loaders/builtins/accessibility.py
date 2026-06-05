@@ -412,7 +412,8 @@ class AccessibilityExpectations(ExpectationSet):
 )
 class AccessibilityLoader:
     """Computes per-sample-point distance to nearest destination
-    across 8 categories via pandana's batch shortest-path engine."""
+    across 8 categories via rustworkx multi-source Dijkstra (see the
+    module docstring for the pandana→rustworkx migration)."""
 
     @classmethod
     def dynamic_observation_keys(cls, params: dict[str, Any]) -> list[str]:
