@@ -23,8 +23,10 @@ indicator's definition:
   becomes an identity rather than a mean over many points.
 
 Workflow (linear; no cascade — single loader, single derivation):
-1. Read upstream ``network`` sentinel feature; rebuild the OSMnx
-   graph from its GeoArrow GeoParquet ``nodes_path``/``edges_path``.
+1. Read the upstream ``network`` sentinel. The ``street_sample_points``
+   model rebuilds the OSMnx graph from its GeoArrow GeoParquet
+   ``nodes_path``/``edges_path`` to walk edges; the ``grid`` model
+   needs only the sentinel's ``target_crs`` (no graph rebuild).
 2. Load upstream grid_cell features (RasterGridLoader output).
 3. Generate ``sample_point`` features per the selected
    ``origin_model`` (edge-walk or cell-centroid).
@@ -193,12 +195,6 @@ class SamplePointLoader:
         params = SamplePointLoaderParams.model_validate(ctx.params)
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
 
-        # Resolve the upstream graph artifact + grid cells. We touch
-        # the network sentinel's attributes_json directly rather than
-        # going through a side helper — this is the canonical
-        # contract M8 slice 4 documented (sentinel attrs carry
-        # artifact_path + sha + counts).
-        graph = self._load_network_graph(upstreams["network"])
         grid_cells = list(self._load_grid_cells(upstreams["raster_grid"]))
         if not grid_cells:
             raise ValueError(
@@ -207,31 +203,26 @@ class SamplePointLoader:
                 "relationships. Verify RasterGridLoader applied successfully."
             )
 
-        # Codex slice-10.1 review #1 (HIGH) + round-2 #1 (HIGH):
-        # the network is in its target_crs (metric, typ. EPSG:3857);
-        # the grid is in ``params.grid_crs`` (typ. EPSG:4326 for
-        # GridLoader v1). Reproject the grid cells INTO the network
-        # CRS so containment runs in a single coordinate space.
-        # When grid_crs == network_crs the reproject is a no-op
-        # (pyproj.Transformer short-circuits identity transforms).
-        # The grid_crs is an explicit param — operators running a
-        # non-default GridLoader (e.g., already-metric grid output)
-        # set it accordingly rather than relying on a hidden
-        # assumption.
-        network_crs = self._network_crs(graph)
-        reprojected = [
-            (
-                cell_id,
-                cell_ref,
-                _reproject_to(polygon, src_crs=params.grid_crs, dst_crs=network_crs),
-            )
-            for cell_id, cell_ref, polygon in grid_cells
-        ]
-
-        # The ``grid`` origin model needs no edge walk and no STRtree:
-        # each origin IS a cell centroid, so containment is known 1:1.
+        # The ``grid`` origin model needs only the network's CRS (to place
+        # cell-centroid origins in the network's metric space) — it never walks
+        # edges — so read the CRS from the sentinel instead of deserialising
+        # the GeoParquet and rebuilding the (expensive) routing graph.
         if params.origin_model == "grid":
+            network_crs = self._network_target_crs(upstreams["network"])
+            reprojected = self._reproject_cells(
+                grid_cells, params.grid_crs, network_crs
+            )
             return self._emit_grid_origins(ctx, feature_type_id, reprojected)
+
+        # ``street_sample_points`` walks every edge, so it needs the full graph.
+        # Codex slice-10.1 review #1 (HIGH) + round-2 #1 (HIGH): the network is
+        # in its target_crs (metric, typ. EPSG:3857); the grid is in
+        # ``params.grid_crs`` (typ. EPSG:4326). Reproject the grid cells INTO
+        # the network CRS so containment runs in a single coordinate space
+        # (a no-op when the CRSes match — pyproj short-circuits identity).
+        graph = self._load_network_graph(upstreams["network"])
+        network_crs = self._network_crs(graph)
+        reprojected = self._reproject_cells(grid_cells, params.grid_crs, network_crs)
 
         cell_polygons = [(cell_id, polygon) for cell_id, _ref, polygon in reprojected]
         # Build an STRtree over the reprojected cell polygons for
@@ -388,6 +379,31 @@ class SamplePointLoader:
         from ghsci.loaders.builtins._network_io import load_network_graph
 
         return load_network_graph(network_result)
+
+    def _network_target_crs(self, network_result: LoaderRunResult) -> str:
+        """Read the network's metric CRS from the sentinel without rebuilding
+        the graph (used by the ``grid`` origin model, which needs only the CRS)."""
+        from ghsci.loaders.builtins._network_io import read_network_target_crs
+
+        return read_network_target_crs(network_result)
+
+    def _reproject_cells(
+        self,
+        grid_cells: list[tuple[Any, str, BaseGeometry]],
+        grid_crs: str,
+        network_crs: str,
+    ) -> list[tuple[Any, str, BaseGeometry]]:
+        """Reproject each ``(cell_id, ref, polygon)`` from ``grid_crs`` into the
+        network's metric CRS. A no-op when the CRSes match (pyproj short-circuits
+        identity transforms). Shared by both origin models."""
+        return [
+            (
+                cell_id,
+                cell_ref,
+                _reproject_to(polygon, src_crs=grid_crs, dst_crs=network_crs),
+            )
+            for cell_id, cell_ref, polygon in grid_cells
+        ]
 
     def _load_grid_cells(
         self, grid_result: LoaderRunResult

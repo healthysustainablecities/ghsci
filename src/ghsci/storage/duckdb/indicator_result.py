@@ -45,6 +45,15 @@ def _aware(dt: Any) -> Any:
     return dt.replace(tzinfo=UTC)
 
 
+def _scenario_predicate(scenario_id: ScenarioId | None) -> tuple[str, list[Any]]:
+    """WHERE-fragment + bind params for the nullable ``scenario_id`` dimension.
+    Single source of truth for the ``IS NULL`` vs ``= ?`` split shared by the
+    result-set finders (paired with ``network_mode IS NOT DISTINCT FROM ?``)."""
+    if scenario_id is None:
+        return "scenario_id IS NULL", []
+    return "scenario_id = ?", [str(scenario_id)]
+
+
 _SET_COLUMNS = (
     "id, indicator_slug, task_id, scenario_id, source_ingestion_run_id, "
     "config_snapshot_id, parameters_hash, parameters_json, "
@@ -313,24 +322,14 @@ class DuckdbIndicatorResultRepository:
     ) -> IndicatorResultSetRow | None:
         # ``network_mode IS NOT DISTINCT FROM ?`` matches NULL↔NULL too, so the
         # travel-mode dimension folds into the dup-guard beside scenario_id.
-        if scenario_id is None:
-            row = self._con.execute(
-                f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
-                "WHERE indicator_slug = ? AND input_fingerprint = ? "
-                "AND scenario_id IS NULL "
-                "AND network_mode IS NOT DISTINCT FROM ? "
-                "AND status IN ('running', 'succeeded') LIMIT 1",
-                [indicator_slug, input_fingerprint, network_mode],
-            ).fetchone()
-        else:
-            row = self._con.execute(
-                f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
-                "WHERE indicator_slug = ? AND input_fingerprint = ? "
-                "AND scenario_id = ? "
-                "AND network_mode IS NOT DISTINCT FROM ? "
-                "AND status IN ('running', 'succeeded') LIMIT 1",
-                [indicator_slug, input_fingerprint, str(scenario_id), network_mode],
-            ).fetchone()
+        scen_clause, scen_params = _scenario_predicate(scenario_id)
+        row = self._con.execute(
+            f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
+            f"WHERE indicator_slug = ? AND input_fingerprint = ? AND {scen_clause} "
+            "AND network_mode IS NOT DISTINCT FROM ? "
+            "AND status IN ('running', 'succeeded') LIMIT 1",
+            [indicator_slug, input_fingerprint, *scen_params, network_mode],
+        ).fetchone()
         return _set_from_row(row) if row is not None else None
 
     def find_current_succeeded_result_set(
@@ -340,24 +339,15 @@ class DuckdbIndicatorResultRepository:
         scenario_id: ScenarioId | None,
         network_mode: str | None = None,
     ) -> IndicatorResultSetRow | None:
-        if scenario_id is None:
-            row = self._con.execute(
-                f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
-                "WHERE indicator_slug = ? AND scenario_id IS NULL "
-                "AND network_mode IS NOT DISTINCT FROM ? "
-                "AND status = 'succeeded' "
-                "ORDER BY completed_at DESC NULLS LAST LIMIT 1",
-                [indicator_slug, network_mode],
-            ).fetchone()
-        else:
-            row = self._con.execute(
-                f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
-                "WHERE indicator_slug = ? AND scenario_id = ? "
-                "AND network_mode IS NOT DISTINCT FROM ? "
-                "AND status = 'succeeded' "
-                "ORDER BY completed_at DESC NULLS LAST LIMIT 1",
-                [indicator_slug, str(scenario_id), network_mode],
-            ).fetchone()
+        scen_clause, scen_params = _scenario_predicate(scenario_id)
+        row = self._con.execute(
+            f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
+            f"WHERE indicator_slug = ? AND {scen_clause} "
+            "AND network_mode IS NOT DISTINCT FROM ? "
+            "AND status = 'succeeded' "
+            "ORDER BY completed_at DESC NULLS LAST LIMIT 1",
+            [indicator_slug, *scen_params, network_mode],
+        ).fetchone()
         return _set_from_row(row) if row is not None else None
 
     def list_results(
