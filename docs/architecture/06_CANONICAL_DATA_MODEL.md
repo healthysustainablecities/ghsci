@@ -328,10 +328,10 @@ Initial expected slugs (each with `parent_type_slug` advisory in parentheses whe
 - `grid_cell` (parent: `region`) — analytical tessellation.
 - `sample_point` (parent: `grid_cell`) — sample-point grain for accessibility indicators.
 - `pt_stop` (parent: `grid_cell`) — public transport stop, written by `GtfsLoader`; containment relationship populated by the same loader for `grouped_by="grid_cell"` aggregations like "fraction of stops with frequent service per grid cell."
-- `destination` (parent: `region`) — POIs from the OSM destination pipeline.
-- `public_open_space` (parent: `region`) — derived from OSM via the open-space rule pipeline.
-- `network_node`, `network_edge` — pedestrian network topology, written by `OsmLoader.derive_pedestrian_network`.
-- `poi`, `admin_unit` — generic slugs for project-specific use.
+- `poi` (parent: `region`) — destination POIs derived from OSM by `PoiLoader`.
+- `open_space` (parent: `region`) — public open space derived from OSM by `OpenSpaceLoader`.
+- `network` — a single sentinel feature written by `NetworkLoader` whose `attributes_json` carries the nodes/edges GeoParquet paths + `target_crs`; the routable graph is rebuilt from those files at compute time (there are no per-node/per-edge feature rows).
+- `admin_unit` — generic slug for project-specific use.
 
 ## `curated.feature`
 
@@ -757,7 +757,7 @@ Minimum v1 serving views:
 - `serving.indicator_input_v`: indicator input contracts.
 - `serving.indicator_result_set_v`: result-set metadata.
 - `serving.indicator_result_current_v`: current indicator results with feature metadata.
-- `serving.indicator_result_compare_v`: per-`(scenario_id, indicator_slug)` comparison view backing the scenario-compare endpoint.
+- `serving.indicator_result_compare_v`: per-`(scenario_id, indicator_slug)` comparison view + `ServingRepository.list_indicator_compare`. The HTTP scenario-compare endpoint that wrapped it was parked in slice 2c (the view/repository remain); see `14_SCENARIO_ARCHITECTURE.md` "Status".
 
 Serving views are the preferred read interface for APIs, tiles, and workers. They are logical contracts. DuckDB may implement them as views; a later PostgreSQL backend may implement them as views, materialized views, or functions as long as repository/API behavior is equivalent.
 

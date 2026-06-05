@@ -137,7 +137,7 @@ Spatial sources arrive in many CRSs (GHS-POP in Mollweide, custom uploads in arb
 |---|---|
 | Vector features | The loader's `standardize` step. The Standardized GeoParquet asset is EPSG:4326. The Curated `feature` row inherits EPSG:4326 from the Standardized asset; the loader's `to_curated` step does no further reprojection. |
 | Raster assets | The Standardized COG **may remain in its source CRS** if it is more efficient for downstream raster ops (e.g. native-resolution zonal statistics on a Mollweide population grid). The asset's `metadata_json.crs` records the actual CRS. Reprojection-to-EPSG:4326 happens at the moment values cross into `curated.observation`: the zonal-stats step that writes per-feature observations does the projection of either the raster or the feature geometries (loader's choice based on what's cheaper) and produces canonical observations. |
-| Network features (edges + nodes) | The loader's `derive_pedestrian_network` step writes EPSG:4326 features to Curated; routing precomputation (build-network-index) may operate in a metric projection internally for distance accuracy and convert distances to metres before persisting. Internal projections are not exposed in Curated state. |
+| Network (sentinel + GeoParquet) | `NetworkLoader` emits a single `network` sentinel feature (EPSG:4326 bbox) plus nodes/edges GeoParquet written in the project's metric `target_crs` (referenced from `attributes_json`). Routing operates on the metric graph for distance accuracy; the metric internals are not surfaced as per-edge/node Curated features. |
 
 Rules:
 
@@ -388,18 +388,19 @@ A loader with **multiple upstreams** is identical in shape:
 @source_loader(
     provider="derived",
     integration_role="sample_points",
-    upstream_loaders=["region", "pedestrian_network", "grid_cells"],
-    transformation_steps=["generate_sample_points"],
+    upstream_loaders=["region", "network", "raster_grid"],
+    transformation_steps=["derive"],
     standardized_contract="vector_v1",
-    expectation_set=SamplePointExpectations,
     produces_feature_types=["sample_point"],
     produces_relationship_kinds=["spatial_containment"],
+    parameters=SamplePointLoaderParams,
+    expectation_set=SamplePointExpectations,
 )
 class SamplePointLoader:
     def derive(self, ctx, upstreams) -> CuratedWriteBatch:
         region = upstreams["region"]
-        network = upstreams["pedestrian_network"]
-        grid = upstreams["grid_cells"]
+        network = upstreams["network"]
+        grid = upstreams["raster_grid"]
         points = sample_along_edges(network.edges, region.geometry,
                                     spacing_m=ctx.params["spacing_m"])
         # Spatial containment: each point's containing grid cell.
@@ -418,37 +419,33 @@ class SamplePointLoader:
         )
 ```
 
-### Multi-step external loader producing several feature types
+### Decomposed OSM pipeline (one role per feature type)
 
-A single loader can have multiple `transformation_steps`, with later steps producing different `feature_type_slug`s than earlier ones. The OSM loader is the canonical example: it fetches a PBF, standardizes it to GeoParquet, then derives several feature collections from the standardized asset.
+The OSM-derived pipeline is **decomposed across loaders**, not a single monolith: `OsmLoader` fetches the PBF and standardizes it to GeoParquet (producing a standardized artifact, **no curated features**); each downstream loader then derives exactly one feature type from that artifact, wired by `integration_role` upstreams. This keeps each loader independently testable, fingerprinted, and re-derivable.
 
 ```text
-@source_loader(
-    provider="OpenStreetMap",
-    integration_role="osm_extract",
-    transformation_steps=[
-        "raw_fetch",
-        "standardize_pbf",
-        "derive_pedestrian_network",
-        "derive_destinations",
-        "derive_public_open_space",
-    ],
-    standardized_contract="vector_v1",
-    expectation_set=OsmExpectations,
-    produces_feature_types=[
-        "pedestrian_network_node",
-        "pedestrian_network_edge",
-        "destination",
-        "public_open_space",
-    ],
-)
-class OsmLoader:
-    def fetch_raw(self, ctx, source_decl) -> RawAsset: ...
-    def standardize(self, ctx, raw_asset) -> StandardizedAsset: ...
-    def derive_pedestrian_network(self, ctx, std) -> CuratedWriteBatch: ...
-    def derive_destinations(self, ctx, std, dest_rules) -> CuratedWriteBatch: ...
-    def derive_public_open_space(self, ctx, std, os_rules) -> CuratedWriteBatch: ...
+@source_loader(provider="OpenStreetMap", integration_role="osm",
+    transformation_steps=["raw_fetch", "standardize_to_geoparquet", "to_curated"],
+    standardized_contract="vector_v1", produces_feature_types=[])      # artifact only
+class OsmLoader: ...
+
+@source_loader(provider="derived", integration_role="network",
+    upstream_loaders=["region", "osm"], transformation_steps=["derive"],
+    produces_feature_types=["network"])         # ONE sentinel feature carrying
+class NetworkLoader: ...                         # nodes/edges GeoParquet paths
+
+@source_loader(provider="derived", integration_role="poi",
+    upstream_loaders=["region", "osm"], transformation_steps=["derive"],
+    produces_feature_types=["poi"])
+class PoiLoader: ...
+
+@source_loader(provider="derived", integration_role="open_space",
+    upstream_loaders=["region", "osm"], transformation_steps=["derive"],
+    produces_feature_types=["open_space"])
+class OpenSpaceLoader: ...
 ```
+
+The routable network is **not** stored as per-node/per-edge `feature` rows: `NetworkLoader` emits a single `network` sentinel feature whose `attributes_json` carries the nodes + edges GeoParquet paths (and `target_crs`). `SamplePointLoader` and `AccessibilityLoader` rebuild an in-memory graph from those parquet files at compute time.
 
 Tag-rule / overlay files (the packaged `who_destinations.yaml` + per-project POI `layer2_overlay_path`, and the open-space cascade base + `overlay_path`) are loader-config assets. They are **fingerprinted** by the loader's `source_fingerprint` (so a re-apply re-derives when a rule file changes) and snapshot-pinned through the project config. (`catalog.file_asset` registration with `role='loader_config'` is part of the target design but not yet wired — see the `FileAssetRegistration` status note.)
 
@@ -488,16 +485,12 @@ Both live inside the loader; **indicator code never imports either**. This is th
 ```text
 @source_loader(
     provider="GTFS",
-    integration_role="transit_schedule",
-    transformation_steps=[
-        "raw_fetch",            # download zip or read local
-        "standardize",          # extract; validate against gtfs_v1 contract via gtfs-kit
-        "derive_pt_stops",      # write pt_stop features from stops.txt
-        "compute_headway",      # write per-stop headway observations
-    ],
+    integration_role="gtfs",
+    upstream_loaders=["region"],
+    transformation_steps=["derive"],         # single step: read zip → pt_stop
+                                             # features + per-stop headway observations
     standardized_contract="gtfs_v1",
     expectation_set=GtfsExpectations,        # Pydantic ExpectationSet
-    expected_update_frequency="monthly",
     produces_feature_types=["pt_stop"],
     produces_relationship_kinds=["spatial_containment"],   # pt_stop → grid_cell
     produces_observation_keys=[
@@ -562,43 +555,35 @@ This is the **ELT pattern**: precompute the fact table once, queries become simp
 ```text
 @source_loader(
     provider="derived",
-    integration_role="accessibility_observations",
-    upstream_loaders=[
-        "sample_points",
-        "pedestrian_network",
-        "destinations",
-        "population_grid",
-    ],
-    transformation_steps=[
-        "build_network_index",                  # in-process; not persisted
-        "compute_distance_to_nearest",          # writes observations
-        "compute_count_within",                 # writes observations
-        "compute_aggregate_within",             # writes observations
-    ],
+    integration_role="accessibility",
+    upstream_loaders=["region", "network", "sample_points",
+                      "poi", "open_space", "raster_grid"],
+    optional_upstream_loaders=["gtfs"],          # walkable destinations w/o transit
+    transformation_steps=["derive"],             # single step; graph build is in-process
+    parameters=AccessibilityLoaderParams,
     expectation_set=AccessibilityExpectations,
-    produces_observation_keys=[
-        "distance_to_nearest_<dest_category>_m",
-        "count_<dest_category>_within_<radius>_m",
-        "population_within_<radius>_m_network",
-        "intersection_density_within_<radius>_m_network",
+    produces_observation_keys=[                   # the 1000 m defaults; the buffer-
+        "distance_to_nearest_fresh_food_market_m",         # specific density keys are
+        "distance_to_nearest_convenience_m",               # registered dynamically via
+        "distance_to_nearest_public_transport_osm_m",      # dynamic_observation_keys()
+        "distance_to_nearest_public_open_space_any_m",
+        "distance_to_nearest_public_open_space_large_m",
+        "distance_to_nearest_pt_stop_m",
+        "distance_to_nearest_pt_stop_with_headway_le_30min_m",
+        "distance_to_nearest_pt_stop_with_headway_le_20min_m",
+        "population_within_1000m_network_per_sqkm",
+        "intersection_density_within_1000m_network_per_sqkm",
     ],
 )
 class AccessibilityLoader:
     def derive(self, ctx, upstreams) -> CuratedWriteBatch:
-        index = build_index(upstreams["pedestrian_network"], ctx.params)
-        sps = upstreams["sample_points"]
-        observations = []
-        for category in ctx.params["destination_categories"]:
-            dests = filter_by_category(upstreams["destinations"], category)
-            distances = nearest_distances(index, sps, dests,
-                                          max_m=ctx.params["max_dist_m"])
-            observations.extend(
-                make_observation_rows(
-                    sps, attribute_key=f"distance_to_nearest_{category}_m",
-                    values=distances, unit="m",
-                )
-            )
-        # ... count_within and aggregate_within similarly
+        graph = load_network_graph(upstreams["network"])   # rebuilt from GeoParquet
+        sps = load_sample_points(upstreams["sample_points"])
+        # snap each origin to its nearest graph NODE (scipy KDTree), then run
+        # bounded multi-source Dijkstra per destination category (poi / open_space
+        # / gtfs) and emit distance_to_nearest_* + density observations on the
+        # sample_point features.
+        ...
         return CuratedWriteBatch(observations=observations)
 ```
 
@@ -607,7 +592,7 @@ Why this is the right shape:
 - **No new typed input kind** for indicators. Reuses `ObservationInput`.
 - **Graph library is contained.** Switching from rustworkx to r5py to igraph is a change inside one loader, not an architecture change. No kernel rewrites.
 - **Caching is automatic.** Observations are persisted; re-running an indicator against the same network state reads from the cache for free.
-- **Scenario interaction is automatic.** A scenario that adds parks invalidates the destinations loader's fingerprint, which propagates to the accessibility loader (`upstream_loaders` chain). The loader reruns under the scenario's `scenario_id` and writes scenario observations. Indicators stay scenario-blind by contract.
+- **Scenario interaction is automatic.** A scenario that adds parks invalidates the `open_space` (or `poi`) loader's fingerprint, which propagates to the accessibility loader (`upstream_loaders` chain). The loader reruns under the scenario's `scenario_id` and writes scenario observations. Indicators stay scenario-blind by contract.
 - **Adding a new destination category** is a config edit (`osm_destination_definitions.csv` + the loader's `destination_categories` parameter), not new kernel code.
 - **Observation keys are self-documenting** about the buffer distance, destination category, and metric kind. Catalog browsers ("what do we measure?") become trivial queries over the observation table.
 
@@ -618,8 +603,8 @@ The graph-library choice is therefore a v1 implementation choice inside the acce
 - Graph: **rustworkx** `PyGraph` (undirected for pedestrian network; switch to `PyDiGraph` for one-way bicycle/car networks if added later).
 - Edge weight: `length_m` (precomputed in the standardize step in `metric_crs`).
 - Shortest-path algorithm: rustworkx `dijkstra_shortest_path_lengths` with a per-source upper bound (`max_dist_m`) to short-circuit. Multi-source Dijkstra (`dijkstra_search` with seed set) used for population-density-within-radius computations.
-- Sample-point snapping: each `sample_point` is snapped to its nearest `pedestrian_network_edge`; the snap distance is recorded as observation `sample_point_snap_distance_m` (used downstream for QA — sample points snapping > 50 m to the network are flagged `low_coverage` quality).
-- Index persistence: the in-memory graph index is **not persisted** between runs in v1; it's rebuilt at the start of each `AccessibilityLoader` apply. Build cost is ~5–15 s for a city-scale pedestrian network and amortizes across the per-category passes.
+- Sample-point snapping: each `sample_point` is snapped to its nearest graph **node** via a `scipy.spatial.KDTree` over node coordinates (a single batched query for all origins), then routing runs from the snapped node.
+- Index persistence: the in-memory graph is **not persisted** between runs in v1; it's rebuilt from the `network` sentinel's GeoParquet at the start of each `AccessibilityLoader` apply. Build cost is ~5–15 s for a city-scale pedestrian network and amortizes across the per-category passes.
 
 #### Zonal statistics: `exactextract`
 
@@ -633,7 +618,7 @@ Inputs: a `rasterio` dataset and an iterable of `shapely` geometries. Outputs: p
 
 ### Intersection feature derivation (no separate `feature_type`)
 
-Intersections are not a distinct `feature_type` in v1. The "intersection density" metric per sample point is computed *inside* `AccessibilityLoader` by counting `pedestrian_network_node` rows of degree ≥ 3 within the network buffer. The result is written as the observation `intersection_density_within_<radius>_m_network` on `sample_point` features. Adding a typed `intersection` feature_type would be additive in v2 if a downstream consumer ever needs the per-intersection geometry as a first-class object.
+Intersections are not a distinct `feature_type` in v1. The "intersection density" metric per sample point is computed *inside* `AccessibilityLoader` by counting in-memory graph **nodes** of degree ≥ 3 reachable within the network buffer (the graph is rebuilt from the `network` sentinel's GeoParquet; there are no per-node feature rows). The result is written as the observation `intersection_density_within_<buffer>m_network_per_sqkm` on `sample_point` features. Adding a typed `intersection` feature_type would be additive in v2 if a downstream consumer ever needs the per-intersection geometry as a first-class object.
 
 ### `AccessibilityLoaderParams` schema
 
@@ -694,21 +679,25 @@ LoaderSpec  (validated when `@source_loader(...)` is invoked)
   # ---- Identity ----
   provider                          str               # e.g. "GHS-POP", "OpenStreetMap",
                                                       #      "GTFS", "derived"
-  integration_role                  str               # e.g. "population_raster",
-                                                      #      "osm_extract",
-                                                      #      "transit_schedule",
-                                                      #      "grid_cells",
-                                                      #      "sample_points"
+  integration_role                  str               # e.g. "raster_grid", "osm",
+                                                      #      "network", "gtfs",
+                                                      #      "grid_cells", "sample_points"
 
   # ---- Pipeline shape ----
-  transformation_steps              list[str]         # ordered step names
-                                                      # (e.g. ["raw_fetch",
-                                                      #        "standardize",
-                                                      #        "derive_pedestrian_network"])
+  transformation_steps              list[str]         # ordered step names; most
+                                                      # derive-only loaders use
+                                                      # ["derive"] (OsmLoader uses
+                                                      # ["raw_fetch",
+                                                      #  "standardize_to_geoparquet",
+                                                      #  "to_curated"])
   upstream_loaders                  list[str]         = []
-                                                      # `(provider, integration_role)`
-                                                      # joined with "."; e.g.
-                                                      # "OpenStreetMap.osm_extract"
+                                                      # integration_role strings, e.g.
+                                                      # ["region", "network",
+                                                      #  "raster_grid"]
+  optional_upstream_loaders         list[str]         = []
+                                                      # dropped from the DAG when no
+                                                      # producer is registered (e.g.
+                                                      # AccessibilityLoader's "gtfs")
   standardized_contract             Literal["raster_v1", "vector_v1",
                                             "network_v1", "tabular_v1",
                                             "gtfs_v1"]
@@ -905,15 +894,14 @@ The orchestrator (see `12_ORCHESTRATION.md`) computes a combined DAG over loader
 
 The DAG is reusable across projects: each project apply triggers only the subset of loaders relevant to its config (e.g. a project that does not use GTFS does not run the GTFS loader).
 
-V1 builtin loaders (initial set):
+V1 builtin loaders (10; integration_role → produced feature type):
 
-- `GHS-POP` raster (external fetch).
-- Custom raster / custom vector (user-uploaded).
-- `OpenStreetMap` PBF + derived `pedestrian_network`, `destination`, `public_open_space` (multi-step external).
-- `region` (user-supplied region polygon, external file or service).
-- `grid_cells` (derivation, upstream: region).
-- `sample_points` (derivation, upstream: region + pedestrian_network).
-- `gtfs` (external fetch + derived headway observations on `pt_stop` features).
+- `region` (RegionLoader → `region`; bbox or boundary file).
+- `raster_grid` (RasterGridLoader → `grid_cell`; the default population pipeline) and `grid_cells` (GridLoader → `grid_cell`; synthetic non-raster grids).
+- `osm` (OsmLoader; fetches + standardizes the PBF, produces no curated features) feeding `network` (NetworkLoader → `network` sentinel), `poi` (PoiLoader → `poi`), and `open_space` (OpenSpaceLoader → `open_space`).
+- `sample_points` (SamplePointLoader → `sample_point`; upstream: region + network + raster_grid).
+- `accessibility` (AccessibilityLoader; upstream: region + network + sample_points + poi + open_space + raster_grid, optional gtfs; writes distance + density observations on `sample_point` features).
+- `gtfs` (GtfsLoader → `pt_stop`; derived headway observations).
 
 Additional providers and derivations are added as new loader modules.
 
