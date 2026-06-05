@@ -125,13 +125,15 @@ import hashlib
 import threading
 from pathlib import Path
 from typing import Any, Literal
-from uuid import NAMESPACE_DNS, UUID, uuid5
+from uuid import UUID
 
 import shapely.geometry
 import shapely.wkb
 from pydantic import BaseModel, ConfigDict, PositiveFloat, PositiveInt
 
+from ghsci.loaders._fingerprint import stream_file_into
 from ghsci.loaders.builtins import _upstreams
+from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins.network_profiles import NetworkProfile, resolve_profile
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
@@ -140,7 +142,7 @@ from ghsci.loaders.types import (
     ExpectationSet,
     LoaderContext,
 )
-from ghsci.storage.ids import FeatureId, FeatureTypeId
+from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 
 # ``pyrosm.config.Conf.network_filters`` is process-global; serialize every
@@ -392,12 +394,7 @@ class NetworkLoader:
         # spatial joins on the network sentinel meaningful (e.g.
         # "which network is project X using?" → ``ST_Intersects``).
         source_record_ref = "network"
-        feature_id = FeatureId(
-            uuid5(
-                NAMESPACE_DNS,
-                f"ghsci.feature|{feature_type_id}|{ctx.source_id}|{source_record_ref}",
-            )
-        )
+        feature_id = feature_id_for(feature_type_id, ctx.source_id, source_record_ref)
         feature = FeatureWrite(
             id=feature_id,
             feature_type_id=feature_type_id,
@@ -470,9 +467,7 @@ class NetworkLoader:
             write_network_parquet(graph, stage_nodes, stage_edges)
             digest = hashlib.sha256()
             for part in (stage_nodes, stage_edges):
-                with part.open("rb") as fp:
-                    while chunk := fp.read(64 * 1024):
-                        digest.update(chunk)
+                stream_file_into(digest, part)
             content_sha256 = digest.hexdigest()
 
             import shutil

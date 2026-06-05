@@ -599,10 +599,9 @@ class AccessibilityLoader:
         return out
 
     def _network_crs(self, graph: Any) -> str:
-        crs = graph.graph.get("crs") if hasattr(graph, "graph") else None
-        if crs is None:
-            return "EPSG:3857"
-        return str(crs) if not isinstance(crs, str) else crs
+        from ghsci.loaders.builtins._network_io import network_crs
+
+        return network_crs(graph)
 
     def _build_rx_network(self, graph: Any) -> tuple[Any, Any, Any]:
         """Convert the OSMnx MultiDiGraph into a
@@ -1196,16 +1195,11 @@ def _reproject_point(
 def _reproject_polygon(
     geom: BaseGeometry, *, src_crs: str, dst_crs: str
 ) -> BaseGeometry:
-    """Reproject any shapely geometry via shapely.ops.transform +
-    pyproj. Used for grid_cell polygons in slice 10.3 density math
-    (their polygons must come into the network CRS so we can
-    intersect with metric-CRS network nodes)."""
-    if src_crs == dst_crs:
-        return geom
-    from pyproj import Transformer
+    """Reproject a grid_cell polygon into the network CRS for density math
+    (delegates to the shared ``_geo.reproject`` — the single general impl)."""
+    from ghsci.loaders.builtins._geo import reproject
 
-    transformer = Transformer.from_crs(src_crs, dst_crs, always_xy=True)
-    return shapely.ops.transform(transformer.transform, geom)
+    return reproject(geom, src_crs=src_crs, dst_crs=dst_crs)  # type: ignore[no-any-return]
 
 
 __all__ = [

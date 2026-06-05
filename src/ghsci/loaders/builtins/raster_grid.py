@@ -31,13 +31,14 @@ cleanly across runs.
 from __future__ import annotations
 
 from typing import Any, Literal
-from uuid import NAMESPACE_DNS, UUID, uuid5
+from uuid import UUID
 
 import shapely.geometry  # type: ignore[import-untyped]
 import shapely.wkb  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, model_validator
 from pyproj import Geod
 
+from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
 from ghsci.loaders.types import (
@@ -644,12 +645,7 @@ class RasterGridLoader:
                 # pixel-grid path (below) is the one that is legitimately
                 # raster-global.
                 record_ref = f"mr_{row}_{col}"
-                cell_id = FeatureId(
-                    uuid5(
-                        NAMESPACE_DNS,
-                        f"ghsci.feature|{feature_type_id}|{ctx.source_id}|{record_ref}",
-                    )
-                )
+                cell_id = feature_id_for(feature_type_id, ctx.source_id, record_ref)
                 # Geodesic area in km² for downstream density
                 # indicators (see Slice 5).
                 area_km2 = (
@@ -862,13 +858,7 @@ class RasterGridLoader:
                     # Build storage-shape geometry in EPSG:4326.
                     pixel_4326 = sops.transform(to_4326, pixel_target)
                     record_ref = f"rt_{r}_{c}"
-                    cell_id = FeatureId(
-                        uuid5(
-                            NAMESPACE_DNS,
-                            f"ghsci.feature|{feature_type_id}|"
-                            f"{ctx.source_id}|{record_ref}",
-                        )
-                    )
+                    cell_id = feature_id_for(feature_type_id, ctx.source_id, record_ref)
                     area_km2 = (
                         abs(float(_GEOD.geometry_area_perimeter(pixel_4326)[0]))
                         / 1_000_000.0
@@ -1047,13 +1037,7 @@ class RasterGridLoader:
                     row_global = row_off + r
                     col_global = col_off + c
                     record_ref = f"px_{row_global}_{col_global}"
-                    cell_id = FeatureId(
-                        uuid5(
-                            NAMESPACE_DNS,
-                            f"ghsci.feature|{feature_type_id}|"
-                            f"{ctx.source_id}|{record_ref}",
-                        )
-                    )
+                    cell_id = feature_id_for(feature_type_id, ctx.source_id, record_ref)
                     cells.append(
                         FeatureWrite(
                             id=cell_id,

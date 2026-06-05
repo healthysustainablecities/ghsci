@@ -43,7 +43,7 @@ import math
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
-from uuid import NAMESPACE_DNS, UUID, uuid5
+from uuid import UUID
 
 import shapely.geometry
 import shapely.ops
@@ -53,6 +53,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from shapely.geometry.base import BaseGeometry
 
 from ghsci.loaders.builtins import _upstreams
+from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
 from ghsci.loaders.taxonomies.match_expression import MatchExpression
@@ -65,7 +66,7 @@ from ghsci.loaders.types import (
     ExpectationSet,
     LoaderContext,
 )
-from ghsci.storage.ids import FeatureId, FeatureTypeId
+from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 
 _PACKAGED_YAML_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -760,12 +761,8 @@ class OpenSpaceLoader:
                     f"{params.source_record_ref_prefix}_"
                     f"{cand.element_type}_{cand.element_id}_{kind.id}"
                 )
-                feature_id = FeatureId(
-                    uuid5(
-                        NAMESPACE_DNS,
-                        f"ghsci.feature|{feature_type_id}|"
-                        f"{ctx.source_id}|{source_record_ref}",
-                    )
+                feature_id = feature_id_for(
+                    feature_type_id, ctx.source_id, source_record_ref
                 )
                 attrs: dict[str, Any] = {
                     "kind_id": kind.id,
