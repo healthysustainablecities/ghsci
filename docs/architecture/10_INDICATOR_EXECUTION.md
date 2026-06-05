@@ -224,7 +224,7 @@ Automatic retry policies (per-indicator, with backoff and max-attempts) are on t
 
 ## Scenario context (v1 active)
 
-Scenarios are implemented in v1 (see [`14_SCENARIO_ARCHITECTURE.md`](14_SCENARIO_ARCHITECTURE.md)). The kernel contract remains scenario-blind — the worker absorbs all scenario plumbing through repository reads.
+The scenario data model + worker plumbing are implemented in v1 (the authoring/compare API is parked — see [`14_SCENARIO_ARCHITECTURE.md`](14_SCENARIO_ARCHITECTURE.md) "Status"). The kernel contract remains scenario-blind — the worker absorbs all scenario plumbing through repository reads.
 
 How `scenario_id` flows through a run:
 

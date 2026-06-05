@@ -53,25 +53,42 @@ GHSCI's frontend, generated TypeScript SDK, Python notebooks, external dashboard
 
 Resource-style URLs, plural nouns, no verbs:
 
+**Live in v1** (the routes actually registered by `create_app`):
+
 ```text
-/api/v1/projects/{project_id}
-/api/v1/projects/{project_id}/runs
-/api/v1/runs/{run_id}
-/api/v1/runs/{run_id}/tasks
-/api/v1/runs/{run_id}/tasks/{task_id}
-/api/v1/runs/{run_id}/events                  # SSE
-/api/v1/indicators
-/api/v1/indicators/{slug}
-/api/v1/indicators/{slug}/dependencies
-# Scenario API surface is PARKED (slice 2c) — data model + serving views remain,
-# but these have no live route: the compare endpoint was removed and the scenario
-# CRUD endpoints were never built. See 14_SCENARIO_ARCHITECTURE.md "Status".
-#   /api/v1/projects/{project_id}/indicators/compare   # ?indicator_slug=&scenario_id=
-#   /api/v1/scenarios/{scenario_id}
-#   /api/v1/projects/{project_id}/scenarios
-/api/v1/reports/{slug}
-/api/v1/projects/{project_id}/reports/{slug}  # render
-/api/v1/file-assets/{asset_id}                # artifact download
+# Projects + config authoring
+GET  /api/v1/projects                                 # list
+POST /api/v1/projects/{project_id}                    # create / save intent
+GET  /api/v1/projects/{project_id}/draft              # permissive partial draft
+PUT  /api/v1/projects/{project_id}/draft
+GET  /api/v1/projects/{project_id}/region
+GET  /api/v1/projects/{project_id}/snapshots          # (+ /{snapshot_id})
+GET  /api/v1/projects/{project_id}/runs
+POST /api/v1/projects/{project_id}/apply              # → {run_id}
+GET  /api/v1/config/schema                            # ProjectConfig JSON Schema (drives SJSF forms)
+POST /api/v1/config/validate
+POST /api/v1/config/annotate
+# Runs / orchestration
+GET  /api/v1/runs/{run_id}                            # (+ /tasks, /tasks/{task_id})
+GET  /api/v1/runs/{run_id}/events                     # SSE
+POST /api/v1/runs/{run_id}/cancel
+# Region + uploads + app catalog
+POST /api/v1/regions/place/resolve
+POST /api/v1/regions/preview
+POST /api/v1/uploads                                  # (+ GET /uploads/profiles)
+GET  /api/v1/catalog/enums
+GET  /api/v1/catalog/loaders
+GET  /api/v1/catalog/presets
+```
+
+**Planned (not yet routed)** — kept as the target-design inventory:
+
+```text
+/api/v1/indicators, /api/v1/indicators/{slug}, .../dependencies   # indicator catalog browse
+/api/v1/reports/{slug}, /api/v1/projects/{id}/reports/{slug}      # reports (M12)
+/api/v1/file-assets/{asset_id}                                    # artifact download
+# Scenario surface PARKED (slice 2c) — data model + serving views remain:
+#   /api/v1/projects/{id}/indicators/compare, /api/v1/scenarios/{id}, /api/v1/projects/{id}/scenarios
 ```
 
 Verbs as actions on resources (not RPC), `POST` always:
@@ -573,18 +590,19 @@ Single-source-of-truth list. Detail (request bodies, response shapes, example pa
 | Method | Path | Owner doc |
 |---|---|---|
 | `GET` | `/api/v1/projects` | `04_CONFIGURATION_MANAGEMENT.md` (project list — id/codename/name/created_at; powers the web selector) |
-| `GET` | `/api/v1/projects/{id}` | `04_CONFIGURATION_MANAGEMENT.md` |
-| `POST` | `/api/v1/projects/{id}` | `04_CONFIGURATION_MANAGEMENT.md` (save intent — **complete**, validated `ProjectConfig`) |
+| `POST` | `/api/v1/projects/{id}` | `04_CONFIGURATION_MANAGEMENT.md` (create / save intent) |
 | `PUT` | `/api/v1/projects/{id}/draft` | `04_CONFIGURATION_MANAGEMENT.md` (**save draft** — permissive; a partial config object stored verbatim; only `name`/`codename` required) |
 | `GET` | `/api/v1/projects/{id}/draft` | `04_CONFIGURATION_MANAGEMENT.md` (current draft, or 404 when none) |
+| `GET` | `/api/v1/projects/{id}/region` | `04_CONFIGURATION_MANAGEMENT.md` (resolved region geometry for the map) |
 | `POST` | `/api/v1/config/validate` | `04_CONFIGURATION_MANAGEMENT.md` (stateless `ProjectConfig` validation; JSON or YAML, in and out) |
+| `POST` | `/api/v1/config/annotate` | `04_CONFIGURATION_MANAGEMENT.md` (YAML round-trip with inline guidance comments) |
+| `GET` | `/api/v1/config/schema` | `04_CONFIGURATION_MANAGEMENT.md` (live `ProjectConfig` JSON Schema; drives the SJSF forms) |
 | `POST` | `/api/v1/projects/{id}/apply` | `12_ORCHESTRATION.md` |
 | `GET` | `/api/v1/projects/{id}/runs` | `12_ORCHESTRATION.md` |
 | `GET` | `/api/v1/projects/{id}/snapshots` | `04_CONFIGURATION_MANAGEMENT.md` |
 | `GET` | `/api/v1/projects/{id}/snapshots/{snapshot_id}` | `04_CONFIGURATION_MANAGEMENT.md` (full snapshot; honors `Accept: application/yaml` for download) |
-| `GET` | `/api/v1/projects/{id}/scenarios` | `14_SCENARIO_ARCHITECTURE.md` |
-| `POST` | `/api/v1/projects/{id}/scenarios` | `14_SCENARIO_ARCHITECTURE.md` |
-| `POST` | `/api/v1/projects/{id}/reports/{slug}` | `13_REPORTS.md` |
+| `POST` | `/api/v1/projects/{id}/scenarios` *(planned; parked — slice 2c)* | `14_SCENARIO_ARCHITECTURE.md` |
+| `POST` | `/api/v1/projects/{id}/reports/{slug}` *(planned — M12)* | `13_REPORTS.md` |
 
 **Draft write granularity (v1 vs forward).** `PUT …/draft` replaces the whole draft document — the web store holds the entire config and ships it on each autosave. Last-write-wins is acceptable at v1's single-user/single-machine scale. **Forward upgrade (next version), kept open deliberately:** switch to a `PATCH …/draft` accepting an [RFC 7386 JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7386) of only the changed section, deep-merged server-side (the Sanity/Kubernetes idiom — per-section `.set()` rather than replace). This removes cross-tab/device clobber once multi-device editing matters. Until then, PUT-replace is the documented v1 behavior, not an oversight.
 
@@ -612,7 +630,10 @@ unset.
 | `GET` | `/api/v1/runs/{run_id}/events` (SSE) | `12_ORCHESTRATION.md` |
 | `POST` | `/api/v1/runs/{run_id}/cancel` | `12_ORCHESTRATION.md` |
 
-### Indicators
+### Indicators — **planned (not yet routed)**
+
+The indicator registry is fully built (45 slugs), but no indicator-catalog HTTP
+route is wired yet; these are the target surface (see the Catalog status note below).
 
 | Method | Path | Owner doc |
 |---|---|---|

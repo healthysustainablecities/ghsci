@@ -164,7 +164,7 @@ The architecture is documentation-first; every commitment is a *claim* until exe
 ### Scenario claims tested
 
 - **Scenario apply** — define a scenario that overrides a population observation for one grid cell; confirm `pop_per_sqkm` differs only for that cell under `scenario_id=S` and is unchanged in baseline.
-- **Comparison endpoint** — `GET /api/v1/indicators/population_per_sqkm/compare?baseline=…&scenario=S` returns per-feature deltas.
+- **Comparison** — the `serving.indicator_result_compare_v` view + `ServingRepository.list_indicator_compare` return per-feature baseline-vs-scenario deltas. (The HTTP comparison endpoint that wrapped it was parked in slice 2c — see `14_SCENARIO_ARCHITECTURE.md` "Status".)
 - **Scenario duplicate-run guard** — re-applying the same scenario reuses prior `succeeded` per-step records.
 - **Baseline reuse under scenario** — only inputs that change under the scenario invalidate downstream fingerprints; unchanged upstreams reuse baseline `ingestion_run`s.
 

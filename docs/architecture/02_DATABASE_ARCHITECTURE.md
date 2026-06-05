@@ -83,7 +83,7 @@ flowchart LR
     views --> ires
 ```
 
-Scenarios are **active in v1**: `catalog.scenario`, `curated.scenario_delta`, the `scenario_id` columns on `runs`, `indicator_result_set`, `feature_relationship`, and `feature_relationship_closure` all ship in the v1 schema. The repository layer applies scenario overlays at read time (see `03_STORAGE_ABSTRACTION.md`, "Scenario-aware read methods").
+The scenario **data model is active in v1**: `catalog.scenario`, `curated.scenario_delta`, the `scenario_id` columns on `runs`, `indicator_result_set`, `feature_relationship`, and `feature_relationship_closure` all ship in the v1 schema. The repository layer applies scenario overlays at read time (see `03_STORAGE_ABSTRACTION.md`, "Scenario-aware read methods"). (The scenario *authoring/compare API* is parked — see `14_SCENARIO_ARCHITECTURE.md` "Status".)
 
 The legacy `jobs` and `artifacts` tables from the pre-rebuild schema are **not part of v1**. `runs`/`tasks` replace `jobs`; `catalog.file_asset` (per-project) replaces `artifacts`. See `20_MIGRATION_STRATEGY.md` Phase 7.
 
