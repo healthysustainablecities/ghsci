@@ -253,26 +253,28 @@ reader behind a future `pbf_reader` knob (deferred).
 ## Per-project override knobs
 
 The derived loaders (which don't ingest external data, but derive from upstream
-loaders) expose their knobs through `*_overrides` dicts on `ProjectSources`
-rather than full `SourceSelection` slots. The resolver forwards each dict into
-the matching loader's `params_by_role`, after stripping resolver-owned keys
-(`feature_type_id`, `region_record_ref`, `source_record_ref_prefix`). Keys are
-validated downstream by the loader's own Pydantic params model.
+loaders) expose their knobs through **typed top-level config sections**, not
+`*_overrides` dicts (the dicts were removed in the fast-follow). The resolver
+maps each section's operator-facing fields into the matching loader's
+`params_by_role`, and sets the resolver-owned keys (`feature_type_id`,
+`region_record_ref`, `source_record_ref_prefix`, CRS pins, `pop_attribute_key`,
+`target_year`, `origin_model`) itself — those are structurally absent from the
+typed sections (`extra="forbid"`), so no key-stripping is needed.
 
-| Config field | Forwards to | Most-used keys |
+| Config section | Forwards to | Operator-facing keys |
 |---|---|---|
-| `street_network` (typed top-level section, **not** an override dict) | `NetworkLoaderParams` | `profile`, `simplify`, `retain_all`, `intersection_tolerance_m` |
-| `sample_points_overrides` | `SamplePointLoaderParams` | `interval_m`, `clip_to_grid_cells` |
-| `poi_overrides` | `PoiLoaderParams` | `layer2_overlay_path` (additive destination overlay), `who_destinations_path`, `id_presets_dir` |
-| `open_space_overrides` | `OpenSpaceLoaderParams` | `overlay_path` (per-kind/per-stage cascade overlay), `base_taxonomy` (`"v2"` / `"legacy_v0"`) |
-| `accessibility_overrides` | `AccessibilityLoaderParams` | `density_formula`, `accessibility_distance_m`, `density_buffer_m` |
+| `street_network` | `NetworkLoaderParams` | `profile`, `origin_model`, `simplify`, `retain_all`, `intersection_tolerance_m` |
+| `sample_points` | `SamplePointLoaderParams` | `interval_m`, `clip_to_grid_cells` |
+| `poi` | `PoiLoaderParams` | `layer2_overlay_path` (additive destination overlay), `who_destinations_path`, `id_presets_dir` |
+| `open_space` | `OpenSpaceLoaderParams` | `overlay_path` (per-kind/per-stage cascade overlay), `base_taxonomy` (`"v2"` / `"legacy_v0"`) |
+| `accessibility` | `AccessibilityLoaderParams` | `density_formula`, `accessibility_distance_m`, `density_buffer_m`, `intersection_count_tolerance_m` |
 
-`poi_overrides` and `open_space_overrides` are the **per-project seam for
-redefining which POIs / what public open space count** without editing packaged
-taxonomies or code: point them at a YAML overlay (declarative `MatchExpression`
-rules for POIs; per-stage cascade rules for open space). Overlay files are
-fingerprinted (`source_fingerprint`), so a re-apply re-derives whenever the
-overlay changes. Full key lists are in the per-loader specs under
+`poi` and `open_space` are the **per-project seam for redefining which POIs /
+what public open space count** without editing packaged taxonomies or code:
+point them at a YAML overlay (declarative `MatchExpression` rules for POIs;
+per-stage cascade rules for open space). Overlay files are fingerprinted
+(`source_fingerprint`), so a re-apply re-derives whenever the overlay changes.
+Full key lists are in the per-loader specs under
 [`specs/loaders/`](specs/loaders/).
 
 ---

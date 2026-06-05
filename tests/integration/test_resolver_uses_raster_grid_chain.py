@@ -52,7 +52,6 @@ from ghsci.testing import (
     make_osm_source,
     make_population_source,
     make_project_config,
-    make_project_sources,
 )
 
 
@@ -1291,42 +1290,65 @@ def test_no_buffer_keeps_acquisition_loaders_on_analysis_region(
 
 
 @pytest.mark.integration
-def test_resolver_forwards_poi_and_open_space_overrides(
+def test_resolver_forwards_accessibility_pipeline_sections(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
-    """Per-project POI / open-space redefinition is config, not code: the
-    resolver forwards ProjectSources.poi_overrides / open_space_overrides into
-    the loaders' params (so layer2_overlay_path / overlay_path / base_taxonomy
-    reach PoiLoader / OpenSpaceLoader). Resolver-owned keys are not overridable."""
+    """The typed accessibility-pipeline sections (sample_points / accessibility /
+    poi / open_space) map directly into params_by_role — per-project POI /
+    open-space redefinition and routing knobs are config, not code. Resolver-
+    owned identity is set by the resolver and is *structurally* unreachable from
+    the typed config (``extra="forbid"`` has no such field)."""
+    from pydantic import ValidationError
+
+    from ghsci.settings import (
+        AccessibilityConfig,
+        OpenSpaceConfig,
+        PoiConfig,
+        SamplePointsConfig,
+    )
+
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
     _make_synthetic_cog(raster)
     cfg = make_project_config(
-        sources=make_project_sources(
-            population=make_population_source(
-                params={"source_path": str(raster), "validate_as_cog": False}
-            ),
-            poi_overrides={
-                "layer2_overlay_path": "/tmp/destinations_overlay.yaml",
-                "feature_type_id": "HACK",  # resolver-owned → must be dropped
-                "source_record_ref_prefix": "HACK",  # feature-id stability → dropped
-            },
-            open_space_overrides={
-                "base_taxonomy": "legacy_v0",
-                "overlay_path": "/tmp/open_space_overlay.yaml",
-                "source_record_ref_prefix": "HACK",  # feature-id stability → dropped
-            },
+        population=make_population_source(
+            params={"source_path": str(raster), "validate_as_cog": False}
+        ),
+        sample_points=SamplePointsConfig(interval_m=50.0, clip_to_grid_cells=True),
+        accessibility=AccessibilityConfig(
+            accessibility_distance_m=500.0,
+            density_buffer_m=800.0,
+            density_formula="unique_cell_mean",
+            intersection_count_tolerance_m=12.0,
+        ),
+        poi=PoiConfig(layer2_overlay_path="/tmp/destinations_overlay.yaml"),
+        open_space=OpenSpaceConfig(
+            base_taxonomy="legacy_v0", overlay_path="/tmp/open_space_overlay.yaml"
         ),
     )
 
     args = resolve_apply_args(cfg, pb)
 
+    sp = args.params_by_role["sample_points"]
+    assert sp["interval_m"] == 50.0
+    assert sp["clip_to_grid_cells"] is True
+    assert "feature_type_id" in sp  # resolver-owned identity present
+
+    acc = args.params_by_role["accessibility"]
+    assert acc["accessibility_distance_m"] == 500.0
+    assert acc["density_buffer_m"] == 800.0
+    assert acc["density_formula"] == "unique_cell_mean"
+    assert acc["intersection_count_tolerance_m"] == 12.0
+    assert acc["pop_attribute_key"] == "population_total"  # resolver-owned
+
     poi = args.params_by_role["poi"]
     assert poi["layer2_overlay_path"] == "/tmp/destinations_overlay.yaml"
-    assert poi["feature_type_id"] != "HACK"  # resolver-owned, not overridable
-    assert poi.get("source_record_ref_prefix") != "HACK"  # protected for id stability
+    assert "feature_type_id" in poi
 
     osp = args.params_by_role["open_space"]
     assert osp["base_taxonomy"] == "legacy_v0"
     assert osp["overlay_path"] == "/tmp/open_space_overlay.yaml"
-    assert osp.get("source_record_ref_prefix") != "HACK"  # protected for id stability
+
+    # Resolver-owned keys are structurally unreachable from the typed config.
+    with pytest.raises(ValidationError):
+        PoiConfig(feature_type_id="HACK")  # type: ignore[call-arg]

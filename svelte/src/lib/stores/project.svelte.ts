@@ -58,10 +58,38 @@ export interface ProjectConfig {
 	// topology). Top-level, typed section — replaces the former
 	// sources.network_overrides dict. Omitted = walking defaults.
 	street_network?: StreetNetwork;
+	// Accessibility-pipeline sections (typed; replace the former
+	// sources.*_overrides dicts). Omitted = backend defaults. No dedicated
+	// editor yet — advanced knobs, edited via YAML; kept here so drafts
+	// round-trip losslessly.
+	sample_points?: SamplePointsCfg;
+	accessibility?: AccessibilityCfg;
+	poi?: PoiCfg;
+	open_space?: OpenSpaceCfg;
 }
 
 export type NetworkProfile = 'walking' | 'cycling' | 'driving';
 export type OriginModel = 'street_sample_points' | 'grid';
+
+export interface SamplePointsCfg {
+	interval_m: number;
+	clip_to_grid_cells: boolean;
+}
+export interface AccessibilityCfg {
+	accessibility_distance_m: number;
+	density_buffer_m: number;
+	intersection_count_tolerance_m: number | null;
+	density_formula: 'network_buffer_sum' | 'unique_cell_mean';
+}
+export interface PoiCfg {
+	who_destinations_path: string | null;
+	layer2_overlay_path: string | null;
+	id_presets_dir: string | null;
+}
+export interface OpenSpaceCfg {
+	base_taxonomy: 'v2' | 'legacy_v0';
+	overlay_path: string | null;
+}
 
 export interface StreetNetwork {
 	profile: NetworkProfile;
@@ -169,6 +197,25 @@ function defaultStreetNetwork(): StreetNetwork {
 /** A NEW project: neutral identity (overwritten by create()'s name), region
  *  left blank (the user defines the study area), but the universal source
  *  defaults pre-filled so only the project-specific parts need attention. */
+/** Backend-matching defaults for the accessibility-pipeline sections, so a new
+ *  project's draft serialises them explicitly (= prior dict-default behaviour). */
+function defaultAccessPipeline(): Pick<
+	ProjectConfig,
+	'sample_points' | 'accessibility' | 'poi' | 'open_space'
+> {
+	return {
+		sample_points: { interval_m: 30.0, clip_to_grid_cells: false },
+		accessibility: {
+			accessibility_distance_m: 1500.0,
+			density_buffer_m: 1000.0,
+			intersection_count_tolerance_m: null,
+			density_formula: 'network_buffer_sum'
+		},
+		poi: { who_destinations_path: null, layer2_overlay_path: null, id_presets_dir: null },
+		open_space: { base_taxonomy: 'v2', overlay_path: null }
+	};
+}
+
 function defaultConfig(): ProjectConfig {
 	return {
 		name: 'Untitled project',
@@ -179,7 +226,8 @@ function defaultConfig(): ProjectConfig {
 		metric_crs: { id: 'EPSG:32628' },
 		region: { kind: 'bounds' },
 		sources: defaultSources(),
-		street_network: defaultStreetNetwork()
+		street_network: defaultStreetNetwork(),
+		...defaultAccessPipeline()
 	};
 }
 
@@ -196,7 +244,8 @@ export function lasPalmasExample(): ProjectConfig {
 		metric_crs: { id: 'EPSG:32628' },
 		region: { kind: 'bounds', bbox: [-15.47, 28.06, -15.33, 28.18] },
 		sources: defaultSources(),
-		street_network: defaultStreetNetwork()
+		street_network: defaultStreetNetwork(),
+		...defaultAccessPipeline()
 	};
 }
 

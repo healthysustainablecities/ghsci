@@ -59,10 +59,11 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     "sources.osm.metadata.short_name": "The .pbf file you uploaded.",
     "sources.gtfs": "Optional GTFS transit feeds (list; empty = none).",
     "sources.custom_data": "Optional custom datasets (list).",
-    "sources.sample_points_overrides": "Optional SamplePointLoader parameter overrides.",
-    "sources.accessibility_overrides": "Optional AccessibilityLoader parameter overrides.",
-    "sources.poi_overrides": "Optional PoiLoader parameter overrides.",
-    "sources.open_space_overrides": "Optional OpenSpaceLoader parameter overrides.",
+    # --- Accessibility pipeline (typed sections; were sources.*_overrides) ---
+    "sample_points": "Origin sampling along the network (interval_m, clip_to_grid_cells).",
+    "accessibility": "Accessibility routing radius, density buffer, and scoring formula.",
+    "poi": "Per-project POI (destination) taxonomy overlays.",
+    "open_space": "Per-project public-open-space taxonomy/cascade.",
     # --- Street network -----------------------------------------------------
     "street_network": (
         "How the routable street network is built from OSM "

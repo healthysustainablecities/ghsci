@@ -15,6 +15,12 @@ from pathlib import Path
 
 from pydantic import AnyUrl, BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from ghsci.settings.accessibility import (
+    AccessibilityConfig,
+    OpenSpaceConfig,
+    PoiConfig,
+    SamplePointsConfig,
+)
 from ghsci.settings.region import RegionDefinition
 from ghsci.settings.sources import ProjectSources
 from ghsci.settings.street_network import StreetNetworkConfig
@@ -104,8 +110,25 @@ class ProjectConfig(BaseModel):
 
     street_network: StreetNetworkConfig = StreetNetworkConfig()
     """How the routable street network is built from OSM (travel-mode profile,
-    topology tuning, reader). Replaces the former ``sources.network_overrides``.
-    Omitted = walking defaults (identical to prior behaviour)."""
+    origin model, topology tuning, reader). Replaces the former
+    ``sources.network_overrides``. Omitted = walking defaults (identical to
+    prior behaviour)."""
+
+    sample_points: SamplePointsConfig = SamplePointsConfig()
+    """Origin sampling along the network (``interval_m``, ``clip_to_grid_cells``).
+    Replaces ``sources.sample_points_overrides``."""
+
+    accessibility: AccessibilityConfig = AccessibilityConfig()
+    """Accessibility routing radius, density buffer, and scoring formula.
+    Replaces ``sources.accessibility_overrides``."""
+
+    poi: PoiConfig = PoiConfig()
+    """Per-project POI (destination) taxonomy overlays. Replaces
+    ``sources.poi_overrides``."""
+
+    open_space: OpenSpaceConfig = OpenSpaceConfig()
+    """Per-project public-open-space taxonomy/cascade. Replaces
+    ``sources.open_space_overrides``."""
 
     documentation: ProjectDocumentation = ProjectDocumentation()
 

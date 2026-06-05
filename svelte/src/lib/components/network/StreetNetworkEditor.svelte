@@ -57,8 +57,8 @@
 			<p class="text-xs text-muted-foreground">
 				Where accessibility is measured from. <strong>Street sample points</strong> places origins
 				along the network every 30&nbsp;m (Liu et al. 2022). <strong>Grid centroids</strong> places one
-				origin at each population grid-cell centre (r5py / Conveyal style). Both feed the same
-				indicators — only the origin placement differs.
+				origin at each population grid-cell centre (r5py / Conveyal style). Both feed the same indicators
+				— only the origin placement differs.
 			</p>
 		</div>
 

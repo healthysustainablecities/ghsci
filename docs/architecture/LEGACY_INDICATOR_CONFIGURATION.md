@@ -622,18 +622,18 @@ location.
 
 | Legacy key (live) | v2 equivalent |
 |---|---|
-| `settings.project.study_buffer = 1600` | `ProjectSources.network_overrides.region_buffer_m = 1600.0` |
+| `settings.project.study_buffer = 1600` | `ProjectConfig.region_buffer_m = 1600.0` |
 | `settings.project.units = 'm'` | implicit (v2 stores EPSG:4326, projects per-op) |
 | `settings.network_analysis.pedestrian` | `NetworkLoaderParams.overpass_walk_filter` (when `pbf_reader="overpass"`) |
-| `settings.network_analysis.neighbourhood_distance = 1000` | `ProjectSources.accessibility_overrides.density_buffer_m = 1000.0` |
-| `settings.network_analysis.accessibility_distance = 500` (legacy: both pandana search radius AND binary threshold) | `ProjectSources.accessibility_overrides.accessibility_distance_m = 500.0` (search radius). Binary 500 m threshold lives inside each Family-1 indicator kernel as `threshold_m=500.0`. |
-| `settings.sample_points.point_sampling_interval = 30` | `ProjectSources.sample_points_overrides.interval_m = 30.0` |
+| `settings.network_analysis.neighbourhood_distance = 1000` | `accessibility.density_buffer_m = 1000.0` |
+| `settings.network_analysis.accessibility_distance = 500` (legacy: both pandana search radius AND binary threshold) | `accessibility.accessibility_distance_m = 500.0` (search radius). Binary 500 m threshold lives inside each Family-1 indicator kernel as `threshold_m=500.0`. |
+| `settings.sample_points.point_sampling_interval = 30` | `sample_points.interval_m = 30.0` |
 | `crs.srid = 5635` | `ProjectConfig.metric_crs.id = "EPSG:5635"` |
 | `study_region_boundary.urban_intersection = true` | `region.kind="file"` pointed at the GHS-UCDB urban-centre polygon with a `where` filter (the urban polygon IS the region) |
 | `population.pop_min_threshold = 1` | `RasterGridLoaderParams.min_value_threshold = 1.0` |
 | `population.raster_band = 1` | `RasterGridLoaderParams.band = 1` |
 | `population.raster_nodata = -200` | `RasterGridLoaderParams.nodata = -200.0` |
-| `network.intersection_tolerance = 12` (for `intersections_*` PostGIS table; routing graph stays un-consolidated because `rebuild_graph=False`) | `NetworkLoaderParams.intersection_tolerance_m = 12.0` + `ProjectSources.accessibility_overrides.intersection_count_tolerance_m = 12.0` (set both to the same value for parity) |
+| `network.intersection_tolerance = 12` (for `intersections_*` PostGIS table; routing graph stays un-consolidated because `rebuild_graph=False`) | `NetworkLoaderParams.intersection_tolerance_m = 12.0` + `accessibility.intersection_count_tolerance_m = 12.0` (set both to the same value for parity) |
 | `network.osmnx_retain_all = false` | `NetworkLoaderParams.retain_all = False` |
 | `network.buffered_region = true` | implied by `NetworkLoaderParams.region_buffer_m = 1600.0` |
 | `network.connection_threshold = None` | `NetworkLoaderParams.connection_threshold = None` |
@@ -644,8 +644,8 @@ location.
 | `indicators.output.sample_point_variables` / `neighbourhood_variables` rename pairing | v2 Family-4 indicator kernels read sp_* observations and emit `local_*` / `pct_access_500m_*` results; mapping lives in `indicators/builtins/grid_aggregations.py` |
 | `indicators.output.neighbourhood_variables` / `city_variables` rename pairing | v2 Family-5 indicator kernels; mapping in `indicators/builtins/city_aggregations.py` |
 | `indicators.sample_point_analyses.*.formula` (`max`, `sum`, `sum_of_z_scores`) | v2 Family-3 kernels in `indicators/builtins/composites.py` and `composites_legacy.py` |
-| Aggregation method choice (legacy: `mean()` per groupby) | `ProjectSources.accessibility_overrides.density_formula = "unique_cell_mean"` for Family-2 density (v2 default `"network_buffer_sum"` differs) |
-| Sample-point clipping (legacy: implicit via `pop_est<1` delete + buffered_urban_study_region) | `ProjectSources.sample_points_overrides.clip_to_grid_cells = True` |
+| Aggregation method choice (legacy: `mean()` per groupby) | `accessibility.density_formula = "unique_cell_mean"` for Family-2 density (v2 default `"network_buffer_sum"` differs) |
+| Sample-point clipping (legacy: implicit via `pop_est<1` delete + buffered_urban_study_region) | `sample_points.clip_to_grid_cells = True` |
 | `setup_sp.binary_access_score(threshold=500)` | Hard-coded `threshold_m=500.0` inside each Family-1 indicator kernel |
 
 ### Keys with **no v2 counterpart** because legacy doesn't consume them at runtime
