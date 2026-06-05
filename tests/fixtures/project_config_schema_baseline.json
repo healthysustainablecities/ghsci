@@ -959,19 +959,6 @@
       },
       "description": "Per-project POI (destination) taxonomy overlays. Replaces\n``sources.poi_overrides``."
     },
-    "policy_review_path": {
-      "anyOf": [
-        {
-          "format": "path",
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Policy Review Path"
-    },
     "region": {
       "discriminator": {
         "mapping": {
@@ -1041,18 +1028,6 @@
       "minimum": 1900,
       "title": "Target Year",
       "type": "integer"
-    },
-    "timezone": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Timezone"
     }
   },
   "required": [

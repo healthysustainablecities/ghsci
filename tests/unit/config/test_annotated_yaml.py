@@ -151,3 +151,17 @@ def test_partial_draft_annotates_only_present_keys() -> None:
     }
     out = project_config_to_annotated_yaml(partial)
     assert yaml.safe_load(out) == partial
+
+
+@pytest.mark.unit
+def test_every_top_level_config_field_has_a_yaml_comment() -> None:
+    """Every top-level ``ProjectConfig`` field must have a YAML comment, so a
+    newly-added field forces a documentation decision instead of silently
+    shipping uncommented (the catalog is hand-maintained against a growing
+    model). Sub-field comments stay optional — only the top level is required."""
+    top_level_commented = {key.split(".")[0] for key in CONFIG_YAML_COMMENTS}
+    missing = set(ProjectConfig.model_fields) - top_level_commented
+    assert not missing, (
+        f"top-level ProjectConfig fields without a YAML comment: {sorted(missing)}. "
+        "Add an entry to ghsci.settings.yaml_comments.CONFIG_YAML_COMMENTS."
+    )

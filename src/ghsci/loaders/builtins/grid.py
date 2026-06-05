@@ -2,6 +2,13 @@
 ``grid_cell`` features and writes containment relationships in one
 atomic batch.
 
+**Status — a non-default alternative.** The v1 default population/grid path
+is ``RasterGridLoader`` (cells = raster pixels), which the resolver wires into
+every apply. ``GridLoader`` (synthetic tessellation, ``integration_role=
+"grid_cells"``) is registered and fully tested but is **not** wired into the
+default apply chain — it is retained for legacy vector-grid parity and
+non-raster grid use, selectable explicitly. See ``orchestration/resolver.py``.
+
 Per ``docs/architecture/05_DATA_PIPELINE.md`` "CuratedWriteBatch with
 relationships": grid cells AND their ``spatial_containment``
 relationships to the parent region land in a single

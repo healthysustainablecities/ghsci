@@ -19,12 +19,12 @@ from typing import TYPE_CHECKING, Any
 from ghsci.settings import (
     CountryReference,
     CRSReference,
-    DatasetMetadata,
     ProjectConfig,
     ProjectSources,
     RegionFromBounds,
     SourceSelection,
 )
+from ghsci.settings.metadata import OSM_DATASET_METADATA
 
 if TYPE_CHECKING:  # pragma: no cover
     # Forward-declared imports — these modules ship in later milestones.
@@ -43,14 +43,9 @@ if TYPE_CHECKING:  # pragma: no cover
 # ---------------------------------------------------------------------------
 
 # OSM provenance is fixed and universal; preset-less sources must carry metadata
-# (``SourceSelection`` validator), so the factory always attaches this constant —
-# the same values the UI default and the resolver fallback use.
-OSM_TEST_METADATA = DatasetMetadata(
-    title="OpenStreetMap",
-    attribution="© OpenStreetMap contributors",
-    license="ODbL",
-    citations=["OpenStreetMap"],
-)
+# (``SourceSelection`` validator), so the factory always attaches the canonical
+# constant — the same one the resolver fallback uses (and the UI mirrors).
+OSM_TEST_METADATA = OSM_DATASET_METADATA
 
 
 def make_osm_source(**overrides: Any) -> SourceSelection:
