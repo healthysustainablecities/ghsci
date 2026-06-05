@@ -52,6 +52,9 @@ export interface paths {
          * Get Draft
          * @description The project's current draft config, or 404 when there is no
          *     draft yet (the web store treats 404 as "hydrate from defaults").
+         *
+         *     YAML rendering is served by the stateless ``POST /api/v1/config/annotate``
+         *     (which renders the *current* client config, not the persisted draft).
          */
         get: operations["get_draft_api_v1_projects__project_id__draft_get"];
         /**
@@ -420,6 +423,52 @@ export interface paths {
          * @description Stateless validation. JSON or YAML in, JSON or YAML out per ``Accept``.
          */
         post: operations["validate_config_api_v1_config_validate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/config/annotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Annotate Config
+         * @description Render a (possibly partial) config to readable, commented YAML — the
+         *     "edit / download config as YAML" surface. Stateless and permissive (no
+         *     completeness validation; the draft is partial). Comments come from the single
+         *     ``CONFIG_YAML_COMMENTS`` catalog, with a blank line before each section.
+         */
+        post: operations["annotate_config_api_v1_config_annotate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/config/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Config Schema
+         * @description The generated JSON Schema (2020-12) for ``ProjectConfig`` — the single UI
+         *     contract for the YAML editor (validation/autocomplete) and future
+         *     schema-driven forms. Generated from the typed model, never hand-authored
+         *     (per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached.
+         */
+        get: operations["config_schema_api_v1_config_schema_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1535,6 +1584,46 @@ export interface operations {
         };
     };
     validate_config_api_v1_config_validate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    annotate_config_api_v1_config_annotate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    config_schema_api_v1_config_schema_get: {
         parameters: {
             query?: never;
             header?: never;

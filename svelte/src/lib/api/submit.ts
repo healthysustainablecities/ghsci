@@ -3,22 +3,39 @@
 export function problemMessage(error: unknown, fallback = 'Request failed.'): string {
 	if (error && typeof error === 'object') {
 		const e = error as Record<string, unknown>;
-		if (typeof e.detail === 'string' && e.detail) return e.detail;
 
-		// request_validation_failed carries context.errors: [{ loc, msg, type }]
+		// Prefer field-level validation errors over the generic detail: a
+		// request_validation_failed carries context.errors: [{ loc, msg, type }],
+		// which tells the user WHICH fields to fix — whereas its detail is the
+		// useless "The request body did not validate against the expected schema."
 		const ctx = e.context as Record<string, unknown> | undefined;
-		const errs = ctx?.errors;
-		if (Array.isArray(errs) && errs.length) {
-			return errs
-				.map((x) => {
-					const item = x as { loc?: unknown[]; msg?: string };
-					const loc = Array.isArray(item.loc) ? item.loc.join('.') : '';
-					return loc ? `${loc}: ${item.msg}` : (item.msg ?? '');
-				})
-				.filter(Boolean)
-				.join('; ');
-		}
+		const fields = fieldErrorMessage(ctx?.errors);
+		if (fields) return fields;
+
+		if (typeof e.detail === 'string' && e.detail) return e.detail;
 		if (typeof e.title === 'string' && e.title) return e.title;
 	}
 	return fallback;
+}
+
+/** Turn Pydantic's `context.errors` ([{ loc, msg }]) into a deduped,
+ *  human-readable list of what to fix (e.g. "region is required; metric_crs is
+ *  required"), or `null` when there are none. */
+function fieldErrorMessage(errs: unknown): string | null {
+	if (!Array.isArray(errs) || errs.length === 0) return null;
+	const seen = new Set<string>();
+	const lines: string[] = [];
+	for (const x of errs) {
+		const item = x as { loc?: unknown[]; msg?: string };
+		// Drop the leading "body" segment Pydantic prepends; join the rest as a
+		// dotted field path (e.g. ["body","sources","osm"] → "sources.osm").
+		const loc = Array.isArray(item.loc) ? item.loc.filter((s) => s !== 'body').join('.') : '';
+		const msg = item.msg ?? '';
+		const line = !loc ? msg : msg === 'Field required' ? `${loc} is required` : `${loc}: ${msg}`;
+		if (line && !seen.has(line)) {
+			seen.add(line);
+			lines.push(line);
+		}
+	}
+	return lines.length ? lines.join('; ') : null;
 }

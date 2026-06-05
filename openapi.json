@@ -122,7 +122,7 @@
           "projects"
         ],
         "summary": "Get Draft",
-        "description": "The project's current draft config, or 404 when there is no\ndraft yet (the web store treats 404 as \"hydrate from defaults\").",
+        "description": "The project's current draft config, or 404 when there is no\ndraft yet (the web store treats 404 as \"hydrate from defaults\").\n\nYAML rendering is served by the stateless ``POST /api/v1/config/annotate``\n(which renders the *current* client config, not the persisted draft).",
         "operationId": "get_draft_api_v1_projects__project_id__draft_get",
         "parameters": [
           {
@@ -882,6 +882,46 @@
         "summary": "Validate Config",
         "description": "Stateless validation. JSON or YAML in, JSON or YAML out per ``Accept``.",
         "operationId": "validate_config_api_v1_config_validate_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/config/annotate": {
+      "post": {
+        "tags": [
+          "config"
+        ],
+        "summary": "Annotate Config",
+        "description": "Render a (possibly partial) config to readable, commented YAML \u2014 the\n\"edit / download config as YAML\" surface. Stateless and permissive (no\ncompleteness validation; the draft is partial). Comments come from the single\n``CONFIG_YAML_COMMENTS`` catalog, with a blank line before each section.",
+        "operationId": "annotate_config_api_v1_config_annotate_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/config/schema": {
+      "get": {
+        "tags": [
+          "config"
+        ],
+        "summary": "Config Schema",
+        "description": "The generated JSON Schema (2020-12) for ``ProjectConfig`` \u2014 the single UI\ncontract for the YAML editor (validation/autocomplete) and future\nschema-driven forms. Generated from the typed model, never hand-authored\n(per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached.",
+        "operationId": "config_schema_api_v1_config_schema_get",
         "responses": {
           "200": {
             "description": "Successful Response",
