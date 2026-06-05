@@ -23,6 +23,7 @@ from ghsci.catalog.resolution import (
     resolve_project_sources_json,
 )
 from ghsci.settings import ProjectConfig
+from ghsci.storage.errors import codename_conflict
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
@@ -57,6 +58,17 @@ class DuckdbProjectConfigRepository:
             owner_id=row[4],
         )
 
+    def _codename_taken_by_other(self, codename: str, project_id: ProjectId) -> bool:
+        """True when a DIFFERENT project already holds ``codename`` (the UNIQUE
+        column). The single audit point for codename-collision decisions."""
+        return (
+            self._con.execute(
+                "SELECT 1 FROM projects WHERE codename = ? AND id <> ?",
+                [codename, str(project_id)],
+            ).fetchone()
+            is not None
+        )
+
     def _free_codename(self, codename: str, project_id: ProjectId) -> str:
         """First codename no OTHER project holds: ``codename`` itself, else
         ``{codename}-2``, ``{codename}-3``, …. Keeps the permissive draft
@@ -66,13 +78,7 @@ class DuckdbProjectConfigRepository:
         authoritatively at apply."""
         candidate = codename
         suffix = 2
-        while (
-            self._con.execute(
-                "SELECT 1 FROM projects WHERE codename = ? AND id <> ?",
-                [candidate, str(project_id)],
-            ).fetchone()
-            is not None
-        ):
+        while self._codename_taken_by_other(candidate, project_id):
             candidate = f"{codename}-{suffix}"
             suffix += 1
         return candidate
@@ -94,6 +100,13 @@ class DuckdbProjectConfigRepository:
         existing = self._get_project_record(project_id)
         now = datetime.now(UTC)
         if existing is None:
+            # Apply is the COMMITTED path: a codename is a meaningful, immutable
+            # identity here (unlike the permissive draft, which uniquifies). A
+            # collision with another project is a typed 409, not a raw DuckDB
+            # UNIQUE 500 — and inside ``open_apply_atomic`` the raise rolls back
+            # the whole apply (no orphan project/snapshot/run).
+            if self._codename_taken_by_other(config.codename, project_id):
+                raise codename_conflict(config.codename)
             self._con.execute(
                 "INSERT INTO projects (id, codename, name, created_at) "
                 "VALUES (?, ?, ?, ?)",
@@ -116,6 +129,10 @@ class DuckdbProjectConfigRepository:
         # are immutable post-creation in v1.
         if existing.codename == config.codename and existing.name == config.name:
             return existing
+        if config.codename != existing.codename and self._codename_taken_by_other(
+            config.codename, project_id
+        ):
+            raise codename_conflict(config.codename)
         self._con.execute(
             "UPDATE projects SET codename = ?, name = ? WHERE id = ?",
             [config.codename, config.name, str(project_id)],

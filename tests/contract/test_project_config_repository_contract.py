@@ -20,6 +20,7 @@ from ghsci.settings import (
     ProjectConfig,
     RegionFromPlace,
 )
+from ghsci.storage.errors import PreconditionFailedError
 from ghsci.storage.interfaces.project_config import (
     UnknownProjectError,
     UnknownSnapshotError,
@@ -249,6 +250,26 @@ def test_save_draft_uniquifies_default_codename_on_insert(repo: Any) -> None:
         "untitled-project-2",
         "untitled-project-3",
     }
+
+
+@pytest.mark.contract
+def test_save_intent_rejects_duplicate_codename(repo: Any) -> None:
+    """``save_intent`` is the COMMITTED (apply) path, where codename is a
+    meaningful identity. A new project whose codename another project already
+    holds is a typed 409 (``PreconditionFailedError``) — not a raw DuckDB
+    UNIQUE 500 and not a silent overwrite. (Contrast ``save_draft`` above, which
+    uniquifies for the permissive authoring path.) Inside ``open_apply_atomic``
+    the raise rolls back the whole apply, so no orphan project is created."""
+    p1, p2 = uuid4(), uuid4()
+    repo.save_intent(p1, _config(codename="shared"))
+
+    with pytest.raises(PreconditionFailedError):
+        repo.save_intent(p2, _config(codename="shared"))
+
+    # p1 is untouched; p2 was never created.
+    assert repo.get_project(p1).codename == "shared"
+    with pytest.raises(UnknownProjectError):
+        repo.get_project(p2)
 
 
 @pytest.mark.contract

@@ -15,6 +15,7 @@ from ghsci.catalog.resolution import (
     resolve_project_sources_json,
 )
 from ghsci.settings import ProjectConfig
+from ghsci.storage.errors import codename_conflict
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
@@ -41,6 +42,11 @@ class InMemoryProjectConfigRepository:
     ) -> ProjectRecord:
         existing = self._projects.get(project_id)
         if existing is None:
+            # Apply is the COMMITTED path: a codename collision with another
+            # project is a typed 409 (mirrors the DuckDB UNIQUE constraint),
+            # not a silent overwrite. The draft path uniquifies instead.
+            if self._codename_taken_by_other(config.codename, project_id):
+                raise codename_conflict(config.codename)
             record = ProjectRecord(
                 id=project_id,
                 codename=config.codename,
@@ -48,6 +54,10 @@ class InMemoryProjectConfigRepository:
                 created_at=datetime.now(UTC),
             )
         else:
+            if config.codename != existing.codename and self._codename_taken_by_other(
+                config.codename, project_id
+            ):
+                raise codename_conflict(config.codename)
             record = existing.model_copy(
                 update={"codename": config.codename, "name": config.name}
             )
@@ -98,6 +108,15 @@ class InMemoryProjectConfigRepository:
 
     def list_projects(self) -> list[ProjectRecord]:
         return sorted(self._projects.values(), key=lambda r: r.created_at, reverse=True)
+
+    def _codename_taken_by_other(self, codename: str, project_id: ProjectId) -> bool:
+        """True when a DIFFERENT project already holds ``codename``. Mirrors the
+        DuckDB adapter's UNIQUE-column check — the single audit point for
+        codename-collision decisions."""
+        return any(
+            pid != project_id and rec.codename == codename
+            for pid, rec in self._projects.items()
+        )
 
     def _free_codename(self, codename: str, project_id: ProjectId) -> str:
         """First codename no OTHER project holds: ``codename`` itself, else

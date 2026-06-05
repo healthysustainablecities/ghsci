@@ -35,6 +35,7 @@ from ghsci.api.errors import (
     not_found_handler,
     payload_too_large_handler,
     region_resolution_handler,
+    storage_error_handler,
     unhandled_exception_handler,
     unknown_project_handler,
     unknown_snapshot_handler,
@@ -70,7 +71,7 @@ from ghsci.orchestration import (
 )
 from ghsci.settings.deployment import CorsSettings, DeploymentConfig
 from ghsci.settings.serialization import YamlParseError
-from ghsci.storage.errors import NotFoundError
+from ghsci.storage.errors import NotFoundError, StorageError
 from ghsci.storage.interfaces.project_config import (
     UnknownProjectError,
     UnknownSnapshotError,
@@ -217,6 +218,11 @@ def create_app(
     app.add_exception_handler(IdempotencyError, idempotency_error_handler)
     app.add_exception_handler(YamlParseError, yaml_parse_error_handler)
     app.add_exception_handler(JsonParseError, json_parse_error_handler)
+    # Safety net: any typed StorageError subclass without a specific handler
+    # above (PreconditionFailed/CycleDetected/DuplicateRun/…) keeps its own
+    # status/code instead of collapsing to the 500 catch-all. Registered last
+    # among the typed handlers; the specific ones still win by MRO.
+    app.add_exception_handler(StorageError, storage_error_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
     app.include_router(projects_router)
