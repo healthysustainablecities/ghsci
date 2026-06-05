@@ -91,11 +91,12 @@ The user-facing project definition. Everything the analyst chooses lives here.
 | `codename` | `str` | required | Lowercase machine slug; validated against `^[a-z][a-z0-9-]*[a-z0-9]$\|^[a-z]$`. Must start with a letter, contain only `[a-z0-9-]`, end with letter or digit. Used in file paths (`data/projects/<codename>/project.duckdb`), URL routes (`/projects/<codename>`), and as the partition key in the global DB. **Immutable after first apply.** |
 | `description` | `str \| None` | `None` | Optional long-form narrative. Surfaces in reports' methodology section. |
 | `region` | `RegionDefinition` | required | Discriminated union — see §2.2. Defines the analysis polygon. |
-| `metric_crs` | `CRSReference` | required | Operator-declared operation CRS for workflows that need projected coordinates (§2.3). v2 raster-native indicators compute areas via `pyproj.Geod` directly on EPSG:4326, so `metric_crs` is **not** used in the indicator math and is **not** used to interpret source files. Retained for: (1) legacy `GridLoader` vector mode, (2) report rendering, (3) operator-suggested CRSes per country. |
+| `metric_crs` | `CRSReference` | required | Operator-declared **projected (metric)** operation CRS (§2.3). Used as the street network's `target_crs` (graph projection + consolidation tolerances in metres) and the region-buffer CRS — so apply **rejects a geographic CRS** (e.g. EPSG:4326) via `pyproj.CRS(...).is_projected`. v2 raster-native indicators compute areas via `pyproj.Geod` directly on EPSG:4326, so `metric_crs` is **not** used in the indicator math and is **not** used to interpret source files. Use a local UTM zone or EPSG:3857. |
 | `default_source_crs` | `CRSReference \| None` | `None` | Optional fallback CRS for source files that carry no embedded CRS metadata. Explicit source-level CRS wins, and embedded file metadata wins over both. This is not a project CRS. |
 | `target_year` | `int` (1900–2100) | required | Temporal scope. Used to: (a) suffix population observation `attribute_key` (`population_total_<year>`), (b) tag indicator runs in lineage, (c) drive `AccessibilityLoader.target_year` for density emission. |
 | `country` | `CountryReference` | required | ISO 3166-1 alpha-2 (§2.4). Reports use this to pull country-level baselines for relative scoring. |
 | `sources` | `ProjectSources` | required | Data source bindings — see §3.1. |
+| `street_network` | `StreetNetworkConfig` | `StreetNetworkConfig()` | How the routable street network is built from OSM (travel-mode profile, topology, reader) — see §2.6. Replaces the former `sources.network_overrides`. |
 | `documentation` | `ProjectDocumentation` | `ProjectDocumentation()` | Author and contact info — see §2.5. |
 | `policy_review_path` | `Path \| None` | `None` | Optional path to a policy-review markdown/PDF; surfaces verbatim in the project report. |
 | `timezone` | `str \| None` | `None` | IANA timezone (e.g. `"Europe/Madrid"`). Used for SSE timestamp rendering and report date formatting. Falls back to `DeploymentConfig.ui.default_timezone` when `None`. |
@@ -183,13 +184,38 @@ Author/contact metadata for reports.
 | `contact_position` | `str \| None` | `None` | Job title or institutional position. |
 | `project_url` | `AnyUrl \| None` | `None` | Project / organisation website URL. |
 
+### 2.6 `StreetNetworkConfig`
+
+`src/ghsci/settings/street_network.py`
+
+How the routable street network is built from OSM. A typed, first-class section
+(`extra="forbid"`) — these are settings *in* the process, not "overrides".
+Omitting it = walking defaults (identical to prior behaviour). The resolver maps
+this into `NetworkLoaderParams` (§5.4), supplying identity + `target_crs` itself.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `profile` | `Literal["walking","cycling","driving"]` | `"walking"` | Travel mode the network is built for — selects the OSM edge filter. One mode per apply; every indicator result_set is stamped with this as its `network_mode` (the travel-mode run dimension) so walk/bike/car results from separate applies coexist and compare. |
+| `simplify` | `bool` | `False` | Run `osmnx.simplify_graph` (collapse degree-2 chain nodes). |
+| `intersection_tolerance_m` | `PositiveFloat \| None` | `10.0` | `osmnx.consolidate_intersections` merge tolerance (metres). `None` skips consolidation. |
+| `retain_all` | `bool` | `False` | `False` keeps only the largest weakly-connected component; `True` keeps every island. |
+| `connection_threshold` | `PositiveInt \| None` | `None` | Drop weakly-connected components below this node count. |
+| `reader` | `Literal["pyrosm","overpass"]` | `"pyrosm"` | `pyrosm` reads OsmLoader's offline PBF (reproducible); `overpass` queries the Overpass API (legacy v0 mode; needs internet). |
+| `overpass_date` | `str \| None` | `None` | ISO-8601 snapshot pin for the overpass reader. |
+| `edge_filter_overrides` | `list[str] \| None` | `None` | Advanced: override the profile's pyrosm highway-exclude list. |
+| `overpass_filter_override` | `str \| None` | `None` | Advanced: override the profile's Overpass-QL filter (overpass reader only). |
+
+The concrete mode-specific edge rules live in the declarative profile registry
+`ghsci.loaders.builtins.network_profiles.NETWORK_PROFILES` (walking / cycling /
+driving) — adding a mode is a one-line registry entry, with no loader change.
+
 ---
 
 ## 3. `ProjectSources` and `SourceSelection`
 
 ### 3.1 `ProjectSources`
 
-`src/ghsci/settings/sources.py:58-107`
+`src/ghsci/settings/sources.py:60-141`
 
 Container for all data sources a project consumes. Slots are typed by role
 (population, OSM, GTFS, etc.). The optional `*_overrides` dicts forward
@@ -199,12 +225,13 @@ first-class `SourceSelection`.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `population` | `SourceSelection` | required | Population raster source. Drives `RasterGridLoader`. Typically GHS-POP, WorldPop, or a national gridded census product. |
-| `osm` | `SourceSelection \| None` | `None` | OpenStreetMap source. Required for any indicator in Families 1–4 (anything that needs a pedestrian network or POIs). |
+| `osm` | `SourceSelection` | required | OpenStreetMap source. **Mandatory** (no default) — 44/45 indicators need a pedestrian network or POIs, so there is no population-only product mode; a config omitting `osm` is rejected at `ProjectConfig` construction. |
 | `gtfs` | `list[SourceSelection]` | `[]` | Zero or more GTFS feeds. When non-empty, `GtfsLoader` runs and PT-related indicators activate. |
 | `custom_data` | `list[SourceSelection]` | `[]` | Reserved for custom user-provided datasets (M11+). |
-| `network_overrides` | `dict[str, Any]` | `{}` | Pass-through to `NetworkLoaderParams`. The dict itself is typed `dict[str, Any]` so any key is accepted at *Pydantic* validation; keys are validated when the resolver forwards them to `NetworkLoaderParams.model_validate(...)`. See §5.4 for accepted keys. |
 | `sample_points_overrides` | `dict[str, Any]` | `{}` | Pass-through to `SamplePointLoaderParams`. Validated downstream by `SamplePointLoaderParams.model_validate(...)`. See §5.9. Most operationally important: `clip_to_grid_cells`, `interval_m`. |
 | `accessibility_overrides` | `dict[str, Any]` | `{}` | Pass-through to `AccessibilityLoaderParams`. Validated downstream by `AccessibilityLoaderParams.model_validate(...)`. See §5.7. Most operationally important: `density_formula`, `accessibility_distance_m`, `density_buffer_m`. |
+| `poi_overrides` | `dict[str, Any]` | `{}` | Pass-through to `PoiLoaderParams`. Validated downstream by `PoiLoaderParams.model_validate(...)`. See §5.8. The per-project seam for **redefining which POIs count** without editing packaged taxonomies: `layer2_overlay_path` (additive destination-category overlay), `who_destinations_path` (replace the base taxonomy), `id_presets_dir` (vendored iD presets for `select_preset`). Overlay files are fingerprinted, so a re-apply re-derives POIs on change. |
+| `open_space_overrides` | `dict[str, Any]` | `{}` | Pass-through to `OpenSpaceLoaderParams`. Validated downstream by `OpenSpaceLoaderParams.model_validate(...)`. See §5.10. The per-project seam for **redefining public open space**: `overlay_path` (per-kind/per-stage cascade overlay), `base_taxonomy` (`"v2"` default or `"legacy_v0"` for parity). The overlay is fingerprinted, so a re-apply re-derives open space on change. |
 
 > **Why `*_overrides` instead of full `SourceSelection`?** These loaders don't
 > ingest external data; they derive from upstream loaders' outputs. Treating
@@ -372,14 +399,14 @@ Defines the **project's analysis region** as one feature row of type `region`.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `kind` | `str` | `"bounds"` | `"bounds"`, `"file"`, `"place"`, `"wkt"`, or `"geojson"`. Selects which source field is required. |
-| `bbox` | `tuple[float,float,float,float] \| None` | `None` | `(lon_min, lat_min, lon_max, lat_max)` in `crs`. Required when `kind="bounds"`. |
-| `crs` | `str` | `"EPSG:4326"` | v1 stores all geometry as EPSG:4326. Non-4326 bbox rejected; file-based regions auto-reprojected. |
-| `region_file` | `ghsci.roi.FileSpec \| None` | `None` | Required when `kind="file"`. |
-| `region_place` | `ghsci.roi.PlaceSpec \| None` | `None` | Required when `kind="place"`. |
-| `region_wkt` | `ghsci.roi.WKTSpec \| None` | `None` | Required when `kind="wkt"`. Inline WKT with optional `crs`; defaults to EPSG:4326 and reprojects to storage CRS. |
-| `region_geojson` | `ghsci.roi.GeoJSONSpec \| None` | `None` | Required when `kind="geojson"`. GeoJSON geometry, Feature, or FeatureCollection interpreted as EPSG:4326 per RFC 7946. |
+| `bounds` | `ghsci.roi.BoundsSpec \| None` | `None` | Required when `kind="bounds"`. Carries `bbox` = `(lon_min, lat_min, lon_max, lat_max)` and `crs` (default/only `EPSG:4326`; non-4326 rejected). There is no top-level `bbox`/`crs` param. |
+| `file` | `ghsci.roi.FileSpec \| None` | `None` | Required when `kind="file"`. |
+| `place` | `ghsci.roi.PlaceSpec \| None` | `None` | Required when `kind="place"`. |
+| `wkt` | `ghsci.roi.WKTSpec \| None` | `None` | Required when `kind="wkt"`. Inline WKT with optional `crs`; defaults to EPSG:4326 and reprojects to storage CRS. |
+| `geojson` | `ghsci.roi.GeoJSONSpec \| None` | `None` | Required when `kind="geojson"`. GeoJSON geometry, Feature, or FeatureCollection interpreted as EPSG:4326 per RFC 7946. |
 | `feature_type_id` | `str` | required | Pre-registered `feature_type.id` for `region`. |
-| `source_record_ref` | `str` | `"project_region"` | Stable upstream key. v1 single-region projects keep the default. |
+| `region_buffer_m` | `float` | `0.0` | Edge-effect-mitigation buffer (metres) for **data acquisition**. `0` emits only the analysis `project_region`; `> 0` also emits a `project_region_buffered` feature that acquisition loaders (network / POI / open-space / sample-points) select via their `region_record_ref`. Legacy `study_buffer` ≈ `1600`. |
+| `buffer_crs` | `str \| None` | `None` | Metric CRS the buffer is computed in (the resolver passes the project `metric_crs`). `None` auto-picks the UTM zone from the region centroid. |
 
 **`ghsci.roi.FileSpec`**
 
@@ -446,23 +473,24 @@ Synthetic tessellation for non-raster grid cases (testing, custom analysis).
 
 `src/ghsci/loaders/builtins/network.py:141-334`
 
-Builds the pedestrian network as one `network` sentinel feature with edge
-geometries stored in `attributes_json`.
+Builds the routable network as one `network` sentinel feature with edge
+geometries stored in `attributes_json`. The loader's params are populated by the
+resolver from the typed `ProjectConfig.street_network` section (§2.6) — users
+configure `street_network`, not this model directly.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `feature_type_id` | `str` | required | `feature_type.id` for `network`. |
-| `region_record_ref` | `str` | `"project_region"` | Upstream region (bbox bounds the extraction). |
-| `network_type` | `str` | `"walking"` | pyrosm filter: `"walking"`, `"driving"`, `"cycling"`, `"walking+cycling"`, `"all"`. v1 pedestrian-centric → `"walking"`. |
+| `feature_type_id` | `str` | required | `feature_type.id` for `network` (resolver-owned). |
+| `region_record_ref` | `str` | `"project_region"` | Upstream region (bbox bounds the extraction; resolver-owned). |
+| `profile` | `Literal["walking","cycling","driving"]` | `"walking"` | Travel-mode profile; drives the OSM edge filter (resolved to pyrosm/osmnx network_type + filters via `network_profiles.NETWORK_PROFILES`). From `street_network.profile`. |
 | `pbf_reader` | `Literal["pyrosm","overpass"]` | `"pyrosm"` | `"pyrosm"`: offline reproducible from local PBF (recommended). `"overpass"`: legacy v0 path using Overpass API with `osmnx.graph_from_polygon`. |
-| `overpass_date` | `str \| None` | `None` | ISO-8601 snapshot timestamp; only used when `pbf_reader="overpass"`. Legacy Las Palmas: `"2023-02-21T00:00:00Z"`. |
-| `overpass_walk_filter` | `str \| None` | `None` | Custom Overpass-QL filter. `None` uses the Boeing & Higgs 2022 walk regex. |
-| `region_buffer_m` | `float \| None` | `None` | Buffer applied to the region polygon before fetching the network. Legacy v0: `1600.0`. Pair with `SamplePointLoaderParams.clip_to_grid_cells=True`. |
-| `network_walk_excludes` | `list[str] \| None` | `None` | Override pyrosm's default walking exclude list. |
+| `overpass_date` | `str \| None` | `None` | ISO-8601 snapshot timestamp; only used when `pbf_reader="overpass"`. |
+| `overpass_filter_override` | `str \| None` | `None` | Advanced: override the profile's Overpass-QL filter. `None` uses the profile default. |
+| `edge_filter_overrides` | `list[str] \| None` | `None` | Advanced: override the profile's pyrosm highway-exclude list. `None` uses the profile default. |
 | `retain_all` | `bool` | `False` | `False`: keep largest weakly-connected component (legacy default). `True`: keep every island. |
 | `intersection_tolerance_m` | `float \| None` | `10.0` | Pass to `osmnx.consolidate_intersections(tolerance)`. Set `None` to skip consolidation entirely. |
 | `connection_threshold` | `int \| None` | `None` | Drop weakly-connected components below this node count. |
-| `target_crs` | `str` | `"EPSG:3857"` | Metric CRS for `project_graph`. Override for high-latitude regions (use local UTM). |
+| `target_crs` | `str` | required (resolver-set) | Metric CRS for `project_graph` — set by the resolver from the project `metric_crs` (no baked-in default). |
 | `apply_osmnx_simplify` | `bool` | `False` | Run `osmnx.simplify_graph` before consolidate/project. Collapses degree-2 chain nodes. |
 
 ### 5.5 `OsmLoaderParams`
@@ -684,12 +712,6 @@ sources:
         time_window: "weekday_am_peak"
         threshold_class: "frequent_30"
 
-  network_overrides:
-    region_buffer_m: 1600.0
-    pbf_reader: "pyrosm"
-    intersection_tolerance_m: 10.0
-    target_crs: "EPSG:3857"
-
   sample_points_overrides:
     interval_m: 30.0
     grid_crs: "EPSG:4326"
@@ -704,6 +726,14 @@ sources:
     open_space_crs: "EPSG:4326"
     gtfs_crs: "EPSG:4326"
     grid_cells_crs: "EPSG:4326"
+
+# Top-level (sibling of `sources`) — how the street network is built.
+street_network:
+  profile: "walking"        # walking | cycling | driving
+  simplify: false
+  intersection_tolerance_m: 10.0
+  retain_all: false
+  reader: "pyrosm"
 ```
 
 The matching deployment env (`.env`):

@@ -9,34 +9,27 @@ from ghsci.settings import (
     CountryReference,
     CRSReference,
     ProjectConfig,
-    ProjectSources,
     RegionFromFile,
     RegionFromGeoJSON,
     RegionFromPlace,
     RegionFromWKT,
-    SourceSelection,
 )
 from ghsci.settings.serialization import (
     YamlParseError,
     project_config_from_yaml,
     project_config_to_yaml,
 )
+from ghsci.testing import make_population_source, make_project_config
 
 
 def _config() -> ProjectConfig:
-    return ProjectConfig(
+    return make_project_config(
         name="Sydney",
         codename="sydney",
         region=RegionFromPlace(query="Sydney"),
         metric_crs=CRSReference(id="EPSG:7856"),
-        target_year=2024,
         country=CountryReference(code="AU"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-            ),
-        ),
+        population=make_population_source(preset="ghs_pop_2023a", params={}),
     )
 
 

@@ -1,10 +1,18 @@
 # Loader configuration reference
 
-Single-page reference for every loader's configurable knobs, the
+Single-page reference for the loaders' configurable knobs, the
 **modern v2 default** vs **legacy v0 reproduction** recipes, and the
 trade-offs each knob expresses. Generated and maintained alongside
 the M10.6.4 parity work; if a loader gains a new knob, document it
 here.
+
+> **Per-loader normative specs.** This page focuses on the parity-sensitive
+> ingestion loaders (Region, RasterGrid, Grid, Network) and their modern-vs-legacy
+> recipes. The **complete, normative parameter contract for every builtin loader**
+> — including OSM, POI, OpenSpace, SamplePoint, GTFS, and Accessibility — lives in
+> [`specs/loaders/<integration_role>.md`](specs/loaders/) (kept in sync with code by
+> `tests/unit/test_loader_spec_parity.py`). Per-project override knobs for the
+> derived loaders are summarized in "Per-project override knobs" below.
 
 ## Why two recipes per loader?
 
@@ -34,51 +42,64 @@ Defines the project's study region polygon.
 | Knob | Type | Default | Modern recipe | Legacy recipe |
 |---|---|---|---|---|
 | `kind` | str | `"bounds"` | `"bounds"` | `"file"` |
-| `bbox` | tuple[4] \| None | `None` | a tight bbox over study area | `None` (use file) |
-| **`region_file`** | `RegionFromFileSpec \| None` | `None` | `None` | set to municipal-boundary polygon file |
+| `bounds` | `ghsci.roi.BoundsSpec \| None` | `None` | a tight `bbox` over study area | `None` (use file) |
+| **`file`** | `ghsci.roi.FileSpec \| None` | `None` | `None` | set to municipal-boundary polygon file |
+| `place` | `ghsci.roi.PlaceSpec \| None` | `None` | optional place-name boundary | `None` |
+| `wkt` | `ghsci.roi.WKTSpec \| None` | `None` | optional inline WKT polygon | `None` |
+| `geojson` | `ghsci.roi.GeoJSONSpec \| None` | `None` | optional inline GeoJSON polygon | `None` |
 | `crs` | str | `"EPSG:4326"` | `"EPSG:4326"` | `"EPSG:4326"` (auto-reprojected for files) |
 | `feature_type_id` | str | required | the registered region feature type | same |
 | `source_record_ref` | str | `"project_region"` | `"project_region"` | `"project_region"` |
-| **`urban_clip`** | `UrbanClipSpec \| None` | `None` | `None` | set to the GHS UCDB polygon |
 
-### Two alternative ways to define the base region
+### Alternative ways to define the base region
 
-`kind="bounds"` and `kind="file"` are **independent alternatives**. They aren't supposed to give the same numerical result; you pick one based on whether your input is a rectangle (bbox) or an actual polygon (e.g., a municipal boundary). Pick the alternative that matches your input data.
+`kind="bounds"`, `kind="file"`, `kind="place"`, `kind="wkt"`, and
+`kind="geojson"` are **independent alternatives**. They aren't supposed to
+give the same numerical result; you pick one based on whether your input is a
+rectangle, a vector file, a geocodable place name, or inline geometry.
 
 Validator enforces:
-- `kind="bounds"` requires `bbox`, rejects `region_file`
-- `kind="file"` requires `region_file`, rejects `bbox`
+- `kind="bounds"` requires `bounds` (which carries `bbox` + `crs`)
+- `kind="file"` requires `file`
+- `kind="place"` requires `place`
+- `kind="wkt"` requires `wkt`
+- `kind="geojson"` requires `geojson`
 
-### `RegionFromFileSpec` fields
+Each kind rejects the other source fields.
+
+### `ghsci.roi.FileSpec` fields
 
 ```python
-RegionFromFileSpec(
-    polygon_path="/path/to/municipal_boundary.geojson",
+FileSpec(
+    path="/path/to/municipal_boundary.geojson",
     layer=None,                                # optional, multi-layer files
     where='name == "Las Palmas"',              # optional pandas .query()
+    source_crs="EPSG:4326",                    # used only for CRS-less files
 )
 ```
 
-Same shape as `UrbanClipSpec`. Auto-reprojects non-4326 inputs to EPSG:4326. The base region polygon flows into the same downstream pipeline regardless of whether it came from a bbox or a file.
+Auto-reprojects non-4326 inputs to EPSG:4326. Embedded file CRS metadata wins;
+`source_crs` is only a fallback for files with no CRS metadata. The base region
+polygon flows into the same downstream pipeline regardless of whether it came
+from a bbox or a file.
 
-### `UrbanClipSpec` fields
+### Legacy urban-intersection recipe
+
+Legacy v0's `urban_intersection: true` (clip the study region to a GHS-UCDB
+urban centre) is reproduced **without a separate clip step**: point
+`kind="file"` at the urban-centre polygon with a `where` filter — the urban
+polygon IS the region.
 
 ```python
-UrbanClipSpec(
-    polygon_path="/path/to/urban_centres.gpkg",
-    layer=None,                                    # optional, for multi-layer files
-    where='UC_NM_MN.str.contains("Las Palmas")',   # optional pandas .query()
+FileSpec(
+    path="/path/to/urban_centres.gpkg",
+    where='UC_NM_MN.str.contains("Las Palmas")',
 )
 ```
 
-Reproduces legacy v0's `urban_intersection: true` YAML flag. The
-study region becomes `bbox ∩ urban_polygon`. Without it, projects
-include rural periphery not in the legacy reference. Polygon files
-are auto-reprojected to EPSG:4326 if needed.
-
-**Las Palmas measured impact**: without clip the v2 region pop
-reaches ~401k; with clip it drops to a comparable order of magnitude
-to legacy 333k (region-level) / 315k (grid-level).
+**Las Palmas measured impact**: the municipal boundary gives ~401k; the
+urban-centre polygon gives ~333k (region-level) / ~315k (grid-level),
+matching the legacy reference.
 
 ---
 
@@ -127,7 +148,7 @@ Recipe: legacy GHS-POP (`pixel_inclusion="centroid"`, `round_value=True`, `min_v
 | Cells | 4,540 | 3,821 | +18.8% |
 | Pop sum | 351,879 | 315,122 | +11.7% |
 
-The +18.8% / +11.7% **isn't a RasterGridLoader bug**. v2 captures every populated raster pixel in the urban-clipped municipal region. Legacy applies an *additional* downstream filter — `urban_sample_point_count >= 1` — which drops cells that have population but no walkable-network coverage (gated communities, industrial zones, water-adjacent areas). Math check: legacy 315,122 + extras 36,757 = v2 351,879 exactly. The 719 extra cells are populated-but-unwalkable.
+The +18.8% / +11.7% **isn't a RasterGridLoader bug**. v2 captures every populated raster pixel in the urban-centre region. Legacy applies an *additional* downstream filter — `urban_sample_point_count >= 1` — which drops cells that have population but no walkable-network coverage (gated communities, industrial zones, water-adjacent areas). Math check: legacy 315,122 + extras 36,757 = v2 351,879 exactly. The 719 extra cells are populated-but-unwalkable.
 
 For exact legacy parity at this layer, a downstream "filter cells by sample-point coverage" step needs the OSM/network pipeline loaded. Independent concern from rasterizing pixels.
 
@@ -181,12 +202,18 @@ Reads the OSM PBF and builds a routable pedestrian graph.
 |---|---|---|---|---|
 | `feature_type_id` | str | required | network sentinel feature type | same |
 | `region_record_ref` | str | `"project_region"` | `"project_region"` | `"project_region"` |
-| `network_type` | str | `"walking"` | `"walking"` | `"walking"` |
+| `profile` | `"walking"`/`"cycling"`/`"driving"` | `"walking"` | `"walking"` | `"walking"` |
 | `retain_all` | bool | `False` (largest comp) | `False` | `False` |
 | `intersection_tolerance_m` | float \| None | `10.0` | `12.0` (legacy YAML) | `None` (skip after simplify) |
 | `connection_threshold` | int \| None | `None` | `None` | `None` |
-| `target_crs` | str | `"EPSG:3857"` | local UTM if available | `"EPSG:3857"` |
-| **`apply_osmnx_simplify`** | bool | `False` | `False` | `True` |
+| `target_crs` | str | resolver-set from `metric_crs` | local UTM if available | `EPSG:3857` (set project `metric_crs`) |
+| **`apply_osmnx_simplify`** (config: `simplify`) | bool | `False` | `False` | `True` |
+
+> Configured via the typed top-level **`street_network`** section (profile,
+> simplify, intersection_tolerance_m, retain_all, connection_threshold, reader),
+> not a `network_overrides` dict. The `feature_type_id` / `region_record_ref` /
+> `target_crs` rows are resolver-owned. The profile's concrete edge filters come
+> from `network_profiles.NETWORK_PROFILES`.
 
 ### Pipeline order
 
@@ -218,6 +245,33 @@ reader behind a future `pbf_reader` knob (deferred).
   Substantially more adapter code than pyrosm; tracked as a
   future `pbf_reader` option if feature-id parity becomes
   required.
+
+---
+
+## Per-project override knobs
+
+The derived loaders (which don't ingest external data, but derive from upstream
+loaders) expose their knobs through `*_overrides` dicts on `ProjectSources`
+rather than full `SourceSelection` slots. The resolver forwards each dict into
+the matching loader's `params_by_role`, after stripping resolver-owned keys
+(`feature_type_id`, `region_record_ref`, `source_record_ref_prefix`). Keys are
+validated downstream by the loader's own Pydantic params model.
+
+| Config field | Forwards to | Most-used keys |
+|---|---|---|
+| `street_network` (typed top-level section, **not** an override dict) | `NetworkLoaderParams` | `profile`, `simplify`, `retain_all`, `intersection_tolerance_m` |
+| `sample_points_overrides` | `SamplePointLoaderParams` | `interval_m`, `clip_to_grid_cells` |
+| `poi_overrides` | `PoiLoaderParams` | `layer2_overlay_path` (additive destination overlay), `who_destinations_path`, `id_presets_dir` |
+| `open_space_overrides` | `OpenSpaceLoaderParams` | `overlay_path` (per-kind/per-stage cascade overlay), `base_taxonomy` (`"v2"` / `"legacy_v0"`) |
+| `accessibility_overrides` | `AccessibilityLoaderParams` | `density_formula`, `accessibility_distance_m`, `density_buffer_m` |
+
+`poi_overrides` and `open_space_overrides` are the **per-project seam for
+redefining which POIs / what public open space count** without editing packaged
+taxonomies or code: point them at a YAML overlay (declarative `MatchExpression`
+rules for POIs; per-stage cascade rules for open space). Overlay files are
+fingerprinted (`source_fingerprint`), so a re-apply re-derives whenever the
+overlay changes. Full key lists are in the per-loader specs under
+[`specs/loaders/`](specs/loaders/).
 
 ---
 
@@ -288,10 +342,9 @@ pixel_inclusion = "intersect"
 
 Each indicator binds to whichever source matches its expectations.
 
-The same pattern applies to RegionLoader (with vs without
-urban_clip), GridLoader (legacy metric vs modern degree — for
-synthetic non-raster grids), and NetworkLoader (with vs without
-simplify).
+The same pattern applies to RegionLoader (bbox vs file region),
+GridLoader (legacy metric vs modern degree — for synthetic non-raster
+grids), and NetworkLoader (with vs without simplify).
 
 ---
 

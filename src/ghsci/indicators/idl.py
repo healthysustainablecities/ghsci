@@ -174,6 +174,10 @@ class IndicatorContext(BaseModel):
     code_version: str
     config_snapshot_id: ConfigSnapshotId
     scenario_id: ScenarioId | None = None
+    network_mode: str | None = None
+    """Travel-mode run dimension (walking / cycling / driving) — the configured
+    street-network profile for this apply. Stamped on the result_set so
+    walk/bike/car results coexist; kernels are mode-blind by contract."""
     work_dir: Path
     artifacts_dir: Path
 

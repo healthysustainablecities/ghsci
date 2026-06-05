@@ -1,12 +1,11 @@
 """Tier 3 — SamplePointLoader end-to-end against project_backend.
 
-Exercises the full pickle-round-trip (NetworkLoader sentinel →
+Exercises the full GeoParquet round-trip (NetworkLoader sentinel →
 disk → SamplePointLoader load) and the closure walk
 ``region → grid_cell → sample_point`` on both backends."""
 
 from __future__ import annotations
 
-import pickle
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -168,10 +167,12 @@ def _make_network_upstream(backend: Any, tmp_path: Path) -> LoaderRunResult:
             "citations": ["x"],
         },
     )
+    from ghsci.loaders.builtins._network_io import write_network_parquet
+
     graph = _build_synthetic_graph()
-    artifact_path = tmp_path / "graph.pickle"
-    with artifact_path.open("wb") as fp:
-        pickle.dump(graph, fp)
+    nodes_path = tmp_path / "nodes.parquet"
+    edges_path = tmp_path / "edges.parquet"
+    write_network_parquet(graph, nodes_path, edges_path)
 
     [net_feature] = backend.feature.bulk_insert_features(
         [
@@ -185,8 +186,10 @@ def _make_network_upstream(backend: Any, tmp_path: Path) -> LoaderRunResult:
                 .upper(),
                 source_record_ref="network",
                 attributes_json={
-                    "artifact_path": str(artifact_path),
-                    "artifact_format": "pickle",
+                    "nodes_path": str(nodes_path),
+                    "edges_path": str(edges_path),
+                    "artifact_format": "geoparquet",
+                    "target_crs": graph.graph["crs"],
                     "n_nodes": graph.number_of_nodes(),
                     "n_edges": graph.number_of_edges(),
                 },

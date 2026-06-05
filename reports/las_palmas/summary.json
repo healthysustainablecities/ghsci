@@ -1,5 +1,5 @@
 {
-  "computed_at": "2026-05-10T21:39:31.646460+00:00",
+  "computed_at": "2026-05-13T06:33:48.678993+00:00",
   "input_raster": "/Users/rschifan/Desktop/projects/ghsci-example/global-indicators/process/data/population_grids/Example/GHS_POP_E2020_GLOBE_R2022A_54009_100_V1_0_R6_C17/GHS_POP_E2020_GLOBE_R2022A_54009_100_V1_0_R6_C17.tif",
   "region_geojson": "/Users/rschifan/Desktop/projects/ghsci-example/global-indicators/process/data/region_boundaries/Example/Las Palmas de Gran Canaria - Centro Nacional de Informaci\u00f3n Geogr\u00e1fica - WGS84 - EPSG4326.geojson",
   "urban_gpkg": "/Users/rschifan/Desktop/projects/ghsci-example/global-indicators/process/data/urban_regions/Example/Las Palmas de Gran Canaria - GHS_STAT_UCDB2015MT_GLOBE_R2019A_V1_2.gpkg",
@@ -8,17 +8,294 @@
     "RegionLoader",
     "RasterGridLoader",
     "OsmLoader",
-    "NetworkLoader"
+    "NetworkLoader",
+    "SamplePointLoader",
+    "PoiLoader",
+    "OpenSpaceLoader",
+    "GtfsLoader",
+    "AccessibilityLoader"
   ],
+  "indicator_mode": "all",
   "indicator_slugs_scheduled": [
-    "population_per_sqkm"
+    "sp_local_nh_avg_intersection_density",
+    "local_nh_intersection_density",
+    "sp_local_nh_avg_pop_density",
+    "local_nh_population_density",
+    "sp_access_fresh_food_market_score",
+    "sp_access_convenience_score",
+    "sp_access_pt_osm_any_score",
+    "sp_access_pt_gtfs_any_score",
+    "sp_access_pt_any_score",
+    "sp_access_public_open_space_any_score",
+    "sp_daily_living_score",
+    "sp_walkability_index",
+    "local_walkability",
+    "sp_access_fresh_food_market_score__legacy",
+    "sp_access_convenience_score__legacy",
+    "sp_access_pt_osm_any_score__legacy",
+    "sp_access_pt_gtfs_any_score__legacy",
+    "sp_access_pt_any_score__legacy",
+    "sp_daily_living_score__legacy",
+    "sp_walkability_index__legacy",
+    "local_walkability__legacy",
+    "pct_access_500m_convenience_score",
+    "pct_access_500m_convenience_score__legacy",
+    "pct_access_500m_fresh_food_market_score",
+    "pct_access_500m_fresh_food_market_score__legacy",
+    "pct_access_500m_pt_any_score",
+    "pct_access_500m_pt_any_score__legacy",
+    "pct_access_500m_public_open_space_any_score",
+    "sp_access_public_open_space_any_score__legacy",
+    "pct_access_500m_public_open_space_any_score__legacy",
+    "pop_nh_intersection_density",
+    "pop_nh_pop_density",
+    "pop_pct_access_500m_fresh_food_market_score",
+    "pop_pct_access_500m_fresh_food_market_score__legacy",
+    "pop_pct_access_500m_pt_any_score",
+    "pop_pct_access_500m_pt_any_score__legacy",
+    "pop_walkability",
+    "pop_walkability__legacy",
+    "population_per_sqkm",
+    "sp_access_pt_gtfs_freq_20_score",
+    "sp_access_pt_gtfs_freq_20_score__legacy",
+    "sp_access_pt_gtfs_freq_30_score",
+    "sp_access_pt_gtfs_freq_30_score__legacy",
+    "sp_access_public_open_space_large_score",
+    "sp_access_public_open_space_large_score__legacy"
+  ],
+  "indicator_results": [
+    {
+      "slug": "sp_local_nh_avg_intersection_density",
+      "rows": 48806,
+      "elapsed_s": 1.066943
+    },
+    {
+      "slug": "local_nh_intersection_density",
+      "rows": 4408,
+      "elapsed_s": 0.072696
+    },
+    {
+      "slug": "sp_local_nh_avg_pop_density",
+      "rows": 48806,
+      "elapsed_s": 1.378406
+    },
+    {
+      "slug": "local_nh_population_density",
+      "rows": 4408,
+      "elapsed_s": 0.073603
+    },
+    {
+      "slug": "sp_access_fresh_food_market_score",
+      "rows": 37838,
+      "elapsed_s": 0.708863
+    },
+    {
+      "slug": "sp_access_convenience_score",
+      "rows": 40365,
+      "elapsed_s": 0.758805
+    },
+    {
+      "slug": "sp_access_pt_osm_any_score",
+      "rows": 46745,
+      "elapsed_s": 0.912574
+    },
+    {
+      "slug": "sp_access_pt_gtfs_any_score",
+      "rows": 43467,
+      "elapsed_s": 0.859885
+    },
+    {
+      "slug": "sp_access_pt_any_score",
+      "rows": 42762,
+      "elapsed_s": 0.932092
+    },
+    {
+      "slug": "sp_access_public_open_space_any_score",
+      "rows": 44949,
+      "elapsed_s": 0.982763
+    },
+    {
+      "slug": "sp_daily_living_score",
+      "rows": 35764,
+      "elapsed_s": 0.914874
+    },
+    {
+      "slug": "sp_walkability_index",
+      "rows": 35764,
+      "elapsed_s": 0.827347
+    },
+    {
+      "slug": "local_walkability",
+      "rows": 2747,
+      "elapsed_s": 0.049046
+    },
+    {
+      "slug": "sp_access_fresh_food_market_score__legacy",
+      "rows": 48806,
+      "elapsed_s": 0.991925
+    },
+    {
+      "slug": "sp_access_convenience_score__legacy",
+      "rows": 48806,
+      "elapsed_s": 0.982881
+    },
+    {
+      "slug": "sp_access_pt_osm_any_score__legacy",
+      "rows": 48806,
+      "elapsed_s": 1.075249
+    },
+    {
+      "slug": "sp_access_pt_gtfs_any_score__legacy",
+      "rows": 48806,
+      "elapsed_s": 1.023251
+    },
+    {
+      "slug": "sp_access_pt_any_score__legacy",
+      "rows": 48806,
+      "elapsed_s": 1.834482
+    },
+    {
+      "slug": "sp_daily_living_score__legacy",
+      "rows": 48806,
+      "elapsed_s": 2.26303
+    },
+    {
+      "slug": "sp_walkability_index__legacy",
+      "rows": 48806,
+      "elapsed_s": 1.372388
+    },
+    {
+      "slug": "local_walkability__legacy",
+      "rows": 4408,
+      "elapsed_s": 1.130751
+    },
+    {
+      "slug": "pct_access_500m_convenience_score",
+      "rows": 3378,
+      "elapsed_s": 0.057461
+    },
+    {
+      "slug": "pct_access_500m_convenience_score__legacy",
+      "rows": 4408,
+      "elapsed_s": 1.066055
+    },
+    {
+      "slug": "pct_access_500m_fresh_food_market_score",
+      "rows": 2955,
+      "elapsed_s": 0.053285
+    },
+    {
+      "slug": "pct_access_500m_fresh_food_market_score__legacy",
+      "rows": 4408,
+      "elapsed_s": 1.070297
+    },
+    {
+      "slug": "pct_access_500m_pt_any_score",
+      "rows": 3617,
+      "elapsed_s": 0.060953
+    },
+    {
+      "slug": "pct_access_500m_pt_any_score__legacy",
+      "rows": 4408,
+      "elapsed_s": 1.200136
+    },
+    {
+      "slug": "pct_access_500m_public_open_space_any_score",
+      "rows": 3865,
+      "elapsed_s": 0.071352
+    },
+    {
+      "slug": "sp_access_public_open_space_any_score__legacy",
+      "rows": 48806,
+      "elapsed_s": 1.128542
+    },
+    {
+      "slug": "pct_access_500m_public_open_space_any_score__legacy",
+      "rows": 4408,
+      "elapsed_s": 1.277691
+    },
+    {
+      "slug": "pop_nh_intersection_density",
+      "rows": 1,
+      "elapsed_s": 0.008819
+    },
+    {
+      "slug": "pop_nh_pop_density",
+      "rows": 1,
+      "elapsed_s": 0.008136
+    },
+    {
+      "slug": "pop_pct_access_500m_fresh_food_market_score",
+      "rows": 1,
+      "elapsed_s": 0.00778
+    },
+    {
+      "slug": "pop_pct_access_500m_fresh_food_market_score__legacy",
+      "rows": 1,
+      "elapsed_s": 0.00708
+    },
+    {
+      "slug": "pop_pct_access_500m_pt_any_score",
+      "rows": 1,
+      "elapsed_s": 0.007397
+    },
+    {
+      "slug": "pop_pct_access_500m_pt_any_score__legacy",
+      "rows": 1,
+      "elapsed_s": 0.008497
+    },
+    {
+      "slug": "pop_walkability",
+      "rows": 1,
+      "elapsed_s": 0.007961
+    },
+    {
+      "slug": "pop_walkability__legacy",
+      "rows": 1,
+      "elapsed_s": 0.007296
+    },
+    {
+      "slug": "population_per_sqkm",
+      "rows": 5168,
+      "elapsed_s": 0.168424
+    },
+    {
+      "slug": "sp_access_pt_gtfs_freq_20_score",
+      "rows": 42387,
+      "elapsed_s": 0.945882
+    },
+    {
+      "slug": "sp_access_pt_gtfs_freq_20_score__legacy",
+      "rows": 48806,
+      "elapsed_s": 0.982525
+    },
+    {
+      "slug": "sp_access_pt_gtfs_freq_30_score",
+      "rows": 43456,
+      "elapsed_s": 0.773218
+    },
+    {
+      "slug": "sp_access_pt_gtfs_freq_30_score__legacy",
+      "rows": 48806,
+      "elapsed_s": 1.05737
+    },
+    {
+      "slug": "sp_access_public_open_space_large_score",
+      "rows": 30879,
+      "elapsed_s": 0.613057
+    },
+    {
+      "slug": "sp_access_public_open_space_large_score__legacy",
+      "rows": 48806,
+      "elapsed_s": 0.904224
+    }
   ],
   "results": {
     "region_features": 1,
-    "grid_cell_features": 4540,
+    "grid_cell_features": 5168,
     "network_sentinel_features": 1,
-    "population_observations": 4540,
-    "population_total": 351879
+    "population_observations": 5168,
+    "population_total": 354493
   },
   "legacy_reference": {
     "region_population_estimate": 333051,
@@ -26,18 +303,62 @@
   },
   "comparison": {
     "v2_vs_legacy_region": {
-      "delta": 18828,
-      "delta_pct": 5.65318825044813
+      "delta": 21442,
+      "delta_pct": 6.438053030917187
     },
     "v2_vs_legacy_grid": {
-      "delta": 36757,
-      "delta_pct": 11.664371259385254
+      "delta": 39371,
+      "delta_pct": 12.493891254815596
     }
   },
   "honest_scope": {
     "indicators_computed": [
-      "population_per_sqkm"
+      "sp_local_nh_avg_intersection_density",
+      "local_nh_intersection_density",
+      "sp_local_nh_avg_pop_density",
+      "local_nh_population_density",
+      "sp_access_fresh_food_market_score",
+      "sp_access_convenience_score",
+      "sp_access_pt_osm_any_score",
+      "sp_access_pt_gtfs_any_score",
+      "sp_access_pt_any_score",
+      "sp_access_public_open_space_any_score",
+      "sp_daily_living_score",
+      "sp_walkability_index",
+      "local_walkability",
+      "sp_access_fresh_food_market_score__legacy",
+      "sp_access_convenience_score__legacy",
+      "sp_access_pt_osm_any_score__legacy",
+      "sp_access_pt_gtfs_any_score__legacy",
+      "sp_access_pt_any_score__legacy",
+      "sp_daily_living_score__legacy",
+      "sp_walkability_index__legacy",
+      "local_walkability__legacy",
+      "pct_access_500m_convenience_score",
+      "pct_access_500m_convenience_score__legacy",
+      "pct_access_500m_fresh_food_market_score",
+      "pct_access_500m_fresh_food_market_score__legacy",
+      "pct_access_500m_pt_any_score",
+      "pct_access_500m_pt_any_score__legacy",
+      "pct_access_500m_public_open_space_any_score",
+      "sp_access_public_open_space_any_score__legacy",
+      "pct_access_500m_public_open_space_any_score__legacy",
+      "pop_nh_intersection_density",
+      "pop_nh_pop_density",
+      "pop_pct_access_500m_fresh_food_market_score",
+      "pop_pct_access_500m_fresh_food_market_score__legacy",
+      "pop_pct_access_500m_pt_any_score",
+      "pop_pct_access_500m_pt_any_score__legacy",
+      "pop_walkability",
+      "pop_walkability__legacy",
+      "population_per_sqkm",
+      "sp_access_pt_gtfs_freq_20_score",
+      "sp_access_pt_gtfs_freq_20_score__legacy",
+      "sp_access_pt_gtfs_freq_30_score",
+      "sp_access_pt_gtfs_freq_30_score__legacy",
+      "sp_access_public_open_space_large_score",
+      "sp_access_public_open_space_large_score__legacy"
     ],
-    "indicators_NOT_computed": "44 of 45 indicators (Family 1, 3, 4, 5) require [NetworkLoader, OsmLoader, GtfsLoader, AccessibilityLoader, SamplePointLoader] chains. The resolver default chain [RegionLoader, RasterGridLoader] only schedules population_per_sqkm. Wiring the full DAG end-to-end against Las Palmas is M11+ scope."
+    "indicators_NOT_computed": "After M10.7.1 the chain runs RegionLoader -> RasterGridLoader -> OsmLoader -> NetworkLoader and produces the routable network sentinel. Family-2 intersection-density indicators don't auto-schedule yet because they need SamplePointLoader + AccessibilityLoader (M10.7.2). Family 1 / 3 / 4 / 5 follow in slices .2 - .5."
   }
 }

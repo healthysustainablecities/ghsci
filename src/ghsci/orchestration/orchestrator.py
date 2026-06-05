@@ -85,6 +85,7 @@ class Orchestrator:
         sources: dict[str, DataSourceId],
         params_by_role: dict[str, dict[str, Any]] | None = None,
         scenario_id: ScenarioId | None = None,
+        network_mode: str | None = None,
         created_by: str = "api",
         trace_context: str | None = None,
         event_bus: OrchestrationEventBus | None = None,
@@ -117,6 +118,7 @@ class Orchestrator:
         self._sources = sources
         self._params_by_role = params_by_role or {}
         self._scenario_id = scenario_id
+        self._network_mode = network_mode
         self._created_by = created_by
         self._trace_context = trace_context
         self._plan: ApplyDagPlan | None = None
@@ -458,6 +460,7 @@ class Orchestrator:
                     slug,
                     task_id=tid,
                     scenario_id=self._scenario_id,
+                    network_mode=self._network_mode,
                 )
                 self._complete(tid, "succeeded", indicator_result_set_id=rs.id)
             except Exception as exc:

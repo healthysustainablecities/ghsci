@@ -30,6 +30,7 @@ class IndicatorResultSetRow(BaseModel):
     indicator_slug: str
     task_id: TaskId
     scenario_id: ScenarioId | None = None
+    network_mode: str | None = None
     source_ingestion_run_id: IngestionRunId | None = None
     config_snapshot_id: ConfigSnapshotId
     parameters_hash: str
@@ -97,6 +98,7 @@ class IndicatorResultRepository(Protocol):
         parameters_json: dict[str, Any],
         input_fingerprint: str,
         code_version: str,
+        network_mode: str | None = None,
         source_ingestion_run_id: IngestionRunId | None = None,
         lineage_json: dict[str, Any] | None = None,
     ) -> IndicatorResultSetRow:
@@ -104,7 +106,9 @@ class IndicatorResultRepository(Protocol):
 
         Raises ``DuplicateRunError`` if a ``running`` or ``succeeded``
         row already exists for
-        ``(indicator_slug, input_fingerprint, scenario_id)``.
+        ``(indicator_slug, input_fingerprint, scenario_id, network_mode)``.
+        ``network_mode`` is the travel-mode run dimension (mirrors
+        ``scenario_id``) — walk/bike/car results coexist under it.
         """
 
     def write_indicator_results(
@@ -140,6 +144,7 @@ class IndicatorResultRepository(Protocol):
         indicator_slug: str,
         input_fingerprint: str,
         scenario_id: ScenarioId | None,
+        network_mode: str | None = None,
     ) -> IndicatorResultSetRow | None:
         """Returns the active ``running``/``succeeded`` row, if any."""
 
@@ -148,14 +153,16 @@ class IndicatorResultRepository(Protocol):
         *,
         indicator_slug: str,
         scenario_id: ScenarioId | None,
+        network_mode: str | None = None,
     ) -> IndicatorResultSetRow | None:
         """Most-recently-completed ``succeeded`` result_set for
-        ``(indicator_slug, scenario_id)``, by ``completed_at`` desc.
+        ``(indicator_slug, scenario_id, network_mode)``, by ``completed_at``
+        desc.
 
-        Used by ``IndicatorResultInput`` resolution in the worker:
-        composite indicators read the *current* upstream output for the
-        same scenario. Returns ``None`` if no successful result_set
-        exists yet — the caller then knows the upstream has not run.
+        Used by ``IndicatorResultInput`` resolution in the worker: composite /
+        aggregation indicators read the *current* upstream output for the same
+        scenario **and travel mode**. Returns ``None`` if no successful
+        result_set exists yet — the caller then knows the upstream has not run.
         """
 
     def list_results(

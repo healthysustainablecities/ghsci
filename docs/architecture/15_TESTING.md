@@ -40,7 +40,7 @@ Each tier has a clear cost/benefit and a clear bug class it catches. Higher tier
 
 **Conventions:**
 
-- Fixtures live alongside the kernel: `tests/api/indicators/test_<slug>.py` and `tests/api/loaders/test_<provider>_<role>.py`.
+- Kernel/loader tests live under `tests/unit/` (e.g. `tests/unit/test_indicator_kernels.py`, `tests/unit/test_indicator_decorators_*.py`, `tests/unit/test_<role>_loader.py`), with the decorator tier in `tests/decorator/`.
 - A small shared `IndicatorTestKit` / `LoaderTestKit` provides: - Builders: `make_features(feature_type, n=...)`, `make_observations(attribute_key, n=...)`, `make_indicator_result_set(...)`. - Assertions: `assert_result_rows(rows, expected, tolerance=...)`, `assert_fingerprint_deterministic(kernel_fn, inputs, params)`, `assert_value_type_conformance(rows, declared_value_type)`.
 - Tests must run **without a DuckDB file**, **without network**, and **in under 100ms each**.
 
@@ -170,7 +170,7 @@ The intent is honest: the project's engineering capacity is finite; mandating si
 
 ## Cross-references
 
-- `08_INDICATOR_AUTHORING.md` — kernel test placement (`tests/api/indicators/`).
+- `08_INDICATOR_AUTHORING.md` — kernel test placement (`tests/unit/`).
 - `05_DATA_PIPELINE.md` — `ExpectationSet` Pydantic models that feed Tier 6.
 - `03_STORAGE_ABSTRACTION.md` — port contracts that Tier 3 verifies.
 - `12_ORCHESTRATION.md` — apply lifecycle that Tier 5 exercises.

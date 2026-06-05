@@ -8,13 +8,14 @@ The catalog is the v1 reference set carried over from the legacy GHSCI methodolo
 
 ## Catalog at a glance
 
-25 indicators across six rosters (5 families + 1 grid-cell direct sub-roster):
+26 indicators across seven rosters (5 families + 2 grid-cell sub-rosters):
 
 | # | Family | Count | `result_grain` | Reads from |
 |---|---|---|---|---|
 | 1 | Direct sample-point access scores | 8 | `sample_point` | observations precomputed by `AccessibilityLoader` / `GtfsLoader` |
 | 2 | Local-neighbourhood densities | 2 | `sample_point` | observations precomputed by `AccessibilityLoader` |
-| 2-gc | Grid-cell direct densities | 2 | `grid_cell` | observations on the grid_cell directly (`RasterGridLoader` per-pixel population observations, `AccessibilityLoader`-derived intersection counts) — pass-through, no aggregation |
+| 2-gc | Grid-cell composite densities | 2 | `grid_cell` | per-grid-cell mean of the sample-point density counterpart (`computation_kind="composite"`, `grouped_by="grid_cell"`) |
+| 2-gc-d | Grid-cell direct population density | 1 | `grid_cell` | `RasterGridLoader` per-pixel population observations, read directly (`computation_kind="direct"`, pass-through, no aggregation) — `population_per_sqkm`, the population vertical slice ([`19_POPULATION_VERTICAL_SLICE.md`](19_POPULATION_VERTICAL_SLICE.md)) |
 | 3 | Composite sample-point scores | 3 | `sample_point` | other indicators' results (`computation_kind="composite"`) |
 | 4 | Grid-cell aggregations | 5 | `grid_cell` | sample-point indicator results via `grouped_by="grid_cell"` (direct parent relationship) |
 | 5 | City-grain aggregations | 5 | `region` | grid-cell indicator results via `grouped_by="region"` (direct parent — `grid_cell.parent_type_slug='region'`) |
@@ -91,12 +92,25 @@ These exist so Family 5.3 + 5.4 (`pop_nh_pop_density`,
 `IndicatorResultInput` and inherit fingerprint reuse.
 
 Note on the v1.0 catalog: an earlier draft framed Family 2-gc as
-"pass-through of grid-cell observations" against keys
-(`population_per_sqkm`, `intersection_density_per_sqkm`) that no
-loader actually emits. v1.1 realigned them to the
-sample-point-aggregation shape — matches v0's actual behavior
-and closes the schedulability gap the resolver feasibility filter
-exposed.
+"pass-through of grid-cell observations". v1.1 realigned **these two**
+(`local_nh_*`) to the sample-point-aggregation (`computation_kind="composite"`)
+shape — matches v0's actual behavior and closes the schedulability gap the
+resolver feasibility filter exposed. The genuinely direct grid-cell density,
+`population_per_sqkm`, ships as its own sub-roster (Family 2-gc-d below): it
+*is* a pass-through over `RasterGridLoader` population observations.
+
+## Family 2-gc-d — Grid-cell direct population density (1)
+
+`computation_kind="direct"`, `result_grain="grid_cell"`. Read straight off the
+grid cell's own population observation — no aggregation. The population vertical
+slice's headline indicator and the first end-to-end indicator (resolved by the
+minimal `[RegionLoader, RasterGridLoader]` chain; see
+[`19_POPULATION_VERTICAL_SLICE.md`](19_POPULATION_VERTICAL_SLICE.md)). The only
+modern grid-cell indicator with `computation_kind="direct"`.
+
+| # | Slug | `value_type` | Reads from |
+|---|---|---|---|
+| 2-gc-d.1 | `population_per_sqkm` | `numeric` (people/km²) | `RasterGridLoader` per-pixel population observations on the grid cell (direct, pass-through) |
 
 ## Family 3 — Composite sample-point scores (3)
 

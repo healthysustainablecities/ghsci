@@ -151,6 +151,7 @@ class IndicatorWorker:
         *,
         task_id: TaskId | None = None,
         scenario_id: ScenarioId | None = None,
+        network_mode: str | None = None,
         parameters_json: dict[str, Any] | None = None,
     ) -> Any:
         """Run a single indicator end-to-end. Returns the
@@ -174,21 +175,24 @@ class IndicatorWorker:
             if hasattr(params, "model_dump")
             else dict(params)
         )
-        resolved_inputs = self._resolve_inputs(spec, scenario_id=scenario_id)
+        resolved_inputs = self._resolve_inputs(
+            spec, scenario_id=scenario_id, network_mode=network_mode
+        )
         fingerprint = self._compute_fingerprint(
-            spec, params_json, resolved_inputs, scenario_id
+            spec, params_json, resolved_inputs, scenario_id, network_mode
         )
         params_hash = hashlib.sha256(
             json.dumps(params_json, sort_keys=True, default=str).encode("utf-8")
         ).hexdigest()
 
         # Duplicate-run guard: if a result_set exists for this
-        # (slug, fingerprint, scenario_id), reuse it instead of
+        # (slug, fingerprint, scenario_id, network_mode), reuse it instead of
         # re-running the kernel.
         existing = self._backend.indicator_result.find_active_result_set(
             indicator_slug=slug,
             input_fingerprint=fingerprint,
             scenario_id=scenario_id,
+            network_mode=network_mode,
         )
         if existing is not None:
             return existing
@@ -198,6 +202,7 @@ class IndicatorWorker:
             indicator_slug=slug,
             task_id=task_id or TaskId(uuid4()),
             scenario_id=scenario_id,
+            network_mode=network_mode,
             config_snapshot_id=self._config_snapshot_id,
             parameters_hash=params_hash,
             parameters_json=params_json,
@@ -206,7 +211,7 @@ class IndicatorWorker:
         )
 
         try:
-            ctx = self._build_context(spec, rs.id, scenario_id)
+            ctx = self._build_context(spec, rs.id, scenario_id, network_mode)
             kernel_inputs = {
                 alias: resolved.data for alias, resolved in resolved_inputs.items()
             }
@@ -251,7 +256,11 @@ class IndicatorWorker:
             ) from exc
 
     def _resolve_inputs(
-        self, spec: IndicatorSpec, *, scenario_id: ScenarioId | None
+        self,
+        spec: IndicatorSpec,
+        *,
+        scenario_id: ScenarioId | None,
+        network_mode: str | None = None,
     ) -> dict[str, _ResolvedInput]:
         """Resolve every declared input through the project backend's
         repository ports.
@@ -327,6 +336,7 @@ class IndicatorWorker:
                     self._backend.indicator_result.find_current_succeeded_result_set(
                         indicator_slug=input_obj.dependency_indicator_slug,
                         scenario_id=scenario_id,
+                        network_mode=network_mode,
                     )
                 )
                 if upstream_rs is None:
@@ -681,6 +691,7 @@ class IndicatorWorker:
         params: dict[str, Any],
         resolved_inputs: dict[str, _ResolvedInput],
         scenario_id: ScenarioId | None,
+        network_mode: str | None = None,
     ) -> str:
         """SHA-256 fingerprint per ``06_CANONICAL_DATA_MODEL.md``
         "input_fingerprint".
@@ -711,6 +722,12 @@ class IndicatorWorker:
             "slug": spec.slug,
             "version": spec.version,
             "scenario_id": str(scenario_id) if scenario_id else None,
+            # Travel mode is a run dimension: a network-agnostic indicator
+            # (e.g. population_per_sqkm) has identical inputs across modes, so
+            # without this its fingerprint would collide and the second mode's
+            # apply would reuse the first mode's result_set. Folding mode in
+            # keeps each mode's results distinct (mirrors scenario_id).
+            "network_mode": network_mode,
             "params": params,
             "inputs": {},
         }
@@ -812,6 +829,7 @@ class IndicatorWorker:
         spec: IndicatorSpec,
         result_set_id: IndicatorResultSetId,
         scenario_id: ScenarioId | None,
+        network_mode: str | None = None,
     ) -> IndicatorContext:
         return IndicatorContext(
             project_id=self._project_id,
@@ -821,6 +839,7 @@ class IndicatorWorker:
             code_version=self._code_version,
             config_snapshot_id=self._config_snapshot_id,
             scenario_id=scenario_id,
+            network_mode=network_mode,
             work_dir=self._scratch_dir / spec.slug / "work",
             artifacts_dir=self._scratch_dir / spec.slug / "artifacts",
         )

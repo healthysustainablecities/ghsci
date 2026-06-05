@@ -17,6 +17,7 @@ from pydantic import AnyUrl, BaseModel, ConfigDict, EmailStr, Field, field_valid
 
 from ghsci.settings.region import RegionDefinition
 from ghsci.settings.sources import ProjectSources
+from ghsci.settings.street_network import StreetNetworkConfig
 
 _CODENAME_RE = re.compile(r"^[a-z][a-z0-9-]*[a-z0-9]$|^[a-z]$")
 
@@ -24,7 +25,7 @@ _CODENAME_RE = re.compile(r"^[a-z][a-z0-9-]*[a-z0-9]$|^[a-z]$")
 class CRSReference(BaseModel):
     """Reference into the app catalog's CRS lookup."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
     id: str = Field(description="Authority code, e.g. 'EPSG:5635'.")
 
@@ -39,7 +40,7 @@ class CRSReference(BaseModel):
 class CountryReference(BaseModel):
     """ISO 3166-1 alpha-2 reference into the app catalog's country lookup."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
     code: str = Field(min_length=2, max_length=2)
 
@@ -52,7 +53,7 @@ class CountryReference(BaseModel):
 
 
 class ProjectDocumentation(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
     authors: list[str] = []
     contact_name: str | None = None
@@ -64,7 +65,7 @@ class ProjectDocumentation(BaseModel):
 class ProjectConfig(BaseModel):
     """User intent for one project — Layer B per 04_CONFIGURATION_MANAGEMENT."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
     name: str = Field(min_length=1)
     codename: str
@@ -100,6 +101,11 @@ class ProjectConfig(BaseModel):
     country: CountryReference
 
     sources: ProjectSources
+
+    street_network: StreetNetworkConfig = StreetNetworkConfig()
+    """How the routable street network is built from OSM (travel-mode profile,
+    topology tuning, reader). Replaces the former ``sources.network_overrides``.
+    Omitted = walking defaults (identical to prior behaviour)."""
 
     documentation: ProjectDocumentation = ProjectDocumentation()
 

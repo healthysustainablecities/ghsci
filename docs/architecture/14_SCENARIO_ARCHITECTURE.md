@@ -87,12 +87,12 @@ The implementation may *optionally* materialize a scenario's resolved view into 
 ### Orchestration (in `12_ORCHESTRATION.md`)
 
 - `runs.scenario_id` is populated for scenario applies.
-- The orchestration API (`POST /api/v1/projects/{id}/apply`) accepts an optional `scenario_id` parameter that flows through every task in the resulting run.
+- The `Orchestrator` constructor accepts a `scenario_id` that flows through every task in the resulting run, and the repository overlay / input-fingerprint / compare layers are all real. **Status:** the apply API endpoint (`POST /api/v1/projects/{id}/apply`) does **not** yet expose a `scenario_id` (it hardcodes `scenario_id=None`), so scenario-tagged applies are reachable from the Orchestrator/repository layer but **not** through the documented HTTP endpoint — wiring it is a follow-up.
 - An apply against a scenario reuses successful baseline tasks via the duplicate-run guard *only when the underlying inputs do not change under the scenario*; otherwise the input fingerprint diverges and a fresh result_set is computed.
 
 ### Configuration (in `04_CONFIGURATION_MANAGEMENT.md`)
 
-- The project config snapshot's `scenarios` section is **active in v1**. Users declare scenarios in YAML or web forms; saved declarations create `catalog.scenario` rows and append the deltas to `curated.scenario_delta`. Applying a scenario triggers a scenario-tagged run.
+- **Status:** `ProjectConfig` has **no `scenarios` section yet** — config-driven scenario authoring (declaring scenarios in YAML/web forms that create `scenario` rows + `scenario_delta` deltas) is **planned, not active in v1**. Today scenarios + deltas are created through the `ScenarioRepository` ports directly; the underlying tables and repository are real.
 
 ## Tables (implemented in v1)
 
@@ -164,7 +164,7 @@ ObservationOverridePayload
   confidence                        float | None      = None     # in [0.0, 1.0]
 ```
 
-### `Scenario` — what `GET /api/v1/scenarios/{scenario_id}` returns
+### `Scenario` — the read model (`GET /api/v1/scenarios/{scenario_id}` is planned; not yet wired)
 
 ```text
 Scenario
@@ -214,7 +214,7 @@ The contract: **kernels read `inputs`. The worker decides whether `inputs` came 
 Comparison reads ship in v1 in their minimum form:
 
 - `serving.indicator_result_compare_v(baseline_set_id, scenario_set_id)` serving view — one row per `feature_id` with both values and a delta column.
-- API endpoint `GET /api/v1/indicators/{slug}/compare?baseline=...&scenario=...` generated from the same Pydantic models that drive the catalog API.
+- API endpoint `GET /api/v1/projects/{project_id}/indicators/compare?indicator_slug=...&scenario_id=...` (project-scoped; slug + scenario are query params; the view keys off `(scenario_id, indicator_slug)`), generated from the same Pydantic models that drive the catalog API.
 
 The data model's long-format shape (one row per feature, `scenario_id` first-class) makes comparison a mechanical join.
 
@@ -232,7 +232,7 @@ The questions previously listed as "open" are now resolved by the v1 implementat
 2. **Scenario chaining depth** → **chained, capped at 5**. The chain is walked via `parent_scenario_id` and produces an ordered ancestor list applied to baseline reads. Cycles rejected at write time.
 3. **Override semantics for observations** → **transparent**. Indicator kernels depending on an overridden observation see the override automatically when running under the scenario; the kernel is scenario-blind by contract.
 4. **Snapshot vs live scenario** → **immutable on first use**. A scenario referenced by any `indicator_result_set` cannot accept new deltas. Modifying creates a new scenario id; the old scenario remains for historical comparison.
-5. **Comparison API ergonomics** → **per-indicator** in v1 (`GET /api/v1/indicators/{slug}/compare?baseline=…&scenario=…`). Per-scenario aggregate endpoints (`GET /api/v1/scenarios/{a}/vs/{b}`) are v2 polish.
+5. **Comparison API ergonomics** → **per-indicator** in v1 (`GET /api/v1/projects/{project_id}/indicators/compare?indicator_slug=…&scenario_id=…`). Per-scenario aggregate endpoints (`GET /api/v1/scenarios/{a}/vs/{b}`) are v2 polish.
 
 ## What v1 must *not* do
 

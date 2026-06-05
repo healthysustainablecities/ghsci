@@ -269,6 +269,66 @@ class OsmLoader:
     """
 
     @classmethod
+    def resolve_runtime_params(
+        cls, params: dict[str, Any], upstreams: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Inject ``aoi_bbox`` from the resolved region geometry when the
+        operator did not supply one.
+
+        ``aoi_bbox`` drives BOTH Mode B auto-fetch (discovering the
+        smallest containing extract) and the standardize-time clip that
+        keeps the GeoParquet footprint bounded. For ``kind="bounds"`` the
+        bbox is known at plan time, but for ``place``/``file``/``wkt``/
+        ``geojson`` the region polygon is only resolved at run time by
+        RegionLoader — so we read it from the region upstream here, which
+        is the single source of truth for every kind (the resolver no
+        longer special-cases bounds). Operator-supplied ``aoi_bbox``
+        always wins; this is a no-op when one is set or when there is no
+        region upstream (then Mode B's fingerprint raises its own clear
+        error).
+        """
+        if params.get("aoi_bbox") is not None:
+            return params
+        region = upstreams.get("region")
+        if region is None:
+            return params
+        bbox = cls._region_aoi_bbox(region)
+        if bbox is None:
+            return params
+        return {**params, "aoi_bbox": bbox}
+
+    @staticmethod
+    def _region_aoi_bbox(
+        region_result: Any,
+    ) -> tuple[float, float, float, float] | None:
+        """``(min_lon, min_lat, max_lon, max_lat)`` of the resolved region.
+
+        Prefers the buffered acquisition region (emitted by RegionLoader
+        only when a buffer is configured) so the fetched/clipped OSM
+        covers the buffered network and edges aren't truncated; falls back
+        to the unbuffered analysis region. RegionLoader stores geometry in
+        EPSG:4326 (the v1 invariant), so the bounds are already lon/lat —
+        exactly what QuackOSM's extract resolver and ``geometry_filter``
+        expect."""
+        import shapely.wkb
+
+        from ghsci.loaders.builtins.region import (
+            REGION_BUFFERED_SOURCE_RECORD_REF,
+            REGION_SOURCE_RECORD_REF,
+        )
+
+        features = list(getattr(region_result.batch, "features", []) or [])
+        by_ref = {f.source_record_ref: f for f in features}
+        feat = by_ref.get(REGION_BUFFERED_SOURCE_RECORD_REF) or by_ref.get(
+            REGION_SOURCE_RECORD_REF
+        )
+        if feat is None:
+            return None
+        geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
+        minx, miny, maxx, maxy = geom.bounds
+        return (float(minx), float(miny), float(maxx), float(maxy))
+
+    @classmethod
     def source_fingerprint(cls, params: dict[str, Any]) -> str:
         """Return a SHA-256 fingerprint of the source PBF so the
         runner can fold content identity into the ingestion
@@ -519,6 +579,43 @@ class OsmLoader:
             shutil.rmtree(staging, ignore_errors=True)
             raise
 
+    @staticmethod
+    def _standardized_landing(
+        ctx: LoaderContext, raw: RawAsset, params: OsmLoaderParams
+    ) -> Path:
+        """Content-addressed durable directory for the Standardized parquet.
+
+        Keyed by everything that determines the parquet's bytes: the raw PBF
+        content hash, the tag filter, ``keep_all_tags``, and the AOI bbox.
+        Lives under the durable ``artifact_dir`` so it survives scratch
+        cleanup and is reusable across applies; falls back to the scratch
+        ``standardized_dir`` when no durable root is plumbed (legacy callers /
+        tests) — degrading to the pre-P2-C behaviour (re-parse each run)
+        rather than failing.
+        """
+        import json
+
+        key_material = json.dumps(
+            {
+                "raw_sha256": raw.content_sha256,
+                "tags_filter": params.tags_filter,
+                "keep_all_tags": params.keep_all_tags,
+                "aoi_bbox": list(params.aoi_bbox) if params.aoi_bbox else None,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        std_key = hashlib.sha256(key_material.encode("utf-8")).hexdigest()
+        # Under the durable root, namespace with a ``standardized`` segment
+        # (the root also holds raw/network artifacts); the scratch
+        # ``standardized_dir`` already *is* that zone, so don't double it.
+        base = (
+            ctx.artifact_dir / "standardized"
+            if ctx.artifact_dir is not None
+            else ctx.standardized_dir
+        )
+        return base / std_key[:16]
+
     def standardize(self, ctx: LoaderContext, raw: RawAsset) -> StandardizedAsset:
         """Convert the raw PBF to a Standardized GeoParquet via
         QuackOSM. Clips to the project AOI (from upstream
@@ -549,18 +646,42 @@ class OsmLoader:
         if params.aoi_bbox is not None:
             aoi_geom = shapely.geometry.box(*params.aoi_bbox)
 
-        ctx.standardized_dir.mkdir(parents=True, exist_ok=True)
-        result_path = ctx.standardized_dir / f"{raw.path.stem}.osm.parquet"
+        # Durable, content-addressed Standardized landing. The runner
+        # re-invokes the whole fetch→standardize→to_curated chain on every
+        # apply (the ``reused`` ingestion_run flag only governs status, not
+        # the data path), so without this the PBF would be re-parsed by
+        # QuackOSM on every re-apply — the "PBF tax". Keying the landing on
+        # everything that determines the parquet's bytes (raw sha + tag
+        # filter + AOI) lets a second apply *reuse* the prior parse, exactly
+        # as ``fetch_raw`` already reuses the downloaded PBF and
+        # ``NetworkLoader`` reuses its graph artifact (P1).
+        landing = self._standardized_landing(ctx, raw, params)
+        result_path = landing / "osm.parquet"
 
-        convert_pbf_to_parquet(
-            pbf_path=raw.path,
-            tags_filter=params.tags_filter,
-            geometry_filter=aoi_geom,
-            result_file_path=result_path,
-            keep_all_tags=params.keep_all_tags,
-            verbosity_mode="silent",
-            working_directory=ctx.work_dir / "quackosm",
-        )
+        if not result_path.exists():
+            # Stage to a fresh scratch path, then atomically promote the
+            # single parquet into the content dir. The reuse check is on
+            # ``result_path``, not ``landing``, so a crash after mkdir but
+            # before rename simply re-stages next run (no half-landed dir).
+            staging = ctx.work_dir / f".std_staging_{ctx.ingestion_run_id}"
+            shutil.rmtree(staging, ignore_errors=True)
+            staging.mkdir(parents=True, exist_ok=True)
+            staged_parquet = staging / "osm.parquet"
+            try:
+                convert_pbf_to_parquet(
+                    pbf_path=raw.path,
+                    tags_filter=params.tags_filter,
+                    geometry_filter=aoi_geom,
+                    result_file_path=staged_parquet,
+                    keep_all_tags=params.keep_all_tags,
+                    verbosity_mode="silent",
+                    working_directory=ctx.work_dir / "quackosm",
+                )
+                landing.mkdir(parents=True, exist_ok=True)
+                if not result_path.exists():
+                    staged_parquet.rename(result_path)
+            finally:
+                shutil.rmtree(staging, ignore_errors=True)
 
         # Read back the parquet briefly for metadata. We stick to
         # pyarrow rather than geopandas to keep the metadata

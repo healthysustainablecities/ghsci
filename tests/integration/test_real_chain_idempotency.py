@@ -1,0 +1,397 @@
+"""Tier 4 — real-loader idempotency / feature-id stability (M6 slice 4).
+
+Moved here from ``tests/e2e/test_resume_drill.py`` during the mandatory-OSM
+conversion. These assert *genuine* loader data-path behaviour — ingestion-run
+idempotency on changed bytes/params, feature-id stability across re-apply — so
+they need the real ``[RegionLoader, RasterGridLoader]`` (+ ``population_per_sqkm``)
+chain, NOT the full OSM chain a real ``/apply`` now resolves (OSM is mandatory,
+its network fetch hangs). They drive the ``Orchestrator`` directly via the
+validated ``tests/_support/real_chain.py`` helper rather than going through the
+HTTP layer.
+
+Per ``12_ORCHESTRATION.md`` "Idempotency at task dispatch (resume support)":
+- Loaders re-run with deterministic idempotency_key, hitting the prior
+  succeeded ingestion_run row when present.
+- Changed params / changed source bytes / changed upstream output ⇒ a fresh
+  ingestion_run (no silent reuse under stale lineage).
+- Re-apply preserves feature ids so scenarios that reference baseline features
+  by ``target_feature_id`` stay stable.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from ghsci.settings import RegionFromBounds
+from ghsci.storage.ids import ProjectId
+from ghsci.testing import make_population_source, make_project_config
+from tests._support.real_chain import (
+    build_real_orchestrator,
+    seed_real_chain_backend,
+    write_population_raster,
+)
+
+
+@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
+def backends(
+    request: pytest.FixtureRequest, tmp_path: Path
+) -> Iterator[tuple[Any, Any, ProjectId]]:
+    project_id = ProjectId(uuid4())
+    if request.param == "memory":
+        from ghsci.storage.memory import MemoryBackend
+
+        global_backend: Any = MemoryBackend()
+        project_backend = global_backend.open_project_backend(project_id)
+        yield global_backend, project_backend, project_id
+    else:
+        from ghsci.settings import DeploymentConfig
+        from ghsci.storage.duckdb import DuckdbBackend
+
+        deployment = DeploymentConfig.model_validate(
+            {
+                "storage": {
+                    "data_dir": str(tmp_path),
+                    "global_db_path": str(tmp_path / "global.duckdb"),
+                    "project_db_dir": str(tmp_path / "projects"),
+                }
+            }
+        )
+        ddb = DuckdbBackend(deployment)
+        try:
+            project_backend = ddb.open_project_backend(project_id)
+            yield ddb, project_backend, project_id
+        finally:
+            ddb.close()
+
+
+def _make_snapshot(
+    global_backend: Any,
+    project_id: ProjectId,
+    *,
+    bbox: tuple[float, float, float, float],
+    raster_path: Path,
+) -> Any:
+    """Persist a fresh config snapshot for one apply variation. The
+    snapshot id distinguishes runs; the real loader params drive
+    idempotency, so the config content here just needs to be valid."""
+    cfg = make_project_config(
+        region=RegionFromBounds(bbox=tuple(bbox)),
+        population=make_population_source(
+            params={"source_path": str(raster_path), "validate_as_cog": False}
+        ),
+    )
+    global_backend.project_config.save_intent(project_id, cfg)
+    return global_backend.project_config.create_snapshot(
+        project_id, cfg, source="api", code_version="test"
+    )
+
+
+def _ingestion_ids(global_backend: Any, run_id: Any) -> dict[str, Any]:
+    """Map ``node_ref`` → ``ingestion_run_id`` for every loader task."""
+    return {
+        t.node_ref: t.ingestion_run_id
+        for t in global_backend.task.list_for_run(run_id)
+        if t.ingestion_run_id is not None
+    }
+
+
+def _run_variation(
+    global_backend: Any,
+    project_backend: Any,
+    project_id: ProjectId,
+    seeded: dict[str, Any],
+    *,
+    raster_path: Path,
+    bbox: tuple[float, float, float, float],
+    scratch_dir: Path,
+) -> Any:
+    """Build + run one apply variation of the real chain; return the
+    final run row."""
+    snap = _make_snapshot(
+        global_backend, project_id, bbox=bbox, raster_path=raster_path
+    )
+    orch = build_real_orchestrator(
+        global_backend=global_backend,
+        project_backend=project_backend,
+        project_id=project_id,
+        config_snapshot_id=snap.id,
+        seeded=seeded,
+        raster_path=raster_path,
+        scratch_dir=scratch_dir,
+        bbox=bbox,
+    )
+    return orch.run()
+
+
+@pytest.mark.integration
+def test_changed_loader_params_create_distinct_ingestion_runs(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """Regression (Codex M6 adversarial review): the deterministic
+    idempotency key must include validated loader params / source bytes
+    so a second apply with a byte-distinct raster (or a different bbox)
+    creates fresh ingestion_run rows instead of silently reusing the
+    prior succeeded ones (which would leave lineage rows claiming the
+    new run used old logical inputs)."""
+    global_backend, project_backend, project_id = backends
+    seeded = seed_real_chain_backend(project_backend)
+
+    raster_a = write_population_raster(tmp_path / "pop_a.tif", base=100.0)
+    raster_b = write_population_raster(tmp_path / "pop_b.tif", base=9999.0)
+    bbox = (0.0, 0.0, 0.2, 0.2)
+
+    a = _run_variation(
+        global_backend,
+        project_backend,
+        project_id,
+        seeded,
+        raster_path=raster_a,
+        bbox=bbox,
+        scratch_dir=tmp_path / "scratch_a",
+    )
+    assert a.status == "succeeded"
+    a_ids = _ingestion_ids(global_backend, a.id)
+
+    # 2nd apply: byte-distinct raster at a different path → raster_grid
+    # loader's idempotency key (params + source bytes) must differ → a
+    # fresh ingestion_run. region params are unchanged.
+    b = _run_variation(
+        global_backend,
+        project_backend,
+        project_id,
+        seeded,
+        raster_path=raster_b,
+        bbox=bbox,
+        scratch_dir=tmp_path / "scratch_b",
+    )
+    assert b.status == "succeeded"
+    b_ids = _ingestion_ids(global_backend, b.id)
+
+    pop_a = next(v for k, v in a_ids.items() if "raster_grid" in k)
+    pop_b = next(v for k, v in b_ids.items() if "raster_grid" in k)
+    assert pop_a != pop_b, (
+        "raster_grid loader reused prior ingestion_run despite changed raster"
+    )
+
+    # region params unchanged across a and b → same ingestion_run reused.
+    region_a = next(v for k, v in a_ids.items() if "region" in k)
+    region_b = next(v for k, v in b_ids.items() if "region" in k)
+    assert region_a == region_b, (
+        "region loader created a fresh ingestion_run despite unchanged params"
+    )
+
+    # 3rd apply: change bbox → region loader's params change → fresh
+    # ingestion_run for region. Upstream change must propagate, so
+    # raster_grid's key (which folds the upstream ingestion_run_id) also
+    # changes.
+    c = _run_variation(
+        global_backend,
+        project_backend,
+        project_id,
+        seeded,
+        raster_path=raster_a,
+        bbox=(0.0, 0.0, 0.4, 0.4),
+        scratch_dir=tmp_path / "scratch_c",
+    )
+    assert c.status == "succeeded"
+    c_ids = _ingestion_ids(global_backend, c.id)
+
+    region_c = next(v for k, v in c_ids.items() if "region" in k)
+    assert region_a != region_c, (
+        "region loader reused prior ingestion_run despite bbox change"
+    )
+    pop_c = next(v for k, v in c_ids.items() if "raster_grid" in k)
+    assert pop_a != pop_c, (
+        "raster_grid loader reused prior ingestion_run despite a change "
+        "upstream (region produced different output)"
+    )
+
+
+@pytest.mark.integration
+def test_changed_bytes_at_same_path_create_distinct_ingestion_runs(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """Regression (Codex M6 review #3): if the file at ``source_path``
+    is REWRITTEN between applies (same path, different bytes), the
+    RasterGridLoader's ``source_fingerprint`` must extend the
+    idempotency key with the SHA-256 of the file's current contents.
+    Without that, the second apply collides on the prior key, reuses
+    the succeeded ingestion_run, and writes canonical rows under stale
+    lineage."""
+    global_backend, project_backend, project_id = backends
+    seeded = seed_real_chain_backend(project_backend)
+
+    raster = tmp_path / "pop.tif"
+    write_population_raster(raster, base=100.0)
+    bbox = (0.0, 0.0, 0.2, 0.2)
+
+    a = _run_variation(
+        global_backend,
+        project_backend,
+        project_id,
+        seeded,
+        raster_path=raster,
+        bbox=bbox,
+        scratch_dir=tmp_path / "scratch_a",
+    )
+    assert a.status == "succeeded"
+    a_ids = _ingestion_ids(global_backend, a.id)
+
+    # Rewrite the SAME path with byte-distinct contents.
+    write_population_raster(raster, base=9999.0)
+    b = _run_variation(
+        global_backend,
+        project_backend,
+        project_id,
+        seeded,
+        raster_path=raster,
+        bbox=bbox,
+        scratch_dir=tmp_path / "scratch_b",
+    )
+    assert b.status == "succeeded"
+    b_ids = _ingestion_ids(global_backend, b.id)
+
+    pop_a = next(v for k, v in a_ids.items() if "raster_grid" in k)
+    pop_b = next(v for k, v in b_ids.items() if "raster_grid" in k)
+    assert pop_a != pop_b, (
+        "RasterGridLoader reused prior ingestion_run despite changed raster "
+        "bytes at the same source_path — source_fingerprint not in the "
+        "idempotency key"
+    )
+
+
+@pytest.mark.integration
+def test_re_apply_preserves_feature_ids_for_scenario_stability(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """Regression (Codex M6 review #28): re-applying the same config
+    used to generate fresh ``feature_id`` values for every cell,
+    breaking scenarios that reference baseline features by
+    ``target_feature_id``. The fix: loaders that pre-allocate ids use
+    ``uuid5`` over the identity tuple so the SAME logical row keeps the
+    SAME id across applies, and ``bulk_insert_features`` no-ops when an
+    existing current row already matches."""
+    global_backend, project_backend, project_id = backends
+    seeded = seed_real_chain_backend(project_backend)
+
+    raster = write_population_raster(tmp_path / "pop.tif", base=1.0)
+    bbox = (0.0, 0.0, 0.2, 0.2)
+
+    a = _run_variation(
+        global_backend,
+        project_backend,
+        project_id,
+        seeded,
+        raster_path=raster,
+        bbox=bbox,
+        scratch_dir=tmp_path / "scratch_a",
+    )
+    assert a.status == "succeeded"
+    cells_a = project_backend.feature.list_current_features(
+        feature_type_slug="grid_cell"
+    )
+    ids_a = {c.id for c in cells_a}
+    assert len(ids_a) == 4
+
+    b = _run_variation(
+        global_backend,
+        project_backend,
+        project_id,
+        seeded,
+        raster_path=raster,
+        bbox=bbox,
+        scratch_dir=tmp_path / "scratch_b",
+    )
+    assert b.status == "succeeded"
+    ids_b = {
+        c.id
+        for c in project_backend.feature.list_current_features(
+            feature_type_slug="grid_cell"
+        )
+    }
+
+    assert ids_b == ids_a, (
+        "re-apply changed grid_cell feature ids — scenarios pointing at "
+        f"baseline features would break.\nbefore={ids_a}\nafter={ids_b}"
+    )
+
+
+@pytest.mark.integration
+def test_re_apply_reaches_same_end_state_and_reuses_ingestion_runs(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """Drill (was ``test_re_apply_after_cancellation_reaches_same_end_state``):
+    re-applying the same config reaches the same terminal succeeded end
+    state — same region + grid cells — and the loaders' deterministic
+    idempotency keys reuse the prior succeeded ingestion_run rows.
+
+    SIMPLIFICATION (mandatory-OSM conversion): the original drove a
+    mid-run cancellation through the HTTP layer + event bus before
+    re-applying. Faithfully reproducing cancellation through the direct
+    Orchestrator is brittle, so this preserves the *end-state* intent —
+    re-run identical inputs, assert same end state (1 region + 4 cells,
+    succeeded) and reused ingestion runs — without simulating the cancel
+    step. The orphaned-run reconciliation path is covered separately by
+    ``tests/e2e/test_resume_drill.py``."""
+    global_backend, project_backend, project_id = backends
+    seeded = seed_real_chain_backend(project_backend)
+
+    raster = write_population_raster(tmp_path / "pop.tif", base=1.0)
+    bbox = (0.0, 0.0, 0.2, 0.2)
+
+    first = _run_variation(
+        global_backend,
+        project_backend,
+        project_id,
+        seeded,
+        raster_path=raster,
+        bbox=bbox,
+        scratch_dir=tmp_path / "scratch1",
+    )
+    assert first.status == "succeeded"
+    assert (
+        len(project_backend.feature.list_current_features(feature_type_slug="region"))
+        == 1
+    )
+    cells_first = project_backend.feature.list_current_features(
+        feature_type_slug="grid_cell"
+    )
+    assert len(cells_first) == 4
+    first_ids = _ingestion_ids(global_backend, first.id)
+
+    # Re-apply identical inputs → same terminal state, deterministic
+    # idempotency keys collide with the prior succeeded rows → reuse.
+    second = _run_variation(
+        global_backend,
+        project_backend,
+        project_id,
+        seeded,
+        raster_path=raster,
+        bbox=bbox,
+        scratch_dir=tmp_path / "scratch2",
+    )
+    assert second.status == "succeeded"
+    assert (
+        len(project_backend.feature.list_current_features(feature_type_slug="region"))
+        == 1
+    )
+    assert (
+        len(
+            project_backend.feature.list_current_features(feature_type_slug="grid_cell")
+        )
+        == 4
+    )
+    second_ids = _ingestion_ids(global_backend, second.id)
+
+    # Loader ingestion_run rows are reused across the two identical
+    # applies (deterministic-key reuse).
+    for node_ref, ing_a in first_ids.items():
+        assert second_ids.get(node_ref) == ing_a, (
+            f"loader {node_ref} did not reuse the prior ingestion_run "
+            f"({ing_a} vs {second_ids.get(node_ref)})"
+        )

@@ -9,8 +9,8 @@ emits; every grid-cell + city-grain indicator (Family 4-5) walks
 the closure ``region → grid_cell → sample_point`` written here.
 
 Workflow (linear; no cascade — single loader, single derivation):
-1. Read upstream M8-slice-4 ``network`` sentinel feature; load
-   the pickled OSMnx graph from ``attributes_json["artifact_path"]``.
+1. Read upstream ``network`` sentinel feature; rebuild the OSMnx
+   graph from its GeoArrow GeoParquet ``nodes_path``/``edges_path``.
 2. Load upstream grid_cell features (M5 GridLoader output).
 3. Walk each network edge geometry; emit a ``sample_point``
    feature every ``interval_m`` (default 30 m — legacy GHSCI v0
@@ -42,9 +42,7 @@ GridLoader) reprojects on the fly via shapely + pyproj.
 
 from __future__ import annotations
 
-import pickle
 from collections.abc import Iterable
-from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_DNS, UUID, uuid5
 
@@ -298,28 +296,11 @@ class SamplePointLoader:
         return CuratedWriteBatch(features=features, relationships=relationships)
 
     def _load_network_graph(self, network_result: LoaderRunResult) -> Any:
-        """Read the network sentinel's pickled graph. Per M8 slice 4
-        contract: the sentinel has ``attributes_json["artifact_path"]``
-        pointing at a content-addressed pickle in the durable
-        artifact_dir."""
-        feats = network_result.applied.get("features", [])
-        sentinel = next((f for f in feats if f.type_slug == "network"), None)
-        if sentinel is None:
-            raise ValueError(
-                "SamplePointLoader: upstream 'network' loader produced "
-                "no sentinel feature. Verify NetworkLoader applied "
-                "successfully (it should always emit one sentinel)."
-            )
-        artifact_path = Path(sentinel.attributes_json["artifact_path"])
-        if not artifact_path.is_file():
-            raise FileNotFoundError(
-                f"SamplePointLoader: network artifact {artifact_path!s} "
-                "not found on disk. Either the durable artifact_dir "
-                "was cleaned (it shouldn't be) or NetworkLoader's "
-                "round-2 review fix didn't land — file a bug."
-            )
-        with artifact_path.open("rb") as fp:
-            return pickle.load(fp)  # noqa: S301
+        """Rebuild the osmnx graph from the network sentinel's GeoArrow
+        GeoParquet nodes+edges (shared with AccessibilityLoader)."""
+        from ghsci.loaders.builtins._network_io import load_network_graph
+
+        return load_network_graph(network_result)
 
     def _load_grid_cells(
         self, grid_result: LoaderRunResult

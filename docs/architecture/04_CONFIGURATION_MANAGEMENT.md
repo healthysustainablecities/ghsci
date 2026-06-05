@@ -248,7 +248,7 @@ The architecture cleanly separates **three orthogonal concerns** for any data so
 ProjectSources
 
   population            SourceSelection                            # required
-  osm                   SourceSelection | None              = None
+  osm                   SourceSelection                            # required (mandatory; no population-only mode)
   gtfs                  list[SourceSelection]               = []
   custom_data           list[SourceSelection]               = []
 ```

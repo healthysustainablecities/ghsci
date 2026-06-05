@@ -189,6 +189,27 @@ class LoaderRunner:
             spec, params_by_role.get(spec.integration_role, {})
         )
 
+        # Optional runtime-params hook: a loader may need a value that
+        # is only known once its upstreams have run (e.g. OsmLoader's
+        # ``aoi_bbox`` derived from the resolved region geometry, which
+        # for place/file regions is not known at plan time). The hook
+        # runs AFTER param validation and BEFORE the fingerprint +
+        # idempotency key, so the injected value flows into both. It
+        # must return params that still satisfy the spec's parameters
+        # model (downstream steps re-validate). No-op for the loaders
+        # that don't declare it.
+        resolve_runtime = getattr(cls, "resolve_runtime_params", None)
+        if callable(resolve_runtime):
+            upstreams_for_hook = {
+                role: results[role]
+                for role in (
+                    *spec.upstream_loaders,
+                    *spec.optional_upstream_loaders,
+                )
+                if role in results
+            }
+            params = resolve_runtime(params, upstreams_for_hook)
+
         # Compose the upstream identity for this loader's
         # idempotency key. Without this, a downstream loader (e.g.
         # ``grid_cells`` whose own params are constant) would reuse

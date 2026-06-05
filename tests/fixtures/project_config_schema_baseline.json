@@ -302,6 +302,7 @@
         "accessibility_overrides": {
           "additionalProperties": true,
           "default": {},
+          "description": "Pass-through overrides for AccessibilityLoaderParams (forwarded\nby the resolver when sources.osm is set). Keys must be valid\nAccessibilityLoaderParams field names. Most operationally important:\n\n- ``density_formula``: ``\"network_buffer_sum\"`` (v2 default, modern)\n  computes Family-2 density as ``\u03a3(reachable_attribute) /\n  (\u03c0 \u00b7 buffer_km\u00b2)``. ``\"unique_cell_mean\"`` (legacy GHSCI v0\n  parity) computes it as ``mean(unique_reached_cells'\n  pre-computed densities)``. The two formulas diverge by ~55%\n  on Las Palmas \u2014 pick the one that matches the published-study\n  methodology you're targeting.\n- ``accessibility_distance_m``: nearest-destination Dijkstra\n  radius (default 1500 m).\n- ``density_buffer_m``: Family-2 buffer radius (default 1000 m;\n  legacy default also 1000 m).",
           "title": "Accessibility Overrides",
           "type": "object"
         },
@@ -321,22 +322,23 @@
           "title": "Gtfs",
           "type": "array"
         },
-        "network_overrides": {
+        "open_space_overrides": {
           "additionalProperties": true,
           "default": {},
-          "title": "Network Overrides",
+          "description": "Pass-through overrides for OpenSpaceLoaderParams (forwarded by the\nresolver). Keys must be valid OpenSpaceLoaderParams field names. This is\nthe per-project seam for **redefining public open space** without editing\npackaged cascades or code:\n\n- ``overlay_path``: YAML overlay over the base cascade \u2014 per-kind,\n  per-stage rules (inclusion / hard-exclusion / public-access OA-RA-XA /\n  water-subtraction / linear-filter / attributes / clustering).\n- ``base_taxonomy``: ``\"v2\"`` (modern, default) or ``\"legacy_v0\"`` (parity).\n\nThe overlay is fingerprinted, so a re-apply re-derives open space whenever\nthe definition changes.",
+          "title": "Open Space Overrides",
           "type": "object"
         },
         "osm": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SourceSelection"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
+          "$ref": "#/$defs/SourceSelection",
+          "description": "Mandatory. OSM powers the network \u2192 POI / open-space \u2192 accessibility chain\n(44 of 45 indicators need it), so a project cannot be applied without it. There\nis no population-only mode. Required exactly like ``population``; enforced\nstructurally at ``ProjectConfig`` construction (apply-time validation)."
+        },
+        "poi_overrides": {
+          "additionalProperties": true,
+          "default": {},
+          "description": "Pass-through overrides for PoiLoaderParams (forwarded by the\nresolver). Keys must be valid PoiLoaderParams field names. This is the\nper-project seam for **redefining which POIs count** without editing\npackaged taxonomies or code:\n\n- ``layer2_overlay_path``: path to a YAML overlay that adds/replaces\n  destination categories (id-keyed merge over the packaged WHO base).\n  The declarative ``MatchExpression`` rule grammar (``tag_eq``/``tag_in``/\n  ``tag_present``/``tag_matches``/``and``/``or``/``not``/``select_preset``).\n- ``who_destinations_path``: replace the packaged base taxonomy outright.\n- ``id_presets_dir``: vendored ``openstreetmap/id-tagging-schema`` presets\n  for ``select_preset`` rules.\n\nOverlay files are fingerprinted (``source_fingerprint``), so a re-apply\nre-derives POIs whenever the overlay changes.",
+          "title": "Poi Overrides",
+          "type": "object"
         },
         "population": {
           "$ref": "#/$defs/SourceSelection"
@@ -344,12 +346,14 @@
         "sample_points_overrides": {
           "additionalProperties": true,
           "default": {},
+          "description": "Pass-through overrides for SamplePointLoaderParams (forwarded\nby the resolver when sources.osm is set). Keys must be valid\nSamplePointLoaderParams field names. Most operationally important:\n\n- ``clip_to_grid_cells``: ``True`` drops sample points that fall\n  outside any grid_cell \u2014 required for legacy parity when paired\n  with ``ProjectConfig.region_buffer_m``. The buffered network\n  extends outside the urban polygon; without clipping, suburban\n  sample points corrupt within-city z-scores.\n- ``interval_m``: sample-point spacing (default 30 m; legacy = 30).",
           "title": "Sample Points Overrides",
           "type": "object"
         }
       },
       "required": [
-        "population"
+        "population",
+        "osm"
       ],
       "title": "ProjectSources",
       "type": "object"
@@ -421,6 +425,7 @@
             }
           ],
           "default": null,
+          "description": "Provenance/UI only: the human filename the user uploaded (``path`` is an\nopaque server path). Recorded in the snapshot so lineage shows which file\nbacks the region, and re-shown by the web editor after a tab switch. The\nresolver excludes it from the RegionLoader file spec \u2014 it never influences\ngeometry resolution.",
           "title": "Original Filename"
         },
         "path": {
@@ -438,6 +443,7 @@
             }
           ],
           "default": null,
+          "description": "Provenance/UI only: the uploaded file's size in bytes. Same exclusion\nas ``original_filename`` \u2014 display/lineage, not a loader input.",
           "title": "Size Bytes"
         },
         "source_crs": {
@@ -450,6 +456,7 @@
             }
           ],
           "default": null,
+          "description": "CRS used only when the file carries no embedded CRS metadata. Embedded\nfile metadata wins; the project-level default_source_crs fills this when\nomitted.",
           "title": "Source Crs"
         },
         "where": {
@@ -632,6 +639,117 @@
       ],
       "title": "SourceSelection",
       "type": "object"
+    },
+    "StreetNetworkConfig": {
+      "additionalProperties": false,
+      "description": "How the routable street network is built from OSM (Layer B intent).",
+      "properties": {
+        "connection_threshold": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Drop weakly-connected components below this node count. ``None``\n(default) keeps whatever the largest-component / ``retain_all`` logic\nproduced.",
+          "title": "Connection Threshold"
+        },
+        "edge_filter_overrides": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Advanced: override the profile's pyrosm highway-exclude list. ``None``\nuses the profile default. (Legacy-parity example: the walk filter that\nkeeps ``cycleway``.)",
+          "title": "Edge Filter Overrides"
+        },
+        "intersection_tolerance_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 10.0,
+          "description": "Merge nodes within this many metres via\n``osmnx.consolidate_intersections`` (legacy default 10 m; typical urban\nrange 5\u201320 m). ``None`` skips consolidation entirely.",
+          "title": "Intersection Tolerance M"
+        },
+        "overpass_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO-8601 timestamp/date to pin the Overpass snapshot. Only meaningful\nwhen ``reader=\"overpass\"``.",
+          "title": "Overpass Date"
+        },
+        "overpass_filter_override": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Advanced: override the profile's Overpass-QL filter (overpass reader\nonly). ``None`` uses the profile default.",
+          "title": "Overpass Filter Override"
+        },
+        "profile": {
+          "default": "walking",
+          "description": "Travel mode the network is built for. Selects the OSM edge filter\n(which ways are traversable): ``walking`` (default; v1 indicators are\npedestrian) / ``cycling`` / ``driving``.",
+          "enum": [
+            "walking",
+            "cycling",
+            "driving"
+          ],
+          "title": "Profile",
+          "type": "string"
+        },
+        "reader": {
+          "default": "pyrosm",
+          "description": "Network reader. ``pyrosm`` (default) reads OsmLoader's offline PBF \u2014\nreproducible, airgap-friendly. ``overpass`` queries the Overpass API via\nosmnx (legacy GHSCI v0 reproducibility mode; needs internet).",
+          "enum": [
+            "pyrosm",
+            "overpass"
+          ],
+          "title": "Reader",
+          "type": "string"
+        },
+        "retain_all": {
+          "default": false,
+          "description": "``False`` (default) keeps only the largest weakly-connected component\n(legacy v0). ``True`` keeps every island.",
+          "title": "Retain All",
+          "type": "boolean"
+        },
+        "simplify": {
+          "default": false,
+          "description": "Run ``osmnx.simplify_graph`` (collapse degree-2 chain nodes into edge\ngeometry) before consolidation/projection. Legacy v0 used ``True``.",
+          "title": "Simplify",
+          "type": "boolean"
+        }
+      },
+      "title": "StreetNetworkConfig",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -653,7 +771,8 @@
           "type": "null"
         }
       ],
-      "default": null
+      "default": null,
+      "description": "Fallback CRS for source files that carry no embedded CRS metadata.\nThis is not a project CRS and never overrides file metadata or explicit\nsource-level CRS settings."
     },
     "description": {
       "anyOf": [
@@ -678,7 +797,8 @@
       }
     },
     "metric_crs": {
-      "$ref": "#/$defs/CRSReference"
+      "$ref": "#/$defs/CRSReference",
+      "description": "Operator-declared operation CRS for workflows that need projected\ncoordinates. v2 raster-native\nindicators (population_per_sqkm, density observations) compute\nareas via ``pyproj.Geod(ellps=\"WGS84\").geometry_area_perimeter``\non lat/lon polygons, which is latitude-independent \u2014 no projection\nto ``metric_crs`` is involved in area math. The field is retained\nfor: (1) legacy GridLoader vector mode (not wired in v2 default\nchain); (2) catalog metadata + future report rendering; (3)\noperator-suggested CRSes per country (see ``catalog/enums.py``).\nA Reykjavik or Singapore project sets this for documentation,\nbut the indicator results are computed correctly regardless of\nthe chosen CRS in v1."
     },
     "name": {
       "minLength": 1,
@@ -730,12 +850,28 @@
     },
     "region_buffer_m": {
       "default": 0.0,
+      "description": "Edge-effect buffer applied to the study region for **data acquisition**,\nin metres (``0`` = no buffer; legacy/recommended value ``1600``). When set,\n``RegionLoader`` also emits a ``project_region_buffered`` feature: the\nnetwork / POIs / open-space / sample-points are acquired against the buffered\nregion (so edge-adjacent data isn't lost), while the population grid,\nindicators, area and reporting stay on the unbuffered ``project_region``.\nBuffering is done in ``metric_crs``.",
       "minimum": 0.0,
       "title": "Region Buffer M",
       "type": "number"
     },
     "sources": {
       "$ref": "#/$defs/ProjectSources"
+    },
+    "street_network": {
+      "$ref": "#/$defs/StreetNetworkConfig",
+      "default": {
+        "connection_threshold": null,
+        "edge_filter_overrides": null,
+        "intersection_tolerance_m": 10.0,
+        "overpass_date": null,
+        "overpass_filter_override": null,
+        "profile": "walking",
+        "reader": "pyrosm",
+        "retain_all": false,
+        "simplify": false
+      },
+      "description": "How the routable street network is built from OSM (travel-mode profile,\ntopology tuning, reader). Replaces the former ``sources.network_overrides``.\nOmitted = walking defaults (identical to prior behaviour)."
     },
     "target_year": {
       "maximum": 2100,

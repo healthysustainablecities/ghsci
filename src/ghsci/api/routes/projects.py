@@ -220,7 +220,10 @@ def get_draft(
     repo: ProjectConfigRepoDep,
 ) -> dict[str, Any]:
     """The project's current draft config, or 404 when there is no
-    draft yet (the web store treats 404 as "hydrate from defaults")."""
+    draft yet (the web store treats 404 as "hydrate from defaults").
+
+    YAML rendering is served by the stateless ``POST /api/v1/config/annotate``
+    (which renders the *current* client config, not the persisted draft)."""
     draft = repo.get_draft(ProjectId(project_id))
     if draft is None:
         from ghsci.storage.interfaces.project_config import UnknownProjectError
@@ -559,6 +562,7 @@ async def apply(
             indicator_slugs=args.indicator_slugs,
             sources=args.sources,
             params_by_role=args.params_by_role,
+            network_mode=args.network_mode,
             created_by="api",
             trace_context=request.headers.get("traceparent"),
             event_bus=request.app.state.event_bus,

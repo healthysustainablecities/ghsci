@@ -256,6 +256,82 @@ def test_duplicate_result_set_rejected(project_backend: Any) -> None:
         )
 
 
+def _open_set(backend: Any, *, mode: str, fp: str = "fp") -> Any:
+    return backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        network_mode=mode,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint=fp,
+        code_version="test",
+    )
+
+
+@pytest.mark.contract
+def test_result_sets_coexist_per_network_mode(project_backend: Any) -> None:
+    """Slice 2a: same slug + same fingerprint under DIFFERENT travel modes are
+    NOT duplicates — walk/bike/car results coexist via the network_mode run
+    dimension. Same slug + fingerprint + mode IS still a duplicate."""
+    _seed_indicator(project_backend)
+    repo = project_backend.indicator_result
+
+    walk = _open_set(project_backend, mode="walking")
+    bike = _open_set(project_backend, mode="cycling")  # same fp, different mode
+    assert walk.id != bike.id
+    assert walk.network_mode == "walking"
+    assert bike.network_mode == "cycling"
+
+    # Same (slug, fingerprint, mode) → still a duplicate.
+    with pytest.raises(DuplicateRunError):
+        _open_set(project_backend, mode="walking")
+
+    # find_active resolves per mode.
+    found_walk = repo.find_active_result_set(
+        indicator_slug="pop_per_sqkm",
+        input_fingerprint="fp",
+        scenario_id=None,
+        network_mode="walking",
+    )
+    found_bike = repo.find_active_result_set(
+        indicator_slug="pop_per_sqkm",
+        input_fingerprint="fp",
+        scenario_id=None,
+        network_mode="cycling",
+    )
+    assert found_walk is not None and found_walk.id == walk.id
+    assert found_bike is not None and found_bike.id == bike.id
+
+
+@pytest.mark.contract
+def test_find_current_succeeded_is_per_network_mode(project_backend: Any) -> None:
+    """A composite/aggregation reads the upstream of its OWN mode:
+    find_current_succeeded_result_set is keyed by network_mode."""
+    from datetime import UTC, datetime
+
+    _seed_indicator(project_backend)
+    repo = project_backend.indicator_result
+    walk = _open_set(project_backend, mode="walking", fp="a")
+    bike = _open_set(project_backend, mode="cycling", fp="b")
+    repo.complete_result_set(
+        walk.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+    repo.complete_result_set(
+        bike.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+
+    cur_walk = repo.find_current_succeeded_result_set(
+        indicator_slug="pop_per_sqkm", scenario_id=None, network_mode="walking"
+    )
+    cur_bike = repo.find_current_succeeded_result_set(
+        indicator_slug="pop_per_sqkm", scenario_id=None, network_mode="cycling"
+    )
+    assert cur_walk is not None and cur_walk.id == walk.id
+    assert cur_bike is not None and cur_bike.id == bike.id
+
+
 @pytest.mark.contract
 def test_write_results_and_complete(project_backend: Any) -> None:
     _seed_indicator(project_backend)

@@ -15,19 +15,16 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.indicators import indicator_registry
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
-from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.orchestration import Orchestrator
-from ghsci.settings import (
-    CountryReference,
-    CRSReference,
-    ProjectConfig,
-    ProjectSources,
-    RegionFromBounds,
-    SourceSelection,
-)
+from ghsci.settings import ProjectConfig, RegionFromBounds
 from ghsci.storage.ids import ProjectId
+from ghsci.testing import make_population_source, make_project_config
+from tests._support.real_chain import (
+    build_real_orchestrator,
+    seed_real_chain_backend,
+    write_population_raster,
+)
 
 
 @pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
@@ -63,90 +60,23 @@ def backends(
 
 
 def _project_config() -> ProjectConfig:
-    return ProjectConfig(
+    # OSM is mandatory and the factory attaches it. These tests drive the
+    # orchestrator with an EXPLICIT loader_classes=[Region, RasterGrid], so the
+    # OSM source is only along for the ride (serialized into the snapshot) — no
+    # OSM loader runs here.
+    return make_project_config(
         name="orchestrator test",
         codename="orch-test",
         region=RegionFromBounds(bbox=(0.0, 0.0, 1.0, 1.0)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="IT"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"year": 2020},
-            ),
+        population=make_population_source(
+            preset="ghs_pop_2023a", params={"year": 2020}
         ),
     )
 
 
-def _seed_project_backend(backend: Any) -> dict[str, Any]:
-    region_ftype = backend.feature_type.upsert_feature_type(
-        type_slug="region", name="Region", geometry_family="polygon"
-    )
-    grid_ftype = backend.feature_type.upsert_feature_type(
-        type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
-    )
-    citation = {
-        "title": "x",
-        "attribution": "x",
-        "license": "CC0-1.0",
-        "citations": ["x"],
-    }
-    region_src = backend.source_catalog.register_or_get_source(
-        slot_name="region",
-        provider="custom",
-        storage_type="vector",
-        integration_role="region",
-        loader="region",
-        upstream_version="v1",
-        preset_id=None,
-        citation=citation,
-    )
-    raster_grid_src = backend.source_catalog.register_or_get_source(
-        slot_name="population",
-        provider="GHS-POP",
-        storage_type="raster",
-        integration_role="population",
-        loader="raster_grid",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "GHS-POP",
-            "attribution": "© JRC",
-            "license": "CC-BY-4.0",
-            "citations": ["x"],
-        },
-    )
-    return {
-        "region_ftype": region_ftype.id,
-        "grid_ftype": grid_ftype.id,
-        "region_src": region_src.id,
-        "raster_grid_src": raster_grid_src.id,
-    }
-
-
-def _write_synthetic_raster(tmp_path: Path) -> Path:
-    """Tiny COG-passing raster for orchestrator tests."""
-    import numpy as np
-    import rasterio
-    from rasterio.transform import from_origin
-
-    path = tmp_path / "pop.tif"
-    transform = from_origin(0.0, 1.0, 0.05, 0.05)
-    profile = {
-        "driver": "GTiff",
-        "height": 20,
-        "width": 20,
-        "count": 1,
-        "dtype": "float32",
-        "crs": "EPSG:4326",
-        "transform": transform,
-    }
-    pixels = (np.arange(400, dtype="float32") + 1.0).reshape(20, 20)
-    with rasterio.open(path, "w", **profile) as dst:
-        dst.write(pixels, 1)
-    return path
+# The 20×20 raster covering (0,0)→(1,1) ⇒ 400 grid cells, all in-region.
+_RASTER_KWARGS = {"shape": (20, 20), "origin": (0.0, 1.0), "pixel": 0.05}
+_BBOX = (0.0, 0.0, 1.0, 1.0)
 
 
 @pytest.mark.integration
@@ -164,36 +94,18 @@ def test_orchestrator_runs_apply_end_to_end(
     )
     assert snapshot.id == project_id
 
-    seeded = _seed_project_backend(project_backend)
-    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-    raster = _write_synthetic_raster(tmp_path)
+    seeded = seed_real_chain_backend(project_backend)
+    raster = write_population_raster(tmp_path / "pop.tif", **_RASTER_KWARGS)
 
-    orch = Orchestrator(
+    orch = build_real_orchestrator(
         global_backend=global_backend,
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snap.id,
+        seeded=seeded,
+        raster_path=raster,
         scratch_dir=tmp_path / "scratch",
-        code_version="test",
-        loader_classes=[RegionLoader, RasterGridLoader],
-        indicator_slugs=["population_per_sqkm"],
-        sources={
-            "region": seeded["region_src"],
-            "raster_grid": seeded["raster_grid_src"],
-        },
-        params_by_role={
-            "region": {
-                "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
-                "feature_type_id": str(seeded["region_ftype"]),
-            },
-            "raster_grid": {
-                "feature_type_id": str(seeded["grid_ftype"]),
-                "source_path": str(raster),
-                "attribute_key": "population_total",
-                "unit": "people",
-                "validate_as_cog": False,
-            },
-        },
+        bbox=_BBOX,
     )
 
     final = orch.run()
@@ -251,38 +163,20 @@ def test_orchestrator_loader_failure_marks_run_failed_and_skips_descendants(
     snap = global_backend.project_config.create_snapshot(
         project_id, _project_config(), source="api", code_version="test"
     )
-    seeded = _seed_project_backend(project_backend)
-    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    seeded = seed_real_chain_backend(project_backend)
 
     # Raster source path doesn't exist → RasterGridLoader fails.
     bogus_raster = tmp_path / "missing.tif"
 
-    orch = Orchestrator(
+    orch = build_real_orchestrator(
         global_backend=global_backend,
         project_backend=project_backend,
         project_id=project_id,
         config_snapshot_id=snap.id,
+        seeded=seeded,
+        raster_path=bogus_raster,
         scratch_dir=tmp_path / "scratch",
-        code_version="test",
-        loader_classes=[RegionLoader, RasterGridLoader],
-        indicator_slugs=["population_per_sqkm"],
-        sources={
-            "region": seeded["region_src"],
-            "raster_grid": seeded["raster_grid_src"],
-        },
-        params_by_role={
-            "region": {
-                "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
-                "feature_type_id": str(seeded["region_ftype"]),
-            },
-            "raster_grid": {
-                "feature_type_id": str(seeded["grid_ftype"]),
-                "source_path": str(bogus_raster),
-                "attribute_key": "population_total",
-                "unit": "people",
-                "validate_as_cog": False,
-            },
-        },
+        bbox=_BBOX,
     )
 
     final = orch.run()
@@ -475,8 +369,7 @@ def test_orchestrator_plumbs_artifact_dir_to_loader_runner(
             return CuratedWriteBatch()
 
     try:
-        seeded = _seed_project_backend(project_backend)
-        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+        seeded = seed_real_chain_backend(project_backend)
         global_backend.project_config.save_intent(project_id, _project_config())
         snap = global_backend.project_config.create_snapshot(
             project_id, _project_config(), source="api", code_version="test"

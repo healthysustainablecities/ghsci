@@ -20,6 +20,12 @@ The data pipeline converts validated project intent and raw sources into canonic
 
 **v1 builtin loader set:** `RegionLoader`, `RasterGridLoader` (general-purpose raster→cells; default population pipeline), `GridLoader` (synthetic non-raster grids), `OsmLoader`, `NetworkLoader`, `SamplePointLoader`, `GtfsLoader`, `AccessibilityLoader`, `OpenSpaceLoader`, `PoiLoader`.
 
+Each builtin loader has a per-component **specification document** under
+[`specs/loaders/`](specs/loaders/) (`<integration_role>.md`). This doc is
+the loader *contract*; the spec files are the per-loader normative
+descriptions, kept in sync with code by `tests/unit/test_loader_spec_parity.py`.
+See [`specs/README.md`](specs/README.md).
+
 GHSCI follows a four-zone medallion architecture using **geospatial-native naming**: `Raw`, `Standardized`, `Curated`, `Serving`. The concept maps directly to lakehouse "Bronze/Silver/Gold/Serving" but the vocabulary is chosen to match peer GIS / Earth-observation tooling and to avoid Databricks-specific marketing terms (see `01_TERMINOLOGY.md`). The *architecture* is identical to medallion; the *labels* are self-explanatory.
 
 ## Tooling and library choices
@@ -67,7 +73,7 @@ sequenceDiagram
     Pipeline->>Catalog: start ingestion_run (with idempotency_key)
     Pipeline->>Raw: land immutable raw file (sha256-addressed)
     Pipeline->>Standardized: normalize/convert + validate Standardized contract
-    Pipeline->>Catalog: register file_asset
+    Pipeline->>Catalog: register file_asset (target; not yet wired in v1)
     Pipeline->>Curated: validate expectations + write feature/observation rows
     Pipeline->>Catalog: complete ingestion_run
     Curated->>Serving: expose stable read views
@@ -139,7 +145,19 @@ Rules:
 - **No reprojection in repository read methods.** Repositories return rows in canonical CRS; transforming on read would hide the policy and break caching.
 - **Loaders must record the source CRS** on `file_asset.metadata_json` (Standardized) so reprojection decisions are auditable.
 - **Loaders write resolved `DatasetMetadata` to `catalog.data_source` typed columns** at first apply (title, citations, attribution, license, coverage_*, upstream_version, retrieved_at, source_url, etc.). Preset values flow from `catalog.dataset_preset.metadata`; user-supplied values flow from `SourceSelection.metadata` (which overrides preset fields field-by-field when both are present). The merged value is frozen into the snapshot so re-applies use exactly the metadata the original apply saw. See [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md), `DatasetMetadata` and the resolution rule.
-- **Cross-CRS analyses** (e.g. distance computations on geographic coordinates) must project to a metric CRS *internally* in the loader/indicator step that needs the metric distance and then convert results to metres. Project-level convention: choose a single equal-area CRS per project (recorded in `ProjectConfig.metric_crs`) for distance/area work. Recommended choices when the user has no preference: **EPSG:8857** (Equal Earth, Patterson 2018) for general global aggregations, or **EPSG:6933** (NSIDC EASE-Grid 2.0 Global, Lambert cylindrical equal-area) when interoperating with NASA / cryosphere stacks; a country/region-specific equal-area CRS otherwise (e.g. EPSG:5070 for North America Albers; ESRI:54009 Mollweide as a fallback for global rasters that arrive in it). The static `crs` lookup is shipped via `GET /api/v1/catalog/enums` (key `crs`).
+- **Cross-CRS analyses** (e.g. distance computations on geographic coordinates)
+  must project internally in the loader/indicator step that needs metres, then
+  convert results to metres. `ProjectConfig.metric_crs` is an operation CRS for
+  these workflows, not a source-data CRS. Indicator areas should use geodesic
+  WGS84 area where possible; projection-based area workflows should use an
+  equal-area CRS. Recommended choices when the user has no preference:
+  **EPSG:8857** (Equal Earth, Patterson 2018) for general global aggregations,
+  or **EPSG:6933** (NSIDC EASE-Grid 2.0 Global, Lambert cylindrical equal-area)
+  when interoperating with NASA / cryosphere stacks; a country/region-specific
+  equal-area CRS otherwise (e.g. EPSG:5070 for North America Albers; ESRI:54009
+  Mollweide as a fallback for global rasters that arrive in it). Do not use Web
+  Mercator for area-sensitive calculations. The static `crs` lookup is shipped
+  via `GET /api/v1/catalog/enums` (key `crs`).
 
 ### Antimeridian (180° longitude) handling
 
@@ -181,13 +199,25 @@ Every loader declares which Standardized contract its outputs satisfy. Sync-time
 
 Rules:
 
-- Path layout includes a content hash and contract version so re-runs do not silently overwrite:
+- **Durable, content-addressed, reused.** The Standardized artifact lands under
+  a durable root (the per-project `artifact_dir`, surviving scratch cleanup) in
+  a directory keyed by a content hash of everything that determines its bytes,
+  so re-runs never silently overwrite **and** an unchanged input skips the
+  conversion entirely. The OSM implementation (`OsmLoader.standardize`) keys on
+  `sha256(raw_sha · tags_filter · keep_all_tags · aoi_bbox)[:16]`:
 
   ```text
-  projects/<project>/data/standardized/<source_id>/<contract_version>/<sha256-prefix>/...
+  <artifact_dir>/standardized/<key16>/osm.parquet
   ```
 
-- Register every Standardized file in `catalog.file_asset` with its contract version recorded on the row.
+  When that file already exists, QuackOSM is **not** re-run — the prior parse is
+  reused (avoids the "PBF tax"), the same way `fetch_raw` reuses the downloaded
+  PBF and `NetworkLoader` reuses its graph artifact. A scratch fallback applies
+  when no durable root is plumbed.
+- `catalog.file_asset` registration of Standardized files is part of the target
+  design but **not yet wired** in v1 (see the `CuratedWriteBatch` status note
+  below) — nothing reads `catalog.file_asset` yet, so the durable on-disk
+  content-addressing above is what provides reuse and reproducibility today.
 - Contract violations are **not** allowed to be promoted; they go to quarantine (see below).
 
 ### COG production parameters (raster_v1)
@@ -420,7 +450,7 @@ class OsmLoader:
     def derive_public_open_space(self, ctx, std, os_rules) -> CuratedWriteBatch: ...
 ```
 
-Tag-rule files (`osm_destination_definitions.csv`, `osm_open_space.yml`) are loader-config assets — registered in `catalog.file_asset` with `role='loader_config'` and snapshot-pinned through the project config.
+Tag-rule / overlay files (the packaged `who_destinations.yaml` + per-project POI `layer2_overlay_path`, and the open-space cascade base + `overlay_path`) are loader-config assets. They are **fingerprinted** by the loader's `source_fingerprint` (so a re-apply re-derives when a rule file changes) and snapshot-pinned through the project config. (`catalog.file_asset` registration with `role='loader_config'` is part of the target design but not yet wired — see the `FileAssetRegistration` status note.)
 
 #### `osm_destination_definitions.csv` format
 
@@ -763,22 +793,26 @@ GTFS loader's `ExpectationSet` is `GtfsExpectations` (per the GTFS section above
 
 ```text
 CuratedWriteBatch                   # what `derive(...)`, `to_curated(...)`
-                                    # etc. return
+                                    # etc. return (src/ghsci/loaders/types.py)
 
-  features                          list[FeatureRow]              = []
-  observations                      list[ObservationRow]          = []
-  relationships                     list[FeatureRelationshipRow]  = []
-  asset_registrations               list[FileAssetRegistration]   = []
-                                                      # for files newly
-                                                      # produced under
-                                                      # Standardized
-  expectation_summary               ExpectationSummary | None     = None
-                                                      # per-record / suite
-                                                      # gate result; written
-                                                      # to lineage_json
+  features                          list[FeatureWrite]        = []
+  observations                      list[ObservationWrite]    = []
+  relationships                     list[RelationshipWrite]   = []
 ```
 
-The pipeline applies the batch atomically: features, observations, and relationships in one repository transaction; asset registrations recorded under the same `ingestion_run`.
+The pipeline applies the batch atomically: features, observations, and relationships in one repository transaction (`apply_curated_write_batch`).
+
+> **Status (v1).** The v1 `CuratedWriteBatch` carries only those three lists.
+> Two fields from the target design are **not** on the model yet:
+> - `asset_registrations` / `catalog.file_asset` registration — the
+>   `FileAssetRepository` exists (`storage/.../file_asset.py`) but no loader or
+>   the runner calls `register_file_asset`; nothing reads `catalog.file_asset`,
+>   so wiring it would be unused infrastructure. Deferred until a consumer
+>   exists. (Durable Standardized artifacts are still content-addressed and
+>   reused on disk — see "Standardized zone" below — just not catalogued.)
+> - `expectation_summary` — expectation results are raised inline by the runner
+>   (`_evaluate_expectations` → `ExpectationSuiteFailed`), not returned on the
+>   batch.
 
 #### `FeatureRelationshipRow` — what loaders write to relationships
 
@@ -804,6 +838,13 @@ FeatureRelationshipRow
 Closure rows are NOT written by loaders directly — the `FeatureRelationshipRepository` maintains `feature_relationship_closure` automatically inside the same transaction for transitive kinds (per `06_CANONICAL_DATA_MODEL.md`, "Closure maintenance under scenario overlay").
 
 #### `FileAssetRegistration` — what loaders register for newly-produced files
+
+> **Status (v1): target design, not yet wired.** This is the intended shape of
+> a `catalog.file_asset` registration. The `FileAssetRepository` exists, but no
+> loader/runner calls `register_file_asset` and `CuratedWriteBatch` has no
+> `asset_registrations` field — deferred until a consumer reads
+> `catalog.file_asset`. Durable Standardized reuse is provided by on-disk
+> content-addressing today (see "Standardized zone").
 
 ```text
 FileAssetRegistration

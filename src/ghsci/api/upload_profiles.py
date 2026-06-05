@@ -23,6 +23,15 @@ from ghsci.uploads import SINGLE_FILE_VECTOR_EXTENSIONS
 # (1 GiB) — a vector boundary is rarely above a few tens of MB.
 _REGION_BOUNDARY_MAX_BYTES = 100 * 1024 * 1024  # 100 MiB
 
+# OSM ``.pbf`` extracts are far larger than a vector boundary — a city/region
+# Geofabrik extract is tens-to-hundreds of MB. Ceiling sits at the global cap
+# (``storage.uploads_max_size_bytes``, 1 GiB) so the upload route and the
+# apply-time staging (``resolver`` → ``stage_source_file``) reject at the same
+# size. Note: ``Path.suffix`` of ``x.osm.pbf`` is ``.pbf``, so the route's
+# extension check only ever sees ``.pbf`` — no ``.osm.pbf`` entry is needed.
+OSM_PBF_EXTENSIONS = frozenset({".pbf"})
+_OSM_PBF_MAX_BYTES = 1024 * 1024 * 1024  # 1 GiB
+
 
 class UploadProfile(BaseModel):
     """A named upload constraint set (the server-authoritative limits)."""
@@ -56,6 +65,11 @@ UPLOAD_PROFILES: dict[str, UploadProfile] = {
         kind="region_boundary",
         extensions=SINGLE_FILE_VECTOR_EXTENSIONS,
         max_size_bytes=_REGION_BOUNDARY_MAX_BYTES,
+    ),
+    "osm_pbf": UploadProfile(
+        kind="osm_pbf",
+        extensions=OSM_PBF_EXTENSIONS,
+        max_size_bytes=_OSM_PBF_MAX_BYTES,
     ),
 }
 

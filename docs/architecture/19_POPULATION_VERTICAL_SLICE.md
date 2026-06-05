@@ -2,6 +2,8 @@
 
 Population raster is the first canonical end-to-end workflow. It exercises the new source, asset, observation, indicator, and serving contracts without taking on OSM network complexity.
 
+> **Historical note (build-time milestone).** This slice was the *first* end-to-end workflow during the build, exercised in isolation. It is **not** a shipping product mode: as of the mandatory-OSM change, `ProjectSources.osm` is required, so a project always resolves the full OSM chain and there is no population-only apply. The contracts validated here still hold; they are simply always accompanied by the OSM chain at runtime.
+
 ## Target flow
 
 ```mermaid
@@ -11,7 +13,7 @@ flowchart TD
     popldr --> run["catalog.ingestion_run"]
     run --> raw["Raw raster (sha256-addressed)"]
     raw --> stdz["Standardized COG raster"]
-    stdz --> asset["catalog.file_asset"]
+    stdz --> asset["catalog.file_asset (target; not wired in v1)"]
 
     regldr["RegionLoader"] --> rfeat["curated.feature (region)"]
     rfeat --> gridldr["GridLoader<br/>(derivation, upstream=region)"]
@@ -24,7 +26,7 @@ flowchart TD
     obs --> ind["population_per_sqkm indicator"]
     ind --> rs["curated.indicator_result_set"]
     rs --> res["curated.indicator_result"]
-    res --> serving["serving.population_observation_v + indicator views"]
+    res --> serving["serving.observation_current_v + indicator_result_current_v"]
     serving --> api["API / tiles / frontend"]
 ```
 
@@ -55,8 +57,12 @@ Rules:
 
 - COG format (Cloud-Optimized GeoTIFF).
 - EPSG:4326 unless explicitly documented otherwise on the asset.
-- Record resolution, bounds, and per-band metadata on `file_asset.metadata_json`.
-- Register the file in `catalog.file_asset` with the contract version.
+- Standardized artifacts are durable + content-addressed on disk (a re-apply
+  with unchanged input reuses the prior conversion rather than re-running it).
+- `catalog.file_asset` registration (resolution / bounds / per-band metadata on
+  `file_asset.metadata_json`, contract version on the row) is **target design,
+  not yet wired in v1** — see `05_DATA_PIPELINE.md` "CuratedWriteBatch" /
+  "FileAssetRegistration" status notes. Nothing reads `catalog.file_asset` yet.
 
 ## Curated features
 
@@ -101,7 +107,7 @@ Population v1 should expose:
 - Current population indicator results by feature.
 - A map-friendly view with feature geometry and population value.
 
-The exact view names should follow the canonical model, with `serving.population_observation_v` as the population-specific convenience view.
+The exact view names follow the canonical model: population observations are served via `serving.observation_current_v` (current observations joined to feature type) and the `population_per_sqkm` indicator via `serving.indicator_result_current_v`. (There is no dedicated `population_observation_v` view.)
 
 ## Compatibility
 

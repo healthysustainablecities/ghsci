@@ -1,6 +1,6 @@
 """Tier 2 — NetworkLoader graph-building pipeline.
 
-Exercises the consolidate / prune / project / pickle / sentinel
+Exercises the consolidate / prune / project / geoparquet / sentinel
 chain by monkeypatching ``_read_pbf_to_gdfs`` to return synthetic
 nodes + edges GeoDataFrames. Pyrosm + a real PBF is reserved for
 slice 4's contract test (which monkeypatches at the same seam to
@@ -8,14 +8,12 @@ keep the suite hermetic)."""
 
 from __future__ import annotations
 
-import pickle
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import geopandas as gpd
-import networkx as nx
 import pandas as pd
 import pytest
 import shapely.geometry as sg
@@ -37,6 +35,14 @@ from ghsci.storage.ids import (
     IngestionRunId,
     ProjectId,
 )
+
+
+def _net_params(**kw: Any) -> NetworkLoaderParams:
+    """``NetworkLoaderParams`` for tests, injecting the now-required
+    resolver-owned ``target_crs`` (set from the project ``metric_crs`` in
+    production) so call sites only specify the knobs they exercise."""
+    kw.setdefault("target_crs", "EPSG:3857")
+    return NetworkLoaderParams(**kw)
 
 
 def _node_row(osmid: int, lon: float, lat: float) -> dict[str, Any]:
@@ -184,20 +190,20 @@ def _make_osm_upstream(pbf_path: Path) -> LoaderRunResult:
 @pytest.mark.unit
 def test_params_reject_non_positive_intersection_tolerance() -> None:
     with pytest.raises(ValidationError):
-        NetworkLoaderParams(feature_type_id=str(uuid4()), intersection_tolerance_m=0)
+        _net_params(feature_type_id=str(uuid4()), intersection_tolerance_m=0)
     with pytest.raises(ValidationError):
-        NetworkLoaderParams(feature_type_id=str(uuid4()), intersection_tolerance_m=-1)
+        _net_params(feature_type_id=str(uuid4()), intersection_tolerance_m=-1)
 
 
 @pytest.mark.unit
 def test_params_reject_zero_connection_threshold() -> None:
     with pytest.raises(ValidationError):
-        NetworkLoaderParams(feature_type_id=str(uuid4()), connection_threshold=0)
+        _net_params(feature_type_id=str(uuid4()), connection_threshold=0)
 
 
 @pytest.mark.unit
 def test_params_accept_none_for_optional_pruning() -> None:
-    p = NetworkLoaderParams(
+    p = _net_params(
         feature_type_id=str(uuid4()),
         intersection_tolerance_m=None,
         connection_threshold=None,
@@ -240,7 +246,7 @@ def test_retain_all_false_drops_disconnected_fragment(
 
     ctx = _make_ctx(
         work_dir=tmp_path,
-        params_dict=NetworkLoaderParams(
+        params_dict=_net_params(
             feature_type_id=str(uuid4()),
             retain_all=False,
             intersection_tolerance_m=None,  # skip consolidation: simpler counts
@@ -262,7 +268,7 @@ def test_retain_all_true_keeps_disconnected_fragment(
 
     ctx = _make_ctx(
         work_dir=tmp_path,
-        params_dict=NetworkLoaderParams(
+        params_dict=_net_params(
             feature_type_id=str(uuid4()),
             retain_all=True,
             intersection_tolerance_m=None,
@@ -287,7 +293,7 @@ def test_connection_threshold_drops_small_components(
 
     ctx = _make_ctx(
         work_dir=tmp_path,
-        params_dict=NetworkLoaderParams(
+        params_dict=_net_params(
             feature_type_id=str(uuid4()),
             retain_all=True,
             connection_threshold=3,
@@ -301,16 +307,20 @@ def test_connection_threshold_drops_small_components(
 
 
 @pytest.mark.unit
-def test_persisted_pickle_is_loadable_and_carries_expected_topology(
+def test_persisted_network_geoparquet_is_loadable_and_carries_expected_topology(
     tmp_path: Path, patched_loader: NetworkLoader
 ) -> None:
+    import pyarrow.parquet as pq
+
+    from ghsci.loaders.builtins._network_io import load_network_graph
+
     region_upstream, _ = _make_region_upstream()
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
     osm_upstream.raw_asset.path.touch()
 
     ctx = _make_ctx(
         work_dir=tmp_path,
-        params_dict=NetworkLoaderParams(
+        params_dict=_net_params(
             feature_type_id=str(uuid4()),
             retain_all=False,
             intersection_tolerance_m=None,
@@ -318,11 +328,32 @@ def test_persisted_pickle_is_loadable_and_carries_expected_topology(
     )
     batch = patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
     [sentinel] = batch.features
-    artifact = Path(sentinel.attributes_json["artifact_path"])
-    assert artifact.is_file()
-    with artifact.open("rb") as fp:
-        graph = pickle.load(fp)
-    assert isinstance(graph, nx.MultiDiGraph) or isinstance(graph, nx.MultiGraph)
+
+    nodes_path = Path(sentinel.attributes_json["nodes_path"])
+    edges_path = Path(sentinel.attributes_json["edges_path"])
+    assert nodes_path.is_file()
+    assert edges_path.is_file()
+
+    # The geometry columns carry GeoArrow extension metadata.
+    assert (
+        pq.read_schema(nodes_path).field("geometry").metadata[b"ARROW:extension:name"]
+        == b"geoarrow.point"
+    )
+    assert (
+        pq.read_schema(edges_path).field("geometry").metadata[b"ARROW:extension:name"]
+        == b"geoarrow.linestring"
+    )
+
+    # Rebuild the osmnx graph from the two parquet files and assert the
+    # same topology checks as the prior pickled-graph artifact.
+    result = LoaderRunResult(
+        loader_cls=type("FakeNet", (), {}),
+        spec=patched_loader.__loader_spec__,  # type: ignore[attr-defined]
+        ingestion_run_id=IngestionRunId(uuid4()),
+        batch=CuratedWriteBatch(),
+        applied={"features": [sentinel]},
+    )
+    graph = load_network_graph(result)
     assert graph.number_of_nodes() == 4
     assert graph.number_of_edges() == 4
     # After project_graph, the graph CRS is the target metric CRS.
@@ -352,9 +383,9 @@ def test_sentinel_attributes_json_carries_full_provenance(
     # against a more realistic graph fixture.
     ctx = _make_ctx(
         work_dir=tmp_path,
-        params_dict=NetworkLoaderParams(
+        params_dict=_net_params(
             feature_type_id=str(uuid4()),
-            network_type="walking",
+            profile="walking",
             retain_all=True,
             intersection_tolerance_m=None,
             connection_threshold=2,
@@ -365,13 +396,15 @@ def test_sentinel_attributes_json_carries_full_provenance(
     batch = patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
     [sentinel] = batch.features
     attrs = sentinel.attributes_json
-    assert attrs["network_type"] == "walking"
+    assert attrs["profile"] == "walking"
     assert attrs["retain_all"] is True
     assert attrs["intersection_tolerance_m"] is None
     assert attrs["connection_threshold"] == 2
     assert attrs["target_crs"] == "EPSG:3857"
     assert attrs["apply_osmnx_simplify"] is False
-    assert attrs["artifact_format"] == "pickle"
+    assert attrs["artifact_format"] == "geoparquet"
+    assert Path(attrs["nodes_path"]).is_file()
+    assert Path(attrs["edges_path"]).is_file()
 
 
 @pytest.mark.unit
@@ -399,7 +432,7 @@ def test_missing_raw_asset_raises_clear_error(
     )
     ctx = _make_ctx(
         work_dir=tmp_path,
-        params_dict=NetworkLoaderParams(feature_type_id=str(uuid4())).model_dump(),
+        params_dict=_net_params(feature_type_id=str(uuid4())).model_dump(),
     )
     with pytest.raises(ValueError, match="raw_asset"):
         patched_loader.derive(ctx, {"region": region_upstream, "osm": broken_osm})
@@ -415,7 +448,7 @@ def test_missing_pbf_file_raises_clear_error(
 
     ctx = _make_ctx(
         work_dir=tmp_path,
-        params_dict=NetworkLoaderParams(feature_type_id=str(uuid4())).model_dump(),
+        params_dict=_net_params(feature_type_id=str(uuid4())).model_dump(),
     )
     with pytest.raises(FileNotFoundError, match="raw PBF"):
         patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
@@ -450,7 +483,7 @@ def test_empty_graph_fires_expectation_suite_failed(
     osm_upstream.raw_asset.path.touch()
     ctx = _make_ctx(
         work_dir=tmp_path,
-        params_dict=NetworkLoaderParams(
+        params_dict=_net_params(
             feature_type_id=str(uuid4()), intersection_tolerance_m=None
         ).model_dump(),
     )
@@ -473,7 +506,7 @@ def test_apply_osmnx_simplify_default_is_false() -> None:
     """Default leaves the pyrosm-equivalent topology intact —
     no degree-2 chain collapse. Operators opt-in to simplify
     explicitly when reproducing legacy v0 graph shape."""
-    p = NetworkLoaderParams(feature_type_id=str(uuid4()))
+    p = _net_params(feature_type_id=str(uuid4()))
     assert p.apply_osmnx_simplify is False
 
 
@@ -505,7 +538,7 @@ def test_apply_osmnx_simplify_true_invokes_simplify_graph(
 
     ctx = _make_ctx(
         work_dir=tmp_path,
-        params_dict=NetworkLoaderParams(
+        params_dict=_net_params(
             feature_type_id=str(uuid4()),
             apply_osmnx_simplify=True,
             intersection_tolerance_m=None,
@@ -539,7 +572,7 @@ def test_apply_osmnx_simplify_false_skips_simplify_graph(
 
     ctx = _make_ctx(
         work_dir=tmp_path,
-        params_dict=NetworkLoaderParams(
+        params_dict=_net_params(
             feature_type_id=str(uuid4()),
             intersection_tolerance_m=None,
         ).model_dump(),
@@ -591,7 +624,7 @@ def test_region_record_ref_custom_value_is_resolved(
     osm_upstream.raw_asset.path.touch()
     ctx = _make_ctx(
         work_dir=tmp_path,
-        params_dict=NetworkLoaderParams(
+        params_dict=_net_params(
             feature_type_id=str(uuid4()),
             region_record_ref="metro_region",
             intersection_tolerance_m=None,
@@ -613,7 +646,7 @@ def test_region_record_ref_mismatch_raises_clear_error(
     osm_upstream.raw_asset.path.touch()
     ctx = _make_ctx(
         work_dir=tmp_path,
-        params_dict=NetworkLoaderParams(
+        params_dict=_net_params(
             feature_type_id=str(uuid4()),
             region_record_ref="nonexistent_region",
             intersection_tolerance_m=None,

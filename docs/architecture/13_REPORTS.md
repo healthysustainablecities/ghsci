@@ -44,7 +44,7 @@ The pattern: a report is **a function with declared typed inputs (one or more `I
     languages=["en", "es", "fr", "zh"],
 
     # Output kind
-    output_kind="pdf",                       # pdf | html | png | svg | json
+    output_kind="pdf",                       # pdf | html | png | svg | csv | json
     page_size="A4",                          # for pdf
     output_path_template="reports/policy/{slug}_{language}.pdf",
 
@@ -197,7 +197,7 @@ Synced into `curated.report_definition` (parallel to `curated.indicator_definiti
 `curated.report_definition` minimum fields:
 
 - `id`, `slug`, `name`, `description`, `category`, `version`, `status`
-- `output_kind` (`pdf` | `html` | `png` | `svg` | `json`)
+- `output_kind` (`pdf` | `html` | `png` | `svg` | `csv` | `json`)
 - `languages_json` (declared list of supported language codes)
 - `parameters_json` (JSON Schema generated from the Pydantic model)
 - `inputs_json` (declared typed inputs; same shape as `indicator_input` rows but lighter — reports don't need `indicator_dependency` because they don't compose other reports in v1)
@@ -237,7 +237,7 @@ Reports can also be re-triggered independently of a full apply:
 
 ## Output kinds and rendering
 
-V1 supports five output kinds:
+V1 supports six output kinds (`OutputKind = Literal["pdf", "html", "png", "svg", "csv", "json"]`):
 
 | Kind | Implementation hint | Typical use |
 |---|---|---|
@@ -293,7 +293,7 @@ In the new architecture:
 
 | Item | v1 posture | v2 |
 |---|---|---|
-| `pdf`, `html`, `png`, `svg`, `json` output kinds | All five v1. | Add interactive dashboards, video figures if needed. |
+| `pdf`, `html`, `png`, `svg`, `csv`, `json` output kinds | All six v1. | Add interactive dashboards, video figures if needed. |
 | Localization (l10n) | First-class; languages declared per report; one task per (report, language). | Same. |
 | Cross-project / comparison reports | Surface reserved; reads rejected at sync. | Implement multi-project serving + `MultiProjectIndicatorResultInput`. |
 | Eager vs lazy report rendering | All reports render eagerly as part of an apply (the legacy behaviour). | A `trigger: eager|lazy` field per report similar to materializations. |

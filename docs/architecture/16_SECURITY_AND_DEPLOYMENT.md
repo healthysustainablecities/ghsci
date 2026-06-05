@@ -6,7 +6,7 @@ GHSCI's mission (per `README.md`) is to support "the Global Observatory of Healt
 
 ## v1 deployment model: single-tenant, single-user
 
-V1 is shipped as software users **install and run themselves**: on a laptop, on a small server, or in a Docker container. The deployment model is identical to dbt-core, OSMnx, or pandas — a Python package with a FastAPI process, a SvelteKit frontend, and a DuckDB file under the project directory.
+V1 is shipped as software users **install and run themselves**: on a laptop or a small server. **No Docker** — the deployment is the simplest professional setup (a reverse proxy in front of plain processes). The model is identical to dbt-core, OSMnx, or pandas — a Python package with a FastAPI process, a SvelteKit frontend, and a DuckDB file under the project directory.
 
 | Concern | v1 posture |
 |---|---|
@@ -58,7 +58,7 @@ A future hosted deployment serving 1000 cities — the long-term mission — is 
 
 What a v1 GHSCI deployment looks like:
 
-- One Python process running `python -m uvicorn src.ghsci.api.server:app` (typically behind a Docker container or a systemd unit).
+- One Python process running `uvicorn ghsci.api:create_app --factory` (typically behind a reverse proxy + a systemd unit; no Docker).
 - One DuckDB file for the global orchestration DB.
 - One DuckDB file per project for the project spatial DB.
 - A directory tree per project for Raw, Standardized, materializations, and reports.

@@ -3,18 +3,21 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { projectsQuery } from '$lib/api/queries';
+	import { LAS_PALMAS_CODENAME } from '$lib/stores/project.svelte';
 
 	// Self-contained project picker: fetches its own list (cached/deduped via the
 	// query layer) and emits the chosen action. The parent wires these to the
-	// project store (open / create) — the component stays store-agnostic.
+	// project store (open / create / example) — the component stays store-agnostic.
 	let {
 		currentId = '',
 		onopen,
-		oncreate
+		oncreate,
+		onexample
 	}: {
 		currentId?: string;
 		onopen: (id: string, identity: { name: string; codename: string }) => void;
 		oncreate: (name: string) => void;
+		onexample: () => void;
 	} = $props();
 
 	type ProjectRow = {
@@ -35,6 +38,14 @@
 		const name = newName.trim();
 		if (!name) return;
 		oncreate(name);
+	}
+
+	// Open the bundled example — reuse it if it already exists (find-or-create),
+	// so clicking twice never duplicates it or clashes on its codename.
+	function openExample() {
+		const existing = projects.find((p) => p.codename === LAS_PALMAS_CODENAME);
+		if (existing) onopen(existing.project_id, { name: existing.name, codename: existing.codename });
+		else onexample();
 	}
 
 	const fmtDate = (iso: string) =>
@@ -112,4 +123,14 @@
 			Country, year and the rest are configured afterwards in Settings.
 		</p>
 	</form>
+
+	<!-- New here? Open a complete, ready-to-explore example. -->
+	<div class="flex items-center justify-between gap-4 rounded-2xl border border-dashed px-6 py-4">
+		<p class="text-muted-foreground text-sm">
+			New here? Explore a complete example — <span class="text-foreground font-medium"
+				>Las Palmas de Gran Canaria</span
+			>.
+		</p>
+		<Button variant="outline" onclick={openExample}>Open example</Button>
+	</div>
 </main>

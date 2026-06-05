@@ -41,14 +41,19 @@ from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.orchestration import resolve_apply_args, validate_static_apply_config
 from ghsci.settings import (
-    CountryReference,
     CRSReference,
+    DatasetMetadata,
     ProjectConfig,
-    ProjectSources,
     RegionFromBounds,
     SourceSelection,
 )
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
+from ghsci.testing import (
+    make_osm_source,
+    make_population_source,
+    make_project_config,
+    make_project_sources,
+)
 
 
 @pytest.fixture
@@ -85,38 +90,41 @@ def _make_synthetic_cog(path: Path) -> None:
         dst.write(pixels, 1)
 
 
+# The full mandatory loader chain a default (OSM, no GTFS) project resolves to.
+FULL_CHAIN = [
+    "RegionLoader",
+    "RasterGridLoader",
+    "OsmLoader",
+    "NetworkLoader",
+    "SamplePointLoader",
+    "PoiLoader",
+    "OpenSpaceLoader",
+    "AccessibilityLoader",
+]
+
+
 def _project_config(raster_path: Path) -> ProjectConfig:
-    return ProjectConfig(
+    return make_project_config(
         name="test-las-palmas-via-resolver",
-        codename="test",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="ES"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",  # legacy slot name; resolver maps it
-                preset="ghs_pop_2023a",
-                params={
-                    "source_path": str(raster_path),
-                    "attribute_key": "population_total",
-                    "unit": "people",
-                    "validate_as_cog": False,  # synthetic raster; skip COG check
-                },
-            ),
+        population=make_population_source(
+            params={
+                "source_path": str(raster_path),
+                "attribute_key": "population_total",
+                "unit": "people",
+                "validate_as_cog": False,  # synthetic raster; skip COG check
+            },
         ),
     )
 
 
 @pytest.mark.integration
-def test_resolved_chain_is_exactly_region_then_raster_grid(
+def test_resolved_chain_is_the_full_mandatory_chain(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
-    """Codex finding #1: the resolver must return the new chain
-    [RegionLoader, RasterGridLoader] — no GridLoader, no GhsPopLoader.
-
-    Catches the regression where someone migrates RasterGridLoader
-    in but forgets to remove the legacy chain from the resolver.
+    """OSM is mandatory, so a default project resolves to the full chain
+    [Region, RasterGrid, Osm, Network, SamplePoint, Poi, OpenSpace,
+    Accessibility]. Also preserves Codex M10.6.4 finding #1: no legacy
+    ``GridLoader``/``GhsPopLoader`` leak in.
     """
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
@@ -125,19 +133,18 @@ def test_resolved_chain_is_exactly_region_then_raster_grid(
 
     args = resolve_apply_args(cfg, pb)
 
-    assert args.loader_classes == [RegionLoader, RasterGridLoader], (
-        f"resolver returned {[c.__name__ for c in args.loader_classes]}; "
-        "expected [RegionLoader, RasterGridLoader] — Codex M10.6.4 finding #1"
-    )
+    names = [c.__name__ for c in args.loader_classes]
+    assert names == FULL_CHAIN, f"resolver returned {names}; expected {FULL_CHAIN}"
+    assert "GridLoader" not in names and "GhsPopLoader" not in names
 
 
 @pytest.mark.integration
-def test_resolved_sources_keys_are_region_and_raster_grid(
+def test_resolved_sources_keys_cover_the_full_chain(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
-    """The ``sources`` mapping must use the new integration_role
-    keys: ``region`` and ``raster_grid``. No ``grid_cells``, no
-    ``population`` slot in the new chain."""
+    """The ``sources`` mapping uses the new integration_role keys and,
+    with OSM mandatory, covers the full chain. No legacy ``grid_cells``
+    or ``population`` slot."""
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
     _make_synthetic_cog(raster)
@@ -145,14 +152,21 @@ def test_resolved_sources_keys_are_region_and_raster_grid(
 
     args = resolve_apply_args(cfg, pb)
 
-    assert set(args.sources.keys()) == {
+    expected = {
         "region",
         "raster_grid",
-    }, f'sources keys {set(args.sources.keys())!r} != {{"region", "raster_grid"}}'
-    assert set(args.params_by_role.keys()) == {"region", "raster_grid"}, (
-        f"params_by_role keys {set(args.params_by_role.keys())!r} != "
-        '{"region", "raster_grid"}'
+        "osm",
+        "network",
+        "sample_points",
+        "poi",
+        "open_space",
+        "accessibility",
+    }
+    assert set(args.sources.keys()) == expected, (
+        f"sources keys {set(args.sources.keys())!r} != {expected!r}"
     )
+    assert "grid_cells" not in args.sources and "population" not in args.sources
+    assert expected <= set(args.params_by_role.keys())
 
 
 @pytest.mark.integration
@@ -174,6 +188,53 @@ def test_resolved_raster_grid_params_carry_source_path(
     assert "feature_type_id" in rg_params
     # Must NOT carry the legacy GridLoader knob.
     assert "cell_size_deg" not in rg_params
+
+
+@pytest.mark.integration
+def test_street_network_config_maps_to_network_params(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """The typed ``ProjectConfig.street_network`` section maps directly into
+    ``params_by_role["network"]`` (no 'override' dict), with resolver-owned
+    ``target_crs`` derived from the project ``metric_crs`` and the topology
+    knobs forwarded under the loader's field names."""
+    from ghsci.settings import StreetNetworkConfig
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    cfg = make_project_config(
+        name="test-street-network",
+        population=make_population_source(
+            params={
+                "source_path": str(raster),
+                "attribute_key": "population_total",
+                "unit": "people",
+                "validate_as_cog": False,
+            },
+        ),
+        metric_crs=CRSReference(id="EPSG:25830"),
+        street_network=StreetNetworkConfig(
+            simplify=True,
+            intersection_tolerance_m=5.0,
+            retain_all=True,
+        ),
+    )
+
+    args = resolve_apply_args(cfg, pb)
+    np_ = args.params_by_role["network"]
+
+    assert np_["profile"] == "walking"
+    # target_crs is resolver-owned, derived from the project metric_crs.
+    assert np_["target_crs"] == "EPSG:25830"
+    # street_network knobs forwarded under the loader's field names.
+    assert np_["apply_osmnx_simplify"] is True
+    assert np_["intersection_tolerance_m"] == 5.0
+    assert np_["retain_all"] is True
+    assert np_["pbf_reader"] == "pyrosm"
+    # resolver-owned identity present; no 'override' dict leakage.
+    assert "feature_type_id" in np_
+    assert "region_record_ref" in np_
 
 
 @pytest.mark.integration
@@ -200,8 +261,18 @@ def test_full_apply_via_resolver_writes_population_observations(
         scratch_dir=tmp_path / "scratch",
         registry=loader_registry,
     )
+    # This test validates the population path (region + grid_cell + population
+    # observations) lands via the resolver-produced params. OSM is mandatory so
+    # the full chain is resolved, but here we run only the self-contained
+    # population prefix — the OSM chain needs a real PBF and is exercised by the
+    # auto-fetch integration test + e2e. The params/sources still come from the
+    # real resolution.
+    pop_prefix = [RegionLoader, RasterGridLoader]
+    assert [c.__name__ for c in args.loader_classes[:2]] == [
+        c.__name__ for c in pop_prefix
+    ]
     runner.run(
-        args.loader_classes,
+        pop_prefix,
         sources=args.sources,
         params_by_role=args.params_by_role,
     )
@@ -281,22 +352,13 @@ def test_population_defaults_applied_when_user_omits(
     raster = tmp_path / "ras.tif"
     _make_synthetic_cog(raster)
     # Minimal config: source_path only, NO attribute_key/unit.
-    cfg = ProjectConfig(
+    cfg = make_project_config(
         name="test-pop-defaults",
-        codename="test",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="ES"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={
-                    "source_path": str(raster),
-                    "validate_as_cog": False,
-                },
-            ),
+        population=make_population_source(
+            params={
+                "source_path": str(raster),
+                "validate_as_cog": False,
+            },
         ),
     )
 
@@ -319,24 +381,15 @@ def test_population_user_override_still_wins(
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
     _make_synthetic_cog(raster)
-    cfg = ProjectConfig(
+    cfg = make_project_config(
         name="test-pop-override",
-        codename="test",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="ES"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={
-                    "source_path": str(raster),
-                    "attribute_key": "custom_key",
-                    "unit": "custom_unit",
-                    "validate_as_cog": False,
-                },
-            ),
+        population=make_population_source(
+            params={
+                "source_path": str(raster),
+                "attribute_key": "custom_key",
+                "unit": "custom_unit",
+                "validate_as_cog": False,
+            },
         ),
     )
     args = resolve_apply_args(cfg, pb)
@@ -369,22 +422,14 @@ def test_resolver_passes_through_file_based_region(
         {"name": ["alpha"]}, geometry=[box(0.0, 0.0, 0.5, 0.5)], crs="EPSG:4326"
     ).to_file(region_path, driver="GPKG")
 
-    cfg = ProjectConfig(
+    cfg = make_project_config(
         name="test-region-file",
-        codename="test",
         region=RegionFromFile(path=region_path, where='name == "alpha"'),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="ES"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={
-                    "source_path": str(raster),
-                    "validate_as_cog": False,
-                },
-            ),
+        population=make_population_source(
+            params={
+                "source_path": str(raster),
+                "validate_as_cog": False,
+            },
         ),
     )
     args = resolve_apply_args(cfg, pb)
@@ -543,22 +588,14 @@ def test_resolver_passes_through_inline_region_sources(
         )
         expected_key = "geojson"
 
-    cfg = ProjectConfig(
+    cfg = make_project_config(
         name=f"test-region-{expected_kind}",
-        codename="test",
         region=region,
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="ES"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={
-                    "source_path": str(raster),
-                    "validate_as_cog": False,
-                },
-            ),
+        population=make_population_source(
+            params={
+                "source_path": str(raster),
+                "validate_as_cog": False,
+            },
         ),
     )
     args = resolve_apply_args(cfg, pb)
@@ -578,24 +615,16 @@ def test_resolver_passes_through_pinned_place_region_source(
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
     _make_synthetic_cog(raster)
-    cfg = ProjectConfig(
+    cfg = make_project_config(
         name="test-region-place",
-        codename="test",
         region=RegionFromPlace(
             query="Las Palmas",
             country_code="ES",
             osm_type="relation",
             osm_id=123,
         ),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="ES"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(raster), "validate_as_cog": False},
-            ),
+        population=make_population_source(
+            params={"source_path": str(raster), "validate_as_cog": False},
         ),
     )
     rp = resolve_apply_args(cfg, pb).params_by_role["region"]
@@ -612,11 +641,9 @@ def test_resolver_passes_through_pinned_place_region_source(
 def test_resolver_extends_chain_when_osm_source_configured(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
-    """When ProjectSources.osm is set, the resolver appends OsmLoader
-    + NetworkLoader to the loader chain and registers the matching
-    source rows. Without OSM configured, the chain stays at
-    [RegionLoader, RasterGridLoader] (population-only)."""
-    from ghsci.settings import DatasetMetadata
+    """With OSM (mandatory), the resolver appends OsmLoader + NetworkLoader
+    (+ SamplePoint/Poi/OpenSpace/Accessibility) to the chain and registers the
+    matching source rows."""
 
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
@@ -624,31 +651,13 @@ def test_resolver_extends_chain_when_osm_source_configured(
     pbf = tmp_path / "fake.pbf"
     pbf.write_bytes(b"fake-pbf-bytes")
 
-    cfg = ProjectConfig(
+    cfg = make_project_config(
         name="osm-extension-test",
         codename="osm-test",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="ES"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(raster), "validate_as_cog": False},
-            ),
-            osm=SourceSelection(
-                loader="osm_loader",
-                preset=None,
-                metadata=DatasetMetadata(
-                    title="OSM PBF (test)",
-                    attribution="© OpenStreetMap contributors",
-                    license="ODbL",
-                    citations=["OpenStreetMap"],
-                ),
-                params={"source_path": str(pbf)},
-            ),
+        population=make_population_source(
+            params={"source_path": str(raster), "validate_as_cog": False},
         ),
+        osm=make_osm_source(params={"source_path": str(pbf)}),
     )
     args = resolve_apply_args(cfg, pb)
     chain = [c.__name__ for c in args.loader_classes]
@@ -691,25 +700,6 @@ def test_resolver_extends_chain_when_osm_source_configured(
 
 
 @pytest.mark.integration
-def test_resolver_chain_stays_short_when_osm_omitted(
-    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
-) -> None:
-    """The OSM extension is opt-in. A config that omits sources.osm
-    keeps the chain at [RegionLoader, RasterGridLoader] — preserves
-    backward-compatible behaviour for population-only applies."""
-    _backend, pb, _pid, _snap = project_backend
-    raster = tmp_path / "ras.tif"
-    _make_synthetic_cog(raster)
-
-    cfg = _project_config(raster)  # the existing helper, no osm
-    args = resolve_apply_args(cfg, pb)
-    chain = [c.__name__ for c in args.loader_classes]
-    assert chain == ["RegionLoader", "RasterGridLoader"]
-    assert "osm" not in args.sources
-    assert "network" not in args.sources
-
-
-@pytest.mark.integration
 def test_resolver_wires_gtfs_when_feed_configured(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
@@ -718,7 +708,6 @@ def test_resolver_wires_gtfs_when_feed_configured(
     AccessibilityLoader in the chain, registers a ``gtfs`` source
     row, and forwards feed_paths + representative_date into the
     loader params. The chain length grows from 8 (M10.7.2) to 9."""
-    from ghsci.settings import DatasetMetadata
 
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
@@ -728,48 +717,30 @@ def test_resolver_wires_gtfs_when_feed_configured(
     gtfs_zip = tmp_path / "feed.zip"
     gtfs_zip.write_bytes(b"fake-gtfs-zip")
 
-    cfg = ProjectConfig(
+    cfg = make_project_config(
         name="gtfs-extension-test",
         codename="gtfs-test",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="ES"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(raster), "validate_as_cog": False},
-            ),
-            osm=SourceSelection(
-                loader="osm_loader",
+        population=make_population_source(
+            params={"source_path": str(raster), "validate_as_cog": False},
+        ),
+        osm=make_osm_source(params={"source_path": str(pbf)}),
+        gtfs=[
+            SourceSelection(
+                loader="gtfs_loader",
                 preset=None,
                 metadata=DatasetMetadata(
-                    title="OSM PBF (test)",
-                    attribution="© OpenStreetMap contributors",
-                    license="ODbL",
-                    citations=["OpenStreetMap"],
+                    title="Test GTFS feed",
+                    attribution="Test agency",
+                    license="CC-BY-4.0",
+                    citations=["Test agency 2024"],
                 ),
-                params={"source_path": str(pbf)},
+                params={
+                    "source_path": str(gtfs_zip),
+                    "representative_date": "20240515",
+                    "threshold_class": "frequent_30",
+                },
             ),
-            gtfs=[
-                SourceSelection(
-                    loader="gtfs_loader",
-                    preset=None,
-                    metadata=DatasetMetadata(
-                        title="Test GTFS feed",
-                        attribution="Test agency",
-                        license="CC-BY-4.0",
-                        citations=["Test agency 2024"],
-                    ),
-                    params={
-                        "source_path": str(gtfs_zip),
-                        "representative_date": "20240515",
-                        "threshold_class": "frequent_30",
-                    },
-                ),
-            ],
-        ),
+        ],
     )
     args = resolve_apply_args(cfg, pb)
     chain = [c.__name__ for c in args.loader_classes]
@@ -802,7 +773,6 @@ def test_resolver_rejects_gtfs_entry_missing_source_path(
     feed_paths list (GtfsLoaderParams would reject that, but the
     failure mode is clearer if surfaced here)."""
     from ghsci.orchestration.resolver import UnresolvableConfigError
-    from ghsci.settings import DatasetMetadata
 
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
@@ -810,96 +780,29 @@ def test_resolver_rejects_gtfs_entry_missing_source_path(
     pbf = tmp_path / "fake.pbf"
     pbf.write_bytes(b"fake")
 
-    cfg = ProjectConfig(
+    cfg = make_project_config(
         name="gtfs-bad",
         codename="gtfs-bad",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="ES"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(raster), "validate_as_cog": False},
-            ),
-            osm=SourceSelection(
-                loader="osm_loader",
+        population=make_population_source(
+            params={"source_path": str(raster), "validate_as_cog": False},
+        ),
+        osm=make_osm_source(params={"source_path": str(pbf)}),
+        gtfs=[
+            SourceSelection(
+                loader="gtfs_loader",
                 preset=None,
                 metadata=DatasetMetadata(
-                    title="OSM PBF (test)",
-                    attribution="© OpenStreetMap contributors",
-                    license="ODbL",
-                    citations=["OpenStreetMap"],
+                    title="Bad GTFS",
+                    attribution="x",
+                    license="CC-BY-4.0",
+                    citations=["x"],
                 ),
-                params={"source_path": str(pbf)},
+                params={"representative_date": "20240515"},  # no source_path
             ),
-            gtfs=[
-                SourceSelection(
-                    loader="gtfs_loader",
-                    preset=None,
-                    metadata=DatasetMetadata(
-                        title="Bad GTFS",
-                        attribution="x",
-                        license="CC-BY-4.0",
-                        citations=["x"],
-                    ),
-                    params={"representative_date": "20240515"},  # no source_path
-                ),
-            ],
-        ),
+        ],
     )
     with pytest.raises(UnresolvableConfigError, match="source_path"):
         resolve_apply_args(cfg, pb)
-
-
-@pytest.mark.integration
-def test_resolver_skips_gtfs_when_osm_omitted(
-    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
-) -> None:
-    """GTFS wiring is nested inside the OSM block — without OSM the
-    accessibility chain isn't wired, so GtfsLoader has no consumer.
-    The resolver leaves GTFS unwired in that case rather than
-    running it for no benefit."""
-    from ghsci.settings import DatasetMetadata
-
-    _backend, pb, _pid, _snap = project_backend
-    raster = tmp_path / "ras.tif"
-    _make_synthetic_cog(raster)
-    gtfs_zip = tmp_path / "feed.zip"
-    gtfs_zip.write_bytes(b"fake")
-
-    cfg = _project_config(raster)
-    # Inject a GTFS entry post-hoc — bypass the ProjectSources
-    # validation by reconstructing.
-    cfg = cfg.model_copy(
-        update={
-            "sources": cfg.sources.model_copy(
-                update={
-                    "gtfs": [
-                        SourceSelection(
-                            loader="gtfs_loader",
-                            preset=None,
-                            metadata=DatasetMetadata(
-                                title="Orphan GTFS",
-                                attribution="x",
-                                license="CC-BY-4.0",
-                                citations=["x"],
-                            ),
-                            params={
-                                "source_path": str(gtfs_zip),
-                                "representative_date": "20240515",
-                            },
-                        ),
-                    ],
-                }
-            )
-        }
-    )
-    args = resolve_apply_args(cfg, pb)
-    chain = [c.__name__ for c in args.loader_classes]
-    assert "GtfsLoader" not in chain
-    assert "gtfs" not in args.sources
 
 
 @pytest.mark.integration
@@ -920,7 +823,6 @@ def test_family_3_composites_scheduled_when_osm_chain_wired(
     (M10.7.5 coordinates that with RasterGridLoader's year-suffix
     convention). Those slugs schedule but won't produce real rows
     until density emission ships."""
-    from ghsci.settings import DatasetMetadata
 
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
@@ -928,31 +830,13 @@ def test_family_3_composites_scheduled_when_osm_chain_wired(
     pbf = tmp_path / "fake.pbf"
     pbf.write_bytes(b"fake")
 
-    cfg = ProjectConfig(
+    cfg = make_project_config(
         name="family3-test",
         codename="fam3",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="ES"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(raster), "validate_as_cog": False},
-            ),
-            osm=SourceSelection(
-                loader="osm_loader",
-                preset=None,
-                metadata=DatasetMetadata(
-                    title="OSM",
-                    attribution="OSM contributors",
-                    license="ODbL",
-                    citations=["OSM"],
-                ),
-                params={"source_path": str(pbf)},
-            ),
+        population=make_population_source(
+            params={"source_path": str(raster), "validate_as_cog": False},
         ),
+        osm=make_osm_source(params={"source_path": str(pbf)}),
     )
     args = resolve_apply_args(cfg, pb)
     scheduled = set(args.indicator_slugs)
@@ -980,7 +864,6 @@ def test_resolver_propagates_raster_grid_attribute_key_to_accessibility(
     same key to AccessibilityLoader's ``pop_attribute_key``. Without
     this, density would silently scan a key the chain never wrote
     when the operator picks a custom attribute_key."""
-    from ghsci.settings import DatasetMetadata
 
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
@@ -988,36 +871,18 @@ def test_resolver_propagates_raster_grid_attribute_key_to_accessibility(
     pbf = tmp_path / "fake.pbf"
     pbf.write_bytes(b"fake")
 
-    cfg = ProjectConfig(
+    cfg = make_project_config(
         name="custom-attr-key",
         codename="custom",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="ES"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={
-                    "source_path": str(raster),
-                    "validate_as_cog": False,
-                    # Operator override.
-                    "attribute_key": "my_custom_pop_key",
-                },
-            ),
-            osm=SourceSelection(
-                loader="osm_loader",
-                preset=None,
-                metadata=DatasetMetadata(
-                    title="OSM",
-                    attribution="OSM contributors",
-                    license="ODbL",
-                    citations=["OSM"],
-                ),
-                params={"source_path": str(pbf)},
-            ),
+        population=make_population_source(
+            params={
+                "source_path": str(raster),
+                "validate_as_cog": False,
+                # Operator override.
+                "attribute_key": "my_custom_pop_key",
+            },
         ),
+        osm=make_osm_source(params={"source_path": str(pbf)}),
     )
     args = resolve_apply_args(cfg, pb)
     assert args.params_by_role["raster_grid"]["attribute_key"] == "my_custom_pop_key"
@@ -1027,41 +892,12 @@ def test_resolver_propagates_raster_grid_attribute_key_to_accessibility(
 
 
 @pytest.mark.integration
-def test_accessibility_feature_types_skipped_when_osm_omitted(
-    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
-) -> None:
-    """M10.7 review I2: feature types only the accessibility chain
-    needs (sample_point, poi, open_space, pt_stop) are not upserted
-    on population-only projects. Catalog browsers + audit tooling
-    can rely on feature_type presence to mean "this project has
-    features of that type" rather than "this project went through
-    the resolver"."""
-    _backend, pb, _pid, _snap = project_backend
-    raster = tmp_path / "ras.tif"
-    _make_synthetic_cog(raster)
-
-    cfg = _project_config(raster)  # population-only, no OSM
-    resolve_apply_args(cfg, pb)
-
-    registered = {ft.type_slug for ft in pb.feature_type.list()}
-    assert "grid_cell" in registered
-    assert "region" in registered
-    # Accessibility-chain types must NOT be registered yet.
-    for slug in ("sample_point", "poi", "open_space", "pt_stop"):
-        assert slug not in registered, (
-            f"feature type {slug!r} was registered for a pop-only project — "
-            "M10.7 review I2 regression"
-        )
-
-
-@pytest.mark.integration
 def test_accessibility_feature_types_registered_when_osm_configured(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
     """Companion to the above: when OSM IS configured, every
     accessibility-chain feature type lands in the catalog. Together
     they pin the conditional-registration contract."""
-    from ghsci.settings import DatasetMetadata
 
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
@@ -1069,31 +905,13 @@ def test_accessibility_feature_types_registered_when_osm_configured(
     pbf = tmp_path / "fake.pbf"
     pbf.write_bytes(b"fake")
 
-    cfg = ProjectConfig(
+    cfg = make_project_config(
         name="osm-ftype-test",
         codename="osm-ft",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="ES"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(raster), "validate_as_cog": False},
-            ),
-            osm=SourceSelection(
-                loader="osm_loader",
-                preset=None,
-                metadata=DatasetMetadata(
-                    title="OSM",
-                    attribution="OSM contributors",
-                    license="ODbL",
-                    citations=["OSM"],
-                ),
-                params={"source_path": str(pbf)},
-            ),
+        population=make_population_source(
+            params={"source_path": str(raster), "validate_as_cog": False},
         ),
+        osm=make_osm_source(params={"source_path": str(pbf)}),
     )
     resolve_apply_args(cfg, pb)
     registered = {ft.type_slug for ft in pb.feature_type.list()}
@@ -1112,7 +930,6 @@ def test_gtfs_rejects_divergent_representative_date_across_feeds(
     cities (Hong Kong, London) — exactly the failure mode the
     'fail loud rather than silently' architecture posture targets."""
     from ghsci.orchestration.resolver import UnresolvableConfigError
-    from ghsci.settings import DatasetMetadata
 
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
@@ -1139,35 +956,17 @@ def test_gtfs_rejects_divergent_representative_date_across_feeds(
             params={"source_path": str(path), "representative_date": date},
         )
 
-    cfg = ProjectConfig(
+    cfg = make_project_config(
         name="multi-gtfs",
         codename="multi-gtfs",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="ES"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(raster), "validate_as_cog": False},
-            ),
-            osm=SourceSelection(
-                loader="osm_loader",
-                preset=None,
-                metadata=DatasetMetadata(
-                    title="OSM",
-                    attribution="OSM contributors",
-                    license="ODbL",
-                    citations=["OSM"],
-                ),
-                params={"source_path": str(pbf)},
-            ),
-            gtfs=[
-                _gtfs_entry(feed_a, "20240515"),
-                _gtfs_entry(feed_b, "20240601"),  # divergent
-            ],
+        population=make_population_source(
+            params={"source_path": str(raster), "validate_as_cog": False},
         ),
+        osm=make_osm_source(params={"source_path": str(pbf)}),
+        gtfs=[
+            _gtfs_entry(feed_a, "20240515"),
+            _gtfs_entry(feed_b, "20240601"),  # divergent
+        ],
     )
     with pytest.raises(UnresolvableConfigError, match="representative_date"):
         resolve_apply_args(cfg, pb)
@@ -1197,7 +996,6 @@ def test_gtfs_rejects_entry_with_omitted_representative_date(
     first entry's date was ambiguous and could mask operator
     mistakes."""
     from ghsci.orchestration.resolver import UnresolvableConfigError
-    from ghsci.settings import DatasetMetadata
 
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
@@ -1209,59 +1007,41 @@ def test_gtfs_rejects_entry_with_omitted_representative_date(
     feed_a.write_bytes(b"a")
     feed_b.write_bytes(b"b")
 
-    cfg = ProjectConfig(
+    cfg = make_project_config(
         name="omitted-date",
         codename="omit",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="ES"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(raster), "validate_as_cog": False},
-            ),
-            osm=SourceSelection(
-                loader="osm_loader",
+        population=make_population_source(
+            params={"source_path": str(raster), "validate_as_cog": False},
+        ),
+        osm=make_osm_source(params={"source_path": str(pbf)}),
+        gtfs=[
+            SourceSelection(
+                loader="gtfs_loader",
                 preset=None,
                 metadata=DatasetMetadata(
-                    title="OSM",
-                    attribution="OSM contributors",
-                    license="ODbL",
-                    citations=["OSM"],
+                    title="A",
+                    attribution="x",
+                    license="CC-BY-4.0",
+                    citations=["x"],
                 ),
-                params={"source_path": str(pbf)},
+                params={
+                    "source_path": str(feed_a),
+                    "representative_date": "20240515",
+                },
             ),
-            gtfs=[
-                SourceSelection(
-                    loader="gtfs_loader",
-                    preset=None,
-                    metadata=DatasetMetadata(
-                        title="A",
-                        attribution="x",
-                        license="CC-BY-4.0",
-                        citations=["x"],
-                    ),
-                    params={
-                        "source_path": str(feed_a),
-                        "representative_date": "20240515",
-                    },
+            SourceSelection(
+                loader="gtfs_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="B",
+                    attribution="x",
+                    license="CC-BY-4.0",
+                    citations=["x"],
                 ),
-                SourceSelection(
-                    loader="gtfs_loader",
-                    preset=None,
-                    metadata=DatasetMetadata(
-                        title="B",
-                        attribution="x",
-                        license="CC-BY-4.0",
-                        citations=["x"],
-                    ),
-                    # Entry #2 omits representative_date — must raise.
-                    params={"source_path": str(feed_b)},
-                ),
-            ],
-        ),
+                # Entry #2 omits representative_date — must raise.
+                params={"source_path": str(feed_b)},
+            ),
+        ],
     )
     with pytest.raises(UnresolvableConfigError, match="representative_date"):
         resolve_apply_args(cfg, pb)
@@ -1301,25 +1081,6 @@ def test_gtfs_loader_source_fingerprint_changes_when_bytes_change(
 
 
 @pytest.mark.integration
-def test_network_feature_type_not_registered_for_pop_only_project(
-    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
-) -> None:
-    """Round-2 I2 extension: network feature type was leaking
-    unconditionally into population-only projects. It should only
-    register when the OSM chain is wired (same posture as
-    sample_point/poi/open_space/pt_stop)."""
-    _backend, pb, _pid, _snap = project_backend
-    raster = tmp_path / "ras.tif"
-    _make_synthetic_cog(raster)
-    cfg = _project_config(raster)
-    resolve_apply_args(cfg, pb)
-    registered = {ft.type_slug for ft in pb.feature_type.list()}
-    assert "network" not in registered, (
-        "network feature_type leaked into pop-only project — round-2 I2 regression"
-    )
-
-
-@pytest.mark.integration
 def test_gtfs_rejects_divergent_threshold_class_across_feeds(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
@@ -1331,7 +1092,6 @@ def test_gtfs_rejects_divergent_threshold_class_across_feeds(
     #2 sets 'frequent_20' was silently dropping entry #2's value.
     Now it raises."""
     from ghsci.orchestration.resolver import UnresolvableConfigError
-    from ghsci.settings import DatasetMetadata
 
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
@@ -1362,35 +1122,17 @@ def test_gtfs_rejects_divergent_threshold_class_across_feeds(
             },
         )
 
-    cfg = ProjectConfig(
+    cfg = make_project_config(
         name="multi-threshold",
         codename="multi-threshold",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="ES"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(raster), "validate_as_cog": False},
-            ),
-            osm=SourceSelection(
-                loader="osm_loader",
-                preset=None,
-                metadata=DatasetMetadata(
-                    title="OSM",
-                    attribution="OSM contributors",
-                    license="ODbL",
-                    citations=["OSM"],
-                ),
-                params={"source_path": str(pbf)},
-            ),
-            gtfs=[
-                _gtfs(feed_a, "frequent_30"),
-                _gtfs(feed_b, "frequent_20"),  # divergent
-            ],
+        population=make_population_source(
+            params={"source_path": str(raster), "validate_as_cog": False},
         ),
+        osm=make_osm_source(params={"source_path": str(pbf)}),
+        gtfs=[
+            _gtfs(feed_a, "frequent_30"),
+            _gtfs(feed_b, "frequent_20"),  # divergent
+        ],
     )
     with pytest.raises(UnresolvableConfigError, match="threshold_class"):
         resolve_apply_args(cfg, pb)
@@ -1402,7 +1144,6 @@ def test_gtfs_rejects_divergent_threshold_class_across_feeds(
 def _osm_buffer_config(
     raster: Path, pbf: Path, *, region_buffer_m: float, gtfs: Path | None = None
 ) -> Any:
-    from ghsci.settings import DatasetMetadata
 
     gtfs_sources = (
         [
@@ -1424,33 +1165,15 @@ def _osm_buffer_config(
         if gtfs is not None
         else []
     )
-    return ProjectConfig(
+    return make_project_config(
         name="buffer-test",
         codename="buffer",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
         region_buffer_m=region_buffer_m,
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="ES"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(raster), "validate_as_cog": False},
-            ),
-            osm=SourceSelection(
-                loader="osm_loader",
-                preset=None,
-                metadata=DatasetMetadata(
-                    title="OSM",
-                    attribution="OSM contributors",
-                    license="ODbL",
-                    citations=["OSM"],
-                ),
-                params={"source_path": str(pbf)},
-            ),
-            gtfs=gtfs_sources,
+        population=make_population_source(
+            params={"source_path": str(raster), "validate_as_cog": False},
         ),
+        osm=make_osm_source(params={"source_path": str(pbf)}),
+        gtfs=gtfs_sources,
     )
 
 
@@ -1500,10 +1223,11 @@ def test_buffer_points_acquisition_loaders_at_buffered_region(
         == REGION_SOURCE_RECORD_REF
     )
 
-    # The OSM fetch AOI is widened to the buffered bbox so the PBF covers the
-    # buffered network.
-    aoi = args.params_by_role["osm"]["aoi_bbox"]
-    assert aoi[0] < 0.0 and aoi[1] < 0.0 and aoi[2] > 0.5 and aoi[3] > 0.5
+    # The OSM fetch AOI is no longer wired at plan time. OsmLoader derives it
+    # at run time from the resolved (buffered) region geometry for EVERY region
+    # kind — see OsmLoader.resolve_runtime_params and its unit test — so the
+    # resolver leaves operator-supplied params untouched here.
+    assert "aoi_bbox" not in args.params_by_role["osm"]
 
 
 @pytest.mark.integration
@@ -1532,3 +1256,45 @@ def test_no_buffer_keeps_acquisition_loaders_on_analysis_region(
             args.params_by_role[slot]["region_record_ref"] == REGION_SOURCE_RECORD_REF
         )
     assert args.params_by_role["osm"].get("aoi_bbox") is None
+
+
+@pytest.mark.integration
+def test_resolver_forwards_poi_and_open_space_overrides(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """Per-project POI / open-space redefinition is config, not code: the
+    resolver forwards ProjectSources.poi_overrides / open_space_overrides into
+    the loaders' params (so layer2_overlay_path / overlay_path / base_taxonomy
+    reach PoiLoader / OpenSpaceLoader). Resolver-owned keys are not overridable."""
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    cfg = make_project_config(
+        sources=make_project_sources(
+            population=make_population_source(
+                params={"source_path": str(raster), "validate_as_cog": False}
+            ),
+            poi_overrides={
+                "layer2_overlay_path": "/tmp/destinations_overlay.yaml",
+                "feature_type_id": "HACK",  # resolver-owned → must be dropped
+                "source_record_ref_prefix": "HACK",  # feature-id stability → dropped
+            },
+            open_space_overrides={
+                "base_taxonomy": "legacy_v0",
+                "overlay_path": "/tmp/open_space_overlay.yaml",
+                "source_record_ref_prefix": "HACK",  # feature-id stability → dropped
+            },
+        ),
+    )
+
+    args = resolve_apply_args(cfg, pb)
+
+    poi = args.params_by_role["poi"]
+    assert poi["layer2_overlay_path"] == "/tmp/destinations_overlay.yaml"
+    assert poi["feature_type_id"] != "HACK"  # resolver-owned, not overridable
+    assert poi.get("source_record_ref_prefix") != "HACK"  # protected for id stability
+
+    osp = args.params_by_role["open_space"]
+    assert osp["base_taxonomy"] == "legacy_v0"
+    assert osp["overlay_path"] == "/tmp/open_space_overlay.yaml"
+    assert osp.get("source_record_ref_prefix") != "HACK"  # protected for id stability

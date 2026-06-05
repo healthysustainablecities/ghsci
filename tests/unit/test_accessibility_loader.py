@@ -314,18 +314,19 @@ def _empty_upstream(role: str) -> LoaderRunResult:
 
 
 def _make_network_upstream(graph: Any, tmp_path: Path) -> LoaderRunResult:
-    """Mimic NetworkLoader's sentinel-with-pickle contract."""
-    import pickle
-
+    """Mimic NetworkLoader's sentinel-with-GeoParquet contract: persist
+    the graph as two GeoArrow GeoParquet files (nodes + edges) and point
+    the sentinel at them, exactly as NetworkLoader does in production."""
     import shapely.wkb
 
+    from ghsci.loaders.builtins._network_io import write_network_parquet
     from ghsci.loaders.decorator import LoaderSpec
     from ghsci.storage.ids import FeatureTypeId
     from ghsci.storage.interfaces.feature import FeatureRow
 
-    artifact_path = tmp_path / "graph.pickle"
-    with artifact_path.open("wb") as fp:
-        pickle.dump(graph, fp)
+    nodes_path = tmp_path / "nodes.parquet"
+    edges_path = tmp_path / "edges.parquet"
+    write_network_parquet(graph, nodes_path, edges_path)
 
     feat = FeatureRow(
         id=uuid4(),
@@ -337,7 +338,10 @@ def _make_network_upstream(graph: Any, tmp_path: Path) -> LoaderRunResult:
         name=None,
         source_record_ref="network",
         attributes_json={
-            "artifact_path": str(artifact_path),
+            "nodes_path": str(nodes_path),
+            "edges_path": str(edges_path),
+            "artifact_format": "geoparquet",
+            "target_crs": graph.graph["crs"],
             "n_nodes": graph.number_of_nodes(),
             "n_edges": graph.number_of_edges(),
         },

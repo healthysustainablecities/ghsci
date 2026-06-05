@@ -139,8 +139,8 @@ _AOI_WKB_HEX = (
 
 def _make_region_upstream(backend: Any) -> LoaderRunResult:
     """Build a LoaderRunResult that mimics RegionLoader having
-    written a single AOI polygon — what PoiLoader's _region_polygon
-    helper expects to read."""
+    written a single AOI polygon — what the shared
+    ``_upstreams.region_polygon`` helper expects to read."""
     from ghsci.loaders.decorator import LoaderSpec
 
     region_ftype = backend.feature_type.upsert_feature_type(

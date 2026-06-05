@@ -39,6 +39,7 @@ import shapely.wkb
 from pydantic import BaseModel, ConfigDict, field_validator
 from shapely.geometry.base import BaseGeometry
 
+from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
 from ghsci.loaders.taxonomies.gtfs_vocab import (
@@ -226,7 +227,9 @@ class GtfsLoader:
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
 
         region_result: LoaderRunResult = upstreams["region"]
-        region_polygon = self._region_polygon(region_result, params.region_record_ref)
+        region_polygon = _upstreams.region_polygon(
+            region_result, params.region_record_ref, loader_name="GtfsLoader"
+        )
 
         # Compute per-stop records across all feeds.
         all_records: list[_StopRecord] = list(
@@ -284,19 +287,6 @@ class GtfsLoader:
                 )
             )
         return CuratedWriteBatch(features=features)
-
-    def _region_polygon(
-        self, region_result: LoaderRunResult, record_ref: str
-    ) -> BaseGeometry:
-        feats = region_result.applied.get("features", [])
-        for feat in feats:
-            if feat.source_record_ref == record_ref:
-                return shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
-        raise ValueError(
-            f"GtfsLoader: region feature {record_ref!r} not found in "
-            f"upstream 'region' loader's results "
-            f"(saw {[f.source_record_ref for f in feats]!r})."
-        )
 
     def _load_and_compute(
         self, params: GtfsLoaderParams, region_polygon: BaseGeometry

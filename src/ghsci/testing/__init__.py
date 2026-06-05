@@ -18,15 +18,21 @@ from ghsci.testing.assertions import (
     assert_value_type_conformance,
 )
 from ghsci.testing.factories import (
+    OSM_TEST_METADATA,
     make_feature,
     make_feature_relationship,
     make_indicator_result_set,
     make_observation,
+    make_osm_source,
+    make_population_source,
+    make_project_config,
+    make_project_sources,
     make_scenario,
 )
 from ghsci.testing.geocoding import FakeGeocodingService, make_geocode_result
 
 __all__ = [
+    "OSM_TEST_METADATA",
     "FakeGeocodingService",
     "assert_fingerprint_deterministic",
     "assert_result_rows",
@@ -36,5 +42,9 @@ __all__ = [
     "make_geocode_result",
     "make_indicator_result_set",
     "make_observation",
+    "make_osm_source",
+    "make_population_source",
+    "make_project_config",
+    "make_project_sources",
     "make_scenario",
 ]

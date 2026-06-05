@@ -9,26 +9,14 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from ghsci.storage.memory import MemoryBackend
+from ghsci.testing import make_project_config
 
 
 def _payload(year: int = 2024) -> dict:
-    # Bounds + explicit source_path: the v1 apply path resolves only
-    # this shape (M5/M6 acceptance constraint).
-    return {
-        "name": "Atlas",
-        "codename": "atlas",
-        "region": {"kind": "bounds", "bbox": [-7.7, 33.4, -7.6, 33.5]},
-        "metric_crs": {"id": "EPSG:32629"},
-        "target_year": year,
-        "country": {"code": "MA"},
-        "sources": {
-            "population": {
-                "loader": "ghs_pop_loader",
-                "preset": "ghs_pop_2023a",
-                "params": {"source_path": "/tmp/pop-not-used.csv"},
-            }
-        },
-    }
+    # Complete, apply-valid config via the shared factory. These
+    # idempotency tests only vary ``target_year`` to produce a
+    # different config hash for the same/different-body cases.
+    return make_project_config(target_year=year).model_dump(mode="json", by_alias=True)
 
 
 _KEY_A = "018f0c1f-7b2c-7c5e-8aaa-1d2c3a4b5c6d"
@@ -41,7 +29,9 @@ def client() -> TestClient:
 
 
 @pytest.mark.e2e
-def test_missing_idempotency_key_is_allowed(client: TestClient) -> None:
+def test_missing_idempotency_key_is_allowed(
+    client: TestClient, stub_apply_chain
+) -> None:
     pid = str(uuid4())
     response = client.post(f"/api/v1/projects/{pid}/apply", json=_payload())
     assert response.status_code == 202
@@ -49,7 +39,9 @@ def test_missing_idempotency_key_is_allowed(client: TestClient) -> None:
 
 
 @pytest.mark.e2e
-def test_retry_with_same_key_returns_cached_body(client: TestClient) -> None:
+def test_retry_with_same_key_returns_cached_body(
+    client: TestClient, stub_apply_chain
+) -> None:
     pid = str(uuid4())
     headers = {"Idempotency-Key": _KEY_A}
     first = client.post(
@@ -65,7 +57,9 @@ def test_retry_with_same_key_returns_cached_body(client: TestClient) -> None:
 
 
 @pytest.mark.e2e
-def test_same_key_different_body_returns_409_conflict(client: TestClient) -> None:
+def test_same_key_different_body_returns_409_conflict(
+    client: TestClient, stub_apply_chain
+) -> None:
     pid = str(uuid4())
     headers = {"Idempotency-Key": _KEY_A}
     first = client.post(
@@ -83,7 +77,9 @@ def test_same_key_different_body_returns_409_conflict(client: TestClient) -> Non
 
 
 @pytest.mark.e2e
-def test_distinct_keys_create_distinct_snapshots(client: TestClient) -> None:
+def test_distinct_keys_create_distinct_snapshots(
+    client: TestClient, stub_apply_chain
+) -> None:
     pid = str(uuid4())
     a = client.post(
         f"/api/v1/projects/{pid}/apply",
@@ -100,7 +96,9 @@ def test_distinct_keys_create_distinct_snapshots(client: TestClient) -> None:
 
 
 @pytest.mark.e2e
-def test_invalid_idempotency_key_returns_problem_json(client: TestClient) -> None:
+def test_invalid_idempotency_key_returns_problem_json(
+    client: TestClient, stub_apply_chain
+) -> None:
     pid = str(uuid4())
     response = client.post(
         f"/api/v1/projects/{pid}/apply",

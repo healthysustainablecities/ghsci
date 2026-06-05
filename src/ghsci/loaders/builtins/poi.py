@@ -37,10 +37,10 @@ Pure-Python evaluation of MatchExpressions (rather than translating
 to SQL) is intentional: city-scale POI extracts are <100k features
 in practice, the evaluator is dict-lookup-bound (sub-second), and
 the resulting test suite needs no DuckDB at all for the
-categorization logic. The SQL translation on
-``MatchExpression.to_sql_clause`` is reserved for v1.x where
-NetworkLoader / OpenSpaceLoader push category predicates into the
-DuckDB scan to avoid materialization.
+categorization logic. A DuckDB tag-key + AOI pre-filter (below)
+already bounds what materializes into Python; a full
+expression→SQL pushdown was scoped for country-scale extracts and
+deferred (not a product target).
 
 Upstreams: ``["region", "osm"]``. ``upstreams["osm"]`` carries the
 OsmLoader ``LoaderRunResult.standardized_asset`` (the GeoParquet
@@ -58,11 +58,10 @@ from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_DNS, UUID, uuid5
 
-import shapely.geometry
-import shapely.wkb
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
 from ghsci.loaders.taxonomies.id_presets import PresetRegistry, load_preset_registry
@@ -426,17 +425,14 @@ class PoiLoader:
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
 
         osm_result: LoaderRunResult = upstreams["osm"]
-        if osm_result.standardized_asset is None:
-            raise ValueError(
-                "PoiLoader: upstream 'osm' loader did not propagate a "
-                "standardized_asset. Check that OsmLoader's "
-                "standardize step ran (it should always — file a bug "
-                "if you see this)."
-            )
-        osm_parquet = Path(osm_result.standardized_asset.path)
+        osm_parquet = _upstreams.require_osm_asset(
+            osm_result, kind="standardized", loader_name="PoiLoader"
+        )
 
         region_result: LoaderRunResult = upstreams["region"]
-        region_polygon = self._region_polygon(region_result, params.region_record_ref)
+        region_polygon = _upstreams.region_polygon(
+            region_result, params.region_record_ref, loader_name="PoiLoader"
+        )
 
         # Load Layer 2 (base + overlay) and the optional Layer 1
         # registry. PresetRegistry is needed only when any rule
@@ -504,19 +500,6 @@ class PoiLoader:
             )
 
         return CuratedWriteBatch(features=features)
-
-    def _region_polygon(self, region_result: LoaderRunResult, record_ref: str) -> Any:
-        """Load the AOI polygon from upstream RegionLoader. Strict
-        match on ``source_record_ref`` (same posture as GridLoader)."""
-        feats = region_result.applied.get("features", [])
-        for feat in feats:
-            if feat.source_record_ref == record_ref:
-                return shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
-        raise ValueError(
-            f"PoiLoader: region feature {record_ref!r} not found in "
-            f"upstream 'region' loader's results "
-            f"(saw {[f.source_record_ref for f in feats]!r})."
-        )
 
     def _read_osm_parquet(
         self,

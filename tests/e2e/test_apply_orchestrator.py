@@ -15,56 +15,34 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
+from ghsci.settings import RegionFromBounds
 from ghsci.storage.memory import MemoryBackend
+from ghsci.testing import make_population_source, make_project_config
+from tests._support.stub_chain import STUB_LOADER_COUNT
 
 
-def _csv(tmp_path: Path) -> Path:
-    """Tiny GeoTIFF for the population source. Function name kept as
-    ``_csv`` to minimise diff churn after the GhsPopLoader removal —
-    population is now a raster source consumed by RasterGridLoader.
-    2×2 pixels covering bbox (0, 0)→(0.2, 0.2), one value per pixel —
-    produces exactly 4 grid_cell features (matching the legacy
-    4-row CSV that GridLoader tessellated into 4 cells)."""
-    import numpy as np
-    import rasterio
-    from rasterio.transform import from_origin
-
-    p = tmp_path / "pop.tif"
-    transform = from_origin(0.0, 0.2, 0.1, 0.1)
-    profile = {
-        "driver": "GTiff",
-        "height": 2,
-        "width": 2,
-        "count": 1,
-        "dtype": "float32",
-        "crs": "EPSG:4326",
-        "transform": transform,
-    }
-    pixels = np.array([[100.0, 200.0], [300.0, 400.0]], dtype="float32")
-    with rasterio.open(p, "w", **profile) as dst:
-        dst.write(pixels, 1)
-    return p
-
-
-def _payload(csv_path: Path) -> dict:
-    return {
-        "name": "Mini",
-        "codename": "mini",
-        "region": {"kind": "bounds", "bbox": [0.0, 0.0, 0.2, 0.2]},
-        "metric_crs": {"id": "EPSG:32633"},
-        "target_year": 2024,
-        "country": {"code": "IT"},
-        "sources": {
-            "population": {
-                "loader": "ghs_pop_loader",
-                "preset": "ghs_pop_2023a",
-                "params": {
-                    "source_path": str(csv_path),
-                    "validate_as_cog": False,
-                },
-            }
-        },
-    }
+def _payload(csv_path: Path | None = None) -> dict:
+    """Complete, apply-valid config (bounds region, raster population,
+    mandatory Mode-B OSM + metadata) via the shared factory. When a
+    ``csv_path`` is given it becomes the population ``source_path`` so
+    the sandbox / fingerprint tests that key on that path keep working;
+    otherwise the factory default is used (population is stubbed and
+    never read)."""
+    name, codename = "Mini", "mini"
+    population = (
+        make_population_source(
+            params={"source_path": str(csv_path), "validate_as_cog": False}
+        )
+        if csv_path is not None
+        else None
+    )
+    return make_project_config(
+        name=name,
+        codename=codename,
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
+        target_year=2024,
+        population=population,
+    ).model_dump(mode="json", by_alias=True)
 
 
 @pytest.fixture
@@ -74,18 +52,17 @@ def client() -> TestClient:
 
 @pytest.mark.e2e
 def test_apply_creates_run_and_returns_run_id(
-    client: TestClient, tmp_path: Path
+    client: TestClient, stub_apply_chain
 ) -> None:
-    """Slice-2 happy path: apply with valid config + reachable
-    source CSV → orchestrator runs to completion within wait
+    """Slice-2 happy path: apply with valid config → orchestrator
+    runs the (stubbed) loader chain to completion within wait
     budget, response carries the resolved run_id and Location
     points at /runs/{id}."""
     pid = str(uuid4())
-    csv = _csv(tmp_path)
 
     response = client.post(
         f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
+        json=_payload(),
         headers={"Prefer": "wait=10"},
     )
     assert response.status_code == 202, response.text
@@ -101,13 +78,14 @@ def test_apply_creates_run_and_returns_run_id(
     assert detail.status_code == 200
     detail_body = detail.json()
     assert detail_body["status"] == "succeeded"
-    assert detail_body["task_counts"]["total"] == 3  # 2 loaders + 1 indicator
-    assert detail_body["task_counts"]["succeeded"] == 3
+    # Stub chain = STUB_LOADER_COUNT loaders, no indicator tasks.
+    assert detail_body["task_counts"]["total"] == STUB_LOADER_COUNT
+    assert detail_body["task_counts"]["succeeded"] == STUB_LOADER_COUNT
     assert detail_body["duration_ms"] is not None and detail_body["duration_ms"] >= 0
 
     # GET /runs/{id}/tasks shows individual task progression.
     tasks = client.get(f"/api/v1/runs/{body['run_id']}/tasks").json()
-    assert len(tasks["items"]) == 3
+    assert len(tasks["items"]) == STUB_LOADER_COUNT
     statuses = [t["status"] for t in tasks["items"]]
     assert all(s == "succeeded" for s in statuses)
 
@@ -123,7 +101,7 @@ def test_get_run_returns_404_problem_for_unknown_id(client: TestClient) -> None:
 
 @pytest.mark.e2e
 def test_apply_is_project_level_idempotent_returns_existing_in_flight_run(
-    client: TestClient, tmp_path: Path
+    client: TestClient, stub_apply_chain
 ) -> None:
     """A second apply while the first is in-flight returns the
     existing run id instead of starting a new one (per
@@ -132,11 +110,10 @@ def test_apply_is_project_level_idempotent_returns_existing_in_flight_run(
     Seeds an in-flight run directly so the assertion isn't racy
     against background dispatch timing."""
     pid = str(uuid4())
-    csv = _csv(tmp_path)
 
     # Seed the project + a snapshot so save_intent + create_snapshot
     # idempotency don't intercept us.
-    client.post(f"/api/v1/projects/{pid}", json=_payload(csv))
+    client.post(f"/api/v1/projects/{pid}", json=_payload())
 
     backend = client.app.state.backend
     from ghsci.storage.ids import ProjectId
@@ -149,7 +126,7 @@ def test_apply_is_project_level_idempotent_returns_existing_in_flight_run(
     # pending run.
     first = client.post(
         f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
+        json=_payload(),
         headers={"Prefer": "wait=10"},
     )
     assert first.status_code == 202
@@ -173,7 +150,7 @@ def test_apply_is_project_level_idempotent_returns_existing_in_flight_run(
     # Next apply should return the seeded in-flight run.
     second = client.post(
         f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
+        json=_payload(),
     )
     assert second.status_code == 202
     assert second.json()["run_id"] == str(seeded.id)
@@ -182,16 +159,16 @@ def test_apply_is_project_level_idempotent_returns_existing_in_flight_run(
 
 @pytest.mark.e2e
 def test_apply_failed_loader_marks_run_failed_visible_via_get(
-    client: TestClient, tmp_path: Path
+    client: TestClient, stub_apply_chain_failing
 ) -> None:
-    """Apply with unreachable source_path: the run starts, the
-    population loader fails, the run aggregates to ``failed``,
-    and the failure is visible via ``GET /runs/{id}``."""
+    """A loader failure (the stub grid loader raises) aggregates the
+    run to ``failed``, visible via ``GET /runs/{id}``. The region
+    loader succeeds; the grid loader fails; there are no indicator
+    descendants to skip."""
     pid = str(uuid4())
-    bogus_csv = tmp_path / "missing.csv"
     response = client.post(
         f"/api/v1/projects/{pid}/apply",
-        json=_payload(bogus_csv),
+        json=_payload(),
         headers={"Prefer": "wait=10"},
     )
     assert response.status_code == 202
@@ -201,12 +178,18 @@ def test_apply_failed_loader_marks_run_failed_visible_via_get(
     detail = client.get(f"/api/v1/runs/{body['run_id']}").json()
     assert detail["status"] == "failed"
     assert detail["task_counts"]["failed"] == 1
-    assert detail["task_counts"]["skipped"] >= 1
+    assert detail["task_counts"]["succeeded"] == 1
+    # No indicator task under the stub chain → nothing downstream of
+    # the failed grid loader to skip.
+    assert detail["task_counts"]["skipped"] == 0
 
 
 @pytest.mark.e2e
 def test_apply_does_not_create_zero_uuid_scratch_dir(
-    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stub_apply_chain,
 ) -> None:
     """Regression: slice-2 originally constructed the orchestrator
     with a placeholder ``UUID(int=0)`` and re-pointed it after
@@ -218,11 +201,10 @@ def test_apply_does_not_create_zero_uuid_scratch_dir(
     fake_temp.mkdir()
     monkeypatch.setattr("tempfile.gettempdir", lambda: str(fake_temp))
 
-    csv = _csv(tmp_path)
     pid = str(uuid4())
     response = client.post(
         f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
+        json=_payload(),
         headers={"Prefer": "wait=10"},
     )
     assert response.status_code == 202
@@ -239,7 +221,7 @@ def test_apply_does_not_create_zero_uuid_scratch_dir(
 
 @pytest.mark.e2e
 def test_apply_returns_409_when_in_flight_run_has_different_config_hash(
-    client: TestClient, tmp_path: Path
+    client: TestClient, stub_apply_chain
 ) -> None:
     """Regression (Codex M6 adversarial review): a second apply with
     a different config hash while a run is in-flight must NOT
@@ -248,11 +230,10 @@ def test_apply_returns_409_when_in_flight_run_has_different_config_hash(
     with 409 ``in_flight_config_conflict`` so the client can wait
     or POST /cancel before retrying."""
     pid = str(uuid4())
-    csv = _csv(tmp_path)
 
     # Save snapshot via a save-only POST so we have a project +
     # snapshot to attach a manually-seeded in-flight run to.
-    seed_resp = client.post(f"/api/v1/projects/{pid}", json=_payload(csv))
+    seed_resp = client.post(f"/api/v1/projects/{pid}", json=_payload())
     assert seed_resp.status_code == 200
 
     # Drive a real apply to produce a snapshot row, then seed a
@@ -260,7 +241,7 @@ def test_apply_returns_409_when_in_flight_run_has_different_config_hash(
     # concurrent in-flight apply.
     first = client.post(
         f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
+        json=_payload(),
         headers={"Prefer": "wait=10"},
     )
     assert first.status_code == 202
@@ -282,7 +263,7 @@ def test_apply_returns_409_when_in_flight_run_has_different_config_hash(
     )
 
     # Modify the config — bbox change → different hash → 409.
-    different = _payload(csv)
+    different = _payload()
     different["region"]["bbox"] = [0.0, 0.0, 0.5, 0.5]
     response = client.post(
         f"/api/v1/projects/{pid}/apply",
@@ -301,7 +282,9 @@ def test_apply_returns_409_when_in_flight_run_has_different_config_hash(
 
 @pytest.mark.e2e
 def test_apply_with_short_wait_does_not_abort_background_dispatch(
-    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    stub_apply_chain,
 ) -> None:
     """Regression (Codex M6 review #6): when ``Prefer: wait=N``
     times out, the API must NOT cancel the dispatch future
@@ -332,10 +315,9 @@ def test_apply_with_short_wait_does_not_abort_background_dispatch(
     monkeypatch.setattr(Orchestrator, "dispatch", _slow_dispatch)
 
     pid = str(uuid4())
-    csv = _csv(tmp_path)
     response = client.post(
         f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
+        json=_payload(),
         headers={"Prefer": "wait=1"},  # less than the 0.3s sleep + dispatch work
     )
     assert response.status_code == 202
@@ -397,29 +379,60 @@ def test_external_loader_with_missing_source_path_fails_loud(
 
     With the tightened contract, the loader runner surfaces the
     file-missing error before any ingestion-run reuse decision is
-    made; the run fails cleanly."""
-    pid = str(uuid4())
-    bogus_csv = tmp_path / "does_not_exist.csv"
-    response = client.post(
-        f"/api/v1/projects/{pid}/apply",
-        json=_payload(bogus_csv),
-        headers={"Prefer": "wait=10"},
+    made; the run fails cleanly.
+
+    Driven through the REAL minimal chain (Region + RasterGrid)
+    pointed at a missing raster path — a real ``/apply`` now resolves
+    the mandatory OSM chain (network → hangs), so the orchestrator is
+    built directly. The RasterGridLoader's source_fingerprint raises on
+    the missing file, failing the run loud."""
+    from ghsci.storage.ids import ProjectId
+    from tests._support.real_chain import (
+        build_real_orchestrator,
+        seed_real_chain_backend,
     )
-    assert response.status_code == 202
-    body = response.json()
+
+    backend = client.app.state.backend
+    project_pid = ProjectId(uuid4())
+    missing = tmp_path / "does_not_exist.tif"
+
+    cfg = make_project_config(
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
+        population=make_population_source(
+            params={"source_path": str(missing), "validate_as_cog": False}
+        ),
+    )
+    backend.project_config.save_intent(project_pid, cfg)
+    snap = backend.project_config.create_snapshot(
+        project_pid, cfg, source="api", code_version="t"
+    )
+    project_backend = backend.open_project_backend(project_pid)
+    seeded = seed_real_chain_backend(project_backend)
+
+    orch = build_real_orchestrator(
+        global_backend=backend,
+        project_backend=project_backend,
+        project_id=project_pid,
+        config_snapshot_id=snap.id,
+        seeded=seeded,
+        raster_path=missing,
+        scratch_dir=tmp_path / "scratch",
+    )
+    final = orch.run()
+
     # The run terminates as failed (the loader's fingerprint raised
     # FileNotFoundError before _open_or_reuse_ingestion_run could
     # decide to reuse).
-    assert body["status"] == "failed"
+    assert final.status == "failed"
 
-    detail = client.get(f"/api/v1/runs/{body['run_id']}").json()
-    assert detail["status"] == "failed"
-    failed_tasks = [
-        t
-        for t in client.get(f"/api/v1/runs/{body['run_id']}/tasks").json()["items"]
-        if t["status"] == "failed"
-    ]
-    assert any("does_not_exist" in (t.get("error") or "") for t in failed_tasks), (
+    tasks = backend.task.list_for_run(final.id)
+    failed_tasks = [t for t in tasks if t.status == "failed"]
+    # The failing task is the raster_grid loader (its fingerprint reads
+    # the missing file).
+    assert any("raster_grid" in t.node_ref for t in failed_tasks), (
+        "expected the raster_grid loader task to be the failing one"
+    )
+    assert any("does_not_exist" in (t.error or "") for t in failed_tasks), (
         "expected the failure message to surface the missing source_path"
     )
 
@@ -440,15 +453,7 @@ def test_create_app_from_deployment_honors_reconcile_at_startup_setting(
     from datetime import datetime as _dt
 
     from ghsci.api import create_app_from_deployment
-    from ghsci.settings import (
-        CountryReference,
-        CRSReference,
-        DeploymentConfig,
-        ProjectConfig,
-        ProjectSources,
-        RegionFromBounds,
-        SourceSelection,
-    )
+    from ghsci.settings import DeploymentConfig
     from ghsci.storage.duckdb import DuckdbBackend
     from ghsci.storage.ids import ProjectId
 
@@ -475,19 +480,7 @@ def test_create_app_from_deployment_honors_reconcile_at_startup_setting(
     # simultaneously, but the run row persists across handles.
     seed_backend = DuckdbBackend(deployment)
     try:
-        cfg = ProjectConfig(
-            name="x",
-            codename="x",
-            region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
-            metric_crs=CRSReference(id="EPSG:32633"),
-            target_year=2024,
-            country=CountryReference(code="IT"),
-            sources=ProjectSources(
-                population=SourceSelection(
-                    loader="ghs_pop_loader", preset="ghs_pop_2023a"
-                )
-            ),
-        )
+        cfg = make_project_config()
         pid = ProjectId(uuid4())
         seed_backend.project_config.save_intent(pid, cfg)
         snap = seed_backend.project_config.create_snapshot(
@@ -531,44 +524,24 @@ def test_prepare_marks_run_failed_when_bulk_insert_tasks_raises(
     This test forces ``bulk_insert_tasks`` to raise — covering the
     DAG-then-persist failure mode that the earlier mkdir-only
     guard didn't address."""
-    from ghsci.indicators import indicator_registry
-    from ghsci.orchestration import Orchestrator, resolve_apply_args
-    from ghsci.settings import (
-        CountryReference,
-        CRSReference,
-        ProjectConfig,
-        ProjectSources,
-        RegionFromBounds,
-        SourceSelection,
-    )
+    from ghsci.orchestration import Orchestrator
     from ghsci.storage.ids import ProjectId
+    from tests._support.stub_chain import (
+        isolate_loaders,
+        seed_backend_for_stub_chain,
+        stub_loader_chain,
+    )
 
     backend = client.app.state.backend
     project_pid = ProjectId(uuid4())
-    csv = _csv(tmp_path)
 
-    cfg = ProjectConfig(
-        name="x",
-        codename="x",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="IT"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(csv), "validate_as_cog": False},
-            ),
-        ),
-    )
+    cfg = make_project_config()
     backend.project_config.save_intent(project_pid, cfg)
     snap = backend.project_config.create_snapshot(
         project_pid, cfg, source="api", code_version="t"
     )
     project_backend = backend.open_project_backend(project_pid)
-    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-    args = resolve_apply_args(cfg, project_backend)
+    seeded = seed_backend_for_stub_chain(project_backend)
 
     # Inject a failure in bulk_insert_tasks AFTER open_run runs.
     original = backend.task.bulk_insert_tasks
@@ -578,21 +551,25 @@ def test_prepare_marks_run_failed_when_bulk_insert_tasks_raises(
 
     monkeypatch.setattr(backend.task, "bulk_insert_tasks", _exploding_insert)
 
-    orch = Orchestrator(
-        global_backend=backend,
-        project_backend=project_backend,
-        project_id=project_pid,
-        config_snapshot_id=snap.id,
-        scratch_dir=tmp_path / "scratch",
-        code_version="t",
-        loader_classes=args.loader_classes,
-        indicator_slugs=args.indicator_slugs,
-        sources=args.sources,
-        params_by_role=args.params_by_role,
-    )
+    with isolate_loaders():
+        orch = Orchestrator(
+            global_backend=backend,
+            project_backend=project_backend,
+            project_id=project_pid,
+            config_snapshot_id=snap.id,
+            scratch_dir=tmp_path / "scratch",
+            code_version="t",
+            loader_classes=stub_loader_chain(seeded),
+            indicator_slugs=[],
+            sources={
+                "region": seeded["region_src"],
+                "grid_cells": seeded["grid_src"],
+            },
+            params_by_role={"region": {}, "grid_cells": {}},
+        )
 
-    with pytest.raises(RuntimeError, match="simulated DB outage"):
-        orch.prepare()
+        with pytest.raises(RuntimeError, match="simulated DB outage"):
+            orch.prepare()
 
     # Restore so we can read run state cleanly.
     monkeypatch.setattr(backend.task, "bulk_insert_tasks", original)
@@ -624,44 +601,24 @@ def test_prepare_marks_run_failed_when_scratch_mkdir_raises(
     FILE (not a directory) — mkdir fails with NotADirectoryError.
     The run row must end as ``failed`` with the diagnostic in
     ``error``."""
-    from ghsci.indicators import indicator_registry
-    from ghsci.orchestration import Orchestrator, resolve_apply_args
-    from ghsci.settings import (
-        CountryReference,
-        CRSReference,
-        ProjectConfig,
-        ProjectSources,
-        RegionFromBounds,
-        SourceSelection,
-    )
+    from ghsci.orchestration import Orchestrator
     from ghsci.storage.ids import ProjectId
+    from tests._support.stub_chain import (
+        isolate_loaders,
+        seed_backend_for_stub_chain,
+        stub_loader_chain,
+    )
 
     backend = client.app.state.backend
     project_pid = ProjectId(uuid4())
-    csv = _csv(tmp_path)
 
-    cfg = ProjectConfig(
-        name="x",
-        codename="x",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="IT"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(csv), "validate_as_cog": False},
-            ),
-        ),
-    )
+    cfg = make_project_config()
     backend.project_config.save_intent(project_pid, cfg)
     snap = backend.project_config.create_snapshot(
         project_pid, cfg, source="api", code_version="t"
     )
     project_backend = backend.open_project_backend(project_pid)
-    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-    args = resolve_apply_args(cfg, project_backend)
+    seeded = seed_backend_for_stub_chain(project_backend)
 
     # scratch_root that's actually a FILE → child mkdir(parents=True)
     # tries to create a directory inside a non-directory and fails
@@ -669,21 +626,25 @@ def test_prepare_marks_run_failed_when_scratch_mkdir_raises(
     blocker = tmp_path / "this_is_a_file"
     blocker.write_text("not a directory")
 
-    orch = Orchestrator(
-        global_backend=backend,
-        project_backend=project_backend,
-        project_id=project_pid,
-        config_snapshot_id=snap.id,
-        scratch_dir=blocker,  # parent is a file, not a directory
-        code_version="t",
-        loader_classes=args.loader_classes,
-        indicator_slugs=args.indicator_slugs,
-        sources=args.sources,
-        params_by_role=args.params_by_role,
-    )
+    with isolate_loaders():
+        orch = Orchestrator(
+            global_backend=backend,
+            project_backend=project_backend,
+            project_id=project_pid,
+            config_snapshot_id=snap.id,
+            scratch_dir=blocker,  # parent is a file, not a directory
+            code_version="t",
+            loader_classes=stub_loader_chain(seeded),
+            indicator_slugs=[],
+            sources={
+                "region": seeded["region_src"],
+                "grid_cells": seeded["grid_src"],
+            },
+            params_by_role={"region": {}, "grid_cells": {}},
+        )
 
-    with pytest.raises((OSError, NotADirectoryError, FileExistsError)):
-        orch.prepare()
+        with pytest.raises((OSError, NotADirectoryError, FileExistsError)):
+            orch.prepare()
 
     # Find the run that prepare() opened (and should have marked
     # failed) by asking the backend for runs in this project.
@@ -703,7 +664,9 @@ def test_prepare_marks_run_failed_when_scratch_mkdir_raises(
 
 @pytest.mark.e2e
 def test_concurrent_applies_create_at_most_one_active_run(
-    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    stub_apply_chain,
 ) -> None:
     """Regression (Codex M6 review #8): the find-then-open window
     must be atomic. Fire many concurrent ``POST /apply`` calls
@@ -740,8 +703,7 @@ def test_concurrent_applies_create_at_most_one_active_run(
     monkeypatch.setattr(Orchestrator, "dispatch", _slow_dispatch)
 
     pid = str(uuid4())
-    csv = _csv(tmp_path)
-    payload = _payload(csv)
+    payload = _payload()
 
     n = 8
 
@@ -772,25 +734,15 @@ def test_unresolvable_config_apply_does_not_strand_a_pending_run(
     was opened BEFORE resolve, so a 4xx response left the project
     blocked by an in-flight row until startup reconciliation.
 
-    Drive: post a config that fails static validation → expect 400.
-    Then check ``find_in_flight`` for the project — must be None (no
-    stranded pending row)."""
+    Drive: post a config that is structurally valid (mandatory OSM
+    present) but whose population source omits the required
+    ``source_path`` → resolve fails → expect 400. Then check
+    ``find_in_flight`` for the project — must be None (no stranded
+    pending row)."""
     pid = str(uuid4())
-    payload = {
-        "name": "X",
-        "codename": "x",
-        "region": {"kind": "bounds", "bbox": [0.0, 0.0, 1.0, 1.0]},
-        "metric_crs": {"id": "EPSG:32633"},
-        "target_year": 2024,
-        "country": {"code": "IT"},
-        "sources": {
-            "population": {
-                "loader": "ghs_pop_loader",
-                "preset": "ghs_pop_2023a",
-                "params": {},
-            }
-        },
-    }
+    payload = make_project_config(
+        population=make_population_source(params={}),
+    ).model_dump(mode="json", by_alias=True)
     response = client.post(f"/api/v1/projects/{pid}/apply", json=payload)
     assert response.status_code == 400
     assert response.json()["code"] == "unresolvable_config"
@@ -809,7 +761,7 @@ def test_unresolvable_config_apply_does_not_strand_a_pending_run(
 
 @pytest.mark.e2e
 def test_in_flight_config_conflict_does_not_save_intent_or_snapshot(
-    client: TestClient, tmp_path: Path
+    client: TestClient,
 ) -> None:
     """Regression (Codex M6 review #9, finding 2): a 409 conflict
     (different config than what's currently in flight) must NOT
@@ -827,8 +779,7 @@ def test_in_flight_config_conflict_does_not_save_intent_or_snapshot(
     from ghsci.storage.ids import ProjectId
 
     pid = str(uuid4())
-    csv = _csv(tmp_path)
-    config_a = _payload(csv)
+    config_a = _payload()
 
     # Save A + create its snapshot via the normal apply path; let
     # it run to terminal so we can re-open a pending run cleanly.
@@ -861,7 +812,7 @@ def test_in_flight_config_conflict_does_not_save_intent_or_snapshot(
     # the same — those are immutable post-creation per Codex M6
     # review #27 and the apply path now rejects identity changes
     # with 400 BEFORE the in-flight gate, separate from this test).
-    config_b = _payload(csv)
+    config_b = _payload()
     config_b["region"]["bbox"] = [0.0, 0.0, 0.5, 0.5]
     response = client.post(f"/api/v1/projects/{pid}/apply", json=config_b)
     assert response.status_code == 409
@@ -904,44 +855,24 @@ def test_dispatch_crash_marks_run_failed_does_not_strand(
     raise mid-dispatch. The orchestrator's terminal-state guard
     catches it, marks the run failed, and returns the failed row
     instead of crashing the executor future."""
-    from ghsci.indicators import indicator_registry
-    from ghsci.orchestration import Orchestrator, resolve_apply_args
-    from ghsci.settings import (
-        CountryReference,
-        CRSReference,
-        ProjectConfig,
-        ProjectSources,
-        RegionFromBounds,
-        SourceSelection,
-    )
+    from ghsci.orchestration import Orchestrator
     from ghsci.storage.ids import ProjectId
+    from tests._support.stub_chain import (
+        isolate_loaders,
+        seed_backend_for_stub_chain,
+        stub_loader_chain,
+    )
 
     backend = client.app.state.backend
     project_pid = ProjectId(uuid4())
-    csv = _csv(tmp_path)
 
-    cfg = ProjectConfig(
-        name="x",
-        codename="x",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="IT"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(csv), "validate_as_cog": False},
-            ),
-        ),
-    )
+    cfg = make_project_config()
     backend.project_config.save_intent(project_pid, cfg)
     snap = backend.project_config.create_snapshot(
         project_pid, cfg, source="api", code_version="t"
     )
     project_backend = backend.open_project_backend(project_pid)
-    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-    args = resolve_apply_args(cfg, project_backend)
+    seeded = seed_backend_for_stub_chain(project_backend)
 
     # Inject a failure inside _dispatch's task transition path —
     # something the per-task try/except doesn't cover because it's
@@ -951,20 +882,24 @@ def test_dispatch_crash_marks_run_failed_does_not_strand(
 
     monkeypatch.setattr(backend.task, "mark_task_running", _exploding_mark_running)
 
-    orch = Orchestrator(
-        global_backend=backend,
-        project_backend=project_backend,
-        project_id=project_pid,
-        config_snapshot_id=snap.id,
-        scratch_dir=tmp_path / "scratch",
-        code_version="t",
-        loader_classes=args.loader_classes,
-        indicator_slugs=args.indicator_slugs,
-        sources=args.sources,
-        params_by_role=args.params_by_role,
-    )
-    orch.prepare()
-    final = orch.dispatch()  # MUST NOT RAISE — the guard catches and returns
+    with isolate_loaders():
+        orch = Orchestrator(
+            global_backend=backend,
+            project_backend=project_backend,
+            project_id=project_pid,
+            config_snapshot_id=snap.id,
+            scratch_dir=tmp_path / "scratch",
+            code_version="t",
+            loader_classes=stub_loader_chain(seeded),
+            indicator_slugs=[],
+            sources={
+                "region": seeded["region_src"],
+                "grid_cells": seeded["grid_src"],
+            },
+            params_by_role={"region": {}, "grid_cells": {}},
+        )
+        orch.prepare()
+        final = orch.dispatch()  # MUST NOT RAISE — the guard catches and returns
 
     assert final.status == "failed", (
         f"dispatch crashed but the run row was left as {final.status!r}; "
@@ -987,44 +922,24 @@ def test_terminal_complete_run_failure_does_not_strand_run(
     its first call (the terminal success write), succeed on retry
     (the failed-state recovery write). Assert dispatch returns a
     terminal row, not a stranded ``running`` row."""
-    from ghsci.indicators import indicator_registry
-    from ghsci.orchestration import Orchestrator, resolve_apply_args
-    from ghsci.settings import (
-        CountryReference,
-        CRSReference,
-        ProjectConfig,
-        ProjectSources,
-        RegionFromBounds,
-        SourceSelection,
-    )
+    from ghsci.orchestration import Orchestrator
     from ghsci.storage.ids import ProjectId
+    from tests._support.stub_chain import (
+        isolate_loaders,
+        seed_backend_for_stub_chain,
+        stub_loader_chain,
+    )
 
     backend = client.app.state.backend
     project_pid = ProjectId(uuid4())
-    csv = _csv(tmp_path)
 
-    cfg = ProjectConfig(
-        name="x",
-        codename="x",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="IT"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(csv), "validate_as_cog": False},
-            ),
-        ),
-    )
+    cfg = make_project_config()
     backend.project_config.save_intent(project_pid, cfg)
     snap = backend.project_config.create_snapshot(
         project_pid, cfg, source="api", code_version="t"
     )
     project_backend = backend.open_project_backend(project_pid)
-    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-    args = resolve_apply_args(cfg, project_backend)
+    seeded = seed_backend_for_stub_chain(project_backend)
 
     real_complete_run = backend.run.complete_run
     call_count = {"n": 0}
@@ -1037,20 +952,24 @@ def test_terminal_complete_run_failure_does_not_strand_run(
 
     monkeypatch.setattr(backend.run, "complete_run", _flaky_complete_run)
 
-    orch = Orchestrator(
-        global_backend=backend,
-        project_backend=project_backend,
-        project_id=project_pid,
-        config_snapshot_id=snap.id,
-        scratch_dir=tmp_path / "scratch",
-        code_version="t",
-        loader_classes=args.loader_classes,
-        indicator_slugs=args.indicator_slugs,
-        sources=args.sources,
-        params_by_role=args.params_by_role,
-    )
-    orch.prepare()
-    final = orch.dispatch()
+    with isolate_loaders():
+        orch = Orchestrator(
+            global_backend=backend,
+            project_backend=project_backend,
+            project_id=project_pid,
+            config_snapshot_id=snap.id,
+            scratch_dir=tmp_path / "scratch",
+            code_version="t",
+            loader_classes=stub_loader_chain(seeded),
+            indicator_slugs=[],
+            sources={
+                "region": seeded["region_src"],
+                "grid_cells": seeded["grid_src"],
+            },
+            params_by_role={"region": {}, "grid_cells": {}},
+        )
+        orch.prepare()
+        final = orch.dispatch()
 
     # The first complete_run failed; the recovery write succeeded.
     # The run reaches a terminal status, find_in_flight clears.
@@ -1063,7 +982,7 @@ def test_terminal_complete_run_failure_does_not_strand_run(
 
 @pytest.mark.e2e
 def test_rejected_concurrent_apply_does_not_drift_project_intent(
-    client: TestClient, tmp_path: Path
+    client: TestClient, stub_apply_chain
 ) -> None:
     """Regression (Codex M6 review #22, finding 1): a request that
     loses the ownership gate must NOT have already rewritten the
@@ -1078,12 +997,11 @@ def test_rejected_concurrent_apply_does_not_drift_project_intent(
     backend = client.app.state.backend
     pid = str(uuid4())
     project_pid = ProjectId(uuid4().__class__(pid))
-    csv = _csv(tmp_path)
 
     # Establish project + a terminal run with the canonical config.
     first = client.post(
         f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
+        json=_payload(),
         headers={"Prefer": "wait=10"},
     )
     assert first.status_code == 202
@@ -1109,7 +1027,7 @@ def test_rejected_concurrent_apply_does_not_drift_project_intent(
     # M6 review #27 and would 400-reject before the in-flight gate
     # even fires. We exercise the in-flight gate's drift surface
     # via a benign mutable-field difference.).
-    drifted_payload = _payload(csv)
+    drifted_payload = _payload()
     drifted_payload["region"]["bbox"] = [0.0, 0.0, 0.5, 0.5]
     response = client.post(f"/api/v1/projects/{pid}/apply", json=drifted_payload)
     assert response.status_code == 409, response.text
@@ -1135,44 +1053,24 @@ def test_prepare_mark_running_failure_does_not_strand_run(
     Drive: monkeypatch ``RunRepository.mark_run_running`` to raise.
     Assert prepare() raises (correct), the run row was marked
     failed, and ``find_in_flight`` returns None."""
-    from ghsci.indicators import indicator_registry
-    from ghsci.orchestration import Orchestrator, resolve_apply_args
-    from ghsci.settings import (
-        CountryReference,
-        CRSReference,
-        ProjectConfig,
-        ProjectSources,
-        RegionFromBounds,
-        SourceSelection,
-    )
+    from ghsci.orchestration import Orchestrator
     from ghsci.storage.ids import ProjectId
+    from tests._support.stub_chain import (
+        isolate_loaders,
+        seed_backend_for_stub_chain,
+        stub_loader_chain,
+    )
 
     backend = client.app.state.backend
     project_pid = ProjectId(uuid4())
-    csv = _csv(tmp_path)
 
-    cfg = ProjectConfig(
-        name="x",
-        codename="x",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="IT"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(csv), "validate_as_cog": False},
-            ),
-        ),
-    )
+    cfg = make_project_config()
     backend.project_config.save_intent(project_pid, cfg)
     snap = backend.project_config.create_snapshot(
         project_pid, cfg, source="api", code_version="t"
     )
     project_backend = backend.open_project_backend(project_pid)
-    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-    args = resolve_apply_args(cfg, project_backend)
+    seeded = seed_backend_for_stub_chain(project_backend)
 
     real_mark_running = backend.run.mark_run_running
 
@@ -1181,20 +1079,24 @@ def test_prepare_mark_running_failure_does_not_strand_run(
 
     monkeypatch.setattr(backend.run, "mark_run_running", _exploding_mark_run_running)
 
-    orch = Orchestrator(
-        global_backend=backend,
-        project_backend=project_backend,
-        project_id=project_pid,
-        config_snapshot_id=snap.id,
-        scratch_dir=tmp_path / "scratch",
-        code_version="t",
-        loader_classes=args.loader_classes,
-        indicator_slugs=args.indicator_slugs,
-        sources=args.sources,
-        params_by_role=args.params_by_role,
-    )
-    with pytest.raises(RuntimeError, match="simulated DB outage"):
-        orch.prepare()
+    with isolate_loaders():
+        orch = Orchestrator(
+            global_backend=backend,
+            project_backend=project_backend,
+            project_id=project_pid,
+            config_snapshot_id=snap.id,
+            scratch_dir=tmp_path / "scratch",
+            code_version="t",
+            loader_classes=stub_loader_chain(seeded),
+            indicator_slugs=[],
+            sources={
+                "region": seeded["region_src"],
+                "grid_cells": seeded["grid_src"],
+            },
+            params_by_role={"region": {}, "grid_cells": {}},
+        )
+        with pytest.raises(RuntimeError, match="simulated DB outage"):
+            orch.prepare()
 
     # Restore so we can read state through the repo.
     monkeypatch.setattr(backend.run, "mark_run_running", real_mark_running)
@@ -1209,7 +1111,7 @@ def test_prepare_mark_running_failure_does_not_strand_run(
 
 @pytest.mark.e2e
 def test_uploads_dir_sandbox_rejects_source_path_outside_root(
-    tmp_path: Path,
+    tmp_path: Path, stub_apply_chain
 ) -> None:
     """Regression (Codex M6 review #11, finding 2): when
     ``DeploymentConfig.storage.uploads_dir`` is set, source paths
@@ -1399,7 +1301,7 @@ def test_rejected_apply_does_not_create_orphan_project_db(
 
 @pytest.mark.e2e
 def test_uploads_dir_changed_content_does_not_replay_in_flight_run(
-    tmp_path: Path,
+    tmp_path: Path, stub_apply_chain
 ) -> None:
     """Regression (Codex M6 review #14): under ``uploads_dir``, two
     requests with the SAME ``source_path`` but DIFFERENT file
@@ -1533,7 +1435,9 @@ def test_create_app_from_deployment_refuses_default_uploads(
 
 
 @pytest.mark.e2e
-def test_in_flight_replay_does_not_leak_staged_copies(tmp_path: Path) -> None:
+def test_in_flight_replay_does_not_leak_staged_copies(
+    tmp_path: Path, stub_apply_chain
+) -> None:
     """Regression (Codex M6 review #15): repeated POST /apply
     against the same in-flight run must NOT pile staged copies
     in ``staging_dir`` (one per retry would let a slow client
@@ -1622,7 +1526,7 @@ def test_in_flight_replay_does_not_leak_staged_copies(tmp_path: Path) -> None:
 
 @pytest.mark.e2e
 def test_owner_path_does_not_leak_staged_copies_per_run(
-    tmp_path: Path,
+    tmp_path: Path, stub_apply_chain
 ) -> None:
     """Regression (Codex M6 review #16): on the OWNER path
     (request opened a fresh run), the orchestrator must unlink
@@ -1853,7 +1757,7 @@ def test_uploads_dir_sandbox_rejects_directory_source_path(
 
 @pytest.mark.e2e
 def test_rejected_concurrent_apply_does_not_mutate_project_db(
-    client: TestClient, tmp_path: Path
+    client: TestClient, stub_apply_chain
 ) -> None:
     """Regression (Codex M6 review #20): a request that loses the
     ``open_run_if_none_in_flight`` race must NOT have already
@@ -1869,12 +1773,11 @@ def test_rejected_concurrent_apply_does_not_mutate_project_db(
     backend = client.app.state.backend
     pid = str(uuid4())
     project_pid = ProjectId(uuid4().__class__(pid))
-    csv = _csv(tmp_path)
 
     # First apply creates project + snapshot + a terminal run.
     first = client.post(
         f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
+        json=_payload(),
         headers={"Prefer": "wait=10"},
     )
     assert first.status_code == 202
@@ -1903,7 +1806,7 @@ def test_rejected_concurrent_apply_does_not_mutate_project_db(
 
     # Second apply: same payload as the first, distinct identity
     # from the seeded in-flight row → 409 in_flight_config_conflict.
-    response = client.post(f"/api/v1/projects/{pid}/apply", json=_payload(csv))
+    response = client.post(f"/api/v1/projects/{pid}/apply", json=_payload())
     assert response.status_code == 409, response.text
     assert response.json()["code"] == "in_flight_config_conflict"
 
@@ -1919,7 +1822,7 @@ def test_rejected_concurrent_apply_does_not_mutate_project_db(
 
 @pytest.mark.e2e
 def test_rename_request_rejected_400_before_any_db_mutation(
-    client: TestClient, tmp_path: Path
+    client: TestClient, stub_apply_chain
 ) -> None:
     """Regression (Codex M6 review #27): codename/name are immutable
     post-creation in v1 (DuckDB v1.x blocks UPDATE on FK-referenced
@@ -1936,11 +1839,10 @@ def test_rename_request_rejected_400_before_any_db_mutation(
     backend = client.app.state.backend
     pid = str(uuid4())
     project_pid = ProjectId(uuid4().__class__(pid))
-    csv = _csv(tmp_path)
 
     first = client.post(
         f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
+        json=_payload(),
         headers={"Prefer": "wait=10"},
     )
     assert first.status_code == 202
@@ -1948,7 +1850,7 @@ def test_rename_request_rejected_400_before_any_db_mutation(
     runs_before = len(backend.run.list_for_project(project_pid))
 
     # Rename attempt: same content, DIFFERENT codename/name.
-    rename = _payload(csv)
+    rename = _payload()
     rename["codename"] = "renamed"
     rename["name"] = "Renamed"
     response = client.post(f"/api/v1/projects/{pid}/apply", json=rename)
@@ -1974,9 +1876,7 @@ def test_rename_request_rejected_400_before_any_db_mutation(
 
 
 @pytest.mark.e2e
-def test_concurrent_first_apply_only_one_winner_writes_project_intent(
-    tmp_path: Path,
-) -> None:
+def test_concurrent_first_apply_only_one_winner_writes_project_intent() -> None:
     """Regression (Codex M6 review #25, finding 2): under
     concurrent first applies for the SAME ``project_id``, only
     the gate winner may write the project row. Pre-fix, the API
@@ -1991,38 +1891,15 @@ def test_concurrent_first_apply_only_one_winner_writes_project_intent(
     project row must reflect the winner's codename/name."""
     import threading
 
-    from ghsci.settings import (
-        CountryReference,
-        CRSReference,
-        ProjectConfig,
-        ProjectSources,
-        RegionFromBounds,
-        SourceSelection,
-    )
+    from ghsci.settings import ProjectConfig
     from ghsci.storage.ids import ProjectId
     from ghsci.storage.memory import MemoryBackend
 
     backend = MemoryBackend()
     project_pid = ProjectId(uuid4())
-    csv = tmp_path / "pop.csv"
-    csv.write_text("cell_record_ref,population\ncell_0_0,1\n")
 
     def _cfg(codename: str, name: str) -> ProjectConfig:
-        return ProjectConfig(
-            name=name,
-            codename=codename,
-            region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
-            metric_crs=CRSReference(id="EPSG:32633"),
-            target_year=2024,
-            country=CountryReference(code="IT"),
-            sources=ProjectSources(
-                population=SourceSelection(
-                    loader="ghs_pop_loader",
-                    preset="ghs_pop_2023a",
-                    params={"source_path": str(csv), "validate_as_cog": False},
-                ),
-            ),
-        )
+        return make_project_config(name=name, codename=codename)
 
     n = 8
     barrier = threading.Barrier(n)
@@ -2063,9 +1940,7 @@ def test_concurrent_first_apply_only_one_winner_writes_project_intent(
 
 
 @pytest.mark.e2e
-def test_open_apply_atomic_winner_path_does_not_deadlock(
-    tmp_path: Path,
-) -> None:
+def test_open_apply_atomic_winner_path_does_not_deadlock() -> None:
     """Regression (Codex M6 review #24): the winner path calls
     ``self.run.open_run`` from inside ``self.run._lock``. With a
     plain ``threading.Lock`` and any future re-entry on that lock
@@ -2078,36 +1953,12 @@ def test_open_apply_atomic_winner_path_does_not_deadlock(
     for the test runner timeout."""
     import threading
 
-    from ghsci.settings import (
-        CountryReference,
-        CRSReference,
-        ProjectConfig,
-        ProjectSources,
-        RegionFromBounds,
-        SourceSelection,
-    )
     from ghsci.storage.ids import ProjectId
     from ghsci.storage.memory import MemoryBackend
 
     backend = MemoryBackend()
     project_pid = ProjectId(uuid4())
-    csv = tmp_path / "pop.csv"
-    csv.write_text("cell_record_ref,population\ncell_0_0,1\n")
-    cfg = ProjectConfig(
-        name="x",
-        codename="x",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="IT"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(csv), "validate_as_cog": False},
-            ),
-        ),
-    )
+    cfg = make_project_config()
     backend.project_config.save_intent(project_pid, cfg)
 
     result: dict[str, object] = {}
@@ -2137,7 +1988,7 @@ def test_open_apply_atomic_winner_path_does_not_deadlock(
 
 @pytest.mark.e2e
 def test_rejected_concurrent_apply_does_not_persist_snapshot(
-    client: TestClient, tmp_path: Path
+    client: TestClient, stub_apply_chain
 ) -> None:
     """Regression (Codex M6 review #23): a request that loses the
     ownership gate must NOT have already inserted a snapshot for
@@ -2152,11 +2003,10 @@ def test_rejected_concurrent_apply_does_not_persist_snapshot(
     backend = client.app.state.backend
     pid = str(uuid4())
     project_pid = ProjectId(uuid4().__class__(pid))
-    csv = _csv(tmp_path)
 
     first = client.post(
         f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
+        json=_payload(),
         headers={"Prefer": "wait=10"},
     )
     assert first.status_code == 202
@@ -2176,7 +2026,7 @@ def test_rejected_concurrent_apply_does_not_persist_snapshot(
 
     # Loser request: SAME project_id, DIFFERENT config (different
     # bbox → different config_hash → would be a NEW snapshot row).
-    drifted_payload = _payload(csv)
+    drifted_payload = _payload()
     drifted_payload["region"] = {"kind": "bounds", "bbox": [0.0, 0.0, 0.5, 0.5]}
     response = client.post(f"/api/v1/projects/{pid}/apply", json=drifted_payload)
     assert response.status_code == 409, response.text
@@ -2190,7 +2040,7 @@ def test_rejected_concurrent_apply_does_not_persist_snapshot(
 
 @pytest.mark.e2e
 def test_in_flight_run_without_identity_hash_does_not_match(
-    tmp_path: Path,
+    tmp_path: Path, stub_apply_chain
 ) -> None:
     """Regression (Codex M6 review #19): the in-flight identity check
     used to fall back to ``existing_snap.config_hash`` when
@@ -2275,26 +2125,14 @@ def test_in_flight_run_without_identity_hash_does_not_match(
 def test_apply_with_unresolvable_config_returns_400_problem_json(
     client: TestClient,
 ) -> None:
-    """A config that fails static validation (here: a population
-    source missing the required ``source_path``) maps to RFC 9457 400
-    ``unresolvable_config`` so the frontend can surface a "not yet
-    supported" / "fix your config" UX."""
+    """A structurally valid config (mandatory OSM present) whose
+    population source omits the required ``source_path`` fails at
+    resolve and maps to RFC 9457 400 ``unresolvable_config`` so the
+    frontend can surface a "fix your config" UX."""
     pid = str(uuid4())
-    payload = {
-        "name": "X",
-        "codename": "x",
-        "region": {"kind": "bounds", "bbox": [0.0, 0.0, 1.0, 1.0]},
-        "metric_crs": {"id": "EPSG:32633"},
-        "target_year": 2024,
-        "country": {"code": "IT"},
-        "sources": {
-            "population": {
-                "loader": "ghs_pop_loader",
-                "preset": "ghs_pop_2023a",
-                "params": {},
-            }
-        },
-    }
+    payload = make_project_config(
+        population=make_population_source(params={}),
+    ).model_dump(mode="json", by_alias=True)
     response = client.post(f"/api/v1/projects/{pid}/apply", json=payload)
     assert response.status_code == 400
     body = response.json()

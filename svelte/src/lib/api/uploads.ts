@@ -4,7 +4,7 @@ import { problemMessage } from '$lib/api/submit';
 // Upload-profile kinds (mirror of the backend registry; the *constraints* for
 // each kind come from the server via `uploadProfilesQuery`, so only the names
 // live here).
-export type UploadKind = 'region_boundary';
+export type UploadKind = 'region_boundary' | 'osm_pbf';
 
 export interface UploadResult {
 	path: string;

@@ -57,6 +57,26 @@ class DuckdbProjectConfigRepository:
             owner_id=row[4],
         )
 
+    def _free_codename(self, codename: str, project_id: ProjectId) -> str:
+        """First codename no OTHER project holds: ``codename`` itself, else
+        ``{codename}-2``, ``{codename}-3``, …. Keeps the permissive draft
+        autosave from 500-ing on the UNIQUE ``codename`` column when several
+        blank projects share a default (e.g. ``untitled-project``); the user's
+        intended codename still rides in ``draft_config_json`` and is resolved
+        authoritatively at apply."""
+        candidate = codename
+        suffix = 2
+        while (
+            self._con.execute(
+                "SELECT 1 FROM projects WHERE codename = ? AND id <> ?",
+                [candidate, str(project_id)],
+            ).fetchone()
+            is not None
+        ):
+            candidate = f"{codename}-{suffix}"
+            suffix += 1
+        return candidate
+
     def _next_version(self, project_id: ProjectId) -> int:
         row = self._con.execute(
             "SELECT COALESCE(MAX(config_version), 0) FROM project_config_snapshot "
@@ -198,6 +218,10 @@ class DuckdbProjectConfigRepository:
         payload = json.dumps(config)
         now = datetime.now(UTC)
         if existing is None:
+            # A brand-new project: the codename column is UNIQUE, so a default
+            # codename shared by several blank projects (``untitled-project``)
+            # would 500 here. Uniquify instead — the autosave must never fail.
+            codename = self._free_codename(codename, project_id)
             self._con.execute(
                 "INSERT INTO projects "
                 "(id, codename, name, created_at, draft_config_json) "
@@ -210,17 +234,27 @@ class DuckdbProjectConfigRepository:
                 name=name,
                 created_at=now,
             )
-        # Authoring phase: identity is still editable (immutability is
-        # enforced only once an apply has produced a snapshot — see
-        # routes/projects.py apply Phase 2a). DuckDB ≥1.5 permits this
-        # UPDATE of non-key columns even though ``project_config_snapshot``
-        # may FK-reference the row.
+        # Authoring phase: name + config are freely editable. ``codename`` is a
+        # UNIQUE identity column, so a permissive draft autosave must NEVER 500
+        # on a clash with another project (the prior bug). Adopt a *changed*
+        # codename only when it's free; otherwise keep the existing one — the
+        # user's intended codename still rides in ``draft_config_json`` and is
+        # resolved authoritatively at apply. (Immutability after the first
+        # snapshot is enforced in routes/projects.py apply Phase 2a.)
+        new_codename = codename
+        if codename != existing.codename:
+            clash = self._con.execute(
+                "SELECT 1 FROM projects WHERE codename = ? AND id <> ?",
+                [codename, str(project_id)],
+            ).fetchone()
+            if clash is not None:
+                new_codename = existing.codename
         self._con.execute(
             "UPDATE projects SET codename = ?, name = ?, draft_config_json = ? "
             "WHERE id = ?",
-            [codename, name, payload, str(project_id)],
+            [new_codename, name, payload, str(project_id)],
         )
-        return existing.model_copy(update={"codename": codename, "name": name})
+        return existing.model_copy(update={"codename": new_codename, "name": name})
 
     def get_draft(self, project_id: ProjectId) -> dict[str, object] | None:
         row = self._con.execute(

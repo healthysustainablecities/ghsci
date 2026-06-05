@@ -148,6 +148,31 @@ def test_profiles_endpoint(client: TestClient) -> None:
     region = profiles["region_boundary"]
     assert ".geojson" in region["accept"]
     assert region["max_size_bytes"] > 0
+    # OSM PBF profile is published with its own (larger) ceiling.
+    osm = profiles["osm_pbf"]
+    assert ".pbf" in osm["accept"]
+    assert osm["max_size_bytes"] >= region["max_size_bytes"]
+
+
+@pytest.mark.e2e
+def test_osm_pbf_upload_accepts_pbf(client: TestClient, tmp_path: Path) -> None:
+    resp = _upload(
+        client, "canary-islands.osm.pbf", b"\x10\x00pbf-bytes", kind="osm_pbf"
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["kind"] == "osm_pbf"
+    stored = Path(body["path"])
+    assert stored.exists()
+    # Path.suffix of "*.osm.pbf" is ".pbf"; the server-chosen name keeps it.
+    assert stored.suffix == ".pbf"
+
+
+@pytest.mark.e2e
+def test_osm_pbf_rejects_non_pbf(client: TestClient) -> None:
+    resp = _upload(client, "boundary.geojson", _GEOJSON, kind="osm_pbf")
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["code"] == "upload_rejected"
 
 
 @pytest.mark.e2e
