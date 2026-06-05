@@ -32,6 +32,13 @@ _REGION_BOUNDARY_MAX_BYTES = 100 * 1024 * 1024  # 100 MiB
 OSM_PBF_EXTENSIONS = frozenset({".pbf"})
 _OSM_PBF_MAX_BYTES = 1024 * 1024 * 1024  # 1 GiB
 
+# Population rasters are GeoTIFF/COG. A regional crop is usually tens of MB, but
+# a global GHS-POP tile can be larger, so the ceiling sits at the global cap
+# (``storage.uploads_max_size_bytes``) — the same place apply-time staging
+# (``resolver`` → ``stage_source_file``) rejects, so the two can't disagree.
+POPULATION_RASTER_EXTENSIONS = frozenset({".tif", ".tiff"})
+_POPULATION_RASTER_MAX_BYTES = 1024 * 1024 * 1024  # 1 GiB
+
 
 class UploadProfile(BaseModel):
     """A named upload constraint set (the server-authoritative limits)."""
@@ -70,6 +77,11 @@ UPLOAD_PROFILES: dict[str, UploadProfile] = {
         kind="osm_pbf",
         extensions=OSM_PBF_EXTENSIONS,
         max_size_bytes=_OSM_PBF_MAX_BYTES,
+    ),
+    "population_raster": UploadProfile(
+        kind="population_raster",
+        extensions=POPULATION_RASTER_EXTENSIONS,
+        max_size_bytes=_POPULATION_RASTER_MAX_BYTES,
     ),
 }
 

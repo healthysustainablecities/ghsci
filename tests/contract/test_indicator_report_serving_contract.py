@@ -180,7 +180,7 @@ def _seed_feature(
         provider="GHS-POP",
         storage_type="raster",
         integration_role="population",
-        loader="ghs_pop_loader",
+        loader="raster_grid_loader",
         upstream_version="v1",
         preset_id=None,
         citation={

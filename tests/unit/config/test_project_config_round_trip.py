@@ -95,7 +95,7 @@ def test_codename_must_be_url_safe_slug() -> None:
 @pytest.mark.unit
 def test_metadata_only_required_when_preset_absent() -> None:
     # bundled selection: metadata-less is fine.
-    SourceSelection(loader="ghs_pop_loader", preset="ghs_pop_2023a")
+    SourceSelection(loader="raster_grid_loader", preset="ghs_pop_2023a")
 
 
 @pytest.mark.unit

@@ -47,7 +47,7 @@ def test_presets_endpoint_lists_bundled_entries(client: TestClient) -> None:
 @pytest.mark.e2e
 def test_presets_endpoint_filterable_by_loader(client: TestClient) -> None:
     response = client.get(
-        "/api/v1/catalog/presets", params={"loader": "ghs_pop_loader"}
+        "/api/v1/catalog/presets", params={"loader": "raster_grid_loader"}
     )
     assert response.status_code == 200
     ids = [item["id"] for item in response.json()["items"]]
@@ -59,4 +59,4 @@ def test_loaders_endpoint_lists_registered_loaders(client: TestClient) -> None:
     response = client.get("/api/v1/catalog/loaders")
     assert response.status_code == 200
     slugs = {item["slug"] for item in response.json()["items"]}
-    assert {"ghs_pop_loader", "osm_loader", "gtfs_loader"} <= slugs
+    assert {"raster_grid_loader", "osm_loader", "gtfs_loader"} <= slugs

@@ -66,8 +66,13 @@ preset_registry = PresetRegistry()
 for _preset in (
     DatasetPreset(
         id="ghs_pop_2023a",
-        loader="ghs_pop_loader",
-        default_params={"resolution_m": 100, "year": 2020},
+        loader="raster_grid_loader",
+        # No loader params: GHS-POP is supplied as an uploaded/operator raster
+        # (``source_path``), and grid/attribute params are resolver-owned. The
+        # preset's value is the provenance metadata below. ``resolution_m`` /
+        # ``year`` were leftovers from the removed GhsPopLoader and are not
+        # ``RasterGridLoaderParams`` fields (which is ``extra="forbid"``).
+        default_params={},
         metadata=DatasetMetadata(
             title="Global Human Settlement Population (GHS-POP) 2023A",
             short_name="GHS-POP",

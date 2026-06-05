@@ -103,6 +103,49 @@ def test_validate_returns_osm_canonical_for_both_modes(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_population_upload_provenance_stripped_from_canonical_params(
+    tmp_path: Path,
+) -> None:
+    """UI-only upload provenance (original_filename/size_bytes) rides in the
+    population params so the upload field can re-show the file, but must NOT
+    reach the raster loader (``RasterGridLoaderParams`` is ``extra='forbid'``)
+    nor perturb the apply identity. The resolver strips it."""
+    pop = tmp_path / "pop.tif"
+    _make_pop_raster(pop)
+    config = make_project_config(
+        name="prov",
+        codename="prov",
+        population=make_population_source(
+            params={
+                "source_path": str(pop),
+                "validate_as_cog": False,
+                "original_filename": "my-ghspop-crop.tif",
+                "size_bytes": 12345,
+            }
+        ),
+        osm=make_osm_source(),
+    )
+    result = validate_static_apply_config(config)
+    assert result.canonical_pop_params["source_path"] == str(pop)
+    assert "original_filename" not in result.canonical_pop_params
+    assert "size_bytes" not in result.canonical_pop_params
+
+
+@pytest.mark.unit
+def test_missing_population_source_path_raises_actionable_error() -> None:
+    """A project with no population raster yet must fail apply with a clear,
+    actionable message (a typed 4xx, not a 500) telling the user to upload one."""
+    config = make_project_config(
+        name="no-raster",
+        codename="no-raster",
+        population=make_population_source(params={}),  # no source_path yet
+        osm=make_osm_source(),
+    )
+    with pytest.raises(UnresolvableConfigError, match="population raster"):
+        validate_static_apply_config(config)
+
+
+@pytest.mark.unit
 def test_project_sources_requires_osm() -> None:
     """OSM is a mandatory source — a ProjectSources without it fails to
     construct (structural enforcement, no population-only mode)."""
@@ -110,7 +153,9 @@ def test_project_sources_requires_osm() -> None:
 
     with pytest.raises(ValidationError, match="osm"):
         ProjectSources(
-            population=SourceSelection(loader="ghs_pop_loader", preset="ghs_pop_2023a")
+            population=SourceSelection(
+                loader="raster_grid_loader", preset="ghs_pop_2023a"
+            )
         )
 
 

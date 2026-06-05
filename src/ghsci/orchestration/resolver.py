@@ -475,11 +475,20 @@ def validate_static_apply_config(
             "exploration, then save the resolved OSM identity in project config."
         )
     pop_params = dict(project_config.sources.population.params)
+    # UI-only provenance (the original upload filename / size) rides in
+    # ``params`` so the Population upload field can re-show the file after a
+    # reload; strip it before the raster loader (``RasterGridLoaderParams`` is
+    # ``extra="forbid"``) and before it can perturb the apply idempotency key —
+    # mirrors the region loader excluding its own provenance fields. The full
+    # provenance still lives in the snapshot's ``config_json``.
+    for _ui_only in ("original_filename", "size_bytes"):
+        pop_params.pop(_ui_only, None)
     if "source_path" not in pop_params:
         raise UnresolvableConfigError(
-            "v1 apply requires sources.population.params.source_path "
-            "(local raster); the HTTP-fetch raster path lands with the "
-            "rasterio toolchain."
+            "No population raster has been provided. Upload a population "
+            "GeoTIFF in the Population section (or set "
+            "sources.population.params.source_path to a server-side raster) "
+            "before applying."
         )
     # OSM is mandatory (ProjectSources.osm is required) — always present.
     osm_params: dict[str, Any] = dict(project_config.sources.osm.params)

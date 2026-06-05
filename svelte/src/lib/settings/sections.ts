@@ -8,6 +8,7 @@ export type SettingsSection = {
 export const settingsSections: SettingsSection[] = [
 	{ slug: 'general', label: 'General' },
 	{ slug: 'region', label: 'Region' },
+	{ slug: 'population', label: 'Population' },
 	{ slug: 'osm', label: 'OSM Data' },
 	{ slug: 'network', label: 'Street Network' },
 	{ slug: 'config', label: 'Config (YAML)' }

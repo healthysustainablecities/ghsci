@@ -43,7 +43,7 @@ def _data_source_row() -> DataSourceRow:
         provider="GHS-POP",
         storage_type="raster",
         integration_role="population",
-        loader="ghs_pop_loader",
+        loader="raster_grid_loader",
         preset_id="ghs_pop_2023a",
         title="Global Human Settlement Population",
         citations_json=["Schiavina et al., 2023"],
@@ -115,7 +115,7 @@ def test_catalog_row_json_round_trip(factory: Any, cls: type[BaseModel]) -> None
 def test_dataset_preset_row_round_trip() -> None:
     row = DatasetPresetRow(
         id="ghs_pop_2023a",
-        loader="ghs_pop_loader",
+        loader="raster_grid_loader",
         default_params_json={"resolution_m": 100, "year": 2020},
         metadata_json={"title": "GHS-POP", "license": "CC-BY-4.0"},
         display_order=10,

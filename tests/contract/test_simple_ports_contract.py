@@ -67,7 +67,7 @@ def project_backend(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[
 def test_dataset_preset_get(project_backend: Any) -> None:
     row = project_backend.dataset_preset.get("ghs_pop_2023a")
     assert row.id == "ghs_pop_2023a"
-    assert row.loader == "ghs_pop_loader"
+    assert row.loader == "raster_grid_loader"
 
 
 @pytest.mark.contract
@@ -78,8 +78,8 @@ def test_dataset_preset_unknown_id_raises(project_backend: Any) -> None:
 
 @pytest.mark.contract
 def test_dataset_preset_list_filterable_by_loader(project_backend: Any) -> None:
-    rows = project_backend.dataset_preset.list(loader="ghs_pop_loader")
-    assert all(r.loader == "ghs_pop_loader" for r in rows)
+    rows = project_backend.dataset_preset.list(loader="raster_grid_loader")
+    assert all(r.loader == "raster_grid_loader" for r in rows)
     assert any(r.id == "ghs_pop_2023a" for r in rows)
 
 
@@ -106,7 +106,7 @@ def _register(
         provider="GHS-POP",
         storage_type="raster",
         integration_role="population",
-        loader="ghs_pop_loader",
+        loader="raster_grid_loader",
         upstream_version=upstream_version,
         preset_id=None,
         citation=_VALID_CITATION,
@@ -160,7 +160,7 @@ def test_source_register_rejects_missing_citation_fields(
             provider="GHS-POP",
             storage_type="raster",
             integration_role="population",
-            loader="ghs_pop_loader",
+            loader="raster_grid_loader",
             upstream_version="v1",
             preset_id=None,
             citation={"title": "x"},  # missing attribution + license

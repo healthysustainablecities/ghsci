@@ -1279,7 +1279,7 @@ def test_rejected_apply_does_not_create_orphan_project_db(
                 "country": {"code": "IT"},
                 "sources": {
                     "population": {
-                        "loader": "ghs_pop_loader",
+                        "loader": "raster_grid_loader",
                         "preset": "ghs_pop_2023a",
                         "params": {},
                     }

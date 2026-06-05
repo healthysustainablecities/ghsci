@@ -170,7 +170,11 @@ function defaultSources(): ProjectConfig['sources'] {
 		population: {
 			loader: 'raster_grid_loader',
 			preset: 'ghs_pop_2023a',
-			params: { year: 2020 }
+			// No params until a raster is uploaded: `source_path` (+ UI-only
+			// original_filename/size_bytes) lands via the Population upload field;
+			// grid/attribute params are resolver-owned. `year` was a leftover from
+			// the removed GhsPopLoader and is not a RasterGridLoaderParams field.
+			params: {}
 		},
 		osm: {
 			loader: 'osm_loader',
