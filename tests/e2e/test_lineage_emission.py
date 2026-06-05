@@ -18,52 +18,14 @@ from fastapi.testclient import TestClient
 from ghsci.api import create_app
 from ghsci.orchestration import FileLineageEmitter, InMemoryLineageEmitter
 from ghsci.storage.memory import MemoryBackend
+from ghsci.testing import make_project_config
 
 
-def _csv(tmp_path: Path) -> Path:
-    """Tiny GeoTIFF for the population source. Helper kept named
-    ``_csv`` to minimise diff churn after the GhsPopLoader removal —
-    population is now a raster source consumed by RasterGridLoader.
-    2×2 pixels covering bbox (0, 0)→(0.2, 0.2), one population value
-    per pixel — produces exactly 4 grid_cell features (matching what
-    the legacy 4-row CSV produced via GridLoader)."""
-    import numpy as np
-    import rasterio
-    from rasterio.transform import from_origin
-
-    p = tmp_path / "pop.tif"
-    transform = from_origin(0.0, 0.2, 0.1, 0.1)
-    profile = {
-        "driver": "GTiff",
-        "height": 2,
-        "width": 2,
-        "count": 1,
-        "dtype": "float32",
-        "crs": "EPSG:4326",
-        "transform": transform,
-    }
-    pixels = np.array([[100.0, 200.0], [300.0, 400.0]], dtype="float32")
-    with rasterio.open(p, "w", **profile) as dst:
-        dst.write(pixels, 1)
-    return p
-
-
-def _payload(csv: Path) -> dict:
-    return {
-        "name": "Mini",
-        "codename": "mini",
-        "region": {"kind": "bounds", "bbox": [0.0, 0.0, 0.2, 0.2]},
-        "metric_crs": {"id": "EPSG:32633"},
-        "target_year": 2024,
-        "country": {"code": "IT"},
-        "sources": {
-            "population": {
-                "loader": "ghs_pop_loader",
-                "preset": "ghs_pop_2023a",
-                "params": {"source_path": str(csv), "validate_as_cog": False},
-            }
-        },
-    }
+def _payload() -> dict:
+    # Complete, apply-valid config via the shared factory. Loader
+    # execution is stubbed (``stub_apply_chain`` / the explicit stub
+    # chain) so no real raster/OSM source is read.
+    return make_project_config().model_dump(mode="json", by_alias=True)
 
 
 @pytest.fixture
@@ -73,16 +35,15 @@ def client() -> TestClient:
 
 @pytest.mark.e2e
 def test_apply_emits_start_then_complete_lineage_events(
-    client: TestClient, tmp_path: Path
+    client: TestClient, stub_apply_chain
 ) -> None:
     """Drive an apply through the API; verify two run-level
     OpenLineage events landed in the in-memory emitter (START
     on prepare, COMPLETE on succeeded dispatch)."""
     pid = str(uuid4())
-    csv = _csv(tmp_path)
     response = client.post(
         f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
+        json=_payload(),
         headers={"Prefer": "wait=10", "traceparent": "00-abc123-def456-01"},
     )
     assert response.status_code == 202
@@ -123,65 +84,49 @@ def test_cancelled_run_emits_abort_event(client: TestClient, tmp_path: Path) -> 
     """A pre-flagged cancellation produces a START + ABORT pair
     (not COMPLETE/FAIL). Verifies the event_type_for_status mapping."""
     pid = str(uuid4())
-    csv = _csv(tmp_path)
     # Save snapshot first.
-    client.post(f"/api/v1/projects/{pid}", json=_payload(csv))
+    client.post(f"/api/v1/projects/{pid}", json=_payload())
 
-    from ghsci.indicators import indicator_registry
-    from ghsci.orchestration import Orchestrator, resolve_apply_args
-    from ghsci.settings import (
-        CountryReference,
-        CRSReference,
-        ProjectConfig,
-        ProjectSources,
-        RegionFromBounds,
-        SourceSelection,
-    )
+    from ghsci.orchestration import Orchestrator
     from ghsci.storage.ids import ProjectId
+    from tests._support.stub_chain import (
+        isolate_loaders,
+        seed_backend_for_stub_chain,
+        stub_loader_chain,
+    )
 
     backend = client.app.state.backend
     bus = client.app.state.event_bus
     emitter: InMemoryLineageEmitter = client.app.state.lineage_emitter
     project_pid = ProjectId(uuid4().__class__(pid))
-    cfg = ProjectConfig(
-        name="x",
-        codename="x",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="IT"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(csv), "validate_as_cog": False},
-            ),
-        ),
-    )
+    cfg = make_project_config()
     snap = backend.project_config.create_snapshot(
         project_pid, cfg, source="api", code_version="t"
     )
     project_backend = backend.open_project_backend(project_pid)
-    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-    args = resolve_apply_args(cfg, project_backend)
+    seeded = seed_backend_for_stub_chain(project_backend)
 
-    orch = Orchestrator(
-        global_backend=backend,
-        project_backend=project_backend,
-        project_id=project_pid,
-        config_snapshot_id=snap.id,
-        scratch_dir=tmp_path / "scratch",
-        code_version="t",
-        loader_classes=args.loader_classes,
-        indicator_slugs=args.indicator_slugs,
-        sources=args.sources,
-        params_by_role=args.params_by_role,
-        event_bus=bus,
-        lineage_emitter=emitter,
-    )
-    run_row = orch.prepare()
-    bus.request_cancel(run_row.id)
-    final = orch.dispatch()
+    with isolate_loaders():
+        orch = Orchestrator(
+            global_backend=backend,
+            project_backend=project_backend,
+            project_id=project_pid,
+            config_snapshot_id=snap.id,
+            scratch_dir=tmp_path / "scratch",
+            code_version="t",
+            loader_classes=stub_loader_chain(seeded),
+            indicator_slugs=[],
+            sources={
+                "region": seeded["region_src"],
+                "grid_cells": seeded["grid_src"],
+            },
+            params_by_role={"region": {}, "grid_cells": {}},
+            event_bus=bus,
+            lineage_emitter=emitter,
+        )
+        run_row = orch.prepare()
+        bus.request_cancel(run_row.id)
+        final = orch.dispatch()
     assert final.status == "cancelled"
 
     types = [e.eventType for e in emitter.events if e.run["runId"] == str(run_row.id)]
@@ -190,14 +135,13 @@ def test_cancelled_run_emits_abort_event(client: TestClient, tmp_path: Path) -> 
 
 @pytest.mark.e2e
 def test_lineage_emit_failure_does_not_crash_orchestrator(
-    client: TestClient, tmp_path: Path
+    client: TestClient, stub_apply_chain
 ) -> None:
     """Regression: lineage is observability — emit failures (slow
     disk, future HTTP transport timeout) must not propagate up
     and crash the orchestrator. The run row is durable; the
     failure is logged."""
     pid = str(uuid4())
-    csv = _csv(tmp_path)
 
     class BrokenEmitter:
         def emit(self, event):  # type: ignore[no-untyped-def]
@@ -207,7 +151,7 @@ def test_lineage_emit_failure_does_not_crash_orchestrator(
 
     response = client.post(
         f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
+        json=_payload(),
         headers={"Prefer": "wait=10"},
     )
     # Apply still succeeds even though every emit raised.

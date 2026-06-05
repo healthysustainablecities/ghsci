@@ -26,6 +26,7 @@ from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.loaders.builtins.osm import OsmLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
+from tests.fixtures.osm_fixtures import write_tiny_pbf
 
 
 @pytest.fixture
@@ -123,10 +124,63 @@ def test_osm_auto_fetch_monaco_end_to_end(
     osm_run = backend.ingestion_run.get(results["osm"].ingestion_run_id)
     assert osm_run.status == "succeeded"
 
+    # The standardized parquet lands in a content-addressed subdir
+    # (``<key16>/osm.parquet``) under the scratch standardized_dir
+    # (no durable artifact_dir plumbed here), so re-applies reuse the
+    # prior QuackOSM parse — glob recursively.
     std_root = tmp_path / "scratch" / "osm" / "standardized"
-    parquets = list(std_root.glob("*.parquet"))
+    parquets = list(std_root.glob("**/*.parquet"))
     assert len(parquets) == 1
+    assert parquets[0].name == "osm.parquet"
     rows = pq.read_metadata(parquets[0]).num_rows
     # Monaco PBF clipped to the AOI should produce a healthy
     # number of OSM features even at the smallest scale.
     assert rows >= 100, f"expected >=100 OSM records in Monaco AOI, got {rows}"
+
+
+@pytest.mark.integration
+def test_osm_aoi_bbox_derived_from_region_at_runtime(
+    project_apply: tuple[Any, ProjectId, ConfigSnapshotId, dict[str, Any]],
+    tmp_path: Path,
+) -> None:
+    """End-to-end proof of the runner's ``resolve_runtime_params`` hook:
+    OsmLoader is given NO ``aoi_bbox`` (Mode A, operator PBF), yet the
+    standardized parquet is clipped to the resolved region's bounds — the
+    runner injected ``aoi_bbox`` from the RegionLoader output before the OSM
+    steps ran. Offline (local tiny PBF), so it exercises the wiring for every
+    region kind without the networked Geofabrik path.
+    """
+    backend, project_id, snapshot_id, seeded = project_apply
+
+    pbf = tmp_path / "tiny.osm.pbf"
+    write_tiny_pbf(pbf)  # fixture nodes sit around (7.42, 43.73)
+    region_bbox = (7.41, 43.72, 7.43, 43.74)
+
+    runner = LoaderRunner(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=snapshot_id,
+        orchestrator_run_id=RunId(uuid4()),
+        scratch_dir=tmp_path / "scratch",
+        registry=loader_registry,
+    )
+    results = runner.run(
+        [RegionLoader, OsmLoader],
+        sources={"region": seeded["region_src"], "osm": seeded["osm_src"]},
+        params_by_role={
+            "region": {
+                "bounds": {"bbox": region_bbox},
+                "feature_type_id": str(seeded["region_ftype"]),
+            },
+            # Mode A: operator PBF, deliberately NO aoi_bbox — the hook must
+            # supply it from the region so standardize clips to the region.
+            "osm": {"source_path": str(pbf)},
+        },
+    )
+
+    osm_run = backend.ingestion_run.get(results["osm"].ingestion_run_id)
+    assert osm_run.status == "succeeded"
+    # The standardized asset records the runtime-derived clip bbox = region.
+    std_meta = results["osm"].standardized_asset.metadata_json
+    assert std_meta["aoi_bbox"] == list(region_bbox)
+    assert std_meta["record_count"] >= 1

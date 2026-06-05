@@ -9,25 +9,14 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from ghsci.storage.memory import MemoryBackend
+from ghsci.testing import make_project_config
 
 
 def _payload(year: int = 2024) -> dict:
-    # Bounds + explicit source_path so the apply path resolves under v1.
-    return {
-        "name": "Atlas",
-        "codename": "atlas",
-        "region": {"kind": "bounds", "bbox": [-7.7, 33.4, -7.6, 33.5]},
-        "metric_crs": {"id": "EPSG:32629"},
-        "target_year": year,
-        "country": {"code": "MA"},
-        "sources": {
-            "population": {
-                "loader": "ghs_pop_loader",
-                "preset": "ghs_pop_2023a",
-                "params": {"source_path": "/tmp/pop-not-used.csv"},
-            }
-        },
-    }
+    # Complete, apply-valid config (bounds region, raster population,
+    # mandatory Mode-B OSM + metadata) via the shared factory; the
+    # ``target_year`` is the only knob these snapshot tests vary.
+    return make_project_config(target_year=year).model_dump(mode="json", by_alias=True)
 
 
 @pytest.fixture
@@ -47,7 +36,7 @@ def _seed(client: TestClient, project_id: str, *years: int) -> list[str]:
 
 
 @pytest.mark.e2e
-def test_list_snapshots_newest_first(client: TestClient) -> None:
+def test_list_snapshots_newest_first(client: TestClient, stub_apply_chain) -> None:
     pid = str(uuid4())
     seeded = _seed(client, pid, 2022, 2023, 2024)
     response = client.get(f"/api/v1/projects/{pid}/snapshots")
@@ -62,7 +51,7 @@ def test_list_snapshots_newest_first(client: TestClient) -> None:
 
 
 @pytest.mark.e2e
-def test_list_snapshots_paginates(client: TestClient) -> None:
+def test_list_snapshots_paginates(client: TestClient, stub_apply_chain) -> None:
     pid = str(uuid4())
     seeded = _seed(client, pid, *range(2018, 2026))  # 8 snapshots
     page_a = client.get(f"/api/v1/projects/{pid}/snapshots", params={"limit": 3}).json()
@@ -89,7 +78,9 @@ def test_list_snapshots_paginates(client: TestClient) -> None:
 
 
 @pytest.mark.e2e
-def test_invalid_cursor_returns_problem_json(client: TestClient) -> None:
+def test_invalid_cursor_returns_problem_json(
+    client: TestClient, stub_apply_chain
+) -> None:
     pid = str(uuid4())
     _seed(client, pid, 2024)
     response = client.get(
@@ -105,7 +96,7 @@ def test_invalid_cursor_returns_problem_json(client: TestClient) -> None:
 
 @pytest.mark.e2e
 def test_unsupported_cursor_version_returns_problem_json(
-    client: TestClient,
+    client: TestClient, stub_apply_chain
 ) -> None:
     pid = str(uuid4())
     _seed(client, pid, 2024)
@@ -120,7 +111,7 @@ def test_unsupported_cursor_version_returns_problem_json(
 
 
 @pytest.mark.e2e
-def test_get_snapshot_returns_full_record(client: TestClient) -> None:
+def test_get_snapshot_returns_full_record(client: TestClient, stub_apply_chain) -> None:
     pid = str(uuid4())
     [snapshot_id] = _seed(client, pid, 2024)
     response = client.get(f"/api/v1/projects/{pid}/snapshots/{snapshot_id}")
@@ -132,7 +123,9 @@ def test_get_snapshot_returns_full_record(client: TestClient) -> None:
 
 
 @pytest.mark.e2e
-def test_get_snapshot_unknown_id_returns_problem_json(client: TestClient) -> None:
+def test_get_snapshot_unknown_id_returns_problem_json(
+    client: TestClient, stub_apply_chain
+) -> None:
     pid = str(uuid4())
     _seed(client, pid, 2024)
     response = client.get(f"/api/v1/projects/{pid}/snapshots/{uuid4()}")
@@ -144,7 +137,9 @@ def test_get_snapshot_unknown_id_returns_problem_json(client: TestClient) -> Non
 
 
 @pytest.mark.e2e
-def test_get_snapshot_cross_project_isolation(client: TestClient) -> None:
+def test_get_snapshot_cross_project_isolation(
+    client: TestClient, stub_apply_chain
+) -> None:
     pid_a = str(uuid4())
     pid_b = str(uuid4())
     [snapshot_a] = _seed(client, pid_a, 2024)

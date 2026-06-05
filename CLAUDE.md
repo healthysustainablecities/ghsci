@@ -35,6 +35,7 @@ The full target architecture lives in [`docs/architecture/`](docs/architecture/)
 
 Plus working references:
 - `LOADER_CONFIGURATION.md` — single-page reference for every loader's knobs, modern-vs-legacy recipes, slug-to-config mapping
+- `specs/loaders/` — per-loader normative specification documents (one `<integration_role>.md` per builtin loader); `specs/README.md` + `specs/SPEC_TEMPLATE.md` define the format and the spec-parity discipline
 - `M5_ACCEPTANCE.md`, `M6_ACCEPTANCE.md`, `M7_PLAN.md`, `M8_PLAN.md`, `M10_*` — milestone acceptance / plan archives (historical)
 
 The detailed implementation roadmap lives in `~/.claude/plans/foamy-bubbling-whisper.md`.
@@ -45,6 +46,7 @@ The detailed implementation roadmap lives in `~/.claude/plans/foamy-bubbling-whi
 2. **No parallel-run / no backward compatibility.** The legacy v0 code has been fully deleted; nothing legacy ships in `main`. When duplication is needed (e.g., legacy vs modern indicator formulas), the architecture's "different formula → different slug" rule applies (see `__legacy` slugs).
 3. **Tests with the code, not after.** Tier 1+2+3 are mandatory in the same PR as features (per `15_TESTING.md`). Tier 4+5 gate releases.
 4. **Codex adversarial-review loop.** Substantial changes go through `/codex:adversarial-review`; findings are addressed before merge with regression tests (recent example: GhsPopLoader removal and RasterGridLoader hardening, M10.6.4 task series #120–#127).
+5. **Loader specifications stay in sync with code.** Every builtin loader has a normative specification at `docs/architecture/specs/loaders/<integration_role>.md` (template + discipline in `docs/architecture/specs/README.md`). Changing a loader's role, upstreams, parameters, produced types, or expectations requires updating its spec **in the same PR**; `tests/unit/test_loader_spec_parity.py` enforces it (CI fails on drift). Adding a loader requires a new spec file copied from `docs/architecture/specs/SPEC_TEMPLATE.md`.
 
 ## Common commands
 
@@ -139,7 +141,7 @@ src/ghsci/
 - **NetworkLoader**: pyrosm + osmnx pedestrian network; `apply_osmnx_simplify` knob
 - **OsmLoader / OpenSpaceLoader / PoiLoader / GtfsLoader / AccessibilityLoader / SamplePointLoader**: domain-specific loaders for accessibility indicator chain
 
-See `docs/architecture/LOADER_CONFIGURATION.md` for the single-page reference.
+See `docs/architecture/LOADER_CONFIGURATION.md` for the single-page configuration reference, and `docs/architecture/specs/loaders/<integration_role>.md` for each loader's normative specification (kept in sync with code by `tests/unit/test_loader_spec_parity.py`).
 
 ### Indicators
 45 registered slugs across 5 families. 19 `__legacy` variants reproduce the legacy v0 formulas exactly (verified: 19/19 indicator-formula parity tests pass against the Las Palmas reference checkout). Modern slugs use the geospatial-correct algorithms.
@@ -149,7 +151,8 @@ See `docs/architecture/LOADER_CONFIGURATION.md` for the single-page reference.
 - M10.7 closure: the resolver wires the full accessibility-family chain when `sources.osm` is configured — `[RegionLoader, RasterGridLoader, OsmLoader, NetworkLoader, SamplePointLoader, PoiLoader, OpenSpaceLoader, AccessibilityLoader]`, plus `GtfsLoader` when `sources.gtfs` is non-empty (inserted ahead of `AccessibilityLoader`). 44 of 45 indicators auto-schedule end-to-end; density emission is enabled unconditionally (target_year + grid_cells_crs + pop_attribute_key all set from project config).
 - Orchestrator runs the DAG sequentially with cross-DB transaction policy
 - SSE event stream for progress; cancellation; resume after orphaned runs
-- API endpoints for project save, apply, runs, tasks, events, cancel, scenario compare, catalog enums
+- API endpoints for project list/save, **draft save+get**, apply, runs, tasks, events, cancel, scenario compare, catalog enums
+- **Config authoring is a draft → snapshot model.** The web UI autosaves a *partial, permissive* draft (`projects.draft_config_json`, written by `save_draft` / `PUT /projects/{id}/draft` — no full `ProjectConfig` validation); completeness is enforced only at apply, which freezes an immutable `project_config_snapshot`. The runes `projectStore` holds the current project, hydrates from `GET …/draft`, and resumes via a `localStorage` id pointer. See `04_CONFIGURATION_MANAGEMENT.md` "Draft vs snapshot".
 
 ## Notes / gotchas
 
@@ -173,4 +176,4 @@ See `docs/architecture/LOADER_CONFIGURATION.md` for the single-page reference.
 - Tests passing: **1,053** (Tier 1+2+3, post-M10.7.5) + 7 skipped
 - Architecture docs: 20 numbered + working references
 - Indicator catalog: 45 slugs (19 `__legacy` + 26 modern). 44/45 auto-schedule when `sources.osm` is configured.
-- Loader builtins: 10. Resolver wires up to 9 of them per apply (Region, RasterGrid, Osm, Network, SamplePoint, Poi, OpenSpace, Gtfs, Accessibility) — RegionLoader+RasterGridLoader for pop-only, +OSM chain for accessibility, +GtfsLoader when transit is configured.
+- Loader builtins: 10. **OSM is a mandatory source** (`ProjectSources.osm` is required — there is no population-only mode), so every apply resolves the full chain `[Region, RasterGrid, Osm, Network, SamplePoint, Poi, OpenSpace, Accessibility]`, plus `GtfsLoader` when transit is configured (9 loaders).

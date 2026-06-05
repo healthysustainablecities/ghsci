@@ -157,10 +157,13 @@ def test_osm_loader_runs_end_to_end_on_both_backends(
 
     # Standardized parquet exists in the role-scoped standardized_dir
     # and is readable. The runner places it under
-    # ``scratch_dir / <integration_role> / standardized``.
+    # ``scratch_dir / <integration_role> / standardized`` (no durable
+    # artifact_dir plumbed here), in a content-addressed subdir
+    # (``<key16>/osm.parquet``) so re-applies reuse the prior parse.
     std_root = tmp_path / "scratch" / "osm" / "standardized"
-    parquets = list(std_root.glob("*.parquet"))
+    parquets = list(std_root.glob("**/*.parquet"))
     assert len(parquets) == 1, f"expected 1 standardized parquet, got {parquets}"
+    assert parquets[0].name == "osm.parquet"
     rows = pq.read_metadata(parquets[0]).num_rows
     assert rows >= 1
 

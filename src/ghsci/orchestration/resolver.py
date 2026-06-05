@@ -103,6 +103,9 @@ class ResolvedApplyArgs(BaseModel):
     indicator_slugs: list[str]
     sources: dict[str, DataSourceId]
     params_by_role: dict[str, dict[str, Any]]
+    network_mode: str
+    """Travel-mode run dimension for this apply (= ``street_network.profile``).
+    Stamped on every indicator result_set so walk/bike/car results coexist."""
 
 
 class StaticApplyConfigResult(BaseModel):
@@ -111,7 +114,9 @@ class StaticApplyConfigResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     canonical_pop_params: dict[str, Any]
-    canonical_osm_params: dict[str, Any] | None = None
+    # OSM is mandatory, so this is always produced (Mode B has no staged
+    # source_path but still carries the canonical osm params dict).
+    canonical_osm_params: dict[str, Any]
     canonical_region_params: dict[str, Any] | None = None
     content_sha256: str | None = None
     staged_paths: list[str] = Field(default_factory=list)
@@ -420,6 +425,34 @@ def validate_static_apply_config(
             "v1 apply supports region: kind in {bounds, file, place, wkt, geojson}; "
             f"got kind={project_config.region.kind!r}."
         )
+
+    # (The slice-1 "walking only" gate is lifted: the travel-mode dimension now
+    # stamps ``street_network.profile`` on every indicator result_set
+    # (``ResolvedApplyArgs.network_mode``), so cycling/driving results are
+    # self-describing and coexist with walking — no longer mislabeled.)
+
+    # ``metric_crs`` must be a PROJECTED (metric) CRS: it is the network's
+    # ``target_crs`` (graph projection + consolidation tolerances measured in
+    # metres) and the region-buffer CRS. A geographic CRS (e.g. EPSG:4326)
+    # would silently compute those in degrees. ``CRSReference`` only checks the
+    # ``AUTHORITY:CODE`` shape, so enforce the projected requirement here.
+    import pyproj
+
+    try:
+        _metric_crs = pyproj.CRS(project_config.metric_crs.id)
+    except pyproj.exceptions.CRSError as exc:
+        raise UnresolvableConfigError(
+            f"metric_crs {project_config.metric_crs.id!r} is not a resolvable "
+            f"CRS ({exc})."
+        ) from exc
+    if not _metric_crs.is_projected:
+        raise UnresolvableConfigError(
+            f"metric_crs must be a projected (metric) CRS — the street network is "
+            f"built and consolidated in metres and the region buffer is metric. "
+            f"Got {project_config.metric_crs.id!r} (geographic). Use a local UTM "
+            f"zone (e.g. EPSG:32628) or EPSG:3857."
+        )
+
     # Note: antimeridian-crossing bboxes (west > east) are rejected
     # at ProjectConfig construction time by RegionFromBounds's
     # Pydantic validator — no resolver-level guard needed. For
@@ -441,9 +474,8 @@ def validate_static_apply_config(
             "(local raster); the HTTP-fetch raster path lands with the "
             "rasterio toolchain."
         )
-    osm_params: dict[str, Any] | None = None
-    if project_config.sources.osm is not None:
-        osm_params = dict(project_config.sources.osm.params)
+    # OSM is mandatory (ProjectSources.osm is required) — always present.
+    osm_params: dict[str, Any] = dict(project_config.sources.osm.params)
 
     region_params: dict[str, Any] | None = None
     if isinstance(project_config.region, RegionFromFile):
@@ -479,7 +511,7 @@ def validate_static_apply_config(
 
         # Stage the OSM PBF too if Mode A is in use. Mode B (auto-
         # fetch via aoi_bbox) doesn't have a local file to sandbox.
-        if osm_params is not None and "source_path" in osm_params:
+        if "source_path" in osm_params:
             staged_osm, osm_sha256 = stage_source_file(
                 osm_params["source_path"],
                 uploads_dir=uploads_dir,
@@ -542,8 +574,6 @@ def _wire_osm_chain(
     accumulator pattern and avoids a return-value contortion for a
     function whose sole caller is the resolver.
 
-    No-op when ``project_config.sources.osm is None``.
-
     Side effects:
 
     - Upserts feature types: network, sample_point, poi, open_space,
@@ -560,10 +590,10 @@ def _wire_osm_chain(
     Raises ``UnresolvableConfigError`` on GTFS config errors
     (missing source_path, missing or divergent representative_date)
     and on the AccessibilityLoader-missing invariant guard.
-    """
-    if project_config.sources.osm is None:
-        return
 
+    Always runs — OSM is a mandatory source (``ProjectSources.osm`` is
+    required), so there is no population-only short-circuit.
+    """
     # Acquisition loaders read the buffered region when a buffer is configured
     # (RegionLoader emits ``project_region_buffered``); otherwise the unbuffered
     # analysis region. RasterGridLoader (population grid / analysis) always
@@ -666,43 +696,33 @@ def _wire_osm_chain(
         if osm_params_canonical is not None
         else dict(project_config.sources.osm.params)
     )
-    # When a buffer is configured and the region is a plan-time-known bbox, the
-    # auto-fetched PBF must cover the *buffered* region or the buffered network
-    # would be truncated at the bbox edge. Widen the OSM ``aoi_bbox`` to the
-    # buffered bbox (operator-supplied aoi_bbox wins). For place/file regions the
-    # bbox is only known at run time, so aoi_bbox stays operator-supplied there.
-    if (
-        project_config.region_buffer_m > 0
-        and isinstance(project_config.region, RegionFromBounds)
-        and params_by_role["osm"].get("aoi_bbox") is None
-    ):
-        import shapely.geometry  # type: ignore[import-untyped]
+    # ``aoi_bbox`` is no longer wired here. OsmLoader.resolve_runtime_params
+    # derives it from the resolved region geometry (the buffered acquisition
+    # region when a buffer is configured) for EVERY region kind, so auto-fetch
+    # and the standardize-time clip cover the buffered network without the
+    # resolver special-casing plan-time-known bounds. Operator-supplied
+    # aoi_bbox still wins (the hook is a no-op when params already carry one).
 
-        from ghsci.roi._geometry import buffer_polygon
-
-        buffered_aoi = buffer_polygon(
-            shapely.geometry.box(*project_config.region.bbox),
-            project_config.region_buffer_m,
-            crs=project_config.metric_crs.id,
-        )
-        params_by_role["osm"]["aoi_bbox"] = list(buffered_aoi.bounds)
-
-    network_params: dict[str, Any] = {
+    # Typed street-network config → NetworkLoaderParams. This is a direct
+    # mapping, not an "override" merge: the user configures travel-mode profile
+    # + topology in ``ProjectConfig.street_network``; the resolver owns
+    # identity (feature_type_id, region_record_ref) and the metric ``target_crs``
+    # (derived from the project ``metric_crs`` — no baked-in EPSG:3857).
+    sn = project_config.street_network
+    params_by_role["network"] = {
         "feature_type_id": str(network_ftype.id),
         "region_record_ref": acquisition_region_record_ref,
+        "target_crs": project_config.metric_crs.id,
+        "profile": sn.profile,
+        "apply_osmnx_simplify": sn.simplify,
+        "intersection_tolerance_m": sn.intersection_tolerance_m,
+        "retain_all": sn.retain_all,
+        "connection_threshold": sn.connection_threshold,
+        "pbf_reader": sn.reader,
+        "overpass_date": sn.overpass_date,
+        "edge_filter_overrides": sn.edge_filter_overrides,
+        "overpass_filter_override": sn.overpass_filter_override,
     }
-    # Legacy-parity escape hatch: ProjectSources.network_overrides
-    # forwards NetworkLoaderParams field overrides. Most common use:
-    # {"intersection_tolerance_m": None} to skip osmnx.consolidate_intersections
-    # (matches legacy GHSCI v0 default; avoids the v2 rebuild_graph=True
-    # synthesized-edge regression that the cc2200c edge-repair commit
-    # works around).
-    overrides = dict(project_config.sources.network_overrides or {})
-    # feature_type_id is owned by the resolver — refuse to let operators
-    # override it (would corrupt feature-type lineage).
-    overrides.pop("feature_type_id", None)
-    network_params.update(overrides)
-    params_by_role["network"] = network_params
 
     # ---- Accessibility chain (M10.7.2) ----------------------------
     accessibility_chain_loaders: list[type] = [
@@ -746,14 +766,44 @@ def _wire_osm_chain(
         sp_overrides.pop(protected, None)
     sample_points_params.update(sp_overrides)
     params_by_role["sample_points"] = sample_points_params
-    params_by_role["poi"] = {
+    poi_params: dict[str, Any] = {
         "feature_type_id": str(poi_ftype.id),
         "region_record_ref": acquisition_region_record_ref,
     }
-    params_by_role["open_space"] = {
+    # Operator-facing PoiLoaderParams overrides (per-project POI redefinition:
+    # layer2_overlay_path / who_destinations_path / id_presets_dir). Resolver-
+    # owned keys cannot be overridden.
+    poi_overrides = dict(project_config.sources.poi_overrides or {})
+    # ``source_record_ref_prefix`` feeds the uuid5 feature-id derivation;
+    # letting it drift per-project would retire+replace every POI feature on
+    # re-apply and break lineage/scenario feature-id links — so it's protected
+    # alongside the resolver-owned ids.
+    for protected in (
+        "feature_type_id",
+        "region_record_ref",
+        "source_record_ref_prefix",
+    ):
+        poi_overrides.pop(protected, None)
+    poi_params.update(poi_overrides)
+    params_by_role["poi"] = poi_params
+
+    open_space_params: dict[str, Any] = {
         "feature_type_id": str(open_space_ftype.id),
         "region_record_ref": acquisition_region_record_ref,
     }
+    # Operator-facing OpenSpaceLoaderParams overrides (per-project public-open-
+    # space redefinition: overlay_path / base_taxonomy). Resolver-owned keys
+    # cannot be overridden.
+    os_overrides = dict(project_config.sources.open_space_overrides or {})
+    # Same feature-id-stability guard as POI (see above).
+    for protected in (
+        "feature_type_id",
+        "region_record_ref",
+        "source_record_ref_prefix",
+    ):
+        os_overrides.pop(protected, None)
+    open_space_params.update(os_overrides)
+    params_by_role["open_space"] = open_space_params
 
     # CRS invariant (v1): every upstream loader emits in EPSG:4326.
     # Pinned by each loader's emit path. A future contributor adding
@@ -772,8 +822,8 @@ def _wire_osm_chain(
         "grid_cells_crs": "EPSG:4326",
         "pop_attribute_key": raster_grid_params["attribute_key"],
     }
-    # Operator-facing AccessibilityLoaderParams overrides. Mirror of
-    # ProjectSources.network_overrides. Most operationally significant
+    # Operator-facing AccessibilityLoaderParams overrides (still a dict knob
+    # pending its own typed-section conversion). Most operationally significant
     # is ``density_formula`` (default "network_buffer_sum"; set to
     # "unique_cell_mean" for legacy GHSCI v0 parity). CRS keys above
     # are owned by the resolver — refuse to let operators override
@@ -895,14 +945,14 @@ def _wire_osm_chain(
     params_by_role["gtfs"] = gtfs_params
 
     # Insert GtfsLoader ahead of AccessibilityLoader (its consumer).
-    # The invariant check is doc-only today (the OSM block above
-    # always appends AccessibilityLoader); it converts a future
+    # Defensive internal-invariant check: the OSM block above (which
+    # always runs now that OSM is mandatory) appends AccessibilityLoader,
+    # so this is statically satisfied today — kept to convert a future
     # refactor's silent ValueError into a typed config error.
     if AccessibilityLoader not in loader_classes:
         raise UnresolvableConfigError(
             "GtfsLoader requires AccessibilityLoader to already be "
-            "in the loader chain; OSM must be configured when GTFS "
-            "is configured.",
+            "in the loader chain (internal invariant).",
         )
     loader_classes.insert(loader_classes.index(AccessibilityLoader), GtfsLoader)
 
@@ -1158,4 +1208,5 @@ def resolve_apply_args(
         ),
         sources=sources_dict,
         params_by_role=params_by_role,
+        network_mode=project_config.street_network.profile,
     )

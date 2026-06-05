@@ -16,52 +16,7 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from ghsci.storage.memory import MemoryBackend
-
-
-def _csv(tmp_path: Path) -> Path:
-    """Tiny GeoTIFF for the population source. Helper kept named
-    ``_csv`` to minimise diff churn after the GhsPopLoader removal —
-    population is now a raster source consumed by RasterGridLoader.
-    2×2 pixels covering bbox (0, 0)→(0.2, 0.2), one population value
-    per pixel — produces exactly 4 grid_cell features (matching what
-    the legacy 4-row CSV produced via GridLoader)."""
-    import numpy as np
-    import rasterio
-    from rasterio.transform import from_origin
-
-    p = tmp_path / "pop.tif"
-    transform = from_origin(0.0, 0.2, 0.1, 0.1)
-    profile = {
-        "driver": "GTiff",
-        "height": 2,
-        "width": 2,
-        "count": 1,
-        "dtype": "float32",
-        "crs": "EPSG:4326",
-        "transform": transform,
-    }
-    pixels = np.array([[100.0, 200.0], [300.0, 400.0]], dtype="float32")
-    with rasterio.open(p, "w", **profile) as dst:
-        dst.write(pixels, 1)
-    return p
-
-
-def _payload(csv: Path) -> dict:
-    return {
-        "name": "Mini",
-        "codename": "mini",
-        "region": {"kind": "bounds", "bbox": [0.0, 0.0, 0.2, 0.2]},
-        "metric_crs": {"id": "EPSG:32633"},
-        "target_year": 2024,
-        "country": {"code": "IT"},
-        "sources": {
-            "population": {
-                "loader": "ghs_pop_loader",
-                "preset": "ghs_pop_2023a",
-                "params": {"source_path": str(csv), "validate_as_cog": False},
-            }
-        },
-    }
+from tests._support.real_chain import run_real_apply
 
 
 @pytest.fixture
@@ -77,29 +32,34 @@ def test_compare_endpoint_returns_baseline_and_scenario_rows(
     overrides → GET /compare returns one row per cell with both
     values + delta."""
     pid = str(uuid4())
-    csv = _csv(tmp_path)
 
-    # Baseline apply.
-    response = client.post(
-        f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
-        headers={"Prefer": "wait=10"},
+    # Baseline: run the REAL minimal chain (Region + RasterGrid +
+    # population_per_sqkm) against the SAME backend the app uses, so the
+    # compare endpoint sees real grid cells + indicator results. A real
+    # /apply now resolves the mandatory OSM chain (network → hangs), so
+    # we drive the orchestrator directly instead.
+    backend = client.app.state.backend
+    from ghsci.storage.ids import ProjectId
+
+    project_pid = ProjectId(uuid4().__class__(pid))
+    snap, final, _seeded = run_real_apply(
+        global_backend=backend,
+        project_id=project_pid,
+        tmp_path=tmp_path,
+        bbox=(0.0, 0.0, 0.2, 0.2),
     )
-    assert response.status_code == 202
-    assert response.json()["status"] == "succeeded"
-    snapshot_id = response.json()["snapshot_id"]
+    assert final.status == "succeeded"
+    snapshot_id = str(snap.id)
 
     # Build a scenario in the project backend with an override on
     # one cell's population. Then run the indicator under that
     # scenario via the worker directly (the API doesn't expose a
     # scenario-tagged apply yet — that's M6 surface but slice-2 only
     # implements baseline apply).
-    backend = client.app.state.backend
     from ghsci.indicators import IndicatorWorker, indicator_registry
-    from ghsci.storage.ids import ConfigSnapshotId, ProjectId, ScenarioDeltaId
+    from ghsci.storage.ids import ConfigSnapshotId, ScenarioDeltaId
     from ghsci.storage.interfaces.scenario import ScenarioDelta
 
-    project_pid = ProjectId(uuid4().__class__(pid))
     snap_id = ConfigSnapshotId(uuid4().__class__(snapshot_id))
     project_backend = backend.open_project_backend(project_pid)
     cells = project_backend.feature.list_current_features(feature_type_slug="grid_cell")
@@ -182,21 +142,21 @@ def test_compare_endpoint_baseline_only_when_scenario_has_no_results(
     it" — the architecture's design choice (see
     ``serving/memory/serving.py::list_indicator_compare``)."""
     pid = str(uuid4())
-    csv = _csv(tmp_path)
-
-    response = client.post(
-        f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
-        headers={"Prefer": "wait=10"},
-    )
-    assert response.status_code == 202
-    snapshot_id = response.json()["snapshot_id"]
 
     from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 
     backend = client.app.state.backend
     project_pid = ProjectId(uuid4().__class__(pid))
-    snap_id = ConfigSnapshotId(uuid4().__class__(snapshot_id))
+    # Baseline via the real minimal chain (see the sibling test for why
+    # the /apply OSM chain can't be used here).
+    snap, final, _seeded = run_real_apply(
+        global_backend=backend,
+        project_id=project_pid,
+        tmp_path=tmp_path,
+        bbox=(0.0, 0.0, 0.2, 0.2),
+    )
+    assert final.status == "succeeded"
+    snap_id = ConfigSnapshotId(uuid4().__class__(str(snap.id)))
     project_backend = backend.open_project_backend(project_pid)
     scenario_id = project_backend.scenario.create_scenario(
         project_id=project_pid,

@@ -20,12 +20,14 @@ The grammar (a discriminated union of expression types):
 - ``not_``: ``{type: "not", clause: ...}`` → negation
 - ``select_preset``: ``{preset_id}`` → resolve via vendored Layer 1; reuses the iD preset's tag predicate
 
-The loader runs each rule by translating the expression to a
-DuckDB SQL clause; ``MatchExpression.to_sql_clause(table_alias)``
-produces the predicate against an OSM-tags-as-MAP-column.
-``MatchExpression.matches(tags_dict)`` evaluates the same logic
-in Python (used by tests and the operator-CSV custom_destinations
-path that doesn't go through DuckDB).
+The loader runs each rule via ``MatchExpression.matches(tags_dict)``,
+evaluating the expression in Python against the candidate rows that
+survive the DuckDB tag-key + AOI pre-filter (see ``PoiLoader`` /
+``OpenSpaceLoader``). The single-city AOI bounds the candidate set, so
+the matcher runs on a small, already-filtered population. (A full
+expression→SQL pushdown was scoped for country-scale extracts and
+deferred — not a product target; the AOI pre-filter already bounds
+materialization.)
 """
 
 from __future__ import annotations
@@ -50,9 +52,6 @@ class TagEq(_BaseExpr):
     def matches(self, tags: dict[str, Any]) -> bool:
         return tags.get(self.key) == self.value
 
-    def to_sql_clause(self, alias: str) -> tuple[str, list[Any]]:
-        return f"{alias}.tags[?] = ?", [self.key, self.value]
-
 
 class TagIn(_BaseExpr):
     """``tags[key] IN [values...]``."""
@@ -64,13 +63,6 @@ class TagIn(_BaseExpr):
     def matches(self, tags: dict[str, Any]) -> bool:
         return tags.get(self.key) in self.values
 
-    def to_sql_clause(self, alias: str) -> tuple[str, list[Any]]:
-        placeholders = ",".join(["?"] * len(self.values))
-        return (
-            f"{alias}.tags[?] IN ({placeholders})",
-            [self.key, *self.values],
-        )
-
 
 class TagPresent(_BaseExpr):
     """``key IN tags`` (presence check, value-agnostic)."""
@@ -80,9 +72,6 @@ class TagPresent(_BaseExpr):
 
     def matches(self, tags: dict[str, Any]) -> bool:
         return self.key in tags and tags[self.key] is not None
-
-    def to_sql_clause(self, alias: str) -> tuple[str, list[Any]]:
-        return f"{alias}.tags[?] IS NOT NULL", [self.key]
 
 
 class TagNotIn(_BaseExpr):
@@ -102,13 +91,6 @@ class TagNotIn(_BaseExpr):
         v = tags.get(self.key)
         return v is None or v not in self.values
 
-    def to_sql_clause(self, alias: str) -> tuple[str, list[Any]]:
-        placeholders = ",".join(["?"] * len(self.values))
-        return (
-            f"({alias}.tags[?] IS NULL OR {alias}.tags[?] NOT IN ({placeholders}))",
-            [self.key, self.key, *self.values],
-        )
-
 
 class TagNotPresent(_BaseExpr):
     """``key NOT IN tags`` (absence check). Cleaner YAML for "the
@@ -119,9 +101,6 @@ class TagNotPresent(_BaseExpr):
 
     def matches(self, tags: dict[str, Any]) -> bool:
         return self.key not in tags or tags[self.key] is None
-
-    def to_sql_clause(self, alias: str) -> tuple[str, list[Any]]:
-        return f"{alias}.tags[?] IS NULL", [self.key]
 
 
 class TagMatches(_BaseExpr):
@@ -141,13 +120,6 @@ class TagMatches(_BaseExpr):
             return False
         return re.fullmatch(self.pattern, str(value)) is not None
 
-    def to_sql_clause(self, alias: str) -> tuple[str, list[Any]]:
-        # DuckDB's regexp_full_match anchors implicitly.
-        return (
-            f"regexp_full_match({alias}.tags[?], ?)",
-            [self.key, self.pattern],
-        )
-
 
 class SelectPreset(_BaseExpr):
     """Reuse a vendored iD-tagging-schema preset's tag predicate
@@ -166,12 +138,6 @@ class SelectPreset(_BaseExpr):
             "before evaluation; call .resolve() at config-load."
         )
 
-    def to_sql_clause(self, alias: str) -> tuple[str, list[Any]]:
-        raise NotImplementedError(
-            "SelectPreset must be resolved via PresetRegistry "
-            "before SQL translation; call .resolve() at config-load."
-        )
-
 
 class And(_BaseExpr):
     """Conjunction over a list of clauses."""
@@ -181,17 +147,6 @@ class And(_BaseExpr):
 
     def matches(self, tags: dict[str, Any]) -> bool:
         return all(c.matches(tags) for c in self.clauses)
-
-    def to_sql_clause(self, alias: str) -> tuple[str, list[Any]]:
-        if not self.clauses:
-            return "TRUE", []
-        parts: list[str] = []
-        binds: list[Any] = []
-        for c in self.clauses:
-            sql, b = c.to_sql_clause(alias)
-            parts.append(f"({sql})")
-            binds.extend(b)
-        return " AND ".join(parts), binds
 
 
 class Or(_BaseExpr):
@@ -203,17 +158,6 @@ class Or(_BaseExpr):
     def matches(self, tags: dict[str, Any]) -> bool:
         return any(c.matches(tags) for c in self.clauses)
 
-    def to_sql_clause(self, alias: str) -> tuple[str, list[Any]]:
-        if not self.clauses:
-            return "FALSE", []
-        parts: list[str] = []
-        binds: list[Any] = []
-        for c in self.clauses:
-            sql, b = c.to_sql_clause(alias)
-            parts.append(f"({sql})")
-            binds.extend(b)
-        return " OR ".join(parts), binds
-
 
 class Not(_BaseExpr):
     """Negation of a single clause."""
@@ -223,10 +167,6 @@ class Not(_BaseExpr):
 
     def matches(self, tags: dict[str, Any]) -> bool:
         return not self.clause.matches(tags)
-
-    def to_sql_clause(self, alias: str) -> tuple[str, list[Any]]:
-        sql, binds = self.clause.to_sql_clause(alias)
-        return f"NOT ({sql})", binds
 
 
 # Discriminated union — Pydantic dispatches on the ``type``

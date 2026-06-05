@@ -105,7 +105,7 @@ Configuration tables in the global DB are allowed because they represent user in
 
 Every DuckDB write path that mutates more than one statement (retire-then-insert for current-row uniqueness, base-row + closure maintenance, indicator results spanning the result_set + per-feature rows, catalog syncs that delete + bulk-insert) **must** wrap the whole sequence in `ghsci.storage.duckdb.transactions.atomic()`. That helper is the single canonical primitive — it owns the defensive ROLLBACK / BEGIN / try / COMMIT / except / ROLLBACK lifecycle, and is the only place in the storage layer that touches DuckDB's transaction commands. New adapters must consume it; ad-hoc inline `BEGIN`/`COMMIT` is not allowed (`ruff` and code review enforce this; the helper is the audit point).
 
-`atomic()` is **reentrant**: nested calls on the same connection yield without opening a new transaction (the outermost block owns COMMIT/ROLLBACK). This lets composer code like `DuckdbProjectBackend.apply_curated_write_batch` wrap multiple repo methods — each of which independently uses `atomic()` for its own integrity — in one outer transaction. An exception inside any inner block propagates out and the outermost block rolls back. The reentrancy is tracked via a module-level `WeakSet` keyed by connection; DuckDB connections don't permit attribute assignment, so the WeakSet is the workable indirection (entries auto-disappear on connection GC).
+`atomic()` is **reentrant**: nested calls on the same connection yield without opening a new transaction (the outermost block owns COMMIT/ROLLBACK). This lets composer code like `DuckdbProjectBackend.apply_curated_write_batch` wrap multiple repo methods — each of which independently uses `atomic()` for its own integrity — in one outer transaction. An exception inside any inner block propagates out and the outermost block rolls back. The reentrancy is tracked **per thread** via a `threading.local` depth counter, and each `atomic()` block is **thread-serialized** by a per-connection `threading.RLock` held in a module-level `weakref.WeakKeyDictionary` keyed by connection (entries auto-disappear on connection GC). DuckDB connections don't permit attribute assignment, so the `WeakKeyDictionary` is the workable indirection. (An earlier process-wide `WeakSet` shape had no synchronization and let two threads race into `BEGIN` on the same connection — replaced by the RLock + per-thread depth counter.)
 
 **Memory backend asymmetry**: the `MemoryBackend` adapters mutate plain Python dicts. Each `dict[k] = v` / `del dict[k]` is a single bytecode-level operation; partial-failure mid-statement is not a real risk in CPython. Adding deepcopy-based rollback to a test-only backend would impose runtime cost and complexity for no production-correctness benefit. Contract tests that exercise rollback semantics on duckdb skip on memory with an explicit reason. Application-layer FK validation (e.g. `IndicatorResultRepository` checking every `feature_id`) *is* applied uniformly on both backends — that invariant matters in production regardless of partial-failure semantics.
 
@@ -161,10 +161,11 @@ The project DB owns canonical spatial state:
 - `curated` schema for feature types, features, observations, feature relationships and closure, scenario deltas, indicator definitions / inputs / dependencies / result sets / results, and report definitions / runs.
 - `serving` schema for read-only views used by APIs, workers, and tiles.
 
-For DuckDB, the project DB path remains under the project directory, for example:
+For DuckDB, the project DB path remains under the project directory, keyed by
+`project_id` (not name):
 
 ```text
-projects/<project_name>/db/project.duckdb
+data/projects/<project_id>/project.duckdb
 ```
 
 For a future PostgreSQL/PostGIS backend, the same logical schemas and repository contracts apply, but the storage manager opens a Postgres connection instead of a DuckDB file.

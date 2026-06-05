@@ -32,12 +32,24 @@
 			.then(() => queryClient.invalidateQueries({ queryKey: ['projects'] }));
 		browsing = false;
 	}
+
+	function createExample() {
+		void projectStore
+			.createExample()
+			.then(() => queryClient.invalidateQueries({ queryKey: ['projects'] }));
+		browsing = false;
+	}
 </script>
 
 <svelte:head><title>GHSCI — Dashboard</title></svelte:head>
 
 {#if !projectStore.id || browsing}
-	<ProjectSelector currentId={projectStore.id} onopen={openProject} oncreate={createProject} />
+	<ProjectSelector
+		currentId={projectStore.id}
+		onopen={openProject}
+		oncreate={createProject}
+		onexample={createExample}
+	/>
 {:else}
 	<main class="mx-auto max-w-3xl px-6 py-20 space-y-10">
 		<div class="space-y-2">

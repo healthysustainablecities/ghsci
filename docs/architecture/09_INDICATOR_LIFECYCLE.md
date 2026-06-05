@@ -8,23 +8,19 @@ The Python registry is the **authoring source of truth** in v1. The catalog tabl
 
 ```mermaid
 stateDiagram-v2
-    [*] --> proposed: registered locally
-    proposed --> active: passes catalog sync
-    active --> deprecated: removed/renamed in registry, but historical results exist
-    active --> removed: removed/renamed in registry, no historical results
-    deprecated --> removed: results retired by retention policy
-    deprecated --> active: indicator re-registered with same slug
-    removed --> [*]
+    [*] --> active: registered (default status)
+    active --> experimental: spec marks status="experimental"
+    active --> deprecated: spec marks status="deprecated"
+    experimental --> active: promoted to production
 ```
 
-State definitions:
+`status` is a label carried on the `@indicator` spec (`IndicatorStatus = Literal["active", "deprecated", "experimental"]`, default `"active"`), upserted into `indicator_definition.status` by catalog sync. State definitions:
 
-- `proposed` — present in the Python registry but not yet synced to the catalog. This is an in-process state during sync; rows in this state should not be visible to API readers.
-- `active` — present in the registry and in the catalog; available for planning, execution, and UI selection.
-- `deprecated` — no longer in the registry, but at least one `indicator_result_set` references the slug. Hidden from default UI, still computable by direct request, still queryable for historical reads. Results are preserved.
-- `removed` — no longer in the registry and no historical result references exist. The row may be retained for audit but is invisible to clients.
+- `active` — default. Present in the registry and synced to the catalog; available for planning, execution, and UI selection. Catalog reads filter `WHERE status='active'` (`storage/duckdb/indicator_catalog.py`). All 45 v1 builtins are `active`.
+- `experimental` — registered but not production-ready; synced to the catalog but excluded from `active`-only reads.
+- `deprecated` — superseded slug, kept for historical reads.
 
-Allowed transitions are exactly those in the diagram. `active → removed` is allowed only when there are no `indicator_result_set` rows; otherwise the transition is `active → deprecated` and removal happens later under retention policy.
+Note: there is **no** persisted `proposed` or `removed` status. Automatic deprecation/removal transitions (retiring a catalog row when its slug leaves the registry) are a **v1.x follow-up** — current catalog sync upserts the present specs and leaves absent ones in place (`storage/duckdb/indicator_catalog.py`); the "different formula → different slug" rule means slugs are added, not mutated in place.
 
 ## Catalog sync
 
@@ -165,7 +161,7 @@ Field-level mapping reference:
 - `inputs[alias]` → one `indicator_input` row with: - `input_alias = alias` - `input_kind` set from the typed input class (`FeatureInput → feature`, `ObservationInput → observation`, `IndicatorResultInput → indicator_result`, `AssetInput → asset`, `ParameterInput → parameter`) - `feature_type_slug`, `observation_attribute_key`, `dependency_indicator_slug`, `asset_role`, `cardinality`, `filters_json`, `metadata_json` set from the input object's fields.
 - For each `IndicatorResultInput` in `inputs`, sync also writes one `indicator_dependency` row (`indicator_slug → depends_on_slug`).
 
-The implementation function reference is recorded in `indicator_definition.implementation_ref` (e.g. dotted path `ghsci.spatial.indicators.builtins.population:compute_population_per_sqkm`) so the worker can resolve and invoke the kernel without re-importing the whole registry.
+The implementation function reference is recorded in `indicator_definition.implementation_ref` (e.g. dotted path `ghsci.indicators.builtins.population:compute_population_per_sqkm`) so the worker can resolve and invoke the kernel without re-importing the whole registry.
 
 ## Manifest hash
 

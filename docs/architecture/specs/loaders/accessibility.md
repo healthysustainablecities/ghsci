@@ -94,10 +94,12 @@ directly into the Family-1 and Family-2 indicator decorators.
 
 The single `derive` step:
 
-1. Validate `ctx.params` into `AccessibilityLoaderParams`. Load the
-   pickled OSMnx graph from the `network` upstream sentinel and the
-   sample points from the `sample_points` upstream; return an empty
-   batch if there are no sample points.
+1. Validate `ctx.params` into `AccessibilityLoaderParams`. Rebuild the
+   OSMnx graph from the `network` upstream sentinel's GeoArrow GeoParquet
+   `nodes.parquet` + `edges.parquet` (via the shared
+   `_network_io.load_network_graph` helper) and load the sample points
+   from the `sample_points` upstream; return an empty batch if there are
+   no sample points.
 2. Build a `rustworkx.PyGraph` (undirected; parallel edges folded to the
    shortest length) and a `scipy.spatial.KDTree` over node coordinates
    once — reused across all 8 categories. Snap each sample point to its

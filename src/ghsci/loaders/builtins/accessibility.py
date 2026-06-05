@@ -17,7 +17,8 @@ as pandana (O((V+E) log V) per category) implemented via the
 standard "virtual super-source" pattern.
 
 **Workflow** (linear, no cascade):
-1. Load the pickled OSMnx graph from the upstream ``network`` sentinel.
+1. Rebuild the OSMnx graph from the upstream ``network`` sentinel's
+   GeoArrow GeoParquet nodes+edges.
 2. Build a ``rustworkx.PyGraph`` once from the graph's nodes +
    edges; build a ``scipy.spatial.KDTree`` over node coordinates
    for fast nearest-node lookups. Reused across all 8 categories.
@@ -54,9 +55,7 @@ case so indicators score 0 (matches the soft-threshold formula's
 from __future__ import annotations
 
 import math
-import pickle
 from collections.abc import Iterable
-from pathlib import Path
 from typing import Any, Literal
 
 import shapely.geometry
@@ -578,21 +577,11 @@ class AccessibilityLoader:
         return CuratedWriteBatch(observations=observations)
 
     def _load_network_graph(self, network_result: LoaderRunResult) -> Any:
-        feats = network_result.applied.get("features", [])
-        sentinel = next((f for f in feats if f.type_slug == "network"), None)
-        if sentinel is None:
-            raise ValueError(
-                "AccessibilityLoader: upstream 'network' loader produced "
-                "no sentinel feature; cannot compute distances."
-            )
-        artifact_path = Path(sentinel.attributes_json["artifact_path"])
-        if not artifact_path.is_file():
-            raise FileNotFoundError(
-                f"AccessibilityLoader: network artifact {artifact_path!s} "
-                "missing on disk."
-            )
-        with artifact_path.open("rb") as fp:
-            return pickle.load(fp)  # noqa: S301
+        """Rebuild the osmnx graph from the upstream NetworkLoader's GeoArrow
+        GeoParquet nodes+edges (shared with SamplePointLoader)."""
+        from ghsci.loaders.builtins._network_io import load_network_graph
+
+        return load_network_graph(network_result)
 
     def _load_sample_points(
         self, sp_result: LoaderRunResult

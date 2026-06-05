@@ -34,6 +34,7 @@ class DateRange(BaseModel):
         extra="forbid",
         frozen=True,
         populate_by_name=True,
+        use_attribute_docstrings=True,
     )
 
     from_: date = Field(alias="from")
@@ -56,7 +57,7 @@ class DatasetMetadata(BaseModel):
     custom uploads.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
     title: str | None = None
     short_name: str | None = None

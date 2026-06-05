@@ -24,7 +24,7 @@ from ghsci.settings.metadata import DatasetMetadata
 
 
 class SourceSelection(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
     loader: str
     preset: str | None = None
@@ -56,23 +56,21 @@ class SourceSelection(BaseModel):
 
 
 class ProjectSources(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
     population: SourceSelection
-    osm: SourceSelection | None = None
+    osm: SourceSelection
+    """Mandatory. OSM powers the network → POI / open-space → accessibility chain
+    (44 of 45 indicators need it), so a project cannot be applied without it. There
+    is no population-only mode. Required exactly like ``population``; enforced
+    structurally at ``ProjectConfig`` construction (apply-time validation)."""
     gtfs: list[SourceSelection] = []
     custom_data: list[SourceSelection] = []
 
-    network_overrides: dict[str, Any] = {}
-    """Pass-through overrides for NetworkLoaderParams (forwarded by the
-    resolver when sources.osm is set). Keys must be valid
-    NetworkLoaderParams field names: ``intersection_tolerance_m``,
-    ``apply_osmnx_simplify``, ``retain_all``, ``connection_threshold``,
-    ``target_crs``, ``network_type``. Used for legacy-parity probes
-    (e.g. ``{"intersection_tolerance_m": None}`` skips
-    ``osmnx.consolidate_intersections`` — the legacy GHSCI v0 default,
-    avoiding the rebuild_graph=True synthesized-edge issue that
-    triggered the v2 network-edge-repair workaround in commit cc2200c)."""
+    # NOTE: the former ``network_overrides`` dict is replaced by the typed
+    # ``ProjectConfig.street_network`` section (travel-mode profile + topology).
+    # ``sample_points``/``accessibility``/``poi``/``open_space`` are still dict
+    # knobs below pending their own typed-section conversion (fast-follow).
 
     sample_points_overrides: dict[str, Any] = {}
     """Pass-through overrides for SamplePointLoaderParams (forwarded
@@ -104,3 +102,34 @@ class ProjectSources(BaseModel):
     - ``density_buffer_m``: Family-2 buffer radius (default 1000 m;
       legacy default also 1000 m).
     """
+
+    poi_overrides: dict[str, Any] = {}
+    """Pass-through overrides for PoiLoaderParams (forwarded by the
+    resolver). Keys must be valid PoiLoaderParams field names. This is the
+    per-project seam for **redefining which POIs count** without editing
+    packaged taxonomies or code:
+
+    - ``layer2_overlay_path``: path to a YAML overlay that adds/replaces
+      destination categories (id-keyed merge over the packaged WHO base).
+      The declarative ``MatchExpression`` rule grammar (``tag_eq``/``tag_in``/
+      ``tag_present``/``tag_matches``/``and``/``or``/``not``/``select_preset``).
+    - ``who_destinations_path``: replace the packaged base taxonomy outright.
+    - ``id_presets_dir``: vendored ``openstreetmap/id-tagging-schema`` presets
+      for ``select_preset`` rules.
+
+    Overlay files are fingerprinted (``source_fingerprint``), so a re-apply
+    re-derives POIs whenever the overlay changes."""
+
+    open_space_overrides: dict[str, Any] = {}
+    """Pass-through overrides for OpenSpaceLoaderParams (forwarded by the
+    resolver). Keys must be valid OpenSpaceLoaderParams field names. This is
+    the per-project seam for **redefining public open space** without editing
+    packaged cascades or code:
+
+    - ``overlay_path``: YAML overlay over the base cascade — per-kind,
+      per-stage rules (inclusion / hard-exclusion / public-access OA-RA-XA /
+      water-subtraction / linear-filter / attributes / clustering).
+    - ``base_taxonomy``: ``"v2"`` (modern, default) or ``"legacy_v0"`` (parity).
+
+    The overlay is fingerprinted, so a re-apply re-derives open space whenever
+    the definition changes."""

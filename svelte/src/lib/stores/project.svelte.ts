@@ -47,12 +47,76 @@ export interface ProjectConfig {
 			preset: string | null;
 			params: Record<string, unknown>;
 		};
+		// OSM is mandatory (see defaultConfig). Typed optional only to tolerate
+		// legacy drafts created before OSM existed — the editor seeds it on open
+		// so a project never stays without it. `params` carries ONLY
+		// OsmLoaderParams fields (the loader is extra="forbid"); `aoi_bbox` is
+		// deliberately NOT set here — OsmLoader derives it from the region at apply.
+		osm?: OsmSource | null;
 	};
+	// How the routable street network is built from OSM (travel-mode profile +
+	// topology). Top-level, typed section — replaces the former
+	// sources.network_overrides dict. Omitted = walking defaults.
+	street_network?: StreetNetwork;
+}
+
+export type NetworkProfile = 'walking' | 'cycling' | 'driving';
+
+export interface StreetNetwork {
+	profile: NetworkProfile;
+	simplify: boolean;
+	intersection_tolerance_m: number | null;
+	retain_all: boolean;
+	connection_threshold: number | null;
+	reader: 'pyrosm' | 'overpass';
+}
+
+export type OsmExtractSource = 'any' | 'Geofabrik' | 'BBBike' | 'OSMfr';
+
+export interface OsmMetadata {
+	title: string;
+	attribution: string;
+	license: string;
+	citations: string[];
+	// For an uploaded .pbf, the original filename — persisted as provenance so the
+	// upload field can re-show which file backs the source after a reload (OSM
+	// loader params are extra="forbid", so this rides on the source metadata).
+	short_name?: string;
+}
+
+// OSM provenance is fixed and universal, so the UI supplies it as a constant.
+// Required because `SourceSelection` rejects a preset-less source without
+// metadata (title/attribution/license/citations) — without this an OSM source
+// authored in the UI fails validation at apply. Mirrors the backend resolver's
+// own OSM fallback values.
+export const OSM_METADATA: OsmMetadata = {
+	title: 'OpenStreetMap',
+	attribution: '© OpenStreetMap contributors',
+	license: 'ODbL',
+	citations: ['OpenStreetMap']
+};
+
+export interface OsmSource {
+	loader: string;
+	preset?: string | null;
+	params: {
+		// Upload mode: the server path of the uploaded .pbf.
+		source_path?: string;
+		// Download mode: which extract provider to auto-fetch from.
+		osm_extract_source?: OsmExtractSource;
+	};
+	metadata: OsmMetadata;
 }
 
 const ID_KEY = 'ghsci_current_project_id';
 const CACHE_KEY = 'ghsci_current_project';
 const SAVE_DEBOUNCE_MS = 1000;
+// Autosave retry: a transient failure (network blip / backend restart / 5xx)
+// retries with capped exponential backoff so the red "Sync error" clears itself
+// once the backend is reachable again. A 4xx (the draft itself is rejected) is
+// NOT retried — the next edit re-attempts it.
+const RETRY_BASE_MS = 2000;
+const RETRY_MAX_MS = 30000;
 
 /** URL-safe codename from a display name (matches the General section's rule). */
 function slugify(name: string): string {
@@ -64,22 +128,72 @@ function slugify(name: string): string {
 	);
 }
 
+/** Codename of the bundled Las Palmas example project (find-or-create key). */
+export const LAS_PALMAS_CODENAME = 'las-palmas-example';
+
+/** Universal source defaults shared by every seed config: a bundled population
+ *  preset + a download-mode OSM source. OSM is mandatory (44 of 45 indicators
+ *  need it); `aoi_bbox` is NOT set here — OsmLoader derives it from the region
+ *  at apply. */
+function defaultSources(): ProjectConfig['sources'] {
+	return {
+		population: {
+			loader: 'raster_grid_loader',
+			preset: 'ghs_pop_2023a',
+			params: { year: 2020 }
+		},
+		osm: {
+			loader: 'osm_loader',
+			preset: null,
+			params: { osm_extract_source: 'Geofabrik' },
+			metadata: OSM_METADATA
+		}
+	};
+}
+
+/** Default street-network settings (walking, legacy-friendly topology). */
+function defaultStreetNetwork(): StreetNetwork {
+	return {
+		profile: 'walking',
+		simplify: false,
+		intersection_tolerance_m: 10.0,
+		retain_all: false,
+		connection_threshold: null,
+		reader: 'pyrosm'
+	};
+}
+
+/** A NEW project: neutral identity (overwritten by create()'s name), region
+ *  left blank (the user defines the study area), but the universal source
+ *  defaults pre-filled so only the project-specific parts need attention. */
 function defaultConfig(): ProjectConfig {
 	return {
-		name: 'Las Palmas Region',
-		codename: 'las-palmas',
-		description: 'Urban indicators for Las Palmas de Gran Canaria, Spain',
+		name: 'Untitled project',
+		codename: 'untitled-project',
+		description: '',
 		target_year: 2026,
 		country: { code: 'ES' },
 		metric_crs: { id: 'EPSG:32628' },
 		region: { kind: 'bounds' },
-		sources: {
-			population: {
-				loader: 'raster_grid_loader',
-				preset: 'ghs_pop_2023a',
-				params: { year: 2020 }
-			}
-		}
+		sources: defaultSources(),
+		street_network: defaultStreetNetwork()
+	};
+}
+
+/** The bundled, complete, apply-ready Las Palmas example — so a new user can
+ *  explore the whole app (including a valid region) without configuring from
+ *  scratch. Distinct from a blank new project. */
+export function lasPalmasExample(): ProjectConfig {
+	return {
+		name: 'Las Palmas (example)',
+		codename: LAS_PALMAS_CODENAME,
+		description: 'Example project — Las Palmas de Gran Canaria, Spain.',
+		target_year: 2026,
+		country: { code: 'ES' },
+		metric_crs: { id: 'EPSG:32628' },
+		region: { kind: 'bounds', bbox: [-15.47, 28.06, -15.33, 28.18] },
+		sources: defaultSources(),
+		street_network: defaultStreetNetwork()
 	};
 }
 
@@ -89,7 +203,17 @@ class ProjectStore {
 	id = $state<string>('');
 	config = $state<ProjectConfig>(defaultConfig());
 	syncStatus = $state<'synced' | 'saving' | 'error'>('synced');
+	/** JSON of the document the backend has CONFIRMED saved. Advanced only after
+	 *  a successful PUT — so a failed save is never mistaken for saved (no silent
+	 *  data loss) and the autosave keeps trying until it lands. */
 	lastSavedJson = $state<string>('');
+
+	// `pending` is the latest document awaiting a successful save, tagged with the
+	// project id it belongs to (so a debounced save can't write project A's draft
+	// to project B after a switch). One timer drives both the debounce and retry.
+	private saveTimer: ReturnType<typeof setTimeout> | undefined;
+	private pending: { id: string; json: string } | null = null;
+	private retryDelay = RETRY_BASE_MS;
 
 	constructor() {
 		// SSR render: keep static defaults; all persistence is browser-only.
@@ -116,22 +240,32 @@ class ProjectStore {
 		this.setupAutosave();
 	}
 
-	/** Best-effort write of the current config to the offline cache. */
-	private cacheConfig(): void {
+	/** Best-effort write of the latest local state to the offline cache. */
+	private writeCache(json: string): void {
 		try {
-			localStorage.setItem(CACHE_KEY, this.lastSavedJson);
+			localStorage.setItem(CACHE_KEY, json);
 		} catch (e) {
 			console.warn('LocalStorage quota exceeded; saving to backend only.', e);
 		}
+	}
+
+	/** Cancel any queued/in-flight save (on project switch / forget) so a stale
+	 *  save can't land under the new project. */
+	private cancelSave(): void {
+		clearTimeout(this.saveTimer);
+		this.pending = null;
+		this.retryDelay = RETRY_BASE_MS;
 	}
 
 	/** Forget the current project and return to the selector. Clears the
 	 *  resume pointer + offline cache (used when a remembered project turns
 	 *  out to no longer exist on the backend). */
 	private forget(): void {
+		this.cancelSave();
 		this.id = '';
 		this.config = defaultConfig();
 		this.lastSavedJson = JSON.stringify(this.config);
+		this.syncStatus = 'synced';
 		try {
 			localStorage.removeItem(ID_KEY);
 			localStorage.removeItem(CACHE_KEY);
@@ -145,6 +279,7 @@ class ProjectStore {
 	 *  project that exists but has no draft yet — e.g. one created before drafts
 	 *  existed, or via the API — by seeding a draft instead of 404-bouncing. */
 	async open(id: string, identity?: { name: string; codename: string }): Promise<void> {
+		this.cancelSave();
 		this.id = id;
 		localStorage.setItem(ID_KEY, id);
 
@@ -155,7 +290,8 @@ class ProjectStore {
 		if (data && !error) {
 			this.config = { ...defaultConfig(), ...(data as Partial<ProjectConfig>) };
 			this.lastSavedJson = JSON.stringify(this.config);
-			this.cacheConfig();
+			this.writeCache(this.lastSavedJson);
+			this.syncStatus = 'synced';
 			return;
 		}
 
@@ -163,29 +299,32 @@ class ProjectStore {
 			// The project exists (it's in the list) but has no draft. Adopt it:
 			// seed a draft from its identity + defaults and persist, so it's
 			// editable now and loads normally next time.
-			this.config = { ...defaultConfig(), ...(identity ?? {}) };
-			this.lastSavedJson = JSON.stringify(this.config);
-			this.cacheConfig();
-			await this.persist();
+			await this.adoptAndSave({ ...defaultConfig(), ...(identity ?? {}) });
 			return;
 		}
 
 		// Transient error (network/backend down) → show defaults; don't persist.
 		this.config = defaultConfig();
 		this.lastSavedJson = JSON.stringify(this.config);
+		this.syncStatus = 'synced';
 	}
 
 	/** Create a new project: mint an id, seed defaults + the given name, and
 	 *  persist the draft (which creates the backend project row). */
 	async create(name: string): Promise<void> {
-		const id = crypto.randomUUID();
-		const config = { ...defaultConfig(), name, codename: slugify(name) };
-		this.id = id;
-		this.config = config;
-		this.lastSavedJson = JSON.stringify(config);
-		localStorage.setItem(ID_KEY, id);
-		this.cacheConfig();
-		await this.persist();
+		this.cancelSave();
+		this.id = crypto.randomUUID();
+		await this.adoptAndSave({ ...defaultConfig(), name, codename: slugify(name) });
+	}
+
+	/** Create the bundled Las Palmas example — a complete, apply-ready config so
+	 *  a new user can explore the whole app without configuring from scratch.
+	 *  The selector only calls this when no example exists yet (find-or-create),
+	 *  so its codename can't clash. */
+	async createExample(): Promise<void> {
+		this.cancelSave();
+		this.id = crypto.randomUUID();
+		await this.adoptAndSave(lasPalmasExample());
 	}
 
 	/** Autosave the whole document on change (debounced). No-op until a
@@ -194,19 +333,16 @@ class ProjectStore {
 		$effect.root(() => {
 			$effect(() => {
 				const currentJson = JSON.stringify(this.config);
-				const lastSaved = untrack(() => this.lastSavedJson);
-				if (!this.id || currentJson === lastSaved) return;
+				if (!this.id || currentJson === untrack(() => this.lastSavedJson)) return;
 
+				// Offline cache reflects the latest LOCAL state immediately (the
+				// backend save is what `lastSavedJson` tracks, only on success).
+				this.writeCache(currentJson);
+				// Queue a debounced backend save of the latest document.
+				this.pending = { id: this.id, json: currentJson };
 				this.syncStatus = 'saving';
-				try {
-					localStorage.setItem(CACHE_KEY, currentJson);
-				} catch (e) {
-					console.warn('LocalStorage quota exceeded; saving to backend only.', e);
-				}
-				this.lastSavedJson = currentJson;
-
-				const timer = setTimeout(() => void this.persist(), SAVE_DEBOUNCE_MS);
-				return () => clearTimeout(timer);
+				clearTimeout(this.saveTimer);
+				this.saveTimer = setTimeout(() => void this.flush(), SAVE_DEBOUNCE_MS);
 			});
 		});
 	}
@@ -229,22 +365,65 @@ class ProjectStore {
 		const merged = { ...defaultConfig(), ...(data as Partial<ProjectConfig>) };
 		this.lastSavedJson = JSON.stringify(merged);
 		this.config = merged;
-		this.cacheConfig();
+		this.writeCache(this.lastSavedJson);
 	}
 
-	/** Persist the current draft (whole-document PUT — permissive, partial
-	 *  config allowed). */
-	private async persist(): Promise<void> {
+	/** Seed `this.config` from a known-good config and persist it immediately —
+	 *  the shared body of create() / createExample() / open()'s 404-adopt.
+	 *  Callers set `this.id` first. */
+	private async adoptAndSave(config: ProjectConfig): Promise<void> {
+		this.config = config;
+		this.lastSavedJson = JSON.stringify(config);
+		localStorage.setItem(ID_KEY, this.id);
+		this.writeCache(this.lastSavedJson);
+		await this.saveNow();
+	}
+
+	/** Save the current draft immediately (create / adopt-on-open). */
+	private async saveNow(): Promise<void> {
+		this.pending = { id: this.id, json: this.lastSavedJson };
+		this.syncStatus = 'saving';
+		await this.flush();
+	}
+
+	/** Persist `pending` to the backend (whole-document PUT — permissive, partial
+	 *  config allowed). `lastSavedJson` advances ONLY on success. Transient
+	 *  failures (network / 5xx) retry with capped backoff; a 4xx (the draft is
+	 *  rejected) is left for the next edit to re-attempt. */
+	private async flush(): Promise<void> {
+		const pending = this.pending;
+		if (!pending) return;
+
+		let transient = false;
 		try {
-			const { error } = await api.PUT('/api/v1/projects/{project_id}/draft', {
-				params: { path: { project_id: this.id } },
-				body: this.config as never
+			const { error, response } = await api.PUT('/api/v1/projects/{project_id}/draft', {
+				params: { path: { project_id: pending.id } },
+				body: JSON.parse(pending.json) as never
 			});
-			this.syncStatus = error ? 'error' : 'synced';
-			if (error) console.error('Failed to autosave draft to API:', error);
+			if (!error) {
+				// Saved. Record it for the still-current project; if a newer edit
+				// arrived mid-request the effect has already queued the next save.
+				this.retryDelay = RETRY_BASE_MS;
+				if (pending.id === this.id) this.lastSavedJson = pending.json;
+				if (this.pending === pending) {
+					this.pending = null;
+					this.syncStatus = 'synced';
+				}
+				return;
+			}
+			const statusCode = response?.status ?? 0;
+			transient = statusCode === 0 || statusCode >= 500;
+			console.error('Failed to autosave draft to API:', error);
 		} catch (err) {
+			transient = true; // network failure — always worth a retry
 			console.error('Failed to autosave draft (network error):', err);
-			this.syncStatus = 'error';
+		}
+
+		this.syncStatus = 'error';
+		if (transient) {
+			clearTimeout(this.saveTimer);
+			this.saveTimer = setTimeout(() => void this.flush(), this.retryDelay);
+			this.retryDelay = Math.min(this.retryDelay * 2, RETRY_MAX_MS);
 		}
 	}
 }

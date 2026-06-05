@@ -206,6 +206,7 @@
   indicator_slug	VARCHAR	NOT NULL
   input_fingerprint	VARCHAR	NOT NULL
   lineage_json	JSON	NOT NULL
+  network_mode	VARCHAR	NULL
   parameters_hash	VARCHAR	NOT NULL
   parameters_json	JSON	NOT NULL
   scenario_id	UUID	NULL
@@ -549,6 +550,7 @@
   computed_at	TIMESTAMP	NOT NULL
   feature_id	UUID	NOT NULL
   indicator_slug	VARCHAR	NULL
+  network_mode	VARCHAR	NULL
   quality_flag	VARCHAR	NOT NULL
   result_set_id	UUID	NULL
   scenario_id	UUID	NULL
@@ -566,6 +568,7 @@
   indicator_slug	VARCHAR	NULL
   input_fingerprint	VARCHAR	NULL
   lineage_json	JSON	NULL
+  network_mode	VARCHAR	NULL
   parameters_hash	VARCHAR	NULL
   parameters_json	JSON	NULL
   scenario_id	UUID	NULL

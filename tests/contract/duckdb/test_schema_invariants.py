@@ -335,6 +335,7 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
         "indicator_slug",
         "task_id",
         "scenario_id",
+        "network_mode",
         "source_ingestion_run_id",
         "config_snapshot_id",
         "parameters_hash",

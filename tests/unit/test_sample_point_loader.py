@@ -1,8 +1,8 @@
 """Tier 2 — SamplePointLoader edge-walk + containment logic.
 
-Bypasses the network-pickle load by monkey-patching
+Bypasses the network-artifact load by monkey-patching
 ``_load_network_graph`` to return a synthetic NetworkX graph
-directly. The full pickle-round-trip lives in the contract test."""
+directly. The full GeoParquet round-trip lives in the contract test."""
 
 from __future__ import annotations
 
@@ -243,17 +243,17 @@ def _make_grid_upstream(num_cells: int = 4) -> LoaderRunResult:
 
 
 def _make_network_upstream(graph: Any, tmp_path: Path) -> LoaderRunResult:
-    """Build a network sentinel feature pointing at a real pickled
-    graph at tmp_path/graph.pickle. The unit tests mostly
-    monkey-patch _load_network_graph, but contract tests use this."""
-    import pickle
-
+    """Build a network sentinel feature pointing at the two GeoArrow
+    GeoParquet files (nodes + edges) at tmp_path, exactly as
+    NetworkLoader persists them. The unit tests mostly monkey-patch
+    _load_network_graph, but contract tests use this."""
+    from ghsci.loaders.builtins._network_io import write_network_parquet
     from ghsci.loaders.decorator import LoaderSpec
     from ghsci.storage.interfaces.feature import FeatureRow
 
-    artifact_path = tmp_path / "graph.pickle"
-    with artifact_path.open("wb") as fp:
-        pickle.dump(graph, fp)
+    nodes_path = tmp_path / "nodes.parquet"
+    edges_path = tmp_path / "edges.parquet"
+    write_network_parquet(graph, nodes_path, edges_path)
 
     feat = FeatureRow(
         id=uuid4(),
@@ -265,8 +265,10 @@ def _make_network_upstream(graph: Any, tmp_path: Path) -> LoaderRunResult:
         name=None,
         source_record_ref="network",
         attributes_json={
-            "artifact_path": str(artifact_path),
-            "artifact_format": "pickle",
+            "nodes_path": str(nodes_path),
+            "edges_path": str(edges_path),
+            "artifact_format": "geoparquet",
+            "target_crs": graph.graph["crs"],
             "n_nodes": graph.number_of_nodes(),
             "n_edges": graph.number_of_edges(),
         },
@@ -444,13 +446,13 @@ def test_derive_raises_when_grid_cells_empty(
 
 @pytest.mark.unit
 def test_derive_raises_when_network_artifact_missing(tmp_path: Path) -> None:
-    """If the network sentinel exists but its artifact_path is
+    """If the network sentinel exists but its nodes/edges paths are
     bogus (e.g. scratch was cleaned), raise loud rather than emit
     zero sample points silently."""
     region_upstream = _make_region_upstream()
     grid_upstream = _make_grid_upstream(num_cells=4)
 
-    # Build a network sentinel pointing at a non-existent path.
+    # Build a network sentinel pointing at non-existent parquet paths.
     from ghsci.loaders.decorator import LoaderSpec
     from ghsci.storage.interfaces.feature import FeatureRow
 
@@ -464,7 +466,10 @@ def test_derive_raises_when_network_artifact_missing(tmp_path: Path) -> None:
         name=None,
         source_record_ref="network",
         attributes_json={
-            "artifact_path": "/definitely/not/here.pickle",
+            "nodes_path": "/definitely/not/here_nodes.parquet",
+            "edges_path": "/definitely/not/here_edges.parquet",
+            "artifact_format": "geoparquet",
+            "target_crs": "EPSG:3857",
             "n_nodes": 4,
             "n_edges": 4,
         },

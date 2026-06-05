@@ -10,29 +10,24 @@ from ghsci.settings import (
     CRSReference,
     DatasetMetadata,
     ProjectConfig,
-    ProjectSources,
     RegionFromFile,
     RegionFromGeoJSON,
     RegionFromPlace,
     RegionFromWKT,
     SourceSelection,
 )
+from ghsci.testing import make_population_source, make_project_config
 
 
 def _valid_config() -> ProjectConfig:
-    return ProjectConfig(
+    return make_project_config(
         name="Sydney 1000-cities",
         codename="sydney-1000",
         region=RegionFromPlace(query="Sydney, Australia"),
         metric_crs=CRSReference(id="EPSG:7856"),
-        target_year=2024,
         country=CountryReference(code="AU"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"year": 2020},
-            ),
+        population=make_population_source(
+            preset="ghs_pop_2023a", params={"year": 2020}
         ),
     )
 

@@ -49,7 +49,7 @@ _SET_COLUMNS = (
     "id, indicator_slug, task_id, scenario_id, source_ingestion_run_id, "
     "config_snapshot_id, parameters_hash, parameters_json, "
     "input_fingerprint, code_version, status, lineage_json, "
-    "created_at, completed_at"
+    "created_at, completed_at, network_mode"
 )
 
 _RESULT_COLUMNS = (
@@ -75,6 +75,7 @@ def _set_from_row(r: tuple[Any, ...]) -> IndicatorResultSetRow:
         lineage_json=json.loads(r[11]) if isinstance(r[11], str) else (r[11] or {}),
         created_at=_aware(r[12]),
         completed_at=_aware(r[13]),
+        network_mode=r[14],
     )
 
 
@@ -110,6 +111,7 @@ class DuckdbIndicatorResultRepository:
         parameters_json: dict[str, Any],
         input_fingerprint: str,
         code_version: str,
+        network_mode: str | None = None,
         source_ingestion_run_id: IngestionRunId | None = None,
         lineage_json: dict[str, Any] | None = None,
     ) -> IndicatorResultSetRow:
@@ -117,15 +119,18 @@ class DuckdbIndicatorResultRepository:
             indicator_slug=indicator_slug,
             input_fingerprint=input_fingerprint,
             scenario_id=scenario_id,
+            network_mode=network_mode,
         )
         if existing is not None:
             raise DuplicateRunError(
                 f"indicator_result_set already exists for slug={indicator_slug!r} "
-                f"fingerprint={input_fingerprint!r} scenario={scenario_id}",
+                f"fingerprint={input_fingerprint!r} scenario={scenario_id} "
+                f"mode={network_mode}",
                 context={
                     "indicator_slug": indicator_slug,
                     "input_fingerprint": input_fingerprint,
                     "scenario_id": str(scenario_id) if scenario_id else None,
+                    "network_mode": network_mode,
                     "existing_id": str(existing.id),
                 },
             )
@@ -134,7 +139,7 @@ class DuckdbIndicatorResultRepository:
         now = datetime.now(UTC)
         self._con.execute(
             f"INSERT INTO curated.indicator_result_set ({_SET_COLUMNS}) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, NULL)",
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, NULL, ?)",
             [
                 str(new_id),
                 indicator_slug,
@@ -150,6 +155,7 @@ class DuckdbIndicatorResultRepository:
                 code_version,
                 json.dumps(lineage_json or {}),
                 now,
+                network_mode,
             ],
         )
         return self.get_result_set(IndicatorResultSetId(new_id))
@@ -303,22 +309,27 @@ class DuckdbIndicatorResultRepository:
         indicator_slug: str,
         input_fingerprint: str,
         scenario_id: ScenarioId | None,
+        network_mode: str | None = None,
     ) -> IndicatorResultSetRow | None:
+        # ``network_mode IS NOT DISTINCT FROM ?`` matches NULL↔NULL too, so the
+        # travel-mode dimension folds into the dup-guard beside scenario_id.
         if scenario_id is None:
             row = self._con.execute(
                 f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
                 "WHERE indicator_slug = ? AND input_fingerprint = ? "
                 "AND scenario_id IS NULL "
+                "AND network_mode IS NOT DISTINCT FROM ? "
                 "AND status IN ('running', 'succeeded') LIMIT 1",
-                [indicator_slug, input_fingerprint],
+                [indicator_slug, input_fingerprint, network_mode],
             ).fetchone()
         else:
             row = self._con.execute(
                 f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
                 "WHERE indicator_slug = ? AND input_fingerprint = ? "
                 "AND scenario_id = ? "
+                "AND network_mode IS NOT DISTINCT FROM ? "
                 "AND status IN ('running', 'succeeded') LIMIT 1",
-                [indicator_slug, input_fingerprint, str(scenario_id)],
+                [indicator_slug, input_fingerprint, str(scenario_id), network_mode],
             ).fetchone()
         return _set_from_row(row) if row is not None else None
 
@@ -327,22 +338,25 @@ class DuckdbIndicatorResultRepository:
         *,
         indicator_slug: str,
         scenario_id: ScenarioId | None,
+        network_mode: str | None = None,
     ) -> IndicatorResultSetRow | None:
         if scenario_id is None:
             row = self._con.execute(
                 f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
                 "WHERE indicator_slug = ? AND scenario_id IS NULL "
+                "AND network_mode IS NOT DISTINCT FROM ? "
                 "AND status = 'succeeded' "
                 "ORDER BY completed_at DESC NULLS LAST LIMIT 1",
-                [indicator_slug],
+                [indicator_slug, network_mode],
             ).fetchone()
         else:
             row = self._con.execute(
                 f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
                 "WHERE indicator_slug = ? AND scenario_id = ? "
+                "AND network_mode IS NOT DISTINCT FROM ? "
                 "AND status = 'succeeded' "
                 "ORDER BY completed_at DESC NULLS LAST LIMIT 1",
-                [indicator_slug, str(scenario_id)],
+                [indicator_slug, str(scenario_id), network_mode],
             ).fetchone()
         return _set_from_row(row) if row is not None else None
 

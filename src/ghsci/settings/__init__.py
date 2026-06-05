@@ -28,6 +28,7 @@ from ghsci.settings.region import (
     RegionFromWKT,
 )
 from ghsci.settings.sources import ProjectSources, SourceSelection
+from ghsci.settings.street_network import StreetNetworkConfig
 
 __all__ = [
     "CRSReference",
@@ -38,6 +39,7 @@ __all__ = [
     "ProjectConfig",
     "ProjectDocumentation",
     "ProjectSources",
+    "StreetNetworkConfig",
     "RegionDefinition",
     "RegionFromBounds",
     "RegionFromFile",

@@ -11,7 +11,7 @@ from ghsci.roi import require_osm_pin_pair, require_valid_lonlat_bbox
 
 
 class _RegionBase(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
 
 class RegionFromFile(_RegionBase):

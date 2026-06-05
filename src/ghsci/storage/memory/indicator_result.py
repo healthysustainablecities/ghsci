@@ -56,6 +56,7 @@ class InMemoryIndicatorResultRepository:
         parameters_json: dict[str, Any],
         input_fingerprint: str,
         code_version: str,
+        network_mode: str | None = None,
         source_ingestion_run_id: IngestionRunId | None = None,
         lineage_json: dict[str, Any] | None = None,
     ) -> IndicatorResultSetRow:
@@ -63,15 +64,18 @@ class InMemoryIndicatorResultRepository:
             indicator_slug=indicator_slug,
             input_fingerprint=input_fingerprint,
             scenario_id=scenario_id,
+            network_mode=network_mode,
         )
         if existing is not None:
             raise DuplicateRunError(
                 f"indicator_result_set already exists for slug={indicator_slug!r} "
-                f"fingerprint={input_fingerprint!r} scenario={scenario_id}",
+                f"fingerprint={input_fingerprint!r} scenario={scenario_id} "
+                f"mode={network_mode}",
                 context={
                     "indicator_slug": indicator_slug,
                     "input_fingerprint": input_fingerprint,
                     "scenario_id": str(scenario_id) if scenario_id else None,
+                    "network_mode": network_mode,
                     "existing_id": str(existing.id),
                 },
             )
@@ -81,6 +85,7 @@ class InMemoryIndicatorResultRepository:
             indicator_slug=indicator_slug,
             task_id=task_id,
             scenario_id=scenario_id,
+            network_mode=network_mode,
             source_ingestion_run_id=source_ingestion_run_id,
             config_snapshot_id=config_snapshot_id,
             parameters_hash=parameters_hash,
@@ -169,12 +174,14 @@ class InMemoryIndicatorResultRepository:
         indicator_slug: str,
         input_fingerprint: str,
         scenario_id: ScenarioId | None,
+        network_mode: str | None = None,
     ) -> IndicatorResultSetRow | None:
         for r in self._sets.values():
             if (
                 r.indicator_slug == indicator_slug
                 and r.input_fingerprint == input_fingerprint
                 and r.scenario_id == scenario_id
+                and r.network_mode == network_mode
                 and r.status in ("running", "succeeded")
             ):
                 return r
@@ -185,12 +192,14 @@ class InMemoryIndicatorResultRepository:
         *,
         indicator_slug: str,
         scenario_id: ScenarioId | None,
+        network_mode: str | None = None,
     ) -> IndicatorResultSetRow | None:
         candidates = [
             r
             for r in self._sets.values()
             if r.indicator_slug == indicator_slug
             and r.scenario_id == scenario_id
+            and r.network_mode == network_mode
             and r.status == "succeeded"
         ]
         if not candidates:

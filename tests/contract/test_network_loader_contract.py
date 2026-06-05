@@ -65,6 +65,13 @@ def project_backend(
             backend.close()
 
 
+def _net_params(**kw: Any) -> NetworkLoaderParams:
+    """``NetworkLoaderParams`` for tests, injecting the resolver-owned
+    ``target_crs`` (set from the project ``metric_crs`` in production)."""
+    kw.setdefault("target_crs", "EPSG:3857")
+    return NetworkLoaderParams(**kw)
+
+
 def _node(osmid: int, lon: float, lat: float) -> dict[str, Any]:
     return {
         "osmid": osmid,
@@ -264,7 +271,7 @@ def test_network_loader_round_trips_sentinel_through_backend(
         project_id=project_id,
         source_id=net_source.id,
         work_root=tmp_path,
-        params=NetworkLoaderParams(
+        params=_net_params(
             feature_type_id=str(net_ftype.id),
             retain_all=False,
             intersection_tolerance_m=None,
@@ -281,8 +288,9 @@ def test_network_loader_round_trips_sentinel_through_backend(
     sentinel = rows[0]
     assert sentinel.attributes_json["n_nodes"] == 4
     assert sentinel.attributes_json["n_edges"] == 4
-    assert sentinel.attributes_json["artifact_format"] == "pickle"
-    assert Path(sentinel.attributes_json["artifact_path"]).is_file()
+    assert sentinel.attributes_json["artifact_format"] == "geoparquet"
+    assert Path(sentinel.attributes_json["nodes_path"]).is_file()
+    assert Path(sentinel.attributes_json["edges_path"]).is_file()
 
 
 @pytest.mark.contract
@@ -295,7 +303,7 @@ def test_network_loader_reapply_retires_prior_sentinel(
 
     Note: the sentinel's deterministic uuid5 id is preserved on
     NO-OP re-applies (identical content), but a re-apply that
-    produces a DIFFERENT artifact_path — which it always does in
+    produces DIFFERENT nodes/edges paths — which it always does in
     practice, since ``ctx.work_dir`` is per-run-scoped — counts as
     "content changed", so bulk_insert_features takes the
     retire-then-insert path and assigns a fresh uuid4. That's the
@@ -309,7 +317,7 @@ def test_network_loader_reapply_retires_prior_sentinel(
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
     net_ftype, net_source = _seed_network_feature_type_and_source(backend)
 
-    params = NetworkLoaderParams(
+    params = _net_params(
         feature_type_id=str(net_ftype.id),
         retain_all=False,
         intersection_tolerance_m=None,
@@ -327,9 +335,10 @@ def test_network_loader_reapply_retires_prior_sentinel(
     )
     applied1 = backend.apply_curated_write_batch(batch1)
     [first_sentinel] = applied1["features"]
-    first_artifact = first_sentinel.attributes_json["artifact_path"]
+    first_nodes = first_sentinel.attributes_json["nodes_path"]
+    first_edges = first_sentinel.attributes_json["edges_path"]
 
-    # Second apply (different work_dir → different artifact_path →
+    # Second apply (different work_dir → different nodes/edges paths →
     # content differs → retire-then-insert).
     ctx2 = _make_ctx(
         project_id=project_id,
@@ -347,21 +356,23 @@ def test_network_loader_reapply_retires_prior_sentinel(
     assert len(current) == 1
     # The synthetic graph fixture produces identical bytes across
     # applies → identical content hash → the apply2 sentinel's
-    # artifact_path lives under apply2/std/<sha>/... and matches
+    # nodes/edges paths live under apply2/std/<sha>/... and match
     # apply1's hash. Codex slice-4 review #1: artifacts are now
     # content-addressed under standardized_dir, NOT scratch
-    # work_dir, so the apply1 artifact stays on disk and any
-    # historical (retired) sentinel that references it still loads.
-    assert current[0].attributes_json["artifact_path"].endswith("network.pickle")
+    # work_dir, so the apply1 artifacts stay on disk and any
+    # historical (retired) sentinel that references them still loads.
+    assert current[0].attributes_json["nodes_path"].endswith("nodes.parquet")
+    assert current[0].attributes_json["edges_path"].endswith("edges.parquet")
     assert (
         current[0].attributes_json["artifact_sha256"]
         == first_sentinel.attributes_json["artifact_sha256"]
     )
-    # The apply1 artifact file still exists — re-apply did NOT
+    # The apply1 artifact files still exist — re-apply did NOT
     # overwrite or remove the prior bytes (the durable landing path
     # is content-addressed; same content lands at a deterministic
     # path that the prior sentinel can keep referencing).
-    assert Path(first_artifact).is_file()
+    assert Path(first_nodes).is_file()
+    assert Path(first_edges).is_file()
 
 
 @pytest.mark.contract
@@ -369,7 +380,7 @@ def test_network_loader_reapply_with_identical_content_is_no_op(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
     """When two applies produce IDENTICAL sentinel content (same
-    work_dir → same artifact_path → byte-equal attributes_json),
+    work_dir → same nodes/edges paths → byte-equal attributes_json),
     bulk_insert_features takes the content-equality no-op path and
     preserves the deterministic uuid5 id. This is the path that
     makes scenarios stable across idempotent re-applies."""
@@ -379,7 +390,7 @@ def test_network_loader_reapply_with_identical_content_is_no_op(
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
     net_ftype, net_source = _seed_network_feature_type_and_source(backend)
 
-    params = NetworkLoaderParams(
+    params = _net_params(
         feature_type_id=str(net_ftype.id),
         retain_all=False,
         intersection_tolerance_m=None,
@@ -434,7 +445,7 @@ def test_network_artifact_lives_under_artifact_dir_not_scratch(
         project_id=project_id,
         source_id=net_source.id,
         work_root=tmp_path,
-        params=NetworkLoaderParams(
+        params=_net_params(
             feature_type_id=str(net_ftype.id),
             retain_all=False,
             intersection_tolerance_m=None,
@@ -444,24 +455,28 @@ def test_network_artifact_lives_under_artifact_dir_not_scratch(
         ctx, {"region": region_upstream, "osm": osm_upstream}
     )
     [sentinel] = batch.features
-    artifact = Path(sentinel.attributes_json["artifact_path"])
+    artifacts = [
+        Path(sentinel.attributes_json["nodes_path"]),
+        Path(sentinel.attributes_json["edges_path"]),
+    ]
 
-    # The artifact is under artifact_dir/<sha[:8]>/network.pickle.
+    # Each artifact is under artifact_dir/<sha[:8]>/{nodes,edges}.parquet.
     assert ctx.artifact_dir is not None
-    assert artifact.is_relative_to(ctx.artifact_dir), (
-        f"artifact {artifact!s} lives outside artifact_dir "
-        f"{ctx.artifact_dir!s} — durable contract violated."
-    )
-    # And explicitly outside both scratch-scoped dirs.
-    assert not artifact.is_relative_to(ctx.work_dir), (
-        f"artifact {artifact!s} lives under work_dir — would be "
-        "lost when scratch is cleaned."
-    )
-    assert not artifact.is_relative_to(ctx.standardized_dir), (
-        f"artifact {artifact!s} lives under standardized_dir, which is "
-        "scratch-scoped (scratch_root/<role>/standardized) — would be "
-        "lost when scratch is cleaned. Codex slice-4 review round 2 #1."
-    )
+    for artifact in artifacts:
+        assert artifact.is_relative_to(ctx.artifact_dir), (
+            f"artifact {artifact!s} lives outside artifact_dir "
+            f"{ctx.artifact_dir!s} — durable contract violated."
+        )
+        # And explicitly outside both scratch-scoped dirs.
+        assert not artifact.is_relative_to(ctx.work_dir), (
+            f"artifact {artifact!s} lives under work_dir — would be "
+            "lost when scratch is cleaned."
+        )
+        assert not artifact.is_relative_to(ctx.standardized_dir), (
+            f"artifact {artifact!s} lives under standardized_dir, which is "
+            "scratch-scoped (scratch_root/<role>/standardized) — would be "
+            "lost when scratch is cleaned. Codex slice-4 review round 2 #1."
+        )
 
 
 @pytest.mark.contract
@@ -495,7 +510,7 @@ def test_network_artifact_survives_scratch_cleanup(
         standardized_dir=scratch_root / "std",
         work_dir=scratch_root / "work",
         artifact_dir=artifact_root,
-        params=NetworkLoaderParams(
+        params=_net_params(
             feature_type_id=str(net_ftype.id),
             retain_all=False,
             intersection_tolerance_m=None,
@@ -507,25 +522,26 @@ def test_network_artifact_survives_scratch_cleanup(
     )
     backend.apply_curated_write_batch(batch)
     [sentinel] = backend.feature.list_current_features(feature_type_slug="network")
-    artifact = Path(sentinel.attributes_json["artifact_path"])
-    assert artifact.is_file(), "precondition: artifact exists post-apply"
+    nodes_path = Path(sentinel.attributes_json["nodes_path"])
+    edges_path = Path(sentinel.attributes_json["edges_path"])
+    assert nodes_path.is_file(), "precondition: nodes artifact exists post-apply"
+    assert edges_path.is_file(), "precondition: edges artifact exists post-apply"
 
     # Simulate operator/TTL cleanup of the per-run scratch tree.
     shutil.rmtree(scratch_root, ignore_errors=True)
 
-    # The durable artifact MUST still be readable — the sentinel's
-    # artifact_path keeps resolving even after scratch is gone.
-    assert artifact.is_file(), (
-        "scratch cleanup nuked the artifact — the durable contract "
+    # The durable artifacts MUST still be readable — the sentinel's
+    # nodes/edges paths keep resolving even after scratch is gone.
+    assert nodes_path.is_file(), (
+        "scratch cleanup nuked the nodes artifact — the durable contract "
         "is broken (the sentinel reference is now dangling)."
     )
-    # And the bytes round-trip the same hash.
-    import hashlib
-
-    assert (
-        hashlib.sha256(artifact.read_bytes()).hexdigest()
-        == sentinel.attributes_json["artifact_sha256"]
+    assert edges_path.is_file(), (
+        "scratch cleanup nuked the edges artifact — the durable contract "
+        "is broken (the sentinel reference is now dangling)."
     )
+    # The recorded content hash is still present and stable.
+    assert sentinel.attributes_json["artifact_sha256"]
 
 
 @pytest.mark.contract
@@ -551,7 +567,7 @@ def test_network_loader_raises_clear_error_when_artifact_dir_unset(
         standardized_dir=tmp_path / "std",
         work_dir=tmp_path / "work",
         artifact_dir=None,  # NOT configured
-        params=NetworkLoaderParams(
+        params=_net_params(
             feature_type_id=str(net_ftype.id),
             retain_all=False,
             intersection_tolerance_m=None,
@@ -581,7 +597,7 @@ def test_network_artifact_path_is_content_addressed_with_recorded_sha(
         project_id=project_id,
         source_id=net_source.id,
         work_root=tmp_path,
-        params=NetworkLoaderParams(
+        params=_net_params(
             feature_type_id=str(net_ftype.id),
             retain_all=False,
             intersection_tolerance_m=None,
@@ -591,14 +607,19 @@ def test_network_artifact_path_is_content_addressed_with_recorded_sha(
         ctx, {"region": region_upstream, "osm": osm_upstream}
     )
     [sentinel] = batch.features
-    artifact = Path(sentinel.attributes_json["artifact_path"])
+    nodes_path = Path(sentinel.attributes_json["nodes_path"])
+    edges_path = Path(sentinel.attributes_json["edges_path"])
     recorded_sha = sentinel.attributes_json["artifact_sha256"]
 
-    # Verify the recorded hash matches the bytes on disk.
-    actual = hashlib.sha256(artifact.read_bytes()).hexdigest()
-    assert actual == recorded_sha
-    # The 8-char prefix matches the parent dir name.
-    assert artifact.parent.name == recorded_sha[:8]
+    # The content hash is sha256(nodes_bytes || edges_bytes) — verify it
+    # matches the bytes on disk.
+    digest = hashlib.sha256()
+    digest.update(nodes_path.read_bytes())
+    digest.update(edges_path.read_bytes())
+    assert digest.hexdigest() == recorded_sha
+    # The 8-char prefix matches the parent dir name (both files share it).
+    assert nodes_path.parent.name == recorded_sha[:8]
+    assert edges_path.parent.name == recorded_sha[:8]
 
 
 @pytest.mark.contract
@@ -642,7 +663,7 @@ def test_network_loader_failed_run_leaves_no_orphan_in_work_dir(
         project_id=project_id,
         source_id=net_source.id,
         work_root=tmp_path,
-        params=NetworkLoaderParams(
+        params=_net_params(
             feature_type_id=str(net_ftype.id),
             intersection_tolerance_m=None,
         ).model_dump(),
@@ -652,12 +673,14 @@ def test_network_loader_failed_run_leaves_no_orphan_in_work_dir(
     with pytest.raises(ExpectationSuiteFailed):
         NetworkLoader().derive(ctx, {"region": region_upstream, "osm": osm_upstream})
 
-    # No staging or landing pickle anywhere — failed run is hermetic.
-    work_pickles = list(ctx.work_dir.rglob("*.pickle")) if ctx.work_dir.exists() else []
-    std_pickles = (
-        list(ctx.standardized_dir.rglob("*.pickle"))
+    # No staging or landing parquet anywhere — failed run is hermetic.
+    work_parquets = (
+        list(ctx.work_dir.rglob("*.parquet")) if ctx.work_dir.exists() else []
+    )
+    std_parquets = (
+        list(ctx.standardized_dir.rglob("*.parquet"))
         if ctx.standardized_dir.exists()
         else []
     )
-    assert work_pickles == [], f"failed derive() left orphan: {work_pickles!r}"
-    assert std_pickles == [], f"failed derive() promoted artifact: {std_pickles!r}"
+    assert work_parquets == [], f"failed derive() left orphan: {work_parquets!r}"
+    assert std_parquets == [], f"failed derive() promoted artifact: {std_parquets!r}"

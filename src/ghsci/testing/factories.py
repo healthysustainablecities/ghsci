@@ -16,10 +16,118 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from ghsci.settings import (
+    CountryReference,
+    CRSReference,
+    DatasetMetadata,
+    ProjectConfig,
+    ProjectSources,
+    RegionFromBounds,
+    SourceSelection,
+)
+
 if TYPE_CHECKING:  # pragma: no cover
     # Forward-declared imports — these modules ship in later milestones.
     # Imported under TYPE_CHECKING so M0 imports cleanly.
     pass
+
+
+# ---------------------------------------------------------------------------
+# Project-config builders (Test Data Builder pattern).
+#
+# The single authoritative way to build a valid ``ProjectConfig`` in tests.
+# It fills EVERY mandatory source with valid defaults, so when a source becomes
+# mandatory (most do), tests built on this factory keep working — the only edit
+# is one line here. No test should hand-inline a full ``ProjectConfig`` with
+# hardcoded sources.
+# ---------------------------------------------------------------------------
+
+# OSM provenance is fixed and universal; preset-less sources must carry metadata
+# (``SourceSelection`` validator), so the factory always attaches this constant —
+# the same values the UI default and the resolver fallback use.
+OSM_TEST_METADATA = DatasetMetadata(
+    title="OpenStreetMap",
+    attribution="© OpenStreetMap contributors",
+    license="ODbL",
+    citations=["OpenStreetMap"],
+)
+
+
+def make_osm_source(**overrides: Any) -> SourceSelection:
+    """A valid OSM ``SourceSelection`` (Mode B download by default, no PBF file
+    needed). ``**overrides`` shallow-merge over the defaults."""
+    defaults: dict[str, Any] = {
+        "loader": "osm_loader",
+        "preset": None,
+        "metadata": OSM_TEST_METADATA,
+        "params": {"osm_extract_source": "Geofabrik"},
+    }
+    return SourceSelection(**{**defaults, **overrides})
+
+
+def make_population_source(**overrides: Any) -> SourceSelection:
+    """A valid population ``SourceSelection`` (raster). Default params carry a
+    placeholder ``source_path`` so the config is apply-valid; override with a
+    real raster path for tests that actually run the loader."""
+    defaults: dict[str, Any] = {
+        "loader": "ghs_pop_loader",
+        "preset": "ghs_pop_2023a",
+        "params": {"source_path": "pop.tif", "validate_as_cog": False},
+    }
+    return SourceSelection(**{**defaults, **overrides})
+
+
+def make_project_sources(
+    *,
+    population: SourceSelection | None = None,
+    osm: SourceSelection | None = None,
+    gtfs: list[SourceSelection] | None = None,
+    **overrides: Any,
+) -> ProjectSources:
+    """``ProjectSources`` with all mandatory sources filled. Pass a source to
+    override its default; ``**overrides`` covers any other field (e.g.
+    ``sample_points_overrides``). (Street-network config lives on
+    ``ProjectConfig.street_network`` — pass it to ``make_project_config``.)"""
+    defaults: dict[str, Any] = {
+        "population": population or make_population_source(),
+        "osm": osm or make_osm_source(),
+        "gtfs": gtfs if gtfs is not None else [],
+    }
+    return ProjectSources(**{**defaults, **overrides})
+
+
+def make_project_config(
+    *,
+    region: Any | None = None,
+    population: SourceSelection | None = None,
+    osm: SourceSelection | None = None,
+    gtfs: list[SourceSelection] | None = None,
+    sources: ProjectSources | None = None,
+    **overrides: Any,
+) -> ProjectConfig:
+    """A complete, apply-valid ``ProjectConfig`` for tests.
+
+    Defaults: a ``bounds`` region (no place-pin, so it passes apply
+    validation), a raster population source, and a Mode-B OSM source with
+    provenance metadata. Override the region or individual sources via the
+    keyword args, hand a fully-built ``sources`` to replace the bundle, or pass
+    any top-level field (``name``, ``target_year``, …) through ``**overrides``.
+
+    This is the *only* place mandatory sources are enumerated for tests — adding
+    a future mandatory source is a one-line change to ``make_project_sources``.
+    """
+    if sources is None:
+        sources = make_project_sources(population=population, osm=osm, gtfs=gtfs)
+    defaults: dict[str, Any] = {
+        "name": "test-project",
+        "codename": "test",
+        "region": region or RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
+        "metric_crs": CRSReference(id="EPSG:32633"),
+        "target_year": 2024,
+        "country": CountryReference(code="ES"),
+        "sources": sources,
+    }
+    return ProjectConfig(**{**defaults, **overrides})
 
 
 def make_feature(

@@ -94,7 +94,7 @@ class PresetRegistry(BaseModel):
         returns the same expression.
 
         After ``resolve()``, the expression is safe to evaluate via
-        ``.matches(tags)`` and to translate via ``.to_sql_clause()``.
+        ``.matches(tags)``.
         """
         if isinstance(expr, SelectPreset):
             entry = self.get(expr.preset_id)

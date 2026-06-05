@@ -1,0 +1,162 @@
+---
+loader_class: OsmLoader
+module: ghsci.loaders.builtins.osm
+integration_role: osm
+provider: OpenStreetMap
+standardized_contract: vector_v1
+transformation_steps: [raw_fetch, standardize_to_geoparquet, to_curated]
+upstream_loaders: [region]
+optional_upstream_loaders: []
+produces_feature_types: []
+produces_relationship_kinds: []
+produces_observation_keys: []
+parameters_model: OsmLoaderParams
+parameters_fields:
+  [aoi_bbox, fetch_timeout_seconds, keep_all_tags, osm_extract_source, sidecar_timeout_seconds, source_path, tags_filter]
+expectation_set: OsmExpectations
+expectation_fields:
+  [expected_min_features, expected_min_observations, expected_min_records, expected_min_relationships, expected_source_crs, suite_failure_threshold]
+---
+
+# OsmLoader specification
+
+## 1. Purpose
+
+`OsmLoader` is the **multi-step external loader for OpenStreetMap PBF
+input**: it lands a `*.osm.pbf` file into a Standardized GeoParquet asset
+via QuackOSM (DuckDB-spatial-native). It is the single OSM ingest that
+the OSM derivation loaders — `PoiLoader`, `NetworkLoader`,
+`OpenSpaceLoader` — all read to derive their curated features: one
+ingest, many derivations, matching the medallion zones in
+`05_DATA_PIPELINE.md`. `OsmLoader` itself emits no curated rows — the
+Standardized parquet *is* its deliverable.
+
+## 2. Identity
+
+- **Integration role** — `osm`
+- **Provider** — `OpenStreetMap` (external fetch; not `derived`)
+- **Standardized contract** — `vector_v1`
+- **Required upstreams** — `region` (the project AOI bounds the ingest)
+- **Optional upstreams** — none
+- **Produces** — no feature types, no relationships, no observations.
+  The deliverable is a Standardized GeoParquet asset consumed by the
+  downstream OSM derivation loaders.
+
+## 3. Configuration parameters
+
+`OsmLoaderParams` (Pydantic v2, `extra="forbid"`, frozen).
+
+| Field | Type | Default | Required when | Semantics |
+| ----- | ---- | ------- | ------------- | --------- |
+| `source_path` | `str \| None` | `None` | Mode A | Local path to a `*.osm.pbf` file. When set, takes precedence over auto-fetch. When `None`, Mode B auto-fetch runs; `aoi_bbox` is then required but is normally supplied by the runtime region-derivation hook (see `aoi_bbox`) rather than the operator. |
+| `tags_filter` | `dict[str,Any] \| None` | `None` | — | Tag-filter passed to QuackOSM at standardize time so operators can avoid persisting OSM objects they don't need. `None` keeps all tags. |
+| `keep_all_tags` | `bool` | `True` | — | When `tags_filter` is set, whether QuackOSM keeps OTHER tags on a matched object. Default keeps everything (downstream loaders may need adjacent tags). |
+| `aoi_bbox` | `tuple[float,float,float,float] \| None` | `None` | Mode B | `(min_lon, min_lat, max_lon, max_lat)` in EPSG:4326. `standardize` clips the PBF to this bbox; auto-fetch uses it to discover the smallest containing extract. **Not set by the resolver** — when absent, `OsmLoader.resolve_runtime_params` (a runner hook) derives it from the resolved region geometry (the buffered acquisition region when a buffer is configured) for *every* region kind, since `place`/`file` bounds are only known at run time. Operator-supplied `aoi_bbox` always wins. |
+| `osm_extract_source` | `str` | `any` | — | Mode B extract provider — `"any"`, `"Geofabrik"`, `"BBBike"`, or `"OSMfr"`. `"Geofabrik"` is the production choice for reproducibility (daily snapshots with MD5 sidecars). |
+| `fetch_timeout_seconds` | `float` | `600.0` | — | HTTP timeout for the auto-fetch PBF download (10 minutes). |
+| `sidecar_timeout_seconds` | `float` | `30.0` | — | HTTP timeout for the lightweight `.md5` sidecar GET + HEAD fallback used by auto-fetch fingerprinting. |
+
+The loader has two fetch modes. **Mode A** (operator-supplied): set
+`source_path` to a local PBF (e.g. an uploaded extract). **Mode B** (AOI
+auto-fetch): leave `source_path` as `None` — the loader resolves the
+smallest containing Geofabrik / BBBike / OSMfr extract and downloads it.
+In both modes `aoi_bbox` (the clip / extract-discovery AOI) is normally
+**derived at run time from the resolved region** by the runner hook
+`OsmLoader.resolve_runtime_params`, so neither the operator nor the
+resolver must pre-compute it; an explicit `aoi_bbox` in params overrides
+the derivation.
+
+## 4. Behavior
+
+Three transformation steps, executed in order.
+
+1. **`raw_fetch`** — validate `ctx.params` into `OsmLoaderParams` and
+   stage the source PBF content-addressed under the Raw zone. Mode A
+   (`_fetch_raw_operator`) streams the operator-supplied file; Mode B
+   (`_fetch_raw_auto`) resolves the AOI to an extract URL via QuackOSM's
+   auto-region API, downloads over HTTPS, and verifies the bytes against
+   the upstream `.md5` sidecar (skipped when only an ETag fallback is
+   available). Both modes use the same hardened staging lifecycle:
+   per-run staging dir, chunked read+hash pipeline, atomic
+   `Path.rename` to a content-addressed landing dir, exception-safe
+   cleanup of partial staging.
+2. **`standardize_to_geoparquet`** — run QuackOSM `convert_pbf_to_parquet`
+   with optional AOI clipping (`geometry_filter` from `aoi_bbox`) and the
+   `tags_filter` / `keep_all_tags` passthrough. The standardized
+   GeoParquet keeps OSM's native EPSG:4326 (the single-reprojection-step
+   invariant — downstream loaders reproject to project metric CRS). The
+   parquet's `geo` metadata is parsed for the PROJJSON CRS block; when
+   `expected_source_crs` is set and the parquet's CRS disagrees, the step
+   raises `ExpectationSuiteFailed`.
+   **Durable + reusable landing.** The parquet lands in a content-addressed
+   directory `<artifact_dir>/standardized/<key16>/osm.parquet`, keyed by a
+   SHA-256 of everything that determines its bytes (raw PBF content hash,
+   `tags_filter`, `keep_all_tags`, `aoi_bbox`). The runner re-invokes the
+   whole fetch→standardize→to_curated chain on every apply (the `reused`
+   ingestion_run flag only governs run status, not the data path), so this
+   reuse-skip lives inside `standardize`: when the keyed parquet already
+   exists, QuackOSM is **not** re-invoked — the prior parse is reused
+   (avoiding the "PBF tax"), mirroring how `fetch_raw` reuses the downloaded
+   PBF and `NetworkLoader` reuses its graph artifact. QuackOSM writes to a
+   per-run scratch staging file that is atomically promoted into the content
+   dir, so a crash mid-parse never leaves a half-landed parquet. When no
+   durable `artifact_dir` is plumbed (legacy callers / tests), the content
+   dir falls back under the scratch `standardized_dir` — degrading to
+   re-parse-each-run rather than failing.
+3. **`to_curated`** — emits an **empty `CuratedWriteBatch`** (the
+   Standardized parquet is the deliverable). Validates the
+   `expected_min_records` gate inline, since the runner's expectation
+   evaluation only checks counts against the empty batch and would
+   otherwise always pass.
+
+`source_fingerprint` folds source-content identity into the ingestion
+idempotency key: Mode A hashes the file bytes (SHA-256); Mode B returns
+`sha256("<extract_id>|<upstream_md5_or_etag>")`.
+
+## 5. Validation & expectations
+
+`OsmExpectations` extends `ExpectationSet` with two OSM-specific fields
+on top of the four inherited gates.
+
+- `expected_min_records` — default `1`. The standardized GeoParquet must
+  carry at least this many OSM objects after AOI clipping. Empty-AOI
+  runs (water-only, miscoded bbox, Antarctica) fail the gate loud in
+  `to_curated`.
+- `expected_source_crs` — default `"EPSG:4326"`. OSM is canonically
+  EPSG:4326; pinned so a future fetcher that produced a reprojected file
+  fails loud in `standardize`. Set `None` to disable the CRS gate.
+- `expected_min_features`, `expected_min_observations`,
+  `expected_min_relationships` — inherited; keep their `ExpectationSet`
+  default of `0` (the loader produces none of these).
+- `suite_failure_threshold` — inherited; default `0.2`.
+
+## 6. Error conditions
+
+- `FileNotFoundError` — Mode A `source_path` does not exist (raised in
+  both `source_fingerprint` and `fetch_raw`).
+- `ValueError` — Mode B `aoi_bbox` is `None`; no extract source covers
+  the AOI bbox; the upstream exposes neither a `.md5` sidecar nor an
+  ETag / Last-Modified header (cannot pin a fingerprint); the MD5
+  sidecar host is unreachable; a downloaded PBF's MD5 does not match the
+  upstream (treated as transient corruption — the corrupt landing dir is
+  torn down and the operator reruns the apply).
+- `ExpectationSuiteFailed` — the standardized parquet's CRS disagrees
+  with `expected_source_crs`; the record count is below
+  `expected_min_records`; the expectation set fails to construct.
+
+## 7. Legacy parity
+
+`OsmLoader` is greenfield infrastructure rather than a port of a single
+legacy script: legacy GHSCI v0 used osmium / custom PBF handling
+scattered across the network and POI scripts. The QuackOSM-based single
+ingest replaces that with one Standardized asset. The `tags_filter` /
+`keep_all_tags` knobs let operators reproduce a legacy narrowed read
+without changing the downstream contract. Note the documented pyrosm /
+osmium reader drift (see `NetworkLoader` and `AccessibilityLoader`) — a
+parity caveat that originates in this ingest layer.
+
+## 8. References
+
+- [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract and the four medallion zones
+- [`19_POPULATION_VERTICAL_SLICE.md`](../../19_POPULATION_VERTICAL_SLICE.md) — Standardized-asset claim 11
+- [`LOADER_CONFIGURATION.md`](../../LOADER_CONFIGURATION.md) — configuration recipes

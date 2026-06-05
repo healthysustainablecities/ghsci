@@ -18,14 +18,13 @@ from ghsci.settings import (
     CountryReference,
     CRSReference,
     ProjectConfig,
-    ProjectSources,
     RegionFromPlace,
-    SourceSelection,
 )
 from ghsci.storage.interfaces.project_config import (
     UnknownProjectError,
     UnknownSnapshotError,
 )
+from ghsci.testing import make_population_source, make_project_config
 
 
 @pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
@@ -58,19 +57,13 @@ def repo(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Any]:
 
 
 def _config(codename: str = "atlas") -> ProjectConfig:
-    return ProjectConfig(
+    return make_project_config(
         name="Atlas",
         codename=codename,
         region=RegionFromPlace(query="Atlas, Mountains"),
         metric_crs=CRSReference(id="EPSG:32629"),
-        target_year=2024,
         country=CountryReference(code="MA"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-            ),
-        ),
+        population=make_population_source(preset="ghs_pop_2023a", params={}),
     )
 
 
@@ -211,6 +204,51 @@ def test_save_draft_overwrites_and_syncs_identity(repo: Any) -> None:
     record = repo.get_project(pid)
     assert record.name == "Atlas 2"
     assert record.codename == "atlas2"
+
+
+@pytest.mark.contract
+def test_save_draft_keeps_codename_on_clash_instead_of_erroring(repo: Any) -> None:
+    """A permissive draft autosave must NEVER fail when its codename collides
+    with another project (the prior 500). It keeps the project's own codename
+    and still saves the config — the intended codename rides in the draft and is
+    resolved at apply."""
+    p1, p2 = uuid4(), uuid4()
+    repo.save_draft(p1, name="One", codename="shared", config=_partial_draft("a"))
+    repo.save_draft(p2, name="Two", codename="two", config=_partial_draft("b"))
+
+    # p2's draft tries to take p1's codename — must not raise.
+    updated = {"name": "Two", "codename": "shared", "target_year": 2031}
+    record = repo.save_draft(p2, name="Two", codename="shared", config=updated)
+
+    # p2 keeps its own codename...
+    assert record.codename == "two"
+    assert repo.get_project(p2).codename == "two"
+    # ...but the (permissive) config IS saved, intended codename and all.
+    assert repo.get_draft(p2) == updated
+    # p1 is untouched.
+    assert repo.get_project(p1).codename == "shared"
+
+
+@pytest.mark.contract
+def test_save_draft_uniquifies_default_codename_on_insert(repo: Any) -> None:
+    """Several BRAND-NEW projects sharing a default codename
+    (``untitled-project``) must all save — the UNIQUE codename column would
+    otherwise 500 the second one's first autosave, so the project row is never
+    created and it reverts to defaults on reload. The insert uniquifies."""
+    p1, p2, p3 = uuid4(), uuid4(), uuid4()
+    r1 = repo.save_draft(p1, name="A", codename="untitled-project", config={})
+    r2 = repo.save_draft(p2, name="B", codename="untitled-project", config={})
+    r3 = repo.save_draft(p3, name="C", codename="untitled-project", config={})
+
+    assert r1.codename == "untitled-project"
+    assert r2.codename == "untitled-project-2"
+    assert r3.codename == "untitled-project-3"
+    # All three rows exist and persisted (no silent drop).
+    assert {repo.get_project(p).codename for p in (p1, p2, p3)} == {
+        "untitled-project",
+        "untitled-project-2",
+        "untitled-project-3",
+    }
 
 
 @pytest.mark.contract

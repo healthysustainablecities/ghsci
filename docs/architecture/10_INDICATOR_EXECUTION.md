@@ -77,7 +77,7 @@ The worker is the only layer that performs canonical I/O. It is the imperative s
 Per node in the plan, the worker executes:
 
 1. **Open a storage session** via the storage manager.
-2. **Resolve typed inputs** through repository ports: - `FeatureInput` → `FeatureRepository.list_current_features(...)` - `ObservationInput` → `ObservationRepository.list_current_observations(...)` - `IndicatorResultInput` → `IndicatorResultRepository.read_result_set(...)` (or current view) - `AssetInput` → `FileAssetRepository.get(...)` - `ParameterInput` → already resolved by the planner The result is a typed `Inputs` object indexed by `input_alias`.
+2. **Resolve typed inputs** through repository ports: - `FeatureInput` → `FeatureRepository.list_current_features(...)` - `ObservationInput` → `ObservationRepository.list_current_observations(...)` - `IndicatorResultInput` → `IndicatorResultRepository.list_values_for_set(...)` / `aggregate_by_parent(...)` (or the current view) - `AssetInput` → `FileAssetRepository.get(...)` - `ParameterInput` → already resolved by the planner The result is a typed `Inputs` object indexed by `input_alias`.
 
 **`grouped_by` resolution.** When an `IndicatorResultInput` or `ObservationInput` declares `grouped_by=<parent_feature_type_slug>`, the worker performs an additional step:
    1. Read the underlying child rows as above (with `scenario_id` flowing through).
@@ -90,8 +90,8 @@ The `input_fingerprint` automatically captures relationship state because the re
 3. **Build the `IndicatorContext`** (see "Context shape" below).
 4. **Open the result set**: insert one row in `indicator_result_set` with `status='running'`, the planned `input_fingerprint`, the resolved `parameters_json`, the `config_snapshot_id`, the `code_version`, and a `lineage_json` blob recording the resolved inputs.
 5. **Invoke the kernel**: `kernel(ctx, inputs, params) → Iterable[IndicatorResultRow]`.
-6. **Bulk-write result rows** through `IndicatorResultRepository.bulk_write(result_set_id, rows)`. The repository is responsible for selecting the correct value column (`value_numeric` / `value_text` / `value_json`) based on the indicator's declared `value_type` (see the value-column-union invariant in `06_CANONICAL_DATA_MODEL.md`).
-7. **Close the result set**: update to `status='succeeded'`, record `completed_at`, and (if applicable) mark superseded prior result sets as `stale`.
+6. **Write result rows** through `IndicatorResultRepository.write_indicator_results(result_set_id, rows)`. The repository selects the correct value column (`value_numeric` / `value_text` / `value_json`) based on the indicator's declared `value_type` (see the value-column-union invariant in `06_CANONICAL_DATA_MODEL.md`) and validates every `feature_id` against `curated.feature` (app-layer FK).
+7. **Close the result set** via `IndicatorResultRepository.complete_result_set(...)`: update to `status='succeeded'`, record `completed_at`, and (if applicable) mark superseded prior result sets as `stale`.
 8. **Optionally trigger materializers** declared in `materializations_json`. V1 is lazy-on-request only — see "Materialization" below.
 
 If any step after the result-set insert fails, the worker:
@@ -105,16 +105,14 @@ The worker is also responsible for cancellation: a cancellation signal transitio
 
 ### Context shape
 
-The kernel receives an `IndicatorContext` with:
+The kernel receives an `IndicatorContext` (`src/ghsci/indicators/idl.py`) with exactly these fields:
 
-- `job_id`, `result_set_id`, `indicator_slug`, `code_version`.
-- `config_snapshot_id`.
-- `work_dir`, `artifacts_dir` (per-job scratch paths).
-- `duckdb` — a runtime object exposing **scratch** sessions only: - `ctx.duckdb.job` — a job-scoped session for analytical scratch work (TEMP tables, joins, window functions). Non-canonical. Disposed at job end. May not be used for canonical reads or writes.
-- A logger.
-- Cancellation token.
+- `project_id`, `task_id`, `result_set_id`, `indicator_slug`.
+- `code_version`, `config_snapshot_id`, `scenario_id` (`None` for baseline runs).
+- `network_mode` (`walking`/`cycling`/`driving`; `None` for pre-mode runs) — the travel-mode run dimension, a sibling of `scenario_id`. Exposed for lineage/labelling only; like `scenario_id`, kernels must **not** branch on it.
+- `work_dir`, `artifacts_dir` (per-task scratch paths).
 
-The context **does not** expose repository ports. The kernel is not allowed to call repositories directly; that is the worker's job. If a kernel needs data, it must come through the typed `inputs` object, which the worker materialized in step 2.
+The context **does not** expose repository ports, a scratch DuckDB runtime, a logger, a cancellation token, or the resolved `params` — those are not on the v1 model. The kernel is not allowed to call repositories directly; that is the worker's job. If a kernel needs data, it must come through the typed `inputs` object (and the resolved params), which the worker passes when invoking the kernel — `kernel(ctx, inputs, params)`. Cancellation is handled by the worker (it transitions a `running` result set to `cancelled`), not via a token on the context.
 
 ## Compute kernel contract (functional core)
 
@@ -172,7 +170,7 @@ class Materializer:
 
 Rules:
 
-- One module per kind under `src/ghsci/spatial/indicators/materializers/`.
+- One module per kind under `src/ghsci/indicators/materializers/` (target layout; the materializer machinery is not built in v1 — materialization is lazy-on-request).
 - A registry maps `kind → Materializer` instance; `materializations` declared on `@indicator` must reference registered kinds (sync enforces).
 - Materializers write under `ctx.work_dir` and register the final file via `asset_repo` with `role='materialization'`, `metadata_json` containing the source `indicator_result_set.id` and the materializer kind+version.
 - Materializers never read `serving.*` directly and never invoke the kernel.
@@ -236,6 +234,8 @@ How `scenario_id` flows through a run:
 4. **Result set.** The worker stamps `scenario_id` on the `indicator_result_set` row it opens. The duplicate-run guard composite key includes `scenario_id`.
 5. **Kernel.** **Receives the unified input view**, the same shape as a baseline run. The kernel does not branch on scenario state; reading `ctx.scenario_id` inside the kernel is an authoring anti-pattern (see `08_INDICATOR_AUTHORING.md`).
 6. **Lineage events.** OpenLineage events carry a `ghsci.scenarioId` facet (null for baseline).
+
+**Travel-mode (`network_mode`) flows the same way, as a parallel run dimension.** The configured `street_network.profile` for the apply is set on `ResolvedApplyArgs.network_mode`, carried by the orchestrator, and passed to `run_indicator`. The worker includes it in `input_fingerprint` (so a network-agnostic indicator like population gets a distinct result_set per mode and never reuses a walking result for a cycling apply), stamps it on the `indicator_result_set` row, and adds it to the duplicate-run guard key `(indicator_slug, input_fingerprint, scenario_id, network_mode)`. One mode per apply in v1; results from separate walk/bike/car applies coexist and compare. Like `scenario_id`, the kernel receives it on `ctx` for lineage only and does not branch on it.
 
 The strategic property remains: **kernels are scenario-blind by contract.** Adding new scenario behaviors in the future (multi-scenario comparisons, scenario chaining beyond depth 5, materialization-on-apply for very large scenarios) is repository / worker work; no kernel changes.
 

@@ -18,25 +18,29 @@ the OSMnx pipeline (``project_graph``, ``consolidate_intersections``,
 ``compose`` for multi-polygon AOIs, weakly-connected-component
 pruning) stays unchanged from legacy.
 
-**Output**: a serialized NetworkX graph artifact (pickle) under
-``ctx.work_dir`` referenced from a single sentinel ``network``
-feature in ``CuratedWriteBatch``. The sentinel's
-``attributes_json`` carries the artifact path + summary stats
-(``n_nodes``, ``n_edges``, ``target_crs``,
+**Output**: two **GeoArrow-encoded GeoParquet** files —
+``nodes.parquet`` (osmid, x, y, Point) and ``edges.parquet``
+(u, v, key, length, LineString) — under the durable
+``ctx.artifact_dir``, referenced from a single sentinel ``network``
+feature in ``CuratedWriteBatch``. The sentinel's ``attributes_json``
+carries ``nodes_path``/``edges_path``/``artifact_sha256`` + summary
+stats (``n_nodes``, ``n_edges``, ``target_crs``,
 ``intersection_tolerance_m``, ``connection_threshold``,
-``network_type``, ``retain_all``, ``apply_osmnx_simplify``) so
-downstream accessibility
-indicators (slice 7+) can locate and load the graph + audit how
-it was built without re-running NetworkLoader. The sentinel
-feature is the architectural anchor: it has lifecycle (current /
-retired), lineage, and a stable ``source_record_ref`` so re-
-applies retire-and-replace cleanly.
+``profile``, ``retain_all``, ``apply_osmnx_simplify``) so
+downstream accessibility indicators can locate + rebuild the graph
++ audit how it was built without re-running NetworkLoader. The
+sentinel feature is the architectural anchor: lifecycle (current /
+retired), lineage, and a stable ``source_record_ref`` so re-applies
+retire-and-replace cleanly.
 
-**Persistence format** (v1): pickle. Fastest round-trip; we
-control both the writer (here) and the reader (slice-7
-accessibility kernels). GraphML is portable across tooling
-ecosystems but ~10× larger and slower to read; deferred to v1.x
-if a need surfaces.
+**Persistence format**: GeoArrow GeoParquet nodes+edges (replacing
+the prior pickled NetworkX blob). Rationale: portable, version-safe
+(pickle breaks across NetworkX/Python versions), DuckDB/QGIS-
+inspectable, and GeoArrow-encodable (homogeneous geom per file →
+zero-copy to lonboard/deck.gl). AccessibilityLoader rebuilds the
+in-memory osmnx graph via ``graph_from_gdfs`` on load, so routing
+and the legacy ``consolidate_intersections`` density path are
+byte-for-byte equivalent (parity-gated).
 
 **No PostGIS / pgRouting**: per the plan's "single-tenant
 single-machine v1" posture (``16_SECURITY_AND_DEPLOYMENT.md``).
@@ -49,8 +53,8 @@ sequence of steps; every step is gated on a parameter so a
 Steps run only if their gate is enabled:
 
   1. **Read PBF** → pyrosm (current; only reader implemented in
-     v1) extracts ``(nodes_gdf, edges_gdf)`` filtered by
-     ``network_type``.
+     v1) extracts ``(nodes_gdf, edges_gdf)`` filtered by the travel-mode
+     ``profile`` (resolved to a pyrosm network_type via ``NETWORK_PROFILES``).
   2. **Adapt to osmnx contract** (``_prepare_for_osmnx``):
      normalise pyrosm's column names + index shape; drop dangling
      edges whose endpoints fell outside the bbox clip. Always
@@ -118,7 +122,7 @@ behind a future ``pbf_reader`` knob; deferred.
 from __future__ import annotations
 
 import hashlib
-import pickle
+import threading
 from pathlib import Path
 from typing import Any, Literal
 from uuid import NAMESPACE_DNS, UUID, uuid5
@@ -127,6 +131,8 @@ import shapely.geometry
 import shapely.wkb
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from ghsci.loaders.builtins import _upstreams
+from ghsci.loaders.builtins.network_profiles import NetworkProfile, resolve_profile
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
 from ghsci.loaders.types import (
@@ -136,6 +142,12 @@ from ghsci.loaders.types import (
 )
 from ghsci.storage.ids import FeatureId, FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
+
+# ``pyrosm.config.Conf.network_filters`` is process-global; serialize every
+# pyrosm read through this lock so a concurrent NetworkLoader run (FastAPI
+# threadpool / pytest-xdist) can't observe or corrupt a transiently-patched
+# highway-exclude filter. See ``NetworkLoader._read_pbf_to_gdfs``.
+_PYROSM_CONF_LOCK = threading.Lock()
 
 
 class NetworkLoaderParams(BaseModel):
@@ -154,12 +166,12 @@ class NetworkLoaderParams(BaseModel):
     bbox bounds the pyrosm extraction. Same convention as
     ``GridLoader.region_record_ref``."""
 
-    network_type: str = "walking"
-    """pyrosm network_type filter. ``walking`` matches OSMnx's
-    ``walk`` filter (footways, paths, residential roads, etc.).
-    Other supported values per pyrosm: ``driving``, ``cycling``,
-    ``walking+cycling``, ``all``. v1 indicators are pedestrian-
-    centric so ``walking`` is the production default."""
+    profile: NetworkProfile = "walking"
+    """Travel-mode profile the network is built for — ``walking`` (default) /
+    ``cycling`` / ``driving``. The profile drives the OSM edge filter; the
+    concrete mode-specific rules (pyrosm/osmnx network_type, edge excludes,
+    overpass filter) come from ``network_profiles.NETWORK_PROFILES``, so no
+    mode-specific constant is hardcoded in this loader."""
 
     pbf_reader: Literal["pyrosm", "overpass"] = "pyrosm"
     """PBF reader implementation.
@@ -190,41 +202,24 @@ class NetworkLoaderParams(BaseModel):
     Only meaningful when ``pbf_reader="overpass"``. Ignored otherwise.
     """
 
-    overpass_walk_filter: str | None = None
-    """Overpass custom_filter (Overpass-QL fragment) for the
-    ``ox.graph_from_polygon`` call. ``None`` (default) uses the legacy
-    Boeing & Higgs 2022 walk regex::
+    overpass_filter_override: str | None = None
+    """Advanced: override the profile's Overpass-QL ``custom_filter`` for the
+    ``ox.graph_from_polygon`` call. ``None`` (default) uses the profile's
+    filter from ``NETWORK_PROFILES`` (walking → the Boeing & Higgs 2022 walk
+    regex; cycling/driving → osmnx's built-in filter for that mode). Only
+    meaningful when ``pbf_reader="overpass"``."""
 
-        ["highway"]["area"!~"yes"]
-        ["highway"!~"motor|proposed|construction|abandoned|platform|raceway"]
-        ["foot"!~"no"]["service"!~"private"]["access"!~"private"]
+    edge_filter_overrides: list[str] | None = None
+    """Advanced: override the profile's pyrosm highway-exclude list. ``None``
+    (default) uses the profile's ``edge_excludes`` from ``NETWORK_PROFILES``
+    (which for walking is ``None`` → pyrosm's built-in walking filter).
 
-    Only meaningful when ``pbf_reader="overpass"``."""
-
-    network_walk_excludes: list[str] | None = None
-    """Override pyrosm's default ``walking`` exclude list (the
-    highway tag values pyrosm drops from a "walking" network).
-
-    pyrosm v0.7 default:
-        ["cycleway", "motor", "proposed", "construction", "abandoned",
-         "platform", "raceway", "motorway", "motorway_link"]
-
-    Legacy GHSCI v0 / Boeing & Higgs 2022 walk filter (matches the
-    Overpass ``custom_filter`` regex
-    ``["highway"!~"motor|proposed|construction|abandoned|platform|raceway"]``):
-        ["motor", "proposed", "construction", "abandoned",
-         "platform", "raceway", "motorway", "motorway_link"]
-    — i.e. KEEPS ``cycleway`` (pedestrians often walk on them).
-
-    Setting this list overrides pyrosm's default at runtime by
-    patching ``pyrosm.config.Conf.network_filters.walking['highway']``.
-    ``None`` (default) leaves pyrosm's behaviour unchanged.
-
-    On Las Palmas: removing ``cycleway`` from the excludes closes
-    the v2-vs-legacy node-count gap from −8.2% to −6.2% and the
-    edge-count gap from −9.8% to −7.0%. The residual ~7% is the
-    Overpass-vs-PBF data difference (the legacy reference was built
-    from a different OSM snapshot)."""
+    Legacy-parity example for ``walking``: pass the Boeing & Higgs walk list
+    ``["motor","proposed","construction","abandoned","platform","raceway",
+    "motorway","motorway_link"]`` — i.e. KEEP ``cycleway`` (pedestrians walk
+    on them), which closed the Las Palmas v2-vs-legacy node-count gap from
+    −8.2% to −6.2%. Applied at runtime by patching
+    ``pyrosm.config.Conf.network_filters[<network_type>]['highway']``."""
 
     retain_all: bool = False
     """When ``False`` (default), drop everything except the largest
@@ -250,12 +245,11 @@ class NetworkLoaderParams(BaseModel):
     simplification — a future v1.x can add edge-length-based
     pruning if needed."""
 
-    target_crs: str = "EPSG:3857"
-    """Metric CRS for ``project_graph``. EPSG:3857 (WebMercator) is
-    the legacy v0 default for the global benchmark; projects in
-    high-latitude or polar regions should override with a local
-    UTM zone. Required to be metric — consolidate_intersections
-    + edge-length-based indicators all assume metres."""
+    target_crs: str
+    """Metric CRS for ``project_graph`` — set by the resolver from the
+    project's ``metric_crs`` (no baked-in default). Must be metric:
+    ``consolidate_intersections`` + edge-length-based indicators all assume
+    metres. Legacy parity = set the project ``metric_crs`` to ``EPSG:3857``."""
 
     apply_osmnx_simplify: bool = False
     """If ``True``, run ``osmnx.simplify_graph`` after
@@ -340,8 +334,8 @@ class NetworkExpectations(ExpectationSet):
 )
 class NetworkLoader:
     """Derives a routable pedestrian network from the upstream OsmLoader's
-    raw PBF, persists it as a pickle artifact, emits a single sentinel
-    feature carrying the artifact reference + summary stats."""
+    raw PBF, persists it as GeoArrow GeoParquet nodes+edges, emits a single
+    sentinel feature carrying the artifact references + summary stats."""
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
@@ -350,13 +344,9 @@ class NetworkLoader:
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
 
         osm_result: LoaderRunResult = upstreams["osm"]
-        if osm_result.raw_asset is None:
-            raise ValueError(
-                "NetworkLoader: upstream 'osm' loader did not propagate "
-                "a raw_asset. Verify OsmLoader's fetch_raw step ran "
-                "(it should always — file a bug if you see this)."
-            )
-        pbf_path = Path(osm_result.raw_asset.path)
+        pbf_path = _upstreams.require_osm_asset(
+            osm_result, kind="raw", loader_name="NetworkLoader"
+        )
         if not pbf_path.exists():
             raise FileNotFoundError(
                 f"NetworkLoader: upstream OSM raw PBF {pbf_path!s} not "
@@ -371,7 +361,9 @@ class NetworkLoader:
         # a buffer is configured the resolver points ``region_record_ref`` at it,
         # so NetworkLoader builds the graph from whatever region it selects — no
         # per-loader buffering here.
-        region_polygon = self._region_polygon(region_result, params.region_record_ref)
+        region_polygon = _upstreams.region_polygon(
+            region_result, params.region_record_ref, loader_name="NetworkLoader"
+        )
 
         graph = self._build_graph(
             pbf_path=pbf_path,
@@ -382,7 +374,7 @@ class NetworkLoader:
         n_nodes = graph.number_of_nodes()
         n_edges = graph.number_of_edges()
         # Validate FIRST — empty / near-empty graphs are almost always
-        # a misconfig (wrong AOI, wrong network_type, PBF doesn't cover
+        # a misconfig (wrong AOI, wrong profile, PBF doesn't cover
         # the region) and we must fail the run BEFORE any artifact
         # lands on disk. Codex slice-4 review #1: the prior order
         # (write-then-validate) could leave a useless pickle in
@@ -394,7 +386,7 @@ class NetworkLoader:
             raise ExpectationSuiteFailed(
                 f"NetworkLoader: built graph has {n_nodes} nodes and "
                 f"{n_edges} edges — at least one of each is required. "
-                "Check params.network_type matches your PBF's tagging "
+                "Check params.profile matches your PBF's tagging "
                 "and params.region_record_ref points at the right AOI.",
                 context={
                     "error_code": "value_out_of_range",
@@ -404,17 +396,11 @@ class NetworkLoader:
                 },
             )
 
-        # Pickle to a per-run staging file under work_dir, hash the
-        # bytes, then atomically promote to a content-addressed
-        # durable path under ``ctx.artifact_dir / <sha[:8]> /
-        # network.pickle``. ``artifact_dir`` is the deployment-level
-        # durable root, distinct from scratch-scoped ``work_dir`` /
-        # ``standardized_dir`` (Codex slice-4 review round 2 #1).
-        # Same-content re-applies land at the same path → no churn,
-        # no overwrite of the file referenced by any historical
-        # retired sentinel; different-content runs land at distinct
-        # paths. Mirrors OsmLoader's M7 staging+rename pattern.
-        artifact_path, content_sha256 = self._persist_graph(graph, ctx)
+        # Persist nodes+edges as content-addressed GeoArrow GeoParquet under the
+        # durable ``ctx.artifact_dir`` (distinct from the TTL-cleaned scratch
+        # tree). Same content → same dir (no churn / no overwrite of a file a
+        # retired sentinel references); different content → a distinct dir.
+        nodes_path, edges_path, content_sha256 = self._persist_network(graph, ctx)
 
         # The sentinel carries the AOI polygon as its geometry — the
         # network IS scoped to that polygon, so the natural
@@ -438,13 +424,14 @@ class NetworkLoader:
             name=None,
             source_record_ref=source_record_ref,
             attributes_json={
-                "artifact_path": str(artifact_path),
-                "artifact_format": "pickle",
+                "nodes_path": str(nodes_path),
+                "edges_path": str(edges_path),
+                "artifact_format": "geoparquet",
                 "artifact_sha256": content_sha256,
                 "n_nodes": n_nodes,
                 "n_edges": n_edges,
                 "target_crs": params.target_crs,
-                "network_type": params.network_type,
+                "profile": params.profile,
                 "retain_all": params.retain_all,
                 "intersection_tolerance_m": params.intersection_tolerance_m,
                 "connection_threshold": params.connection_threshold,
@@ -454,92 +441,82 @@ class NetworkLoader:
         )
         return CuratedWriteBatch(features=[feature])
 
-    def _persist_graph(self, graph: Any, ctx: LoaderContext) -> tuple[Path, str]:
-        """Pickle ``graph`` to a per-run staging file, hash the bytes,
-        then atomically promote to a content-addressed durable path
-        under ``ctx.artifact_dir / <sha[:8]> / network.pickle``.
+    def _persist_network(
+        self, graph: Any, ctx: LoaderContext
+    ) -> tuple[Path, Path, str]:
+        """Persist ``graph`` as two **GeoArrow-encoded GeoParquet** files —
+        ``nodes.parquet`` (osmid, x, y, Point geometry) and ``edges.parquet``
+        (u, v, key, length, LineString geometry) — under a content-addressed
+        durable directory ``ctx.artifact_dir / <sha[:8]> /``.
 
-        Returns ``(landing_path, content_sha256_hex)``. Same content
-        produces the same landing path (no overwrite); different
-        content lands at a distinct path so historical retired
-        sentinels referencing prior bytes stay valid even after a
-        re-apply produces new bytes. Mirrors the M7 OsmLoader
-        staging+rename lifecycle (per ``05_DATA_PIPELINE.md`` "Raw
-        zone is content-addressed"; same posture applies to derived
-        artifacts that participate in the curated lineage).
+        Returns ``(nodes_path, edges_path, content_sha256_hex)``. This replaces
+        the prior opaque pickled-NetworkX artifact: GeoParquet is portable,
+        DuckDB/QGIS-inspectable, version-safe, and (homogeneous geom per file)
+        GeoArrow-encodable — feeding lonboard/deck.gl zero-copy. AccessibilityLoader
+        rebuilds the in-memory osmnx graph via ``graph_from_gdfs`` on load, so
+        routing AND the legacy ``consolidate_intersections`` density path are
+        byte-for-byte equivalent (parity-gated).
 
-        Codex slice-4 review round 2 #1: ``ctx.artifact_dir`` is the
-        deployment-level durable root, distinct from
-        ``ctx.standardized_dir`` / ``ctx.work_dir`` (which both live
-        under the per-run scratch tree and are vulnerable to TTL
-        cleanup). Loaders that produce durable side-artifacts
-        referenced from canonical rows MUST land them under
-        ``artifact_dir``; ``None`` here is a deployment misconfig
-        for any apply that includes NetworkLoader.
-
-        Cleanup: on exception during hashing / promotion, the
-        staging file is removed before re-raising so a failed
-        derive() never leaves a half-written orphan in work_dir.
+        Same content → same landing dir (idempotent re-apply, no overwrite of a
+        file a retired sentinel still references); different content → a distinct
+        dir. ``ctx.artifact_dir`` is the deployment-level durable root (distinct
+        from the TTL-cleaned scratch tree); ``None`` is a deployment misconfig for
+        any apply including NetworkLoader.
         """
+        from ghsci.loaders.builtins._network_io import write_network_parquet
+
         if ctx.artifact_dir is None:
             raise ValueError(
-                "NetworkLoader: ctx.artifact_dir is None. The pickled "
-                "graph artifact must land in a durable per-project "
-                "directory outside the per-run scratch tree (which "
-                "operators may clean by TTL). Configure the runner "
-                "with `artifact_dir=<deployment.storage.data_dir>/"
-                "artifacts/<project_id>` (or analogous) before applying "
-                "this loader."
+                "NetworkLoader: ctx.artifact_dir is None. The network "
+                "GeoParquet artifacts must land in a durable per-project "
+                "directory outside the per-run scratch tree (which operators "
+                "may clean by TTL). Configure the runner with "
+                "`artifact_dir=<deployment.storage.data_dir>/artifacts/"
+                "<project_id>` (or analogous) before applying this loader."
             )
         ctx.work_dir.mkdir(parents=True, exist_ok=True)
         ctx.artifact_dir.mkdir(parents=True, exist_ok=True)
 
-        staging_path = ctx.work_dir / f".staging_network_{ctx.ingestion_run_id}.pickle"
-        digest = hashlib.sha256()
+        # Stage in work_dir, hash both files' bytes, promote atomically.
+        staging = ctx.work_dir / f".staging_network_{ctx.ingestion_run_id}"
+        staging.mkdir(parents=True, exist_ok=True)
+        stage_nodes = staging / "nodes.parquet"
+        stage_edges = staging / "edges.parquet"
         try:
-            with staging_path.open("wb") as fp:
-                pickle.dump(graph, fp, protocol=pickle.HIGHEST_PROTOCOL)
-            with staging_path.open("rb") as fp:
-                while True:
-                    chunk = fp.read(64 * 1024)
-                    if not chunk:
-                        break
-                    digest.update(chunk)
+            write_network_parquet(graph, stage_nodes, stage_edges)
+            digest = hashlib.sha256()
+            for part in (stage_nodes, stage_edges):
+                with part.open("rb") as fp:
+                    while chunk := fp.read(64 * 1024):
+                        digest.update(chunk)
             content_sha256 = digest.hexdigest()
-            landing_dir = ctx.artifact_dir / content_sha256[:8]
-            landing_dir.mkdir(parents=True, exist_ok=True)
-            landing_path = landing_dir / "network.pickle"
-            if landing_path.exists():
-                # Same content already on disk (idempotent re-apply
-                # or hash collision on the prefix; the full sha256
-                # is still recorded on the sentinel so the consumer
-                # can verify). Drop the staging file rather than
-                # overwriting the durable landing — overwriting
-                # would briefly leave callers with partial bytes.
-                staging_path.unlink(missing_ok=True)
-            else:
-                # Atomic rename within the same filesystem moves the
-                # staging bytes into the durable location in one
-                # syscall — no torn read possible.
-                staging_path.rename(landing_path)
-            return landing_path, content_sha256
-        except Exception:
-            staging_path.unlink(missing_ok=True)
-            raise
 
-    def _region_polygon(self, region_result: LoaderRunResult, record_ref: str) -> Any:
-        """Load the AOI polygon from upstream RegionLoader. Strict
-        match on ``source_record_ref`` (same posture as PoiLoader /
-        GridLoader)."""
-        feats = region_result.applied.get("features", [])
-        for feat in feats:
-            if feat.source_record_ref == record_ref:
-                return shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
-        raise ValueError(
-            f"NetworkLoader: region feature {record_ref!r} not found in "
-            f"upstream 'region' loader's results "
-            f"(saw {[f.source_record_ref for f in feats]!r})."
-        )
+            import shutil
+
+            landing_dir = ctx.artifact_dir / content_sha256[:8]
+            nodes_path = landing_dir / "nodes.parquet"
+            edges_path = landing_dir / "edges.parquet"
+            if nodes_path.exists() and edges_path.exists():
+                # Both already durable (idempotent re-apply) — drop staging.
+                shutil.rmtree(staging, ignore_errors=True)
+            else:
+                # Either nothing landed yet, or a prior promote left a partial
+                # (one of two files) — e.g. a crash between the two renames.
+                # Two-file promotion can't be a single atomic syscall, so clear
+                # any partial first, then promote both, so a retired sentinel
+                # never ends up pointing at a half-written pair.
+                landing_dir.mkdir(parents=True, exist_ok=True)
+                nodes_path.unlink(missing_ok=True)
+                edges_path.unlink(missing_ok=True)
+                stage_nodes.rename(nodes_path)
+                stage_edges.rename(edges_path)
+                shutil.rmtree(staging, ignore_errors=True)
+            return nodes_path, edges_path, content_sha256
+        except Exception:
+            import shutil
+
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
 
     def _build_graph(
         self,
@@ -567,6 +544,11 @@ class NetworkLoader:
         import networkx as nx
         import osmnx as ox
 
+        # Resolve the travel-mode profile → concrete pyrosm/osmnx network types
+        # + edge filters. This is the single seam where the mode maps to OSM
+        # filter rules; nothing below is mode-specific.
+        profile_spec = resolve_profile(params.profile)
+
         if params.pbf_reader == "overpass":
             # Legacy GHSCI v0 reproducibility mode: query Overpass API
             # via ox.graph_from_polygon, matching legacy
@@ -575,7 +557,10 @@ class NetworkLoader:
             # ignored; the network is built fresh from Overpass.
             graph = self._read_overpass_to_graph(
                 region_polygon=region_polygon,
-                walk_filter=params.overpass_walk_filter,
+                osmnx_network_type=profile_spec.osmnx_network_type,
+                custom_filter=(
+                    params.overpass_filter_override or profile_spec.overpass_filter
+                ),
                 retain_all=params.retain_all,
                 overpass_date=params.overpass_date,
             )
@@ -583,8 +568,10 @@ class NetworkLoader:
             nodes_gdf, edges_gdf = self._read_pbf_to_gdfs(
                 pbf_path=pbf_path,
                 region_polygon=region_polygon,
-                network_type=params.network_type,
-                network_walk_excludes=params.network_walk_excludes,
+                pyrosm_network_type=profile_spec.pyrosm_network_type,
+                edge_excludes=(
+                    params.edge_filter_overrides or profile_spec.edge_excludes
+                ),
             )
             nodes_gdf, edges_gdf = self._prepare_for_osmnx(nodes_gdf, edges_gdf)
             graph = ox.graph_from_gdfs(nodes_gdf, edges_gdf)
@@ -814,7 +801,8 @@ class NetworkLoader:
         self,
         *,
         region_polygon: Any,
-        walk_filter: str | None,
+        osmnx_network_type: str,
+        custom_filter: str | None,
         retain_all: bool,
         overpass_date: str | None,
     ) -> Any:
@@ -832,13 +820,10 @@ class NetworkLoader:
         """
         import osmnx as ox
 
-        legacy_walk_filter = (
-            '["highway"]["area"!~"yes"]'
-            '["highway"!~"motor|proposed|construction|abandoned|platform|raceway"]'
-            '["foot"!~"no"]["service"!~"private"]["access"!~"private"]'
-        )
-        custom_filter = walk_filter or legacy_walk_filter
-
+        # ``custom_filter`` and ``osmnx_network_type`` come from the resolved
+        # travel-mode profile (``NETWORK_PROFILES``); no walking-specific
+        # constant is hardcoded here. When ``custom_filter`` is ``None`` osmnx
+        # falls back to its built-in filter for ``osmnx_network_type``.
         # ``ox.settings`` is process-global; snapshot and restore so a
         # date-pinned query here can't bleed into later osmnx calls in the
         # same process.
@@ -856,7 +841,7 @@ class NetworkLoader:
                 region_polygon,
                 custom_filter=custom_filter,
                 retain_all=retain_all,
-                network_type="walk",
+                network_type=osmnx_network_type,
                 simplify=False,
             )
         finally:
@@ -867,51 +852,64 @@ class NetworkLoader:
         *,
         pbf_path: Path,
         region_polygon: Any,
-        network_type: str,
-        network_walk_excludes: list[str] | None = None,
+        pyrosm_network_type: str,
+        edge_excludes: list[str] | None = None,
     ) -> tuple[Any, Any]:
         """Read ``pbf_path`` clipped to ``region_polygon`` via pyrosm;
         return ``(nodes_gdf, edges_gdf)`` ready for
         ``osmnx.graph_from_gdfs``.
 
-        Held in its own method as a test seam: unit tests
+        ``pyrosm_network_type`` + ``edge_excludes`` come from the resolved
+        travel-mode profile. Held in its own method as a test seam: unit tests
         monkeypatch this to return synthetic GeoDataFrames so the
         consolidate / prune / project pipeline can be exercised
         without a real PBF on disk."""
         from pyrosm import OSM
 
-        # Optionally override pyrosm's built-in walking-exclude list.
-        # Legacy GHSCI v0 keeps cycleway in the walk network; pyrosm's
-        # default excludes it. ``Conf.network_filters`` is process-global,
-        # so snapshot the prior value and restore it after the read —
-        # otherwise the override permanently changes pyrosm's filter for
-        # every later NetworkLoader run in the same process.
-        restore_walk_highway = False
-        saved_walk_highway: Any = None
-        if network_walk_excludes is not None and network_type == "walking":
-            from pyrosm.config import Conf as _PyrosmConf
-
-            saved_walk_highway = _PyrosmConf.network_filters.walking.get("highway")
-            restore_walk_highway = True
-            _PyrosmConf.network_filters.walking["highway"] = list(network_walk_excludes)
-
-        try:
-            # pyrosm's bounding_box accepts shapely geometries directly,
-            # including MultiPolygons — no compose loop needed for
-            # multi-component AOIs.
-            osm = OSM(str(pbf_path), bounding_box=region_polygon)
-            nodes_gdf, edges_gdf = osm.get_network(
-                network_type=network_type, nodes=True
-            )
-        finally:
-            if restore_walk_highway:
+        # ``Conf.network_filters`` is process-global. Optionally override the
+        # profile's built-in highway-exclude list (e.g. legacy walk keeps
+        # ``cycleway`` that pyrosm drops), then restore it. Even a no-override
+        # read consults the global filter, so the whole read is serialized
+        # under ``_PYROSM_CONF_LOCK`` to keep concurrent runs from racing.
+        with _PYROSM_CONF_LOCK:
+            restore_highway = False
+            highway_existed = False
+            saved_highway: Any = None
+            if edge_excludes is not None:
                 from pyrosm.config import Conf as _PyrosmConf
 
-                _PyrosmConf.network_filters.walking["highway"] = saved_walk_highway
+                mode_filter = getattr(_PyrosmConf.network_filters, pyrosm_network_type)
+                highway_existed = "highway" in mode_filter
+                saved_highway = mode_filter.get("highway")
+                restore_highway = True
+                mode_filter["highway"] = list(edge_excludes)
+
+            try:
+                # pyrosm's bounding_box accepts shapely geometries directly,
+                # including MultiPolygons — no compose loop needed for
+                # multi-component AOIs.
+                osm = OSM(str(pbf_path), bounding_box=region_polygon)
+                nodes_gdf, edges_gdf = osm.get_network(
+                    network_type=pyrosm_network_type, nodes=True
+                )
+            finally:
+                if restore_highway:
+                    from pyrosm.config import Conf as _PyrosmConf
+
+                    mode_filter = getattr(
+                        _PyrosmConf.network_filters, pyrosm_network_type
+                    )
+                    # Restore exactly: re-set the prior value, or drop the key
+                    # entirely if it didn't exist before the override.
+                    if highway_existed:
+                        mode_filter["highway"] = saved_highway
+                    else:
+                        mode_filter.pop("highway", None)
+
         if nodes_gdf is None or edges_gdf is None:
             raise ValueError(
                 f"NetworkLoader: pyrosm returned no network for "
-                f"network_type={network_type!r} on {pbf_path!s}. "
+                f"network_type={pyrosm_network_type!r} on {pbf_path!s}. "
                 "Likely causes: PBF doesn't intersect the AOI, or "
                 "the AOI has no streets matching the requested "
                 "network type (water-only / desert AOI?)."

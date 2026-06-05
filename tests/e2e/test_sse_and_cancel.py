@@ -23,52 +23,14 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from ghsci.storage.memory import MemoryBackend
+from ghsci.testing import make_project_config
+from tests._support.stub_chain import STUB_LOADER_COUNT
 
 
-def _csv(tmp_path: Path) -> Path:
-    """Tiny GeoTIFF for the population source. Helper kept named
-    ``_csv`` to minimise diff churn after the GhsPopLoader removal —
-    population is now a raster source consumed by RasterGridLoader.
-    2×2 pixels covering bbox (0, 0)→(0.2, 0.2), one population value
-    per pixel — produces exactly 4 grid_cell features (matching what
-    the legacy 4-row CSV produced via GridLoader)."""
-    import numpy as np
-    import rasterio
-    from rasterio.transform import from_origin
-
-    p = tmp_path / "pop.tif"
-    transform = from_origin(0.0, 0.2, 0.1, 0.1)
-    profile = {
-        "driver": "GTiff",
-        "height": 2,
-        "width": 2,
-        "count": 1,
-        "dtype": "float32",
-        "crs": "EPSG:4326",
-        "transform": transform,
-    }
-    pixels = np.array([[100.0, 200.0], [300.0, 400.0]], dtype="float32")
-    with rasterio.open(p, "w", **profile) as dst:
-        dst.write(pixels, 1)
-    return p
-
-
-def _payload(csv: Path) -> dict:
-    return {
-        "name": "Mini",
-        "codename": "mini",
-        "region": {"kind": "bounds", "bbox": [0.0, 0.0, 0.2, 0.2]},
-        "metric_crs": {"id": "EPSG:32633"},
-        "target_year": 2024,
-        "country": {"code": "IT"},
-        "sources": {
-            "population": {
-                "loader": "ghs_pop_loader",
-                "preset": "ghs_pop_2023a",
-                "params": {"source_path": str(csv), "validate_as_cog": False},
-            }
-        },
-    }
+def _payload() -> dict:
+    # Complete, apply-valid config via the shared factory. Loader
+    # execution is stubbed so no real raster/OSM source is read.
+    return make_project_config().model_dump(mode="json", by_alias=True)
 
 
 @pytest.fixture
@@ -98,17 +60,16 @@ def _parse_sse_events(text: str) -> list[tuple[str, dict]]:
 
 @pytest.mark.e2e
 def test_sse_snapshots_then_streams_to_terminal(
-    client: TestClient, tmp_path: Path
+    client: TestClient, stub_apply_chain
 ) -> None:
     """Apply a run, then connect SSE — snapshot covers the
     pre-existing tasks; the stream closes cleanly after the
     terminal run_status event."""
     pid = str(uuid4())
-    csv = _csv(tmp_path)
 
     response = client.post(
         f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
+        json=_payload(),
         headers={"Prefer": "wait=10"},
     )
     assert response.status_code == 202
@@ -121,11 +82,11 @@ def test_sse_snapshots_then_streams_to_terminal(
     assert sse.status_code == 200
     assert sse.headers["content-type"].startswith("text/event-stream")
     events = _parse_sse_events(sse.text)
-    # 1 run_status (snapshot) + 3 task_status (snapshot of finished
-    # tasks: 2 loaders [region, raster_grid] + 1 indicator)
+    # 1 run_status (snapshot) + one task_status per stub loader (no
+    # indicator tasks under the stub chain).
     by_event = [e[0] for e in events]
     assert "run_status" in by_event
-    assert by_event.count("task_status") == 3
+    assert by_event.count("task_status") == STUB_LOADER_COUNT
     run_event = next(p for n, p in events if n == "run_status")
     assert run_event["status"] == "succeeded"
 
@@ -140,7 +101,7 @@ def test_get_events_404s_on_unknown_run(client: TestClient) -> None:
 
 @pytest.mark.e2e
 def test_cancel_run_marks_remaining_tasks_cancelled(
-    client: TestClient, tmp_path: Path
+    client: TestClient, stub_apply_chain
 ) -> None:
     """Pre-flag cancellation, then run apply: the orchestrator's
     pre-task check trips immediately on the first loader, which
@@ -152,16 +113,15 @@ def test_cancel_run_marks_remaining_tasks_cancelled(
     ≤10s budget is checked at task boundaries which v1 hits
     multiple times per second."""
     pid = str(uuid4())
-    csv = _csv(tmp_path)
 
     # Save intent + create snapshot via a save-only call to seed
     # state without launching a run.
-    client.post(f"/api/v1/projects/{pid}", json=_payload(csv))
+    client.post(f"/api/v1/projects/{pid}", json=_payload())
 
     # We need to slip cancellation in before dispatch starts. Easiest
     # way that's race-free: call apply WITHOUT wait (fire-and-forget),
     # then immediately request cancel, then poll terminal status.
-    response = client.post(f"/api/v1/projects/{pid}/apply", json=_payload(csv))
+    response = client.post(f"/api/v1/projects/{pid}/apply", json=_payload())
     assert response.status_code == 202
     run_id = response.json()["run_id"]
 
@@ -210,7 +170,7 @@ def test_cancel_unknown_run_returns_404(client: TestClient) -> None:
 
 @pytest.mark.e2e
 def test_cancel_already_terminal_run_is_idempotent_no_op(
-    client: TestClient, tmp_path: Path
+    client: TestClient, stub_apply_chain
 ) -> None:
     """Regression: a cancel request for a run that's already
     terminal must NOT add a stale entry to the bus's cancellation
@@ -218,12 +178,11 @@ def test_cancel_already_terminal_run_is_idempotent_no_op(
     threading.Event per stale request; the endpoint should
     short-circuit with status='already_terminal' instead."""
     pid = str(uuid4())
-    csv = _csv(tmp_path)
 
     # Drive the run to terminal.
     response = client.post(
         f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
+        json=_payload(),
         headers={"Prefer": "wait=10"},
     )
     assert response.status_code == 202
@@ -259,63 +218,47 @@ def test_cancel_pre_flagged_run_terminates_in_cancelled_state(
     first task boundary trips the flag and the run aggregates to
     ``cancelled``."""
 
-    from ghsci.indicators import indicator_registry
-    from ghsci.orchestration import Orchestrator, resolve_apply_args
-    from ghsci.settings import (
-        CountryReference,
-        CRSReference,
-        ProjectConfig,
-        ProjectSources,
-        RegionFromBounds,
-        SourceSelection,
-    )
+    from ghsci.orchestration import Orchestrator
     from ghsci.storage.ids import ProjectId
+    from tests._support.stub_chain import (
+        isolate_loaders,
+        seed_backend_for_stub_chain,
+        stub_loader_chain,
+    )
 
     backend = client.app.state.backend
     bus = client.app.state.event_bus
     project_id = ProjectId(uuid4())
-    csv = _csv(tmp_path)
 
-    cfg = ProjectConfig(
-        name="x",
-        codename="x",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="IT"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(csv), "validate_as_cog": False},
-            ),
-        ),
-    )
+    cfg = make_project_config()
     backend.project_config.save_intent(project_id, cfg)
     snap = backend.project_config.create_snapshot(
         project_id, cfg, source="api", code_version="test"
     )
     project_backend = backend.open_project_backend(project_id)
-    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-    args = resolve_apply_args(cfg, project_backend)
+    seeded = seed_backend_for_stub_chain(project_backend)
 
-    orch = Orchestrator(
-        global_backend=backend,
-        project_backend=project_backend,
-        project_id=project_id,
-        config_snapshot_id=snap.id,
-        scratch_dir=tmp_path / "scratch",
-        code_version="test",
-        loader_classes=args.loader_classes,
-        indicator_slugs=args.indicator_slugs,
-        sources=args.sources,
-        params_by_role=args.params_by_role,
-        event_bus=bus,
-    )
-    run_row = orch.prepare()
-    # Flag cancel AFTER prepare (run row exists) but BEFORE dispatch.
-    bus.request_cancel(run_row.id)
-    final = orch.dispatch()
+    with isolate_loaders():
+        orch = Orchestrator(
+            global_backend=backend,
+            project_backend=project_backend,
+            project_id=project_id,
+            config_snapshot_id=snap.id,
+            scratch_dir=tmp_path / "scratch",
+            code_version="test",
+            loader_classes=stub_loader_chain(seeded),
+            indicator_slugs=[],
+            sources={
+                "region": seeded["region_src"],
+                "grid_cells": seeded["grid_src"],
+            },
+            params_by_role={"region": {}, "grid_cells": {}},
+            event_bus=bus,
+        )
+        run_row = orch.prepare()
+        # Flag cancel AFTER prepare (run row exists) but BEFORE dispatch.
+        bus.request_cancel(run_row.id)
+        final = orch.dispatch()
 
     assert final.status == "cancelled"
     tasks = client.get(f"/api/v1/runs/{run_row.id}/tasks").json()["items"]

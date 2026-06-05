@@ -21,16 +21,14 @@ from ghsci.orchestration.resolver import (
     validate_static_apply_config,
 )
 from ghsci.settings import (
-    CountryReference,
-    CRSReference,
     ProjectConfig,
     ProjectSources,
-    RegionFromBounds,
     RegionFromFile,
     RegionFromPlace,
     SourceSelection,
 )
 from ghsci.settings.metadata import DatasetMetadata
+from ghsci.testing import make_osm_source, make_population_source, make_project_config
 
 
 def _make_pop_raster(path: Path) -> None:
@@ -53,58 +51,90 @@ def _make_pop_raster(path: Path) -> None:
         dst.write(pixels, 1)
 
 
+def _osm_metadata() -> DatasetMetadata:
+    return DatasetMetadata(
+        title="OSM PBF (test)",
+        attribution="© OpenStreetMap contributors",
+        license="ODbL",
+        citations=["OpenStreetMap"],
+    )
+
+
 def _config(pop_path: Path, osm_path: Path | None) -> ProjectConfig:
-    sources_kwargs = {
-        "population": SourceSelection(
-            loader="ghs_pop_loader",
-            preset="ghs_pop_2023a",
-            params={"source_path": str(pop_path), "validate_as_cog": False},
-        ),
-    }
-    if osm_path is not None:
-        sources_kwargs["osm"] = SourceSelection(
-            loader="osm_loader",
-            preset=None,
-            metadata=DatasetMetadata(
-                title="OSM PBF (test)",
-                attribution="© OpenStreetMap contributors",
-                license="ODbL",
-                citations=["OpenStreetMap"],
-            ),
-            params={"source_path": str(osm_path)},
-        )
-    return ProjectConfig(
+    """OSM is mandatory, so it's always present. ``osm_path`` selects the mode:
+    a path ⇒ Mode A (operator PBF, staged through the sandbox — the security
+    path); ``None`` ⇒ Mode B (download, no local file to stage)."""
+    osm = (
+        make_osm_source(params={"source_path": str(osm_path)})
+        if osm_path is not None
+        else make_osm_source()
+    )
+    return make_project_config(
         name="sandbox-test",
         codename="sandbox-test",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="ES"),
-        sources=ProjectSources(**sources_kwargs),
+        population=make_population_source(
+            params={"source_path": str(pop_path), "validate_as_cog": False}
+        ),
+        osm=osm,
     )
 
 
 @pytest.mark.unit
-def test_validate_returns_named_result_with_osm_canonical_when_osm_set(
-    tmp_path: Path,
-) -> None:
-    """The named result carries OSM params iff ``sources.osm`` is configured."""
+def test_validate_returns_osm_canonical_for_both_modes(tmp_path: Path) -> None:
+    """OSM is mandatory, so the named result always carries OSM params. Mode A
+    (operator PBF) carries ``source_path``; Mode B (download) carries the
+    extract provider instead."""
     pop = tmp_path / "pop.tif"
     osm = tmp_path / "fake.pbf"
     _make_pop_raster(pop)
     osm.write_bytes(b"fake pbf bytes")
 
-    cfg_with = _config(pop, osm)
-    result = validate_static_apply_config(cfg_with)
+    # Mode A — operator PBF.
+    result = validate_static_apply_config(_config(pop, osm))
     assert result.canonical_pop_params["source_path"] == str(pop)
-    assert result.canonical_osm_params is not None
     assert result.canonical_osm_params["source_path"] == str(osm)
     assert result.content_sha256 is None  # No staging without uploads_dir
 
-    cfg_without = _config(pop, None)
-    result2 = validate_static_apply_config(cfg_without)
+    # Mode B — download; still produces canonical osm params, no source_path.
+    result2 = validate_static_apply_config(_config(pop, None))
     assert result2.canonical_pop_params["source_path"] == str(pop)
-    assert result2.canonical_osm_params is None
+    assert "source_path" not in result2.canonical_osm_params
+    assert result2.canonical_osm_params["osm_extract_source"] == "Geofabrik"
+
+
+@pytest.mark.unit
+def test_project_sources_requires_osm() -> None:
+    """OSM is a mandatory source — a ProjectSources without it fails to
+    construct (structural enforcement, no population-only mode)."""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="osm"):
+        ProjectSources(
+            population=SourceSelection(loader="ghs_pop_loader", preset="ghs_pop_2023a")
+        )
+
+
+@pytest.mark.unit
+def test_osm_source_without_metadata_rejected() -> None:
+    """A preset-less OSM source must carry provenance metadata (the UI supplies
+    a fixed OSM constant) — without it, validation fails. Locks in the
+    frontend companion fix."""
+    from pydantic import ValidationError
+
+    # With metadata → valid.
+    SourceSelection(
+        loader="osm_loader",
+        preset=None,
+        metadata=_osm_metadata(),
+        params={"osm_extract_source": "Geofabrik"},
+    )
+    # Without metadata → rejected.
+    with pytest.raises(ValidationError, match="metadata"):
+        SourceSelection(
+            loader="osm_loader",
+            preset=None,
+            params={"osm_extract_source": "Geofabrik"},
+        )
 
 
 @pytest.mark.unit
@@ -134,7 +164,8 @@ def test_pinned_place_region_apply_is_valid(tmp_path: Path) -> None:
     )
     result = validate_static_apply_config(cfg)
     assert result.canonical_pop_params["source_path"] == str(pop)
-    assert result.canonical_osm_params is None
+    # OSM is mandatory; Mode B (download) carries the extract provider.
+    assert result.canonical_osm_params["osm_extract_source"] == "Geofabrik"
     assert result.content_sha256 is None
 
 

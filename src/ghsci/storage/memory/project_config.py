@@ -99,6 +99,21 @@ class InMemoryProjectConfigRepository:
     def list_projects(self) -> list[ProjectRecord]:
         return sorted(self._projects.values(), key=lambda r: r.created_at, reverse=True)
 
+    def _free_codename(self, codename: str, project_id: ProjectId) -> str:
+        """First codename no OTHER project holds: ``codename`` itself, else
+        ``{codename}-2``, ``{codename}-3``, …. Mirrors the DuckDB adapter so the
+        two backends agree when several blank projects share a default
+        codename."""
+        taken = {
+            rec.codename for pid, rec in self._projects.items() if pid != project_id
+        }
+        if codename not in taken:
+            return codename
+        suffix = 2
+        while f"{codename}-{suffix}" in taken:
+            suffix += 1
+        return f"{codename}-{suffix}"
+
     def save_draft(
         self,
         project_id: ProjectId,
@@ -109,14 +124,28 @@ class InMemoryProjectConfigRepository:
     ) -> ProjectRecord:
         existing = self._projects.get(project_id)
         if existing is None:
+            # Mirror DuckDB's UNIQUE codename: uniquify a default shared by
+            # several blank projects (``untitled-project``) rather than allowing
+            # a silent duplicate — the autosave must never fail or diverge.
             record = ProjectRecord(
                 id=project_id,
-                codename=codename,
+                codename=self._free_codename(codename, project_id),
                 name=name,
                 created_at=datetime.now(UTC),
             )
         else:
-            record = existing.model_copy(update={"codename": codename, "name": name})
+            # Mirror the DuckDB contract: a draft save adopts a changed codename
+            # only when it's free (codename is a unique identity); otherwise the
+            # existing one is kept (the intended codename rides in the draft).
+            new_codename = codename
+            if codename != existing.codename and any(
+                pid != project_id and rec.codename == codename
+                for pid, rec in self._projects.items()
+            ):
+                new_codename = existing.codename
+            record = existing.model_copy(
+                update={"codename": new_codename, "name": name}
+            )
         self._projects[project_id] = record
         self._drafts[project_id] = config
         return record

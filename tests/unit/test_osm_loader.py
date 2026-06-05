@@ -207,6 +207,57 @@ def test_osm_expected_source_crs_reads_via_loader_spec_channel() -> None:
 
 
 @pytest.mark.unit
+def test_osm_standardize_reuses_durable_parquet_skipping_quackosm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P2-C: the standardized parquet lands in a durable, content-addressed
+    dir under ``artifact_dir``; a second ``standardize`` for the same raw +
+    params reuses it and does NOT re-invoke QuackOSM (avoids the PBF tax —
+    the runner re-runs the whole chain on every apply, so reuse must happen
+    inside ``standardize``)."""
+    import quackosm
+
+    pbf = tmp_path / "src" / "tiny.osm.pbf"
+    pbf.parent.mkdir()
+    _write_tiny_pbf(pbf)
+
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "scratch_std",
+        work_dir=tmp_path / "work",
+        artifact_dir=tmp_path / "artifacts" / "osm",
+        params={"source_path": str(pbf)},
+        started_at=datetime.now(UTC),
+    )
+    ctx.raw_dir.mkdir()
+
+    calls = {"n": 0}
+    real_convert = quackosm.convert_pbf_to_parquet
+
+    def _counting_convert(*args: object, **kwargs: object) -> object:
+        calls["n"] += 1
+        return real_convert(*args, **kwargs)
+
+    monkeypatch.setattr(quackosm, "convert_pbf_to_parquet", _counting_convert)
+
+    loader = OsmLoader()
+    raw = loader.fetch_raw(ctx)
+    std1 = loader.standardize(ctx, raw)
+    std2 = loader.standardize(ctx, raw)
+
+    assert calls["n"] == 1, "QuackOSM should run once, then the parse is reused"
+    assert std1.path == std2.path
+    assert std2.path.exists()
+    # Durable, content-addressed location (under artifact_dir, not scratch).
+    assert (tmp_path / "artifacts" / "osm" / "standardized") in std2.path.parents
+    assert std1.metadata_json["record_count"] == std2.metadata_json["record_count"]
+
+
+@pytest.mark.unit
 def test_osm_params_default_keep_all_tags_true() -> None:
     """Default policy: keep all tags. Slice 3+ derivation loaders
     may need adjacent tags (e.g. ``opening_hours`` next to
@@ -526,3 +577,107 @@ def test_osm_fetch_raw_no_source_path_no_aoi_raises(tmp_path: Path) -> None:
     ctx.raw_dir.mkdir()
     with pytest.raises(ValueError, match="aoi_bbox"):
         OsmLoader().fetch_raw(ctx)
+
+
+# ---- resolve_runtime_params: aoi_bbox from the resolved region -------------
+#
+# The runner calls ``OsmLoader.resolve_runtime_params(params, upstreams)``
+# after param validation and before the fingerprint, injecting ``aoi_bbox``
+# from the region geometry when the operator didn't supply one. The hook is
+# region-kind-agnostic: it reads whatever EPSG:4326 polygon RegionLoader
+# resolved (bounds/place/file/wkt/geojson all produce the same feature shape),
+# so a single test over a synthetic region feature covers every kind.
+
+
+def _region_feature(ref: str, geom: object) -> object:
+    """A stand-in for a FeatureWrite carrying just the two attributes the hook
+    reads: ``source_record_ref`` + ``geometry_wkb_hex`` (EPSG:4326 WKB hex)."""
+    from types import SimpleNamespace
+
+    import shapely.wkb
+
+    return SimpleNamespace(
+        source_record_ref=ref,
+        geometry_wkb_hex=shapely.wkb.dumps(geom).hex().upper(),
+    )
+
+
+def _region_upstream(features: list[object]) -> object:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(batch=SimpleNamespace(features=features))
+
+
+@pytest.mark.unit
+def test_resolve_runtime_params_derives_aoi_from_region() -> None:
+    import shapely.geometry
+
+    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+
+    geom = shapely.geometry.box(-15.5, 28.0, -15.3, 28.2)
+    upstreams = {
+        "region": _region_upstream([_region_feature(REGION_SOURCE_RECORD_REF, geom)])
+    }
+
+    out = OsmLoader.resolve_runtime_params(
+        {"osm_extract_source": "Geofabrik"}, upstreams
+    )
+
+    assert out["aoi_bbox"] == (-15.5, 28.0, -15.3, 28.2)
+    # Original params are preserved, not mutated in place.
+    assert out["osm_extract_source"] == "Geofabrik"
+    # Result must round-trip through the params model (valid aoi_bbox field).
+    assert OsmLoaderParams.model_validate(out).aoi_bbox == (-15.5, 28.0, -15.3, 28.2)
+
+
+@pytest.mark.unit
+def test_resolve_runtime_params_prefers_buffered_region() -> None:
+    import shapely.geometry
+
+    from ghsci.loaders.builtins.region import (
+        REGION_BUFFERED_SOURCE_RECORD_REF,
+        REGION_SOURCE_RECORD_REF,
+    )
+
+    analysis = shapely.geometry.box(-15.5, 28.0, -15.3, 28.2)
+    buffered = shapely.geometry.box(-15.6, 27.9, -15.2, 28.3)
+    upstreams = {
+        "region": _region_upstream(
+            [
+                _region_feature(REGION_SOURCE_RECORD_REF, analysis),
+                _region_feature(REGION_BUFFERED_SOURCE_RECORD_REF, buffered),
+            ]
+        )
+    }
+
+    out = OsmLoader.resolve_runtime_params({}, upstreams)
+
+    # The buffered acquisition region wins so the fetched/clipped OSM covers
+    # the buffered network (edges aren't truncated at the analysis boundary).
+    assert out["aoi_bbox"] == (-15.6, 27.9, -15.2, 28.3)
+
+
+@pytest.mark.unit
+def test_resolve_runtime_params_operator_aoi_wins() -> None:
+    import shapely.geometry
+
+    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+
+    geom = shapely.geometry.box(-15.5, 28.0, -15.3, 28.2)
+    upstreams = {
+        "region": _region_upstream([_region_feature(REGION_SOURCE_RECORD_REF, geom)])
+    }
+
+    out = OsmLoader.resolve_runtime_params(
+        {"aoi_bbox": (7.41, 43.72, 7.43, 43.74)}, upstreams
+    )
+
+    assert out["aoi_bbox"] == (7.41, 43.72, 7.43, 43.74)
+
+
+@pytest.mark.unit
+def test_resolve_runtime_params_noop_without_region() -> None:
+    # No region upstream → unchanged (Mode B's fingerprint raises its own
+    # clear error later; Mode A with source_path is unaffected).
+    params = {"source_path": "/tmp/x.pbf"}
+    assert OsmLoader.resolve_runtime_params(params, {}) == params

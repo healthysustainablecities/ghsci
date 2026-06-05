@@ -14,6 +14,7 @@ dependencies = [
     "pydantic[email]>=2.13.0",         # M1+ IDL pipeline (everywhere)
     "pydantic-settings>=2.14.0",       # M1 DeploymentConfig
     "pyyaml>=6.0.3",                   # M1 ProjectConfig YAML import/export
+    "ruamel.yaml>=0.18.0",             # annotated YAML export (schema-description comments)
     "jsonschema>=4.26.0",              # M1 catalog API JSON Schema generation
 
     # --- API + server (M1+) ---------------------------------------------------

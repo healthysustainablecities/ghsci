@@ -63,7 +63,7 @@ Resource-style URLs, plural nouns, no verbs:
 /api/v1/indicators
 /api/v1/indicators/{slug}
 /api/v1/indicators/{slug}/dependencies
-/api/v1/indicators/{slug}/compare             # baseline vs scenario
+/api/v1/projects/{project_id}/indicators/compare   # ?indicator_slug=&scenario_id=
 /api/v1/scenarios/{scenario_id}
 /api/v1/projects/{project_id}/scenarios
 /api/v1/reports/{slug}
@@ -629,6 +629,8 @@ unset.
 ### Catalog metadata (Layer A app catalog)
 
 All read-only. ETag + `Cache-Control: public, max-age=300, must-revalidate` (catalog values change only at app release). Owner: [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md), "App catalog API endpoints (Layer A2)".
+
+> **Status (v1).** The catalog router (`src/ghsci/api/routes/catalog.py`) currently implements only **`/api/v1/catalog/loaders`, `/api/v1/catalog/presets`, and `/api/v1/catalog/enums`**. The `/catalog/indicators`, `/catalog/indicators/{slug}`, `/catalog/reports`, `/catalog/feature-types`, and `/catalog/data-sources` rows below (and their top-level `/api/v1/indicators*` etc. aliases) are the **target** surface — not yet implemented.
 
 | Method | Path | Returns | Notes |
 |---|---|---|---|

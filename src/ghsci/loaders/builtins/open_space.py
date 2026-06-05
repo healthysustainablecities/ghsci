@@ -52,6 +52,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from shapely.geometry.base import BaseGeometry
 
+from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
 from ghsci.loaders.taxonomies.match_expression import MatchExpression
@@ -715,16 +716,14 @@ class OpenSpaceLoader:
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
 
         osm_result: LoaderRunResult = upstreams["osm"]
-        if osm_result.standardized_asset is None:
-            raise ValueError(
-                "OpenSpaceLoader: upstream 'osm' loader did not propagate "
-                "a standardized_asset. Verify OsmLoader's standardize "
-                "step ran."
-            )
-        osm_parquet = Path(osm_result.standardized_asset.path)
+        osm_parquet = _upstreams.require_osm_asset(
+            osm_result, kind="standardized", loader_name="OpenSpaceLoader"
+        )
 
         region_result: LoaderRunResult = upstreams["region"]
-        region_polygon = self._region_polygon(region_result, params.region_record_ref)
+        region_polygon = _upstreams.region_polygon(
+            region_result, params.region_record_ref, loader_name="OpenSpaceLoader"
+        )
 
         cascade = _load_cascade(
             base_taxonomy=params.base_taxonomy,
@@ -792,19 +791,6 @@ class OpenSpaceLoader:
                 )
 
         return CuratedWriteBatch(features=features)
-
-    def _region_polygon(
-        self, region_result: LoaderRunResult, record_ref: str
-    ) -> BaseGeometry:
-        feats = region_result.applied.get("features", [])
-        for feat in feats:
-            if feat.source_record_ref == record_ref:
-                return shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
-        raise ValueError(
-            f"OpenSpaceLoader: region feature {record_ref!r} not found "
-            f"in upstream 'region' loader's results "
-            f"(saw {[f.source_record_ref for f in feats]!r})."
-        )
 
     def _read_osm_polygons(
         self, *, parquet_path: Path, aoi_polygon: BaseGeometry

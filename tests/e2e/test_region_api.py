@@ -19,14 +19,16 @@ from ghsci.settings import (
     CRSReference,
     DeploymentConfig,
     ProjectConfig,
-    ProjectSources,
     RegionFromBounds,
     RegionFromPlace,
-    SourceSelection,
 )
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 from ghsci.storage.memory import MemoryBackend
-from ghsci.testing import FakeGeocodingService, make_geocode_result
+from ghsci.testing import (
+    FakeGeocodingService,
+    make_geocode_result,
+    make_project_config,
+)
 
 
 @pytest.fixture
@@ -64,16 +66,16 @@ def _preview_file(client: TestClient, path: Path) -> dict[str, Any]:
 
 
 def _project_config() -> ProjectConfig:
-    return ProjectConfig(
+    # Complete, apply-valid config via the shared factory (mandatory
+    # Mode-B OSM + metadata included); name/codename/region/CRS
+    # overrides preserve this module's "atlas" assertions.
+    return make_project_config(
         name="Atlas",
         codename="atlas",
         region=RegionFromBounds(bbox=(0.0, 0.0, 1.0, 1.0)),
         metric_crs=CRSReference(id="EPSG:32631"),
         target_year=2024,
         country=CountryReference(code="ES"),
-        sources=ProjectSources(
-            population=SourceSelection(loader="ghs_pop_loader", preset="ghs_pop_2023a")
-        ),
     )
 
 

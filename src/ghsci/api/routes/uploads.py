@@ -77,8 +77,7 @@ async def upload(
     if ext not in profile.extensions:
         allowed = ", ".join(sorted(profile.extensions))
         raise UploadRejectedError(
-            f"{ext or 'no'} extension is not accepted for {kind}; allowed: "
-            f"{allowed}. Convert Shapefile/sidecar datasets to GeoPackage first."
+            f"{ext or 'no'} extension is not accepted for {kind}; allowed: {allowed}."
         )
 
     root = Path(uploads_dir).resolve()

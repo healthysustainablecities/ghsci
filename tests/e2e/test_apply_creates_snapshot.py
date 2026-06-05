@@ -13,29 +13,21 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
+from ghsci.settings import RegionFromBounds
 from ghsci.storage.memory import MemoryBackend
+from ghsci.testing import make_project_config
 
 
 def _config_payload() -> dict:
-    # v1 apply path resolves only RegionFromBounds + an explicit
-    # source_path on population. M5/M6 acceptance docs the
-    # constraint; expanded region kinds + HTTP fetch land with
-    # the rasterio toolchain.
-    return {
-        "name": "Sydney 1000-cities",
-        "codename": "sydney-1000",
-        "region": {"kind": "bounds", "bbox": [150.5, -34.2, 150.6, -34.1]},
-        "metric_crs": {"id": "EPSG:7856"},
-        "target_year": 2024,
-        "country": {"code": "AU"},
-        "sources": {
-            "population": {
-                "loader": "ghs_pop_loader",
-                "preset": "ghs_pop_2023a",
-                "params": {"year": 2020, "source_path": "/tmp/pop-not-used.csv"},
-            }
-        },
-    }
+    # Complete, apply-valid config via the shared factory; the
+    # name/codename/region overrides keep this test's snapshot-
+    # reference assertions (codename "sydney-1000") meaningful.
+    return make_project_config(
+        name="Sydney 1000-cities",
+        codename="sydney-1000",
+        region=RegionFromBounds(bbox=(150.5, -34.2, 150.6, -34.1)),
+        target_year=2024,
+    ).model_dump(mode="json", by_alias=True)
 
 
 @pytest.fixture
@@ -54,7 +46,7 @@ def test_save_intent_round_trip(client: TestClient) -> None:
 
 
 @pytest.mark.e2e
-def test_apply_returns_snapshot_reference(client: TestClient) -> None:
+def test_apply_returns_snapshot_reference(client: TestClient, stub_apply_chain) -> None:
     pid = str(uuid4())
     response = client.post(f"/api/v1/projects/{pid}/apply", json=_config_payload())
     assert response.status_code == 202, response.text

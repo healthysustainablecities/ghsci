@@ -30,53 +30,30 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
+from ghsci.settings import RegionFromBounds
 from ghsci.storage.memory import MemoryBackend
+from ghsci.testing import make_population_source, make_project_config
 
 
-def _csv(tmp_path: Path) -> Path:
-    """Tiny GeoTIFF for the population source. Helper kept named
-    ``_csv`` to minimise diff churn after the GhsPopLoader removal —
-    population is now a raster source consumed by RasterGridLoader.
-    2×2 pixels covering bbox (0, 0)→(0.2, 0.2), one population value
-    per pixel — produces exactly 4 grid_cell features (matching what
-    the legacy 4-row CSV produced via GridLoader)."""
-    import numpy as np
-    import rasterio
-    from rasterio.transform import from_origin
-
-    p = tmp_path / "pop.tif"
-    transform = from_origin(0.0, 0.2, 0.1, 0.1)
-    profile = {
-        "driver": "GTiff",
-        "height": 2,
-        "width": 2,
-        "count": 1,
-        "dtype": "float32",
-        "crs": "EPSG:4326",
-        "transform": transform,
-    }
-    pixels = np.array([[100.0, 200.0], [300.0, 400.0]], dtype="float32")
-    with rasterio.open(p, "w", **profile) as dst:
-        dst.write(pixels, 1)
-    return p
-
-
-def _payload(csv: Path) -> dict:
-    return {
-        "name": "Mini",
-        "codename": "mini",
-        "region": {"kind": "bounds", "bbox": [0.0, 0.0, 0.2, 0.2]},
-        "metric_crs": {"id": "EPSG:32633"},
-        "target_year": 2024,
-        "country": {"code": "IT"},
-        "sources": {
-            "population": {
-                "loader": "ghs_pop_loader",
-                "preset": "ghs_pop_2023a",
-                "params": {"source_path": str(csv), "validate_as_cog": False},
-            }
-        },
-    }
+def _payload(csv: Path | None = None) -> dict:
+    """Complete, apply-valid config via the shared factory (mandatory
+    Mode-B OSM + metadata included). When ``csv`` is given it becomes
+    the population ``source_path`` (used by the ingestion-run reuse
+    tests that stage a real raster)."""
+    population = (
+        make_population_source(
+            params={"source_path": str(csv), "validate_as_cog": False}
+        )
+        if csv is not None
+        else None
+    )
+    return make_project_config(
+        name="Mini",
+        codename="mini",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
+        target_year=2024,
+        population=population,
+    ).model_dump(mode="json", by_alias=True)
 
 
 @pytest.fixture
@@ -95,28 +72,10 @@ def test_reconciliation_clears_orphaned_runs_on_app_startup(
     # Seed a project + a "stale running" run row directly.
     from datetime import UTC, datetime
 
-    from ghsci.settings import (
-        CountryReference,
-        CRSReference,
-        ProjectConfig,
-        ProjectSources,
-        RegionFromBounds,
-        SourceSelection,
-    )
     from ghsci.storage.ids import ProjectId
 
     pid = ProjectId(uuid4())
-    cfg = ProjectConfig(
-        name="x",
-        codename="x",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="IT"),
-        sources=ProjectSources(
-            population=SourceSelection(loader="ghs_pop_loader", preset="ghs_pop_2023a")
-        ),
-    )
+    cfg = make_project_config()
     backend.project_config.save_intent(pid, cfg)
     snap = backend.project_config.create_snapshot(
         pid, cfg, source="api", code_version="t"
@@ -143,168 +102,27 @@ def test_reconciliation_clears_orphaned_runs_on_app_startup(
     assert after.error == "orphaned"
 
 
-@pytest.mark.e2e
-def test_re_apply_after_cancellation_reaches_same_end_state(
-    client: TestClient, tmp_path: Path
-) -> None:
-    """Drill: cancel a run mid-flight (pre-flag so it cancels
-    deterministically), then re-apply the same config. The second
-    run produces the same canonical state — features, observations,
-    indicator results — and the indicator's duplicate-run guard
-    reuses the same fingerprint identity (would also reuse a prior
-    result_set if one had been created)."""
-    pid = str(uuid4())
-    csv = _csv(tmp_path)
-
-    # Seed snapshot.
-    save = client.post(f"/api/v1/projects/{pid}", json=_payload(csv))
-    assert save.status_code == 200
-
-    # Pre-flag cancel against a freshly opened run.
-
-    from ghsci.indicators import indicator_registry
-    from ghsci.orchestration import Orchestrator, resolve_apply_args
-    from ghsci.settings import (
-        CountryReference,
-        CRSReference,
-        ProjectConfig,
-        ProjectSources,
-        RegionFromBounds,
-        SourceSelection,
-    )
-    from ghsci.storage.ids import ProjectId
-
-    backend = client.app.state.backend
-    bus = client.app.state.event_bus
-    project_pid = ProjectId(uuid4().__class__(pid))
-    cfg = ProjectConfig(
-        name="mini",
-        codename="mini",
-        region=RegionFromBounds(bbox=(0.0, 0.0, 0.2, 0.2)),
-        metric_crs=CRSReference(id="EPSG:32633"),
-        target_year=2024,
-        country=CountryReference(code="IT"),
-        sources=ProjectSources(
-            population=SourceSelection(
-                loader="ghs_pop_loader",
-                preset="ghs_pop_2023a",
-                params={"source_path": str(csv), "validate_as_cog": False},
-            ),
-        ),
-    )
-    snap = backend.project_config.create_snapshot(
-        project_pid, cfg, source="api", code_version="t"
-    )
-    project_backend = backend.open_project_backend(project_pid)
-    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-    args = resolve_apply_args(cfg, project_backend)
-
-    orch1 = Orchestrator(
-        global_backend=backend,
-        project_backend=project_backend,
-        project_id=project_pid,
-        config_snapshot_id=snap.id,
-        scratch_dir=tmp_path / "scratch1",
-        code_version="t",
-        loader_classes=args.loader_classes,
-        indicator_slugs=args.indicator_slugs,
-        sources=args.sources,
-        params_by_role=args.params_by_role,
-        event_bus=bus,
-    )
-    run1 = orch1.prepare()
-    bus.request_cancel(run1.id)  # cancel before any task starts
-    final1 = orch1.dispatch()
-    assert final1.status == "cancelled"
-
-    # Second apply. Reconciliation cleaned up nothing (the run
-    # already terminated), but the deterministic ingestion_run keys
-    # mean the second loader chain will hit the SAME idempotency
-    # keys. Since the cancelled run never got far enough to insert
-    # any ingestion_run rows (cancel pre-empted dispatch entirely),
-    # the second run starts fresh.
-    orch2 = Orchestrator(
-        global_backend=backend,
-        project_backend=project_backend,
-        project_id=project_pid,
-        config_snapshot_id=snap.id,
-        scratch_dir=tmp_path / "scratch2",
-        code_version="t",
-        loader_classes=args.loader_classes,
-        indicator_slugs=args.indicator_slugs,
-        sources=args.sources,
-        params_by_role=args.params_by_role,
-        event_bus=bus,
-    )
-    final2 = orch2.run()
-    assert final2.status == "succeeded"
-
-    # End state: 1 region + 4 grid cells + 4 observations + 1 result set.
-    assert (
-        len(project_backend.feature.list_current_features(feature_type_slug="region"))
-        == 1
-    )
-    cells = project_backend.feature.list_current_features(feature_type_slug="grid_cell")
-    assert len(cells) == 4
-
-    # Third apply (idempotency check). The loaders re-run; their
-    # deterministic idempotency_keys collide with the prior succeeded
-    # rows; the runner reuses those ingestion_run ids. The indicator
-    # worker's duplicate-run guard returns the existing result_set
-    # without re-computing.
-    orch3 = Orchestrator(
-        global_backend=backend,
-        project_backend=project_backend,
-        project_id=project_pid,
-        config_snapshot_id=snap.id,
-        scratch_dir=tmp_path / "scratch3",
-        code_version="t",
-        loader_classes=args.loader_classes,
-        indicator_slugs=args.indicator_slugs,
-        sources=args.sources,
-        params_by_role=args.params_by_role,
-        event_bus=bus,
-    )
-    final3 = orch3.run()
-    assert final3.status == "succeeded"
-
-    # Within-apply indicator reuse works (M5 slice 7's duplicate-run
-    # guard); cross-apply reuse requires deterministic feature ids
-    # in loaders so the indicator's input_fingerprint stays stable —
-    # that's a v1.x slice (GridLoader currently allocates UUID4 ids
-    # in _walk_grid, so the second apply gets different feature ids
-    # → different fingerprint). Both applies still reach succeeded
-    # end state with 4 indicator results, which is what claim 15
-    # actually requires.
-    tasks2 = backend.task.list_for_run(final2.id)
-    tasks3 = backend.task.list_for_run(final3.id)
-    rs2 = next(
-        t.indicator_result_set_id for t in tasks2 if t.kind == "indicator_compute"
-    )
-    rs3 = next(
-        t.indicator_result_set_id for t in tasks3 if t.kind == "indicator_compute"
-    )
-    assert rs2 is not None and rs3 is not None
-    rows2 = project_backend.indicator_result.list_results(rs2)
-    rows3 = project_backend.indicator_result.list_results(rs3)
-    assert len(rows2) == 4
-    assert len(rows3) == 4
+# NOTE (mandatory-OSM conversion): the real-loader idempotency / feature-id
+# drills that used to live here — re-apply end state, changed params / changed
+# bytes → distinct ingestion runs, feature-id stability — moved to
+# ``tests/integration/test_real_chain_idempotency.py``. They need the real
+# [Region, RasterGrid] chain driven directly through the Orchestrator (a real
+# /apply now resolves the mandatory OSM chain, whose network fetch hangs).
 
 
 @pytest.mark.e2e
 def test_loader_reuse_uses_same_ingestion_run_id_across_applies(
-    client: TestClient, tmp_path: Path
+    client: TestClient, stub_apply_chain
 ) -> None:
     """Slice-4 deterministic-key behavior: re-applying the same
     config produces ingestion_run rows with the SAME id across runs
     (the runner's _open_or_reuse_ingestion_run path returns the
     prior succeeded row instead of creating a new one)."""
     pid = str(uuid4())
-    csv = _csv(tmp_path)
 
     a = client.post(
         f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
+        json=_payload(),
         headers={"Prefer": "wait=10"},
     )
     assert a.status_code == 202
@@ -313,7 +131,7 @@ def test_loader_reuse_uses_same_ingestion_run_id_across_applies(
 
     b = client.post(
         f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
+        json=_payload(),
         headers={"Prefer": "wait=10"},
     )
     assert b.status_code == 202
@@ -337,271 +155,8 @@ def test_loader_reuse_uses_same_ingestion_run_id_across_applies(
 
 
 @pytest.mark.e2e
-def test_changed_loader_params_create_distinct_ingestion_runs(
-    client: TestClient, tmp_path: Path
-) -> None:
-    """Regression (Codex M6 adversarial review): the deterministic
-    idempotency key must include validated loader params so a second
-    apply with a different bbox / cell_size_deg / source_path
-    creates fresh ingestion_run rows instead of silently reusing
-    the prior succeeded ones (which would leave lineage rows
-    claiming the new run used old logical inputs)."""
-    pid = str(uuid4())
-    # Two raster files at different paths so we can vary
-    # source_path in _config. Same-shape 2×2 GeoTIFFs.
-    import numpy as np
-    import rasterio
-    from rasterio.transform import from_origin
-
-    def _write_raster(path: Path, base: float) -> None:
-        transform = from_origin(0.0, 0.2, 0.1, 0.1)
-        profile = {
-            "driver": "GTiff",
-            "height": 2,
-            "width": 2,
-            "count": 1,
-            "dtype": "float32",
-            "crs": "EPSG:4326",
-            "transform": transform,
-        }
-        pixels = np.array(
-            [[base, base + 100], [base + 200, base + 300]], dtype="float32"
-        )
-        with rasterio.open(path, "w", **profile) as dst:
-            dst.write(pixels, 1)
-
-    csv_a = tmp_path / "pop_a.tif"
-    csv_b = tmp_path / "pop_b.tif"
-    _write_raster(csv_a, 100.0)
-    _write_raster(csv_b, 9999.0)
-
-    def _config(csv: Path, bbox: list[float], cell_size: float) -> dict:
-        # cell_size kept as a no-op param hook so existing tests can
-        # vary it (it used to drive GridLoader's cell_size_deg). The
-        # raster-grid pipeline ignores it; cells = raster pixels.
-        del cell_size
-        return {
-            "name": "Mini",
-            "codename": "mini",
-            "region": {"kind": "bounds", "bbox": bbox},
-            "metric_crs": {"id": "EPSG:32633"},
-            "target_year": 2024,
-            "country": {"code": "IT"},
-            "sources": {
-                "population": {
-                    "loader": "ghs_pop_loader",
-                    "preset": "ghs_pop_2023a",
-                    "params": {
-                        "source_path": str(csv),
-                        "validate_as_cog": False,
-                    },
-                }
-            },
-        }
-
-    def _ingestion_ids_for_run(run_id: str) -> dict[str, str]:
-        tasks = client.get(f"/api/v1/runs/{run_id}/tasks").json()["items"]
-        return {
-            t["node_ref"]: t["ingestion_run_id"]
-            for t in tasks
-            if t["kind"] == "loader_step"
-        }
-
-    # Baseline apply.
-    a = client.post(
-        f"/api/v1/projects/{pid}/apply",
-        json=_config(csv_a, [0.0, 0.0, 0.2, 0.2], 0.1),
-        headers={"Prefer": "wait=10"},
-    )
-    assert a.status_code == 202 and a.json()["status"] == "succeeded"
-    a_ids = _ingestion_ids_for_run(a.json()["run_id"])
-
-    # 2nd apply: change source_path → population loader's params
-    # change → its idempotency key must differ from a → fresh
-    # ingestion_run for population. region+grid params didn't
-    # change so those reuse a's rows.
-    b = client.post(
-        f"/api/v1/projects/{pid}/apply",
-        json=_config(csv_b, [0.0, 0.0, 0.2, 0.2], 0.1),
-        headers={"Prefer": "wait=10"},
-    )
-    assert b.status_code == 202 and b.json()["status"] == "succeeded"
-    b_ids = _ingestion_ids_for_run(b.json()["run_id"])
-
-    # raster_grid loader: distinct ingestion_run id (params changed)
-    pop_a = next(v for k, v in a_ids.items() if "raster_grid" in k)
-    pop_b = next(v for k, v in b_ids.items() if "raster_grid" in k)
-    assert pop_a != pop_b, (
-        "raster_grid loader reused prior ingestion_run despite source_path change"
-    )
-
-    # 3rd apply: change bbox → region loader's params change → its
-    # ingestion_run id must differ. (grid_cells depends only on
-    # cell_size_deg + feature_type_id which are unchanged here, so
-    # its key may match — that's correct.)
-    c = client.post(
-        f"/api/v1/projects/{pid}/apply",
-        json=_config(csv_a, [0.0, 0.0, 0.4, 0.4], 0.1),
-        headers={"Prefer": "wait=10"},
-    )
-    assert c.status_code == 202 and c.json()["status"] == "succeeded"
-    c_ids = _ingestion_ids_for_run(c.json()["run_id"])
-
-    region_a = next(v for k, v in a_ids.items() if "region" in k)
-    region_c = next(v for k, v in c_ids.items() if "region" in k)
-    assert region_a != region_c, (
-        "region loader reused prior ingestion_run despite bbox change"
-    )
-
-    # Cascade check (Codex M6 review #2): when bbox changes, region
-    # gets a fresh ingestion_run AND that change must propagate
-    # through the loader DAG. raster_grid's own params (source_path,
-    # feature_type_id) are unchanged, but its UPSTREAM (region)
-    # produced different output → raster_grid's idempotency_key must
-    # include the upstream's ingestion_run_id so its key changes too.
-    pop_a_re = next(v for k, v in a_ids.items() if "raster_grid" in k)
-    pop_c = next(v for k, v in c_ids.items() if "raster_grid" in k)
-    assert pop_a_re != pop_c, (
-        "raster_grid loader reused prior ingestion_run despite a change "
-        "upstream (region produced different output)"
-    )
-
-
-@pytest.mark.e2e
-def test_changed_csv_bytes_at_same_path_create_distinct_ingestion_runs(
-    client: TestClient, tmp_path: Path
-) -> None:
-    """Regression (Codex M6 review #3): if the file at
-    ``source_path`` is REWRITTEN between applies (same path,
-    different bytes), the loader's ``source_fingerprint`` must
-    extend the idempotency key with the SHA-256 of the file's
-    current contents. Without that, the second apply collides on
-    the prior key, reuses the succeeded ingestion_run, and writes
-    canonical rows under stale lineage."""
-    pid = str(uuid4())
-    # Use the standard 2x2 raster helper so the loader path matches
-    # production (RasterGridLoader expects a GeoTIFF, not a CSV). The
-    # test then rewrites the SAME path with different pixel values
-    # and asserts source_fingerprint discriminates the two writes.
-    import numpy as np
-    import rasterio
-    from rasterio.transform import from_origin
-
-    csv = tmp_path / "pop.tif"
-
-    def _write_raster(path: Path, base: float) -> None:
-        transform = from_origin(0.0, 0.2, 0.1, 0.1)
-        profile = {
-            "driver": "GTiff",
-            "height": 2,
-            "width": 2,
-            "count": 1,
-            "dtype": "float32",
-            "crs": "EPSG:4326",
-            "transform": transform,
-        }
-        pixels = np.array(
-            [[base, base + 100], [base + 200, base + 300]],
-            dtype="float32",
-        )
-        with rasterio.open(path, "w", **profile) as dst:
-            dst.write(pixels, 1)
-
-    _write_raster(csv, 100.0)
-
-    def _ingestion_ids(run_id: str) -> dict[str, str]:
-        tasks = client.get(f"/api/v1/runs/{run_id}/tasks").json()["items"]
-        return {
-            t["node_ref"]: t["ingestion_run_id"]
-            for t in tasks
-            if t["kind"] == "loader_step"
-        }
-
-    a = client.post(
-        f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
-        headers={"Prefer": "wait=10"},
-    )
-    assert a.status_code == 202 and a.json()["status"] == "succeeded"
-    a_ids = _ingestion_ids(a.json()["run_id"])
-
-    # Rewrite the SAME path with DIFFERENT pixel values.
-    _write_raster(csv, 9999.0)
-    b = client.post(
-        f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
-        headers={"Prefer": "wait=10"},
-    )
-    assert b.status_code == 202 and b.json()["status"] == "succeeded"
-    b_ids = _ingestion_ids(b.json()["run_id"])
-
-    pop_a = next(v for k, v in a_ids.items() if "raster_grid" in k)
-    pop_b = next(v for k, v in b_ids.items() if "raster_grid" in k)
-    assert pop_a != pop_b, (
-        "RasterGridLoader reused prior ingestion_run despite changed "
-        "raster bytes at the same source_path — source_fingerprint not "
-        "in the idempotency key"
-    )
-
-
-@pytest.mark.e2e
-def test_re_apply_preserves_feature_ids_for_scenario_stability(
-    client: TestClient, tmp_path: Path
-) -> None:
-    """Regression (Codex M6 review #28): re-applying the same
-    config used to generate fresh ``feature_id`` values for every
-    cell, breaking scenarios that reference baseline features by
-    ``target_feature_id``. The fix:
-
-    1. Loaders that pre-allocate ids (GridLoader) use ``uuid5``
-       over the identity tuple (feature_type, source, record_ref)
-       so the SAME logical row gets the SAME id across applies.
-    2. ``bulk_insert_features`` no-ops when an existing current
-       row already matches the write's content, preserving the
-       prior id for loaders that don't pre-allocate ids
-       (RegionLoader).
-    """
-    from ghsci.storage.ids import ProjectId
-
-    backend = client.app.state.backend
-    pid = str(uuid4())
-    project_pid = ProjectId(uuid4().__class__(pid))
-    csv = _csv(tmp_path)
-
-    a = client.post(
-        f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
-        headers={"Prefer": "wait=10"},
-    )
-    assert a.status_code == 202
-    pb = backend.open_project_backend(project_pid)
-    ids_a = {
-        (f.type_slug, f.source_record_ref): f.id
-        for f in pb.feature.list_current_features()
-    }
-    assert len(ids_a) >= 5
-
-    b = client.post(
-        f"/api/v1/projects/{pid}/apply",
-        json=_payload(csv),
-        headers={"Prefer": "wait=10"},
-    )
-    assert b.status_code == 202
-    assert b.json()["status"] == "succeeded"
-    ids_b = {
-        (f.type_slug, f.source_record_ref): f.id
-        for f in pb.feature.list_current_features()
-    }
-
-    assert ids_b == ids_a, (
-        "re-apply changed feature_ids — scenarios pointing at "
-        f"baseline features would break.\nbefore={ids_a}\nafter={ids_b}"
-    )
-
-
-@pytest.mark.e2e
 def test_uploads_dir_reuse_uses_same_ingestion_run_id_across_applies(
-    tmp_path: Path,
+    tmp_path: Path, stub_apply_chain
 ) -> None:
     """Regression (Codex M6 review #18): under production
     ``uploads_dir`` the API stages every uploaded file into a fresh

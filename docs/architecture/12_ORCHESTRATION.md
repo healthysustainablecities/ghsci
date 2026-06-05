@@ -1,6 +1,6 @@
 # Orchestration
 
-**Status:** target architecture. This document describes what we want to implement; it does not describe what is currently built. The existing orchestration code in `src/ghsci/api/services/` (~4,700 LOC) is the starting point; the section "Existing-code alignment" below describes the documented refactoring plan, not a completed change.
+**Status:** implemented. The orchestrator described here is built and shipped as fresh code in `src/ghsci/orchestration/` (`orchestrator.py`, `dag.py`, `events.py`, `lineage.py`, `resolver.py`) — the run model, task DAG, SSE event bus, cancellation, resume, and the `/api/v1/runs/*` surface all exist. The legacy `src/ghsci/api/services/` orchestration code (~4,700 LOC) referenced in the "Existing-code alignment" / "Legacy-code disposition" sections below **has been deleted** (no parallel run); those sections are retained as a historical record of the migration, not a pending plan.
 
 This document defines how a GHSCI project apply executes end-to-end: the run model, the task DAG, dispatch semantics, failure handling, cancellation, resume, the API surface, and the v1 reference implementation. It is the layer that ties loaders (`05_DATA_PIPELINE.md`) and indicators (`10_INDICATOR_EXECUTION.md`) into one observable user-visible unit of work.
 
@@ -315,7 +315,7 @@ TaskStatus     = Literal["pending", "ready", "running",
 WorkerProfile  = Literal["io", "cpu"]
 ```
 
-These enums are exposed via the catalog API where useful (`GET /api/v1/catalog/run-kinds`, `/task-kinds`, `/run-statuses`, `/task-statuses`) so frontends and SDKs do not hardcode them.
+These enums are closed and defined in code. (The catalog API's `GET /api/v1/catalog/enums` exposes a curated set — `relationship_kinds`, `value_types`, `quality_flags`, `update_frequencies`, `languages`, `countries`, `crs` — for frontends/SDKs; the run-kind / task-kind / status enums are not currently surfaced through that endpoint.)
 
 ## DAG construction (at apply time)
 
@@ -504,18 +504,17 @@ The architectural commitment is the contract above. The v1 implementation is cus
 
 - **Concurrency**: `asyncio` event loop in the FastAPI process for I/O tasks; `concurrent.futures.ProcessPoolExecutor` for CPU tasks.
 - **State**: DuckDB orchestration DB (`runs`, `tasks` tables — see `02_DATABASE_ARCHITECTURE.md` and `06_CANONICAL_DATA_MODEL.md`). Schema is delivered as fresh migrations under a v1 migrations directory. The legacy `migrations/0001_init.sql` through `0013_runs_tasks_artifacts.sql` are **deleted in `20_MIGRATION_STRATEGY.md` Phase 7** in the same PR that ships the new orchestrator (no parallel run, no backward-compatibility window).
-- **Module layout** (target):
+- **Module layout** (as built):
 
   ```text
   src/ghsci/orchestration/
     __init__.py
-    interface.py        # Orchestrator port (~10 methods)
-    in_process.py       # v1 implementation: asyncio + ProcessPool
-    state.py            # DuckDB-backed run/task state repository
+    orchestrator.py     # the Orchestrator: run lifecycle, DAG execution,
+                        # dispatch, cancellation/resume, run/task state
     dag.py              # DAG construction from typed loader/indicator metadata
-    dispatch.py         # the scheduler loop, ready-task selection, cancellation
-    events.py           # OpenLineage emission + SSE event publication
-    workers.py          # asyncio worker + ProcessPool worker harness
+    resolver.py         # ProjectConfig → loader chain + schedulable indicators
+    events.py           # SSE event bus (OrchestrationEventBus)
+    lineage.py          # OpenLineage emission
   ```
 
 - **Lines of code (target)**: ~600–900 LOC for the orchestrator core, not counting the DAG-construction logic which is bounded by indicator/ loader catalog size and is covered by the existing typed metadata.
@@ -675,7 +674,7 @@ The orchestration contract is validated when:
 3. **Partial success.** Forcing one non-critical indicator to fail results in `partial_success` with other indicators' results present and queryable.
 4. **Cancellation.** `POST /runs/{id}/cancel` during a long-running task transitions in-flight tasks to `cancelled` within one cooperative-checkpoint window (≤ several seconds for typical work).
 5. **Idempotent re-apply.** Re-issuing an `apply` for an unchanged snapshot creates a new run whose tasks all reuse prior `succeeded` per-step records (no kernel/loader bodies run).
-6. **No standalone process.** `pip install -e .` and `python -m uvicorn src.ghsci.api.server:app` is sufficient to run the entire orchestrator. No Redis, no broker, no scheduler daemon.
+6. **No standalone process.** `pip install -e .` and `uvicorn ghsci.api:create_app --factory` is sufficient to run the entire orchestrator. No Redis, no broker, no scheduler daemon.
 
 ## Cross-references
 

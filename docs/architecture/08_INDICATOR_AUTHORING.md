@@ -9,7 +9,7 @@ You should be able to ship a first version of a new indicator after reading *onl
 Adding an indicator is **one Python module** with **one decorated function**.
 
 ```text
-src/ghsci/spatial/indicators/builtins/<your_slug>.py
+src/ghsci/indicators/builtins/<your_slug>.py
 
   @indicator(slug=..., name=..., computation_kind=..., result_grain=...,
              value_type=..., unit=..., inputs={...}, parameters={...},
@@ -34,7 +34,7 @@ Rules:
 - `IndicatorResultRow` is a Pydantic model with a `value` field whose type is consistent with the decorator's `value_type` (sync enforces; see `09_INDICATOR_LIFECYCLE.md`).
 - The public catalog API (`GET /api/v1/indicators`) returns the same models that the decorator consumes — the API contract is *generated*, never hand-coded.
 
-Migration note: existing indicators that pass dict-shaped `parameters` keep working during the transition; the decorator builds an anonymous Pydantic model from the dict at registration time. New indicators must use a named Pydantic model so the type round-trips through the API.
+Note: `parameters` must be a Pydantic model class (`type[BaseModel] | None`). The decorator stores it on the spec as `parameters_model` and generates its JSON Schema for the catalog (`parameters_json`). Dict-shaped `parameters` are not accepted.
 
 ### Pydantic v2 lock-in (acknowledged tradeoff)
 
@@ -72,15 +72,15 @@ If a future need to decouple from Pydantic emerges, the change is **bounded refa
     unit: str | None = None,            # e.g. "people_per_km2", "minutes"
     valid_min: float | None = None,
     valid_max: float | None = None,
-    aggregation_method: Literal["sum", "mean", "weighted_mean",
-                                "min", "max", "count",
-                                "none"] | None = None,
+    aggregation_method: Literal["sum", "mean", "median",
+                                "min", "max", "weighted_mean"] | None = None,
 
     # Inputs (typed discriminated union — see below)
     inputs: dict[str, Input],
 
-    # Parameters (a JSON Schema document)
-    parameters: dict | None = None,
+    # Parameters: a Pydantic model class (decorator generates its JSON Schema;
+    # stored on the spec as `parameters_model`)
+    parameters: type[BaseModel] | None = None,
 
     # Optional output materializations (lazy in v1)
     materializations: list[Literal["geojson", "mvt", "cog",
@@ -96,8 +96,8 @@ def compute_fn(ctx, inputs, params): ...
 - `result_grain`: must reference an existing `feature_type.type_slug`. Sync rejects unknown grains.
 - `value_type`: drives the value-column-union invariant in `06_CANONICAL_DATA_MODEL.md`. Changing it on an existing indicator is a breaking change → new slug.
 - `unit`: required for numeric indicators that have one. Use stable strings (`people_per_km2`, `meters`, `minutes`); do not encode source-specific hints.
-- `aggregation_method`: declares how this indicator rolls up to coarser grains. Use `none` if rollup is not meaningful.
-- `parameters`: a JSON Schema describing parameter names, types, defaults, and constraints. Sync validates the JSON Schema itself; the planner validates parameter values per request.
+- `aggregation_method`: declares how this indicator rolls up to coarser grains (`sum` / `mean` / `median` / `min` / `max` / `weighted_mean`). Leave it `None` (the default) if rollup is not meaningful.
+- `parameters`: a Pydantic model class describing parameter names, types, defaults, and constraints (the decorator generates the JSON Schema and stores the class on the spec as `parameters_model`). The planner validates parameter values per request. A dict is **not** accepted.
 - `materializations`: declared kinds are *available*; they are not produced eagerly in v1. See `10_INDICATOR_EXECUTION.md`.
 
 ## Typed input DSL
@@ -193,17 +193,20 @@ IndicatorSpec  (validated when `@indicator(...)` is invoked)
                                                       #      "metres", "minutes"
   valid_min                         float | None      = None
   valid_max                         float | None      = None
-  aggregation_method                Literal["sum", "mean", "weighted_mean",
-                                            "min", "max", "count",
-                                            "none", "custom"] | None = None
+  aggregation_method                Literal["sum", "mean", "median",
+                                            "min", "max",
+                                            "weighted_mean"] | None = None
 
   # ---- Inputs ----
   inputs                            dict[str, Input]  # keyed by alias
 
   # ---- Parameters ----
-  parameters                        type[BaseModel] | None = None
+  parameters_model                  type[BaseModel] | None = None
                                                       # a Pydantic model class
                                                       # (NOT a JSON Schema dict);
+                                                      # the decorator arg is named
+                                                      # `parameters`, the IndicatorSpec
+                                                      # field is `parameters_model`;
                                                       # JSON Schema is generated
                                                       # via .model_json_schema()
                                                       # per the IDL pipeline
@@ -273,13 +276,12 @@ IndicatorResultRow
                                                         # union; the worker writes
                                                         # the matching value_*
                                                         # column per value_type
-  quality_flag                      QualityFlag | None  = None
-                                                        # from /catalog/quality-flags:
+  quality_flag                      QualityFlag         = "ok"
                                                         # null | ok | low_coverage |
                                                         # imputed | interpolated |
                                                         # suspect
   confidence                        float | None        = None  # in [0.0, 1.0]
-  lineage                           dict[str, Any] | None = None
+  lineage_json                      dict[str, Any]      = {}
                                                         # optional row-level lineage;
                                                         # most rows inherit lineage
                                                         # via result_set_id
@@ -345,32 +347,30 @@ FileAssetHandle
 ### `IndicatorContext` — the runtime context passed to the kernel
 
 ```text
-IndicatorContext  (read-only from the kernel's perspective)
+IndicatorContext  (src/ghsci/indicators/idl.py; read-only from the kernel's perspective)
 
-  job_id                            UUID
-  result_set_id                     UUID
+  project_id                        ProjectId
+  task_id                           TaskId
+  result_set_id                     IndicatorResultSetId
   indicator_slug                    str
   code_version                      str                 # git-sha + package-version
-  config_snapshot_id                UUID
-  scenario_id                       UUID | None         # baseline = None
-  work_dir                          Path                # per-job scratch
-  artifacts_dir                     Path                # per-job artifact tree
-
-  duckdb                            DuckDBRuntime       # scratch sessions only
-                                                        # (NOT canonical I/O)
-    job                             DuckDBSession       # job-scoped temp tables
-
-  logger                            structlog.BoundLogger
-  cancellation_token                CancellationToken   # cooperatively checked
-
-  # Helpers, not state:
-  params                            BaseModel           # resolved parameters
-                                                        # (an instance of the
-                                                        # indicator's parameters
-                                                        # Pydantic model)
+  config_snapshot_id                ConfigSnapshotId
+  scenario_id                       ScenarioId | None   # baseline = None
+  network_mode                      str | None          # travel-mode run dim
+                                                        # (walking/cycling/driving)
+  work_dir                          Path                # per-task scratch
+  artifacts_dir                     Path                # per-task artifact tree
 ```
 
-The kernel may read `ctx.params` directly (it's the resolved instance of the declared `parameters` Pydantic model) and may use `ctx.duckdb.job` for scratch SQL. It may NOT read repository ports, files outside `ctx.work_dir` / `ctx.artifacts_dir`, or canonical tables directly. The `IndicatorContext` is intentionally narrow.
+The v1 `IndicatorContext` carries exactly those fields. The resolved `params`
+and typed `inputs` are passed as **separate arguments** when the worker invokes
+the kernel — `kernel(ctx, inputs, params)` — they are not attributes on the
+context. The context does **not** expose repository ports, a scratch
+`DuckDBRuntime`/session, a `logger`, or a `cancellation_token` (cancellation is
+the worker's responsibility — it transitions a `running` result set to
+`cancelled`). The kernel may NOT read repository ports, files outside
+`ctx.work_dir` / `ctx.artifacts_dir`, or canonical tables directly. The
+`IndicatorContext` is intentionally narrow.
 
 ### Closed enums (referenced above; sourced from `/catalog/*`)
 
@@ -386,8 +386,8 @@ InputKind    = Literal["feature", "observation", "indicator_result",
 
 ComputationKind = Literal["direct", "derived", "composite"]
 
-AggregationMethod = Literal["sum", "mean", "weighted_mean",
-                            "min", "max", "count", "none", "custom"]
+AggregationMethod = Literal["sum", "mean", "median",
+                            "min", "max", "weighted_mean"]
 
 MaterializationKind = Literal["geojson", "mvt", "cog",
                               "geoparquet", "csv"]
@@ -400,9 +400,9 @@ These vocabularies are exposed via the catalog API (`GET /api/v1/catalog/{value-
 ### Example 1 — direct: `population_per_sqkm`
 
 ```python
-from ghsci.spatial.indicators.registry import indicator
-from ghsci.spatial.indicators.inputs import FeatureInput, ObservationInput
-from ghsci.spatial.indicators.results import IndicatorResultRow
+from ghsci.indicators import indicator
+from ghsci.indicators import FeatureInput, ObservationInput
+from ghsci.indicators import IndicatorResultRow
 
 
 @indicator(
@@ -464,9 +464,9 @@ What this example demonstrates:
 ### Example 2 — composite: `healthy_neighborhood_index`
 
 ```python
-from ghsci.spatial.indicators.registry import indicator
-from ghsci.spatial.indicators.inputs import IndicatorResultInput
-from ghsci.spatial.indicators.results import IndicatorResultRow
+from ghsci.indicators import indicator
+from ghsci.indicators import IndicatorResultInput
+from ghsci.indicators import IndicatorResultRow
 
 
 @indicator(
@@ -542,9 +542,9 @@ The third archetype, `derived`, is between these two: it consumes features + obs
 Many GHSCI indicators are produced at one feature grain (sample point) and aggregated up to a coarser grain (grid cell, then region/city). The reference repo's `pct_access_500m_*` family alone has 8 indicators of this shape, plus the population-weighted city-grain aggregations on top. The architecture handles this with the `grouped_by` typed input, which reads child-grain rows joined to their parent feature via current `feature_relationship` rows.
 
 ```python
-from ghsci.spatial.indicators.registry import indicator
-from ghsci.spatial.indicators.inputs import IndicatorResultInput
-from ghsci.spatial.indicators.results import IndicatorResultRow
+from ghsci.indicators import indicator
+from ghsci.indicators import IndicatorResultInput
+from ghsci.indicators import IndicatorResultRow
 
 
 @indicator(
@@ -622,7 +622,7 @@ Run through this before opening a review. Each item maps to a sync-time or plan-
 - **Reading files inside the kernel.** Use `AssetInput` and let the worker hand the kernel a `FileAssetHandle`. Never `open(...)` raw paths.
 - **Calling `duckdb.connect(...)` or any project-DB connection from the kernel.** Canonical I/O is the worker's job.
 - **Returning artifacts as the only result.** A canonical result row per feature is required. File outputs are projections, not the result.
-- **Cross-indicator imports.** A composite must declare its upstream via `IndicatorResultInput`. `from ghsci.spatial.indicators.builtins.foo import compute_foo` is a bug.
+- **Cross-indicator imports.** A composite must declare its upstream via `IndicatorResultInput`. `from ghsci.indicators.builtins.foo import compute_foo` is a bug.
 - **Implicit parameter defaults.** All defaults belong in the JSON Schema or in the decorator declaration. Defaulting inside the kernel hides behavior from the planner and the fingerprint.
 - **Parameterless variants that should be different indicators.** If an indicator's behavior changes meaningfully based on a parameter (e.g. "distance" vs "duration"), make it two indicators with different slugs.
 - **Backend-specific SQL.** No DuckDB-only syntax in the kernel. Use the scratch session `ctx.duckdb.job` for portable SQL only.
@@ -633,7 +633,7 @@ Run through this before opening a review. Each item maps to a sync-time or plan-
 
 ## Migrating from the current decorator
 
-Today's decorator (see `src/ghsci/spatial/indicators/registry.py`) accepts a narrower set of fields. Map old → new:
+Today's decorator (see `src/ghsci/indicators/registry.py`) accepts a narrower set of fields. Map old → new:
 
 | Current field | Target field | Notes |
 |---|---|---|
@@ -661,9 +661,9 @@ Worker-side adapters during migration are described in [`20_MIGRATION_STRATEGY.m
 
 ## Where to put the file
 
-- `src/ghsci/spatial/indicators/builtins/<slug>.py` for v1 builtins.
-- One module per indicator. Helpers go alongside in the same file unless they are reused across indicators (then put them in `src/ghsci/spatial/indicators/utils/`).
-- Tests at `tests/api/indicators/test_<slug>.py` (kernel-only tests; no DB).
+- `src/ghsci/indicators/builtins/<slug>.py` for v1 builtins.
+- One module per indicator. Helpers go alongside in the same file unless they are reused across indicators (then put them in `src/ghsci/indicators/utils/`).
+- Tests under `tests/unit/` (e.g. `tests/unit/test_indicator_kernels.py`; kernel-only tests, no DB).
 
 ## Cross-references
 

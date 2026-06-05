@@ -48,7 +48,8 @@ Per-project rows in `runs` / `tasks` reference per-step canonical-state records 
 - Exactly one of `value_numeric` / `value_text` / `value_json` populated per `indicator_result` row, discriminated by `value_type`.
 - Current-row uniqueness on `feature`, `observation`, and `feature_relationship` enforced via partial constraints / repository invariants.
 - Every result_set traces to `config_snapshot_id` + ingestion runs of inputs (lineage chain).
-- `input_fingerprint` = deterministic hash of `(slug, version, scenario_id, parameters_hash, ordered inputs)`.
+- `input_fingerprint` = deterministic hash of `(slug, version, scenario_id, network_mode, parameters_hash, ordered inputs)`.
+- `indicator_result_set.network_mode` — nullable travel-mode run dimension (walking/cycling/driving; `NULL` for pre-mode rows, backfilled to `walking`), a sibling of `scenario_id`. The configured `street_network.profile` for the apply is stamped here so walk/bike/car results coexist; it joins the duplicate-run guard `(indicator_slug, input_fingerprint, scenario_id, network_mode)` and the serving dedup partition. `indicator_result` rows inherit it via `result_set_id` (no column), exactly like `scenario_id`.
 
 ## Spatial reference system (CRS) invariant
 
@@ -756,7 +757,7 @@ Minimum v1 serving views:
 - `serving.indicator_input_v`: indicator input contracts.
 - `serving.indicator_result_set_v`: result-set metadata.
 - `serving.indicator_result_current_v`: current indicator results with feature metadata.
-- `serving.population_observation_v`: population-specific convenience view for the first vertical slice.
+- `serving.indicator_result_compare_v`: per-`(scenario_id, indicator_slug)` comparison view backing the scenario-compare endpoint.
 
 Serving views are the preferred read interface for APIs, tiles, and workers. They are logical contracts. DuckDB may implement them as views; a later PostgreSQL backend may implement them as views, materialized views, or functions as long as repository/API behavior is equivalent.
 
