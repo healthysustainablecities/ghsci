@@ -9,6 +9,7 @@
 	if (!projectStore.config.street_network) {
 		projectStore.config.street_network = {
 			profile: 'walking',
+			origin_model: 'street_sample_points',
 			simplify: false,
 			intersection_tolerance_m: 10.0,
 			retain_all: false,
@@ -44,6 +45,20 @@
 				The travel mode the routable network is built for — it selects which OpenStreetMap ways are
 				traversable. One mode per apply; results are tagged with the mode, so applying the same
 				project as walking and cycling produces side-by-side, comparable results.
+			</p>
+		</div>
+
+		<div class="space-y-2">
+			<Label for="sn-origin" class="text-sm font-semibold tracking-wide">Origin model</Label>
+			<select id="sn-origin" class={selectClass} bind:value={sn.origin_model}>
+				<option value="street_sample_points">Street sample points (GHSCI)</option>
+				<option value="grid">Grid centroids (industry standard)</option>
+			</select>
+			<p class="text-xs text-muted-foreground">
+				Where accessibility is measured from. <strong>Street sample points</strong> places origins
+				along the network every 30&nbsp;m (Liu et al. 2022). <strong>Grid centroids</strong> places one
+				origin at each population grid-cell centre (r5py / Conveyal style). Both feed the same
+				indicators — only the origin placement differs.
 			</p>
 		</div>
 

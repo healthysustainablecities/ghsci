@@ -688,6 +688,16 @@
           "description": "Merge nodes within this many metres via\n``osmnx.consolidate_intersections`` (legacy default 10 m; typical urban\nrange 5\u201320 m). ``None`` skips consolidation entirely.",
           "title": "Intersection Tolerance M"
         },
+        "origin_model": {
+          "default": "street_sample_points",
+          "description": "Where accessibility origins come from. ``street_sample_points``\n(default) is the GHSCI method \u2014 points interpolated every ``interval_m``\nalong the network (Liu et al. 2022). ``grid`` is the industry-standard\nmethod \u2014 one origin per population grid-cell centroid (r5py / Conveyal /\nIPEA). Both emit ``sample_point`` features into the *same* indicator graph,\nso the choice never changes an indicator's definition; with ``grid`` each\ncell carries exactly one origin (its centroid), so per-cell aggregation is\nan identity rather than a mean over many points.",
+          "enum": [
+            "street_sample_points",
+            "grid"
+          ],
+          "title": "Origin Model",
+          "type": "string"
+        },
         "overpass_date": {
           "anyOf": [
             {
@@ -864,6 +874,7 @@
         "connection_threshold": null,
         "edge_filter_overrides": null,
         "intersection_tolerance_m": 10.0,
+        "origin_model": "street_sample_points",
         "overpass_date": null,
         "overpass_filter_override": null,
         "profile": "walking",

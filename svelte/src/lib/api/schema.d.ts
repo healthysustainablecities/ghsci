@@ -328,36 +328,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/indicators/compare": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Compare Indicator
-         * @description Return baseline-vs-scenario rows for one indicator + one
-         *     scenario in this project.
-         *
-         *     Both ``indicator_slug`` and ``scenario_id`` are required: the
-         *     serving view's primary key is ``(scenario_id, indicator_slug,
-         *     feature_id)``, and forcing both at the API surface keeps page
-         *     sizes bounded.
-         *
-         *     A 404 fires when the project doesn't exist; an empty page
-         *     means the scenario+indicator pair has no joined rows yet (e.g.
-         *     the scenario hasn't been applied).
-         */
-        get: operations["compare_indicator_api_v1_projects__project_id__indicators_compare_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/catalog/presets": {
         parameters: {
             query?: never;
@@ -538,39 +508,6 @@ export interface components {
              */
             status: "cancellation_requested" | "already_terminal";
         };
-        /**
-         * CompareRow
-         * @description One row of the comparison response — baseline + scenario
-         *     values for the same ``(feature_id, indicator_slug)``.
-         */
-        CompareRow: {
-            /**
-             * Feature Id
-             * Format: uuid
-             */
-            feature_id: string;
-            /** Indicator Slug */
-            indicator_slug: string;
-            /** Baseline Value Numeric */
-            baseline_value_numeric: number | null;
-            /** Scenario Value Numeric */
-            scenario_value_numeric: number | null;
-            /** Baseline Value Json */
-            baseline_value_json: {
-                [key: string]: unknown;
-            } | unknown[] | null;
-            /** Scenario Value Json */
-            scenario_value_json: {
-                [key: string]: unknown;
-            } | unknown[] | null;
-            /** Delta Numeric */
-            delta_numeric: number | null;
-            /**
-             * Scenario Id
-             * Format: uuid
-             */
-            scenario_id: string;
-        };
         /** CurrentRegionResponse */
         CurrentRegionResponse: {
             /** Kind */
@@ -621,18 +558,6 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
-        };
-        /** PageEnvelope[CompareRow] */
-        PageEnvelope_CompareRow_: {
-            /** Items */
-            items: components["schemas"]["CompareRow"][];
-            /** Next Page Token */
-            next_page_token?: string | null;
-            /**
-             * Total Estimate
-             * @description Optional; backends that cannot compute cheaply omit. The frontend treats it as a hint, not a contract.
-             */
-            total_estimate?: number | null;
         };
         /** PageEnvelope[RunResponse] */
         PageEnvelope_RunResponse_: {
@@ -1464,41 +1389,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageEnvelope_RunResponse_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    compare_indicator_api_v1_projects__project_id__indicators_compare_get: {
-        parameters: {
-            query: {
-                indicator_slug: string;
-                scenario_id: string;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PageEnvelope_CompareRow_"];
                 };
             };
             /** @description Validation Error */

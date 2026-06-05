@@ -55,7 +55,6 @@ from ghsci.api.pagination import (
     UnsupportedCursorVersionError,
 )
 from ghsci.api.routes.catalog import router as catalog_router
-from ghsci.api.routes.compare import compare_router
 from ghsci.api.routes.config import router as config_router
 from ghsci.api.routes.projects import router as projects_router
 from ghsci.api.routes.regions import project_router as project_regions_router
@@ -225,7 +224,6 @@ def create_app(
     app.include_router(project_regions_router)
     app.include_router(runs_router)
     app.include_router(project_runs_router)
-    app.include_router(compare_router)
     app.include_router(catalog_router)
     app.include_router(config_router)
     app.include_router(uploads_router)

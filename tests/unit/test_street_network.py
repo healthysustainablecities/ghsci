@@ -104,6 +104,24 @@ def test_project_config_yaml_round_trip_with_street_network() -> None:
     assert back.street_network.profile == "walking"
 
 
+@pytest.mark.unit
+def test_origin_model_defaults_to_street_sample_points() -> None:
+    assert StreetNetworkConfig().origin_model == "street_sample_points"
+
+
+@pytest.mark.unit
+def test_origin_model_rejects_unknown_value() -> None:
+    with pytest.raises(ValidationError):
+        StreetNetworkConfig(origin_model="hexagon")
+
+
+@pytest.mark.unit
+def test_origin_model_round_trips_through_yaml() -> None:
+    cfg = make_project_config(street_network=StreetNetworkConfig(origin_model="grid"))
+    back = project_config_from_yaml(project_config_to_yaml(cfg))
+    assert back.street_network.origin_model == "grid"
+
+
 # --- apply-time walking gate ------------------------------------------------
 
 

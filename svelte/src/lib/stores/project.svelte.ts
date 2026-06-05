@@ -61,9 +61,11 @@ export interface ProjectConfig {
 }
 
 export type NetworkProfile = 'walking' | 'cycling' | 'driving';
+export type OriginModel = 'street_sample_points' | 'grid';
 
 export interface StreetNetwork {
 	profile: NetworkProfile;
+	origin_model: OriginModel;
 	simplify: boolean;
 	intersection_tolerance_m: number | null;
 	retain_all: boolean;
@@ -155,6 +157,7 @@ function defaultSources(): ProjectConfig['sources'] {
 function defaultStreetNetwork(): StreetNetwork {
 	return {
 		profile: 'walking',
+		origin_model: 'street_sample_points',
 		simplify: false,
 		intersection_tolerance_m: 10.0,
 		retain_all: false,

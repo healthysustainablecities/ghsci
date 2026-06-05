@@ -210,10 +210,12 @@ Reads the OSM PBF and builds a routable pedestrian graph.
 | **`apply_osmnx_simplify`** (config: `simplify`) | bool | `False` | `False` | `True` |
 
 > Configured via the typed top-level **`street_network`** section (profile,
-> simplify, intersection_tolerance_m, retain_all, connection_threshold, reader),
-> not a `network_overrides` dict. The `feature_type_id` / `region_record_ref` /
-> `target_crs` rows are resolver-owned. The profile's concrete edge filters come
-> from `network_profiles.NETWORK_PROFILES`.
+> origin_model, simplify, intersection_tolerance_m, retain_all,
+> connection_threshold, reader), not a `network_overrides` dict. The
+> `feature_type_id` / `region_record_ref` / `target_crs` rows are resolver-owned.
+> The profile's concrete edge filters come from
+> `network_profiles.NETWORK_PROFILES`. `origin_model` is forwarded by the
+> resolver into `sample_points` params (the SamplePointLoader generation path).
 
 ### Pipeline order
 

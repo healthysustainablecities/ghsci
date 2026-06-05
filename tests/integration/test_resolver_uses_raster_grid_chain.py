@@ -238,6 +238,38 @@ def test_street_network_config_maps_to_network_params(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("origin_model", ["street_sample_points", "grid"])
+def test_street_network_origin_model_reaches_sample_points_params(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId],
+    tmp_path: Path,
+    origin_model: str,
+) -> None:
+    """``street_network.origin_model`` is Layer-B intent, so the resolver
+    forwards it (resolver-owned) into ``params_by_role["sample_points"]`` —
+    not via the overrides dict — driving SamplePointLoader's generation path."""
+    from ghsci.settings import StreetNetworkConfig
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    cfg = make_project_config(
+        name="test-origin-model",
+        population=make_population_source(
+            params={
+                "source_path": str(raster),
+                "attribute_key": "population_total",
+                "unit": "people",
+                "validate_as_cog": False,
+            },
+        ),
+        street_network=StreetNetworkConfig(origin_model=origin_model),
+    )
+
+    sp = resolve_apply_args(cfg, pb).params_by_role["sample_points"]
+    assert sp["origin_model"] == origin_model
+
+
+@pytest.mark.integration
 def test_full_apply_via_resolver_writes_population_observations(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
