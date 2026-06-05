@@ -70,7 +70,7 @@ def make_population_source(**overrides: Any) -> SourceSelection:
     placeholder ``source_path`` so the config is apply-valid; override with a
     real raster path for tests that actually run the loader."""
     defaults: dict[str, Any] = {
-        "loader": "ghs_pop_loader",
+        "loader": "raster_grid_loader",
         "preset": "ghs_pop_2023a",
         "params": {"source_path": "pop.tif", "validate_as_cog": False},
     }
