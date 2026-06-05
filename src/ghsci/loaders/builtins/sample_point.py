@@ -89,8 +89,6 @@ class SamplePointLoaderParams(BaseModel):
     """Pre-registered ``feature_type.id`` for ``sample_point``
     (``geometry_family="point"``)."""
 
-    region_record_ref: str = "project_region"
-
     origin_model: Literal["street_sample_points", "grid"] = "street_sample_points"
     """Where origin points come from (set by the resolver from
     ``street_network.origin_model``). ``street_sample_points`` (default)
@@ -177,7 +175,7 @@ class SamplePointExpectations(ExpectationSet):
 @source_loader(
     provider="derived",
     integration_role="sample_points",
-    upstream_loaders=["region", "network", "raster_grid"],
+    upstream_loaders=["network", "raster_grid"],
     transformation_steps=["derive"],
     standardized_contract="vector_v1",
     produces_feature_types=["sample_point"],

@@ -781,7 +781,8 @@ def _wire_osm_chain(
         **project_config.sample_points.model_dump(mode="json"),
         "feature_type_id": str(sample_point_ftype.id),
         "grid_crs": "EPSG:4326",  # RasterGridLoader stores cells in 4326
-        "region_record_ref": acquisition_region_record_ref,
+        # No region_record_ref: SamplePointLoader derives from grid_cells +
+        # network only (it never reads the region), so the param was dropped.
         # Origin model is Layer-B intent on street_network, not sample_points.
         "origin_model": project_config.street_network.origin_model,
     }

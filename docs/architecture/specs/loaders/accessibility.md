@@ -5,7 +5,7 @@ integration_role: accessibility
 provider: derived
 standardized_contract: vector_v1
 transformation_steps: [derive]
-upstream_loaders: [network, open_space, poi, raster_grid, region, sample_points]
+upstream_loaders: [network, open_space, poi, raster_grid, sample_points]
 optional_upstream_loaders: [gtfs]
 produces_feature_types: []
 produces_relationship_kinds: []
@@ -50,8 +50,9 @@ directly into the Family-1 and Family-2 indicator decorators.
 - **Provider** — `derived` (no external fetch; reads upstream loader
   output)
 - **Standardized contract** — `vector_v1`
-- **Required upstreams** — `region`, `network`, `sample_points`, `poi`,
-  `open_space`, `raster_grid`
+- **Required upstreams** — `network`, `sample_points`, `poi`,
+  `open_space`, `raster_grid` (the region is reached transitively; this
+  loader never reads it directly)
 - **Optional upstreams** — `gtfs`. A project without transit still
   produces walkable destinations; `derive()` handles
   `upstreams["gtfs"] is None` via the per-category skip in the
