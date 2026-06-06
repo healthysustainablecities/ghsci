@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Settings } from '@lucide/svelte';
+	import { Settings, Map } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { Button } from '$lib/components/ui/button';
 	import { projectStore } from '$lib/stores/project.svelte';
@@ -108,6 +108,10 @@
 					<Button href={settingsHref} variant="default" class="gap-2 shadow-sm">
 						<Settings class="size-4" />
 						Settings
+					</Button>
+					<Button href="/explore" variant="outline" class="gap-2">
+						<Map class="size-4" />
+						Explore map
 					</Button>
 					<Button variant="ghost" onclick={() => (browsing = true)}>Switch project</Button>
 				</div>

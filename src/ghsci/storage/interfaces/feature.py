@@ -73,6 +73,37 @@ class FeatureWrite(BaseModel):
     valid_from: datetime
 
 
+class FeatureCountRow(BaseModel):
+    """One ``(type_slug, count)`` pair — current features grouped by type.
+
+    Powers the Explore manifest + data-readiness signal. The ``network``
+    sentinel counts as 1 (its on-disk edges are not feature rows).
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    type_slug: str
+    count: int
+
+
+class FeatureGeoJSONRow(BaseModel):
+    """Minimal projection of one current feature for map rendering:
+    geometry as a parsed GeoJSON geometry dict + a small property subset.
+
+    Kept separate from ``FeatureRow`` (WKB-hex) so the existing write/read
+    path is untouched and the DuckDB adapter can push ``ST_AsGeoJSON``
+    into SQL.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: FeatureId
+    type_slug: str
+    geometry: dict[str, Any]
+    name: str | None = None
+    properties: dict[str, Any] = {}
+
+
 class FeatureRepository(Protocol):
     """Atomic write + scenario-aware read surface for ``curated.feature``."""
 
@@ -113,5 +144,60 @@ class FeatureRepository(Protocol):
         composes overlays manually.
         """
 
+    def count_current_features_by_type(
+        self,
+        *,
+        scenario_id: ScenarioId | None = None,
+    ) -> list[FeatureCountRow]:
+        """Count current features grouped by ``type_slug``.
 
-__all__ = ["FeatureRepository", "FeatureRow", "FeatureWrite"]
+        Backend-agnostic (no geometry serialization) — implemented on
+        both adapters. Powers the Explore manifest + readiness signal.
+        """
+
+    def list_current_features_geojson(
+        self,
+        *,
+        feature_type_slug: str,
+        scenario_id: ScenarioId | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+        limit: int | None = None,
+    ) -> list[FeatureGeoJSONRow]:
+        """Current features of one type, geometry as parsed GeoJSON.
+
+        Optional ``bbox`` (minx, miny, maxx, maxy in EPSG:4326) applies an
+        intersect filter; ``limit`` is a hard cap (caller surfaces
+        truncation). Geometry serialization is DuckDB-native
+        (``ST_AsGeoJSON``); the memory backend (test-only) raises
+        ``NotImplementedError`` — see ``docs/architecture/03_STORAGE_ABSTRACTION.md``.
+        """
+
+    def read_layer_tile(
+        self,
+        *,
+        type_slug: str,
+        z: int,
+        x: int,
+        y: int,
+        scenario_id: ScenarioId | None = None,
+        extent: int = 4096,
+        buffer: int = 64,
+        simplify_tolerance_m: float | None = None,
+    ) -> bytes | None:
+        """One Mapbox Vector Tile (MVT) for a ``(z, x, y)`` slippy tile, or
+        ``None`` when the tile contains no features (HTTP 204).
+
+        DuckDB-native (``ST_AsMVT`` / ``ST_AsMVTGeom`` / ``ST_TileEnvelope``);
+        the memory backend (test-only) raises ``NotImplementedError``. The MVT
+        ``source-layer`` name is ``type_slug``. Tiles are baseline-only —
+        ``scenario_id`` is accepted for interface symmetry but not overlaid.
+        """
+
+
+__all__ = [
+    "FeatureCountRow",
+    "FeatureGeoJSONRow",
+    "FeatureRepository",
+    "FeatureRow",
+    "FeatureWrite",
+]

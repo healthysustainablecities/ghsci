@@ -367,10 +367,14 @@ class ProjectStore {
 		}
 
 		if (response?.status === 404) {
-			// The project exists (it's in the list) but has no draft. Adopt it:
-			// seed a draft from its identity + defaults and persist, so it's
-			// editable now and loads normally next time.
-			await this.adoptAndSave({ ...defaultConfig(), ...(identity ?? {}) });
+			// The project exists (it's in the list) but has no draft. Prefer its
+			// latest SNAPSHOT — the real, last-applied config — so a project created
+			// via apply/API (snapshot but no draft, e.g. the bundled Las Palmas) opens
+			// with its actual region/sources rather than a blank form. Only when there
+			// is no snapshot either do we seed a blank draft from identity + defaults.
+			// Either way we persist a draft, so it loads normally (and survives reload).
+			const fromSnapshot = await this.seedFromLatestSnapshot(id);
+			await this.adoptAndSave(fromSnapshot ?? { ...defaultConfig(), ...(identity ?? {}) });
 			return;
 		}
 
@@ -429,6 +433,15 @@ class ProjectStore {
 			params: { path: { project_id: this.id } }
 		});
 		if (response?.status === 404) {
+			// No draft. Before dropping the project, try its latest snapshot — a
+			// project created via apply/API has a snapshot but no draft, and on a
+			// resume (pointer hydrate) we must not forget it. Adopt the snapshot
+			// config (persists a draft) so the project stays open across reloads.
+			const fromSnapshot = await this.seedFromLatestSnapshot(this.id);
+			if (fromSnapshot) {
+				await this.adoptAndSave(fromSnapshot);
+				return;
+			}
 			this.forget();
 			return;
 		}
@@ -437,6 +450,33 @@ class ProjectStore {
 		this.lastSavedJson = JSON.stringify(merged);
 		this.config = merged;
 		this.writeCache(this.lastSavedJson);
+	}
+
+	/** The project's latest applied config, read from its newest snapshot, or
+	 *  `null` when it has no snapshots. Lets the store hydrate a project that was
+	 *  created via apply/API (a snapshot but no draft) with its REAL config
+	 *  instead of blank defaults. */
+	private async seedFromLatestSnapshot(id: string): Promise<ProjectConfig | null> {
+		const list = await api.GET('/api/v1/projects/{project_id}/snapshots', {
+			params: { path: { project_id: id } }
+		});
+		const items = list.data?.items ?? [];
+		if (items.length === 0) return null; // newest-first; [0] is the latest
+		const detail = await api.GET('/api/v1/projects/{project_id}/snapshots/{snapshot_id}', {
+			params: { path: { project_id: id, snapshot_id: items[0].id } }
+		});
+		// The snapshot-detail body is an untyped dict in the schema; `config_json`
+		// is the serialized ProjectConfig (a JSON string, or already-parsed object).
+		const raw = (detail.data as { config_json?: string | Record<string, unknown> } | undefined)
+			?.config_json;
+		if (!raw) return null;
+		try {
+			const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+			return { ...defaultConfig(), ...(parsed as Partial<ProjectConfig>) };
+		} catch (e) {
+			console.error('Failed to parse snapshot config_json:', e);
+			return null;
+		}
 	}
 
 	/** Seed `this.config` from a known-good config and persist it immediately —

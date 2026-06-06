@@ -43,11 +43,20 @@ class DuckdbProjectConfigRepository:
     # --- Helpers ----------------------------------------------------
 
     def _get_project_record(self, project_id: ProjectId) -> ProjectRecord | None:
-        row = self._con.execute(
-            "SELECT id, codename, name, created_at, owner_id "
-            "FROM projects WHERE id = ?",
-            [str(project_id)],
-        ).fetchone()
+        # Read on a per-call cursor: this path is hit concurrently (the map
+        # viewport fires many tile requests, each validating the project), and a
+        # single DuckDBPyConnection is not safe for concurrent queries
+        # ("No open result set" / clobbered result sets). A cursor is an
+        # independent connection over the same database — safe for concurrent reads.
+        cur = self._con.cursor()
+        try:
+            row = cur.execute(
+                "SELECT id, codename, name, created_at, owner_id "
+                "FROM projects WHERE id = ?",
+                [str(project_id)],
+            ).fetchone()
+        finally:
+            cur.close()
         if row is None:
             return None
         return ProjectRecord(
