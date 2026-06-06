@@ -1,7 +1,12 @@
 <script lang="ts">
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { projectStore } from '$lib/stores/project.svelte';
-	import { regionPreviewQuery, fetchRegionPreview, type RegionInput } from '$lib/api/queries';
+	import {
+		regionPreviewQuery,
+		fetchRegionPreview,
+		resolvePlace,
+		type RegionInput
+	} from '$lib/api/queries';
 	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
 	import RegionEditor from '$lib/components/region/RegionEditor.svelte';
 	import MapPreview from '$lib/components/widgets/MapPreview.svelte';
@@ -26,6 +31,15 @@
 	// you never lose the last valid region (the user's "valid area" rule).
 	const initial = projectStore.config.region;
 	let committed = $state<RegionInput | null>(previewable(initial) ? { ...initial } : null);
+
+	// The OSM identity a `kind="place"` region resolves to. Apply REQUIRES this
+	// pin (osm_type + osm_id) so the boundary is reproducible; we capture it on
+	// Update and persist it into the config. Seeded from an already-pinned config.
+	let pinnedOsm = $state<{ osm_type: string; osm_id: number } | null>(
+		initial && initial.kind === 'place' && initial.osm_type && initial.osm_id
+			? { osm_type: initial.osm_type, osm_id: initial.osm_id }
+			: null
+	);
 
 	const queryClient = useQueryClient();
 	let validating = $state(false);
@@ -57,14 +71,39 @@
 		validating = true;
 		attemptError = null;
 		try {
-			await queryClient.fetchQuery({
-				queryKey: ['region-preview', region],
-				queryFn: () => fetchRegionPreview(region),
-				staleTime: 0
-			});
-			if (!stillCurrent()) return; // a newer commit / project / config won
-			committed = { ...region }; // valid → becomes the good region (drives map)
-			projectStore.config.region = region; // persist
+			let toPersist: RegionInput = region;
+			if (region.kind === 'place') {
+				// Resolve the exact OSM boundary: this both VALIDATES the place
+				// (it geocodes) and returns osm_type/osm_id. Persist the pin so the
+				// apply has a reproducible region (a bare name is rejected at apply).
+				const resolved = await resolvePlace({
+					query: region.query ?? '',
+					country_code: region.country_code ?? null,
+					which_result: region.which_result ?? null
+				});
+				if (!stillCurrent()) return;
+				toPersist = {
+					...region,
+					// The geocoder only returns node/way/relation; cast the API's
+					// broader `string | null` to the config's literal union.
+					osm_type: (resolved.osm_type ?? undefined) as 'node' | 'way' | 'relation' | undefined,
+					osm_id: resolved.osm_id ?? undefined
+				};
+				pinnedOsm =
+					resolved.osm_type && resolved.osm_id
+						? { osm_type: resolved.osm_type, osm_id: resolved.osm_id }
+						: null;
+			} else {
+				await queryClient.fetchQuery({
+					queryKey: ['region-preview', region],
+					queryFn: () => fetchRegionPreview(region),
+					staleTime: 0
+				});
+				if (!stillCurrent()) return; // a newer commit / project / config won
+				pinnedOsm = null; // non-place kinds need no pin
+			}
+			committed = { ...toPersist }; // valid → becomes the good region (drives map)
+			projectStore.config.region = toPersist; // persist (incl. the OSM pin)
 			dirty = false; // applied — no pending edits
 		} catch (e) {
 			if (mine !== commitSeq) return; // a newer commit owns the UI now
@@ -121,6 +160,12 @@
 					{#if displayName}
 						<dt class="text-muted-foreground col-span-2">Resolved</dt>
 						<dd class="col-span-2 -mt-1 font-medium">{displayName}</dd>
+					{/if}
+					{#if pinnedOsm}
+						<dt class="text-muted-foreground col-span-2">Pinned boundary (reproducible)</dt>
+						<dd class="col-span-2 -mt-1 font-mono text-xs">
+							OSM {pinnedOsm.osm_type}/{pinnedOsm.osm_id}
+						</dd>
 					{/if}
 					<dt class="text-muted-foreground">Kind</dt>
 					<dd>{data.kind}</dd>

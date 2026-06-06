@@ -35,6 +35,24 @@ export async function fetchRegionPreview(region: RegionInput) {
 	);
 }
 
+/** Geocode a place query to its exact OSM boundary identity.
+ *
+ *  Returns the resolved geometry/bbox/area AND the `osm_type` + `osm_id` that
+ *  PIN the boundary — apply requires these for a `kind="place"` region so the
+ *  study area is reproducible (a bare name can drift as OSM/ranking changes).
+ *  The region editor calls this on Update and stores the pin in the config. */
+export async function resolvePlace(place: {
+	query: string;
+	country_code?: string | null;
+	which_result?: number | null;
+}) {
+	return unwrap(
+		await api.POST('/api/v1/regions/place/resolve', {
+			body: { ...place, include_geometry: true } as never
+		})
+	);
+}
+
 /** Region preview keyed by the region input. `staleTime: Infinity` because the
  *  result is deterministic for a given input — the same region never needs a
  *  refetch within a session. */
