@@ -17,6 +17,14 @@
 
 	const TERMINAL = new Set(['succeeded', 'partial_success', 'failed', 'cancelled']);
 
+	// Humanize a task node_ref into a short step name. Loader steps are
+	// "{provider}.{role}.{keys}" → show the role (e.g. "network", "sample points");
+	// indicators are a bare slug → show it.
+	function stepLabel(nodeRef: string): string {
+		const role = nodeRef.includes('.') ? nodeRef.split('.')[1] : nodeRef;
+		return (role ?? nodeRef).replace(/_/g, ' ');
+	}
+
 	let runId = $state<string | null>(null);
 	let posting = $state(false);
 	let errorMsg = $state<string | null>(null);
@@ -35,7 +43,20 @@
 				params: { path: { run_id: runId as string } }
 			});
 			if (error || !data) throw new Error(problemMessage(error));
-			return data;
+			// While running, peek at the task list to name the current step.
+			let currentStep: string | null = null;
+			if (!TERMINAL.has(data.status)) {
+				const tasks = await api.GET('/api/v1/runs/{run_id}/tasks', {
+					params: { path: { run_id: runId as string } }
+				});
+				const items = (tasks.data?.items ?? []) as Array<{
+					node_ref: string;
+					status: string;
+				}>;
+				const active = items.find((t) => t.status === 'running');
+				if (active) currentStep = stepLabel(active.node_ref);
+			}
+			return { ...data, currentStep };
 		}
 	}));
 
@@ -78,6 +99,9 @@
 	const done = $derived(
 		counts ? counts.succeeded + counts.failed + counts.skipped + counts.cancelled : 0
 	);
+	const currentStep = $derived(
+		(run.data as { currentStep?: string | null } | undefined)?.currentStep ?? null
+	);
 
 	const LABEL: Record<string, string> = {
 		pending: 'Queued…',
@@ -108,7 +132,8 @@
 					? 'text-amber-600'
 					: 'text-muted-foreground'}"
 		>
-			{LABEL[status] ?? status}{#if counts && counts.total > 0}
+			{#if running && currentStep}{currentStep}…{:else}{LABEL[status] ??
+					status}{/if}{#if counts && counts.total > 0}
 				· {done}/{counts.total} tasks{/if}
 		</span>
 	{/if}
