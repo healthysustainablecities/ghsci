@@ -320,6 +320,18 @@ class ProjectStore {
 		}
 	}
 
+	/** Best-effort write of the resume pointer. MUST NOT throw: the backend draft
+	 *  is the source of truth, so a full/blocked localStorage can't be allowed to
+	 *  abort create/adopt before the backend save runs (which would leave a dead
+	 *  pointer to a project that was never persisted → 404s on open). */
+	private writePointer(id: string): void {
+		try {
+			localStorage.setItem(ID_KEY, id);
+		} catch (e) {
+			console.warn('LocalStorage quota exceeded; resume pointer not saved.', e);
+		}
+	}
+
 	/** Cancel any queued/in-flight save (on project switch / forget) so a stale
 	 *  save can't land under the new project. */
 	private cancelSave(): void {
@@ -352,7 +364,7 @@ class ProjectStore {
 	async open(id: string, identity?: { name: string; codename: string }): Promise<void> {
 		this.cancelSave();
 		this.id = id;
-		localStorage.setItem(ID_KEY, id);
+		this.writePointer(id);
 
 		const { data, error, response } = await api.GET('/api/v1/projects/{project_id}/draft', {
 			params: { path: { project_id: id } }
@@ -485,7 +497,7 @@ class ProjectStore {
 	private async adoptAndSave(config: ProjectConfig): Promise<void> {
 		this.config = config;
 		this.lastSavedJson = JSON.stringify(config);
-		localStorage.setItem(ID_KEY, this.id);
+		this.writePointer(this.id);
 		this.writeCache(this.lastSavedJson);
 		await this.saveNow();
 	}
