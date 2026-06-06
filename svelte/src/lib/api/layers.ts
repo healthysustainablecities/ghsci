@@ -34,6 +34,10 @@ export type LayersManifest = {
 	scenario_id: string | null;
 	version: string | null;
 	has_data: boolean;
+	/** True while an apply is in flight for this project: the worker owns the
+	 *  project DB exclusively, so the API can't read layers (geojson/tiles 409).
+	 *  The Explore view shows a "building…" state and polls until it clears. */
+	pipeline_running: boolean;
 	layers: LayerManifestEntry[];
 };
 
@@ -44,6 +48,11 @@ export function layersManifestQuery(projectId: () => string) {
 		queryKey: ['layers', projectId()],
 		enabled: browser && !!projectId(),
 		staleTime: 30_000,
+		// While an apply runs the backend returns pipeline_running=true (and no
+		// layers); poll so the map appears automatically the moment it finishes.
+		// Stops polling (false) once the run is terminal.
+		refetchInterval: (query) =>
+			(query.state.data as LayersManifest | undefined)?.pipeline_running ? 2500 : false,
 		queryFn: async () =>
 			unwrap(
 				await api.GET('/api/v1/projects/{project_id}/layers', {
