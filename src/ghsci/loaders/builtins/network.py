@@ -867,10 +867,23 @@ class NetworkLoader:
                 # pyrosm's bounding_box accepts shapely geometries directly,
                 # including MultiPolygons — no compose loop needed for
                 # multi-component AOIs.
+                #
+                # pyrosm 0.6.2 predates pandas 3.0's mandatory Copy-on-Write and
+                # does internal chained assignment (parse_osm_data /
+                # prepare_geodataframe), which floods the log with
+                # ChainedAssignmentError warnings — non-fatal (the network still
+                # builds), pure noise. Silence them around the pyrosm read ONLY.
+                # The durable fix is a non-pyrosm reader (overpass).
+                import warnings
+
+                from pandas.errors import ChainedAssignmentError
+
                 osm = OSM(str(pbf_path), bounding_box=region_polygon)
-                nodes_gdf, edges_gdf = osm.get_network(
-                    network_type=pyrosm_network_type, nodes=True
-                )
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", ChainedAssignmentError)
+                    nodes_gdf, edges_gdf = osm.get_network(
+                        network_type=pyrosm_network_type, nodes=True
+                    )
             finally:
                 if restore_highway:
                     from pyrosm.config import Conf as _PyrosmConf
