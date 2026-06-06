@@ -2,6 +2,7 @@
 	import { Settings, Map } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { Button } from '$lib/components/ui/button';
+	import ApplyControl from '$lib/components/apply/ApplyControl.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { settingsSections } from '$lib/settings/sections';
 	import { catalogEnumsQuery } from '$lib/api/queries';
@@ -101,6 +102,19 @@
 						>{projectStore.config.country.code || 'none'}</span
 					>
 				</div>
+			</div>
+
+			<div class="space-y-2 border-t pt-4">
+				<span class="text-muted-foreground text-xs font-medium tracking-wide uppercase"
+					>Pipeline</span
+				>
+				<ApplyControl projectId={projectStore.id} config={projectStore.config} />
+				<p class="text-muted-foreground text-xs">
+					Applies this project's config — runs the loaders to generate the map layers, then open <a
+						href="/explore"
+						class="underline">Explore</a
+					> to view them.
+				</p>
 			</div>
 
 			<div class="flex items-center justify-between pt-2">

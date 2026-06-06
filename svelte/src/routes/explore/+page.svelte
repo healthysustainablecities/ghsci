@@ -4,7 +4,7 @@
 	// later slices but already flow through the same manifest.
 	import { goto } from '$app/navigation';
 	import { projectStore } from '$lib/stores/project.svelte';
-	import { Button } from '$lib/components/ui/button';
+	import ApplyControl from '$lib/components/apply/ApplyControl.svelte';
 	import { layersManifestQuery, regionBboxQuery, type LayerManifestEntry } from '$lib/api/layers';
 	import LayerMap from '$lib/components/explore/LayerMap.svelte';
 	import LayerPanel from '$lib/components/explore/LayerPanel.svelte';
@@ -59,11 +59,14 @@
 				Could not load layers. Is the backend running?
 			</div>
 		{:else if !manifest.data?.has_data}
-			<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+			<div class="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
 				<p class="text-muted-foreground max-w-md text-sm">
 					No pipeline layers yet — apply this project's configuration to generate them.
 				</p>
-				<Button href="/settings/general">Go to Settings</Button>
+				<ApplyControl projectId={projectStore.id} config={projectStore.config} />
+				<a href="/settings/general" class="text-muted-foreground text-xs underline">
+					Edit configuration in Settings
+				</a>
 			</div>
 		{:else}
 			<LayerMap
