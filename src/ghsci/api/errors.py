@@ -27,6 +27,7 @@ from ghsci.api.pagination import (
 from ghsci.settings.serialization import YamlParseError
 from ghsci.storage.errors import NotFoundError, StorageError
 from ghsci.storage.interfaces.project_config import (
+    ProjectInUseError,
     UnknownProjectError,
     UnknownSnapshotError,
 )
@@ -130,6 +131,21 @@ async def unknown_project_handler(request: Request, exc: Exception) -> JSONRespo
         code="not_found",
         title="Project not found",
         detail=str(exc),
+        context={"project_id": str(exc)},
+    )
+
+
+async def project_in_use_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, ProjectInUseError)
+    return _problem(
+        request,
+        status=409,
+        code="conflict",
+        title="Project in use",
+        detail=(
+            "The project has a run in progress and cannot be deleted; "
+            "wait for it to finish or cancel it first."
+        ),
         context={"project_id": str(exc)},
     )
 

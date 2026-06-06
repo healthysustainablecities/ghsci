@@ -193,6 +193,122 @@ def test_orchestrator_loader_failure_marks_run_failed_and_skips_descendants(
 
 
 @pytest.mark.integration
+def test_orchestrator_independent_loader_failure_does_not_skip_ready_sibling(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """Fix (b): a failed loader only skips its transitive dependents —
+    an INDEPENDENT ready loader still runs and produces its features,
+    instead of being skipped by an unrelated failure.
+
+    This models the GTFS-less symptom in miniature: a sibling loader
+    that depends only on ``region`` (as a GTFS feed would) fails, but
+    ``RasterGridLoader`` — also depending only on ``region`` — must
+    still run and produce ``grid_cell`` features. Before the fix, ANY
+    loader failure fail-fast-skipped every remaining task regardless of
+    dependency, so RasterGrid was skipped and only ``region`` landed."""
+    global_backend, project_backend, project_id = backends
+
+    from ghsci.loaders import loader_registry, source_loader
+    from ghsci.loaders.builtins.region import RegionLoader
+    from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
+
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+    seeded = seed_real_chain_backend(project_backend)
+    raster = write_population_raster(tmp_path / "pop.tif", **_RASTER_KWARGS)
+
+    # An independent sibling loader that depends only on ``region`` and
+    # always fails. Its role sorts before "raster_grid", so the
+    # topological order runs it first — the fix must let raster_grid run
+    # afterward anyway (it doesn't depend on the failing role).
+    saved_loaders = dict(loader_registry._loaders)  # noqa: SLF001
+    role_name = "failing_independent"
+
+    @source_loader(
+        provider="derived",
+        integration_role=role_name,
+        upstream_loaders=["region"],
+        transformation_steps=["derive"],
+        standardized_contract="vector_v1",
+    )
+    class _FailingSibling:
+        def derive(
+            self, ctx: LoaderContext, upstreams: dict[str, Any]
+        ) -> CuratedWriteBatch:
+            raise RuntimeError("simulated independent-loader failure")
+
+    try:
+        failing_src = project_backend.source_catalog.register_or_get_source(
+            slot_name=role_name,
+            provider="custom",
+            storage_type="vector",
+            integration_role="custom",
+            loader="custom",
+            upstream_version="v1",
+            preset_id=None,
+            citation={
+                "title": "x",
+                "attribution": "x",
+                "license": "CC0-1.0",
+                "citations": ["x"],
+            },
+        )
+        orch = Orchestrator(
+            global_backend=global_backend,
+            project_backend=project_backend,
+            project_id=project_id,
+            config_snapshot_id=snap.id,
+            scratch_dir=tmp_path / "scratch",
+            code_version="test",
+            loader_classes=[RegionLoader, _FailingSibling, RasterGridLoader],
+            indicator_slugs=["population_per_sqkm"],
+            sources={
+                "region": seeded["region_src"],
+                role_name: failing_src.id,
+                "raster_grid": seeded["raster_grid_src"],
+            },
+            params_by_role={
+                "region": {
+                    "bounds": {"bbox": _BBOX},
+                    "feature_type_id": str(seeded["region_ftype"]),
+                },
+                "raster_grid": {
+                    "feature_type_id": str(seeded["grid_ftype"]),
+                    "source_path": str(raster),
+                    "attribute_key": "population_total",
+                    "unit": "people",
+                    "validate_as_cog": False,
+                },
+            },
+        )
+        final = orch.run()
+    finally:
+        loader_registry._loaders.clear()  # noqa: SLF001
+        loader_registry._loaders.update(saved_loaders)  # noqa: SLF001
+
+    tasks = global_backend.task.list_for_run(final.id)
+    by_role = {
+        t.node_ref.split(".")[1] if "." in t.node_ref else t.node_ref: t for t in tasks
+    }
+    assert by_role["region"].status == "succeeded"
+    assert by_role[role_name].status == "failed"
+    # The crux: RasterGrid was NOT skipped — it ran despite the unrelated
+    # sibling failure...
+    assert by_role["raster_grid"].status == "succeeded"
+    # ...and actually produced grid_cell features.
+    grid_feats = project_backend.feature.list_current_features(
+        feature_type_slug="grid_cell"
+    )
+    assert len(grid_feats) > 0, "RasterGrid was skipped — independent loader not run"
+    # The indicator still skips (every indicator depends on the full
+    # loader chain — the conservative v1 task edge) and the run is failed.
+    assert by_role["population_per_sqkm"].status == "skipped"
+    assert final.status == "failed"
+
+
+@pytest.mark.integration
 def test_dag_builder_resolves_upstream_loaders_via_registry(
     backends: tuple[Any, Any, ProjectId], tmp_path: Path
 ) -> None:

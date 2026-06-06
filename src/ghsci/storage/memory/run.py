@@ -160,3 +160,10 @@ class InMemoryRunRepository:
                 )
                 count += 1
         return count
+
+    def delete_for_project(self, project_id: ProjectId) -> None:
+        with self._lock:
+            for run_id in [
+                rid for rid, row in self._rows.items() if row.project_id == project_id
+            ]:
+                del self._rows[run_id]

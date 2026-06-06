@@ -5,7 +5,7 @@
 .PHONY: help
 .PHONY: test-decorator test-unit test-contract test-integration test-e2e
 .PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-migrations test-parity
-.PHONY: lint type-check install-dev
+.PHONY: lint type-check install-dev py shell
 .PHONY: dev run dump-openapi generate-api
 
 # Run every Python tool through the project venv (DuckDB 1.5.2+). Bare
@@ -33,6 +33,9 @@ help:
 	@echo "  lint             ruff + check formatting"
 	@echo "  type-check       mypy"
 	@echo "  install-dev      pip install -e .[test]"
+	@echo ""
+	@echo "  py               run the project venv Python (REPL, or make py ARGS='-c ...')"
+	@echo "  shell            open a subshell with the venv activated"
 
 # --- per-tier targets -------------------------------------------------------
 
@@ -99,6 +102,17 @@ type-check:
 
 install-dev:
 	pip install -e .[test]
+
+# Access the project venv's interpreter directly (DuckDB 1.5.2+, pandas 3.0+) —
+# avoids the framework `python`/`pip` your shell resolves to by default.
+#   make py                           # REPL
+#   make py ARGS="-c 'import duckdb'"  # run a one-off
+py:
+	@$(PY) $(ARGS)
+
+# Open an interactive subshell with the venv activated (python/pip = the venv's).
+shell:
+	@. .venv/bin/activate && exec $${SHELL:-bash}
 
 # --- run / deploy (vertical-slice walking skeleton) -------------------------
 # Prereqs: an active venv (`pip install -e .`) and Node on PATH.

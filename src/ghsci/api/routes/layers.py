@@ -11,6 +11,7 @@ DuckDB reads don't block the event loop (matching ``regions.get_current_region``
 
 from __future__ import annotations
 
+import json
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -39,6 +40,37 @@ def _open_project_backend(request: Request, project_id: UUID) -> Any:
     return backend.open_project_backend(pid)
 
 
+def _apply_in_flight(request: Request, project_id: UUID) -> bool:
+    """True when an apply is running for the project — the worker owns the
+    project DB exclusively (DuckDB single-writer), so the API must not open it.
+    """
+    backend = request.app.state.backend
+    return backend.run.find_in_flight(ProjectId(project_id), None) is not None
+
+
+def _pipeline_running_409(project_id: UUID) -> Response:
+    """RFC 9457 problem for read routes that need the project DB while a worker
+    holds it. The manifest route returns 200 + ``pipeline_running`` instead."""
+    body = json.dumps(
+        {
+            "type": "https://docs.ghsci.org/errors/pipeline_running",
+            "title": "Pipeline running",
+            "status": 409,
+            "detail": (
+                f"an apply is in progress for project {project_id}; "
+                "layers are unavailable until it completes"
+            ),
+            "code": "pipeline_running",
+            "context": {"project_id": str(project_id)},
+        }
+    ).encode("utf-8")
+    return Response(
+        content=body,
+        status_code=status.HTTP_409_CONFLICT,
+        media_type="application/problem+json",
+    )
+
+
 @router.get(
     "/{project_id}/layers",
     status_code=status.HTTP_200_OK,
@@ -49,6 +81,21 @@ def get_layers_manifest(
     request: Request,
     scenario_id: Annotated[UUID | None, Query()] = None,
 ) -> Response:
+    if _apply_in_flight(request, project_id):
+        # Worker owns the project DB — don't open it. The UI polls this and
+        # shows a "pipeline running" state until the apply completes.
+        manifest = LayersManifestResponse(
+            project_id=str(project_id),
+            scenario_id=str(scenario_id) if scenario_id is not None else None,
+            has_data=False,
+            layers=[],
+            pipeline_running=True,
+        )
+        return etagged_json(
+            manifest.model_dump(mode="json"),
+            request,
+            cache_control=_LAYERS_CACHE_CONTROL,
+        )
     project_backend = _open_project_backend(request, project_id)
     manifest = build_layers_manifest(
         project_backend,
@@ -75,6 +122,8 @@ def get_layer_geojson(
             f"unknown layer {type_slug!r}",
             context={"type_slug": type_slug, "project_id": str(project_id)},
         )
+    if _apply_in_flight(request, project_id):
+        return _pipeline_running_409(project_id)
     project_backend = _open_project_backend(request, project_id)
     cap = int(limit) if limit is not None else DEFAULT_FEATURE_CAP
     # Fetch cap+1 so the response can flag truncation honestly.
@@ -109,6 +158,8 @@ def get_layer_tile(
             f"unknown layer {type_slug!r}",
             context={"type_slug": type_slug, "project_id": str(project_id)},
         )
+    if _apply_in_flight(request, project_id):
+        return _pipeline_running_409(project_id)
     project_backend = _open_project_backend(request, project_id)
     tile = project_backend.feature.read_layer_tile(
         type_slug=type_slug,

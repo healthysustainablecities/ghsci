@@ -292,3 +292,45 @@ def test_save_intent_project_has_no_draft(repo: Any) -> None:
     pid = uuid4()
     repo.save_intent(pid, _config())
     assert repo.get_draft(pid) is None
+
+
+@pytest.mark.contract
+def test_delete_project_unknown_raises(repo: Any) -> None:
+    with pytest.raises(UnknownProjectError):
+        repo.delete_project(uuid4())
+
+
+@pytest.mark.contract
+def test_delete_project_removes_project_and_snapshots(repo: Any) -> None:
+    pid = uuid4()
+    repo.save_intent(pid, _config())
+    snap = repo.create_snapshot(pid, _config(), source="api", code_version="v1")
+
+    repo.delete_project(pid)
+
+    with pytest.raises(UnknownProjectError):
+        repo.get_project(pid)
+    with pytest.raises(UnknownSnapshotError):
+        repo.get_snapshot(snap.id)
+    assert repo.list_snapshots(pid) == []
+    assert pid not in {r.id for r in repo.list_projects()}
+    # Re-delete is a clean 404 (no longer present), not a silent no-op.
+    with pytest.raises(UnknownProjectError):
+        repo.delete_project(pid)
+
+
+@pytest.mark.contract
+def test_delete_project_frees_codename_for_reuse(repo: Any) -> None:
+    """A deleted project's codename is no longer taken — a new project can
+    claim it (the UNIQUE constraint / uniquifier sees it as free)."""
+    p1 = uuid4()
+    repo.save_draft(
+        p1, name="A", codename="reuse-me", config=_partial_draft("reuse-me")
+    )
+    repo.delete_project(p1)
+
+    p2 = uuid4()
+    rec = repo.save_draft(
+        p2, name="A2", codename="reuse-me", config=_partial_draft("reuse-me")
+    )
+    assert rec.codename == "reuse-me"

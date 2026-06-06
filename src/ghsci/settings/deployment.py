@@ -95,6 +95,23 @@ class ExecutorSettings(BaseModel):
     per-worker leases (Codex M6 review #6 caught the production
     factory not exposing the underlying ``create_app`` parameter)."""
 
+    apply_in_subprocess: bool = True
+    """Run each apply in a separate OS process (the apply worker) instead of a
+    background thread in the API process.
+
+    Default ``True``: the apply loads a heavy, fragile native stack
+    (DuckDB-spatial, GDAL, GEOS, PROJ, pyrosm, rasterio, Arrow) and writes the
+    project DuckDB; running it in-process alongside concurrent Explore reads
+    caused native heap corruption that crashed the whole server. Isolating it in
+    a subprocess means a worker crash only fails that run. The worker owns the
+    project DB exclusively for the run's duration (DuckDB is single-writer per
+    file), so Explore for that project is briefly unavailable while it runs.
+
+    Set ``False`` to keep the legacy in-process dispatch — used by tests that
+    stub the loader chain in-process (the stub monkeypatch can't cross a process
+    boundary) and only meaningful with a DuckDB deployment (MemoryBackend apps
+    have no deployment and always run in-process)."""
+
 
 class ServerSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")

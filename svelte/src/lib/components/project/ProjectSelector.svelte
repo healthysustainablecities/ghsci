@@ -1,23 +1,28 @@
 <script lang="ts">
+	import { Trash2 } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
+	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { projectsQuery } from '$lib/api/queries';
 	import { LAS_PALMAS_CODENAME } from '$lib/stores/project.svelte';
 
 	// Self-contained project picker: fetches its own list (cached/deduped via the
 	// query layer) and emits the chosen action. The parent wires these to the
-	// project store (open / create / example) — the component stays store-agnostic.
+	// project store (open / create / example / delete) — the component stays
+	// store-agnostic.
 	let {
 		currentId = '',
 		onopen,
 		oncreate,
-		onexample
+		onexample,
+		ondelete
 	}: {
 		currentId?: string;
 		onopen: (id: string, identity: { name: string; codename: string }) => void;
 		oncreate: (name: string) => void;
 		onexample: () => void;
+		ondelete: (id: string, name: string) => void;
 	} = $props();
 
 	type ProjectRow = {
@@ -28,6 +33,13 @@
 	};
 
 	let newName = $state('');
+	// One shared confirm dialog: the trash button sets the target + opens it;
+	// closing it (cancel / escape / confirm) clears the target.
+	let deleteTarget = $state<{ id: string; name: string } | null>(null);
+	let confirmOpen = $state(false);
+	$effect(() => {
+		if (!confirmOpen) deleteTarget = null;
+	});
 
 	const query = projectsQuery();
 	const projects = $derived((query.data ?? []) as ProjectRow[]);
@@ -94,11 +106,26 @@
 								{p.codename} · {fmtDate(p.created_at)}
 							</p>
 						</div>
-						<Button
-							variant="outline"
-							onclick={() => onopen(p.project_id, { name: p.name, codename: p.codename })}
-							>Open</Button
-						>
+						<div class="flex shrink-0 items-center gap-1">
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								class="text-muted-foreground hover:text-destructive"
+								aria-label={`Delete ${p.name}`}
+								title="Delete project"
+								onclick={() => {
+								deleteTarget = { id: p.project_id, name: p.name };
+								confirmOpen = true;
+							}}
+							>
+								<Trash2 class="size-4" />
+							</Button>
+							<Button
+								variant="outline"
+								onclick={() => onopen(p.project_id, { name: p.name, codename: p.codename })}
+								>Open</Button
+							>
+						</div>
 					</li>
 				{/each}
 			</ul>
@@ -134,3 +161,14 @@
 		<Button variant="outline" onclick={openExample}>Open example</Button>
 	</div>
 </main>
+
+<ConfirmDialog
+	bind:open={confirmOpen}
+	title={`Delete “${deleteTarget?.name ?? ''}”?`}
+	description="This permanently removes the project and all its data. This cannot be undone."
+	confirmLabel="Delete"
+	onconfirm={() => {
+		if (deleteTarget) ondelete(deleteTarget.id, deleteTarget.name);
+		confirmOpen = false;
+	}}
+/>

@@ -13,9 +13,14 @@ minimum-viable dispatch path:
    ``indicator_result_set_id`` is recorded on the matching task row
    so ``GET /runs/{id}/tasks`` can link to the per-project rows.
 4. The run row aggregates to ``succeeded`` (all tasks succeeded),
-   ``partial_success`` (some failed but no critical task), or
-   ``failed`` (any failure cascades through skipped descendants;
-   slice 1 treats every loader as critical).
+   ``partial_success`` (some indicators failed but the loader chain
+   completed), or ``failed`` (any loader failed/was skipped). Loader
+   failures are dependency-aware: a failed loader only skips its
+   transitive dependents (by ``upstream_loaders`` /
+   ``optional_upstream_loaders``), so an independent loader failure no
+   longer skips unrelated ready siblings. Because every indicator still
+   depends on the full loader chain (conservative v1 task edge), any
+   loader failure skips the whole indicator phase.
 
 Deferred (per ``12_ORCHESTRATION.md`` and the M6 slice plan):
 - asyncio + ProcessPoolExecutor worker pools (slice 5+)
@@ -395,6 +400,18 @@ class Orchestrator:
             registry=loader_registry,
         )
 
+        # Dependency-aware failure handling: a loader that fails (or is
+        # skipped because one of ITS upstreams failed) only blocks its
+        # transitive dependents — independent loaders ready on the same
+        # graph keep running. ``failed_roles`` accumulates the
+        # integration_role of every loader that failed/was-skipped;
+        # because loaders run in topological order and a skipped loader
+        # adds its own role to the set, a single direct-upstream check
+        # propagates the block transitively. This is what stops an
+        # unrelated optional loader (e.g. a malformed GTFS feed) from
+        # nuking ready siblings like RasterGrid — only AccessibilityLoader
+        # (which actually consumes GTFS) would skip.
+        failed_roles: set[str] = set()
         loader_results: dict[str, Any] = {}
         for idx, (cls, tid) in enumerate(
             zip(plan.loader_classes, plan.loader_task_ids, strict=True)
@@ -407,6 +424,24 @@ class Orchestrator:
                 break
 
             spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
+
+            blocking = (
+                set(spec.upstream_loaders) | set(spec.optional_upstream_loaders)
+            ) & failed_roles
+            if blocking:
+                # An upstream this loader depends on already failed — it
+                # cannot run. Mark it skipped and propagate the block to
+                # its own downstreams.
+                loader_failed = True
+                any_failed = True
+                failed_roles.add(spec.integration_role)
+                self._complete(
+                    tid,
+                    "skipped",
+                    error=f"upstream task failed: {sorted(blocking)}",
+                )
+                continue
+
             self._transition_ready(tid)
             self._mark_running(tid)
             try:
@@ -423,17 +458,29 @@ class Orchestrator:
             except Exception as exc:
                 loader_failed = True
                 any_failed = True
+                failed_roles.add(spec.integration_role)
                 self._complete(tid, "failed", error=str(exc))
-                self._cancel_remaining(
-                    plan.loader_task_ids[idx + 1 :] + plan.indicator_task_ids,
-                    error=f"upstream task {tid} failed",
-                    terminal_status="skipped",
-                )
-                break
+                # Do NOT break — independent loaders downstream in the
+                # iteration may still be runnable. Their own ``blocking``
+                # check decides whether they skip.
+                continue
 
         if cancelled:
             return "cancelled"
         if loader_failed:
+            # Some loader failed/was skipped. Independent loaders that ran
+            # still committed their canonical rows, but every indicator
+            # depends on the full loader chain (the conservative v1 task
+            # edge — ``build_apply_dag`` makes each indicator depend on
+            # every loader), so the indicator phase is skipped wholesale
+            # and the run aggregates to ``failed``. Precise per-indicator
+            # loader dependencies (so survivors compute) land with the
+            # is_critical slice.
+            self._cancel_remaining(
+                plan.indicator_task_ids,
+                error="upstream task failed; loader chain incomplete",
+                terminal_status="skipped",
+            )
             return "failed"
 
         worker = IndicatorWorker(

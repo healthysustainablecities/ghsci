@@ -136,3 +136,10 @@ class RunRepository(Protocol):
         runs whose dispatch thread died with the process. Returns
         the count of rows touched. Idempotent."""
         ...
+
+    def delete_for_project(self, project_id: ProjectId) -> None:
+        """Delete every ``runs`` row for ``project_id`` (project deletion
+        cascade). Idempotent — no error when the project has no runs. The
+        caller deletes the project's tasks first (``TaskRepository`` owns that
+        table) and its snapshots after (FK order)."""
+        ...

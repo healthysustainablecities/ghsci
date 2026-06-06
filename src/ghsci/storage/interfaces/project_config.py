@@ -67,6 +67,14 @@ class UnknownSnapshotError(LookupError):
     code = "snapshot_not_found"
 
 
+class ProjectInUseError(RuntimeError):
+    """A project cannot be deleted while it has an in-flight run — deleting
+    its per-project DB out from under a running worker would corrupt state.
+    Maps to HTTP 409 Conflict."""
+
+    code = "project_in_use"
+
+
 # --- Protocol --------------------------------------------------------
 
 
@@ -142,3 +150,11 @@ class ProjectConfigRepository(Protocol):
 
     def list_snapshots(self, project_id: ProjectId) -> list[ConfigSnapshot]:
         """Newest-first list of snapshots for ``project_id``."""
+
+    def delete_project(self, project_id: ProjectId) -> None:
+        """Delete the project's rows in the global tier — the ``projects``
+        identity row and all its ``project_config_snapshot`` rows. Raises
+        ``UnknownProjectError`` if the project does not exist. Does **not**
+        touch runs/tasks (``RunRepository.delete_for_project``) or the
+        per-project DB/filesystem (the ``Backend`` orchestrates those)."""
+        ...

@@ -55,6 +55,10 @@ class LayersManifestResponse(BaseModel):
     version: str | None = None
     has_data: bool
     layers: list[LayerManifestEntry]
+    pipeline_running: bool = False
+    """True while an apply is in flight for this project: the worker owns the
+    project DB exclusively, so the API can't read layers. The Explore UI shows a
+    "pipeline running" state and polls until it clears (then layers appear)."""
 
 
 class LayerFeatureCollection(BaseModel):

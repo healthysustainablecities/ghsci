@@ -268,7 +268,7 @@ export function lasPalmasExample(): ProjectConfig {
 // A future editor picks the pattern by whether it needs async validation; no
 // shared `commitField` indirection is warranted (it would wrap a plain, already
 // race-guarded assignment).
-class ProjectStore {
+export class ProjectStore {
 	/** Current project id (uuid). Persisted to localStorage so the app
 	 *  resumes the same project on reload. */
 	id = $state<string>('');
@@ -278,6 +278,15 @@ class ProjectStore {
 	 *  a successful PUT — so a failed save is never mistaken for saved (no silent
 	 *  data loss) and the autosave keeps trying until it lands. */
 	lastSavedJson = $state<string>('');
+	/** True while the authoritative backend draft is being fetched + applied
+	 *  (resume on open, or open() from the selector). Autosave is SUPPRESSED in
+	 *  this window so the seeded/cached/default config — or any transient local
+	 *  mutation made before the draft arrives — can never be PUT back over the
+	 *  draft we're about to load. Without this, a save queued during a slow fetch
+	 *  fires its debounce AFTER hydrate swaps the config in, silently clobbering
+	 *  the loaded draft. The backend draft is the source of truth, so discarding
+	 *  edits made during the (tens-of-ms) load window is correct. */
+	private hydrating = $state<boolean>(false);
 
 	// `pending` is the latest document awaiting a successful save, tagged with the
 	// project id it belongs to (so a debounced save can't write project A's draft
@@ -340,10 +349,10 @@ class ProjectStore {
 		this.retryDelay = RETRY_BASE_MS;
 	}
 
-	/** Forget the current project and return to the selector. Clears the
-	 *  resume pointer + offline cache (used when a remembered project turns
-	 *  out to no longer exist on the backend). */
-	private forget(): void {
+	/** Leave the current project and return to the selector — the public
+	 *  "close" entry point (used after the open project is deleted). Clears the
+	 *  resume pointer + offline cache + any queued save. */
+	close(): void {
 		this.cancelSave();
 		this.id = '';
 		this.config = defaultConfig();
@@ -357,6 +366,12 @@ class ProjectStore {
 		}
 	}
 
+	/** Internal: drop a remembered project that no longer exists on the backend
+	 *  (e.g. the DB was reset). Same cleanup as `close()`. */
+	private forget(): void {
+		this.close();
+	}
+
 	/** Open an existing project (from the selector) and resume it on reload.
 	 *  `identity` (name/codename, known from the project list) lets us repair a
 	 *  project that exists but has no draft yet — e.g. one created before drafts
@@ -365,35 +380,43 @@ class ProjectStore {
 		this.cancelSave();
 		this.id = id;
 		this.writePointer(id);
+		// Suppress autosave for the whole fetch+apply window (see `hydrating`): the
+		// `this.id = id` write above schedules the autosave effect, which would
+		// otherwise run during the await and could queue a save of the OUTGOING
+		// project's config under the new id.
+		this.hydrating = true;
+		try {
+			const { data, error, response } = await api.GET('/api/v1/projects/{project_id}/draft', {
+				params: { path: { project_id: id } }
+			});
 
-		const { data, error, response } = await api.GET('/api/v1/projects/{project_id}/draft', {
-			params: { path: { project_id: id } }
-		});
+			if (data && !error) {
+				this.config = { ...defaultConfig(), ...(data as Partial<ProjectConfig>) };
+				this.lastSavedJson = JSON.stringify(this.config);
+				this.writeCache(this.lastSavedJson);
+				this.syncStatus = 'synced';
+				return;
+			}
 
-		if (data && !error) {
-			this.config = { ...defaultConfig(), ...(data as Partial<ProjectConfig>) };
+			if (response?.status === 404) {
+				// The project exists (it's in the list) but has no draft. Prefer its
+				// latest SNAPSHOT — the real, last-applied config — so a project created
+				// via apply/API (snapshot but no draft, e.g. the bundled Las Palmas) opens
+				// with its actual region/sources rather than a blank form. Only when there
+				// is no snapshot either do we seed a blank draft from identity + defaults.
+				// Either way we persist a draft, so it loads normally (and survives reload).
+				const fromSnapshot = await this.seedFromLatestSnapshot(id);
+				await this.adoptAndSave(fromSnapshot ?? { ...defaultConfig(), ...(identity ?? {}) });
+				return;
+			}
+
+			// Transient error (network/backend down) → show defaults; don't persist.
+			this.config = defaultConfig();
 			this.lastSavedJson = JSON.stringify(this.config);
-			this.writeCache(this.lastSavedJson);
 			this.syncStatus = 'synced';
-			return;
+		} finally {
+			this.hydrating = false;
 		}
-
-		if (response?.status === 404) {
-			// The project exists (it's in the list) but has no draft. Prefer its
-			// latest SNAPSHOT — the real, last-applied config — so a project created
-			// via apply/API (snapshot but no draft, e.g. the bundled Las Palmas) opens
-			// with its actual region/sources rather than a blank form. Only when there
-			// is no snapshot either do we seed a blank draft from identity + defaults.
-			// Either way we persist a draft, so it loads normally (and survives reload).
-			const fromSnapshot = await this.seedFromLatestSnapshot(id);
-			await this.adoptAndSave(fromSnapshot ?? { ...defaultConfig(), ...(identity ?? {}) });
-			return;
-		}
-
-		// Transient error (network/backend down) → show defaults; don't persist.
-		this.config = defaultConfig();
-		this.lastSavedJson = JSON.stringify(this.config);
-		this.syncStatus = 'synced';
 	}
 
 	/** Create a new project: mint an id, seed defaults + the given name, and
@@ -420,7 +443,8 @@ class ProjectStore {
 		$effect.root(() => {
 			$effect(() => {
 				const currentJson = JSON.stringify(this.config);
-				if (!this.id || currentJson === untrack(() => this.lastSavedJson)) return;
+				// Never autosave while loading the authoritative draft — see `hydrating`.
+				if (this.hydrating || !this.id || currentJson === untrack(() => this.lastSavedJson)) return;
 
 				// Offline cache reflects the latest LOCAL state immediately (the
 				// backend save is what `lastSavedJson` tracks, only on success).
@@ -441,27 +465,36 @@ class ProjectStore {
 	 *    resurrect a ghost project under that id on the first autosave.
 	 *  - other errors = transient (network/backend down): keep cache/defaults. */
 	private async hydrate(): Promise<void> {
-		const { data, error, response } = await api.GET('/api/v1/projects/{project_id}/draft', {
-			params: { path: { project_id: this.id } }
-		});
-		if (response?.status === 404) {
-			// No draft. Before dropping the project, try its latest snapshot — a
-			// project created via apply/API has a snapshot but no draft, and on a
-			// resume (pointer hydrate) we must not forget it. Adopt the snapshot
-			// config (persists a draft) so the project stays open across reloads.
-			const fromSnapshot = await this.seedFromLatestSnapshot(this.id);
-			if (fromSnapshot) {
-				await this.adoptAndSave(fromSnapshot);
+		// Suppress autosave for the whole fetch+apply window (see `hydrating`).
+		// Set synchronously here — the constructor's `void this.hydrate()` runs this
+		// far before `setupAutosave()` registers the effect, so its first pass
+		// already sees `hydrating === true`.
+		this.hydrating = true;
+		try {
+			const { data, error, response } = await api.GET('/api/v1/projects/{project_id}/draft', {
+				params: { path: { project_id: this.id } }
+			});
+			if (response?.status === 404) {
+				// No draft. Before dropping the project, try its latest snapshot — a
+				// project created via apply/API has a snapshot but no draft, and on a
+				// resume (pointer hydrate) we must not forget it. Adopt the snapshot
+				// config (persists a draft) so the project stays open across reloads.
+				const fromSnapshot = await this.seedFromLatestSnapshot(this.id);
+				if (fromSnapshot) {
+					await this.adoptAndSave(fromSnapshot);
+					return;
+				}
+				this.forget();
 				return;
 			}
-			this.forget();
-			return;
+			if (error || !data) return;
+			const merged = { ...defaultConfig(), ...(data as Partial<ProjectConfig>) };
+			this.lastSavedJson = JSON.stringify(merged);
+			this.config = merged;
+			this.writeCache(this.lastSavedJson);
+		} finally {
+			this.hydrating = false;
 		}
-		if (error || !data) return;
-		const merged = { ...defaultConfig(), ...(data as Partial<ProjectConfig>) };
-		this.lastSavedJson = JSON.stringify(merged);
-		this.config = merged;
-		this.writeCache(this.lastSavedJson);
 	}
 
 	/** The project's latest applied config, read from its newest snapshot, or

@@ -34,6 +34,7 @@ from ghsci.api.errors import (
     json_parse_error_handler,
     not_found_handler,
     payload_too_large_handler,
+    project_in_use_handler,
     region_resolution_handler,
     storage_error_handler,
     unhandled_exception_handler,
@@ -74,6 +75,7 @@ from ghsci.settings.deployment import CorsSettings, DeploymentConfig
 from ghsci.settings.serialization import YamlParseError
 from ghsci.storage.errors import NotFoundError, StorageError
 from ghsci.storage.interfaces.project_config import (
+    ProjectInUseError,
     UnknownProjectError,
     UnknownSnapshotError,
 )
@@ -138,6 +140,10 @@ def create_app(
     )
     app.state.backend = backend
     app.state.event_bus = OrchestrationEventBus()
+    # Live apply workers (subprocess path) keyed by run_id, so cancel can signal
+    # the right process and lifespan shutdown can terminate any survivors. Empty
+    # + unused on the in-process path (MemoryBackend / apply_in_subprocess off).
+    app.state.workers = {}
     # Default emitter: in-memory (test-friendly, zero filesystem
     # I/O). create_app_from_deployment overwrites with a
     # FileLineageEmitter pointed at DeploymentConfig.lineage.file_path.
@@ -202,6 +208,7 @@ def create_app(
     )
 
     app.add_exception_handler(UnknownProjectError, unknown_project_handler)
+    app.add_exception_handler(ProjectInUseError, project_in_use_handler)
     app.add_exception_handler(UnknownSnapshotError, unknown_snapshot_handler)
     app.add_exception_handler(NotFoundError, not_found_handler)
     app.add_exception_handler(UnresolvableConfigError, unresolvable_config_handler)
@@ -278,6 +285,13 @@ def create_app_from_deployment(
         try:
             yield
         finally:
+            # Terminate any live apply workers before releasing the backend so a
+            # subprocess can't outlive the API holding a project-DB file lock.
+            for handle in list(getattr(_app.state, "workers", {}).values()):
+                try:
+                    handle.terminate()
+                except Exception:  # noqa: BLE001 - best-effort shutdown
+                    pass
             close = getattr(backend, "close", None)
             if callable(close):
                 close()

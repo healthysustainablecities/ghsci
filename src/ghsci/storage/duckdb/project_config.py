@@ -340,5 +340,24 @@ class DuckdbProjectConfigRepository:
             for r in rows
         ]
 
+    def delete_project(self, project_id: ProjectId) -> None:
+        if self._get_project_record(project_id) is None:
+            raise UnknownProjectError(str(project_id))
+        # Snapshots first (``project_config_snapshot.project_id`` FKs
+        # ``projects(id)``), then the project row. These are deliberately NOT
+        # wrapped in ``atomic()``: DuckDB v1.x checks the FK on the parent
+        # DELETE against the *child rows deleted in the same transaction* and
+        # still raises — so the child delete must auto-commit before the parent
+        # delete (verified empirically). A crash between the two leaves a
+        # project with no snapshots, which a re-delete cleans up.
+        self._con.execute(
+            "DELETE FROM project_config_snapshot WHERE project_id = ?",
+            [str(project_id)],
+        )
+        self._con.execute(
+            "DELETE FROM projects WHERE id = ?",
+            [str(project_id)],
+        )
+
 
 __all__ = ["DuckdbProjectConfigRepository"]

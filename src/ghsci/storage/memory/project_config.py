@@ -182,5 +182,16 @@ class InMemoryProjectConfigRepository:
         ids = self._by_project.get(project_id, [])
         return [self._snapshots[i] for i in reversed(ids)]
 
+    def delete_project(self, project_id: ProjectId) -> None:
+        if project_id not in self._projects:
+            raise UnknownProjectError(str(project_id))
+        del self._projects[project_id]
+        self._drafts.pop(project_id, None)
+        self._versions.pop(project_id, None)
+        for snapshot_id in self._by_project.pop(project_id, []):
+            self._snapshots.pop(snapshot_id, None)
+        for key in [k for k in self._by_hash if k[0] == project_id]:
+            self._by_hash.pop(key, None)
+
 
 __all__ = ["InMemoryProjectConfigRepository"]

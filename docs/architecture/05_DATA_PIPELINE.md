@@ -695,8 +695,10 @@ LoaderSpec  (validated when `@source_loader(...)` is invoked)
                                                       # ["region", "network",
                                                       #  "raster_grid"]
   optional_upstream_loaders         list[str]         = []
-                                                      # dropped from the DAG when no
-                                                      # producer is registered (e.g.
+                                                      # honored only when the caller
+                                                      # includes the producer in the
+                                                      # apply's loader set; never auto-
+                                                      # pulled from the registry (e.g.
                                                       # AccessibilityLoader's "gtfs")
   standardized_contract             Literal["raster_v1", "vector_v1",
                                             "network_v1", "tabular_v1",

@@ -6,10 +6,14 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { settingsSections } from '$lib/settings/sections';
 	import { catalogEnumsQuery } from '$lib/api/queries';
+	import { api } from '$lib/api/client';
+	import { problemMessage } from '$lib/api/submit';
 	import ProjectSelector from '$lib/components/project/ProjectSelector.svelte';
 
 	// Show the picker when no project is open, or on an explicit "Switch".
 	let browsing = $state(false);
+	// Surfaces a failed delete (e.g. 409 while a run is in flight).
+	let deleteError = $state<string | null>(null);
 
 	// One entry point into Settings — the shell's section nav handles the
 	// rest, so adding sections never adds dashboard buttons.
@@ -40,6 +44,20 @@
 			.then(() => queryClient.invalidateQueries({ queryKey: ['projects'] }));
 		browsing = false;
 	}
+
+	async function deleteProject(id: string) {
+		deleteError = null;
+		const { error } = await api.DELETE('/api/v1/projects/{project_id}', {
+			params: { path: { project_id: id } }
+		});
+		if (error) {
+			deleteError = problemMessage(error, 'Could not delete the project.');
+			return;
+		}
+		// If the deleted project was open, drop back to the selector.
+		if (projectStore.id === id) projectStore.close();
+		await queryClient.invalidateQueries({ queryKey: ['projects'] });
+	}
 </script>
 
 <svelte:head><title>GHSCI — Dashboard</title></svelte:head>
@@ -50,6 +68,7 @@
 		onopen={openProject}
 		oncreate={createProject}
 		onexample={createExample}
+		ondelete={deleteProject}
 	/>
 {:else}
 	<main class="mx-auto max-w-3xl px-6 py-20 space-y-10">
@@ -142,4 +161,17 @@
 			</div>
 		</div>
 	</main>
+{/if}
+
+{#if deleteError}
+	<div
+		class="border-destructive/40 bg-destructive/10 text-destructive fixed bottom-6 left-1/2 z-50 flex max-w-md -translate-x-1/2 items-start gap-3 rounded-xl border px-4 py-3 text-sm shadow-lg"
+		role="alert"
+	>
+		<span class="flex-1">{deleteError}</span>
+		<button
+			class="text-destructive/70 hover:text-destructive font-medium"
+			onclick={() => (deleteError = null)}>Dismiss</button
+		>
+	</div>
 {/if}

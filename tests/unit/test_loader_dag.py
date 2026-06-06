@@ -215,17 +215,44 @@ def test_optional_upstream_skipped_without_registry() -> None:
 
 
 @pytest.mark.unit
-def test_optional_upstream_included_when_registered() -> None:
-    """When the optional upstream IS available in the registry, it
-    gets pulled into the closure and ordered ahead of the consumer
-    — same as a required upstream."""
+def test_optional_upstream_not_pulled_from_registry_when_absent_from_input() -> None:
+    """An optional upstream is NEVER auto-pulled from the registry, even
+    when a producer IS registered. "Optional" means the caller decides
+    whether to include it — registry presence must not force it in.
+
+    This is the GTFS-less-project invariant: ``GtfsLoader`` is a
+    registered builtin, but a project whose ``sources.gtfs`` is empty
+    leaves it out of the input set and must NOT get a ``gtfs`` task in
+    its DAG. Auto-pulling it (the prior behaviour) scheduled a ``gtfs``
+    loader the runner then failed for lack of a registered ``gtfs``
+    data_source, hard-failing the whole apply."""
+    region = _derived("region", [])
+    gtfs = _derived("gtfs", ["region"])  # registered, but NOT in input set
+    consumer = _derived_with_optional("acc", ["region"], ["gtfs"])
+    reg = LoaderRegistry()
+    for c in (region, gtfs, consumer):
+        reg.register(c)
+    ordered = topological_order([consumer], registry=reg)
+    roles = [c.__loader_spec__.integration_role for c in ordered]
+    assert roles == ["region", "acc"]
+    assert "gtfs" not in roles
+
+
+@pytest.mark.unit
+def test_optional_upstream_ordered_ahead_when_in_input_set() -> None:
+    """When the caller DOES include the optional upstream in the input
+    set (a project WITH GTFS), the optional edge is honored and the
+    upstream is ordered ahead of its consumer — same as a required
+    upstream."""
     region = _derived("region", [])
     gtfs = _derived("gtfs", ["region"])
     consumer = _derived_with_optional("acc", ["region"], ["gtfs"])
     reg = LoaderRegistry()
     for c in (region, gtfs, consumer):
         reg.register(c)
-    ordered = topological_order([consumer], registry=reg)
+    # Caller includes gtfs explicitly (the resolver does this when
+    # ``sources.gtfs`` is configured).
+    ordered = topological_order([region, gtfs, consumer], registry=reg)
     roles = [c.__loader_spec__.integration_role for c in ordered]
     assert roles == ["region", "gtfs", "acc"]
 

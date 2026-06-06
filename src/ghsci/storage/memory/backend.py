@@ -21,6 +21,7 @@ from __future__ import annotations
 from typing import Any
 
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.project_config import ProjectInUseError
 from ghsci.storage.memory.dataset_preset import InMemoryDatasetPresetRepository
 from ghsci.storage.memory.feature import InMemoryFeatureRepository
 from ghsci.storage.memory.feature_relationship import (
@@ -181,6 +182,19 @@ class MemoryBackend:
             backend.ingestion_run.reconcile_orphaned()
         self._project_backends[project_id] = backend
         return backend
+
+    def delete_project(self, project_id: ProjectId) -> None:
+        """Delete a project: global rows (tasks → runs → snapshots → project)
+        + drop the cached per-project backend. Mirrors the DuckDB adapter
+        (minus filesystem). Raises ``UnknownProjectError`` (404) if absent,
+        ``ProjectInUseError`` (409) if a run is in flight."""
+        self.project_config.get_project(project_id)  # → UnknownProjectError if absent
+        if self.run.find_in_flight(project_id, None) is not None:
+            raise ProjectInUseError(str(project_id))
+        self.task.delete_for_project(project_id)
+        self.run.delete_for_project(project_id)
+        self.project_config.delete_project(project_id)
+        self._project_backends.pop(project_id, None)
 
     def open_apply_atomic(
         self,

@@ -16,53 +16,59 @@ hand.
 from __future__ import annotations
 
 import threading
-import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
 
 import duckdb
 
-# Per-connection RLock that serializes ``atomic()`` blocks across
-# threads. Codex M6 review #25 caught the prior shape (a process-
-# wide WeakSet with no synchronization): two threads racing into
-# ``atomic(con)`` at the same time would have one thread BEGIN a
-# transaction while the other observed the WeakSet membership and
-# yielded WITHOUT its own BEGIN — silently running its SQL inside
-# the first thread's transaction and breaking the gate's
-# concurrency contract.
+# ONE process-wide reentrant lock serializing ALL DuckDB work in the process.
 #
-# RLock is reentrant on the same thread, so nested ``atomic()``
-# calls (e.g. composer methods that wrap repo methods which each
-# use ``atomic()``) don't deadlock.
-_LOCKS: weakref.WeakKeyDictionary[duckdb.DuckDBPyConnection, threading.RLock] = (
-    weakref.WeakKeyDictionary()
-)
-_LOCKS_GUARD = threading.Lock()
+# Why process-wide and not per-connection (the prior shape): the DuckDB
+# **spatial extension** (and its bundled GEOS / GDAL / PROJ) keeps
+# **process-global** native state. Two *different* DuckDB connections running
+# spatial SQL at the same time — e.g. an apply loader's ``spatial_session``
+# in-memory connection scanning a GeoParquet, and an API thread serving an
+# Explore ``/geojson`` read on the per-project connection — race in that
+# shared native state and trip ``malloc`` heap-corruption / SIGABRT, even
+# though each connection's own cursor state is isolated. A per-connection lock
+# can't serialize across connections, so it must be a single global lock.
+#
+# RLock is reentrant on the same thread, so nested ``atomic()`` /
+# ``serialization_lock()`` acquisitions (composer methods, ``ThreadSafeConnection``
+# execute inside an ``atomic()`` block) don't deadlock. Cost: at most one DuckDB
+# query runs at a time process-wide — correct and ample for the single-tenant,
+# single-machine v1 (one apply at a time + light Explore traffic).
+_GLOBAL_LOCK = threading.RLock()
 
-# Per-thread depth counter, keyed on ``id(con)``. The connection
-# itself is held by the calling code for the duration of the
-# atomic block, so the id is stable across the block.
+# Per-thread, per-connection depth counter (keyed on ``id(con)``) so ``atomic()``
+# issues BEGIN/COMMIT exactly once on the OUTERMOST block *for that connection*
+# (transactions are still per-connection even though the lock is global).
 _local = threading.local()
 
 
-def _lock_for(con: duckdb.DuckDBPyConnection) -> threading.RLock:
-    with _LOCKS_GUARD:
-        existing = _LOCKS.get(con)
-        if existing is not None:
-            return existing
-        new_lock = threading.RLock()
-        _LOCKS[con] = new_lock
-        return new_lock
+def serialization_lock(con: object = None) -> threading.RLock:
+    """The process-wide DuckDB serialization lock.
+
+    The same reentrant lock ``atomic()`` uses. ``ThreadSafeConnection`` and
+    ``spatial_session`` acquire it around *every* statement (reads included),
+    so the whole surface — plain reads, ``atomic()`` writes, cursor work,
+    in-memory parquet scans — serializes on one lock: only one DuckDB query
+    runs at a time across all threads and all connections. ``con`` is accepted
+    for call-site readability but ignored (the lock is global). See the module
+    docstring for why per-connection locking is insufficient.
+    """
+    return _GLOBAL_LOCK
 
 
 @contextmanager
 def atomic(con: duckdb.DuckDBPyConnection) -> Iterator[None]:
     """Run a block atomically on a DuckDB connection.
 
-    **Thread-serialized**: a per-connection ``threading.RLock``
-    serializes outer ``atomic()`` blocks across threads. Reentrant
-    on the same thread for composer-style usage (a method that
-    wraps repo methods which each use ``atomic()``).
+    **Thread-serialized**: the process-wide ``_GLOBAL_LOCK`` serializes
+    outer ``atomic()`` blocks across threads (and against all other DuckDB
+    work — reads, spatial sessions). Reentrant on the same thread for
+    composer-style usage (a method that wraps repo methods which each use
+    ``atomic()``).
 
     Defensively rolls back any dangling transaction first — DuckDB
     allows one transaction per connection; a leaked ``BEGIN`` from
@@ -73,7 +79,7 @@ def atomic(con: duckdb.DuckDBPyConnection) -> Iterator[None]:
     (inner blocks just propagate; they do not roll back themselves).
     """
 
-    lock = _lock_for(con)
+    lock = _GLOBAL_LOCK
     if not hasattr(_local, "depth"):
         _local.depth = {}
     cid = id(con)
@@ -114,4 +120,4 @@ def atomic(con: duckdb.DuckDBPyConnection) -> Iterator[None]:
         lock.release()
 
 
-__all__ = ["atomic"]
+__all__ = ["atomic", "serialization_lock"]

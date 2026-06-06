@@ -232,6 +232,17 @@ def get_draft(
     return draft
 
 
+@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_project(project_id: UUID, request: Request) -> Response:
+    """Delete a project and ALL its state — global rows (snapshots/runs/tasks),
+    the per-project spatial DB, and on-disk artifacts. **Irreversible.**
+
+    ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
+    in flight. The backend orchestrates the cross-tier + filesystem cleanup."""
+    request.app.state.backend.delete_project(ProjectId(project_id))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 def _build_apply_payload(
     snapshot: ConfigSnapshot, run_id: UUID, run_status: str
 ) -> dict[str, object]:
@@ -288,6 +299,16 @@ def _parse_wait_seconds(prefer: str | None) -> float:
     return 0.0
 
 
+def _should_use_worker(deployment: Any) -> bool:
+    """True when the apply should run in a separate worker process.
+
+    A real DuckDB deployment with ``executor.apply_in_subprocess`` (default).
+    MemoryBackend apps have no deployment → in-process. Tests that stub the
+    loader chain in-process monkeypatch this to ``False`` (the stub can't cross
+    a process boundary)."""
+    return deployment is not None and deployment.executor.apply_in_subprocess
+
+
 @router.post("/{project_id}/apply", status_code=status.HTTP_202_ACCEPTED)
 async def apply(
     project_id: UUID,
@@ -320,6 +341,11 @@ async def apply(
 
     backend = request.app.state.backend
     project_pid = ProjectId(project_id)
+    # Bound up-front so the post-try dispatch block type-checks; exactly one is
+    # populated in Phase 5 depending on ``use_worker``.
+    use_worker = False
+    orch: Any = None
+    handle: Any = None
 
     def _existing_run_response(
         existing_run: Any, existing_snap: ConfigSnapshot
@@ -506,110 +532,166 @@ async def apply(
             _cleanup_staged_copy()
             return _existing_run_response(run_row, existing_snap)
 
-        # ---- Phase 5: persist intent + open project backend ----
-        # was_opened=True: this request owns the new run. Project
-        # identity (codename/name) was inserted INSIDE the gate by
-        # ``open_apply_atomic`` for new projects and validated as
-        # immutable in Phase 2a for existing ones — there is no
-        # further intent persistence to do here. (Codex M6 review
-        # #27 removed the redundant Phase 5 save_intent that would
-        # otherwise hit DuckDB's UPDATE-on-FK-referenced-parent
-        # block on rename attempts.)
-        # If anything below fails before ``orch.prepare()`` (which
-        # owns its own failure guard per review #7), we mark the
-        # opened run failed inline so it doesn't strand pending.
-        try:
-            project_backend = backend.open_project_backend(project_pid)
-            project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-            args = resolve_apply_args(
-                config,
-                project_backend,
-                uploads_dir=uploads_dir,
-                uploads_max_size_bytes=uploads_max,
-                staging_dir=staging_dir,
+        # ---- Phase 5: run the apply (subprocess worker, or in-process) ----
+        # was_opened=True: this request owns the new run. Process isolation is
+        # the default for a real DuckDB deployment — the apply's heavy native
+        # stack (DuckDB-spatial/GDAL/GEOS/PROJ/pyrosm/rasterio/Arrow) runs in a
+        # separate process so a crash only fails this run, not the API. The
+        # in-process path (MemoryBackend has no deployment; or the
+        # ``apply_in_subprocess=False`` opt-out used by in-process stub tests)
+        # keeps the legacy ``run_in_executor(orch.dispatch)`` flow.
+        use_worker = _should_use_worker(deployment)
+        if use_worker:
+            assert deployment is not None
+            # Release any cached project-DB handle so the worker can open the
+            # project DB read-write exclusively (DuckDB is single-writer/file).
+            backend.close_project_backend(project_pid)
+            from ghsci.orchestration.worker_ipc import WorkerJob
+            from ghsci.orchestration.worker_runner import spawn_worker
+
+            job = WorkerJob(
+                run_id=run_row.id,
+                project_id=project_pid,
+                config_snapshot_id=snapshot.id,
+                config_json=config.model_dump_json(),
+                deployment_json=deployment.model_dump_json(),
                 canonical_pop_params=canonical_pop_params,
                 canonical_osm_params=canonical_osm_params,
                 canonical_region_params=canonical_region_params,
+                uploads_dir=str(uploads_dir) if uploads_dir is not None else None,
+                uploads_max_size_bytes=uploads_max,
+                staging_dir=str(staging_dir) if staging_dir is not None else None,
+                scratch_dir=str(_scratch_root(request)),
+                artifact_dir=str(_artifact_root(request, project_pid)),
+                staged_paths=list(staged_paths),
+                code_version=code_version(),
+                created_by="api",
+                trace_context=request.headers.get("traceparent"),
             )
-        except Exception as exc:
-            from datetime import UTC
-            from datetime import datetime as _dt
+            workers = request.app.state.workers
+
+            def _drop_worker(_handle: Any, _rid: Any = run_row.id) -> None:
+                workers.pop(_rid, None)
 
             try:
-                backend.run.complete_run(
-                    run_row.id,
-                    status="failed",
-                    completed_at=_dt.now(UTC),
-                    error=f"phase5_setup: {type(exc).__name__}: {exc}",
+                handle = spawn_worker(
+                    job,
+                    backend=backend,
+                    bus=request.app.state.event_bus,
+                    on_done=_drop_worker,
                 )
-            except Exception:
-                pass
-            _cleanup_staged_copy()
-            raise
-        # The orchestrator owns the staged file from this point —
-        # it will unlink it when the run reaches terminal status,
-        # closing the leak path that Codex M6 review #16 caught.
-        cleanup_paths = [Path(path_str) for path_str in staged_paths]
-        orch = Orchestrator(
-            global_backend=backend,
-            project_backend=project_backend,
-            project_id=project_pid,
-            config_snapshot_id=snapshot.id,
-            scratch_dir=_scratch_root(request),
-            artifact_dir=_artifact_root(request, project_pid),
-            code_version=code_version(),
-            loader_classes=args.loader_classes,
-            indicator_slugs=args.indicator_slugs,
-            sources=args.sources,
-            params_by_role=args.params_by_role,
-            network_mode=args.network_mode,
-            created_by="api",
-            trace_context=request.headers.get("traceparent"),
-            event_bus=request.app.state.event_bus,
-            lineage_emitter=request.app.state.lineage_emitter,
-            cleanup_paths_on_terminal=cleanup_paths,
-        )
-        run_row = orch.prepare(run_row=run_row)
+            except Exception as exc:
+                from datetime import UTC
+                from datetime import datetime as _dt
+
+                try:
+                    backend.run.complete_run(
+                        run_row.id,
+                        status="failed",
+                        completed_at=_dt.now(UTC),
+                        error=f"worker_spawn: {type(exc).__name__}: {exc}",
+                    )
+                except Exception:
+                    pass
+                _cleanup_staged_copy()
+                raise
+            workers[run_row.id] = handle
+        else:
+            # In-process: open the project backend, resolve, build the DAG, and
+            # mark the run running — then dispatch off the event loop below.
+            # If anything before ``orch.prepare()`` fails, mark the run failed
+            # inline so it doesn't strand pending.
+            try:
+                project_backend = backend.open_project_backend(project_pid)
+                project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+                args = resolve_apply_args(
+                    config,
+                    project_backend,
+                    uploads_dir=uploads_dir,
+                    uploads_max_size_bytes=uploads_max,
+                    staging_dir=staging_dir,
+                    canonical_pop_params=canonical_pop_params,
+                    canonical_osm_params=canonical_osm_params,
+                    canonical_region_params=canonical_region_params,
+                )
+            except Exception as exc:
+                from datetime import UTC
+                from datetime import datetime as _dt
+
+                try:
+                    backend.run.complete_run(
+                        run_row.id,
+                        status="failed",
+                        completed_at=_dt.now(UTC),
+                        error=f"phase5_setup: {type(exc).__name__}: {exc}",
+                    )
+                except Exception:
+                    pass
+                _cleanup_staged_copy()
+                raise
+            # The orchestrator owns the staged file from this point — it unlinks
+            # it when the run reaches terminal status (Codex M6 review #16).
+            cleanup_paths = [Path(path_str) for path_str in staged_paths]
+            orch = Orchestrator(
+                global_backend=backend,
+                project_backend=project_backend,
+                project_id=project_pid,
+                config_snapshot_id=snapshot.id,
+                scratch_dir=_scratch_root(request),
+                artifact_dir=_artifact_root(request, project_pid),
+                code_version=code_version(),
+                loader_classes=args.loader_classes,
+                indicator_slugs=args.indicator_slugs,
+                sources=args.sources,
+                params_by_role=args.params_by_role,
+                network_mode=args.network_mode,
+                created_by="api",
+                trace_context=request.headers.get("traceparent"),
+                event_bus=request.app.state.event_bus,
+                lineage_emitter=request.app.state.lineage_emitter,
+                cleanup_paths_on_terminal=cleanup_paths,
+            )
+            run_row = orch.prepare(run_row=run_row)
     except Exception:
         if cache_key is not None:
             get_store(request).discard(cache_key)
         raise
 
-    # Background dispatch — run sync execution off the event loop.
-    # Note: ``run_in_executor`` returns a future whose ``cancel()``
-    # cannot interrupt an already-started thread; ``wait_for``
-    # timeout below abandons the waiter but the dispatch thread
-    # continues to terminal status. That's the v1 contract — the
-    # run is reachable via GET /runs/{id} regardless of when the
-    # caller's HTTP request returns. Cooperative cancellation via
-    # POST /runs/{id}/cancel lands in slice 3.
+    # ---- Dispatch + optional Prefer: wait ----
+    # The run is always reachable via GET /runs/{id} regardless of when the HTTP
+    # request returns; ``Prefer: wait=N`` only bounds how long we block for a
+    # terminal status before returning the in-progress run.
     loop = asyncio.get_running_loop()
-    dispatch_future = loop.run_in_executor(None, orch.dispatch)
-
     wait_s = _parse_wait_seconds(request.headers.get("prefer"))
     final_status = run_row.status
-    if wait_s > 0:
-        # Shield the executor future from ``wait_for``'s on-timeout
-        # cancel. Without ``asyncio.shield``, a timeout cancels the
-        # awaited future — which, for an executor future that hasn't
-        # started yet (e.g. saturated default pool, very short
-        # ``Prefer: wait``), means ``orch.dispatch()`` never runs at
-        # all, and the run row stays ``running`` indefinitely. The
-        # shield wraps the await so cancellation stops at the
-        # wrapper; the underlying ``concurrent.futures.Future``
-        # keeps its slot in the executor and dispatch completes
-        # normally. (Codex M6 review #6 caught this — without
-        # shield, ``find_in_flight`` would block subsequent applies
-        # until app restart's reconciliation pass orphaned the row.)
-        try:
-            terminal = await asyncio.wait_for(
-                asyncio.shield(dispatch_future), timeout=wait_s
-            )
-            final_status = terminal.status
-        except TimeoutError:
-            # Wait window elapsed; the dispatch future is intact and
-            # will continue running. Caller polls via GET /runs/{id}.
-            pass
+    if use_worker:
+        # The worker reports progress via its reader thread (which writes the
+        # global DB). ``handle.wait`` is a blocking Event — await it OFF the
+        # event loop so we never stall the API. On timeout the worker keeps
+        # running and the caller polls.
+        if wait_s > 0 and handle is not None:
+            done = await loop.run_in_executor(None, handle.wait, wait_s)
+            if done and handle.terminal_status is not None:
+                final_status = handle.terminal_status
+            else:
+                try:
+                    final_status = backend.run.get(run_row.id).status
+                except Exception:
+                    pass
+    else:
+        # In-process: run the synchronous dispatch off the event loop. Shield the
+        # executor future from ``wait_for``'s on-timeout cancel so a short
+        # ``Prefer: wait`` can't strand the run by cancelling a not-yet-started
+        # future (Codex M6 review #6).
+        dispatch_future = loop.run_in_executor(None, orch.dispatch)
+        if wait_s > 0:
+            try:
+                terminal = await asyncio.wait_for(
+                    asyncio.shield(dispatch_future), timeout=wait_s
+                )
+                final_status = terminal.status
+            except TimeoutError:
+                pass
 
     payload = _build_apply_payload(snapshot, run_row.id, final_status)
     body = json.dumps(payload).encode("utf-8")
