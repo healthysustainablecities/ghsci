@@ -41,11 +41,22 @@ def spatial_session() -> Iterator[Any]:
     extension load). Read-only by convention — loaders that need to
     *write* canonical rows must do so via the project backend's
     repository ports, not by mutating tables in this session.
-    Yields the raw ``duckdb.DuckDBPyConnection``; closes it on exit
-    even on exception."""
-    con = duckdb.connect(":memory:")
+
+    **Thread safety**: the yielded connection is a ``ThreadSafeConnection``,
+    so every ``execute`` acquires the process-wide DuckDB serialization lock.
+    This is essential — the spatial extension's GEOS/GDAL/PROJ state is
+    process-global, so a spatial scan on *this* in-memory connection running
+    concurrently with a spatial query on the project connection (e.g. an
+    Explore ``/geojson`` read during an apply) would otherwise corrupt the
+    shared native heap. See the ``transactions.py`` module docstring.
+    Closes the underlying connection on exit even on exception."""
+    # Imported here to avoid import-order coupling with the wrapper module.
+    from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
+
+    raw = duckdb.connect(":memory:")
+    raw.execute("INSTALL spatial; LOAD spatial;")
+    con = ThreadSafeConnection(raw)
     try:
-        con.execute("INSTALL spatial; LOAD spatial;")
         yield con
     finally:
         con.close()

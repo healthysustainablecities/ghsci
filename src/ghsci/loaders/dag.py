@@ -35,38 +35,44 @@ def topological_order(
     ``LoaderRegistryError`` (the runner never invokes a loader whose
     upstream is unresolved).
 
-    The optional ``registry`` is consulted to resolve upstream roles
-    when they reference loaders not in the input set (e.g. the caller
-    asks for ``[RasterGridLoader]`` but it depends on ``RegionLoader``
-    + ``GridLoader`` registered globally). Resolved upstreams are
-    added to the output, so the returned list is the *closure* over
-    upstream dependencies of the input set, in topological order.
+    The optional ``registry`` is consulted to resolve **required**
+    upstream roles when they reference loaders not in the input set
+    (e.g. the caller asks for ``[RasterGridLoader]`` but it depends on
+    ``RegionLoader`` registered globally). Resolved upstreams are added
+    to the output, so the returned list is the *closure* over the
+    **required** upstream dependencies of the input set, in topological
+    order.
+
+    **Optional upstreams are NEVER auto-pulled from the registry.** An
+    optional upstream is honored purely as an ordering edge, and only
+    when the caller already included the producing loader in the input
+    set. "Optional" means the consumer can run without it and the
+    *caller* (the resolver) owns the decision of whether the project
+    configured that source. The global builtin registry always carries
+    every builtin loader, so resolving optionals from it would re-add
+    loaders the caller deliberately excluded: a GTFS-less project leaves
+    ``GtfsLoader`` out of ``loaders``, but ``AccessibilityLoader``
+    declares ``gtfs`` as an optional upstream — pulling it back in from
+    the registry would schedule a ``gtfs`` task the runner then fails
+    (no registered ``gtfs`` data_source), hard-failing the whole apply.
     """
     selected: dict[str, type] = {}  # integration_role → loader class
     for cls in loaders:
         spec = _spec_of(cls)
         selected[spec.integration_role] = cls
 
-    # Walk upstream closure.
+    # Walk the REQUIRED-upstream closure. Optional upstreams are not
+    # walked here — they're honored only as edges below, and only when
+    # the producing loader is already in the input set (see docstring).
     reg = registry
     pending: list[type] = list(loaders)
     while pending:
         cls = pending.pop()
         spec = _spec_of(cls)
-        # Required + optional upstreams walk the same closure, but
-        # optional ones are silently skipped when no loader is
-        # registered for the role (e.g. a project without GTFS).
-        optional_ups = set(spec.optional_upstream_loaders)
-        for up_role in (*spec.upstream_loaders, *spec.optional_upstream_loaders):
+        for up_role in spec.upstream_loaders:
             if up_role in selected:
                 continue
             if reg is None:
-                # Optional upstreams without a registry are silently
-                # dropped — same behavior as the "registered but no
-                # producer" branch below; otherwise registry-less
-                # callers (tests) couldn't use optional upstreams at all.
-                if up_role in optional_ups:
-                    continue
                 raise LoaderRegistryError(
                     f"loader {spec.integration_role!r} declares "
                     f"upstream_loaders={spec.upstream_loaders!r} but "
@@ -75,8 +81,6 @@ def topological_order(
                 )
             siblings = reg.by_integration_role(up_role)
             if not siblings:
-                if up_role in optional_ups:
-                    continue
                 raise LoaderRegistryError(
                     f"loader {spec.integration_role!r} declares upstream "
                     f"{up_role!r} but no loader is registered for that role",
@@ -98,8 +102,11 @@ def topological_order(
         | set(_spec_of(cls).optional_upstream_loaders)
         for role, cls in selected.items()
     }
-    # Restrict edges to the selected set; a missing upstream means we
-    # already raised above.
+    # Restrict edges to the selected set. A required upstream not in
+    # ``selected`` is impossible (we raised above); an OPTIONAL upstream
+    # not in ``selected`` is the normal "caller didn't include it" case
+    # (e.g. GTFS-less project) — its edge is simply dropped, so the
+    # consumer orders as if the optional producer doesn't exist.
     for role, ups in incoming.items():
         incoming[role] = {u for u in ups if u in selected}
 

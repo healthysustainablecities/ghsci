@@ -15,11 +15,12 @@ per ``project_id`` to enforce DuckDB's single-writer semantics.
 from __future__ import annotations
 
 import json
+import shutil
 import threading
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import duckdb
 
@@ -29,7 +30,9 @@ from ghsci.storage.duckdb.migrations import MigrationRunner
 from ghsci.storage.duckdb.project_config import DuckdbProjectConfigRepository
 from ghsci.storage.duckdb.run import DuckdbRunRepository
 from ghsci.storage.duckdb.task import DuckdbTaskRepository
+from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.project_config import ProjectInUseError
 
 # Migrations ship as package data (per pyproject's
 # tool.setuptools.package-data). Resolve via importlib.resources so the
@@ -175,38 +178,40 @@ class DuckdbBackend:
     ``project_id`` exists in the cache, matching DuckDB's single-
     writer-per-file constraint.
 
-    **Threading caveat (Codex M6 review #11)**: this backend caches
-    one ``duckdb.DuckDBPyConnection`` per global / per-project DB
-    file. DuckDB connections are NOT thread-safe; concurrent
-    ``execute()`` calls on the same connection from different
-    threads can race on cursor state.
+    **Thread safety (Codex M6 review #11; hardened 2026-06)**: this
+    backend caches one underlying ``duckdb.DuckDBPyConnection`` per
+    global / per-project DB file. DuckDB connections are NOT
+    thread-safe; concurrent ``execute()`` / fetch on the *same*
+    connection object from different threads races on shared cursor +
+    result-set state and produced native **heap corruption** (SIGSEGV)
+    when the dispatch thread wrote run/task progress while an API
+    thread polled ``GET /runs/{id}`` (+ ``/tasks``) and the Explore map
+    read layers on the same connection.
 
-    v1 lives within this constraint by relying on the architecture's
-    single-user single-process deployment shape: the only realistic
-    cross-thread concurrency in v1 is "API request thread + one
-    dispatch thread for the active run". Atomic
-    ``open_run_if_none_in_flight`` + ``apply_concurrency_per_project=1``
-    serialize concurrent applies at the DB level. Concurrent reads
-    (``GET /runs/{id}`` etc.) on the same connection while the
-    dispatch thread writes are tolerated as a v1 accepted risk;
-    the architecture's single-tenant single-machine v1 framing
-    expects negligible concurrent traffic.
-
-    v1.x will move dispatch onto its own per-thread connections so
-    the surface is hardened before opening v2 multi-user. That
-    refactor touches every adapter and is intentionally deferred —
-    Codex round 11 surfaced the risk; the architecture's deployment
-    framing accepts it for v1.
+    Both cached connections are therefore wrapped in
+    ``ThreadSafeConnection`` (see ``threadsafe.py``): every thread gets
+    its own cursor, so DuckDB MVCC isolates concurrent readers from the
+    writer with no shared mutable state to corrupt. ``atomic()`` is
+    unchanged and still serializes write transactions across threads
+    via its per-connection ``RLock`` (keyed on the wrapper instance).
+    The M6 caveat — "v1.x will move dispatch onto its own per-thread
+    connections" — is now implemented.
     """
 
     def __init__(self, deployment: DeploymentConfig) -> None:
         self._deployment = deployment
 
         global_path = _resolve_global_path(deployment)
-        self._global_con: duckdb.DuckDBPyConnection = open_connection(
-            global_path, deployment=deployment
+        # Migrations run single-threaded on the raw connection at startup;
+        # everything afterward goes through the per-thread-cursor wrapper so
+        # the orchestrator dispatch thread and API threadpool reads never
+        # share a connection object (would cause native heap corruption —
+        # see ``threadsafe.py`` + the M6 threading caveat below).
+        _global_raw = open_connection(global_path, deployment=deployment)
+        MigrationRunner(_global_raw).apply_directory(_GLOBAL_MIGRATIONS)
+        self._global_con: duckdb.DuckDBPyConnection = cast(
+            "duckdb.DuckDBPyConnection", ThreadSafeConnection(_global_raw)
         )
-        MigrationRunner(self._global_con).apply_directory(_GLOBAL_MIGRATIONS)
 
         self.project_config: Any = DuckdbProjectConfigRepository(self._global_con)
         self.run: Any = DuckdbRunRepository(self._global_con)
@@ -232,12 +237,32 @@ class DuckdbBackend:
                 return cached
             return self._open_project_backend_locked(project_id)
 
+    def close_project_backend(self, project_id: ProjectId) -> bool:
+        """Close + evict the cached project backend, releasing its DuckDB file
+        lock so another process (the apply worker) can open the project DB
+        read-write exclusively. Returns ``True`` if a handle was closed.
+
+        Idempotent: a no-op (returns ``False``) when the project isn't cached.
+        After this, the next ``open_project_backend`` lazily re-opens (used to
+        re-attach for Explore reads once the worker has finished)."""
+        with self._project_backends_lock:
+            backend = self._project_backends.pop(project_id, None)
+        if backend is None:
+            return False
+        backend._con.close()  # noqa: SLF001 — internal cleanup
+        return True
+
     def _open_project_backend_locked(
         self, project_id: ProjectId
     ) -> DuckdbProjectBackend:
         path = _resolve_project_path(self._deployment, project_id)
-        con = open_connection(path, deployment=self._deployment)
-        MigrationRunner(con).apply_directory(_PROJECT_MIGRATIONS)
+        # Migrate on the raw connection, then wrap: every repo on this
+        # backend is shared by API threadpool reads (Explore layers/tiles)
+        # and the orchestrator's writes, so each thread must use its own
+        # cursor (see ``threadsafe.py``).
+        raw = open_connection(path, deployment=self._deployment)
+        MigrationRunner(raw).apply_directory(_PROJECT_MIGRATIONS)
+        con = cast("duckdb.DuckDBPyConnection", ThreadSafeConnection(raw))
         backend = DuckdbProjectBackend(project_id, con)
         # Per-project ingestion_run reconciliation pairs with the
         # global-tier pass in ``api.app.create_app``. Gated on the
@@ -324,6 +349,33 @@ class DuckdbBackend:
             )
         run_row = self.run.get(RunId(run_id))
         return run_row, snapshot, True
+
+    def delete_project(self, project_id: ProjectId) -> None:
+        """Delete a project across BOTH tiers and the filesystem:
+        global rows (tasks → runs → snapshots → project, in FK order), the
+        cached per-project connection, and the per-project DB + artifacts dirs.
+
+        Raises ``UnknownProjectError`` (→ 404) if the project does not exist,
+        and ``ProjectInUseError`` (→ 409) if a run is in flight — deleting the
+        per-project DB out from under a running worker would corrupt state."""
+        self.project_config.get_project(project_id)  # → UnknownProjectError if absent
+        if self.run.find_in_flight(project_id, None) is not None:
+            raise ProjectInUseError(str(project_id))
+        # Global rows, child-first (FK order).
+        self.task.delete_for_project(project_id)
+        self.run.delete_for_project(project_id)
+        self.project_config.delete_project(project_id)
+        # Release the cached connection (frees the DuckDB file lock) before unlink.
+        self.close_project_backend(project_id)
+        # Per-project DB dir + durable artifacts dir.
+        shutil.rmtree(
+            _resolve_project_path(self._deployment, project_id).parent,
+            ignore_errors=True,
+        )
+        shutil.rmtree(
+            Path(self._deployment.storage.data_dir) / "artifacts" / str(project_id),
+            ignore_errors=True,
+        )
 
     def close(self) -> None:
         """Close the global connection + every cached per-project handle."""

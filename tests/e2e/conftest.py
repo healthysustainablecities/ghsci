@@ -47,6 +47,13 @@ def _install_stub_resolver(
         monkeypatch.setattr(
             "ghsci.api.routes.projects.resolve_apply_args", _fake_resolve
         )
+        # The stub resolver runs in-process, so force the in-process dispatch
+        # path even for DuckDB deployments — the monkeypatch can't cross into a
+        # worker subprocess. (Real subprocess behavior is covered by the
+        # dedicated worker tests.)
+        monkeypatch.setattr(
+            "ghsci.api.routes.projects._should_use_worker", lambda _deployment: False
+        )
         yield state
 
 

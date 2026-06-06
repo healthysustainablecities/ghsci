@@ -72,6 +72,41 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Delete Project",
+        "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible.**\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a run is\nin flight. The backend orchestrates the cross-tier + filesystem cleanup.",
+        "operationId": "delete_project_api_v1_projects__project_id__delete",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/projects/{project_id}/draft": {
@@ -1481,6 +1516,11 @@
             },
             "type": "array",
             "title": "Layers"
+          },
+          "pipeline_running": {
+            "type": "boolean",
+            "title": "Pipeline Running",
+            "default": false
           }
         },
         "additionalProperties": false,

@@ -189,3 +189,6 @@ class DuckdbRunRepository:
         # the cursor wrapper. Coerce to int for the Protocol.
         affected = getattr(cur, "rowcount", 0) or 0
         return int(affected)
+
+    def delete_for_project(self, project_id: ProjectId) -> None:
+        self._con.execute("DELETE FROM runs WHERE project_id = ?", [str(project_id)])

@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict
 from ghsci.storage.ids import (
     IndicatorResultSetId,
     IngestionRunId,
+    ProjectId,
     ReportRunId,
     RunId,
     TaskId,
@@ -121,4 +122,11 @@ class TaskRepository(Protocol):
         ``failed`` with ``error='orphaned'``. Pairs with
         ``RunRepository.reconcile_orphaned`` for app-startup cleanup
         of runs whose dispatch thread died. Idempotent."""
+        ...
+
+    def delete_for_project(self, project_id: ProjectId) -> None:
+        """Delete every task belonging to ``project_id``'s runs (project
+        deletion cascade). Idempotent. Must run **before**
+        ``RunRepository.delete_for_project`` — task → run mapping needs the
+        ``runs`` rows to still exist."""
         ...

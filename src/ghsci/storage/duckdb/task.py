@@ -13,6 +13,7 @@ from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import (
     IndicatorResultSetId,
     IngestionRunId,
+    ProjectId,
     ReportRunId,
     RunId,
     TaskId,
@@ -170,3 +171,12 @@ class DuckdbTaskRepository:
         )
         affected = getattr(cur, "rowcount", 0) or 0
         return int(affected)
+
+    def delete_for_project(self, project_id: ProjectId) -> None:
+        # ``tasks.run_id`` has no SQL FK (dropped), so delete by joining to
+        # ``runs`` (which must still exist — caller deletes runs after).
+        self._con.execute(
+            "DELETE FROM tasks WHERE run_id IN "
+            "(SELECT id FROM runs WHERE project_id = ?)",
+            [str(project_id)],
+        )

@@ -9,6 +9,7 @@ from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import (
     IndicatorResultSetId,
     IngestionRunId,
+    ProjectId,
     ReportRunId,
     RunId,
     TaskId,
@@ -120,3 +121,12 @@ class InMemoryTaskRepository:
                 )
                 count += 1
         return count
+
+    def delete_for_project(self, project_id: ProjectId) -> None:
+        if self._runs is None:
+            return
+        # Resolve the project's run ids via the bound run repo (public API),
+        # then drop their tasks. Caller deletes the runs after.
+        run_ids = {r.id for r in self._runs.list_for_project(project_id, limit=10**9)}
+        for tid in [t for t, row in self._rows.items() if row.run_id in run_ids]:
+            del self._rows[tid]

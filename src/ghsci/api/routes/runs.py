@@ -330,6 +330,12 @@ def cancel_run(run_id: UUID, request: Request) -> CancelResponse:
     run = backend.run.get(rid)  # 404 mapping for unknown run
     if run.status in _TERMINAL_RUN_STATUSES:
         return CancelResponse(run_id=run_id, status="already_terminal")
+    # Subprocess apply: SIGTERM the worker, whose handler flips the cancel flag
+    # its orchestrator polls between tasks. In-process apply: set the bus flag
+    # the in-process orchestrator polls. (Harmless to do both.)
+    handle = getattr(request.app.state, "workers", {}).get(rid)
+    if handle is not None:
+        handle.terminate()
     bus.request_cancel(rid)
     return CancelResponse(run_id=run_id, status="cancellation_requested")
 

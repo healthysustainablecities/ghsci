@@ -35,7 +35,15 @@ export interface paths {
         put?: never;
         /** Save Intent */
         post: operations["save_intent_api_v1_projects__project_id__post"];
-        delete?: never;
+        /**
+         * Delete Project
+         * @description Delete a project and ALL its state — global rows (snapshots/runs/tasks),
+         *     the per-project spatial DB, and on-disk artifacts. **Irreversible.**
+         *
+         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
+         *     in flight. The backend orchestrates the cross-tier + filesystem cleanup.
+         */
+        delete: operations["delete_project_api_v1_projects__project_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -654,6 +662,11 @@ export interface components {
             has_data: boolean;
             /** Layers */
             layers: components["schemas"]["LayerManifestEntry"][];
+            /**
+             * Pipeline Running
+             * @default false
+             */
+            pipeline_running: boolean;
         };
         /** PageEnvelope[RunResponse] */
         PageEnvelope_RunResponse_: {
@@ -1061,6 +1074,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SaveIntentResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_project_api_v1_projects__project_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

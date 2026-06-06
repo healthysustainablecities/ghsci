@@ -1,0 +1,212 @@
+"""Worker-side fakes that let the **unchanged** ``Orchestrator`` run inside the
+apply worker subprocess without touching the global DB.
+
+The worker owns only the project DB; it must not open the global DB (the API
+process is its sole writer). So the orchestrator is constructed with:
+
+- ``WorkerGlobalBackend`` in place of the real global backend — its ``.run`` /
+  ``.task`` namespaces implement exactly the method surface the orchestrator's
+  ``prepare()`` + ``dispatch()`` call, but instead of writing DuckDB they
+  serialize each write as a ``worker_ipc`` event (to fd 3) and return a synthetic
+  ``RunRow`` / ``TaskRow`` built from the call args (the orchestrator uses the
+  return value to build SSE events). The API reader replays those events onto the
+  real global DB.
+- ``WorkerEventBus`` in place of the real event bus — ``publish`` is a **no-op**
+  (the SSE events are rebuilt by the API reader from the write events above, so
+  publishing here would double them), ``is_cancelled`` reads a local flag set by
+  the worker's SIGTERM handler, and ``clear_cancellation`` is a no-op.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+from ghsci.orchestration import worker_ipc
+from ghsci.orchestration.worker_ipc import (
+    RunComplete,
+    RunRunning,
+    TaskComplete,
+    TaskReady,
+    TaskRunning,
+    TasksPlanned,
+    WorkerEvent,
+)
+from ghsci.storage.ids import (
+    IndicatorResultSetId,
+    IngestionRunId,
+    ReportRunId,
+    RunId,
+    TaskId,
+)
+from ghsci.storage.interfaces.run import RunRow, RunStatus
+from ghsci.storage.interfaces.task import TaskRow, TaskStatus, TaskWrite
+
+Emit = Callable[[WorkerEvent], None]
+
+
+def stream_emitter(stream: Any) -> Emit:
+    """An ``Emit`` that writes events as JSON lines to ``stream`` (fd 3)."""
+
+    def _emit(event: WorkerEvent) -> None:
+        worker_ipc.emit(stream, event)
+
+    return _emit
+
+
+class _RunNamespace:
+    def __init__(self, parent: WorkerGlobalBackend) -> None:
+        self._p = parent
+
+    def get(self, run_id: RunId) -> RunRow:
+        return self._p._run
+
+    def mark_run_running(self, run_id: RunId, *, started_at: datetime) -> RunRow:
+        self._p._run = self._p._run.model_copy(
+            update={"status": "running", "started_at": started_at}
+        )
+        self._p._emit(RunRunning(run_id=run_id, started_at=started_at))
+        return self._p._run
+
+    def complete_run(
+        self,
+        run_id: RunId,
+        *,
+        status: RunStatus,
+        completed_at: datetime,
+        error: str | None = None,
+    ) -> RunRow:
+        self._p._run = self._p._run.model_copy(
+            update={"status": status, "completed_at": completed_at, "error": error}
+        )
+        self._p._emit(
+            RunComplete(
+                run_id=run_id, status=status, completed_at=completed_at, error=error
+            )
+        )
+        return self._p._run
+
+
+class _TaskNamespace:
+    def __init__(self, parent: WorkerGlobalBackend) -> None:
+        self._p = parent
+
+    def bulk_insert_tasks(self, tasks: list[TaskWrite]) -> list[TaskRow]:
+        now = datetime.now(UTC)
+        rows: list[TaskRow] = []
+        for w in tasks:
+            row = TaskRow(
+                id=w.id,
+                run_id=w.run_id,
+                kind=w.kind,
+                node_ref=w.node_ref,
+                depends_on_task_ids=list(w.depends_on_task_ids),
+                status=w.status,
+                created_at=now,
+            )
+            self._p._tasks[w.id] = row
+            rows.append(row)
+        self._p._emit(TasksPlanned(tasks=list(tasks)))
+        return rows
+
+    def get(self, task_id: TaskId) -> TaskRow:
+        return self._p._tasks[task_id]
+
+    def transition_ready(
+        self, task_ids: list[TaskId], *, status: TaskStatus = "ready"
+    ) -> None:
+        for tid in task_ids:
+            self._p._tasks[tid] = self._p._tasks[tid].model_copy(
+                update={"status": status}
+            )
+            self._p._emit(TaskReady(task_id=tid))
+
+    def mark_task_running(self, task_id: TaskId, *, started_at: datetime) -> TaskRow:
+        self._p._tasks[task_id] = self._p._tasks[task_id].model_copy(
+            update={"status": "running", "started_at": started_at}
+        )
+        self._p._emit(TaskRunning(task_id=task_id, started_at=started_at))
+        return self._p._tasks[task_id]
+
+    def complete_task(
+        self,
+        task_id: TaskId,
+        *,
+        status: TaskStatus,
+        completed_at: datetime,
+        ingestion_run_id: IngestionRunId | None = None,
+        indicator_result_set_id: IndicatorResultSetId | None = None,
+        report_run_id: ReportRunId | None = None,
+        error: str | None = None,
+    ) -> TaskRow:
+        self._p._tasks[task_id] = self._p._tasks[task_id].model_copy(
+            update={
+                "status": status,
+                "completed_at": completed_at,
+                "ingestion_run_id": ingestion_run_id,
+                "indicator_result_set_id": indicator_result_set_id,
+                "report_run_id": report_run_id,
+                "error": error,
+            }
+        )
+        self._p._emit(
+            TaskComplete(
+                task_id=task_id,
+                status=status,
+                completed_at=completed_at,
+                ingestion_run_id=ingestion_run_id,
+                indicator_result_set_id=indicator_result_set_id,
+                report_run_id=report_run_id,
+                error=error,
+            )
+        )
+        return self._p._tasks[task_id]
+
+
+class WorkerGlobalBackend:
+    """Stand-in for the global backend, used by the orchestrator in the worker.
+
+    Holds an in-memory mirror of the run + task rows so it can return correct
+    rows to the orchestrator while emitting one ``worker_ipc`` event per write.
+    The API reader replays those events onto the real global DB. The initial
+    ``run_row`` is built by the worker from the WorkerJob (the API already
+    persisted the real run row via ``open_apply_atomic``).
+    """
+
+    def __init__(self, *, run_row: RunRow, emit: Emit) -> None:
+        self._run = run_row
+        self._tasks: dict[TaskId, TaskRow] = {}
+        self._emit = emit
+        self.run = _RunNamespace(self)
+        self.task = _TaskNamespace(self)
+
+
+class WorkerEventBus:
+    """Stand-in for ``OrchestrationEventBus`` inside the worker.
+
+    ``publish`` is a no-op: the API reader rebuilds the SSE events from the
+    ``WorkerGlobalBackend`` write events, so publishing here would double them.
+    ``is_cancelled`` reflects a local flag the worker's SIGTERM handler sets via
+    ``request_cancel``; the orchestrator's between-task poll then drives the
+    cooperative cancel exactly as in-process.
+    """
+
+    def __init__(self) -> None:
+        self._cancelled = threading.Event()
+
+    def publish(self, event: Any) -> None:  # noqa: D401 - intentional no-op
+        return None
+
+    def request_cancel(self, run_id: RunId | None = None) -> None:
+        self._cancelled.set()
+
+    def is_cancelled(self, run_id: RunId | None = None) -> bool:
+        return self._cancelled.is_set()
+
+    def clear_cancellation(self, run_id: RunId | None = None) -> None:
+        return None
+
+
+__all__ = ["WorkerEventBus", "WorkerGlobalBackend", "stream_emitter"]

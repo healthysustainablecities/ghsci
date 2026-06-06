@@ -10,7 +10,12 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     # --- Core (M0+) -----------------------------------------------------------
-    "duckdb>=1.5.0",                   # M0+ — spatial extension required (>= 1.1)
+    # M0+ — spatial extension required (>= 1.1). 1.5.3 EXCLUDED: a spatial
+    # checkpoint regression ("Unsupported geometry type in legacy geometry")
+    # fatally invalidates the project DB mid-apply (reproduced: full Las Palmas
+    # apply succeeds 54/54 on 1.5.2, fails at sample_points on 1.5.3). Skips only
+    # the broken patch — 1.5.2 now, 1.5.4+ auto-adopted when the fix lands.
+    "duckdb>=1.5.0,!=1.5.3",
     "pydantic[email]>=2.13.0",         # M1+ IDL pipeline (everywhere)
     "pydantic-settings>=2.14.0",       # M1 DeploymentConfig
     "pyyaml>=6.0.3",                   # M1 ProjectConfig YAML import/export
@@ -120,6 +125,7 @@ ignore = [
 # rule ("domain code uses repository ports") still applies to every
 # other test module.
 "tests/unit/storage/test_migration_runner.py" = ["TID251"]
+"tests/unit/storage/test_threadsafe_connection.py" = ["TID251"]
 "tests/contract/duckdb/**" = ["TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]

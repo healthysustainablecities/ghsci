@@ -731,6 +731,67 @@ def test_resolver_extends_chain_when_osm_source_configured(
 
 
 @pytest.mark.integration
+def test_no_gtfs_config_does_not_schedule_gtfs_task_in_dag(
+    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
+) -> None:
+    """Regression: a population + OSM project with NO GTFS source must
+    not get a ``gtfs`` loader task in its run DAG.
+
+    ``AccessibilityLoader`` declares ``gtfs`` as an OPTIONAL upstream
+    (a transit-less project still produces walkable destinations). The
+    resolver correctly omits ``GtfsLoader`` when ``sources.gtfs`` is
+    empty — but ``build_apply_dag`` → ``topological_order`` used to
+    re-add it from the global builtin registry (``GtfsLoader`` is always
+    registered). The runner then failed that task ("loader 'gtfs'
+    requires a registered data_source; none provided in sources") and
+    the run fail-fast skipped RasterGrid + ~50 other ready tasks — only
+    ``region`` was produced. The DAG must schedule ``region`` +
+    ``raster_grid`` (which produce region + grid_cell features) and the
+    non-transit accessibility chain, and NOT ``gtfs``."""
+    from ghsci.orchestration import build_apply_dag
+    from ghsci.storage.ids import RunId
+
+    _backend, pb, _pid, _snap = project_backend
+    raster = tmp_path / "ras.tif"
+    _make_synthetic_cog(raster)
+    pbf = tmp_path / "fake.pbf"
+    pbf.write_bytes(b"fake")
+
+    cfg = make_project_config(
+        name="no-gtfs",
+        codename="no-gtfs",
+        population=make_population_source(
+            params={"source_path": str(raster), "validate_as_cog": False},
+        ),
+        osm=make_osm_source(params={"source_path": str(pbf)}),
+        gtfs=[],  # no transit feed
+    )
+    args = resolve_apply_args(cfg, pb)
+    # Resolver already excludes GtfsLoader from the chain + sources...
+    assert "gtfs" not in args.sources
+    assert "GtfsLoader" not in [c.__name__ for c in args.loader_classes]
+
+    # ...and the DAG closure must NOT re-add it from the global registry.
+    plan = build_apply_dag(
+        run_id=RunId(uuid4()),
+        loader_classes=args.loader_classes,
+        indicator_slugs=args.indicator_slugs,
+    )
+    dag_roles = [c.__loader_spec__.integration_role for c in plan.loader_classes]
+    assert "gtfs" not in dag_roles, (
+        f"GTFS-less project scheduled a gtfs task in the DAG: {dag_roles}"
+    )
+    # region + raster_grid (which produce region + grid_cell) and the
+    # non-transit accessibility chain are all scheduled.
+    assert {"region", "raster_grid", "accessibility"} <= set(dag_roles)
+    # No gtfs loader_step task row either.
+    gtfs_tasks = [
+        t for t in plan.tasks if t.kind == "loader_step" and ".gtfs." in t.node_ref
+    ]
+    assert not gtfs_tasks, f"unexpected gtfs loader task(s): {gtfs_tasks}"
+
+
+@pytest.mark.integration
 def test_resolver_wires_gtfs_when_feed_configured(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
