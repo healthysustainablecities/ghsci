@@ -26,9 +26,13 @@
 	// the previous project's layers).
 	let layers = $state<VisibleLayer[]>([]);
 	let initializedFor: string | null = null;
+	// Seed only from a manifest that actually HAS data — during an apply the
+	// manifest is empty (pipeline_running), so seeding then would latch
+	// `initializedFor` to [] and never pick up the real layers once the apply
+	// finishes.
 	$effect(() => {
 		const data = manifest.data;
-		if (!data || initializedFor === projectStore.id) return;
+		if (!data || !data.has_data || initializedFor === projectStore.id) return;
 		layers = data.layers.map((entry) => ({ ...entry, visible: entry.default_visible }));
 		initializedFor = projectStore.id;
 	});
@@ -57,6 +61,15 @@
 		{:else if manifest.isError}
 			<div class="text-destructive flex h-full items-center justify-center text-sm">
 				Could not load layers. Is the backend running?
+			</div>
+		{:else if manifest.data?.pipeline_running}
+			<div class="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
+				<span
+					class="text-muted-foreground h-6 w-6 animate-spin rounded-full border-2 border-current border-t-transparent"
+				></span>
+				<p class="text-muted-foreground max-w-md text-sm">
+					Pipeline running — building map data… This view updates automatically when it finishes.
+				</p>
 			</div>
 		{:else if !manifest.data?.has_data}
 			<div class="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
