@@ -93,6 +93,22 @@ class DuckdbFeatureRepository:
         self._con = connection
         self._scenarios: ScenarioRepository | None = scenarios
 
+    def _cursor_fetchall(
+        self, sql: str, params: list[Any] | None = None
+    ) -> list[tuple[Any, ...]]:
+        """Run a read on a per-call ``cursor()`` (an independent connection over
+        the same database) so concurrent reads don't race the shared connection.
+        A map viewport fires many manifest/geojson/tile requests at once and
+        FastAPI runs sync endpoints across threadpool threads; a single
+        ``DuckDBPyConnection`` is not safe for concurrent queries ("No open
+        result set" / segfault). Used by the read methods reachable from the
+        concurrent Explore endpoints."""
+        cur = self._con.cursor()
+        try:
+            return cur.execute(sql, params or []).fetchall()
+        finally:
+            cur.close()
+
     def bulk_insert_features(
         self, features: Iterable[FeatureWrite]
     ) -> list[FeatureRow]:
@@ -361,7 +377,7 @@ class DuckdbFeatureRepository:
             f"SELECT {_READ_COLUMNS} FROM curated.feature "
             f"WHERE {' AND '.join(clauses)} ORDER BY created_at, id"
         )
-        baseline_rows = self._con.execute(sql, params).fetchall()
+        baseline_rows = self._cursor_fetchall(sql, params)
         rows = [_row_from_tuple(r) for r in baseline_rows]
 
         if scenario_id is not None:
@@ -393,10 +409,10 @@ class DuckdbFeatureRepository:
         scenario_id: ScenarioId | None = None,
     ) -> list[FeatureCountRow]:
         if scenario_id is None:
-            rows = self._con.execute(
+            rows = self._cursor_fetchall(
                 "SELECT type_slug, COUNT(*) FROM curated.feature "
                 "WHERE is_current = TRUE GROUP BY type_slug ORDER BY type_slug"
-            ).fetchall()
+            )
             return [FeatureCountRow(type_slug=r[0], count=int(r[1])) for r in rows]
         # Scenario overlay can add/remove features → count the resolved set.
         from collections import Counter
@@ -431,7 +447,7 @@ class DuckdbFeatureRepository:
             if limit is not None:
                 sql += " LIMIT ?"
                 params.append(int(limit))
-            rows = self._con.execute(sql, params).fetchall()
+            rows = self._cursor_fetchall(sql, params)
             out: list[FeatureGeoJSONRow] = []
             for r in rows:
                 geom_json = r[2]

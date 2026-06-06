@@ -167,6 +167,32 @@ def test_layer_geojson_returns_feature_collection(tmp_path: Path) -> None:
         assert unknown.status_code == 404
         assert unknown.json()["code"] == "not_found"
 
+        # --- Concurrency regression (a map viewport fires many requests at once;
+        # the shared DuckDB connection isn't thread-safe → these reads must each
+        # run on a per-call cursor). Without the fix this raises "No open result
+        # set" (or segfaults). ---
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _manifest() -> int:
+            r = client.get(f"/api/v1/projects/{pid}/layers")
+            assert r.status_code == 200, r.text
+            return r.status_code
+
+        def _geojson() -> int:
+            r = client.get(f"/api/v1/projects/{pid}/layers/grid_cell/geojson")
+            assert r.status_code == 200, r.text
+            return r.status_code
+
+        def _tile() -> int:
+            r = client.get(f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt")
+            assert r.status_code in (200, 204), r.text
+            return r.status_code
+
+        ops = [_manifest, _geojson, _tile] * 16  # 48 interleaved concurrent reads
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            for fut in [pool.submit(op) for op in ops]:
+                fut.result()  # re-raises any worker error
+
         # --- MVT tile endpoint (same backend) ---
         # z0/0/0 covers the whole world → the seeded unit-square cells.
         tile = client.get(f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt")
