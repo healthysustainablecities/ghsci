@@ -108,23 +108,23 @@
 						</div>
 						<div class="flex shrink-0 items-center gap-1">
 							<Button
+								variant="outline"
+								onclick={() => onopen(p.project_id, { name: p.name, codename: p.codename })}
+								>Open</Button
+							>
+							<Button
 								variant="ghost"
 								size="icon-sm"
 								class="text-muted-foreground hover:text-destructive"
 								aria-label={`Delete ${p.name}`}
 								title="Delete project"
 								onclick={() => {
-								deleteTarget = { id: p.project_id, name: p.name };
-								confirmOpen = true;
-							}}
+									deleteTarget = { id: p.project_id, name: p.name };
+									confirmOpen = true;
+								}}
 							>
 								<Trash2 class="size-4" />
 							</Button>
-							<Button
-								variant="outline"
-								onclick={() => onopen(p.project_id, { name: p.name, codename: p.codename })}
-								>Open</Button
-							>
 						</div>
 					</li>
 				{/each}
