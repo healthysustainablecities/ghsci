@@ -483,6 +483,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/layers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Layers Manifest */
+        get: operations["get_layers_manifest_api_v1_projects__project_id__layers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/layers/{type_slug}/geojson": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Layer Geojson */
+        get: operations["get_layer_geojson_api_v1_projects__project_id__layers__type_slug__geojson_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/tiles/{type_slug}/{z}/{x}/{y}.mvt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Layer Tile */
+        get: operations["get_layer_tile_api_v1_projects__project_id__tiles__type_slug___z___x___y__mvt_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -558,6 +609,51 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** LayerManifestEntry */
+        LayerManifestEntry: {
+            /** Type Slug */
+            type_slug: string;
+            /** Name */
+            name: string;
+            /**
+             * Transport
+             * @enum {string}
+             */
+            transport: "geojson" | "mvt" | "raster";
+            /** Count */
+            count: number;
+            /** Render As */
+            render_as: string;
+            /** Color */
+            color: string;
+            /** Z Index */
+            z_index: number;
+            /** Minzoom */
+            minzoom: number;
+            /** Cluster */
+            cluster: boolean;
+            /** Default Visible */
+            default_visible: boolean;
+            /** Scenario Aware */
+            scenario_aware: boolean;
+            /** Geojson Url */
+            geojson_url?: string | null;
+            /** Tile Url Template */
+            tile_url_template?: string | null;
+        };
+        /** LayersManifestResponse */
+        LayersManifestResponse: {
+            /** Project Id */
+            project_id: string;
+            /** Scenario Id */
+            scenario_id?: string | null;
+            /** Version */
+            version?: string | null;
+            /** Has Data */
+            has_data: boolean;
+            /** Layers */
+            layers: components["schemas"]["LayerManifestEntry"][];
         };
         /** PageEnvelope[RunResponse] */
         PageEnvelope_RunResponse_: {
@@ -1578,6 +1674,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UploadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_layers_manifest_api_v1_projects__project_id__layers_get: {
+        parameters: {
+            query?: {
+                scenario_id?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LayersManifestResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_layer_geojson_api_v1_projects__project_id__layers__type_slug__geojson_get: {
+        parameters: {
+            query?: {
+                scenario_id?: string | null;
+                limit?: number | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                type_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_layer_tile_api_v1_projects__project_id__tiles__type_slug___z___x___y__mvt_get: {
+        parameters: {
+            query?: {
+                scenario_id?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                type_slug: string;
+                z: number;
+                x: number;
+                y: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

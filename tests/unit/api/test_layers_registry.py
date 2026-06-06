@@ -1,0 +1,70 @@
+"""Tier 2 — layer registry validity + transport resolution."""
+
+from __future__ import annotations
+
+import pytest
+
+from ghsci.api.layer_registry import (
+    GEOJSON_MAX_FEATURES,
+    LAYER_REGISTRY,
+    LayerStyle,
+)
+from ghsci.api.layers_service import resolve_transport
+
+# Canonical feature-type slugs bootstrapped by the resolver (+ raster). Every
+# registry entry must name one of these — no bogus layers.
+_KNOWN_SLUGS = {
+    "region",
+    "grid_cell",
+    "sample_point",
+    "network",
+    "poi",
+    "open_space",
+    "pt_stop",
+    "population",
+}
+
+
+@pytest.mark.unit
+def test_registry_slugs_are_known() -> None:
+    assert set(LAYER_REGISTRY).issubset(_KNOWN_SLUGS)
+
+
+@pytest.mark.unit
+def test_slice1_spine_layers_present() -> None:
+    for slug in ("region", "grid_cell"):
+        assert slug in LAYER_REGISTRY
+        assert LAYER_REGISTRY[slug].transport_hint == "geojson"
+        assert LAYER_REGISTRY[slug].default_visible is True
+
+
+@pytest.mark.unit
+def test_heavy_layers_use_mvt_hint() -> None:
+    # sample_point (~41k at Las Palmas) is served as vector tiles.
+    assert LAYER_REGISTRY["sample_point"].transport_hint == "mvt"
+    assert LAYER_REGISTRY["sample_point"].cluster is False
+
+
+@pytest.mark.unit
+def test_resolve_transport_geojson_below_threshold() -> None:
+    style = LAYER_REGISTRY["grid_cell"]
+    assert resolve_transport(style, GEOJSON_MAX_FEATURES) == "geojson"
+
+
+@pytest.mark.unit
+def test_resolve_transport_promotes_geojson_to_mvt_over_threshold() -> None:
+    style = LAYER_REGISTRY["grid_cell"]
+    assert resolve_transport(style, GEOJSON_MAX_FEATURES + 1) == "mvt"
+
+
+@pytest.mark.unit
+def test_resolve_transport_mvt_hint_never_demoted() -> None:
+    mvt_style = LayerStyle(
+        name="Sample points",
+        render_as="circle",
+        color="#a855f7",
+        z_index=70,
+        transport_hint="mvt",
+    )
+    assert resolve_transport(mvt_style, 1) == "mvt"
+    assert resolve_transport(mvt_style, GEOJSON_MAX_FEATURES + 1) == "mvt"

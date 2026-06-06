@@ -1,0 +1,174 @@
+"""Explore-map layers: manifest builder + response models.
+
+The HTTP layer (``routes/layers.py``) stays thin; this module owns the
+manifest assembly (join live feature counts with the static
+``layer_registry``, resolve per-layer transport) and the GeoJSON
+FeatureCollection shaping.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict
+
+from ghsci.api.layer_registry import (
+    GEOJSON_MAX_FEATURES,
+    LAYER_REGISTRY,
+    LayerStyle,
+    TransportHint,
+)
+from ghsci.storage.ids import ProjectId, ScenarioId
+
+_log = logging.getLogger("ghsci.api.layers")
+
+# Hard per-layer feature cap for the GeoJSON transport. Slice 1 uses one
+# generous default (grid_cell at Las Palmas is ~3,590, well under it); later
+# slices may introduce per-type caps. The response flags ``truncated`` when hit.
+DEFAULT_FEATURE_CAP = 50_000
+
+
+class LayerManifestEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type_slug: str
+    name: str
+    transport: TransportHint
+    count: int
+    render_as: str
+    color: str
+    z_index: int
+    minzoom: int
+    cluster: bool
+    default_visible: bool
+    scenario_aware: bool
+    geojson_url: str | None = None
+    tile_url_template: str | None = None
+
+
+class LayersManifestResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+    scenario_id: str | None = None
+    version: str | None = None
+    has_data: bool
+    layers: list[LayerManifestEntry]
+
+
+class LayerFeatureCollection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: str = "FeatureCollection"
+    features: list[dict[str, Any]]
+    count: int
+    truncated: bool = False
+
+
+def resolve_transport(style: LayerStyle, count: int) -> TransportHint:
+    """Static hint, with a count-based promotion from geojson → mvt."""
+    if style.transport_hint == "geojson" and count > GEOJSON_MAX_FEATURES:
+        _log.info(
+            "layer %r promoted geojson→mvt (count=%d > %d)",
+            style.name,
+            count,
+            GEOJSON_MAX_FEATURES,
+        )
+        return "mvt"
+    return style.transport_hint
+
+
+def build_layers_manifest(
+    project_backend: Any,
+    *,
+    project_id: ProjectId,
+    scenario_id: ScenarioId | None = None,
+    version: str | None = None,
+) -> LayersManifestResponse:
+    """Join current feature counts with the layer registry into a manifest.
+
+    Only registered layers that the project actually has (count > 0) are
+    listed, so the Explore view never advertises an empty/unsupported layer.
+    """
+    counts = {
+        row.type_slug: row.count
+        for row in project_backend.feature.count_current_features_by_type(
+            scenario_id=scenario_id
+        )
+    }
+    layers: list[LayerManifestEntry] = []
+    for slug, style in LAYER_REGISTRY.items():
+        count = counts.get(slug, 0)
+        if count == 0:
+            continue
+        if slug == "network":
+            # The sentinel counts as one feature; surface the real edge count
+            # (its geometry lives in the sentinel's on-disk GeoParquet).
+            rows = project_backend.feature.list_current_features(
+                feature_type_slug="network", limit=1
+            )
+            if rows:
+                count = int(rows[0].attributes_json.get("n_edges") or count)
+        transport = resolve_transport(style, count)
+        base = f"/api/v1/projects/{project_id}/layers/{slug}"
+        layers.append(
+            LayerManifestEntry(
+                type_slug=slug,
+                name=style.name,
+                transport=transport,
+                count=count,
+                render_as=style.render_as,
+                color=style.color,
+                z_index=style.z_index,
+                minzoom=style.minzoom,
+                cluster=style.cluster and transport == "geojson",
+                default_visible=style.default_visible,
+                scenario_aware=style.scenario_aware,
+                geojson_url=(f"{base}/geojson" if transport == "geojson" else None),
+                tile_url_template=(
+                    f"/api/v1/projects/{project_id}/tiles/{slug}/{{z}}/{{x}}/{{y}}.mvt"
+                    if transport == "mvt"
+                    else None
+                ),
+            )
+        )
+    layers.sort(key=lambda entry: entry.z_index)
+    has_data = any(entry.type_slug != "region" for entry in layers)
+    return LayersManifestResponse(
+        project_id=str(project_id),
+        scenario_id=str(scenario_id) if scenario_id is not None else None,
+        version=version,
+        has_data=has_data,
+        layers=layers,
+    )
+
+
+def feature_collection(rows: list[Any], *, cap: int) -> LayerFeatureCollection:
+    """Shape ``FeatureGeoJSONRow``s into a GeoJSON FeatureCollection,
+    truncating to ``cap`` and flagging when the cap was hit."""
+    truncated = len(rows) > cap
+    kept = rows[:cap]
+    features = [
+        {
+            "type": "Feature",
+            "id": str(row.id),
+            "geometry": row.geometry,
+            "properties": {**row.properties, "name": row.name, "_id": str(row.id)},
+        }
+        for row in kept
+    ]
+    return LayerFeatureCollection(
+        features=features, count=len(kept), truncated=truncated
+    )
+
+
+__all__ = [
+    "DEFAULT_FEATURE_CAP",
+    "LayerFeatureCollection",
+    "LayerManifestEntry",
+    "LayersManifestResponse",
+    "build_layers_manifest",
+    "feature_collection",
+    "resolve_transport",
+]

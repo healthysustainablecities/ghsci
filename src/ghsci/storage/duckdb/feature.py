@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -32,7 +33,12 @@ from ghsci.storage.ids import (
     IngestionRunId,
     ScenarioId,
 )
-from ghsci.storage.interfaces.feature import FeatureRow, FeatureWrite
+from ghsci.storage.interfaces.feature import (
+    FeatureCountRow,
+    FeatureGeoJSONRow,
+    FeatureRow,
+    FeatureWrite,
+)
 from ghsci.storage.interfaces.scenario import ScenarioRepository
 from ghsci.storage.scenario_overlay import (
     apply_feature_get_overlay,
@@ -380,6 +386,237 @@ class DuckdbFeatureRepository:
         if limit is not None:
             rows = rows[: int(limit)]
         return rows
+
+    def count_current_features_by_type(
+        self,
+        *,
+        scenario_id: ScenarioId | None = None,
+    ) -> list[FeatureCountRow]:
+        if scenario_id is None:
+            rows = self._con.execute(
+                "SELECT type_slug, COUNT(*) FROM curated.feature "
+                "WHERE is_current = TRUE GROUP BY type_slug ORDER BY type_slug"
+            ).fetchall()
+            return [FeatureCountRow(type_slug=r[0], count=int(r[1])) for r in rows]
+        # Scenario overlay can add/remove features → count the resolved set.
+        from collections import Counter
+
+        features = self.list_current_features(scenario_id=scenario_id)
+        counts = Counter(f.type_slug for f in features)
+        return [
+            FeatureCountRow(type_slug=slug, count=count)
+            for slug, count in sorted(counts.items())
+        ]
+
+    def list_current_features_geojson(
+        self,
+        *,
+        feature_type_slug: str,
+        scenario_id: ScenarioId | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+        limit: int | None = None,
+    ) -> list[FeatureGeoJSONRow]:
+        if scenario_id is None:
+            clauses = ["is_current = TRUE", "type_slug = ?"]
+            params: list[Any] = [feature_type_slug]
+            if bbox is not None:
+                # RTREE-friendly intersect against the stored 4326 geometry.
+                clauses.append("ST_Intersects(geometry, ST_MakeEnvelope(?, ?, ?, ?))")
+                params.extend([float(b) for b in bbox])
+            sql = (
+                "SELECT id, type_slug, ST_AsGeoJSON(geometry) AS geom_json, "
+                "name, attributes_json FROM curated.feature "
+                f"WHERE {' AND '.join(clauses)} ORDER BY created_at, id"
+            )
+            if limit is not None:
+                sql += " LIMIT ?"
+                params.append(int(limit))
+            rows = self._con.execute(sql, params).fetchall()
+            out: list[FeatureGeoJSONRow] = []
+            for r in rows:
+                geom_json = r[2]
+                if geom_json is None:
+                    continue
+                out.append(
+                    FeatureGeoJSONRow(
+                        id=FeatureId(r[0]),
+                        type_slug=r[1],
+                        geometry=json.loads(geom_json),
+                        name=r[3],
+                        properties=(
+                            json.loads(r[4]) if isinstance(r[4], str) else (r[4] or {})
+                        ),
+                    )
+                )
+            return out
+
+        # Scenario overlay: resolve via the WKB read path, then convert
+        # geometry with shapely (overlay-added features are rare).
+        import shapely.geometry  # type: ignore[import-untyped]
+        import shapely.wkb  # type: ignore[import-untyped]
+        from shapely.geometry import box
+
+        feature_rows = self.list_current_features(
+            feature_type_slug=feature_type_slug,
+            scenario_id=scenario_id,
+            limit=limit,
+        )
+        bbox_geom = box(*bbox) if bbox is not None else None
+        resolved: list[FeatureGeoJSONRow] = []
+        for row in feature_rows:
+            geom = shapely.wkb.loads(bytes.fromhex(row.geometry_wkb_hex))
+            if bbox_geom is not None and not geom.intersects(bbox_geom):
+                continue
+            resolved.append(
+                FeatureGeoJSONRow(
+                    id=row.id,
+                    type_slug=row.type_slug,
+                    geometry=shapely.geometry.mapping(geom),
+                    name=row.name,
+                    properties=dict(row.attributes_json),
+                )
+            )
+        return resolved
+
+    def read_layer_tile(
+        self,
+        *,
+        type_slug: str,
+        z: int,
+        x: int,
+        y: int,
+        scenario_id: ScenarioId | None = None,
+        extent: int = 4096,
+        buffer: int = 64,
+        simplify_tolerance_m: float | None = None,
+    ) -> bytes | None:
+        # Network edges live in an on-disk GeoParquet referenced by the sentinel
+        # feature, not in curated.feature — a separate read path.
+        if type_slug == "network":
+            return self._network_layer_tile(z=z, x=x, y=y, extent=extent, buffer=buffer)
+        # ``always_xy := true`` keeps lon/lat (x,y) order — without it ST_Transform
+        # emits EPSG:4326 authority order (lat,lon) and the tile-intersect never
+        # matches. ST_TileEnvelope → ST_Extent gives the BOX_2D ST_AsMVTGeom needs.
+        # The 4326 WHERE intersect uses the rt_feature_geometry RTREE. COUNT(*)
+        # distinguishes a truly-empty tile (ST_AsMVT over 0 rows still returns a
+        # ~22-byte empty-layer blob) → None → HTTP 204.
+        sql = (
+            "WITH tile AS (SELECT ST_TileEnvelope(?, ?, ?) AS g3857), "
+            "bounds AS (SELECT ST_Extent(g3857) AS b FROM tile), "
+            "src AS ("
+            "  SELECT ST_AsMVTGeom("
+            "           ST_Transform(f.geometry, 'EPSG:4326', 'EPSG:3857',"
+            "                        always_xy := true),"
+            "           (SELECT b FROM bounds), ?, ?, true) AS mvtgeom,"
+            "         f.id::VARCHAR AS id, f.name AS name "
+            "  FROM curated.feature f "
+            "  WHERE f.is_current = TRUE AND f.type_slug = ? "
+            "    AND ST_Intersects("
+            "          f.geometry,"
+            "          ST_Transform((SELECT g3857 FROM tile), 'EPSG:3857',"
+            "                       'EPSG:4326', always_xy := true))"
+            ") "
+            "SELECT ST_AsMVT({geom: mvtgeom, id: id, name: name}, ?, ?, 'geom') "
+            "AS tile, COUNT(*) AS nfeat FROM src WHERE mvtgeom IS NOT NULL"
+        )
+        # A map viewport fires many concurrent tile requests; FastAPI runs this
+        # sync endpoint across threadpool threads. A single DuckDBPyConnection is
+        # NOT safe for concurrent queries (it segfaults), so each tile read runs
+        # on its own ``cursor()`` — an independent connection sharing the same
+        # database + loaded spatial extension. Safe for concurrent reads.
+        cur = self._con.cursor()
+        try:
+            row = cur.execute(
+                sql, [z, x, y, extent, buffer, type_slug, type_slug, extent]
+            ).fetchone()
+        finally:
+            cur.close()
+        if row is None or not row[1]:
+            return None
+        blob = row[0]
+        return bytes(blob) if blob is not None else None
+
+    def _network_layer_tile(
+        self, *, z: int, x: int, y: int, extent: int, buffer: int
+    ) -> bytes | None:
+        """MVT for the pedestrian network. Edges are NOT curated.feature rows —
+        they live in the ``network`` sentinel's on-disk GeoParquet
+        (``edges_path``) in the project's metric ``target_crs``. Everything
+        (sentinel lookup + parquet read + MVT) runs on one cursor for
+        thread-safety (tiles are fetched concurrently).
+
+        Both GeoParquet encodings are handled: GeoArrow LineString reads as a
+        ``STRUCT(x,y)[]`` (rebuilt via ``ST_MakeLine``); the WKB fallback reads
+        as a native ``GEOMETRY``.
+        """
+        cur = self._con.cursor()
+        try:
+            sentinel = cur.execute(
+                "SELECT attributes_json FROM curated.feature "
+                "WHERE is_current = TRUE AND type_slug = 'network' LIMIT 1"
+            ).fetchone()
+            if sentinel is None:
+                return None
+            attrs_raw = sentinel[0]
+            attrs = (
+                json.loads(attrs_raw)
+                if isinstance(attrs_raw, str)
+                else (attrs_raw or {})
+            )
+            edges_path = attrs.get("edges_path")
+            if not edges_path:
+                return None
+            if not Path(str(edges_path)).is_file():
+                raise NotFoundError(
+                    f"network edges artifact missing on disk: {edges_path}",
+                    context={"edges_path": str(edges_path)},
+                )
+            target_crs = str(attrs.get("target_crs") or "EPSG:3857")
+
+            coltype_row = cur.execute(
+                "SELECT typeof(geometry) FROM read_parquet(?) LIMIT 1",
+                [str(edges_path)],
+            ).fetchone()
+            if coltype_row is None:
+                return None
+            coltype = str(coltype_row[0])
+            if coltype.startswith("GEOMETRY"):
+                geom_expr = "geometry"
+            elif coltype.startswith("STRUCT"):
+                # GeoArrow LineString → STRUCT(x DOUBLE, y DOUBLE)[]; rebuild it.
+                geom_expr = (
+                    "ST_MakeLine(list_transform(geometry, p -> ST_Point(p.x, p.y)))"
+                )
+            else:
+                raise NotImplementedError(
+                    f"unsupported network edge geometry encoding: {coltype}"
+                )
+
+            sql = (
+                "WITH tile AS (SELECT ST_TileEnvelope(?, ?, ?) AS g3857), "
+                "bounds AS (SELECT ST_Extent(g3857) AS b FROM tile), "
+                "edges AS ("
+                f"  SELECT ST_Transform({geom_expr}, ?, 'EPSG:3857',"
+                "          always_xy := true) AS g,"
+                "         (u::VARCHAR || '-' || v::VARCHAR || '-' || key::VARCHAR) AS id "
+                "  FROM read_parquet(?)"
+                "), "
+                "src AS ("
+                "  SELECT ST_AsMVTGeom(g, (SELECT b FROM bounds), ?, ?, true) AS mvtgeom,"
+                "         id FROM edges WHERE ST_Intersects(g, (SELECT g3857 FROM tile))"
+                ") "
+                "SELECT ST_AsMVT({geom: mvtgeom, id: id}, 'network', ?, 'geom') AS tile, "
+                "COUNT(*) AS nfeat FROM src WHERE mvtgeom IS NOT NULL"
+            )
+            row = cur.execute(
+                sql, [z, x, y, target_crs, str(edges_path), extent, buffer, extent]
+            ).fetchone()
+        finally:
+            cur.close()
+        if row is None or not row[1]:
+            return None
+        blob = row[0]
+        return bytes(blob) if blob is not None else None
 
 
 __all__ = ["DuckdbFeatureRepository"]

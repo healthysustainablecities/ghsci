@@ -16,7 +16,12 @@ from uuid import uuid4
 
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import FeatureId, ScenarioId
-from ghsci.storage.interfaces.feature import FeatureRow, FeatureWrite
+from ghsci.storage.interfaces.feature import (
+    FeatureCountRow,
+    FeatureGeoJSONRow,
+    FeatureRow,
+    FeatureWrite,
+)
 from ghsci.storage.interfaces.scenario import ScenarioRepository
 from ghsci.storage.scenario_overlay import (
     apply_feature_get_overlay,
@@ -197,6 +202,58 @@ class InMemoryFeatureRepository:
         if limit is not None:
             rows = rows[:limit]
         return rows
+
+    def count_current_features_by_type(
+        self,
+        *,
+        scenario_id: ScenarioId | None = None,
+    ) -> list[FeatureCountRow]:
+        from collections import Counter
+
+        features = self.list_current_features(scenario_id=scenario_id)
+        counts = Counter(f.type_slug for f in features)
+        return [
+            FeatureCountRow(type_slug=slug, count=count)
+            for slug, count in sorted(counts.items())
+        ]
+
+    def list_current_features_geojson(
+        self,
+        *,
+        feature_type_slug: str,
+        scenario_id: ScenarioId | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+        limit: int | None = None,
+    ) -> list[FeatureGeoJSONRow]:
+        # GeoJSON serialization is DuckDB-native (``ST_AsGeoJSON``). The
+        # in-memory backend is a test double with no spatial deps and
+        # stores geometry as opaque WKB-hex — serialization is DuckDB-only
+        # (see docs/architecture/03_STORAGE_ABSTRACTION.md). Production
+        # runs on DuckDB; contract tests skip this on memory.
+        raise NotImplementedError(
+            "list_current_features_geojson is DuckDB-only; the in-memory "
+            "backend does not serialize geometry. Use the DuckDB backend."
+        )
+
+    def read_layer_tile(
+        self,
+        *,
+        type_slug: str,
+        z: int,
+        x: int,
+        y: int,
+        scenario_id: ScenarioId | None = None,
+        extent: int = 4096,
+        buffer: int = 64,
+        simplify_tolerance_m: float | None = None,
+    ) -> bytes | None:
+        # MVT generation is DuckDB-native (ST_AsMVT). The in-memory test double
+        # has no spatial engine — tiles are DuckDB-only (production runs on
+        # DuckDB; contract tests skip this on memory).
+        raise NotImplementedError(
+            "read_layer_tile is DuckDB-only; the in-memory backend does not "
+            "generate vector tiles. Use the DuckDB backend."
+        )
 
 
 __all__ = ["InMemoryFeatureRepository"]
