@@ -310,8 +310,11 @@ def test_sample_point_tile_transforms_from_network_metric_crs(tmp_path: Path) ->
             ]
         )
 
-        # The reader resolves the metric CRS from the network sentinel.
+        # The reader resolves the metric CRS from the network sentinel for
+        # sample_point, and the canonical EPSG:4326 for every other layer (no
+        # sentinel lookup).
         assert pb.feature._layer_geometry_crs("sample_point") == "EPSG:32631"
+        assert pb.feature._layer_geometry_crs("region") == "EPSG:4326"
 
         client = TestClient(app)
 
@@ -341,5 +344,36 @@ def test_sample_point_tile_transforms_from_network_metric_crs(tmp_path: Path) ->
             f"/api/v1/projects/{pid}/tiles/sample_point/{z}/{tx + 5}/{ty}.mvt"
         )
         assert empty.status_code == 204
+    finally:
+        backend.close()
+
+
+@pytest.mark.integration
+def test_layer_geometry_crs_falls_back_to_4326_without_network_sentinel(
+    tmp_path: Path,
+) -> None:
+    """Defensive fallback: ``_layer_geometry_crs('sample_point')`` returns
+    EPSG:4326 when there is no network sentinel (an impossible production
+    state — sample points require a network upstream — but the branch must not
+    crash or pick a wrong CRS)."""
+    from ghsci.storage.duckdb import DuckdbBackend
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "global.duckdb"),
+                "project_db_dir": str(tmp_path / "projects"),
+            }
+        }
+    )
+    backend = DuckdbBackend(deployment)
+    try:
+        pid = ProjectId(uuid4())
+        backend.project_config.save_intent(pid, _config())
+        pb = backend.open_project_backend(pid)
+        # No features at all → no network sentinel.
+        assert pb.feature._layer_geometry_crs("sample_point") == "EPSG:4326"
+        assert pb.feature._layer_geometry_crs("grid_cell") == "EPSG:4326"
     finally:
         backend.close()

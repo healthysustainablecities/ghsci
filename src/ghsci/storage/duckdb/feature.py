@@ -16,7 +16,7 @@ on insert and ``ST_AsHEXWKB`` on read so the Pydantic surface
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -501,6 +501,27 @@ class DuckdbFeatureRepository:
         import shapely.wkb  # type: ignore[import-untyped]
         from shapely.geometry import box
 
+        # Same CRS contract as the non-scenario branch: stored geometry is
+        # EPSG:4326 except sample_point (network metric CRS). GeoJSON output AND
+        # the WGS84 bbox filter both need 4326, so reproject the WKB geometry up
+        # front for a non-4326 layer. Without this, a sample_point geojson under
+        # a scenario would emit raw UTM coords and a bbox filter would compare
+        # UTM metres against a lon/lat box and drop every feature.
+        src_crs = self._layer_geometry_crs(feature_type_slug)
+        reproject: Callable[[Any], Any] | None = None
+        if src_crs != "EPSG:4326":
+            from functools import partial
+
+            import pyproj
+            from shapely.ops import (  # type: ignore[import-untyped]
+                transform as _shapely_transform,
+            )
+
+            _to_4326 = pyproj.Transformer.from_crs(
+                src_crs, "EPSG:4326", always_xy=True
+            ).transform
+            reproject = partial(_shapely_transform, _to_4326)
+
         feature_rows = self.list_current_features(
             feature_type_slug=feature_type_slug,
             scenario_id=scenario_id,
@@ -510,6 +531,8 @@ class DuckdbFeatureRepository:
         resolved: list[FeatureGeoJSONRow] = []
         for row in feature_rows:
             geom = shapely.wkb.loads(bytes.fromhex(row.geometry_wkb_hex))
+            if reproject is not None:
+                geom = reproject(geom)  # now EPSG:4326, like the stored-4326 layers
             if bbox_geom is not None and not geom.intersects(bbox_geom):
                 continue
             resolved.append(
