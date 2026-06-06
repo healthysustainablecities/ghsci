@@ -21,14 +21,16 @@
 	const region = regionBboxQuery(projectId);
 
 	// Working layer list = manifest + a `visible` flag the panel toggles. Seeded
-	// once from the manifest so a refetch never clobbers the user's toggles.
+	// once PER PROJECT from the manifest: a plain refetch never clobbers the
+	// user's toggles, but switching projects re-seeds (else the panel would show
+	// the previous project's layers).
 	let layers = $state<VisibleLayer[]>([]);
-	let initialized = false;
+	let initializedFor: string | null = null;
 	$effect(() => {
 		const data = manifest.data;
-		if (!data || initialized) return;
+		if (!data || initializedFor === projectStore.id) return;
 		layers = data.layers.map((entry) => ({ ...entry, visible: entry.default_visible }));
-		initialized = true;
+		initializedFor = projectStore.id;
 	});
 </script>
 

@@ -15,6 +15,7 @@ per ``project_id`` to enforce DuckDB's single-writer semantics.
 from __future__ import annotations
 
 import json
+import threading
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
@@ -212,12 +213,28 @@ class DuckdbBackend:
         self.task: Any = DuckdbTaskRepository(self._global_con)
 
         self._project_backends: dict[ProjectId, DuckdbProjectBackend] = {}
+        # Guards first-open of a project's cache entry. A map viewport fires many
+        # concurrent requests (manifest + region bbox + tiles) — without this two
+        # threads could both miss the cache and both open a connection + run
+        # migrations on the same file, leaking the loser's connection.
+        self._project_backends_lock = threading.Lock()
 
     def open_project_backend(self, project_id: ProjectId) -> DuckdbProjectBackend:
+        # Fast path: dict.get is atomic under the GIL, so a cache hit needs no lock.
         cached = self._project_backends.get(project_id)
         if cached is not None:
             return cached
 
+        with self._project_backends_lock:
+            # Re-check under the lock (another thread may have opened it).
+            cached = self._project_backends.get(project_id)
+            if cached is not None:
+                return cached
+            return self._open_project_backend_locked(project_id)
+
+    def _open_project_backend_locked(
+        self, project_id: ProjectId
+    ) -> DuckdbProjectBackend:
         path = _resolve_project_path(self._deployment, project_id)
         con = open_connection(path, deployment=self._deployment)
         MigrationRunner(con).apply_directory(_PROJECT_MIGRATIONS)
