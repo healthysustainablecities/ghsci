@@ -28,6 +28,13 @@ export interface ProjectConfig {
 		kind: 'bounds' | 'place' | 'wkt' | 'geojson' | 'file';
 		bbox?: [number, number, number, number];
 		query?: string;
+		// Place kind: the resolved OSM boundary identity. Apply REQUIRES this pin
+		// (both set) so a `kind="place"` region is reproducible; the region editor
+		// fills it on Update via the place-resolve geocode. `which_result` is an
+		// optional 1-based disambiguator among ranked geocoder matches.
+		osm_type?: 'node' | 'way' | 'relation';
+		osm_id?: number;
+		which_result?: number;
 		wkt?: string;
 		crs?: string;
 		geojson?: unknown;
