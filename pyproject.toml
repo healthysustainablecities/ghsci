@@ -21,6 +21,7 @@ dependencies = [
     "pyyaml>=6.0.3",                   # M1 ProjectConfig YAML import/export
     "ruamel.yaml>=0.18.0",             # annotated YAML export (schema-description comments)
     "jsonschema>=4.26.0",              # M1 catalog API JSON Schema generation
+    "pycountry>=23.12.11",             # ISO alpha-2 -> alpha-3 for WorldPop population fetch
 
     # --- API + server (M1+) ---------------------------------------------------
     "fastapi>=0.136.0",
