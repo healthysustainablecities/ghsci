@@ -19,6 +19,8 @@ from ghsci.loaders.builtins._population_fetch import (
     alpha2_to_alpha3,
     bbox_key,
     fetch_population_raster,
+    ghsl_tile_url,
+    ghsl_tiles_for_bbox,
     nearest_ghsl_epoch,
     worldpop_url,
 )
@@ -171,10 +173,81 @@ def test_fetch_population_raster_worldpop_requires_country(tmp_path: Path) -> No
         fetch_population_raster(spec, _AOI, None, tmp_path)
 
 
+# ---- GHSL fetch (tile math + mosaic/clip, no real network) ----------------
+
+
 @pytest.mark.unit
-def test_fetch_population_raster_ghsl_not_implemented(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "bbox,expected",
+    [
+        ((-15.47, 28.06, -15.37, 28.18), [(7, 17)]),  # Las Palmas — one tile
+        ((-10.5, 28.06, -9.5, 28.18), [(7, 17), (7, 18)]),  # straddles lon -10.01
+    ],
+)
+def test_ghsl_tiles_for_bbox(
+    bbox: tuple[float, float, float, float], expected: list[tuple[int, int]]
+) -> None:
+    assert ghsl_tiles_for_bbox(bbox) == expected
+
+
+@pytest.mark.unit
+def test_ghsl_tile_url() -> None:
+    assert ghsl_tile_url(2025, 7, 17) == (
+        "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_POP_GLOBE_R2023A/"
+        "GHS_POP_E2025_GLOBE_R2023A_4326_3ss/V1-0/tiles/"
+        "GHS_POP_E2025_GLOBE_R2023A_4326_3ss_V1_0_R7_C17.zip"
+    )
+
+
+def _fake_ghsl_tile(only: tuple[int, int] | None = (7, 17)):  # noqa: ANN202
+    """A ``_download_extract_ghsl_tile`` stub: writes a synthetic tile for
+    ``only`` (the land tile) and returns ``None`` for any other (ocean)."""
+
+    def _impl(
+        epoch: int, row: int, col: int, cache_dir: Path, timeout_s: float
+    ) -> Path | None:
+        if only is None or (row, col) != only:
+            return None
+        tif = cache_dir / "_src" / f"ghsl_E{epoch}_R{row}_C{col}.tif"
+        tif.parent.mkdir(parents=True, exist_ok=True)
+        write_population_raster(tif, **_COUNTRY_KW)
+        return tif
+
+    return _impl
+
+
+@pytest.mark.unit
+def test_fetch_ghsl_mosaics_and_clips(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import rasterio
+
+    monkeypatch.setattr(pf, "_download_extract_ghsl_tile", _fake_ghsl_tile())
+    spec = PopulationFetchSpec(provider="ghsl", year=2024)  # -> epoch 2025
+    out = fetch_population_raster(spec, _AOI, None, tmp_path)  # GHSL ignores country
+    assert out.exists() and "E2025" in out.name
+    with rasterio.open(out) as r:
+        assert str(r.crs) == "EPSG:4326" and r.width > 0
+
+
+@pytest.mark.unit
+def test_fetch_ghsl_skips_ocean_tiles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Only (7,17) is land; a straddling AOI also probes (7,18) which 404s.
+    monkeypatch.setattr(pf, "_download_extract_ghsl_tile", _fake_ghsl_tile((7, 17)))
     spec = PopulationFetchSpec(provider="ghsl", year=2024)
-    with pytest.raises(NotImplementedError, match="later slice"):
+    out = fetch_population_raster(spec, (-10.5, 28.06, -9.5, 28.18), None, tmp_path)
+    assert out.exists()
+
+
+@pytest.mark.unit
+def test_fetch_ghsl_all_ocean_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pf, "_download_extract_ghsl_tile", _fake_ghsl_tile(only=None))
+    spec = PopulationFetchSpec(provider="ghsl", year=2024)
+    with pytest.raises(ValueError, match="no land tiles"):
         fetch_population_raster(spec, _AOI, None, tmp_path)
 
 

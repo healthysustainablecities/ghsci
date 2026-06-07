@@ -79,8 +79,23 @@ _WORLDPOP_YEARS: dict[WorldPopVariant, tuple[int, int]] = {
     "unconstrained": (2000, 2020),
 }
 
+# GHSL GHS-POP R2023A, 3 arc-second WGS84 tiles (~90 m). Each tile is a
+# 10°x10° ZIP-wrapped GeoTIFF on a fixed global grid. Anchors verified against
+# the live FTP (R7_C17 bounds = [-20.01, 19.1, -10.01, 29.1]): the grid's NW
+# corner is (lon -180.01, lat 89.1). The directory uses ``V1-0`` (hyphen) and the
+# filename ``V1_0`` (underscore). The grid is sparse — ocean tiles 404, which the
+# fetch skips.
+_GHSL_TILE_BASE = (
+    "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_POP_GLOBE_R2023A/"
+    "GHS_POP_E{epoch}_GLOBE_R2023A_4326_3ss/V1-0/tiles/"
+    "GHS_POP_E{epoch}_GLOBE_R2023A_4326_3ss_V1_0_R{row}_C{col}.zip"
+)
+_GHSL_TILE_DEG = 10.0
+_GHSL_GRID_LON0 = -180.01  # west edge of column 1
+_GHSL_GRID_LAT0 = 89.1  # north edge of row 1
+
 # GHSL GHS-POP R2023A published epochs (5-year; 2025/2030 are projection
-# products). Used by the slice-3 GHSL fetch.
+# products). Used by the GHSL fetch.
 _GHSL_EPOCHS: tuple[int, ...] = (
     1975,
     1980,
@@ -149,10 +164,14 @@ def worldpop_url(variant: WorldPopVariant, iso3: str, year: int) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _download_to_cache(url: str, dest: Path, *, timeout_s: float) -> None:
-    """Stream ``url`` to ``dest`` (skip if it already exists). Writes to a
-    ``.part`` temp then atomically renames, so a concurrent apply never sees a
-    truncated file. Raises ``RuntimeError`` with the URL on a non-200."""
+def _download_to_cache(
+    url: str, dest: Path, *, timeout_s: float, allow_missing: bool = False
+) -> bool:
+    """Stream ``url`` to ``dest``. Writes to a ``.part`` temp then atomically
+    renames, so a concurrent apply never sees a truncated file. Returns ``True``
+    on success. With ``allow_missing`` a 404 returns ``False`` (used for the
+    sparse GHSL tile grid, where ocean tiles legitimately 404); otherwise a
+    non-200 raises ``RuntimeError`` with the URL."""
     import httpx
 
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -161,6 +180,8 @@ def _download_to_cache(url: str, dest: Path, *, timeout_s: float) -> None:
         with httpx.stream(
             "GET", url, follow_redirects=True, timeout=timeout_s
         ) as response:
+            if response.status_code == 404 and allow_missing:
+                return False
             if response.status_code != 200:
                 raise RuntimeError(
                     f"population fetch failed: HTTP {response.status_code} for {url}"
@@ -169,6 +190,7 @@ def _download_to_cache(url: str, dest: Path, *, timeout_s: float) -> None:
                 for chunk in response.iter_bytes(_DOWNLOAD_CHUNK):
                     fh.write(chunk)
         part.replace(dest)
+        return True
     finally:
         part.unlink(missing_ok=True)
 
@@ -245,15 +267,122 @@ def _fetch_worldpop(
     return clip_path
 
 
+def ghsl_tiles_for_bbox(
+    bbox: tuple[float, float, float, float],
+) -> list[tuple[int, int]]:
+    """The ``(row, col)`` GHSL 3ss tile indices whose 10°x10° cells cover
+    ``bbox`` (lon/lat). Rows increase southward."""
+    import math
+
+    min_lon, min_lat, max_lon, max_lat = bbox
+
+    def _col(lon: float) -> int:
+        return int(math.floor((lon - _GHSL_GRID_LON0) / _GHSL_TILE_DEG)) + 1
+
+    def _row(lat: float) -> int:
+        return int(math.floor((_GHSL_GRID_LAT0 - lat) / _GHSL_TILE_DEG)) + 1
+
+    cols = range(_col(min_lon), _col(max_lon) + 1)
+    rows = range(_row(max_lat), _row(min_lat) + 1)  # north (small) -> south (large)
+    return [(r, c) for r in rows for c in cols]
+
+
+def ghsl_tile_url(epoch: int, row: int, col: int) -> str:
+    return _GHSL_TILE_BASE.format(epoch=epoch, row=row, col=col)
+
+
+def _download_extract_ghsl_tile(
+    epoch: int, row: int, col: int, cache_dir: Path, timeout_s: float
+) -> Path | None:
+    """Download + unzip one GHSL tile into the cache; return the local .tif path,
+    or ``None`` if the tile doesn't exist (ocean — sparse grid)."""
+    import zipfile
+
+    src_dir = cache_dir / "_src"
+    tif = src_dir / f"ghsl_E{epoch}_R{row}_C{col}.tif"
+    if tif.exists():
+        return tif
+    zip_path = src_dir / f"ghsl_E{epoch}_R{row}_C{col}.zip"
+    if not zip_path.exists():
+        ok = _download_to_cache(
+            ghsl_tile_url(epoch, row, col),
+            zip_path,
+            timeout_s=timeout_s,
+            allow_missing=True,
+        )
+        if not ok:
+            return None
+    with zipfile.ZipFile(zip_path) as zf:
+        members = [n for n in zf.namelist() if n.lower().endswith(".tif")]
+        if not members:
+            raise RuntimeError(f"GHSL tile {zip_path.name} contains no GeoTIFF")
+        with zf.open(members[0]) as member:
+            part = tif.with_suffix(f".part-{id(member):x}")
+            with part.open("wb") as fh:
+                fh.write(member.read())
+            part.replace(tif)
+    return tif
+
+
+def _mosaic_clip_to_4326(
+    tif_paths: list[Path], bbox: tuple[float, float, float, float], out_path: Path
+) -> None:
+    """Mosaic ``tif_paths`` (already EPSG:4326) and clip to ``bbox``, writing a
+    GeoTIFF to ``out_path``. Handles the single-tile case too."""
+    import rasterio
+    from rasterio.merge import merge  # type: ignore[import-untyped]
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    part = out_path.with_suffix(out_path.suffix + f".part-{id(out_path):x}")
+    srcs = [rasterio.open(p) for p in tif_paths]
+    try:
+        # ``bounds`` clips the mosaic to the AOI as it merges.
+        mosaic, transform = merge(srcs, bounds=bbox)
+        profile = srcs[0].profile.copy()
+        profile.update(
+            height=mosaic.shape[1],
+            width=mosaic.shape[2],
+            transform=transform,
+            count=mosaic.shape[0],
+            driver="GTiff",
+            compress="deflate",
+        )
+        with rasterio.open(part, "w", **profile) as dst:
+            dst.write(mosaic)
+        part.replace(out_path)
+    finally:
+        for s in srcs:
+            s.close()
+        part.unlink(missing_ok=True)
+
+
 def _fetch_ghsl(
     spec: PopulationFetchSpec,
     bbox: tuple[float, float, float, float],
     cache_dir: Path,
-) -> Path:  # pragma: no cover - slice 3
-    raise NotImplementedError(
-        "GHSL population auto-fetch lands in a later slice; use provider "
-        "'worldpop' or upload a GeoTIFF for now."
-    )
+) -> Path:
+    """GHSL GHS-POP 3ss WGS84: select the covering 10° tile(s), download + unzip
+    them (skipping ocean tiles that 404), mosaic + clip to the AOI -> local
+    EPSG:4326 GeoTIFF."""
+    if spec.year is None:  # pragma: no cover - resolver always injects year
+        raise ValueError("PopulationFetchSpec.year must be set before fetching")
+    epoch = nearest_ghsl_epoch(spec.year)
+    clip_path = cache_dir / f"ghsl_E{epoch}_{bbox_key(bbox)}.tif"
+    if clip_path.exists() and not spec.force_refetch:
+        return clip_path
+
+    tifs: list[Path] = []
+    for row, col in ghsl_tiles_for_bbox(bbox):
+        tif = _download_extract_ghsl_tile(epoch, row, col, cache_dir, spec.timeout_s)
+        if tif is not None:
+            tifs.append(tif)
+    if not tifs:
+        raise ValueError(
+            f"GHSL GHS-POP epoch {epoch} has no land tiles covering the project "
+            f"AOI {bbox} (the AOI may be entirely over ocean)."
+        )
+    _mosaic_clip_to_4326(tifs, bbox, clip_path)
+    return clip_path
 
 
 def fetch_population_raster(
@@ -282,6 +411,8 @@ __all__ = [
     "alpha2_to_alpha3",
     "bbox_key",
     "fetch_population_raster",
+    "ghsl_tile_url",
+    "ghsl_tiles_for_bbox",
     "nearest_ghsl_epoch",
     "worldpop_url",
 ]

@@ -119,6 +119,31 @@ for _preset in (
         ),
     ),
     DatasetPreset(
+        id="ghsl_ghs_pop_r2023a",
+        loader="raster_grid_loader",
+        # Auto-fetch GHSL GHS-POP 3 arc-second (~90 m) WGS84 tiles for the AOI
+        # (Mode B). The resolver injects ``year`` (snapped to the nearest GHSL
+        # epoch); the loader downloads the covering 10° tile(s), mosaics + clips.
+        default_params={"fetch": {"provider": "ghsl"}},
+        metadata=DatasetMetadata(
+            title="GHSL GHS-POP R2023A (3 arc-second, ~90 m)",
+            short_name="GHS-POP",
+            citations=[
+                "Schiavina M., Freire S., MacManus K. (2023). "
+                "GHS-POP R2023A — GHS population grid multitemporal. "
+                "European Commission, Joint Research Centre (JRC).",
+            ],
+            attribution="© European Commission JRC",
+            license="CC-BY-4.0",
+            coverage_temporal=DateRange.model_validate(
+                {"from": date(1975, 1, 1), "to": date(2030, 12, 31)}
+            ),
+            coverage_spatial="Global",
+            upstream_version="GHS-POP-R2023A-3ss",
+            update_frequency="irregular",
+        ),
+    ),
+    DatasetPreset(
         id="osm_geofabrik_planet_latest",
         loader="osm_loader",
         default_params={"source": "geofabrik", "extract": "planet"},

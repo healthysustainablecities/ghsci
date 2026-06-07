@@ -22,7 +22,8 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.mark.integration
-def test_worldpop_fetch_vectorizes_population(tmp_path: Path) -> None:
+@pytest.mark.parametrize("preset", ["worldpop_r2025a", "ghsl_ghs_pop_r2023a"])
+def test_population_fetch_vectorizes_population(tmp_path: Path, preset: str) -> None:
     from ghsci.indicators import indicator_registry
     from ghsci.loaders import LoaderRunner, loader_registry
     from ghsci.loaders.builtins.raster_grid import RasterGridLoader
@@ -38,10 +39,8 @@ def test_worldpop_fetch_vectorizes_population(tmp_path: Path) -> None:
     pb = backend.open_project_backend(pid)
     pb.indicator_catalog.sync(indicator_registry.to_manifest())
 
-    # WorldPop via preset, no uploaded raster (Mode B). Las Palmas AOI.
-    pop = SourceSelection(
-        loader="raster_grid_loader", preset="worldpop_r2025a", params={}
-    )
+    # Auto-fetch via preset, no uploaded raster (Mode B). Las Palmas AOI.
+    pop = SourceSelection(loader="raster_grid_loader", preset=preset, params={})
     cfg = make_project_config(
         name="wp",
         codename="wp",
