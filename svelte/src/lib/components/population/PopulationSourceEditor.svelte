@@ -9,7 +9,7 @@
 	//  - upload   → an uploaded GeoTIFF (preset ghs_pop_2023a carries provenance)
 	//  - worldpop → auto-fetch the WorldPop per-country 100 m raster for the AOI
 	//               at apply (Constrained / Unconstrained)
-	//  - ghsl     → auto-fetch GHSL GHS-POP (coming soon — backend slice 3)
+	//  - ghsl     → auto-fetch GHSL GHS-POP 3 arc-second (~90 m) tiles for the AOI
 	// Single-writer sets sources.population = {loader, preset, params}; the preset
 	// carries the dataset metadata/citation, so none is entered here.
 
@@ -49,6 +49,7 @@
 			setPopulation('worldpop_r2025a', {
 				fetch: { provider: 'worldpop', variant: 'constrained' }
 			});
+		else if (next === 'ghsl') setPopulation('ghsl_ghs_pop_r2023a', { fetch: { provider: 'ghsl' } });
 	}
 
 	function setVariant(next: Variant): void {
@@ -70,7 +71,7 @@
 		<Select id="pop-mode" value={mode} onchange={(e) => setMode(e.currentTarget.value as Mode)}>
 			<option value="upload">Upload a GeoTIFF</option>
 			<option value="worldpop">WorldPop — download for the region (100 m)</option>
-			<option value="ghsl" disabled>GHSL GHS-POP — coming soon</option>
+			<option value="ghsl">GHSL GHS-POP — download for the region (~90 m)</option>
 		</Select>
 	</div>
 
@@ -92,6 +93,12 @@
 				the project's country to be set.
 			</p>
 		</div>
+	{:else if mode === 'ghsl'}
+		<p class="text-muted-foreground text-xs">
+			The GHSL GHS-POP 3 arc-second (~90 m) tile(s) covering your region are downloaded and clipped
+			at apply. The year is snapped to the nearest GHSL epoch (5-yearly, 1975–2030). Global coverage
+			— no country needed.
+		</p>
 	{:else if mode === 'upload'}
 		<div class="space-y-1.5">
 			<Label>Population raster (GeoTIFF)</Label>
