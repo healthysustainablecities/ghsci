@@ -18,7 +18,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from datetime import datetime
+import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
@@ -52,23 +53,20 @@ from ghsci.orchestration.resolver import UnresolvableConfigError
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
-from ghsci.storage.interfaces.project_config import ConfigSnapshot
+from ghsci.storage.interfaces.project_config import (
+    ConfigSnapshot,
+    ProjectRecord,
+    UnknownProjectError,
+    UnknownSnapshotError,
+)
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
 
 
-class SaveIntentResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    project_id: UUID
-    codename: str
-    name: str
-    created_at: datetime
-
-
 class ProjectSummary(BaseModel):
-    """One row of ``GET /api/v1/projects`` — identity only, for the
-    web project selector."""
+    """A project's identity row: both the ``GET /api/v1/projects`` list item
+    (web selector) and the ``save_intent`` / ``save_draft`` response — the same
+    four identity fields."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -76,6 +74,15 @@ class ProjectSummary(BaseModel):
     codename: str
     name: str
     created_at: datetime
+
+    @classmethod
+    def from_record(cls, record: ProjectRecord) -> ProjectSummary:
+        return cls(
+            project_id=record.id,
+            codename=record.codename,
+            name=record.name,
+            created_at=record.created_at,
+        )
 
 
 class DraftBody(BaseModel):
@@ -125,8 +132,6 @@ def _scratch_root(request: Request) -> Path:
     deployment = getattr(request.app.state, "deployment", None)
     if deployment is not None:
         return Path(deployment.storage.data_dir) / "scratch"
-    import tempfile
-
     return Path(tempfile.gettempdir()) / "ghsci-scratch"
 
 
@@ -145,23 +150,13 @@ def _artifact_root(request: Request, project_id: ProjectId) -> Path:
     deployment = getattr(request.app.state, "deployment", None)
     if deployment is not None:
         return Path(deployment.storage.data_dir) / "artifacts" / str(project_id)
-    import tempfile
-
     return Path(tempfile.gettempdir()) / "ghsci-artifacts" / str(project_id)
 
 
 @router.get("", status_code=status.HTTP_200_OK)
 def list_projects(repo: ProjectConfigRepoDep) -> list[ProjectSummary]:
     """All projects, newest-first — powers the web project selector."""
-    return [
-        ProjectSummary(
-            project_id=record.id,
-            codename=record.codename,
-            name=record.name,
-            created_at=record.created_at,
-        )
-        for record in repo.list_projects()
-    ]
+    return [ProjectSummary.from_record(record) for record in repo.list_projects()]
 
 
 @router.post("/{project_id}", status_code=status.HTTP_200_OK)
@@ -169,15 +164,10 @@ async def save_intent(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
     request: Request,
-) -> SaveIntentResponse:
+) -> ProjectSummary:
     config = await parse_project_config(request)
     record = repo.save_intent(ProjectId(project_id), config)
-    return SaveIntentResponse(
-        project_id=record.id,
-        codename=record.codename,
-        name=record.name,
-        created_at=record.created_at,
-    )
+    return ProjectSummary.from_record(record)
 
 
 @router.put("/{project_id}/draft", status_code=status.HTTP_200_OK)
@@ -185,7 +175,7 @@ async def save_draft(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
     request: Request,
-) -> SaveIntentResponse:
+) -> ProjectSummary:
     """Persist the project's work-in-progress draft config.
 
     Unlike ``POST /{project_id}`` (save_intent — a complete, validated
@@ -206,12 +196,7 @@ async def save_draft(
         codename=draft.codename,
         config=draft.model_dump(),
     )
-    return SaveIntentResponse(
-        project_id=record.id,
-        codename=record.codename,
-        name=record.name,
-        created_at=record.created_at,
-    )
+    return ProjectSummary.from_record(record)
 
 
 @router.get("/{project_id}/draft", status_code=status.HTTP_200_OK)
@@ -226,8 +211,6 @@ def get_draft(
     (which renders the *current* client config, not the persisted draft)."""
     draft = repo.get_draft(ProjectId(project_id))
     if draft is None:
-        from ghsci.storage.interfaces.project_config import UnknownProjectError
-
         raise UnknownProjectError(str(project_id))
     return draft
 
@@ -392,11 +375,8 @@ async def apply(
         )
         if deployment is not None:
             staging_dir: Path | None = Path(deployment.storage.data_dir) / "staging"
-        elif uploads_dir is not None:
-            import tempfile as _tempfile
-
-            staging_dir = Path(_tempfile.gettempdir()) / "ghsci-staging"
         else:
+            # No deployment (MemoryBackend / tests) ⇒ no uploads_dir ⇒ no staging.
             staging_dir = None
         static_apply = validate_static_apply_config(
             config,
@@ -433,6 +413,33 @@ async def apply(
                     # the staging dir's eventual TTL cleanup (v1.x).
                     pass
 
+        def _conflict(in_flight_run_id: Any, in_flight_identity: Any) -> None:
+            """A same-project apply with a DIFFERENT identity is already in
+            flight → 409. Drop our staged copy + idempotency reservation first.
+            Shared by the Phase-2b pre-flight and Phase-3+4 race-loser paths."""
+            _cleanup_staged_copy()
+            if cache_key is not None:
+                get_store(request).discard(cache_key)
+            raise InFlightConfigConflictError(
+                in_flight_run_id=str(in_flight_run_id),
+                in_flight_config_hash=in_flight_identity,
+                request_config_hash=request_identity,
+            )
+
+        def _fail_run_and_cleanup(label: str, exc: Exception) -> None:
+            """Mark the owned run failed (best-effort) + unlink staged copies when
+            a Phase-5 setup/spawn step raises before dispatch."""
+            try:
+                backend.run.complete_run(
+                    run_row.id,
+                    status="failed",
+                    completed_at=datetime.now(UTC),
+                    error=f"{label}: {type(exc).__name__}: {exc}",
+                )
+            except Exception:
+                pass
+            _cleanup_staged_copy()
+
         # ---- Phase 2a: project identity immutability check -----
         # Per architecture "project codename/name are immutable
         # post-creation in v1" + DuckDB v1.x's UPDATE-on-FK-
@@ -443,8 +450,6 @@ async def apply(
         # only failed in Phase 5's save_intent — stranding a run
         # that would never dispatch successfully on retry.
         # Now we reject up-front with 400, before any DB mutation.
-        from ghsci.storage.interfaces.project_config import UnknownProjectError
-
         try:
             existing_project = repo.get_project(project_pid)
             if (
@@ -484,14 +489,7 @@ async def apply(
             # shape we need to coddle. (Codex M6 review #19.)
             existing_identity = existing.intent_json.get("identity_hash")
             if existing_identity != request_identity:
-                _cleanup_staged_copy()
-                if cache_key is not None:
-                    get_store(request).discard(cache_key)
-                raise InFlightConfigConflictError(
-                    in_flight_run_id=str(existing.id),
-                    in_flight_config_hash=existing_identity,
-                    request_config_hash=request_identity,
-                )
+                _conflict(existing.id, existing_identity)
             # Same identity → replay. Drop our staged copy; the
             # in-flight run already has its own staged file.
             _cleanup_staged_copy()
@@ -521,14 +519,7 @@ async def apply(
             # a request_identity, by design.
             existing_identity = run_row.intent_json.get("identity_hash")
             if existing_identity != request_identity:
-                _cleanup_staged_copy()
-                if cache_key is not None:
-                    get_store(request).discard(cache_key)
-                raise InFlightConfigConflictError(
-                    in_flight_run_id=str(run_row.id),
-                    in_flight_config_hash=existing_identity,
-                    request_config_hash=request_identity,
-                )
+                _conflict(run_row.id, existing_identity)
             _cleanup_staged_copy()
             return _existing_run_response(run_row, existing_snap)
 
@@ -581,19 +572,7 @@ async def apply(
                     on_done=_drop_worker,
                 )
             except Exception as exc:
-                from datetime import UTC
-                from datetime import datetime as _dt
-
-                try:
-                    backend.run.complete_run(
-                        run_row.id,
-                        status="failed",
-                        completed_at=_dt.now(UTC),
-                        error=f"worker_spawn: {type(exc).__name__}: {exc}",
-                    )
-                except Exception:
-                    pass
-                _cleanup_staged_copy()
+                _fail_run_and_cleanup("worker_spawn", exc)
                 raise
             workers[run_row.id] = handle
         else:
@@ -615,19 +594,7 @@ async def apply(
                     canonical_region_params=canonical_region_params,
                 )
             except Exception as exc:
-                from datetime import UTC
-                from datetime import datetime as _dt
-
-                try:
-                    backend.run.complete_run(
-                        run_row.id,
-                        status="failed",
-                        completed_at=_dt.now(UTC),
-                        error=f"phase5_setup: {type(exc).__name__}: {exc}",
-                    )
-                except Exception:
-                    pass
-                _cleanup_staged_copy()
+                _fail_run_and_cleanup("phase5_setup", exc)
                 raise
             # The orchestrator owns the staged file from this point — it unlinks
             # it when the run reaches terminal status (Codex M6 review #16).
@@ -796,8 +763,6 @@ def get_snapshot(
     if snapshot.project_id != project_id:
         # Snapshot exists but belongs to a different project; surface as
         # 404 to avoid leaking cross-project ids via timing.
-        from ghsci.storage.interfaces.project_config import UnknownSnapshotError
-
         raise UnknownSnapshotError(str(snapshot_id))
 
     if "yaml" in request.headers.get("accept", ""):

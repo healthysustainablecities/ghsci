@@ -1,3 +1,10 @@
+/** Turn an openapi-fetch `{ data, error }` result into its data, or throw a
+ *  human-readable error — the single result contract for queries + mutations. */
+export function unwrap<T>(result: { data?: T; error?: unknown }): T {
+	if (result.error || result.data == null) throw new Error(problemMessage(result.error));
+	return result.data;
+}
+
 // Shared mapping of an RFC 9457 problem+json error (what the GHSCI API returns)
 // into a human message for the UI. Reused by every config section.
 export function problemMessage(error: unknown, fallback = 'Request failed.'): string {

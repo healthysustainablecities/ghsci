@@ -1,8 +1,7 @@
 <script lang="ts">
-	import { Settings, Map } from '@lucide/svelte';
+	import { Settings, Map, SlidersHorizontal } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { Button } from '$lib/components/ui/button';
-	import ApplyControl from '$lib/components/apply/ApplyControl.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { settingsSections } from '$lib/settings/sections';
 	import { catalogEnumsQuery } from '$lib/api/queries';
@@ -45,13 +44,13 @@
 		browsing = false;
 	}
 
-	async function deleteProject(id: string) {
+	async function deleteProject(id: string, name: string) {
 		deleteError = null;
 		const { error } = await api.DELETE('/api/v1/projects/{project_id}', {
 			params: { path: { project_id: id } }
 		});
 		if (error) {
-			deleteError = problemMessage(error, 'Could not delete the project.');
+			deleteError = problemMessage(error, `Could not delete “${name}”.`);
 			return;
 		}
 		// If the deleted project was open, drop back to the selector.
@@ -61,6 +60,16 @@
 </script>
 
 <svelte:head><title>GHSCI — Dashboard</title></svelte:head>
+
+<!-- App-level entry: present in BOTH the selector and active-project states, so
+	application preferences (map appearance, saved per-browser) are reachable
+	without first opening a project. -->
+<header class="flex items-center justify-end px-6 py-3">
+	<Button href="/preferences" variant="ghost" size="sm" class="gap-2">
+		<SlidersHorizontal class="size-4" />
+		Preferences
+	</Button>
+</header>
 
 {#if !projectStore.id || browsing}
 	<ProjectSelector
@@ -123,28 +132,20 @@
 				</div>
 			</div>
 
-			<div class="space-y-2 border-t pt-4">
-				<span class="text-muted-foreground text-xs font-medium tracking-wide uppercase"
-					>Pipeline</span
-				>
-				<ApplyControl projectId={projectStore.id} config={projectStore.config} />
-				<p class="text-muted-foreground text-xs">
-					Applies this project's config — runs the loaders to generate the map layers, then open <a
-						href="/explore"
-						class="underline">Explore</a
-					> to view them.
-				</p>
-			</div>
+			<p class="text-muted-foreground pt-2 text-xs">
+				Opening the map builds its layers on first view, then rebuilds automatically whenever the
+				configuration changes.
+			</p>
 
 			<div class="flex items-center justify-between pt-2">
 				<div class="flex items-center gap-4">
-					<Button href={settingsHref} variant="default" class="gap-2 shadow-sm">
-						<Settings class="size-4" />
-						Settings
-					</Button>
-					<Button href="/explore" variant="outline" class="gap-2">
+					<Button href="/explore" variant="default" class="gap-2 shadow-sm">
 						<Map class="size-4" />
 						Explore map
+					</Button>
+					<Button href={settingsHref} variant="outline" class="gap-2">
+						<Settings class="size-4" />
+						Settings
 					</Button>
 					<Button variant="ghost" onclick={() => (browsing = true)}>Switch project</Button>
 				</div>

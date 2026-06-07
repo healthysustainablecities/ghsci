@@ -1,0 +1,144 @@
+import { render } from 'vitest-browser-svelte';
+import { beforeEach, expect, test, vi } from 'vitest';
+import { QueryClient } from '@tanstack/svelte-query';
+
+// Controllable GET/POST (hoisted so the mock factory can see them).
+const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+vi.mock('$lib/api/client', () => ({
+	api: {
+		GET: get,
+		POST: post,
+		PUT: vi.fn().mockResolvedValue({ error: undefined })
+	}
+}));
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+// Stub the map + panel so the page renders without MapLibre/WebGL.
+vi.mock('$lib/components/explore/LayerMap.svelte', async () => ({
+	default: (await import('$lib/test/LayerMapStub.svelte')).default
+}));
+vi.mock('$lib/components/explore/LayerPanel.svelte', async () => ({
+	default: (await import('$lib/test/LayerPanelStub.svelte')).default
+}));
+
+import Harness from './ExplorePageTestHarness.svelte';
+import { projectStore } from '$lib/stores/project.svelte';
+
+type Manifest = {
+	project_id: string;
+	scenario_id: string | null;
+	version: string | null;
+	has_data: boolean;
+	pipeline_running: boolean;
+	data_state: string;
+	last_run: { run_id: string; status: string; error: string | null } | null;
+	layers: unknown[];
+};
+
+function manifest(partial: Partial<Manifest>): Manifest {
+	return {
+		project_id: 'p1',
+		scenario_id: null,
+		version: null,
+		has_data: false,
+		pipeline_running: false,
+		data_state: 'fresh',
+		last_run: null,
+		layers: [],
+		...partial
+	};
+}
+
+const sampleLayer = {
+	type_slug: 'grid_cell',
+	name: 'Grid',
+	transport: 'geojson',
+	count: 1,
+	render_as: 'fill',
+	color: '#000',
+	z_index: 1,
+	minzoom: 0,
+	cluster: false,
+	default_visible: true,
+	scenario_aware: false,
+	geojson_url: '/x',
+	tile_url_template: null
+};
+
+// Route api.GET by path; runs resolve as already-succeeded so polling settles.
+function wireGet(m: Manifest) {
+	get.mockImplementation((path: string) => {
+		if (path.endsWith('/layers')) return Promise.resolve({ data: m, error: undefined });
+		if (path.includes('/region'))
+			return Promise.resolve({ data: { bbox: [0, 0, 1, 1] }, error: undefined });
+		if (path.includes('/tasks')) return Promise.resolve({ data: { items: [] }, error: undefined });
+		if (path.includes('/runs/'))
+			return Promise.resolve({
+				data: {
+					status: 'succeeded',
+					task_counts: { total: 1, succeeded: 1, failed: 0, skipped: 0, cancelled: 0 }
+				},
+				error: undefined
+			});
+		return Promise.resolve({ data: undefined, error: undefined });
+	});
+}
+
+beforeEach(() => {
+	localStorage.clear();
+	get.mockReset();
+	post.mockReset();
+	post.mockResolvedValue({
+		data: { run_id: 'r1' },
+		error: undefined,
+		response: { status: 202 }
+	});
+	projectStore.id = 'p1';
+	projectStore.config = { ...projectStore.config, name: 'Test City' };
+});
+
+test('empty → auto-applies exactly once on open', async () => {
+	wireGet(manifest({ data_state: 'empty' }));
+	render(Harness, { client: new QueryClient() });
+	await expect.poll(() => post.mock.calls.length).toBe(1);
+	// Settle: the once-guard + the succeeded run must not produce a second apply.
+	await new Promise((r) => setTimeout(r, 80));
+	expect(post.mock.calls.length).toBe(1);
+	expect(post.mock.calls[0][0]).toBe('/api/v1/projects/{project_id}/apply');
+});
+
+test('stale → auto-rebuilds once', async () => {
+	wireGet(manifest({ data_state: 'stale', has_data: true, version: 'h1', layers: [sampleLayer] }));
+	render(Harness, { client: new QueryClient() });
+	await expect.poll(() => post.mock.calls.length).toBe(1);
+});
+
+test('fresh → no auto-apply; map shown; Rebuild triggers apply', async () => {
+	wireGet(manifest({ data_state: 'fresh', has_data: true, version: 'h1', layers: [sampleLayer] }));
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('layer-map')).toBeInTheDocument();
+	expect(post).not.toHaveBeenCalled();
+	await screen.getByRole('button', { name: /rebuild/i }).click();
+	await expect.poll(() => post.mock.calls.length).toBe(1);
+});
+
+test('failed → no auto-apply; Retry triggers apply', async () => {
+	wireGet(
+		manifest({
+			data_state: 'failed',
+			last_run: { run_id: 'r0', status: 'failed', error: 'boom' }
+		})
+	);
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText(/build failed/i)).toBeInTheDocument();
+	expect(post).not.toHaveBeenCalled();
+	await screen.getByRole('button', { name: /retry/i }).click();
+	await expect.poll(() => post.mock.calls.length).toBe(1);
+});
+
+test('incomplete → finish-configuring prompt; no apply', async () => {
+	wireGet(manifest({ data_state: 'incomplete' }));
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText(/finish configuring/i)).toBeInTheDocument();
+	await new Promise((r) => setTimeout(r, 80));
+	expect(post).not.toHaveBeenCalled();
+});

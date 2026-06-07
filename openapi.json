@@ -56,7 +56,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SaveIntentResponse"
+                  "$ref": "#/components/schemas/ProjectSummary"
                 }
               }
             }
@@ -135,7 +135,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SaveIntentResponse"
+                  "$ref": "#/components/schemas/ProjectSummary"
                 }
               }
             }
@@ -1387,6 +1387,36 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "LastRun": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "status"
+        ],
+        "title": "LastRun"
+      },
       "LayerManifestEntry": {
         "properties": {
           "type_slug": {
@@ -1521,6 +1551,29 @@
             "type": "boolean",
             "title": "Pipeline Running",
             "default": false
+          },
+          "data_state": {
+            "type": "string",
+            "enum": [
+              "building",
+              "empty",
+              "incomplete",
+              "stale",
+              "fresh",
+              "failed"
+            ],
+            "title": "Data State",
+            "default": "fresh"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LastRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -1804,7 +1857,7 @@
           "created_at"
         ],
         "title": "ProjectSummary",
-        "description": "One row of ``GET /api/v1/projects`` \u2014 identity only, for the\nweb project selector."
+        "description": "A project's identity row: both the ``GET /api/v1/projects`` list item\n(web selector) and the ``save_intent`` / ``save_draft`` response \u2014 the same\nfour identity fields."
       },
       "RegionSummary": {
         "properties": {
@@ -2035,37 +2088,6 @@
         ],
         "title": "RunResponse",
         "description": "``GET /runs/{id}`` response shape (subset of the architecture's\nfull ``Run`` model \u2014 full intent + trace_id land in slice 3)."
-      },
-      "SaveIntentResponse": {
-        "properties": {
-          "project_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Project Id"
-          },
-          "codename": {
-            "type": "string",
-            "title": "Codename"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "project_id",
-          "codename",
-          "name",
-          "created_at"
-        ],
-        "title": "SaveIntentResponse"
       },
       "SnapshotSummary": {
         "properties": {

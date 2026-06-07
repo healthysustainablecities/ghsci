@@ -146,6 +146,16 @@ class InMemoryRunRepository:
         rows.sort(key=lambda r: r.created_at, reverse=True)
         return rows[:limit]
 
+    def latest_succeeded(self, project_id: ProjectId) -> RunRow | None:
+        rows = [
+            r
+            for r in self._rows.values()
+            if r.project_id == project_id
+            and r.status in ("succeeded", "partial_success")
+        ]
+        rows.sort(key=lambda r: r.created_at, reverse=True)
+        return rows[0] if rows else None
+
     def reconcile_orphaned(self) -> int:
         now = datetime.now(UTC)
         count = 0

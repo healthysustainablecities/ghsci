@@ -618,6 +618,15 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** LastRun */
+        LastRun: {
+            /** Run Id */
+            run_id: string;
+            /** Status */
+            status: string;
+            /** Error */
+            error?: string | null;
+        };
         /** LayerManifestEntry */
         LayerManifestEntry: {
             /** Type Slug */
@@ -667,6 +676,13 @@ export interface components {
              * @default false
              */
             pipeline_running: boolean;
+            /**
+             * Data State
+             * @default fresh
+             * @enum {string}
+             */
+            data_state: "building" | "empty" | "incomplete" | "stale" | "fresh" | "failed";
+            last_run?: components["schemas"]["LastRun"] | null;
         };
         /** PageEnvelope[RunResponse] */
         PageEnvelope_RunResponse_: {
@@ -750,8 +766,9 @@ export interface components {
         };
         /**
          * ProjectSummary
-         * @description One row of ``GET /api/v1/projects`` — identity only, for the
-         *     web project selector.
+         * @description A project's identity row: both the ``GET /api/v1/projects`` list item
+         *     (web selector) and the ``save_intent`` / ``save_draft`` response — the same
+         *     four identity fields.
          */
         ProjectSummary: {
             /**
@@ -853,23 +870,6 @@ export interface components {
             trace_context: string | null;
             /** Error */
             error: string | null;
-        };
-        /** SaveIntentResponse */
-        SaveIntentResponse: {
-            /**
-             * Project Id
-             * Format: uuid
-             */
-            project_id: string;
-            /** Codename */
-            codename: string;
-            /** Name */
-            name: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
         };
         /**
          * SnapshotSummary
@@ -1072,7 +1072,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SaveIntentResponse"];
+                    "application/json": components["schemas"]["ProjectSummary"];
                 };
             };
             /** @description Validation Error */
@@ -1165,7 +1165,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SaveIntentResponse"];
+                    "application/json": components["schemas"]["ProjectSummary"];
                 };
             };
             /** @description Validation Error */
