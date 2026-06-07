@@ -1,42 +1,111 @@
 <script lang="ts">
 	import { Label } from '$lib/components/ui/label';
+	import { Select } from '$lib/components/ui/select';
 	import { FileUploadField } from '$lib/components/ui/file-dropzone';
 	import { projectStore } from '$lib/stores/project.svelte';
 
-	// Population source editor. The population grid is supplied as an uploaded
-	// raster (GeoTIFF) — the preset (ghs_pop_2023a) carries the GHS-POP provenance
-	// metadata, so the source is apply-valid without the user entering any. Writes
-	// the draft directly: the upload sets `params.source_path` plus UI-only
-	// provenance (original_filename / size_bytes) that the resolver strips before
-	// the raster loader. The store's autosave persists it.
+	// Population source editor. Three modes (mirrors the OSM editor's
+	// download/upload selector):
+	//  - upload   → an uploaded GeoTIFF (preset ghs_pop_2023a carries provenance)
+	//  - worldpop → auto-fetch the WorldPop per-country 100 m raster for the AOI
+	//               at apply (Constrained / Unconstrained)
+	//  - ghsl     → auto-fetch GHSL GHS-POP (coming soon — backend slice 3)
+	// Single-writer sets sources.population = {loader, preset, params}; the preset
+	// carries the dataset metadata/citation, so none is entered here.
+
+	const LOADER = 'raster_grid_loader';
+	type Mode = 'upload' | 'worldpop' | 'ghsl';
+	type Variant = 'constrained' | 'unconstrained';
 
 	const params = $derived(projectStore.config.sources.population.params);
-	// Persisted provenance → re-show which file backs the source after a reload,
-	// mirroring the Region boundary + OSM uploads.
+	const fetchSpec = $derived(params.fetch as { provider?: string; variant?: Variant } | undefined);
+	const variant = $derived<Variant>(fetchSpec?.variant ?? 'constrained');
+	// Persisted provenance → re-show which file backs an uploaded source.
 	const uploadedName = $derived((params.original_filename as string | undefined) ?? null);
 	const uploadedSize = $derived((params.size_bytes as number | undefined) ?? null);
 
+	// Explicit mode, reconciled from the draft only on a definite signal (matches
+	// the OSM editor): a configured fetch.provider ⇒ that dataset; a stored file ⇒
+	// upload. A pending state (empty params) never overrides the choice.
+	let mode = $state<Mode>('upload');
+	$effect(() => {
+		const f = projectStore.config.sources.population.params.fetch as
+			| { provider?: string }
+			| undefined;
+		if (f?.provider === 'worldpop') mode = 'worldpop';
+		else if (f?.provider === 'ghsl') mode = 'ghsl';
+		else if (projectStore.config.sources.population.params.source_path) mode = 'upload';
+	});
+
+	function setPopulation(preset: string, p: Record<string, unknown>): void {
+		projectStore.config.sources.population = { loader: LOADER, preset, params: p };
+	}
+
+	function setMode(next: Mode): void {
+		if (next === mode) return;
+		mode = next;
+		if (next === 'upload') setPopulation('ghs_pop_2023a', {});
+		else if (next === 'worldpop')
+			setPopulation('worldpop_r2025a', {
+				fetch: { provider: 'worldpop', variant: 'constrained' }
+			});
+	}
+
+	function setVariant(next: Variant): void {
+		setPopulation('worldpop_r2025a', { fetch: { provider: 'worldpop', variant: next } });
+	}
+
 	function onUploaded(result: { path: string; filename: string; sizeBytes: number }): void {
-		projectStore.config.sources.population.params = {
-			...projectStore.config.sources.population.params,
+		setPopulation('ghs_pop_2023a', {
 			source_path: result.path,
 			original_filename: result.filename,
 			size_bytes: result.sizeBytes
-		};
+		});
 	}
 </script>
 
-<div class="space-y-1.5">
-	<Label>Population raster (GeoTIFF)</Label>
-	<FileUploadField
-		kind="population_raster"
-		initialFilename={uploadedName}
-		initialSize={uploadedSize}
-		onuploaded={onUploaded}
-	/>
-	<p class="text-muted-foreground text-xs">
-		Upload a GeoTIFF population grid (e.g. a GHS-POP crop covering your region). Each pixel becomes
-		a grid cell carrying its population count, which feeds the density and population-access
-		indicators.
-	</p>
+<div class="space-y-6">
+	<div class="space-y-2">
+		<Label for="pop-mode">Source</Label>
+		<Select id="pop-mode" value={mode} onchange={(e) => setMode(e.currentTarget.value as Mode)}>
+			<option value="upload">Upload a GeoTIFF</option>
+			<option value="worldpop">WorldPop — download for the region (100 m)</option>
+			<option value="ghsl" disabled>GHSL GHS-POP — coming soon</option>
+		</Select>
+	</div>
+
+	{#if mode === 'worldpop'}
+		<div class="space-y-2">
+			<Label for="pop-variant">WorldPop variant</Label>
+			<Select
+				id="pop-variant"
+				value={variant}
+				onchange={(e) => setVariant(e.currentTarget.value as Variant)}
+			>
+				<option value="constrained">Constrained (recommended)</option>
+				<option value="unconstrained">Unconstrained</option>
+			</Select>
+			<p class="text-muted-foreground text-xs">
+				The per-country WorldPop 100 m raster is downloaded once and clipped to your region at
+				apply. <strong>Constrained</strong> places population only on detected built-up areas
+				(better for urban density); <strong>unconstrained</strong> spreads it across all land. Requires
+				the project's country to be set.
+			</p>
+		</div>
+	{:else if mode === 'upload'}
+		<div class="space-y-1.5">
+			<Label>Population raster (GeoTIFF)</Label>
+			<FileUploadField
+				kind="population_raster"
+				initialFilename={uploadedName}
+				initialSize={uploadedSize}
+				onuploaded={onUploaded}
+			/>
+			<p class="text-muted-foreground text-xs">
+				Upload a GeoTIFF population grid (e.g. a GHS-POP crop covering your region). Each pixel
+				becomes a grid cell carrying its population count, which feeds the density and
+				population-access indicators.
+			</p>
+		</div>
+	{/if}
 </div>
