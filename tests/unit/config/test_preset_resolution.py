@@ -112,4 +112,5 @@ def test_preset_loader_mismatch_rejected() -> None:
 @pytest.mark.unit
 def test_preset_registry_filterable_by_loader() -> None:
     pop = preset_registry.list(loader="raster_grid_loader")
-    assert [p.id for p in pop] == ["ghs_pop_2023a"]
+    # ``list`` sorts by id; both bundled population presets target raster_grid.
+    assert [p.id for p in pop] == ["ghs_pop_2023a", "worldpop_r2025a"]

@@ -475,7 +475,16 @@ def validate_static_apply_config(
             "for reproducible boundary resolution. Use ROI/place lookup for "
             "exploration, then save the resolved OSM identity in project config."
         )
-    pop_params = dict(project_config.sources.population.params)
+    # Resolve the population SourceSelection so a preset's ``default_params``
+    # (e.g. a ``worldpop_r2025a`` preset carrying ``fetch``) is merged in — the
+    # apply path otherwise reads the RAW config params and a preset-only source
+    # would arrive empty. ``preset=None`` is a no-op (upload/custom sources
+    # unchanged); the merge is shallow, so a ``fetch`` value must be complete.
+    from ghsci.catalog.resolution import resolve_source_selection
+
+    pop_params = dict(
+        resolve_source_selection(project_config.sources.population).params
+    )
     # UI-only provenance (the original upload filename / size) rides in
     # ``params`` so the Population upload field can re-show the file after a
     # reload; strip it before the raster loader (``RasterGridLoaderParams`` is
@@ -484,12 +493,27 @@ def validate_static_apply_config(
     # provenance still lives in the snapshot's ``config_json``.
     for _ui_only in ("original_filename", "size_bytes"):
         pop_params.pop(_ui_only, None)
-    if "source_path" not in pop_params:
+    if "source_path" not in pop_params and "fetch" not in pop_params:
         raise UnresolvableConfigError(
             "No population raster has been provided. Upload a population "
-            "GeoTIFF in the Population section (or set "
-            "sources.population.params.source_path to a server-side raster) "
+            "GeoTIFF in the Population section, choose a dataset to auto-"
+            "download (GHSL / WorldPop), or set "
+            "sources.population.params.source_path to a server-side raster, "
             "before applying."
+        )
+    # WorldPop auto-fetch selects a per-country raster, so it needs the project
+    # country (ISO 3166-1 alpha-2). Fail loud at config time rather than at the
+    # loader's runtime fetch.
+    _pop_fetch = pop_params.get("fetch")
+    if (
+        isinstance(_pop_fetch, dict)
+        and _pop_fetch.get("provider") == "worldpop"
+        and project_config.country is None
+    ):
+        raise UnresolvableConfigError(
+            "WorldPop population auto-fetch requires the project country to be "
+            "set (it selects the per-country raster). Set project.country, or "
+            "choose GHSL, or upload a raster."
         )
     # OSM is mandatory (ProjectSources.osm is required) — always present.
     osm_params: dict[str, Any] = dict(project_config.sources.osm.params)
@@ -517,14 +541,17 @@ def validate_static_apply_config(
                 "uploads_dir is set but staging_dir is not — cannot "
                 "stage source_path safely."
             )
-        staged_pop, pop_sha256 = stage_source_file(
-            pop_params["source_path"],
-            uploads_dir=uploads_dir,
-            staging_dir=staging_dir,
-            max_size_bytes=uploads_max_size_bytes,
-        )
-        pop_params["source_path"] = staged_pop
-        staged_paths.append(staged_pop)
+        # Only an uploaded raster has a local file to sandbox. A ``fetch``
+        # source has no source_path here — the loader downloads it at run time.
+        if "source_path" in pop_params:
+            staged_pop, pop_sha256 = stage_source_file(
+                pop_params["source_path"],
+                uploads_dir=uploads_dir,
+                staging_dir=staging_dir,
+                max_size_bytes=uploads_max_size_bytes,
+            )
+            pop_params["source_path"] = staged_pop
+            staged_paths.append(staged_pop)
 
         # Stage the OSM PBF too if Mode A is in use. Mode B (auto-
         # fetch via aoi_bbox) doesn't have a local file to sandbox.
@@ -934,6 +961,7 @@ def resolve_apply_args(
     canonical_pop_params: dict[str, Any] | None = None,
     canonical_osm_params: dict[str, Any] | None = None,
     canonical_region_params: dict[str, Any] | None = None,
+    population_cache_dir: Any | None = None,
 ) -> ResolvedApplyArgs:
     """Map a project config to orchestrator arguments.
 
@@ -1032,9 +1060,15 @@ def resolve_apply_args(
     # No separate grid source needed: the raster IS the grid.
     # Catalog category remains "population"; the loader DAG routes it
     # via spec.integration_role="raster_grid".
+    _pop_fetch = pop_params.get("fetch")
+    _pop_provider = "GHS-POP"
+    if isinstance(_pop_fetch, dict):
+        _pop_provider = {"worldpop": "WorldPop", "ghsl": "GHS-POP"}.get(
+            str(_pop_fetch.get("provider")), "GHS-POP"
+        )
     raster_grid_src = project_backend.source_catalog.register_or_get_source(
         slot_name="population",
-        provider="GHS-POP",
+        provider=_pop_provider,
         storage_type="raster",
         integration_role="population",
         loader=project_config.sources.population.loader,
@@ -1079,8 +1113,23 @@ def resolve_apply_args(
         "feature_type_id": str(grid_ftype.id),
         "attribute_key": "population_total",
         "unit": "people",
-        **pop_params,  # source_path + any operator overrides
+        **pop_params,  # source_path OR fetch + any operator overrides
     }
+
+    # Mode B (auto-fetch): resolve the fetch spec's runtime inputs so
+    # ``RasterGridLoader.resolve_runtime_params`` can download at loader time —
+    # the year (from the project target_year), the cache dir, and the country
+    # (WorldPop per-country selection). ``fetch`` is a plain dict here; the
+    # loader coerces it to ``PopulationFetchSpec``.
+    if isinstance(raster_grid_params.get("fetch"), dict):
+        fetch_spec = dict(raster_grid_params["fetch"])
+        if fetch_spec.get("year") is None:
+            fetch_spec["year"] = project_config.target_year
+        raster_grid_params["fetch"] = fetch_spec
+        if population_cache_dir is not None:
+            raster_grid_params["fetch_cache_dir"] = str(population_cache_dir)
+        if project_config.country is not None:
+            raster_grid_params["fetch_country_alpha2"] = project_config.country.code
 
     # Build RegionLoaderParams-shaped dict from the project config's region
     # definition (the project AOI). Each kind maps to a same-named source field

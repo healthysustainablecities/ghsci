@@ -12,7 +12,7 @@ produces_relationship_kinds: [spatial_containment]
 produces_observation_keys: []
 parameters_model: RasterGridLoaderParams
 parameters_fields:
-  [attribute_key, band, feature_type_id, grid_crs, grid_method, grid_size_m, min_intersection_pct, min_value_threshold, nodata, pixel_inclusion, region_record_ref, resampling_method, round_value, source_path, unit, validate_as_cog]
+  [attribute_key, band, feature_type_id, fetch, fetch_cache_dir, fetch_country_alpha2, grid_crs, grid_method, grid_size_m, min_intersection_pct, min_value_threshold, nodata, pixel_inclusion, region_record_ref, resampling_method, round_value, source_path, unit, validate_as_cog]
 expectation_set: RasterGridExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships, suite_failure_threshold]
@@ -47,7 +47,10 @@ not build synthetic grids unrelated to a raster (that is `GridLoader`).
 
 | Field | Type | Default | Required when | Semantics |
 | ----- | ---- | ------- | ------------- | --------- |
-| `source_path` | `str` | — | always | Path to the GeoTIFF (or any rasterio-readable raster). Single file only — multi-tile mosaicking is out of scope. |
+| `source_path` | `str \| None` | `None` | `source_path` **or** `fetch` | Path to the GeoTIFF (or any rasterio-readable raster). Single file only — multi-tile mosaicking is out of scope. Leave unset and use `fetch` to auto-download (Mode B). |
+| `fetch` | `PopulationFetchSpec \| None` | `None` | when no `source_path` | Population auto-fetch intent (Mode B): `provider` (`worldpop`/`ghsl`), `year` (resolver-injected from `target_year`), `variant` (`constrained`/`unconstrained`, WorldPop), `force_refetch`, `timeout_s`. `resolve_runtime_params` downloads the AOI raster and injects `source_path`. |
+| `fetch_cache_dir` | `str \| None` | `None` | when `fetch` set | Resolver-injected cache dir (`DeploymentConfig.cache.dir / population`) for downloaded rasters. |
+| `fetch_country_alpha2` | `str \| None` | `None` | — | Resolver-injected project ISO 3166-1 alpha-2 country code; WorldPop selects its per-country raster by this. |
 | `feature_type_id` | `str` | — | always | The pre-registered `feature_type.id` for `grid_cell`. |
 | `region_record_ref` | `str` | `project_region` | — | `source_record_ref` of the upstream region feature whose polygon clips the raster. |
 | `band` | `int` | `1` | — | 1-indexed raster band carrying the value to attribute. |
@@ -64,13 +67,29 @@ not build synthetic grids unrelated to a raster (that is `GridLoader`).
 | `resampling_method` | `Literal["nearest","average","bilinear","cubic","sum","med","mode"]` | `nearest` | — | `rasterio.warp.Resampling` algorithm used only when `grid_method="raster_pixels_in_target_crs"` reprojects the raster. `average` is closest to legacy for population; `nearest` kept as default for backward-compat. |
 | `validate_as_cog` | `bool` | `True` | — | Validate the source is a well-formed Cloud-Optimized GeoTIFF (rio-cogeo `cog_validate`) before reading. Set `False` for casual/dev workflows with non-COG fixtures. |
 
-The `_validate_band_and_threshold` model validator enforces `band >= 1`,
+The `_validate_source_or_fetch` model validator requires at least one of
+`source_path` / `fetch` (post-fetch both are set, so it is "at least one",
+not "exactly one"). The `_validate_band_and_threshold` model validator
+enforces `band >= 1`,
 `min_intersection_pct` in `[0.0, 1.0]`, that `min_intersection_pct` is
 not combined with `pixel_inclusion="centroid"`, that `metric_regular`
 supplies a positive `grid_size_m` and a `grid_crs`, and that
 `raster_pixels_in_target_crs` supplies a `grid_crs`.
 
 ## 4. Behavior
+
+**Mode A (upload) / Mode B (auto-fetch).** When `source_path` is set the loader
+reads that local file (Mode A). When only `fetch` is set, the
+`resolve_runtime_params` hook (run by the loader runner after the `region`
+upstream resolves and before `source_fingerprint`) derives the AOI bbox from the
+**unbuffered** analysis region, downloads the population raster for that AOI via
+`_population_fetch.fetch_population_raster` into the fetch cache, and injects the
+local clipped path into `source_path` (forcing `validate_as_cog=False`). The rest
+of the pipeline — fingerprint (hashes the now-local clip), COG check, `derive` —
+is identical to Mode A. WorldPop downloads the whole per-country GeoTIFF once
+(the server ignores HTTP Range requests) and windows the AOI locally; both the
+country file and the AOI clip are content-addressed in the cache so re-applies
+and sibling projects don't re-download.
 
 The single `derive` step:
 
