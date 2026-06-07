@@ -179,6 +179,15 @@ class DuckdbRunRepository:
         ).fetchall()
         return [_row_from_tuple(r) for r in rows]
 
+    def latest_succeeded(self, project_id: ProjectId) -> RunRow | None:
+        row = self._con.execute(
+            f"SELECT {_COLUMNS} FROM runs WHERE project_id = ? "
+            "AND status IN ('succeeded', 'partial_success') "
+            "ORDER BY created_at DESC LIMIT 1",
+            [project_id],
+        ).fetchone()
+        return _row_from_tuple(row) if row else None
+
     def reconcile_orphaned(self) -> int:
         cur = self._con.execute(
             "UPDATE runs SET status = 'failed', completed_at = ?, "

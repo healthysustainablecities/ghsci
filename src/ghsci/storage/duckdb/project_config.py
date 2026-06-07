@@ -268,13 +268,10 @@ class DuckdbProjectConfigRepository:
         # resolved authoritatively at apply. (Immutability after the first
         # snapshot is enforced in routes/projects.py apply Phase 2a.)
         new_codename = codename
-        if codename != existing.codename:
-            clash = self._con.execute(
-                "SELECT 1 FROM projects WHERE codename = ? AND id <> ?",
-                [codename, str(project_id)],
-            ).fetchone()
-            if clash is not None:
-                new_codename = existing.codename
+        if codename != existing.codename and self._codename_taken_by_other(
+            codename, project_id
+        ):
+            new_codename = existing.codename
         self._con.execute(
             "UPDATE projects SET codename = ?, name = ?, draft_config_json = ? "
             "WHERE id = ?",

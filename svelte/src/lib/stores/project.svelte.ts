@@ -373,12 +373,6 @@ export class ProjectStore {
 		}
 	}
 
-	/** Internal: drop a remembered project that no longer exists on the backend
-	 *  (e.g. the DB was reset). Same cleanup as `close()`. */
-	private forget(): void {
-		this.close();
-	}
-
 	/** Open an existing project (from the selector) and resume it on reload.
 	 *  `identity` (name/codename, known from the project list) lets us repair a
 	 *  project that exists but has no draft yet — e.g. one created before drafts
@@ -386,7 +380,6 @@ export class ProjectStore {
 	async open(id: string, identity?: { name: string; codename: string }): Promise<void> {
 		this.cancelSave();
 		this.id = id;
-		this.writePointer(id);
 		// Suppress autosave for the whole fetch+apply window (see `hydrating`): the
 		// `this.id = id` write above schedules the autosave effect, which would
 		// otherwise run during the await and could queue a save of the OUTGOING
@@ -396,28 +389,23 @@ export class ProjectStore {
 			const { data, error, response } = await api.GET('/api/v1/projects/{project_id}/draft', {
 				params: { path: { project_id: id } }
 			});
-
 			if (data && !error) {
-				this.config = { ...defaultConfig(), ...(data as Partial<ProjectConfig>) };
-				this.lastSavedJson = JSON.stringify(this.config);
-				this.writeCache(this.lastSavedJson);
+				this.applyDraft(data as Partial<ProjectConfig>);
+				this.writePointer(id);
 				this.syncStatus = 'synced';
 				return;
 			}
-
 			if (response?.status === 404) {
-				// The project exists (it's in the list) but has no draft. Prefer its
-				// latest SNAPSHOT — the real, last-applied config — so a project created
-				// via apply/API (snapshot but no draft, e.g. the bundled Las Palmas) opens
-				// with its actual region/sources rather than a blank form. Only when there
-				// is no snapshot either do we seed a blank draft from identity + defaults.
-				// Either way we persist a draft, so it loads normally (and survives reload).
-				const fromSnapshot = await this.seedFromLatestSnapshot(id);
-				await this.adoptAndSave(fromSnapshot ?? { ...defaultConfig(), ...(identity ?? {}) });
+				// Project exists but has no draft → adopt its latest snapshot (the real
+				// last-applied config, e.g. the bundled Las Palmas), else seed a blank
+				// draft from identity + defaults. Either path persists a draft + the
+				// resume pointer (via adoptAndSave), so it reloads normally.
+				await this.adoptFromSnapshotOr(id, { ...defaultConfig(), ...(identity ?? {}) });
 				return;
 			}
-
-			// Transient error (network/backend down) → show defaults; don't persist.
+			// Transient error (network/backend down): show defaults but DON'T strand a
+			// resume pointer — a half-open project with no local draft would re-404 on
+			// reload and could be force-forgotten. The user reopens from the selector.
 			this.config = defaultConfig();
 			this.lastSavedJson = JSON.stringify(this.config);
 			this.syncStatus = 'synced';
@@ -482,23 +470,14 @@ export class ProjectStore {
 				params: { path: { project_id: this.id } }
 			});
 			if (response?.status === 404) {
-				// No draft. Before dropping the project, try its latest snapshot — a
-				// project created via apply/API has a snapshot but no draft, and on a
-				// resume (pointer hydrate) we must not forget it. Adopt the snapshot
-				// config (persists a draft) so the project stays open across reloads.
-				const fromSnapshot = await this.seedFromLatestSnapshot(this.id);
-				if (fromSnapshot) {
-					await this.adoptAndSave(fromSnapshot);
-					return;
-				}
-				this.forget();
+				// No draft. Try the latest snapshot (a project applied via API has a
+				// snapshot but no draft — don't forget it on resume); only when there's
+				// neither do we drop the dangling pointer and return to the selector.
+				if (!(await this.adoptFromSnapshotOr(this.id, null))) this.close();
 				return;
 			}
-			if (error || !data) return;
-			const merged = { ...defaultConfig(), ...(data as Partial<ProjectConfig>) };
-			this.lastSavedJson = JSON.stringify(merged);
-			this.config = merged;
-			this.writeCache(this.lastSavedJson);
+			if (error || !data) return; // transient → keep cache/defaults
+			this.applyDraft(data as Partial<ProjectConfig>);
 		} finally {
 			this.hydrating = false;
 		}
@@ -529,6 +508,28 @@ export class ProjectStore {
 			console.error('Failed to parse snapshot config_json:', e);
 			return null;
 		}
+	}
+
+	/** Merge a fetched draft over defaults and make it the current document +
+	 *  offline cache. The shared success-path of open()/hydrate(); does NOT touch
+	 *  the resume pointer or syncStatus — those differ between the two callers. */
+	private applyDraft(data: Partial<ProjectConfig>): void {
+		const merged = { ...defaultConfig(), ...data };
+		this.config = merged;
+		this.lastSavedJson = JSON.stringify(merged);
+		this.writeCache(this.lastSavedJson);
+	}
+
+	/** No draft → adopt the project's latest SNAPSHOT (its real last-applied
+	 *  config) and persist it as a draft; fall back to `fallback` when there is no
+	 *  snapshot. Returns false when both are absent (nothing adopted). Shared by
+	 *  the 404 paths: open() passes identity defaults; hydrate() passes null and
+	 *  closes the phantom project when this returns false. */
+	private async adoptFromSnapshotOr(id: string, fallback: ProjectConfig | null): Promise<boolean> {
+		const config = (await this.seedFromLatestSnapshot(id)) ?? fallback;
+		if (config === null) return false;
+		await this.adoptAndSave(config);
+		return true;
 	}
 
 	/** Seed `this.config` from a known-good config and persist it immediately —

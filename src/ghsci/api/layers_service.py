@@ -9,7 +9,7 @@ FeatureCollection shaping.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -47,18 +47,44 @@ class LayerManifestEntry(BaseModel):
     tile_url_template: str | None = None
 
 
+DataState = Literal["building", "empty", "incomplete", "stale", "fresh", "failed"]
+
+
+class LastRun(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    status: str
+    error: str | None = None
+
+
 class LayersManifestResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     project_id: str
     scenario_id: str | None = None
     version: str | None = None
+    """The ``config_hash`` of the config that produced the live data (the latest
+    succeeded/partial run's snapshot). Doubles as the map's cache key — it changes
+    whenever the data is rebuilt from a different config."""
     has_data: bool
     layers: list[LayerManifestEntry]
     pipeline_running: bool = False
     """True while an apply is in flight for this project: the worker owns the
     project DB exclusively, so the API can't read layers. The Explore UI shows a
     "pipeline running" state and polls until it clears (then layers appear)."""
+    data_state: DataState = "fresh"
+    """Map-freshness verdict, computed server-side; the client renders it and
+    auto-builds only on ``empty``/``stale``:
+    - ``building`` — an apply is in flight;
+    - ``empty`` — config is apply-ready but nothing is built yet;
+    - ``incomplete`` — the draft config can't be applied (missing/invalid fields);
+    - ``stale`` — built data exists but the config changed since it was built;
+    - ``fresh`` — built data reflects the current config;
+    - ``failed`` — the most recent apply of the current config failed."""
+    last_run: LastRun | None = None
+    """The in-flight run while ``building``; otherwise the most recent run —
+    powers the failed-state error text and the building-step display."""
 
 
 class LayerFeatureCollection(BaseModel):
@@ -89,6 +115,8 @@ def build_layers_manifest(
     project_id: ProjectId,
     scenario_id: ScenarioId | None = None,
     version: str | None = None,
+    data_state: DataState = "fresh",
+    last_run: LastRun | None = None,
 ) -> LayersManifestResponse:
     """Join current feature counts with the layer registry into a manifest.
 
@@ -145,6 +173,8 @@ def build_layers_manifest(
         version=version,
         has_data=has_data,
         layers=layers,
+        data_state=data_state,
+        last_run=last_run,
     )
 
 
@@ -169,6 +199,8 @@ def feature_collection(rows: list[Any], *, cap: int) -> LayerFeatureCollection:
 
 __all__ = [
     "DEFAULT_FEATURE_CAP",
+    "DataState",
+    "LastRun",
     "LayerFeatureCollection",
     "LayerManifestEntry",
     "LayersManifestResponse",
