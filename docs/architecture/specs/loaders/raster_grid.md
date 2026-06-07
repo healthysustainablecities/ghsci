@@ -149,6 +149,17 @@ a `band` out of range for the actual raster; region bounds that do not
 intersect the raster window; or the named `region_record_ref` not found
 in the upstream `region` loader's results.
 
+**Mode B (fetch)** error conditions: the model validator rejects params with
+neither `source_path` nor `fetch`; `resolve_runtime_params` raises `ValueError`
+when `fetch` is set but `fetch_cache_dir` was not injected, or the region
+upstream / AOI bbox cannot be resolved; `fetch_population_raster` raises
+`ValueError` for a WorldPop fetch without a country code, a WorldPop AOI that
+doesn't overlap the country raster, or a GHSL AOI with no land tiles (all
+ocean), and `RuntimeError` on a non-404 HTTP error. The resolver additionally
+rejects a WorldPop fetch at apply-config time when `project.country` is unset.
+In fetch mode `source_fingerprint` hashes the downloaded local clip (which
+`resolve_runtime_params` has already injected into `source_path`).
+
 ## 7. Legacy parity
 
 `grid_method` is the legacy-parity dial. `raster_pixels` is the modern v2

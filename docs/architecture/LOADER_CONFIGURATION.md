@@ -111,7 +111,8 @@ Modern raster-vector pattern: cells = pixels. No artificial grid construction, n
 
 | Knob | Type | Default | Modern recipe | Legacy GHS-POP recipe |
 |---|---|---|---|---|
-| `source_path` | str | required | path to GeoTIFF | path to GHS-POP GeoTIFF |
+| `source_path` | str \| None | `None` (or `fetch`) | path to GeoTIFF | path to GHS-POP GeoTIFF |
+| `fetch` | PopulationFetchSpec \| None | `None` | — (set `source_path`) | auto-download (see "Population source modes") |
 | `feature_type_id` | str | required | grid_cell type id | same |
 | `region_record_ref` | str | `"project_region"` | `"project_region"` | `"project_region"` |
 | `band` | int | `1` | `1` | `1` |
@@ -122,6 +123,29 @@ Modern raster-vector pattern: cells = pixels. No artificial grid construction, n
 | `min_intersection_pct` | float \| None | `None` | typically `None` or `0.5` | not applicable in centroid mode |
 | `min_value_threshold` | float \| None | `None` | `None` | `1.0` (legacy `pop_min_threshold`) |
 | `round_value` | bool | `False` | `False` | `True` (legacy `pop_est = round(pixel)`) |
+
+### Population source modes (upload vs auto-fetch)
+
+For the **population** slot, the raster can be supplied three ways (mirrors OSM's
+Mode A / Mode B). Set exactly one of `source_path` / `fetch`; the model validator
+requires at least one.
+
+| Mode | `sources.population` | What happens at apply |
+|---|---|---|
+| **Upload** | `preset: ghs_pop_2023a`, `params.source_path: <GeoTIFF>` | Reads the uploaded/server-side raster (current behaviour). |
+| **WorldPop** | `preset: worldpop_r2025a`, `params.fetch: {provider: worldpop, variant: constrained\|unconstrained}` | Downloads the per-country 100 m GeoTIFF and windows the AOI. Constrained = R2025A (2015–2030); unconstrained = 2000–2020. Needs `project.country`. |
+| **GHSL** | `preset: ghsl_ghs_pop_r2023a`, `params.fetch: {provider: ghsl}` | Downloads the covering GHSL 3 arc-second (~90 m) 10°×10° tile(s), mosaics + clips. Year snaps to the nearest GHSL epoch. Global, no country. |
+
+Mechanics (Mode B): `RasterGridLoader.resolve_runtime_params` derives the AOI bbox
+from the resolved (unbuffered) region, downloads via
+`ghsci.loaders.builtins._population_fetch.fetch_population_raster` into the
+content-addressed cache (`DeploymentConfig.cache.dir / population`, threaded as
+`fetch_cache_dir`), and injects the local clip into `source_path` — so the rest of
+the pipeline is identical to the upload path. The resolver injects `year` (from
+`target_year`), `fetch_cache_dir`, and `fetch_country_alpha2`. WorldPop's server
+ignores HTTP Range requests, so the whole country file (~90 MB) is downloaded once
+and windowed locally; GHSL tiles are ~6 MB each. Both are cached and shared across
+re-applies and sibling projects. See `specs/loaders/raster_grid.md` §4.
 
 ### Output
 
@@ -137,7 +161,7 @@ For each pixel that survives the filters, the loader emits:
 | "I have a raster, I want each pixel as a feature with its value" | **RasterGridLoader** (default population pipeline) |
 | "I have a raster, I want one region-level total (zonal stats into existing polygons)" | a future `RasterZonalLoader` (deferred — not currently needed) |
 | "I want a synthetic grid (admin grid, sample-point bins) NOT derived from a raster" | `GridLoader` |
-| "I have a multi-tile GHS-POP distribution that needs mosaicking before reading" | a future utility that builds a single COG from tiles, then RasterGridLoader |
+| "I want population auto-downloaded for my region (WorldPop / GHSL)" | **RasterGridLoader** with a `fetch` spec — see "Population source modes" (GHSL fetch mosaics multi-tile distributions automatically) |
 
 ### Las Palmas measured behaviour (M10.6.4)
 

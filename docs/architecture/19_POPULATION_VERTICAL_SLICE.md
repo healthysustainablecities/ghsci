@@ -38,8 +38,8 @@ Population config remains in `config.yaml` as project intent.
 
 Supported source intent:
 
-- GHS-POP service source: provider `GHS-POP`, storage type `raster`.
-- Custom GeoTIFF source: provider `user`, storage type `raster`.
+- Uploaded / server-side GeoTIFF source (provider `GHS-POP` via the `ghs_pop_2023a` preset, or a custom `user` raster), storage type `raster`.
+- **Auto-fetch service sources (implemented):** `worldpop_r2025a` (provider `WorldPop`) and `ghsl_ghs_pop_r2023a` (provider `GHS-POP`, 3 arc-second) — the raster is downloaded for the AOI at apply via `RasterGridLoader`'s `fetch` spec (Mode B). Both are WGS84 (EPSG:4326), so no Mollweide reprojection is involved. See `specs/loaders/raster_grid.md` §4 and `LOADER_CONFIGURATION.md` "Population source modes".
 
 The loaded canonical source state must be persisted in `catalog.data_source`.
 
