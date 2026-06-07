@@ -39,6 +39,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from pyproj import Geod
 
 from ghsci.loaders.builtins._feature_ids import feature_id_for
+from ghsci.loaders.builtins._population_fetch import PopulationFetchSpec
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
 from ghsci.loaders.types import (
@@ -75,10 +76,30 @@ class RasterGridLoaderParams(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    source_path: str
+    source_path: str | None = None
     """Path to the GeoTIFF (or any rasterio-readable raster). Single
     file only — multi-tile mosaicking is out of scope (deferred
-    follow-up: a utility that produces a mosaicked COG)."""
+    follow-up: a utility that produces a mosaicked COG).
+
+    Optional: leave unset and provide ``fetch`` to auto-download the
+    population raster for the AOI (Mode B). ``resolve_runtime_params``
+    injects the downloaded local path into ``source_path`` before the
+    rest of the pipeline runs."""
+
+    fetch: PopulationFetchSpec | None = None
+    """Population auto-fetch intent (Mode B). Mutually exclusive with an
+    uploaded ``source_path`` at config time; the loader resolves it to a
+    local clipped GeoTIFF at run time. Population-specific (GHSL /
+    WorldPop) — generic raster uses just set ``source_path``."""
+
+    fetch_cache_dir: str | None = None
+    """Resolver-injected: directory for cached fetched rasters
+    (``DeploymentConfig.cache.dir / 'population'``). Required when
+    ``fetch`` is set."""
+
+    fetch_country_alpha2: str | None = None
+    """Resolver-injected: project ISO 3166-1 alpha-2 country code, used to
+    select WorldPop's per-country raster."""
 
     feature_type_id: str
     """Pre-registered ``feature_type.id`` for ``grid_cell``."""
@@ -264,6 +285,19 @@ class RasterGridLoaderParams(BaseModel):
     profiles)."""
 
     @model_validator(mode="after")
+    def _validate_source_or_fetch(self) -> RasterGridLoaderParams:
+        # At least one source must be present. (Post-fetch BOTH are set — the
+        # hook injects source_path while fetch stays — so this is "at least
+        # one", not "exactly one".)
+        if self.source_path is None and self.fetch is None:
+            raise ValueError(
+                "RasterGridLoader requires either 'source_path' (an uploaded / "
+                "server-side raster) or 'fetch' (auto-download spec); neither "
+                "was provided."
+            )
+        return self
+
+    @model_validator(mode="after")
     def _validate_band_and_threshold(self) -> RasterGridLoaderParams:
         if self.band < 1:
             raise ValueError(f"band must be >= 1; got {self.band!r}")
@@ -333,6 +367,67 @@ class RasterGridLoader:
     native pattern: cells ARE pixels."""
 
     @classmethod
+    def resolve_runtime_params(
+        cls, params: dict[str, Any], upstreams: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Mode B: when no ``source_path`` is configured but a ``fetch`` spec
+        is, download the population raster for the resolved region's AOI into
+        the fetch cache and inject ``source_path`` — so fingerprint, COG check
+        and ``derive`` then run exactly as for an uploaded file.
+
+        No-op when ``source_path`` is already set (Mode A / upload). Runs after
+        the region upstream resolves and before ``source_fingerprint``,
+        mirroring OsmLoader's ``aoi_bbox`` injection. Fetched files are plain
+        clipped GeoTIFFs, so COG validation is disabled for them.
+        """
+        if params.get("source_path"):
+            return params
+        fetch = params.get("fetch")
+        if not fetch:
+            # Neither source nor fetch: the param validator already rejected
+            # this at apply time — defend in depth, let the empty-source path
+            # raise its own clear error downstream.
+            return params
+
+        from pathlib import Path
+
+        from ghsci.loaders.builtins._population_fetch import (
+            PopulationFetchSpec,
+            fetch_population_raster,
+        )
+        from ghsci.loaders.builtins._region_geometry import region_aoi_bbox
+
+        cache_dir = params.get("fetch_cache_dir")
+        if not cache_dir:
+            raise ValueError(
+                "RasterGridLoader fetch requires 'fetch_cache_dir' (injected by "
+                "the resolver from DeploymentConfig.cache.dir); none provided."
+            )
+        region = upstreams.get("region")
+        if region is None:
+            raise ValueError(
+                "RasterGridLoader population fetch requires the region upstream "
+                "to resolve the AOI bbox; none provided."
+            )
+        # Population uses the unbuffered analysis region (matching the region
+        # the grid is vectorized against), not the buffered acquisition region.
+        bbox = region_aoi_bbox(region, prefer_buffered=False)
+        if bbox is None:
+            raise ValueError(
+                "RasterGridLoader population fetch could not derive an AOI bbox "
+                "from the resolved region."
+            )
+        spec = PopulationFetchSpec.model_validate(fetch)
+        local_path = fetch_population_raster(
+            spec, bbox, params.get("fetch_country_alpha2"), Path(cache_dir)
+        )
+        return {
+            **params,
+            "source_path": str(local_path),
+            "validate_as_cog": False,
+        }
+
+    @classmethod
     def source_fingerprint(cls, params: dict[str, Any]) -> str:
         """SHA-256 fingerprint of the raster bytes — extends the
         ingestion idempotency key with content identity so that
@@ -355,15 +450,19 @@ class RasterGridLoader:
 
         from ghsci.loaders._fingerprint import stream_file_into
 
-        try:
-            source_path = params["source_path"]
-        except KeyError as exc:
+        source_path = params.get("source_path")
+        if not source_path:
+            # For a ``fetch`` source, ``resolve_runtime_params`` injects
+            # ``source_path`` before this runs; reaching here with no path means
+            # the hook didn't run (a wiring bug). Fail loud rather than fall back
+            # to a params-only idempotency key.
             raise KeyError(
-                "RasterGridLoader.source_fingerprint: params missing "
-                "'source_path'; the runner requires a content fingerprint "
-                "for every external loader to gate ingestion-run reuse "
-                "safely."
-            ) from exc
+                "RasterGridLoader.source_fingerprint: no 'source_path' in params "
+                "— for a fetch source, resolve_runtime_params must run first to "
+                "download + inject the local path; for an upload, source_path is "
+                "required. The runner needs a content fingerprint to gate "
+                "ingestion-run reuse safely."
+            )
         src = _Path(source_path)
         if not src.exists():
             raise FileNotFoundError(

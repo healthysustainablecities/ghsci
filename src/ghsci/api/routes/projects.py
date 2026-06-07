@@ -378,6 +378,13 @@ async def apply(
         else:
             # No deployment (MemoryBackend / tests) ⇒ no uploads_dir ⇒ no staging.
             staging_dir = None
+        # Cache dir for auto-fetched population rasters (GHSL / WorldPop). Shared
+        # across projects so the (large) per-country/tile download happens once.
+        population_cache_dir = (
+            Path(deployment.storage.data_dir) / "cache" / "population"
+            if deployment is not None
+            else Path("data") / "cache" / "population"
+        )
         static_apply = validate_static_apply_config(
             config,
             uploads_dir=uploads_dir,
@@ -592,6 +599,7 @@ async def apply(
                     canonical_pop_params=canonical_pop_params,
                     canonical_osm_params=canonical_osm_params,
                     canonical_region_params=canonical_region_params,
+                    population_cache_dir=population_cache_dir,
                 )
             except Exception as exc:
                 _fail_run_and_cleanup("phase5_setup", exc)

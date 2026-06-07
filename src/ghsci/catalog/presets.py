@@ -92,6 +92,33 @@ for _preset in (
         ),
     ),
     DatasetPreset(
+        id="worldpop_r2025a",
+        loader="raster_grid_loader",
+        # Auto-fetch the population raster for the project AOI (Mode B). The
+        # ``fetch`` default is COMPLETE (provider + variant) because preset/user
+        # params shallow-merge. The resolver injects ``year`` (from target_year);
+        # the loader downloads the per-country raster + windows the AOI at run
+        # time. Constrained R2025A (2015-2030, 100 m); unconstrained falls back
+        # to the 2000-2020 product (R2025A has no unconstrained 100 m).
+        default_params={"fetch": {"provider": "worldpop", "variant": "constrained"}},
+        metadata=DatasetMetadata(
+            title="WorldPop Global Population (R2025A, 100 m)",
+            short_name="WorldPop",
+            citations=[
+                "WorldPop (www.worldpop.org). Global High Resolution Population "
+                "Denominators Project. https://dx.doi.org/10.5258/SOTON/WP00803",
+            ],
+            attribution="© WorldPop, University of Southampton",
+            license="CC-BY-4.0",
+            coverage_temporal=DateRange.model_validate(
+                {"from": date(2000, 1, 1), "to": date(2030, 12, 31)}
+            ),
+            coverage_spatial="Global (per-country)",
+            upstream_version="WorldPop-R2025A",
+            update_frequency="irregular",
+        ),
+    ),
+    DatasetPreset(
         id="osm_geofabrik_planet_latest",
         loader="osm_loader",
         default_params={"source": "geofabrik", "extract": "planet"},
