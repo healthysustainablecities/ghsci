@@ -40,6 +40,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci.loaders.builtins._region_geometry import region_aoi_bbox
 from ghsci.loaders.crs import crs_equals
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
@@ -292,41 +293,12 @@ class OsmLoader:
         region = upstreams.get("region")
         if region is None:
             return params
-        bbox = cls._region_aoi_bbox(region)
+        # Acquisition loader: prefer the buffered region so the fetched/clipped
+        # OSM covers the buffered network and edges aren't truncated.
+        bbox = region_aoi_bbox(region, prefer_buffered=True)
         if bbox is None:
             return params
         return {**params, "aoi_bbox": bbox}
-
-    @staticmethod
-    def _region_aoi_bbox(
-        region_result: Any,
-    ) -> tuple[float, float, float, float] | None:
-        """``(min_lon, min_lat, max_lon, max_lat)`` of the resolved region.
-
-        Prefers the buffered acquisition region (emitted by RegionLoader
-        only when a buffer is configured) so the fetched/clipped OSM
-        covers the buffered network and edges aren't truncated; falls back
-        to the unbuffered analysis region. RegionLoader stores geometry in
-        EPSG:4326 (the v1 invariant), so the bounds are already lon/lat —
-        exactly what QuackOSM's extract resolver and ``geometry_filter``
-        expect."""
-        import shapely.wkb
-
-        from ghsci.loaders.builtins.region import (
-            REGION_BUFFERED_SOURCE_RECORD_REF,
-            REGION_SOURCE_RECORD_REF,
-        )
-
-        features = list(getattr(region_result.batch, "features", []) or [])
-        by_ref = {f.source_record_ref: f for f in features}
-        feat = by_ref.get(REGION_BUFFERED_SOURCE_RECORD_REF) or by_ref.get(
-            REGION_SOURCE_RECORD_REF
-        )
-        if feat is None:
-            return None
-        geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
-        minx, miny, maxx, maxy = geom.bounds
-        return (float(minx), float(miny), float(maxx), float(maxy))
 
     @classmethod
     def source_fingerprint(cls, params: dict[str, Any]) -> str:
