@@ -297,7 +297,7 @@ Uniform shape for every populated source slot.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `loader` | `str` | required | Loader name (e.g. `"RasterGridLoader"`, `"GtfsLoader"`). Must match a registered `@source_loader`. |
-| `preset` | `str \| None` | `None` | Catalog dataset preset ID (e.g. `"ghs_pop_2020_100m"`). When set, `params` and `metadata` are pre-filled from the preset and may be overridden field-by-field. When `None`, this is a **custom** selection. |
+| `preset` | `str \| None` | `None` | Catalog dataset preset ID (e.g. `"ghs_pop_2023a"`, `"worldpop_r2025a"`, `"ghsl_ghs_pop_r2023a"`). When set, `params` and `metadata` are pre-filled from the preset and may be overridden field-by-field. When `None`, this is a **custom** selection. |
 | `params` | `dict[str, Any]` | `{}` | Loader-specific parameters. Validated by the loader's `*LoaderParams` model at apply time. |
 | `metadata` | `DatasetMetadata \| None` | `None` | Citation, attribution, licence — see §3.3. **Required** for custom sources (no preset). |
 
@@ -469,14 +469,19 @@ Defines the **project's analysis region** as one feature row of type `region`.
 
 ### 5.2 `RasterGridLoaderParams`
 
-`src/ghsci/loaders/builtins/raster_grid.py:60-303`
+`src/ghsci/loaders/builtins/raster_grid.py`
 
 Vectorises a raster (typically population) into `grid_cell` features and emits
-one observation per cell.
+one observation per cell. The population raster is either uploaded (`source_path`)
+or auto-fetched for the AOI (`fetch`) — see `LOADER_CONFIGURATION.md` "Population
+source modes".
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `source_path` | `str` | required | Path to a rasterio-readable raster. Single file (no mosaicking). |
+| `source_path` | `str \| None` | `None` | Path to a rasterio-readable raster (single file). One of `source_path` / `fetch` is required. |
+| `fetch` | `PopulationFetchSpec \| None` | `None` | Auto-download spec: `provider` (`worldpop`/`ghsl`), `year` (resolver-injected from `target_year`), `variant` (`constrained`/`unconstrained`, WorldPop), `force_refetch`, `timeout_s`. `resolve_runtime_params` downloads the AOI raster and injects `source_path`. |
+| `fetch_cache_dir` | `str \| None` | `None` | Resolver-injected cache dir for fetched rasters (`DeploymentConfig.cache.dir / population`). |
+| `fetch_country_alpha2` | `str \| None` | `None` | Resolver-injected ISO 3166-1 alpha-2; WorldPop selects its per-country raster by this. |
 | `feature_type_id` | `str` | required | Pre-registered `feature_type.id` for `grid_cell`. |
 | `region_record_ref` | `str` | `"project_region"` | Upstream RegionLoader feature whose polygon clips the raster. |
 | `band` | `int` | `1` | 1-indexed band. |
@@ -739,8 +744,8 @@ timezone: "Atlantic/Canary"
 
 sources:
   population:
-    loader: "RasterGridLoader"
-    preset: "ghs_pop_2020_100m"
+    loader: "raster_grid_loader"
+    preset: "ghs_pop_2023a"
     params:
       attribute_key: "population_total"
       pixel_inclusion: "centroid"
