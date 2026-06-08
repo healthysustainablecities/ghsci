@@ -1,6 +1,7 @@
 """Smoke tests for the Las Palmas parity harness scaffolding.
 
-These tests verify the fixtures resolve the ghsci-example checkout
+These tests verify the fixtures resolve the legacy checkouts
+(global-indicators code + ghsci-example reference outputs)
 correctly, every required input + reference output exists, and
 the loaders produce DataFrames of the expected shape. They do
 NOT run any v2 compute — that's M10.6.4+.

@@ -3,7 +3,7 @@
 Per ``docs/architecture/M10_LEGACY_PARITY_PLAN.md``: legacy
 composite indicators reproduce the formulas used in the published
 GHSCI 25-city study (Liu et al. 2022 +
-``ghsci-example/global-indicators/process/configuration/templates/indicators.yml``).
+``global-indicators/process/configuration/templates/indicators.yml``).
 
 Three legacy slugs:
 
