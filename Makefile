@@ -6,7 +6,7 @@
 .PHONY: test-decorator test-unit test-contract test-integration test-e2e
 .PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-migrations test-parity
 .PHONY: lint type-check install-dev py shell
-.PHONY: dev run dump-openapi generate-api
+.PHONY: dev run stop dump-openapi generate-api
 
 # Run every Python tool through the project venv (DuckDB 1.5.2+). Bare
 # `pytest`/`ruff`/`mypy` may resolve to a different interpreter whose DuckDB
@@ -28,7 +28,7 @@ help:
 	@echo "  test-e2e         Tier 5 only — apply smoke / E2E"
 	@echo "  test-perf        performance / benchmark tests"
 	@echo "  test-parity      Las Palmas legacy-v0 parity (slow; needs"
-	@echo "                   /Users/rschifan/Desktop/projects/ghsci-example/)"
+	@echo "                   /Users/rschifan/Desktop/projects/global-indicators/)"
 	@echo ""
 	@echo "  lint             ruff + check formatting"
 	@echo "  type-check       mypy"
@@ -67,8 +67,9 @@ test-perf:
 test-perf-compare:
 	$(PY) -m pytest_benchmark compare $(A) $(B)
 
-# Las Palmas legacy-v0 parity harness — opt-in, requires
-# /Users/rschifan/Desktop/projects/ghsci-example/ checkout. See
+# Las Palmas legacy-v0 parity harness — opt-in, requires the
+# /Users/rschifan/Desktop/projects/global-indicators/ checkout (+ the reference
+# outputs at /Users/rschifan/Desktop/projects/ghsci-example/). See
 # docs/architecture/M10_LEGACY_PARITY_PLAN.md.
 test-parity:
 	$(PY) -m pytest -q -m parity tests/parity
@@ -128,7 +129,7 @@ shell:
 dev: .env
 	@set -a; . ./.env; set +a; \
 	mkdir -p "$${GHSCI_STORAGE__DATA_DIR:-./data}" "$${GHSCI_STORAGE__UPLOADS_DIR:-./data/uploads}"; \
-	trap 'kill 0' INT TERM EXIT; \
+	trap 'kill 0' EXIT; trap 'exit 0' INT TERM; \
 	.venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --reload --host 127.0.0.1 --port 8000 & \
 	npm --prefix svelte run dev & \
 	wait
@@ -138,10 +139,22 @@ dev: .env
 run: .env
 	@set -a; . ./.env; set +a; \
 	mkdir -p "$${GHSCI_STORAGE__DATA_DIR:-./data}" "$${GHSCI_STORAGE__UPLOADS_DIR:-./data/uploads}"; \
-	trap 'kill 0' INT TERM EXIT; \
+	trap 'kill 0' EXIT; trap 'exit 0' INT TERM; \
 	.venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --host 127.0.0.1 --port 8000 & \
 	node svelte/build & \
 	wait
+
+# Stop a running dev/run stack AND any orphaned apply workers (which otherwise
+# keep the per-project DuckDB write lock and block the next start). Killing uvicorn
+# is usually enough — each worker watches its parent and self-exits — but nuke any
+# straggler too. The worker pattern is ANCHORED to the real `-m …worker`
+# invocation (cmdline ends with the module): a bare `ghsci.orchestration.worker`
+# substring would also match this very recipe / shells that merely mention it.
+stop:
+	-@pkill -f 'ghsci\.orchestration\.worker$$' 2>/dev/null
+	-@pkill -f 'uvicorn ghsci.api' 2>/dev/null
+	-@pkill -f 'svelte/node_modules/.bin/vite' 2>/dev/null
+	@echo "Stopped ghsci dev stack + apply workers."
 
 # Dump the OpenAPI contract to ./openapi.json (no server; reproducible).
 dump-openapi:

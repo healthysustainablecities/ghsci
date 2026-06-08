@@ -2,17 +2,18 @@
 
 Per ``docs/architecture/M10_LEGACY_PARITY_PLAN.md`` §1+§4:
 
-- The legacy reference checkout lives at
-  ``/Users/rschifan/Desktop/projects/ghsci-example/``.
-- All inputs (OSM PBF, GHS-POP raster, GTFS feed, region GeoJSON)
-  are under ``global-indicators/process/data/.../Example/``.
-- All outputs (CSV + GPKG layers) are under
-  ``example_ES_Las_Palmas_2023/``.
+- The legacy CODE checkout lives at
+  ``/Users/rschifan/Desktop/projects/global-indicators/`` — its bundled
+  ``process/data/.../Example/`` inputs (OSM PBF, GHS-POP raster, GTFS feed,
+  region GeoJSON) drive the v2 pipeline.
+- The legacy reference OUTPUTS (CSV + GPKG answer key) live separately under
+  ``/Users/rschifan/Desktop/projects/ghsci-example/example_ES_Las_Palmas_2023/``
+  — a generated artifact, NOT part of the code checkout, so it keeps its own
+  root.
 
 These fixtures provide:
-1. ``ghsci_example_root`` — the checkout root (skips tests if
-   missing, so the parity suite never breaks CI on a fresh dev
-   machine).
+1. ``legacy_code_root`` / ``reference_outputs_root`` — the two roots (each
+   skips the suite if missing, so parity never breaks CI on a fresh machine).
 2. ``las_palmas_inputs`` — paths to every input file, validated
    to exist.
 3. Loaders for each legacy reference output — ``load_legacy_*``
@@ -30,7 +31,12 @@ from typing import Any
 
 import pytest
 
-_GHSCI_EXAMPLE_ROOT = Path("/Users/rschifan/Desktop/projects/ghsci-example")
+# The legacy v0 code (+ its bundled Example input data) — the path the user
+# designates as THE legacy checkout to read/port from.
+_LEGACY_CODE_ROOT = Path("/Users/rschifan/Desktop/projects/global-indicators")
+# The legacy Las Palmas reference OUTPUTS (the parity "answer key") live only
+# here — a generated artifact, separate from the code checkout.
+_REFERENCE_OUTPUTS_ROOT = Path("/Users/rschifan/Desktop/projects/ghsci-example")
 
 
 @dataclass(frozen=True)
@@ -73,23 +79,37 @@ class LasPalmasReferenceOutputs:
 
 
 @pytest.fixture(scope="session")
-def ghsci_example_root() -> Path:
-    """Root of the legacy reference checkout. Skips the test
-    session if not present (parity suite is opt-in)."""
-    if not _GHSCI_EXAMPLE_ROOT.exists():
+def legacy_code_root() -> Path:
+    """Root of the legacy global-indicators checkout (v0 code + bundled Example
+    inputs). Skips the session if not present (parity suite is opt-in)."""
+    if not _LEGACY_CODE_ROOT.exists():
         pytest.skip(
-            f"Las Palmas parity suite requires the ghsci-example "
-            f"checkout at {_GHSCI_EXAMPLE_ROOT!s}. See "
+            f"Las Palmas parity suite requires the legacy global-indicators "
+            f"checkout at {_LEGACY_CODE_ROOT!s}. See "
             "docs/architecture/M10_LEGACY_PARITY_PLAN.md §1.",
             allow_module_level=True,
         )
-    return _GHSCI_EXAMPLE_ROOT
+    return _LEGACY_CODE_ROOT
 
 
 @pytest.fixture(scope="session")
-def las_palmas_inputs(ghsci_example_root: Path) -> LasPalmasInputs:
+def reference_outputs_root() -> Path:
+    """Root holding the legacy Las Palmas reference OUTPUTS (the parity answer
+    key). Skips the session if not present (parity suite is opt-in)."""
+    if not _REFERENCE_OUTPUTS_ROOT.exists():
+        pytest.skip(
+            f"Las Palmas parity suite requires the reference outputs at "
+            f"{_REFERENCE_OUTPUTS_ROOT!s}. See "
+            "docs/architecture/M10_LEGACY_PARITY_PLAN.md §1.",
+            allow_module_level=True,
+        )
+    return _REFERENCE_OUTPUTS_ROOT
+
+
+@pytest.fixture(scope="session")
+def las_palmas_inputs(legacy_code_root: Path) -> LasPalmasInputs:
     """Resolve + validate every input the v2 pipeline needs."""
-    data_root = ghsci_example_root / "global-indicators" / "process" / "data"
+    data_root = legacy_code_root / "process" / "data"
     pop_dir = (
         data_root
         / "population_grids"
@@ -138,9 +158,9 @@ def las_palmas_inputs(ghsci_example_root: Path) -> LasPalmasInputs:
 
 
 @pytest.fixture(scope="session")
-def las_palmas_reference(ghsci_example_root: Path) -> LasPalmasReferenceOutputs:
+def las_palmas_reference(reference_outputs_root: Path) -> LasPalmasReferenceOutputs:
     """Resolve + validate every legacy reference output."""
-    out_dir = ghsci_example_root / "example_ES_Las_Palmas_2023"
+    out_dir = reference_outputs_root / "example_ES_Las_Palmas_2023"
     refs = LasPalmasReferenceOutputs(
         output_dir=out_dir,
         indicators_region_csv=(

@@ -9,7 +9,7 @@ formula choice so consumers can read the slug and know which
 formula produced each value.
 
 Legacy formula (per
-``ghsci-example/global-indicators/process/subprocesses/setup_sp.py``
+``global-indicators/process/subprocesses/setup_sp.py``
 ``binary_access_score``):
     score = 1 if d ≤ threshold_m else 0
 

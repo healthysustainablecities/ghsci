@@ -46,8 +46,8 @@ from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.ids import ProjectId, RunId
 from ghsci.storage.memory import MemoryBackend
 
-_GHSCI_EXAMPLE = Path("/Users/rschifan/Desktop/projects/ghsci-example")
-_DATA = _GHSCI_EXAMPLE / "global-indicators/process/data"
+_LEGACY_CODE = Path("/Users/rschifan/Desktop/projects/global-indicators")
+_DATA = _LEGACY_CODE / "process/data"
 _REPORT_DIR = Path(__file__).resolve().parents[1] / "reports" / "las_palmas"
 
 # Indicator-compute throttle.
@@ -180,10 +180,9 @@ def main() -> None:
                 # equal-or-better Las Palmas parity, so it is the default.
                 #   reader="overpass",
                 #   overpass_date="2023-02-21T00:00:00Z",
-                intersection_tolerance_m=None,
-                # Legacy also runs osmnx.simplify_graph (collapses degree-2
-                # shape-vertex nodes); without it v2 over-reports intersection
-                # density by ~50% on Las Palmas (9,067 vs 5,405 legacy).
+                # simplify=True is the default; stated explicitly because
+                # without osmnx.simplify_graph v2 over-reports intersection
+                # density by ~50% on Las Palmas (9,067 vs 5,405).
                 simplify=True,
                 # Legacy walk filter KEEPS cycleway (pedestrians often walk on
                 # cycleways); pyrosm's default excludes them. This list matches

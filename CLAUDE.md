@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 GHSCI (Global Healthy and Sustainable City Indicators) is a 2025+ rebuild of the urban-indicator analysis tool used by the Global Observatory of Healthy and Sustainable Cities. **The legacy v0 codebase has been deleted.** The repo is a working v2 implementation at roughly the **M9–M10 milestone** (numbering per the original roadmap): a full FastAPI service, durable orchestrator with SSE event streams, lineage emission, scenario compare endpoints, and a complete indicator catalog. Population, network, and grid pipelines run end-to-end through the resolver.
 
-**Legacy reference (binding).** The authoritative "legacy code" is [`healthysustainablecities/global-indicators`](https://github.com/healthysustainablecities/global-indicators), checked out locally at `/Users/rschifan/Desktop/projects/ghsci-example/global-indicators` (kept on `main`). **Always use this checkout as the canonical legacy reference** for algorithm porting, per-milestone legacy audits, and parity validation. The v0 *engine* is deleted from this repo's working tree, but the legacy behaviour source-of-truth lives in that external checkout — it is what `tests/parity/` and `scripts/run_las_palmas_apply.py` resolve against.
+**Legacy reference (binding).** The authoritative "legacy code" is [`healthysustainablecities/global-indicators`](https://github.com/healthysustainablecities/global-indicators), checked out locally at **`/Users/rschifan/Desktop/projects/global-indicators`** (kept on `main`). **Always use this checkout as the canonical legacy reference** for algorithm porting, per-milestone legacy audits, and parity validation — it is what `tests/parity/` and `scripts/run_las_palmas_apply.py` resolve against for legacy code + bundled `process/data` inputs. The v0 *engine* is deleted from this repo's working tree, but the legacy behaviour source-of-truth lives in that external checkout. (One exception: the Las Palmas parity **reference outputs** — the "answer key" CSVs at `…/projects/ghsci-example/example_ES_Las_Palmas_2023/` — are a generated artifact that lives only there, so the parity suite still reads that one path for outputs. Do NOT use the duplicate legacy-code copy at `…/ghsci-example/global-indicators`.)
 
 ## Architecture (read first)
 
@@ -59,7 +59,7 @@ make install-dev      # = pip install -e .[test]
 make test-fast        # Tier 1+2+3 against MemoryBackend (every-commit)
 make test-pre-merge   # + Tier 4 (pre-merge)
 make test-all         # + Tier 5 (nightly / release)
-make test-parity      # Las Palmas legacy-v0 parity (slow; needs ghsci-example checkout)
+make test-parity      # Las Palmas legacy-v0 parity (slow; needs the global-indicators checkout)
 
 # Per-tier:
 make test-decorator   # Tier 1

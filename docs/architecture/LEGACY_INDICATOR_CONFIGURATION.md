@@ -6,7 +6,7 @@ line-by-line from the source.**
 
 Legacy codebase audited:
 [`healthysustainablecities/global-indicators`](https://github.com/healthysustainablecities/global-indicators).
-Local checkout: `/Users/rschifan/Desktop/projects/ghsci-example/global-indicators`.
+Local checkout: `/Users/rschifan/Desktop/projects/global-indicators`.
 
 All `file:line` references below are relative to that checkout. Resolved
 values use the Las Palmas example region
@@ -661,7 +661,7 @@ location.
 
 **Last updated:** 2026-05-14.
 **Maintained by:** keep in sync with the legacy reference checkout at
-`/Users/rschifan/Desktop/projects/ghsci-example/global-indicators`. Every code citation
+`/Users/rschifan/Desktop/projects/global-indicators`. Every code citation
 above is a `file:line` reference verifiable in that checkout. When porting
 a new indicator from legacy to v2, update this document and
 [`LEGACY_PARITY_CONFIGURATION.md`](LEGACY_PARITY_CONFIGURATION.md).

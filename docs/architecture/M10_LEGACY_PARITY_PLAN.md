@@ -20,7 +20,9 @@ strategies in their registries.
 
 ## 1. The legacy reference (Las Palmas)
 
-`/Users/rschifan/Desktop/projects/ghsci-example/`
+Two roots:
+- Legacy **code + bundled inputs** → `/Users/rschifan/Desktop/projects/global-indicators/` (the `global-indicators/...` input paths below live under its `process/data/`).
+- Legacy **reference outputs** (the answer key) → `/Users/rschifan/Desktop/projects/ghsci-example/` (the `example_ES_Las_Palmas_2023/...` paths below).
 
 | Asset | Path |
 |---|---|
