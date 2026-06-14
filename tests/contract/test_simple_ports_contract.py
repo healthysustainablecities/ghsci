@@ -263,6 +263,43 @@ def test_file_asset_list_by_run(project_backend: Any) -> None:
     assert ids == {a.id, b.id}
 
 
+@pytest.mark.contract
+def test_file_asset_list_assets_zone_filter_newest_first(project_backend: Any) -> None:
+    """``list_assets`` is the Data-page read: project-wide, newest-first,
+    optionally filtered to one zone."""
+    raw1 = project_backend.file_asset.register_file_asset(
+        source_id=None,
+        ingestion_run_id=None,
+        zone="raw",
+        storage_uri="file:///tmp/inv_raw1.tif",
+        format="tif",
+    )
+    std = project_backend.file_asset.register_file_asset(
+        source_id=None,
+        ingestion_run_id=None,
+        zone="standardized",
+        storage_uri="file:///tmp/inv_std.cog",
+        format="cog",
+    )
+    raw2 = project_backend.file_asset.register_file_asset(
+        source_id=None,
+        ingestion_run_id=None,
+        zone="raw",
+        storage_uri="file:///tmp/inv_raw2.zip",
+        format="gtfs.zip",
+    )
+
+    everything = project_backend.file_asset.list_assets()
+    assert {r.id for r in everything} >= {raw1.id, std.id, raw2.id}
+    created = [r.created_at for r in everything]
+    assert created == sorted(created, reverse=True)
+
+    raw_only = project_backend.file_asset.list_assets(zone="raw")
+    raw_ids = {r.id for r in raw_only}
+    assert {raw1.id, raw2.id} <= raw_ids
+    assert std.id not in raw_ids
+
+
 # ---- FeatureTypeRepository ----
 
 

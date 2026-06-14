@@ -434,9 +434,17 @@ def _benchmark_feature_with_obs(
     value_type: str,
     value_json: Any | None = None,
     value_numeric: float | None = None,
+    run: Any | None = None,
 ) -> Any:
     """Helper: create a second benchmark feature with one current
-    observation at attribute_key='walkability_z_reference'."""
+    observation at attribute_key='walkability_z_reference'.
+
+    ``run`` shares the drift feature's ingestion run with the canonical
+    bootstrap one. Orphan retirement keys on the ingestion run (the apply's
+    run is authoritative for its source), so two coexisting benchmark
+    features of the same source MUST share a run — a fresh run would mark the
+    bootstrap one a prior-apply orphan and retire it. Defaults to a fresh
+    run for callers that only write a single benchmark feature."""
     from datetime import UTC, datetime
 
     from ghsci.storage.ids import IngestionRunId
@@ -453,7 +461,7 @@ def _benchmark_feature_with_obs(
         for s in backend.source_catalog.list()
         if s.integration_role == "reference_benchmark"
     )
-    run = IngestionRunId(uuid4())
+    run = run if run is not None else IngestionRunId(uuid4())
     [feat] = backend.feature.bulk_insert_features(
         [
             FeatureWrite(
@@ -499,12 +507,15 @@ def test_kernel_filters_stale_numeric_row_keeps_composite(
     from ghsci.indicators.builtins._params import WalkabilityParams
 
     backend, _, _ = project_backend
-    bootstrap_walkability_benchmark(backend)
+    canonical = bootstrap_walkability_benchmark(backend)
+    # Drift feature shares the canonical one's ingestion run so both stay
+    # current (orphan retirement keys on the run — see _benchmark_feature_with_obs).
     _benchmark_feature_with_obs(
         backend,
         record_ref="walkability_25city_v0_legacy",
         value_type="numeric",
         value_numeric=0.123,
+        run=canonical.ingestion_run_id,
     )
     obs = backend.observation.list_current_observations(
         attribute_key="walkability_z_reference",
@@ -557,7 +568,9 @@ def test_kernel_rejects_two_composite_benchmark_rows(
     from ghsci.indicators.builtins._params import WalkabilityParams
 
     backend, _, _ = project_backend
-    bootstrap_walkability_benchmark(backend)
+    canonical = bootstrap_walkability_benchmark(backend)
+    # Duplicate feature shares the canonical one's ingestion run so both stay
+    # current (orphan retirement keys on the run — see _benchmark_feature_with_obs).
     _benchmark_feature_with_obs(
         backend,
         record_ref="walkability_25city_duplicate",
@@ -567,6 +580,7 @@ def test_kernel_rejects_two_composite_benchmark_rows(
             "intersection_density": {"mean": 1.0, "sd": 1.0},
             "daily_living": {"mean": 1.0, "sd": 1.0},
         },
+        run=canonical.ingestion_run_id,
     )
     obs = backend.observation.list_current_observations(
         attribute_key="walkability_z_reference",

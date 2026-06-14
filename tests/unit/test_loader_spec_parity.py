@@ -29,7 +29,6 @@ from typing import Any
 import pytest
 import yaml
 
-from ghsci.loaders.builtins.accessibility import AccessibilityLoader
 from ghsci.loaders.builtins.grid import GridLoader
 from ghsci.loaders.builtins.gtfs import GtfsLoader
 from ghsci.loaders.builtins.network import NetworkLoader
@@ -41,7 +40,9 @@ from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.loaders.builtins.sample_point import SamplePointLoader
 
 # Every builtin loader. Imported explicitly so the test never depends on
-# registry population order (see module docstring).
+# registry population order (see module docstring). The accessibility
+# computation is no longer a loader — it runs as scalar ``direct`` indicators
+# (``indicators/builtins/accessibility.py``), so it has no loader spec.
 BUILTIN_LOADERS: list[type] = [
     RegionLoader,
     GridLoader,
@@ -49,7 +50,6 @@ BUILTIN_LOADERS: list[type] = [
     NetworkLoader,
     OsmLoader,
     GtfsLoader,
-    AccessibilityLoader,
     OpenSpaceLoader,
     PoiLoader,
     SamplePointLoader,
@@ -89,7 +89,6 @@ def _code_facts(loader_cls: type) -> dict[str, Any]:
         "standardized_contract": spec.standardized_contract,
         "transformation_steps": list(spec.transformation_steps),
         "upstream_loaders": sorted(spec.upstream_loaders),
-        "optional_upstream_loaders": sorted(spec.optional_upstream_loaders),
         "produces_feature_types": sorted(spec.produces_feature_types),
         "produces_relationship_kinds": sorted(spec.produces_relationship_kinds),
         "produces_observation_keys": sorted(spec.produces_observation_keys),

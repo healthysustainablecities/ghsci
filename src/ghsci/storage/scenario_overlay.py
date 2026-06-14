@@ -25,6 +25,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
+from ghsci.storage._closure_read import Direction, bfs_closure
 from ghsci.storage.ids import (
     DataSourceId,
     FeatureId,
@@ -385,92 +386,31 @@ def compute_scenario_closure(
     scenario_id: ScenarioId,
     relationship_kind: RelationshipKind,
     source_feature_id: FeatureId,
-    direction: str,  # "descendants" or "ancestors"
+    direction: Direction,
     max_depth: int | None = None,
 ) -> list[RelationshipRow]:
-    """BFS over the effective edge set under the scenario chain.
+    """Transitive closure under a scenario chain: apply the relationship
+    overlay, then recompute on the effective edge set via the shared BFS.
 
-    Detects cycles and raises ``CycleDetectedError`` (deferred import
-    to avoid a cycle of imports).
-
-    Returns one synthesized ``RelationshipRow`` per (source, reachable)
-    edge with ``relationship_kind``. Depth is the BFS distance from
-    ``source_feature_id``; ``max_depth`` caps the walk inclusively.
+    Returns one synthesized ``RelationshipRow`` per (source, reachable) pair;
+    ``max_depth`` caps the walk inclusively. A cycle introduced by the overlay
+    raises ``CycleDetectedError``.
     """
-    from ghsci.storage.errors import CycleDetectedError
-
     effective = apply_relationship_overlay(
         baseline=baseline,
         scenarios=scenarios,
         scenario_id=scenario_id,
         relationship_kind=relationship_kind,
     )
-
-    # Build adjacency.
-    adj: dict[FeatureId, list[RelationshipRow]] = {}
-    for r in effective:
-        if direction == "descendants":
-            adj.setdefault(r.parent_feature_id, []).append(r)
-        else:  # ancestors
-            adj.setdefault(r.child_feature_id, []).append(r)
-
-    # BFS. Depth tracking: each layer is +1 step.
-    out: list[RelationshipRow] = []
-    visited: set[FeatureId] = {source_feature_id}
-    frontier: list[FeatureId] = [source_feature_id]
-    depth = 0
-    while frontier:
-        depth += 1
-        if max_depth is not None and depth > max_depth:
-            break
-        next_frontier: list[FeatureId] = []
-        for node in frontier:
-            for edge in adj.get(node, []):
-                neighbor = (
-                    edge.child_feature_id
-                    if direction == "descendants"
-                    else edge.parent_feature_id
-                )
-                if neighbor in visited:
-                    # Any revisit closes a cycle in the effective
-                    # graph — including downstream-only loops that
-                    # don't return to source_feature_id.
-                    raise CycleDetectedError(
-                        "scenario relationship overlay closes a cycle",
-                        context={"feature_id": str(neighbor)},
-                    )
-                visited.add(neighbor)
-                # Synthesize a (source → neighbor) edge for the result.
-                out.append(
-                    RelationshipRow(
-                        id=RelationshipId(uuid4()),
-                        parent_feature_id=(
-                            source_feature_id
-                            if direction == "descendants"
-                            else neighbor
-                        ),
-                        child_feature_id=(
-                            neighbor
-                            if direction == "descendants"
-                            else source_feature_id
-                        ),
-                        relationship_kind=relationship_kind,
-                        relationship_metric=None,
-                        distance_m=None,
-                        derived_from_ingestion_run_id=edge.derived_from_ingestion_run_id,
-                        scenario_id=scenario_id,
-                        is_removal=False,
-                        metadata_json={},
-                        valid_from=edge.valid_from,
-                        valid_to=None,
-                        is_current=True,
-                        created_at=edge.created_at,
-                    )
-                )
-                next_frontier.append(neighbor)
-        frontier = next_frontier
-
-    return out
+    return bfs_closure(
+        effective,
+        source=source_feature_id,
+        direction=direction,
+        relationship_kind=relationship_kind,
+        scenario_id=scenario_id,
+        max_depth=max_depth,
+        cycle_message="scenario relationship overlay closes a cycle",
+    )
 
 
 __all__ = [

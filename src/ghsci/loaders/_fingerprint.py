@@ -8,13 +8,17 @@ prior run's lineage (see ``loaders/runner.py`` contract).
 
 Every such loader streams SHA-256 over the file bytes with the same guard +
 loop. This module is the single home for that logic so it is not copied per
-loader. Two entry points:
+loader. Three entry points:
 
 - ``stream_file_into`` — the core chunked-read loop, for loaders that keep
   bespoke validation/error messages (e.g. ``RasterGridLoader``'s "multi-tile"
-  rejection) and only need to share the streaming.
+  rejection) and only need to share the streaming. Also reused by
+  ``OsmLoader`` for both its sha256 fingerprint and its MD5 sidecar check.
 - ``sha256_files`` — full validate-then-hash over one or more paths, for
-  loaders with no bespoke message requirements (Region / Poi / OpenSpace).
+  loaders with no bespoke message requirements (Region).
+- ``sha256_files_or_constant`` — ``sha256_files`` when optional operator
+  override paths are present, else a stable per-loader constant digest
+  (Poi / OpenSpace, whose primary input arrives via upstream lineage).
 """
 
 from __future__ import annotations
@@ -76,3 +80,26 @@ def sha256_files(
         stream_file_into(digest, p)
         digest.update(separator)
     return digest.hexdigest()
+
+
+def sha256_files_or_constant(
+    paths: Sequence[str | Path],
+    *,
+    fallback_material: bytes,
+    error_prefix: str = "source_fingerprint",
+) -> str:
+    """``sha256_files`` over ``paths`` when any are supplied, else a
+    stable constant digest of ``fallback_material``.
+
+    Shared shape for loaders whose primary input arrives via an upstream
+    (already in the idempotency key) and whose only direct file reads are
+    *optional* operator override files: when overrides are set, the
+    fingerprint tracks their bytes; when none are set the loader reads
+    packaged, immutable defaults (tracked by code_version), so a stable
+    per-loader constant keeps the key deterministic and never ``None``.
+    ``fallback_material`` must be unique per loader so two loaders'
+    "packaged defaults" fingerprints never collide.
+    """
+    if paths:
+        return sha256_files(paths, error_prefix=error_prefix)
+    return hashlib.sha256(fallback_material).hexdigest()

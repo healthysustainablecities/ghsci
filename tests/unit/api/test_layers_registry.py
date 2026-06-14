@@ -35,7 +35,14 @@ def test_slice1_spine_layers_present() -> None:
     for slug in ("region", "grid_cell"):
         assert slug in LAYER_REGISTRY
         assert LAYER_REGISTRY[slug].transport_hint == "geojson"
-        assert LAYER_REGISTRY[slug].default_visible is True
+
+
+@pytest.mark.unit
+def test_only_region_is_visible_by_default() -> None:
+    # A fresh Explore map opens clean — only the study-area boundary; every other
+    # layer is opt-in via the legend.
+    defaults = [slug for slug, style in LAYER_REGISTRY.items() if style.default_visible]
+    assert defaults == ["region"]
 
 
 @pytest.mark.unit
@@ -62,7 +69,7 @@ def test_resolve_transport_mvt_hint_never_demoted() -> None:
     mvt_style = LayerStyle(
         name="Sample points",
         render_as="circle",
-        color="#a855f7",
+        color="#b07aa1",
         z_index=70,
         transport_hint="mvt",
     )

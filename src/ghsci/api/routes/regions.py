@@ -10,7 +10,12 @@ from fastapi import APIRouter, Query, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 
 from ghsci.api.body import JsonParseError
+from ghsci.api.errors import PipelineRunningError
 from ghsci.api.etag import etagged_json
+from ghsci.api.project_db import (
+    apply_in_flight_run,
+    open_project_backend_or_404,
+)
 from ghsci.api.region_service import (
     CurrentRegionResponse,
     PlaceResolveRequest,
@@ -24,7 +29,6 @@ from ghsci.api.region_service import (
 from ghsci.geocoding import GeocodingService
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.errors import NotFoundError
-from ghsci.storage.ids import ProjectId
 
 router = APIRouter(prefix="/api/v1/regions", tags=["regions"])
 project_router = APIRouter(prefix="/api/v1/projects", tags=["regions"])
@@ -61,7 +65,11 @@ def _geocoder_from_request(request: Request) -> GeocodingService:
 @router.post("/preview", status_code=status.HTTP_200_OK, response_model=RegionSummary)
 async def preview(request: Request) -> dict[str, Any]:
     body = await _json_model(request, RegionPreviewRequest)
-    geocoder = _geocoder_from_request(request) if body.region.kind == "place" else None
+    geocoder = (
+        _geocoder_from_request(request)
+        if body.region.kind == "place" or body.derive_country_code
+        else None
+    )
     deployment = getattr(request.app.state, "deployment", None)
     result = await run_in_threadpool(
         preview_region, body, geocoder=geocoder, deployment=deployment
@@ -92,11 +100,13 @@ def get_current_region(
     request: Request,
     include_geometry: bool = Query(default=True),
 ) -> Response:
-    backend = request.app.state.backend
-    pid = ProjectId(project_id)
-    backend.project_config.get_project(pid)
-
-    project_backend = backend.open_project_backend(pid)
+    # Guard like the layers routes: while an apply is in flight the worker holds
+    # the project DB read-write exclusively, so opening it here collides with its
+    # lock — return "pipeline running" until the apply completes (the map refetches
+    # the region once the build finishes).
+    if apply_in_flight_run(request, project_id) is not None:
+        raise PipelineRunningError(str(project_id))
+    project_backend = open_project_backend_or_404(request, project_id)
     rows = project_backend.feature.list_current_features(
         feature_type_slug="region", limit=1
     )

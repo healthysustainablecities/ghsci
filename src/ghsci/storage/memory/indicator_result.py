@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import uuid4
 
+from ghsci.storage._fk import unknown_feature_ids_error
 from ghsci.storage.errors import (
     DuplicateRunError,
     NotFoundError,
@@ -48,6 +49,10 @@ class InMemoryIndicatorResultRepository:
         # Relationships handle is optional — only the
         # ``aggregate_by_parent`` SQL-pushdown analogue needs it.
         self._relationships = relationships
+        # Observation handle is wired in by the backend after
+        # construction (weighted-mean pushdown reads per-feature
+        # weights); only that path consults it.
+        self._observation_repo: Any = None
 
     def open_result_set(
         self,
@@ -131,17 +136,9 @@ class InMemoryIndicatorResultRepository:
                     "(features=); cannot validate feature_id references."
                 )
             distinct_fids = {r.feature_id for r in materialized}
-            existing_fids = {
-                fid
-                for fid in distinct_fids
-                if fid in self._features._rows  # noqa: SLF001
-            }
-            missing = distinct_fids - existing_fids
+            missing = distinct_fids - self._features.existing_ids(distinct_fids)
             if missing:
-                raise NotFoundError(
-                    f"indicator_result references {len(missing)} unknown "
-                    f"feature_id(s); first: {next(iter(missing))!r}",
-                )
+                raise unknown_feature_ids_error("indicator_result", missing)
 
         self._rows[result_set_id].extend(materialized)
         return len(materialized)
@@ -244,12 +241,19 @@ class InMemoryIndicatorResultRepository:
     def list_values_for_set(
         self,
         result_set_id: IndicatorResultSetId,
-    ) -> dict[Any, float]:
+        *,
+        include_nulls: bool = False,
+    ) -> dict[Any, float | None]:
         rows = self._rows.get(result_set_id, [])
+        # ``include_nulls`` mirrors ObservationRepository.list_current_values:
+        # default drops NULL value_numeric; legacy consumers need the NULL
+        # feature_ids to detect an all-null upstream column.
         return {
-            r.feature_id: float(r.value_numeric)
+            r.feature_id: (
+                float(r.value_numeric) if r.value_numeric is not None else None
+            )
             for r in rows
-            if r.value_numeric is not None
+            if include_nulls or r.value_numeric is not None
         }
 
     def aggregate_by_parent(

@@ -114,10 +114,6 @@ def test_cancel_run_marks_remaining_tasks_cancelled(
     multiple times per second."""
     pid = str(uuid4())
 
-    # Save intent + create snapshot via a save-only call to seed
-    # state without launching a run.
-    client.post(f"/api/v1/projects/{pid}", json=_payload())
-
     # We need to slip cancellation in before dispatch starts. Easiest
     # way that's race-free: call apply WITHOUT wait (fire-and-forget),
     # then immediately request cancel, then poll terminal status.

@@ -8,17 +8,17 @@ remains owned by ``RegionLoader``.
 from __future__ import annotations
 
 import hashlib
-import json
 import shutil
 import tempfile
 from pathlib import Path
 from typing import Any, Literal
 
-import shapely.geometry  # type: ignore[import-untyped]
-import shapely.wkb  # type: ignore[import-untyped]
+import shapely.geometry
+import shapely.wkb
 from pydantic import BaseModel, ConfigDict, Field
 from pyproj import Geod
 
+from ghsci._hashing import canonical_digest
 from ghsci.api.errors import RegionResolutionError
 from ghsci.caching import get_cache
 from ghsci.geocoding import GeocodingError, GeocodingService
@@ -33,6 +33,7 @@ from ghsci.roi import (
     WKTSpec,
     resolve_roi,
 )
+from ghsci.roi._geometry import buffer_polygon
 from ghsci.settings.project_config import CRSReference
 from ghsci.settings.region import (
     RegionDefinition,
@@ -68,13 +69,15 @@ class RegionPreviewRequest(BaseModel):
 
     region: RegionDefinition
     default_source_crs: CRSReference | None = None
-    region_buffer_m: float = Field(default=0.0, ge=0.0)
-    """Edge-effect-mitigation buffer (metres) — preview the buffered acquisition
-    footprint (``0`` = the unbuffered analysis region). Mirrors
-    ``ProjectConfig.region_buffer_m``."""
+    # The acquisition buffer is part of the region (``region.buffer_m``, default
+    # 1600 m) — it rides in the ``region`` payload, so the preview reads it from
+    # there and renders the dashed halo. No separate buffer field needed.
     buffer_crs: CRSReference | None = None
     """Metric CRS the buffer is computed in (typically the project ``metric_crs``).
     ``None`` auto-picks the UTM zone from the region centroid."""
+    derive_country_code: bool = False
+    """When true, reverse-geocode the resolved AOI centroid and include
+    ``provenance.country_code`` when the geocoder can identify it."""
     include_geometry: bool = True
     simplify_tolerance: float | None = Field(default=None, ge=0.0)
 
@@ -101,6 +104,12 @@ class RegionSummary(BaseModel):
     area_sqkm: float
     provenance: dict[str, Any]
     geometry_geojson: dict[str, Any] | None = None
+    buffer_geojson: dict[str, Any] | None = None
+    """The ``region.buffer_m`` acquisition halo (EPSG:4326), or ``None`` when no
+    buffer is configured. ``geometry_geojson`` is always the REAL analysis
+    boundary; the AOI map depiction draws the boundary solid + this buffer
+    dashed. When buffered, ``bbox`` / ``area_sqkm`` describe the buffered
+    acquisition footprint (so a map fits the whole AOI)."""
     preview_hash: str | None = None
 
 
@@ -119,14 +128,10 @@ class CurrentRegionResponse(RegionSummary):
     attributes: dict[str, Any]
 
 
-def _canonical_json(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
-
-
 def _sha256_canonical(value: Any) -> str:
     """SHA-256 hex of the canonical JSON of ``value`` — the shared identity /
     preview-hash / ETag digest (callers slice it as needed)."""
-    return hashlib.sha256(_canonical_json(value).encode()).hexdigest()
+    return canonical_digest(value)
 
 
 def _geodesic_area_sqkm(geom: Any) -> float:
@@ -170,24 +175,40 @@ def _summary_from_roi(
     include_geometry: bool,
     simplify_tolerance: float | None,
     preview_hash: str | None,
+    buffer_geom: Any | None = None,
 ) -> RegionSummary:
+    # ``roi.geometry`` is the REAL analysis boundary (drawn solid). ``buffer_geom``
+    # (when ``region.buffer_m > 0``) is the acquisition footprint you'll actually
+    # fetch data for — so bbox/area describe the buffered footprint, while
+    # ``geometry_geojson`` stays the real boundary and ``buffer_geojson`` carries
+    # the halo for the AOI map (solid boundary + dashed buffer).
     centroid = roi.geometry.centroid
+    extent_geom = buffer_geom if buffer_geom is not None else roi.geometry
     return RegionSummary(
         kind=kind,
         crs=roi.crs,
         bbox=(
-            float(roi.geometry.bounds[0]),
-            float(roi.geometry.bounds[1]),
-            float(roi.geometry.bounds[2]),
-            float(roi.geometry.bounds[3]),
+            float(extent_geom.bounds[0]),
+            float(extent_geom.bounds[1]),
+            float(extent_geom.bounds[2]),
+            float(extent_geom.bounds[3]),
         ),
         centroid=(float(centroid.x), float(centroid.y)),
-        area_sqkm=_geodesic_area_sqkm(roi.geometry),
+        area_sqkm=_geodesic_area_sqkm(extent_geom),
         provenance=roi.provenance,
         geometry_geojson=_geometry_geojson(
             roi.geometry,
             include_geometry=include_geometry,
             simplify_tolerance=simplify_tolerance,
+        ),
+        buffer_geojson=(
+            None
+            if buffer_geom is None
+            else _geometry_geojson(
+                buffer_geom,
+                include_geometry=include_geometry,
+                simplify_tolerance=simplify_tolerance,
+            )
         ),
         preview_hash=preview_hash,
     )
@@ -295,14 +316,16 @@ def preview_region(
         )
         buffer_crs = request.buffer_crs.id if request.buffer_crs is not None else None
         identity = {
+            # ``region.buffer_m`` is part of this dump, so the buffer is already
+            # folded into the preview hash.
             "region": request.region.model_dump(mode="json"),
             "default_source_crs": (
                 request.default_source_crs.model_dump(mode="json")
                 if request.default_source_crs is not None
                 else None
             ),
-            "region_buffer_m": request.region_buffer_m,
             "buffer_crs": buffer_crs,
+            "derive_country_code": request.derive_country_code,
             "file_content_sha256": content_sha256,
         }
         preview_hash = _sha256_canonical(identity)
@@ -315,7 +338,9 @@ def preview_region(
         # still won't re-hit Nominatim.
         cache = get_cache("region_preview", deployment)
         cache_key = (
-            f"region_preview:v1:{preview_hash}:"
+            # v2: the summary now carries `buffer_geojson` (real boundary +
+            # buffer halo) — bump so pre-change cached shapes aren't served.
+            f"region_preview:v2:{preview_hash}:"
             f"{int(request.include_geometry)}:{request.simplify_tolerance}"
         )
         cached = cache.get(cache_key)
@@ -325,11 +350,37 @@ def preview_region(
             except Exception:  # noqa: BLE001 — stale shape → recompute
                 pass
 
+        # Resolve the REAL analysis boundary (buffer_m=0), then derive the buffer
+        # halo separately via the same canonical helper RegionLoader uses, so the
+        # AOI map can draw the boundary solid + the buffer dashed.
         roi = resolve_roi(
             spec,
             geocoder=geocoder if isinstance(spec, PlaceSpec) else None,
-            buffer_m=request.region_buffer_m,
+            buffer_m=0,
             buffer_crs=buffer_crs,
+        )
+        if (
+            request.derive_country_code
+            and geocoder is not None
+            and roi.provenance.get("country_code") is None
+        ):
+            centroid = roi.geometry.centroid
+            country_code = geocoder.reverse_country_code(
+                float(centroid.x), float(centroid.y)
+            )
+            if country_code is not None:
+                roi = roi.model_copy(
+                    update={
+                        "provenance": {
+                            **roi.provenance,
+                            "country_code": country_code,
+                        }
+                    }
+                )
+        buffer_geom = (
+            buffer_polygon(roi.geometry, request.region.buffer_m, crs=buffer_crs)
+            if request.region.buffer_m > 0
+            else None
         )
         summary = _summary_from_roi(
             roi,
@@ -337,6 +388,7 @@ def preview_region(
             include_geometry=request.include_geometry,
             simplify_tolerance=request.simplify_tolerance,
             preview_hash=preview_hash,
+            buffer_geom=buffer_geom,
         )
         cache.set(cache_key, summary.model_dump(mode="json"))
         return summary
@@ -388,7 +440,8 @@ def resolve_place(
             region={
                 "kind": "place",
                 "query": request.query,
-                "country_code": request.country_code,
+                "country_code": roi.provenance.get("country_code")
+                or request.country_code,
                 "osm_type": roi.provenance.get("osm_type"),
                 "osm_id": roi.provenance.get("osm_id"),
             },

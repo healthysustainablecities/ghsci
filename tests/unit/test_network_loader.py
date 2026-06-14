@@ -1,6 +1,6 @@
 """Tier 2 — NetworkLoader graph-building pipeline.
 
-Exercises the consolidate / prune / project / geoparquet / sentinel
+Exercises the simplify / prune / project / geoparquet / sentinel
 chain by monkeypatching ``_read_pbf_to_gdfs`` to return synthetic
 nodes + edges GeoDataFrames. Pyrosm + a real PBF is reserved for
 slice 4's contract test (which monkeypatches at the same seam to
@@ -40,8 +40,15 @@ from ghsci.storage.ids import (
 def _net_params(**kw: Any) -> NetworkLoaderParams:
     """``NetworkLoaderParams`` for tests, injecting the now-required
     resolver-owned ``target_crs`` (set from the project ``metric_crs`` in
-    production) so call sites only specify the knobs they exercise."""
+    production) so call sites only specify the knobs they exercise.
+
+    Also defaults to the pyrosm reader and ``apply_osmnx_simplify=False``:
+    the synthetic minimal fixtures here exercise the mocked PBF seam on raw
+    topology, and ``simplify_graph`` would collapse them. Production defaults
+    are asserted separately."""
     kw.setdefault("target_crs", "EPSG:3857")
+    kw.setdefault("pbf_reader", "pyrosm")
+    kw.setdefault("apply_osmnx_simplify", False)
     return NetworkLoaderParams(**kw)
 
 
@@ -188,11 +195,11 @@ def _make_osm_upstream(pbf_path: Path) -> LoaderRunResult:
 
 
 @pytest.mark.unit
-def test_params_reject_non_positive_intersection_tolerance() -> None:
+def test_params_reject_removed_intersection_tolerance() -> None:
+    # The destructive routing-graph consolidation was removed; the param is
+    # gone and ``extra="forbid"`` rejects any stale config that still sets it.
     with pytest.raises(ValidationError):
-        _net_params(feature_type_id=str(uuid4()), intersection_tolerance_m=0)
-    with pytest.raises(ValidationError):
-        _net_params(feature_type_id=str(uuid4()), intersection_tolerance_m=-1)
+        _net_params(feature_type_id=str(uuid4()), intersection_tolerance_m=10.0)
 
 
 @pytest.mark.unit
@@ -205,10 +212,8 @@ def test_params_reject_zero_connection_threshold() -> None:
 def test_params_accept_none_for_optional_pruning() -> None:
     p = _net_params(
         feature_type_id=str(uuid4()),
-        intersection_tolerance_m=None,
         connection_threshold=None,
     )
-    assert p.intersection_tolerance_m is None
     assert p.connection_threshold is None
 
 
@@ -249,7 +254,6 @@ def test_retain_all_false_drops_disconnected_fragment(
         params_dict=_net_params(
             feature_type_id=str(uuid4()),
             retain_all=False,
-            intersection_tolerance_m=None,  # skip consolidation: simpler counts
         ).model_dump(),
     )
     batch = patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
@@ -271,7 +275,6 @@ def test_retain_all_true_keeps_disconnected_fragment(
         params_dict=_net_params(
             feature_type_id=str(uuid4()),
             retain_all=True,
-            intersection_tolerance_m=None,
         ).model_dump(),
     )
     batch = patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
@@ -297,7 +300,6 @@ def test_connection_threshold_drops_small_components(
             feature_type_id=str(uuid4()),
             retain_all=True,
             connection_threshold=3,
-            intersection_tolerance_m=None,
         ).model_dump(),
     )
     batch = patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
@@ -323,7 +325,6 @@ def test_persisted_network_geoparquet_is_loadable_and_carries_expected_topology(
         params_dict=_net_params(
             feature_type_id=str(uuid4()),
             retain_all=False,
-            intersection_tolerance_m=None,
         ).model_dump(),
     )
     batch = patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
@@ -371,23 +372,17 @@ def test_sentinel_attributes_json_carries_full_provenance(
     osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
     osm_upstream.raw_asset.path.touch()
 
-    # Note: we set intersection_tolerance_m=None here because the
-    # synthetic 4-node-square fixture isn't a real road network —
-    # OSMnx's ``consolidate_intersections(dead_ends=False)`` would
-    # collapse our pretend square (whose nodes have only 2 incident
-    # edges, so are "bends" rather than intersections) down to zero,
-    # and the empty-graph gate would trip. The provenance contract
-    # being tested here is that whatever the operator passed lands
-    # verbatim in attributes_json — orthogonal to the consolidation
-    # algorithm itself, which is exercised at the contract tier
-    # against a more realistic graph fixture.
+    # apply_osmnx_simplify=False here because the synthetic 4-node-square
+    # fixture's nodes have only 2 incident edges (they're "bends", not
+    # intersections), which simplify_graph would collapse. The provenance
+    # contract being tested is that whatever the operator passed lands
+    # verbatim in attributes_json.
     ctx = _make_ctx(
         work_dir=tmp_path,
         params_dict=_net_params(
             feature_type_id=str(uuid4()),
             profile="walking",
             retain_all=True,
-            intersection_tolerance_m=None,
             connection_threshold=2,
             target_crs="EPSG:3857",
             apply_osmnx_simplify=False,
@@ -398,7 +393,6 @@ def test_sentinel_attributes_json_carries_full_provenance(
     attrs = sentinel.attributes_json
     assert attrs["profile"] == "walking"
     assert attrs["retain_all"] is True
-    assert attrs["intersection_tolerance_m"] is None
     assert attrs["connection_threshold"] == 2
     assert attrs["target_crs"] == "EPSG:3857"
     assert attrs["apply_osmnx_simplify"] is False
@@ -483,9 +477,7 @@ def test_empty_graph_fires_expectation_suite_failed(
     osm_upstream.raw_asset.path.touch()
     ctx = _make_ctx(
         work_dir=tmp_path,
-        params_dict=_net_params(
-            feature_type_id=str(uuid4()), intersection_tolerance_m=None
-        ).model_dump(),
+        params_dict=_net_params(feature_type_id=str(uuid4())).model_dump(),
     )
     with pytest.raises(ExpectationSuiteFailed) as exc:
         NetworkLoader().derive(ctx, {"region": region_upstream, "osm": osm_upstream})
@@ -502,12 +494,104 @@ def test_expectations_defaults_match_legacy_intent() -> None:
 
 
 @pytest.mark.unit
-def test_apply_osmnx_simplify_default_is_false() -> None:
-    """Default leaves the pyrosm-equivalent topology intact —
-    no degree-2 chain collapse. Operators opt-in to simplify
-    explicitly when reproducing legacy v0 graph shape."""
-    p = _net_params(feature_type_id=str(uuid4()))
-    assert p.apply_osmnx_simplify is False
+def test_gate_reads_expectation_floors_from_loader_spec(
+    tmp_path: Path, patched_loader: NetworkLoader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pre-persist gate reads ``expected_min_nodes``/``expected_min_edges``
+    off the spec's expectation set, so an override actually takes effect: the
+    synthetic network yields 4 nodes / 4 edges, which passes the default 1/1
+    floor but must fail a 10/10 override."""
+
+    class StrictNetworkExpectations(NetworkExpectations):
+        expected_min_nodes: int = 10
+        expected_min_edges: int = 10
+
+    spec = NetworkLoader.__loader_spec__  # type: ignore[attr-defined]
+    strict_spec = spec.model_copy(update={"expectation_set": StrictNetworkExpectations})
+    monkeypatch.setattr(NetworkLoader, "__loader_spec__", strict_spec)
+
+    region_upstream, _ = _make_region_upstream()
+    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
+    osm_upstream.raw_asset.path.touch()
+    ctx = _make_ctx(
+        work_dir=tmp_path,
+        params_dict=_net_params(
+            feature_type_id=str(uuid4()), retain_all=False
+        ).model_dump(),
+    )
+    with pytest.raises(ExpectationSuiteFailed) as exc:
+        patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
+    assert exc.value.context["n_nodes"] == 4
+    assert exc.value.context["expected_min_nodes"] == 10
+    assert exc.value.context["expected_min_edges"] == 10
+    # No usable graph artifact landed — the gate fires inside the cached build,
+    # so get_or_build tears the staging dir down and never promotes a landing.
+    assert list((tmp_path / "artifacts").rglob("*.parquet")) == []
+    assert list((tmp_path / "artifacts").rglob("meta.json")) == []
+
+
+@pytest.mark.unit
+def test_expectations_fall_back_to_defaults_without_expectation_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The gate keeps its 1/1 defaults when the spec carries no
+    expectation_set (or the class is undecorated)."""
+    spec = NetworkLoader.__loader_spec__  # type: ignore[attr-defined]
+    bare_spec = spec.model_copy(update={"expectation_set": None})
+    monkeypatch.setattr(NetworkLoader, "__loader_spec__", bare_spec)
+    e = NetworkLoader._expectations()
+    assert e.expected_min_nodes == 1 and e.expected_min_edges == 1
+
+
+@pytest.mark.unit
+def test_apply_osmnx_simplify_default_is_true() -> None:
+    """Default collapses degree-2 chain nodes into edge geometry —
+    the standard routable representation (intersection nodes joined
+    by polyline edges). Operators opt out only for raw-topology needs.
+
+    Constructs ``NetworkLoaderParams`` directly (not via ``_net_params``,
+    which injects ``False`` for the synthetic fixtures) to assert the real
+    production default."""
+    p = NetworkLoaderParams(feature_type_id=str(uuid4()), target_crs="EPSG:3857")
+    assert p.apply_osmnx_simplify is True
+
+
+@pytest.mark.unit
+def test_prepare_for_osmnx_assigns_unique_parallel_edge_keys() -> None:
+    nodes = gpd.GeoDataFrame(
+        [
+            {"id": 1, "lon": 7.0, "lat": 45.0, "geometry": sg.Point(7.0, 45.0)},
+            {"id": 2, "lon": 7.1, "lat": 45.1, "geometry": sg.Point(7.1, 45.1)},
+        ],
+        geometry="geometry",
+        crs="EPSG:4326",
+    )
+    edges = gpd.GeoDataFrame(
+        [
+            {
+                "u": 1,
+                "v": 2,
+                "osmid": 10,
+                "length": 10.0,
+                "geometry": sg.LineString([(7.0, 45.0), (7.1, 45.1)]),
+            },
+            {
+                "u": 1,
+                "v": 2,
+                "osmid": 11,
+                "length": 11.0,
+                "geometry": sg.LineString([(7.0, 45.0), (7.05, 45.08), (7.1, 45.1)]),
+            },
+        ],
+        geometry="geometry",
+        crs="EPSG:4326",
+    )
+
+    _nodes, prepared_edges = NetworkLoader._prepare_for_osmnx(nodes, edges)
+
+    assert prepared_edges.index.names == ["u", "v", "key"]
+    assert prepared_edges.index.is_unique
+    assert list(prepared_edges.index.get_level_values("key")) == [0, 1]
 
 
 @pytest.mark.unit
@@ -541,7 +625,6 @@ def test_apply_osmnx_simplify_true_invokes_simplify_graph(
         params_dict=_net_params(
             feature_type_id=str(uuid4()),
             apply_osmnx_simplify=True,
-            intersection_tolerance_m=None,
         ).model_dump(),
     )
     patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
@@ -554,8 +637,8 @@ def test_apply_osmnx_simplify_false_skips_simplify_graph(
     patched_loader: NetworkLoader,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The gate is wired the other way: with default
-    ``apply_osmnx_simplify=False`` the simplify call is skipped."""
+    """The gate is wired the other way: with ``apply_osmnx_simplify=False``
+    the simplify call is skipped."""
     import osmnx as ox
 
     called = {"n": 0}
@@ -574,11 +657,54 @@ def test_apply_osmnx_simplify_false_skips_simplify_graph(
         work_dir=tmp_path,
         params_dict=_net_params(
             feature_type_id=str(uuid4()),
-            intersection_tolerance_m=None,
+            apply_osmnx_simplify=False,
         ).model_dump(),
     )
     patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
     assert called["n"] == 0
+
+
+@pytest.mark.unit
+def test_derive_never_consolidates_intersections(
+    tmp_path: Path,
+    patched_loader: NetworkLoader,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression — the street-network "starburst" hub.
+
+    The routing graph must NEVER be rebuilt by
+    ``osmnx.consolidate_intersections(rebuild_graph=True)``: on a dense
+    unsimplified graph the tolerance chain-merges a cluster of intersections
+    into one super-node and draws straight radial connectors out to every
+    neighbour (the hub artifact on the map; routing topology corrupted too).
+    Intersection *density* is counted non-destructively in AccessibilityLoader
+    (``rebuild_graph=False``), so NetworkLoader has no reason to call it at
+    all — assert it doesn't, for any params, and that the corruption band-aid
+    it once required is gone."""
+    import osmnx as ox
+
+    calls = {"n": 0}
+    real_consolidate = ox.consolidate_intersections
+
+    def _spy(*args, **kwargs):  # type: ignore[no-untyped-def]
+        calls["n"] += 1
+        return real_consolidate(*args, **kwargs)
+
+    monkeypatch.setattr(ox, "consolidate_intersections", _spy)
+
+    region_upstream, _ = _make_region_upstream()
+    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
+    osm_upstream.raw_asset.path.touch()
+
+    ctx = _make_ctx(
+        work_dir=tmp_path,
+        params_dict=_net_params(feature_type_id=str(uuid4())).model_dump(),
+    )
+    patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
+
+    assert calls["n"] == 0
+    # The consolidate-corruption repair band-aid was removed with the call.
+    assert not hasattr(NetworkLoader, "_repair_consolidated_edges")
 
 
 @pytest.mark.unit
@@ -627,7 +753,6 @@ def test_region_record_ref_custom_value_is_resolved(
         params_dict=_net_params(
             feature_type_id=str(uuid4()),
             region_record_ref="metro_region",
-            intersection_tolerance_m=None,
         ).model_dump(),
     )
     batch = patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
@@ -649,8 +774,76 @@ def test_region_record_ref_mismatch_raises_clear_error(
         params_dict=_net_params(
             feature_type_id=str(uuid4()),
             region_record_ref="nonexistent_region",
-            intersection_tolerance_m=None,
         ).model_dump(),
     )
     with pytest.raises(ValueError, match="nonexistent_region"):
         patched_loader.derive(ctx, {"region": region_upstream, "osm": osm_upstream})
+
+
+@pytest.mark.unit
+def test_read_overpass_serializes_settings_mutation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``ox.settings.overpass_settings`` is process-global: the
+    mutate → query → restore sequence must run under
+    ``_OVERPASS_SETTINGS_LOCK`` (same discipline as ``_PYROSM_CONF_LOCK``)
+    so a concurrent run can't observe a transient ``[date:...]`` pin, and
+    the snapshot must be restored afterwards."""
+    import networkx as nx
+    import osmnx as ox
+
+    from ghsci.loaders.builtins import network as network_module
+
+    seen: dict[str, Any] = {}
+
+    def fake_graph_from_polygon(polygon: Any, **kwargs: Any) -> nx.MultiDiGraph:
+        seen["locked"] = network_module._OVERPASS_SETTINGS_LOCK.locked()
+        seen["settings"] = ox.settings.overpass_settings
+        return nx.MultiDiGraph(crs="EPSG:4326")
+
+    monkeypatch.setattr(ox, "graph_from_polygon", fake_graph_from_polygon)
+    saved = ox.settings.overpass_settings
+
+    NetworkLoader()._read_overpass_to_graph(
+        region_polygon=sg.box(12.49, 44.99, 12.51, 45.01),
+        osmnx_network_type="walk",
+        custom_filter=None,
+        retain_all=False,
+        overpass_date="2023-01-01",
+    )
+    assert seen["locked"] is True
+    assert '[date:"2023-01-01"]' in seen["settings"]
+    assert ox.settings.overpass_settings == saved  # snapshot restored
+    assert not network_module._OVERPASS_SETTINGS_LOCK.locked()  # released
+
+
+@pytest.mark.unit
+def test_reproject_edge_geoms_handles_mixed_crs_state() -> None:
+    """osmnx.project_graph can leave edges MIXED — some already rebuilt in dst_crs
+    from the projected nodes, some still in src_crs (4326). A single-sample heuristic
+    double-projects the already-projected ones (metres treated as degrees → inf), the
+    real cause of the disconnected Turin network. Per-edge detection must leave BOTH
+    finite and in projected space."""
+    import math
+
+    import networkx as nx
+
+    g = nx.MultiDiGraph(crs="EPSG:4326")
+    # Still in EPSG:4326 (Turin lon/lat) — must be reprojected.
+    g.add_edge(1, 2, 0, geometry=sg.LineString([(7.66, 45.06), (7.67, 45.07)]))
+    # ALREADY in EPSG:32632 (Turin metres ~396 k) — must be left untouched; the old
+    # single-sample code would re-project this and overflow it to inf.
+    g.add_edge(
+        2,
+        3,
+        0,
+        geometry=sg.LineString([(396_000.0, 4_990_000.0), (397_000.0, 4_991_000.0)]),
+    )
+
+    NetworkLoader._reproject_edge_geoms(g, src_crs="EPSG:4326", dst_crs="EPSG:32632")
+
+    for _u, _v, data in g.edges(data=True):
+        for x, y in data["geometry"].coords:
+            assert math.isfinite(x) and math.isfinite(y), f"non-finite coord {x},{y}"
+            # Both edges end up in projected (metric) space — |easting| ≫ 180.
+            assert abs(x) > 180

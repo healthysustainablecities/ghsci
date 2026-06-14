@@ -5,6 +5,11 @@ JSON dict prefixed with a version byte (``v1.``). The version byte
 exists so we can rotate the encoding scheme later without silently
 breaking active cursors — old-format tokens return ``400`` with
 ``code=cursor_version_unsupported`` so clients reset to the first page.
+
+Kept hand-rolled: it's ~50 LOC of stdlib ``base64`` + the shared
+``ghsci._hashing.canonical_blob`` over a small dict, stable and well-tested.
+If a maintained pagination library (e.g. ``fastapi-pagination``) is adopted
+project-wide, this module is redundant and can be retired.
 """
 
 from __future__ import annotations
@@ -15,6 +20,8 @@ import json
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from ghsci._hashing import canonical_blob
 
 CURSOR_VERSION = "v1"
 
@@ -28,7 +35,7 @@ class UnsupportedCursorVersionError(ValueError):
 
 
 def encode_cursor(payload: dict[str, Any]) -> str:
-    raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    raw = canonical_blob(payload)
     body = base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
     return f"{CURSOR_VERSION}.{body}"
 

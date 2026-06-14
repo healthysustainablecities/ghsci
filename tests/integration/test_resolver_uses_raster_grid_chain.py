@@ -90,6 +90,10 @@ def _make_synthetic_cog(path: Path) -> None:
 
 
 # The full mandatory loader chain a default (OSM, no GTFS) project resolves to.
+# The accessibility computation is no longer a loader (it runs as scalar
+# ``direct`` indicators in the compute run), so it is absent from the ingest
+# chain; SamplePoint/Poi/OpenSpace stay (they produce the curated features the
+# accessibility indicators consume).
 FULL_CHAIN = [
     "RegionLoader",
     "RasterGridLoader",
@@ -98,7 +102,6 @@ FULL_CHAIN = [
     "SamplePointLoader",
     "PoiLoader",
     "OpenSpaceLoader",
-    "AccessibilityLoader",
 ]
 
 
@@ -120,10 +123,10 @@ def _project_config(raster_path: Path) -> ProjectConfig:
 def test_resolved_chain_is_the_full_mandatory_chain(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
-    """OSM is mandatory, so a default project resolves to the full chain
-    [Region, RasterGrid, Osm, Network, SamplePoint, Poi, OpenSpace,
-    Accessibility]. Also preserves Codex M10.6.4 finding #1: no legacy
-    ``GridLoader``/``GhsPopLoader`` leak in.
+    """OSM is mandatory, so a default project resolves to the full ingest chain
+    [Region, RasterGrid, Osm, Network, SamplePoint, Poi, OpenSpace] — the
+    accessibility Dijkstra is an indicator now, not a loader. Also preserves
+    Codex M10.6.4 finding #1: no legacy ``GridLoader``/``GhsPopLoader`` leak in.
     """
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
@@ -159,7 +162,6 @@ def test_resolved_sources_keys_cover_the_full_chain(
         "sample_points",
         "poi",
         "open_space",
-        "accessibility",
     }
     assert set(args.sources.keys()) == expected, (
         f"sources keys {set(args.sources.keys())!r} != {expected!r}"
@@ -215,7 +217,6 @@ def test_street_network_config_maps_to_network_params(
         metric_crs=CRSReference(id="EPSG:25830"),
         street_network=StreetNetworkConfig(
             simplify=True,
-            intersection_tolerance_m=5.0,
             retain_all=True,
         ),
     )
@@ -228,9 +229,10 @@ def test_street_network_config_maps_to_network_params(
     assert np_["target_crs"] == "EPSG:25830"
     # street_network knobs forwarded under the loader's field names.
     assert np_["apply_osmnx_simplify"] is True
-    assert np_["intersection_tolerance_m"] == 5.0
     assert np_["retain_all"] is True
-    assert np_["pbf_reader"] == "pyrosm"
+    assert np_["pbf_reader"] == "overpass"
+    # The destructive routing-graph consolidation knob is gone entirely.
+    assert "intersection_tolerance_m" not in np_
     # resolver-owned identity present; no 'override' dict leakage.
     assert "feature_type_id" in np_
     assert "region_record_ref" in np_
@@ -330,36 +332,60 @@ def test_full_apply_via_resolver_writes_population_observations(
     # Sanity: roughly one obs per cell.
     assert len(obs) >= len(grid_feats) // 2
 
+    # Raw-zone inventory: the chain recorded the raster it read (bounds
+    # regions read no external files, so exactly one row).
+    raw_assets = pb.file_asset.list_assets(zone="raw")
+    assert [a.storage_uri for a in raw_assets] == [str(raster)]
+    assert raw_assets[0].format == "geotiff"
+    assert raw_assets[0].sha256
+    assert raw_assets[0].size_bytes == raster.stat().st_size
+
 
 # ---- Codex round-2 finding #1: indicator scheduling --------------
 
 
 @pytest.mark.integration
-def test_resolved_indicator_slugs_includes_population_per_sqkm(
+def test_indicator_run_schedules_population_per_sqkm_after_ingest(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
-    """The resolver MUST schedule ``population_per_sqkm`` when the
-    population slot is configured — even though RasterGridLoader's
-    static spec carries no ``produces_observation_keys``. The
-    planner derives the produced key from the resolved
-    ``attribute_key`` param.
+    """``resolve_indicator_run_args`` MUST schedule ``population_per_sqkm``
+    once the population chain has ingested — the planner's prior-state
+    probes find the grid_cell features + ``population_total`` observations
+    the loaders actually wrote.
 
-    Codex M10.6.4 round-2 finding #1: without this, applies could
-    succeed with zero indicator results despite loaders writing
-    correct observations (silent feature loss).
+    Codex M10.6.4 round-2 finding #1, reframed for the ingest/indicator
+    run split: an indicator run after a successful population ingest that
+    schedules zero population indicators is the same silent-loss failure.
     """
-    _backend, pb, _pid, _snap = project_backend
+    from ghsci.orchestration.resolver import resolve_indicator_run_args
+
+    _backend, pb, project_id, snapshot_id = project_backend
     raster = tmp_path / "ras.tif"
     _make_synthetic_cog(raster)
     cfg = _project_config(raster)
 
     args = resolve_apply_args(cfg, pb)
+    runner = LoaderRunner(
+        project_backend=pb,
+        project_id=project_id,
+        config_snapshot_id=snapshot_id,
+        orchestrator_run_id=RunId(uuid4()),
+        scratch_dir=tmp_path / "scratch",
+        registry=loader_registry,
+    )
+    # Self-contained population prefix (the OSM chain needs a real PBF;
+    # see test_full_apply_via_resolver_writes_population_observations).
+    runner.run(
+        [RegionLoader, RasterGridLoader],
+        sources=args.sources,
+        params_by_role=args.params_by_role,
+    )
 
-    assert "population_per_sqkm" in args.indicator_slugs, (
-        f"resolver returned indicator_slugs={args.indicator_slugs!r}; "
-        "expected population_per_sqkm to be schedulable when the "
-        "population slot is configured. RasterGridLoader.attribute_key "
-        "should drive the planner's produced-keys set."
+    ind_args = resolve_indicator_run_args(cfg, pb)
+    assert "population_per_sqkm" in ind_args.indicator_slugs, (
+        f"indicator run resolved indicator_slugs={ind_args.indicator_slugs!r}; "
+        "expected population_per_sqkm to be schedulable after the population "
+        "ingest wrote grid_cell features + population_total observations."
     )
 
 
@@ -673,8 +699,9 @@ def test_resolver_extends_chain_when_osm_source_configured(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
     """With OSM (mandatory), the resolver appends OsmLoader + NetworkLoader
-    (+ SamplePoint/Poi/OpenSpace/Accessibility) to the chain and registers the
-    matching source rows."""
+    (+ SamplePoint/Poi/OpenSpace) to the chain and registers the matching
+    source rows. The accessibility computation is an indicator now, so it has
+    no loader/source slot."""
 
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
@@ -692,8 +719,8 @@ def test_resolver_extends_chain_when_osm_source_configured(
     )
     args = resolve_apply_args(cfg, pb)
     chain = [c.__name__ for c in args.loader_classes]
-    # Chain extends with OSM + Network (M10.7.1) AND
-    # SamplePoint + POI + OpenSpace + Accessibility (M10.7.2).
+    # Chain extends with OSM + Network (M10.7.1) AND SamplePoint + POI +
+    # OpenSpace (M10.7.2). The accessibility Dijkstra is an indicator now.
     assert chain == [
         "RegionLoader",
         "RasterGridLoader",
@@ -702,7 +729,6 @@ def test_resolver_extends_chain_when_osm_source_configured(
         "SamplePointLoader",
         "PoiLoader",
         "OpenSpaceLoader",
-        "AccessibilityLoader",
     ], f"chain mismatch: {chain}"
 
     # Sources dict carries every new slot; params_by_role too.
@@ -712,22 +738,16 @@ def test_resolver_extends_chain_when_osm_source_configured(
         "sample_points",
         "poi",
         "open_space",
-        "accessibility",
     ):
         assert slot in args.sources, f"sources missing {slot!r}"
         assert slot in args.params_by_role, f"params_by_role missing {slot!r}"
     assert args.params_by_role["osm"]["source_path"] == str(pbf)
     assert "feature_type_id" in args.params_by_role["network"]
-    # Accessibility params force EPSG:4326 for v1 (every upstream
-    # loader writes 4326). M10.7.5 enables density emission
-    # unconditionally — target_year + grid_cells_crs + pop_attribute_key
-    # are wired so AccessibilityLoader emits population + intersection
-    # density observations alongside Family-1 distances.
-    acc_params = args.params_by_role["accessibility"]
-    assert acc_params["poi_crs"] == "EPSG:4326"
-    assert acc_params["target_year"] == 2024
-    assert acc_params["grid_cells_crs"] == "EPSG:4326"
-    assert acc_params["pop_attribute_key"] == "population_total"
+    # The accessibility computation is no longer wired into params_by_role —
+    # it reads project_config.indicators.overrides via the indicator-parameter
+    # channel (resolve_indicator_run_args → params_by_slug) in the compute run.
+    assert "accessibility" not in args.params_by_role
+    assert "accessibility" not in args.sources
 
 
 @pytest.mark.integration
@@ -772,18 +792,19 @@ def test_no_gtfs_config_does_not_schedule_gtfs_task_in_dag(
     assert "GtfsLoader" not in [c.__name__ for c in args.loader_classes]
 
     # ...and the DAG closure must NOT re-add it from the global registry.
+    # (Apply DAGs are ingest-only — no indicator tasks.)
     plan = build_apply_dag(
         run_id=RunId(uuid4()),
         loader_classes=args.loader_classes,
-        indicator_slugs=args.indicator_slugs,
+        indicator_slugs=[],
     )
     dag_roles = [c.__loader_spec__.integration_role for c in plan.loader_classes]
     assert "gtfs" not in dag_roles, (
         f"GTFS-less project scheduled a gtfs task in the DAG: {dag_roles}"
     )
     # region + raster_grid (which produce region + grid_cell) and the
-    # non-transit accessibility chain are all scheduled.
-    assert {"region", "raster_grid", "accessibility"} <= set(dag_roles)
+    # non-transit accessibility-feature chain are all scheduled.
+    assert {"region", "raster_grid", "sample_points", "open_space"} <= set(dag_roles)
     # No gtfs loader_step task row either.
     gtfs_tasks = [
         t for t in plan.tasks if t.kind == "loader_step" and ".gtfs." in t.node_ref
@@ -796,10 +817,10 @@ def test_resolver_wires_gtfs_when_feed_configured(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
     """M10.7.3: when one or more GTFS feeds are configured under
-    ``sources.gtfs``, the resolver inserts GtfsLoader ahead of
-    AccessibilityLoader in the chain, registers a ``gtfs`` source
-    row, and forwards feed_paths + representative_date into the
-    loader params. The chain length grows from 8 (M10.7.2) to 9."""
+    ``sources.gtfs``, the resolver appends GtfsLoader to the chain (it
+    produces the ``pt_stop`` features the GTFS distance indicators consume),
+    registers a ``gtfs`` source row, and forwards feed_paths +
+    representative_date into the loader params. The chain grows from 7 to 8."""
 
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
@@ -845,7 +866,6 @@ def test_resolver_wires_gtfs_when_feed_configured(
         "PoiLoader",
         "OpenSpaceLoader",
         "GtfsLoader",
-        "AccessibilityLoader",
     ], f"chain mismatch: {chain}"
     assert "gtfs" in args.sources
     gtfs_params = args.params_by_role["gtfs"]
@@ -902,19 +922,20 @@ def test_family_3_composites_scheduled_when_osm_chain_wired(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
     """M10.7.4: Family 3 composites (sp_daily_living_score,
-    sp_walkability_index, local_walkability) auto-schedule when the
-    full accessibility chain runs. They have indicator-to-indicator
-    dependencies, not loader-keyed dependencies, so the planner only
-    needs the upstream Family-1/2 indicators to be schedulable —
-    which they are once AccessibilityLoader is wired.
+    sp_walkability_index, local_walkability) auto-schedule when the full
+    accessibility-feature chain runs. They have indicator-to-indicator
+    dependencies that bottom out in the scalar accessibility producers
+    (sp_distance_*_m, sp_local_nh_avg_*), which are themselves schedulable
+    because their FeatureInput/ObservationInput leaves (network, sample_point,
+    poi, open_space, grid_cell, population_total) are produced by the resolved
+    ingest chain.
 
-    Note: sp_walkability_index and local_walkability ALSO depend on
-    sp_local_nh_avg_pop_density (Family 2), which needs density
-    observations emitted by AccessibilityLoader (target_year +
-    grid_cells_crs gate). The resolver does not enable density yet
-    (M10.7.5 coordinates that with RasterGridLoader's year-suffix
-    convention). Those slugs schedule but won't produce real rows
-    until density emission ships."""
+    Post run-split note: apply runs no longer schedule indicators, so this
+    exercises the planner directly against the resolved chain — the
+    spec-consistency guarantee (loader ``produces_*`` declarations satisfy the
+    producers' leaves, which satisfy the composites transitively) that makes the
+    same slugs schedulable in the indicator run after a real ingest."""
+    from ghsci.orchestration.resolver import _resolve_schedulable_indicator_slugs
 
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
@@ -931,7 +952,14 @@ def test_family_3_composites_scheduled_when_osm_chain_wired(
         osm=make_osm_source(params={"source_path": str(pbf)}),
     )
     args = resolve_apply_args(cfg, pb)
-    scheduled = set(args.indicator_slugs)
+    scheduled = set(
+        _resolve_schedulable_indicator_slugs(
+            loader_classes=args.loader_classes,
+            project_backend=pb,
+            params_by_role=args.params_by_role,
+            network_mode=args.network_mode,
+        )
+    )
     # Family 3 composites — all three should appear in the planner's
     # schedulable set when the full chain is wired.
     expected_family_3 = {
@@ -945,42 +973,6 @@ def test_family_3_composites_scheduled_when_osm_chain_wired(
     }
     missing = expected_family_3 - scheduled
     assert not missing, f"Family 3 composites missing from planner: {missing}"
-
-
-@pytest.mark.integration
-def test_resolver_propagates_raster_grid_attribute_key_to_accessibility(
-    project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
-) -> None:
-    """M10.7.5: when the operator overrides RasterGridLoader's
-    ``attribute_key`` via population params, the resolver passes the
-    same key to AccessibilityLoader's ``pop_attribute_key``. Without
-    this, density would silently scan a key the chain never wrote
-    when the operator picks a custom attribute_key."""
-
-    _backend, pb, _pid, _snap = project_backend
-    raster = tmp_path / "ras.tif"
-    _make_synthetic_cog(raster)
-    pbf = tmp_path / "fake.pbf"
-    pbf.write_bytes(b"fake")
-
-    cfg = make_project_config(
-        name="custom-attr-key",
-        codename="custom",
-        population=make_population_source(
-            params={
-                "source_path": str(raster),
-                "validate_as_cog": False,
-                # Operator override.
-                "attribute_key": "my_custom_pop_key",
-            },
-        ),
-        osm=make_osm_source(params={"source_path": str(pbf)}),
-    )
-    args = resolve_apply_args(cfg, pb)
-    assert args.params_by_role["raster_grid"]["attribute_key"] == "my_custom_pop_key"
-    assert (
-        args.params_by_role["accessibility"]["pop_attribute_key"] == "my_custom_pop_key"
-    )
 
 
 @pytest.mark.integration
@@ -1234,7 +1226,7 @@ def test_gtfs_rejects_divergent_threshold_class_across_feeds(
 
 
 def _osm_buffer_config(
-    raster: Path, pbf: Path, *, region_buffer_m: float, gtfs: Path | None = None
+    raster: Path, pbf: Path, *, buffer_m: float, gtfs: Path | None = None
 ) -> Any:
 
     gtfs_sources = (
@@ -1260,7 +1252,7 @@ def _osm_buffer_config(
     return make_project_config(
         name="buffer-test",
         codename="buffer",
-        region_buffer_m=region_buffer_m,
+        buffer_m=buffer_m,
         population=make_population_source(
             params={"source_path": str(raster), "validate_as_cog": False},
         ),
@@ -1273,7 +1265,7 @@ def _osm_buffer_config(
 def test_buffer_points_acquisition_loaders_at_buffered_region(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
-    """With ``region_buffer_m > 0``: the region params carry the buffer (in
+    """With ``region.buffer_m > 0``: the region params carry the buffer (in
     ``metric_crs``), the acquisition loaders (network / sample_points / poi /
     open_space) read ``project_region_buffered``, and the analysis grid
     (raster_grid) stays on the unbuffered ``project_region``."""
@@ -1291,11 +1283,11 @@ def test_buffer_points_acquisition_loaders_at_buffered_region(
     gtfs.write_bytes(b"fake-gtfs")
 
     args = resolve_apply_args(
-        _osm_buffer_config(raster, pbf, region_buffer_m=1600.0, gtfs=gtfs), pb
+        _osm_buffer_config(raster, pbf, buffer_m=1600.0, gtfs=gtfs), pb
     )
 
     region_params = args.params_by_role["region"]
-    assert region_params["region_buffer_m"] == 1600.0
+    assert region_params["buffer_m"] == 1600.0
     assert region_params["buffer_crs"] == "EPSG:32633"
 
     # Every acquisition loader that clips to the region polygon — including GTFS
@@ -1326,9 +1318,9 @@ def test_buffer_points_acquisition_loaders_at_buffered_region(
 def test_no_buffer_keeps_acquisition_loaders_on_analysis_region(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
-    """Default (``region_buffer_m=0``): no buffer params on the region, and the
-    acquisition loaders read the unbuffered analysis region — preserving the
-    pre-buffer behaviour exactly."""
+    """Unbuffered (``region.buffer_m=0``, explicitly disabling the 1600 m
+    default): no buffer params on the region, and the acquisition loaders read
+    the unbuffered analysis region."""
     from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 
     _backend, pb, _pid, _snap = project_backend
@@ -1337,10 +1329,12 @@ def test_no_buffer_keeps_acquisition_loaders_on_analysis_region(
     pbf = tmp_path / "fake.pbf"
     pbf.write_bytes(b"fake")
 
-    args = resolve_apply_args(_osm_buffer_config(raster, pbf, region_buffer_m=0.0), pb)
+    args = resolve_apply_args(_osm_buffer_config(raster, pbf, buffer_m=0.0), pb)
 
     region_params = args.params_by_role["region"]
-    assert "region_buffer_m" not in region_params
+    assert (
+        region_params["buffer_m"] == 0.0
+    )  # passed explicitly (loader default is 1600)
     assert "buffer_crs" not in region_params
 
     for slot in ("network", "sample_points", "poi", "open_space"):
@@ -1355,15 +1349,15 @@ def test_resolver_forwards_accessibility_pipeline_sections(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
     """The typed accessibility-pipeline sections (sample_points / accessibility /
-    poi / open_space) map directly into params_by_role — per-project POI /
-    open-space redefinition and routing knobs are config, not code. Resolver-
-    owned identity is set by the resolver and is *structurally* unreachable from
+    poi) map directly into params_by_role — per-project POI redefinition and
+    routing knobs are config. (Open space has no config section; the resolver
+    wires only its identity + metric_crs.) Resolver-owned identity is set by the
+    resolver and is *structurally* unreachable from
     the typed config (``extra="forbid"`` has no such field)."""
     from pydantic import ValidationError
 
     from ghsci.settings import (
-        AccessibilityConfig,
-        OpenSpaceConfig,
+        IndicatorSettings,
         PoiConfig,
         SamplePointsConfig,
     )
@@ -1376,16 +1370,17 @@ def test_resolver_forwards_accessibility_pipeline_sections(
             params={"source_path": str(raster), "validate_as_cog": False}
         ),
         sample_points=SamplePointsConfig(interval_m=50.0, clip_to_grid_cells=True),
-        accessibility=AccessibilityConfig(
-            accessibility_distance_m=500.0,
-            density_buffer_m=800.0,
-            density_formula="unique_cell_mean",
-            intersection_count_tolerance_m=12.0,
+        indicators=IndicatorSettings(
+            overrides={
+                "sp_distance_fresh_food_market_m": {"accessibility_distance_m": 500.0},
+                "sp_local_nh_avg_pop_density": {
+                    "density_buffer_m": 800.0,
+                    "density_formula": "unique_cell_mean",
+                    "intersection_count_tolerance_m": 12.0,
+                },
+            }
         ),
         poi=PoiConfig(layer2_overlay_path="/tmp/destinations_overlay.yaml"),
-        open_space=OpenSpaceConfig(
-            base_taxonomy="legacy_v0", overlay_path="/tmp/open_space_overlay.yaml"
-        ),
     )
 
     args = resolve_apply_args(cfg, pb)
@@ -1395,20 +1390,38 @@ def test_resolver_forwards_accessibility_pipeline_sections(
     assert sp["clip_to_grid_cells"] is True
     assert "feature_type_id" in sp  # resolver-owned identity present
 
-    acc = args.params_by_role["accessibility"]
-    assert acc["accessibility_distance_m"] == 500.0
-    assert acc["density_buffer_m"] == 800.0
-    assert acc["density_formula"] == "unique_cell_mean"
-    assert acc["intersection_count_tolerance_m"] == 12.0
-    assert acc["pop_attribute_key"] == "population_total"  # resolver-owned
+    # The accessibility computation is no longer a loader, so it has no
+    # params_by_role entry. Its config flows to the producer indicators via the
+    # generic per-indicator channel (``indicator_params_by_slug``).
+    assert "accessibility" not in args.params_by_role
+    from ghsci.indicators.config import indicator_params_by_slug
+
+    by_slug = indicator_params_by_slug(
+        cfg,
+        [
+            "sp_distance_fresh_food_market_m",
+            "sp_local_nh_avg_pop_density",
+        ],
+    )
+    assert (
+        by_slug["sp_distance_fresh_food_market_m"]["accessibility_distance_m"] == 500.0
+    )
+    dens = by_slug["sp_local_nh_avg_pop_density"]
+    assert dens["density_buffer_m"] == 800.0
+    assert dens["density_formula"] == "unique_cell_mean"
+    assert dens["intersection_count_tolerance_m"] == 12.0
 
     poi = args.params_by_role["poi"]
     assert poi["layer2_overlay_path"] == "/tmp/destinations_overlay.yaml"
     assert "feature_type_id" in poi
 
+    # Open space has no config section — the resolver wires only identity +
+    # metric_crs; the removed v2 knobs are structurally absent.
     osp = args.params_by_role["open_space"]
-    assert osp["base_taxonomy"] == "legacy_v0"
-    assert osp["overlay_path"] == "/tmp/open_space_overlay.yaml"
+    assert "feature_type_id" in osp
+    assert "metric_crs" in osp
+    assert "base_taxonomy" not in osp
+    assert "overlay_path" not in osp
 
     # Resolver-owned keys are structurally unreachable from the typed config.
     with pytest.raises(ValidationError):

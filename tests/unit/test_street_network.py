@@ -68,27 +68,30 @@ def test_walking_profile_reproduces_legacy_defaults() -> None:
 
 
 @pytest.mark.unit
-def test_config_defaults_are_walking_pyrosm() -> None:
+def test_config_defaults_are_walking_overpass() -> None:
     sn = StreetNetworkConfig()
     assert sn.profile == "walking"
-    assert sn.reader == "pyrosm"
-    assert sn.simplify is False
-    assert sn.intersection_tolerance_m == 10.0
+    assert sn.reader == "overpass"
+    # Industry-standard routable graph: simplify on by default.
+    assert sn.simplify is True
 
 
 @pytest.mark.unit
 def test_config_rejects_removed_legacy_keys() -> None:
     """``extra="forbid"`` rejects the old override-style keys, so a stale
-    config fails loud rather than silently ignoring them."""
+    config fails loud rather than silently ignoring them. ``intersection_tolerance_m``
+    is now one of them — the destructive consolidation path was removed."""
     for bad in ("network_type", "network_overrides", "target_crs"):
         with pytest.raises(ValidationError):
             StreetNetworkConfig(**{bad: "walking"})
 
 
 @pytest.mark.unit
-def test_config_rejects_non_positive_tolerance() -> None:
+def test_config_rejects_removed_intersection_tolerance_key() -> None:
+    # The routing-graph consolidation knob was removed; a stale config that
+    # still sets it must fail loud, not silently ignore it.
     with pytest.raises(ValidationError):
-        StreetNetworkConfig(intersection_tolerance_m=0)
+        StreetNetworkConfig(intersection_tolerance_m=10.0)
 
 
 @pytest.mark.unit
@@ -191,13 +194,17 @@ def test_loader_resolves_profile_to_pyrosm_network_type(
     monkeypatch.setattr(NetworkLoader, "_read_pbf_to_gdfs", _fake_read)
 
     params = NetworkLoaderParams(
-        feature_type_id=str(uuid4()), profile="cycling", target_crs="EPSG:3857"
+        feature_type_id=str(uuid4()),
+        profile="cycling",
+        pbf_reader="pyrosm",
+        target_crs="EPSG:3857",
     )
     with pytest.raises(_Stop):
         NetworkLoader()._build_graph(
             pbf_path=Path("x.pbf"),
             region_polygon=sg.box(0.0, 0.0, 1.0, 1.0),
             params=params,
+            target_crs="EPSG:3857",
         )
 
     assert captured["network_type"] == "cycling"

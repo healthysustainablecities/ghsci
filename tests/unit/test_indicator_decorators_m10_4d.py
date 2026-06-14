@@ -43,6 +43,7 @@ def _fid(label: str) -> UUID:
 def _all_specs() -> list[Any]:
     indicator_registry._kernels.clear()  # noqa: SLF001
     import ghsci.indicators.builtins.access_scores as access_scores
+    import ghsci.indicators.builtins.accessibility as accessibility
     import ghsci.indicators.builtins.city_aggregations as city_aggs
     import ghsci.indicators.builtins.composites as composites
     import ghsci.indicators.builtins.density as density
@@ -50,6 +51,7 @@ def _all_specs() -> list[Any]:
     import ghsci.indicators.builtins.population_per_sqkm as population
 
     for module in (
+        accessibility,
         access_scores,
         density,
         composites,
@@ -90,9 +92,12 @@ def test_family_5_registers_five_city_aggregations() -> None:
     assert expected.issubset(actual)
 
 
-def test_total_v1_indicator_count_is_26_after_4d() -> None:
-    """26 = catalog 25 + population_per_sqkm reference."""
-    assert len(_all_specs()) == 26
+def test_total_v1_indicator_count_after_4d() -> None:
+    """34 = the prior 26 (catalog 25 + population_per_sqkm reference) + the 8
+    new accessibility distance producers. The 2 sample-point density metrics
+    moved module (density.py → accessibility.py) but kept their slugs, so they
+    don't change the count."""
+    assert len(_all_specs()) == 34
 
 
 # ---- grouped_by direction is correct -------------------------------

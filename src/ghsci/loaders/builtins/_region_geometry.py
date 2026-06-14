@@ -11,6 +11,24 @@ from __future__ import annotations
 from typing import Any
 
 
+def _selected_region_feature(
+    region_result: Any, *, prefer_buffered: bool = True
+) -> Any:
+    from ghsci.loaders.builtins.region import (
+        REGION_BUFFERED_SOURCE_RECORD_REF,
+        REGION_SOURCE_RECORD_REF,
+    )
+
+    features = list(getattr(region_result.batch, "features", []) or [])
+    by_ref = {f.source_record_ref: f for f in features}
+    order = (
+        (REGION_BUFFERED_SOURCE_RECORD_REF, REGION_SOURCE_RECORD_REF)
+        if prefer_buffered
+        else (REGION_SOURCE_RECORD_REF, REGION_BUFFERED_SOURCE_RECORD_REF)
+    )
+    return next((by_ref[ref] for ref in order if ref in by_ref), None)
+
+
 def region_aoi_bbox(
     region_result: Any,
     *,
@@ -33,19 +51,7 @@ def region_aoi_bbox(
     """
     import shapely.wkb
 
-    from ghsci.loaders.builtins.region import (
-        REGION_BUFFERED_SOURCE_RECORD_REF,
-        REGION_SOURCE_RECORD_REF,
-    )
-
-    features = list(getattr(region_result.batch, "features", []) or [])
-    by_ref = {f.source_record_ref: f for f in features}
-    order = (
-        (REGION_BUFFERED_SOURCE_RECORD_REF, REGION_SOURCE_RECORD_REF)
-        if prefer_buffered
-        else (REGION_SOURCE_RECORD_REF, REGION_BUFFERED_SOURCE_RECORD_REF)
-    )
-    feat = next((by_ref[ref] for ref in order if ref in by_ref), None)
+    feat = _selected_region_feature(region_result, prefer_buffered=prefer_buffered)
     if feat is None:
         return None
     geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
@@ -53,4 +59,24 @@ def region_aoi_bbox(
     return (float(minx), float(miny), float(maxx), float(maxy))
 
 
-__all__ = ["region_aoi_bbox"]
+def region_aoi_country_alpha2(
+    region_result: Any,
+    *,
+    prefer_buffered: bool = False,
+) -> str | None:
+    """ISO alpha-2 country code carried by the resolved region feature, if any."""
+
+    feat = _selected_region_feature(region_result, prefer_buffered=prefer_buffered)
+    if feat is None:
+        return None
+    attrs = getattr(feat, "attributes_json", None)
+    if not isinstance(attrs, dict):
+        return None
+    code = attrs.get("country_code")
+    if not isinstance(code, str):
+        return None
+    code = code.strip().upper()
+    return code if len(code) == 2 and code.isalpha() else None
+
+
+__all__ = ["region_aoi_bbox", "region_aoi_country_alpha2"]

@@ -36,7 +36,13 @@ CREATE TABLE IF NOT EXISTS projects (
 
 CREATE TABLE IF NOT EXISTS project_config_snapshot (
     id                       UUID      PRIMARY KEY,
-    project_id               UUID      NOT NULL REFERENCES projects(id),
+    -- Application-level reference, NOT a DB-enforced FK: DuckDB v1.x blocks
+    -- UPDATE/DELETE on a FK-referenced parent, which would break `UPDATE projects`
+    -- (the web draft autosave) once a snapshot exists. Same reasoning as the
+    -- cross-DB references above and 0002_drop_task_run_fk.sql. Integrity is enforced
+    -- at the application layer (snapshots are only created for an existing project
+    -- inside `create_snapshot` / `open_apply_atomic`, single-writer).
+    project_id               UUID      NOT NULL,
     config_version           INTEGER   NOT NULL,
     config_hash              TEXT      NOT NULL,
     -- Raw user intent (for re-edit / re-export).
@@ -64,7 +70,10 @@ CREATE INDEX IF NOT EXISTS ix_project_config_snapshot_created
 
 CREATE TABLE IF NOT EXISTS runs (
     id                  UUID      PRIMARY KEY,
-    project_id          UUID      NOT NULL REFERENCES projects(id),
+    -- Application-level reference, NOT a DB-enforced FK (see project_config_snapshot
+    -- above): a FK here blocks `UPDATE projects` once a run exists, breaking the web
+    -- draft autosave. Integrity is enforced at the application layer.
+    project_id          UUID      NOT NULL,
     config_snapshot_id  UUID      NOT NULL REFERENCES project_config_snapshot(id),
     -- Closed enum: apply | partial_apply | indicator_only | report_only.
     kind                TEXT      NOT NULL,

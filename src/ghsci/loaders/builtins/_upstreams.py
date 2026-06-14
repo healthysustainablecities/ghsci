@@ -12,7 +12,7 @@ upstream contract is defined once.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import shapely.wkb
 from shapely.geometry.base import BaseGeometry
@@ -20,22 +20,41 @@ from shapely.geometry.base import BaseGeometry
 from ghsci.loaders.runner import LoaderRunResult
 
 
+def region_feature(
+    region_result: LoaderRunResult, record_ref: str, *, loader_name: str
+) -> Any:
+    """Return the applied feature row (with ``.id``) emitted by upstream
+    RegionLoader under ``record_ref``, from ``result.applied['features']``
+    (the post-write rows, so ``.id`` is the canonical feature id).
+
+    Strict match on ``source_record_ref`` — no "single-feature fallback"
+    because that would silently pick the wrong region in multi-region
+    projects (e.g., upstream emits ``metro_region`` but the caller
+    defaults to ``project_region``). Raises ``ValueError`` listing the
+    available refs when the feature is absent so a misconfigured
+    ``region_record_ref`` fails loud."""
+    feats = region_result.applied.get("features", [])
+    for feat in feats:
+        if feat.source_record_ref == record_ref:
+            return feat
+    raise ValueError(
+        f"{loader_name}: region feature {record_ref!r} not found in "
+        f"upstream 'region' loader's results "
+        f"(saw {[f.source_record_ref for f in feats]!r}). "
+        "Set the loader's region_record_ref parameter to match the "
+        "upstream region's source_record_ref."
+    )
+
+
 def region_polygon(
     region_result: LoaderRunResult, record_ref: str, *, loader_name: str
 ) -> BaseGeometry:
     """Return the AOI polygon emitted by upstream RegionLoader under
-    ``record_ref``. Strict match on ``source_record_ref`` (same posture as
-    GridLoader); raises ``ValueError`` listing the available refs when the
-    feature is absent so a misconfigured ``region_record_ref`` fails loud."""
-    feats = region_result.applied.get("features", [])
-    for feat in feats:
-        if feat.source_record_ref == record_ref:
-            return shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
-    raise ValueError(
-        f"{loader_name}: region feature {record_ref!r} not found in "
-        f"upstream 'region' loader's results "
-        f"(saw {[f.source_record_ref for f in feats]!r})."
-    )
+    ``record_ref``. Thin wrapper over :func:`region_feature` for the
+    consumers (NetworkLoader, PoiLoader, …) that only need the geometry,
+    not the feature row."""
+    feat = region_feature(region_result, record_ref, loader_name=loader_name)
+    return shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
 
 
 def require_osm_asset(
@@ -61,4 +80,4 @@ def require_osm_asset(
     return Path(asset.path)
 
 
-__all__ = ["region_polygon", "require_osm_asset"]
+__all__ = ["region_feature", "region_polygon", "require_osm_asset"]

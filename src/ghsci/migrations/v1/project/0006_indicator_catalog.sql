@@ -100,11 +100,10 @@ CREATE TABLE IF NOT EXISTS curated.indicator_result_set (
     CHECK (status IN ('running', 'succeeded', 'failed', 'stale', 'cancelled'))
 );
 
-CREATE INDEX IF NOT EXISTS ix_result_set_slug_fingerprint
-    ON curated.indicator_result_set
-    (indicator_slug, input_fingerprint, scenario_id, status);
-CREATE INDEX IF NOT EXISTS ix_result_set_task
-    ON curated.indicator_result_set (task_id);
+-- NOTE: no secondary ART indexes on indicator_result_set. The worker mutates
+-- status as result sets complete, and DuckDB 1.5.2 ART maintenance can
+-- fatal-abort on mutated rows during re-apply churn (same reason as
+-- curated.feature/observation). Duplicate-run guards stay repository-level.
 
 -- ---- curated.indicator_result -------------------------------------
 -- Long-format per-feature result rows. Same value-column-union
@@ -117,7 +116,7 @@ CREATE INDEX IF NOT EXISTS ix_result_set_task
 -- same transaction (atomic() in src/ghsci/storage/duckdb/transactions.py).
 -- See test_atomicity_contract.py::test_indicator_results_reject_unknown_feature_id.
 CREATE TABLE IF NOT EXISTS curated.indicator_result (
-    id                  UUID     PRIMARY KEY,
+    id                  UUID     NOT NULL,
     result_set_id       UUID     NOT NULL,
     feature_id          UUID     NOT NULL,
     value_type          TEXT     NOT NULL,
@@ -149,7 +148,7 @@ CREATE TABLE IF NOT EXISTS curated.indicator_result (
     CHECK (confidence IS NULL OR (confidence >= 0.0 AND confidence <= 1.0))
 );
 
-CREATE INDEX IF NOT EXISTS ix_result_set
-    ON curated.indicator_result (result_set_id);
-CREATE INDEX IF NOT EXISTS ix_result_feature
-    ON curated.indicator_result (feature_id);
+-- NOTE: no ART secondary indexes on indicator_result. These rows are bulk
+-- (re)inserted on every apply; filtered columnar scans are preferred over
+-- risking DuckDB 1.5.2 ART maintenance aborts on re-apply (same reason as
+-- curated.feature/observation).

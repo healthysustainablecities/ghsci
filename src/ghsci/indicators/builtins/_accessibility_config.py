@@ -1,0 +1,203 @@
+"""Accessibility producer configuration — destination categories + param models.
+
+Pure data + Pydantic models, no I/O and no ``ProjectConfig`` import. Split out of
+``accessibility.py`` so the destination table and the per-project parameter
+schemas are separable from the Dijkstra/graph algorithm (``_accessibility_core``)
+and the ``@indicator`` kernel layer (``accessibility``).
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, PositiveFloat
+
+# Curated-storage CRS invariant (v1): every ``curated.feature`` layer except
+# ``sample_point`` and ``network`` is canonical EPSG:4326 (per
+# 06_CANONICAL_DATA_MODEL.md + the CLAUDE.md CRS gotcha). The destination layers
+# (poi / open_space / pt_stop) and grid_cell are therefore always read in 4326
+# and reprojected into the network's metric CRS. The loader carried per-upstream
+# CRS params to guard against divergent loader *output*; reading from curated
+# storage instead, the invariant holds and the source CRS is fixed.
+_CURATED_CRS = "EPSG:4326"
+
+
+class _DestSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    producer_slug: str
+    """``sp_distance_<destination>_m`` indicator slug."""
+
+    name: str
+    """Human label for the producer indicator."""
+
+    type_slug: str
+    """``feature_type.type_slug`` to filter on (poi / open_space / pt_stop)."""
+
+    predicate_kind: str
+    """How to filter the destination features:
+    - ``"category"``: features with ``attributes_json[category_id] == criterion``
+    - ``"area_ha_ge"``: features with ``attributes_json[area_ha] >= float(criterion)``
+    - ``"all"``: every feature of the given type_slug
+    - ``"headway_le"``: features with ``attributes_json[headway_min]`` ≤ ``int(criterion)``
+    """
+
+    criterion: str
+    """The argument to predicate_kind. ``""`` for ``"all"``."""
+
+    dest_required: bool
+    """Whether the destination feature type is guaranteed present after an
+    ingest. ``poi`` / ``open_space`` always are (their loaders always run);
+    ``pt_stop`` exists only when GTFS was ingested, so the GTFS distance
+    producers mark it optional (``required=False``) to stay schedulable in a
+    no-GTFS project (the kernel emits null rows for every sample point)."""
+
+
+# Maps 1:1 onto the 8 Family-1 access scores (see ``access_scores.py``). The
+# criteria + predicates are byte-identical to the former loader's
+# DESTINATION_CATEGORIES so the ported Dijkstra produces identical distances.
+DESTINATION_CATEGORIES: list[_DestSpec] = [
+    _DestSpec(
+        producer_slug="sp_distance_fresh_food_market_m",
+        name="Distance to nearest fresh food market",
+        type_slug="poi",
+        predicate_kind="category",
+        criterion="fresh_food_market",
+        dest_required=True,
+    ),
+    _DestSpec(
+        producer_slug="sp_distance_convenience_m",
+        name="Distance to nearest convenience store",
+        type_slug="poi",
+        predicate_kind="category",
+        criterion="convenience",
+        dest_required=True,
+    ),
+    _DestSpec(
+        producer_slug="sp_distance_public_transport_osm_m",
+        name="Distance to nearest public transport (OSM)",
+        type_slug="poi",
+        predicate_kind="category",
+        criterion="pt_any",
+        dest_required=True,
+    ),
+    _DestSpec(
+        producer_slug="sp_distance_public_open_space_any_m",
+        name="Distance to nearest public open space (any size)",
+        type_slug="open_space",
+        predicate_kind="all",
+        criterion="",
+        dest_required=True,
+    ),
+    _DestSpec(
+        producer_slug="sp_distance_public_open_space_large_m",
+        name="Distance to nearest public open space (>=1.5 ha)",
+        type_slug="open_space",
+        predicate_kind="area_ha_ge",
+        criterion="1.5",
+        dest_required=True,
+    ),
+    _DestSpec(
+        producer_slug="sp_distance_pt_stop_m",
+        name="Distance to nearest transit stop (GTFS)",
+        type_slug="pt_stop",
+        predicate_kind="all",
+        criterion="",
+        dest_required=False,
+    ),
+    _DestSpec(
+        producer_slug="sp_distance_pt_stop_headway_le_30_m",
+        name="Distance to nearest transit stop (GTFS, headway <=30min)",
+        type_slug="pt_stop",
+        predicate_kind="headway_le",
+        criterion="30",
+        dest_required=False,
+    ),
+    _DestSpec(
+        producer_slug="sp_distance_pt_stop_headway_le_20_m",
+        name="Distance to nearest transit stop (GTFS, headway <=20min)",
+        type_slug="pt_stop",
+        predicate_kind="headway_le",
+        criterion="20",
+        dest_required=False,
+    ),
+]
+
+
+class DistanceProducerParams(BaseModel):
+    """Search radius for the nearest-destination Dijkstra (per-indicator, set via
+    ``project_config.indicators.overrides[slug]``)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    accessibility_distance_m: PositiveFloat = 1500.0
+    """Maximum search radius for nearest-destination queries, in metres
+    (legacy/v0 default 1500 m). The Family-1 scorers apply their own soft
+    threshold on top; this only bounds Dijkstra expansion."""
+
+    sample_point_snap: Literal["nearest_node", "two_node_interpolation"] = (
+        "nearest_node"
+    )
+    """How each sample point's distance is derived from the per-node Dijkstra
+    result. ``nearest_node`` (v2 modern): snap the sample point to its single
+    nearest network node and use that node's distance. ``two_node_interpolation``
+    (legacy GHSCI v0 parity, ``setup_sp.create_full_nodes``): use the sample
+    point's two edge-endpoint nodes (``n1``/``n2``, stored by SamplePointLoader)
+    and take ``min(dist(n1)+n1_distance, dist(n2)+n2_distance)`` — adding the
+    along-edge offset the single-node snap drops."""
+
+
+class DensityProducerParams(BaseModel):
+    """Network-buffer density knobs (per-indicator, set via
+    ``project_config.indicators.overrides[slug]``)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    density_buffer_m: PositiveFloat = 1000.0
+    """Network-buffer radius for population + intersection density (metres;
+    legacy + Higgs et al. 2019 default 1000 m)."""
+
+    density_formula: Literal["network_buffer_sum", "unique_cell_mean"] = (
+        "network_buffer_sum"
+    )
+    """``network_buffer_sum`` (v2 modern): ``Σ(reachable_attr) / (π·buffer_km²)``.
+    ``unique_cell_mean`` (legacy v0 parity): mean of reached cells' pre-computed
+    densities. The two diverge ~55% on Las Palmas."""
+
+    intersection_count_tolerance_m: PositiveFloat | None = None
+    """``None`` (modern): an intersection is any graph node with degree ≥ 3.
+    ``<float>`` (legacy v0): clusters from ``ox.consolidate_intersections(...,
+    tolerance=..., rebuild_graph=False, dead_ends=False)`` snapped to nodes."""
+
+    sample_point_snap: Literal["nearest_node", "two_node_interpolation"] = (
+        "nearest_node"
+    )
+    """How each sample point's density is derived from the per-node values.
+    ``nearest_node`` (v2 modern): use the single nearest node's density.
+    ``two_node_interpolation`` (legacy GHSCI v0 parity,
+    ``setup_sp.process_distant_nodes``): proximity-weighted mean of the sample
+    point's two edge-endpoint nodes, weight ``wᵢ = 1 − offsetᵢ/(offset1+offset2)``."""
+
+
+# (slug, name, attribute_kind, unit) for the 2 density producers.
+_DENSITY_PRODUCERS: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "sp_local_nh_avg_pop_density",
+        "Sample-point local neighbourhood average population density",
+        "population",
+        "people_per_km2",
+    ),
+    (
+        "sp_local_nh_avg_intersection_density",
+        "Sample-point local neighbourhood average intersection density",
+        "intersection",
+        "intersections_per_km2",
+    ),
+)
+
+
+__all__ = [
+    "DESTINATION_CATEGORIES",
+    "DensityProducerParams",
+    "DistanceProducerParams",
+]

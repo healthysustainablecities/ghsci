@@ -27,6 +27,7 @@ from ghsci.storage.ids import (
     ProjectId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
+from ghsci.storage.interfaces.observation import ObservationWrite
 
 # A VALID unit-square polygon in EPSG:4326 — POLYGON((0 0,1 0,1 1,0 1,0 0)).
 # (The shared fixture constant elsewhere is a self-crossing ring that
@@ -152,6 +153,50 @@ def test_list_current_features_geojson(project_backend: Any) -> None:
 
 
 @pytest.mark.contract
+def test_geojson_include_observations_merges_choropleth_value(
+    project_backend: Any,
+) -> None:
+    """``include_observations`` joins each named observation's current numeric
+    value into the feature's ``properties`` (the choropleth data path). Cells
+    with no observation simply omit the key. DuckDB-only (geojson is native)."""
+    backend, kind = project_backend
+    if kind == "memory":
+        pytest.skip("geojson is DuckDB-only")
+    _seed(backend)
+    grid = backend.feature.list_current_features(feature_type_slug="grid_cell")
+    src = _source(backend, slot="population", role="population")
+    # One cell gets a population value; the other deliberately gets none.
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=grid[0].id,
+                source_id=src,
+                ingestion_run_id=IngestionRunId(uuid4()),
+                attribute_key="population_total",
+                value_type="numeric",
+                value_numeric=1234.0,
+                unit="people",
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+    by_id = {
+        str(r.id): r
+        for r in backend.feature.list_current_features_geojson(
+            feature_type_slug="grid_cell",
+            include_observations=["population_total"],
+        )
+    }
+    assert by_id[str(grid[0].id)].properties["population_total"] == 1234.0
+    # The cell with no observation must not carry the key (frontend treats a
+    # missing value as "no data", not zero).
+    assert "population_total" not in by_id[str(grid[1].id)].properties
+    # Without include_observations the value is NOT merged (flat-fill default).
+    plain = backend.feature.list_current_features_geojson(feature_type_slug="grid_cell")
+    assert all("population_total" not in r.properties for r in plain)
+
+
+@pytest.mark.contract
 def test_build_layers_manifest_parity(project_backend: Any) -> None:
     backend, _kind = project_backend
     _seed(backend)
@@ -161,10 +206,54 @@ def test_build_layers_manifest_parity(project_backend: Any) -> None:
     assert by_slug["grid_cell"].transport == "geojson"
     assert by_slug["grid_cell"].count == 2
     assert by_slug["grid_cell"].geojson_url is not None
+    # No population observations seeded → no choropleth scale (flat-fill fallback).
+    assert by_slug["grid_cell"].choropleth is None
+    assert by_slug["region"].choropleth is None
     # region present but does not by itself constitute "data".
     assert manifest.has_data is True
     # z-order: region (10) before grid_cell (20).
     assert [e.type_slug for e in manifest.layers] == ["region", "grid_cell"]
+
+
+@pytest.mark.contract
+def test_manifest_choropleth_scale(project_backend: Any) -> None:
+    """A choropleth layer with population observations gets a server-computed
+    scale (attribute + interior quantile breaks + min/max) so every tile and the
+    legend share the same breaks. Backend-agnostic (uses list_current_values)."""
+    backend, _kind = project_backend
+    _seed(backend)
+    grid = backend.feature.list_current_features(feature_type_slug="grid_cell")
+    src = _source(backend, slot="population", role="population")
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=grid[0].id,
+                source_id=src,
+                ingestion_run_id=IngestionRunId(uuid4()),
+                attribute_key="population_total",
+                value_type="numeric",
+                value_numeric=10.0,
+                unit="people",
+                valid_from=datetime.now(UTC),
+            ),
+            ObservationWrite(
+                feature_id=grid[1].id,
+                source_id=src,
+                ingestion_run_id=IngestionRunId(uuid4()),
+                attribute_key="population_total",
+                value_type="numeric",
+                value_numeric=200.0,
+                unit="people",
+                valid_from=datetime.now(UTC),
+            ),
+        ]
+    )
+    manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
+    cho = {e.type_slug: e for e in manifest.layers}["grid_cell"].choropleth
+    assert cho is not None
+    assert cho.attribute == "population_total"
+    assert cho.min == 10.0
+    assert cho.max == 200.0
 
 
 @pytest.mark.contract
@@ -183,6 +272,29 @@ def test_read_layer_tile(project_backend: Any) -> None:
     # A far NW tile contains no feature → None (HTTP 204).
     empty = backend.feature.read_layer_tile(type_slug="grid_cell", z=5, x=0, y=0)
     assert empty is None
+    # Choropleth: include_observation bakes the value into the tile so the client
+    # colours by it. After seeding an observation, the key appears in the MVT.
+    grid = backend.feature.list_current_features(feature_type_slug="grid_cell")
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=grid[0].id,
+                source_id=_source(backend, slot="population", role="population"),
+                ingestion_run_id=IngestionRunId(uuid4()),
+                attribute_key="population_total",
+                value_type="numeric",
+                value_numeric=42.0,
+                unit="people",
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+    choro_tile = backend.feature.read_layer_tile(
+        type_slug="grid_cell", z=0, x=0, y=0, include_observation="population_total"
+    )
+    assert isinstance(choro_tile, bytes)
+    # The property key is encoded as a string in the MVT layer's key table.
+    assert b"population_total" in choro_tile
 
 
 @pytest.mark.contract

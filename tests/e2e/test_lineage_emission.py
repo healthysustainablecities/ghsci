@@ -84,8 +84,6 @@ def test_cancelled_run_emits_abort_event(client: TestClient, tmp_path: Path) -> 
     """A pre-flagged cancellation produces a START + ABORT pair
     (not COMPLETE/FAIL). Verifies the event_type_for_status mapping."""
     pid = str(uuid4())
-    # Save snapshot first.
-    client.post(f"/api/v1/projects/{pid}", json=_payload())
 
     from ghsci.orchestration import Orchestrator
     from ghsci.storage.ids import ProjectId
@@ -100,6 +98,8 @@ def test_cancelled_run_emits_abort_event(client: TestClient, tmp_path: Path) -> 
     emitter: InMemoryLineageEmitter = client.app.state.lineage_emitter
     project_pid = ProjectId(uuid4().__class__(pid))
     cfg = make_project_config()
+    # Seed the project row + snapshot directly via the repository.
+    backend.project_config.save_intent(project_pid, cfg)
     snap = backend.project_config.create_snapshot(
         project_pid, cfg, source="api", code_version="t"
     )

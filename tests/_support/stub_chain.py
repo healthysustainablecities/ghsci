@@ -29,11 +29,14 @@ from typing import Any
 from ghsci.loaders import CuratedWriteBatch, LoaderContext, source_loader
 from ghsci.storage.interfaces.feature import FeatureWrite
 
-# Unit-square polygon WKB (same constant the loader/runner contract tests use).
+# Unit-square polygon WKB — a GEOS-valid CLOSED ring, because real indicator
+# kernels (e.g. ``population_per_sqkm``) compute areas over these geometries
+# in indicator-run e2e tests. (The similar constant in the storage-contract
+# tests is only ever stored/echoed, so validity doesn't matter there.)
 _POLY_WKB_HEX = (
     "0103000000010000000500000000000000000000000000000000000000"
-    "000000000000F03F00000000000000000000000000000000000000000000F03F"
-    "000000000000F03F0000000000000000000000000000F03F0000000000000000"
+    "000000000000F03F0000000000000000000000000000F03F000000000000F03F"
+    "0000000000000000000000000000F03F00000000000000000000000000000000"
 )
 
 # Stub chain length with no indicators scheduled → total tasks == this. Tests
@@ -169,11 +172,11 @@ def stub_loader_chain(seeded: dict[str, Any], *, failing: bool = False) -> list[
 
 def stub_apply_args(seeded: dict[str, Any], *, failing: bool = False) -> dict[str, Any]:
     """The kwargs a ``ResolvedApplyArgs`` for the stub chain needs:
-    ``loader_classes`` + ``indicator_slugs=[]`` (no indicator phase) + the
-    ``sources``/``params_by_role`` maps keyed by the loaders' integration roles."""
+    ``loader_classes`` + the ``sources``/``params_by_role`` maps keyed by the
+    loaders' integration roles. Apply runs are ingest-only — indicator
+    computation is a separate ``indicator_only`` run."""
     return {
         "loader_classes": stub_loader_chain(seeded, failing=failing),
-        "indicator_slugs": [],
         "sources": {"region": seeded["region_src"], "grid_cells": seeded["grid_src"]},
         "params_by_role": {"region": {}, "grid_cells": {}},
         "network_mode": "walking",

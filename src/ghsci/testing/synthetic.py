@@ -2,10 +2,21 @@
 
 Per ``docs/architecture/BENCHMARKS.md``: indicator benchmarks need a
 realistic backend state without paying the cost of running the actual
-loader chain (OSM extract, OSMnx network build, accessibility Dijkstra,
+loader chain (OSM extract from Geofabrik, the full OSMnx network build,
 ~15 min on Las Palmas scale). This module synthesises the canonical
-state — features, observations, relationships, the walkability
-benchmark — that every indicator's input declarations resolve against.
+state — features, observations, relationships, a small synthetic
+pedestrian network, and the walkability benchmark — that every
+indicator's input declarations resolve against.
+
+Because the accessibility metrics are now scalar ``direct`` indicators
+(the multi-source Dijkstra distances + neighbourhood densities), the seed
+includes a **synthetic routable network** (a grid lattice over the region,
+written as GeoParquet + a ``network`` sentinel feature) plus scattered
+``poi`` / ``open_space`` / ``pt_stop`` destinations, so the accessibility
+producer indicators run real Dijkstra/density math against it and the
+downstream Family-1/2/3/4/5 composites benchmark against real upstream
+rows. The graph is geometrically plausible but not semantically meaningful
+(benchmark footprint, not value correctness).
 
 The synthetic data is **geometrically plausible** (cells tile a square
 bbox, sample points scatter inside each cell, distances are random but
@@ -31,6 +42,7 @@ from __future__ import annotations
 import math
 import random
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -58,27 +70,11 @@ _SAMPLE_POINTS_PER_CELL = 6
 """Six sample points per cell mirrors the legacy GHSCI v0 default for
 30 m spacing on a typical 100 m × 100 m grid cell."""
 
-# Distance-observation attribute keys that the AccessibilityLoader
-# would emit and that Family-1 access-score indicators read. Keep in
-# lockstep with ``DESTINATION_CATEGORIES`` in
-# ``ghsci.loaders.builtins.accessibility``.
-_DISTANCE_KEYS: tuple[str, ...] = (
-    "distance_to_nearest_fresh_food_market_m",
-    "distance_to_nearest_convenience_m",
-    "distance_to_nearest_public_transport_osm_m",
-    "distance_to_nearest_public_open_space_any_m",
-    "distance_to_nearest_public_open_space_large_m",
-    "distance_to_nearest_pt_stop_m",
-    "distance_to_nearest_pt_stop_with_headway_le_30min_m",
-    "distance_to_nearest_pt_stop_with_headway_le_20min_m",
-)
-
-# Density-observation attribute keys (Family-2 inputs, also consumed
-# by the walkability composites via Family-2-gc aggregation).
-_DENSITY_KEYS: tuple[str, ...] = (
-    "population_within_1000m_network_per_sqkm",
-    "intersection_density_within_1000m_network_per_sqkm",
-)
+# Fraction of grid cells that receive a destination feature of each kind.
+# The accessibility producer indicators (sp_distance_*_m) compute distances
+# to these; a sparse scatter keeps the Dijkstra meaningful without bloating
+# the seed.
+_DEST_FRACTION = 0.1
 
 
 def seed_synthetic_city(
@@ -87,7 +83,7 @@ def seed_synthetic_city(
     scale: Scale = "small",
     config_snapshot_id: ConfigSnapshotId,
     seed: int = 42,
-) -> dict[str, int]:
+) -> dict[str, int | str]:
     """Populate a project backend with synthetic city data for the
     indicator benchmark suite.
 
@@ -102,7 +98,10 @@ def seed_synthetic_city(
     6. Write ``spatial_containment`` relationships
        (sample_point.child → grid_cell.parent).
     7. Write population observations on grid_cells.
-    8. Write 8 distance + 2 density observations per sample_point.
+    8. Seed a synthetic routable network (grid lattice → GeoParquet +
+       ``network`` sentinel) and scatter ``poi`` / ``open_space`` /
+       ``pt_stop`` destinations, so the accessibility producer indicators
+       run real Dijkstra/density against them.
     9. Bootstrap the Layer A walkability benchmark feature + obs.
 
     Returns a counts dict so callers can attach the dataset
@@ -135,6 +134,19 @@ def seed_synthetic_city(
         # Family-2-gc / Family-4 grid aggregations error with
         # "transitive grouping is not supported".
         parent_type_slug="grid_cell",
+    )
+    # Feature types the accessibility producer indicators read via FeatureInput.
+    network_ft = pb.feature_type.upsert_feature_type(
+        type_slug="network", name="Pedestrian Network", geometry_family="polygon"
+    )
+    poi_ft = pb.feature_type.upsert_feature_type(
+        type_slug="poi", name="Point of Interest", geometry_family="point"
+    )
+    open_space_ft = pb.feature_type.upsert_feature_type(
+        type_slug="open_space", name="Public Open Space", geometry_family="polygon"
+    )
+    pt_stop_ft = pb.feature_type.upsert_feature_type(
+        type_slug="pt_stop", name="Public Transit Stop", geometry_family="point"
     )
 
     # 2. Data source ------------------------------------------------
@@ -188,7 +200,7 @@ def seed_synthetic_city(
     grid_side = max(1, math.isqrt(n_cells))
     cell_size = 1.0 / grid_side
     cell_feats: list[Any] = []
-    cell_batch = []
+    cell_batch: list[FeatureWrite] = []
     for i in range(grid_side):
         for j in range(grid_side):
             if len(cell_batch) >= n_cells:
@@ -282,45 +294,31 @@ def seed_synthetic_city(
     ]
     pb.observation.bulk_upsert_current_observations(pop_obs)
 
-    # 8. Distance + density observations on sample_points.
-    sp_obs: list[ObservationWrite] = []
-    for sp_id in sp_ids:
-        for key in _DISTANCE_KEYS:
-            sp_obs.append(
-                ObservationWrite(
-                    feature_id=sp_id,
-                    source_id=src.id,
-                    ingestion_run_id=run.id,
-                    attribute_key=key,
-                    value_type="numeric",
-                    value_numeric=float(rng.uniform(50, 1500)),
-                    unit="m",
-                    quality_flag="ok",
-                    valid_from=now,
-                )
-            )
-        for key in _DENSITY_KEYS:
-            unit = (
-                "people_per_sqkm" if "population" in key else "intersections_per_sqkm"
-            )
-            sp_obs.append(
-                ObservationWrite(
-                    feature_id=sp_id,
-                    source_id=src.id,
-                    ingestion_run_id=run.id,
-                    attribute_key=key,
-                    value_type="numeric",
-                    value_numeric=float(rng.uniform(0, 20_000)),
-                    unit=unit,
-                    quality_flag="ok",
-                    valid_from=now,
-                )
-            )
-    # Bulk-write in chunks of 10k to keep adapter buffers happy.
-    for chunk_start in range(0, len(sp_obs), 10_000):
-        pb.observation.bulk_upsert_current_observations(
-            sp_obs[chunk_start : chunk_start + 10_000]
-        )
+    # 8. Synthetic network sentinel + destinations. The accessibility
+    #    producer indicators (sp_distance_*_m, sp_local_nh_avg_*) read these
+    #    via FeatureInput and run real Dijkstra/density against them, so the
+    #    whole Family-1/2/3/4/5 chain benchmarks against real upstream rows.
+    network_feat = _seed_synthetic_network(
+        pb,
+        feature_type_id=network_ft.id,
+        source_id=src.id,
+        ingestion_run_id=run.id,
+        grid_side=grid_side,
+        cell_size=cell_size,
+        now=now,
+    )
+    n_destinations = _seed_destinations(
+        pb,
+        cell_feats=cell_feats,
+        cell_size=cell_size,
+        source_id=src.id,
+        ingestion_run_id=run.id,
+        poi_type_id=poi_ft.id,
+        open_space_type_id=open_space_ft.id,
+        pt_stop_type_id=pt_stop_ft.id,
+        rng=rng,
+        now=now,
+    )
 
     # 9. Walkability benchmark (idempotent; same source row + 6 obs
     #    rows every call — values are constants per the bundled
@@ -336,7 +334,8 @@ def seed_synthetic_city(
         "grid_cells": n_cells_actual,
         "sample_points": len(sp_ids),
         "population_observations": len(pop_obs),
-        "sample_point_observations": len(sp_obs),
+        "network_nodes": int(network_feat.attributes_json["n_nodes"]),
+        "destinations": n_destinations,
         "spatial_containment_relationships": len(rels_batch),
     }
 
@@ -366,6 +365,173 @@ def _polygon_wkb_hex(x0: float, y0: float, x1: float, y1: float) -> str:
     for px, py in [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]:
         body += struct.pack("<dd", px, py)
     return body.hex().upper()
+
+
+# ---------------------------------------------------------------------
+# Synthetic network + destinations for the accessibility producers.
+# ---------------------------------------------------------------------
+
+# Synthetic CRS: the seed lays everything out in the unit square [0,1] and
+# treats it as a planar metric space. Edge weights use a fixed realistic
+# pedestrian segment length (decoupled from the huge synthetic geographic
+# scale) so the 1500 m / 1000 m cutoffs reach a realistic neighbourhood —
+# the Dijkstra does representative work. Distances aren't semantically
+# meaningful — the benchmark measures compute footprint, not value parity.
+_SYNTH_CRS = "EPSG:4326"
+_SYNTH_EDGE_M = 100.0  # nominal street-segment length per lattice edge
+
+
+def _seed_synthetic_network(
+    pb: Any,
+    *,
+    feature_type_id: Any,
+    source_id: Any,
+    ingestion_run_id: Any,
+    grid_side: int,
+    cell_size: float,
+    now: datetime,
+) -> Any:
+    """Build a grid-lattice pedestrian network over the region, persist it as
+    GeoParquet (the NetworkLoader artifact contract), and insert a single
+    ``network`` sentinel feature pointing at it. The accessibility producer
+    indicators rebuild the routable graph from this sentinel exactly as they
+    would from a real NetworkLoader run."""
+    import hashlib
+    import tempfile
+
+    import networkx as nx
+
+    from ghsci.loaders.builtins._network_io import write_network_parquet
+
+    graph: Any = nx.MultiDiGraph()
+    graph.graph["crs"] = _SYNTH_CRS
+
+    def _nid(i: int, j: int) -> int:
+        return i * (grid_side + 1) + j
+
+    for i in range(grid_side + 1):
+        for j in range(grid_side + 1):
+            graph.add_node(_nid(i, j), x=i * cell_size, y=j * cell_size)
+    for i in range(grid_side + 1):
+        for j in range(grid_side + 1):
+            if i + 1 <= grid_side:
+                graph.add_edge(_nid(i, j), _nid(i + 1, j), length=_SYNTH_EDGE_M)
+            if j + 1 <= grid_side:
+                graph.add_edge(_nid(i, j), _nid(i, j + 1), length=_SYNTH_EDGE_M)
+
+    # Persist to a temp dir the sentinel points at (the benchmark session reads
+    # it back for every producer). Registered for cleanup at interpreter exit so
+    # repeated seed calls in one process don't leak temp dirs.
+    import atexit
+    import shutil
+
+    art_dir = Path(tempfile.mkdtemp(prefix="synthetic_network_"))
+    atexit.register(shutil.rmtree, art_dir, ignore_errors=True)
+    nodes_path = art_dir / "nodes.parquet"
+    edges_path = art_dir / "edges.parquet"
+    write_network_parquet(graph, nodes_path, edges_path)
+    artifact_sha256 = hashlib.sha256(
+        nodes_path.read_bytes() + edges_path.read_bytes()
+    ).hexdigest()
+
+    [sentinel] = pb.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=feature_type_id,
+                type_slug="network",
+                source_id=source_id,
+                ingestion_run_id=ingestion_run_id,
+                geometry_wkb_hex=_polygon_wkb_hex(0.0, 0.0, 1.0, 1.0),
+                source_record_ref="synth_network",
+                attributes_json={
+                    "nodes_path": str(nodes_path),
+                    "edges_path": str(edges_path),
+                    "target_crs": _SYNTH_CRS,
+                    "artifact_sha256": artifact_sha256,
+                    "n_nodes": graph.number_of_nodes(),
+                    "n_edges": graph.number_of_edges(),
+                },
+                valid_from=now,
+            )
+        ]
+    )
+    return sentinel
+
+
+# POI category cycle (matches the producer predicate criteria).
+_POI_CATEGORIES = ("fresh_food_market", "convenience", "pt_any")
+# pt_stop headway cycle: covers ≤20, ≤30, and >30 so all three GTFS distance
+# producers have both matching and non-matching destinations.
+_PT_HEADWAYS = (15.0, 25.0, 45.0)
+
+
+def _seed_destinations(
+    pb: Any,
+    *,
+    cell_feats: list[Any],
+    cell_size: float,
+    source_id: Any,
+    ingestion_run_id: Any,
+    poi_type_id: Any,
+    open_space_type_id: Any,
+    pt_stop_type_id: Any,
+    rng: random.Random,
+    now: datetime,
+) -> int:
+    """Scatter ``poi`` / ``open_space`` / ``pt_stop`` destination features over
+    a fraction of cells, with the attribute keys the producer predicates filter
+    on (``category_id``, ``area_ha``, ``headway_min``)."""
+    dests: list[FeatureWrite] = []
+    for idx, cell in enumerate(cell_feats):
+        if rng.random() > _DEST_FRACTION:
+            continue
+        _, _, i_str, j_str = cell.source_record_ref.split("_")
+        i, j = int(i_str), int(j_str)
+        cx = (i + 0.5) * cell_size
+        cy = (j + 0.5) * cell_size
+        dests.append(
+            FeatureWrite(
+                feature_type_id=poi_type_id,
+                type_slug="poi",
+                source_id=source_id,
+                ingestion_run_id=ingestion_run_id,
+                geometry_wkb_hex=_point_wkb_hex(cx, cy),
+                source_record_ref=f"synth_poi_{idx}",
+                attributes_json={"category_id": _POI_CATEGORIES[idx % 3]},
+                valid_from=now,
+            )
+        )
+        # Half the open spaces clear the 1.5 ha "large" threshold.
+        area_ha = 2.0 if idx % 2 == 0 else 0.5
+        dests.append(
+            FeatureWrite(
+                feature_type_id=open_space_type_id,
+                type_slug="open_space",
+                source_id=source_id,
+                ingestion_run_id=ingestion_run_id,
+                geometry_wkb_hex=_polygon_wkb_hex(
+                    cx, cy, cx + cell_size * 0.2, cy + cell_size * 0.2
+                ),
+                source_record_ref=f"synth_os_{idx}",
+                attributes_json={"area_ha": area_ha},
+                valid_from=now,
+            )
+        )
+        dests.append(
+            FeatureWrite(
+                feature_type_id=pt_stop_type_id,
+                type_slug="pt_stop",
+                source_id=source_id,
+                ingestion_run_id=ingestion_run_id,
+                geometry_wkb_hex=_point_wkb_hex(cx, cy),
+                source_record_ref=f"synth_pt_{idx}",
+                attributes_json={"headway_min": _PT_HEADWAYS[idx % 3]},
+                valid_from=now,
+            )
+        )
+    if dests:
+        pb.feature.bulk_insert_features(dests)
+    return len(dests)
 
 
 __all__ = ["Scale", "seed_synthetic_city"]

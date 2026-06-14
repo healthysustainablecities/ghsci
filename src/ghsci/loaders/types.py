@@ -44,6 +44,26 @@ class RawAsset(BaseModel):
     metadata_json: dict[str, Any] = {}
 
 
+class ExternalFileReport(BaseModel):
+    """One external file a loader reads, reported for the raw-zone inventory.
+
+    Derived loaders that read external files (``RasterGridLoader``,
+    ``GtfsLoader``, ``RegionLoader`` ``kind="file"``) have no ``RawAsset`` —
+    their inputs arrive via validated params. The optional classmethod
+    ``external_file_reports(params) -> list[ExternalFileReport]`` (same
+    optional-hook pattern as ``resolve_runtime_params`` /
+    ``source_fingerprint``) lets them declare those files; the runner hashes
+    + stats each one and registers a raw-zone ``catalog.file_asset`` row so
+    the Data page can show what the project was built from.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    path: Path
+    format: str
+    metadata_json: dict[str, Any] = {}
+
+
 class StandardizedAsset(BaseModel):
     """Output of a loader's ``standardize_*`` step.
 
@@ -118,7 +138,32 @@ class LoaderContext(BaseModel):
     # legacy callers that don't yet plumb a durable root —
     # consumers of the artifact must raise loud if they need it
     # but it isn't set, never silently fall back to scratch.
+    # Tier-2 (per-project, input-addressed) artifact cache root —
+    # see ``_artifact_cache.durable_base``.
     artifact_dir: Path | None = None
+
+    # Durable CROSS-PROJECT cache root (``DeploymentConfig.cache.dir``).
+    # Tier-1 source downloads (OSM region extract, population country
+    # raster) land here keyed by source identity, so the same bytes
+    # serve every project in that region — see
+    # ``_artifact_cache.durable_base(..., tier=1)``. ``None`` (legacy
+    # callers / tests) degrades to per-run scratch (re-download each run).
+    cache_dir: Path | None = None
+
+    # Per-loader input fingerprint = the runner's idempotency material
+    # (params + upstream ingestion ids + source content). The default
+    # Tier-2 cache key for whole-output derivations (network graph,
+    # GTFS stats): any input change → a different fingerprint → a cache
+    # miss → a rebuild. ``None`` only for callers that build a context
+    # without the runner (rare; such loaders supply their own key).
+    input_fingerprint: str | None = None
+
+    # Per-apply operational "refresh sources" intent (NOT config — never
+    # snapshotted). When True, the artifact cache treats every hit as a
+    # miss (re-download / re-compute) and source-fetch loaders bypass
+    # their own reuse (e.g. population ``force_refetch``), so a rebuild
+    # pulls the latest upstream snapshot. Default False.
+    force_refresh: bool = False
 
     # Resolved loader parameters (Pydantic model dump from the
     # ``ProjectConfig.sources.<slot>.params`` after preset merging).
@@ -171,6 +216,7 @@ class ExpectationSet(BaseModel):
 __all__ = [
     "CuratedWriteBatch",
     "ExpectationSet",
+    "ExternalFileReport",
     "LoaderContext",
     "RawAsset",
     "StandardizedAsset",

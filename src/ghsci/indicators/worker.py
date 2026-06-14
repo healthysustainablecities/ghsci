@@ -55,16 +55,15 @@ Still deferred:
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 from pydantic import BaseModel
 
+from ghsci._hashing import canonical_digest
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import (
     FeatureInput,
@@ -181,9 +180,7 @@ class IndicatorWorker:
         fingerprint = self._compute_fingerprint(
             spec, params_json, resolved_inputs, scenario_id, network_mode
         )
-        params_hash = hashlib.sha256(
-            json.dumps(params_json, sort_keys=True, default=str).encode("utf-8")
-        ).hexdigest()
+        params_hash = canonical_digest(params_json)
 
         # Duplicate-run guard: if a result_set exists for this
         # (slug, fingerprint, scenario_id, network_mode), reuse it instead of
@@ -462,12 +459,13 @@ class IndicatorWorker:
                 # inputs × ~30k rows) saved ~35% wall-clock at medium
                 # scale.
                 if (
-                    input_obj.projection == "values"
+                    input_obj.projection in ("values", "values_with_nulls")
                     and input_obj.grouped_by is None
                     and input_obj.aggregation is None
                 ):
                     values = self._backend.indicator_result.list_values_for_set(
-                        upstream_rs.id
+                        upstream_rs.id,
+                        include_nulls=input_obj.projection == "values_with_nulls",
                     )
                     out[alias] = _ResolvedInput(
                         data=values,
@@ -569,13 +567,16 @@ class IndicatorWorker:
                 scenario_id=scenario_id,
             )
             return {
-                row.feature_id: row.value
+                row.feature_id: cast(float, row.value)
                 for row in grouped_population_weighted_mean(
                     value_grouped, weight_grouped
                 )
             }
         # ``mean`` (the only other aggregation Family-4 / Family-2-gc use).
-        return {row.feature_id: row.value for row in grouped_mean(value_grouped)}
+        return {
+            row.feature_id: cast(float, row.value)
+            for row in grouped_mean(value_grouped)
+        }
 
     def _lookup_indicator_result_grain(self, slug: str) -> str:
         """Return the ``result_grain`` (which is the child feature_type_slug
@@ -777,8 +778,7 @@ class IndicatorWorker:
                     self._relationship_lineage_tuple(r) for r in resolved.relationships
                 )
             payload["inputs"][alias] = entry
-        serialized = json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
-        return hashlib.sha256(serialized).hexdigest()
+        return canonical_digest(payload)
 
     @staticmethod
     def _iter_rows_for_fingerprint(data: Any) -> Any:

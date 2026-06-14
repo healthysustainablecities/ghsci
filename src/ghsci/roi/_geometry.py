@@ -11,9 +11,15 @@ import ast
 from dataclasses import dataclass
 from typing import Any
 
-import shapely.geometry  # type: ignore[import-untyped]
-import shapely.ops  # type: ignore[import-untyped]
-from shapely.geometry.base import BaseMultipartGeometry  # type: ignore[import-untyped]
+import shapely.geometry
+import shapely.ops
+from shapely.geometry.base import BaseMultipartGeometry
+
+# Default acquisition buffer (metres): the legacy GHSCI v0 ``study_buffer``.
+# Single source of truth for the ``region.buffer_m`` / RegionLoaderParams default
+# so the value lives in exactly one place. Buffering is an roi concern, and this
+# module is a leaf both ``settings`` and ``loaders`` import — no import cycle.
+LEGACY_STUDY_BUFFER_M: float = 1600.0
 
 # Safe grammar for the ``where`` row filter (passed to ``DataFrame.query``,
 # which evaluates Python with the python engine — arbitrary calls / attribute
@@ -161,6 +167,42 @@ def _auto_utm_crs(geom: Any) -> str:
     return f"EPSG:{base + zone}"
 
 
+def assert_crs_covers(crs_id: str, geom: Any) -> None:
+    """Raise ``ValueError`` if ``crs_id``'s declared area-of-use does not contain
+    ``geom``'s centroid.
+
+    A metric CRS chosen for the wrong region — e.g. a far UTM zone (Turin at 7.7°E
+    projected into EPSG:32628 / UTM 28N, valid ~18°W–12°W) — pushes most of the AOI
+    outside the projection's domain, where pyproj returns **infinity**. Any consumer
+    that projects ``geom`` into ``crs_id`` (the street network's ``target_crs``, the
+    region buffer) then produces inf/NaN coordinates. Failing loudly here (with the
+    correct local UTM in the message) beats silently persisting garbage geometry. A
+    CRS with a global or undeclared area-of-use (e.g. EPSG:3857) always passes.
+    """
+    import pyproj
+
+    aou = pyproj.CRS(crs_id).area_of_use
+    if aou is None:
+        return
+    centroid = geom.centroid
+    lon, lat = float(centroid.x), float(centroid.y)
+    west, south, east, north = aou.bounds
+    # area_of_use bounds can wrap the antimeridian (west > east) for a CRS centred
+    # on 180° — accept lon on either side of the wrap in that case.
+    if west <= east:
+        in_lon = west <= lon <= east
+    else:
+        in_lon = lon >= west or lon <= east
+    if in_lon and south <= lat <= north:
+        return
+    raise ValueError(
+        f"metric_crs {crs_id} ({aou.name}) does not cover this region "
+        f"(centroid lon={lon:.3f}°, lat={lat:.3f}°): projecting into it yields "
+        f"invalid (infinite) coordinates. Use the local UTM zone "
+        f"{_auto_utm_crs(geom)}, or clear metric_crs to auto-pick it."
+    )
+
+
 def buffer_polygon(geom: Any, distance_m: float, *, crs: str | None = None) -> Any:
     """Buffer an EPSG:4326 polygon by ``distance_m`` metres; return EPSG:4326.
 
@@ -176,6 +218,11 @@ def buffer_polygon(geom: Any, distance_m: float, *, crs: str | None = None) -> A
     import pyproj
 
     metric_crs = crs or _auto_utm_crs(geom)
+    if crs is not None:
+        # An explicit buffer CRS that doesn't cover the geom projects it to infinity
+        # (the same failure mode as the network's target_crs) — fail loud with the
+        # correct zone rather than emit a garbage buffer. Auto-picked CRS always fit.
+        assert_crs_covers(crs, geom)
     to_metric = pyproj.Transformer.from_crs("EPSG:4326", metric_crs, always_xy=True)
     buffered_metric = shapely.ops.transform(to_metric.transform, geom).buffer(
         distance_m
@@ -249,8 +296,8 @@ def read_polygon_from_file_with_provenance(
 
 def geometry_from_wkt(wkt: str, crs: str = "EPSG:4326") -> Any:
     """Parse a WKT string to an EPSG:4326 polygon (reprojected from ``crs``)."""
-    import shapely.errors  # type: ignore[import-untyped]
-    import shapely.wkt  # type: ignore[import-untyped]
+    import shapely.errors
+    import shapely.wkt
 
     try:
         parsed = shapely.wkt.loads(wkt)
@@ -267,7 +314,7 @@ def geometry_from_wkt(wkt: str, crs: str = "EPSG:4326") -> Any:
 def geometry_from_geojson(obj: dict[str, Any]) -> Any:
     """Build an EPSG:4326 polygon from a GeoJSON geometry / Feature /
     FeatureCollection (RFC 7946 coordinates are EPSG:4326)."""
-    import shapely.errors  # type: ignore[import-untyped]
+    import shapely.errors
 
     def _shape(g: Any) -> Any:
         # Surface a malformed geometry as ValueError (clean 400), never a raw

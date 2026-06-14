@@ -25,13 +25,13 @@ polygon is available rather than silently accepting a point.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import threading
 import time
 from typing import Any
 
+from ghsci._hashing import canonical_digest
 from ghsci.caching import Cache
 from ghsci.geocoding import (
     GeocodeResult,
@@ -99,9 +99,7 @@ class NominatimGeocoder:
             "ot": ((osm_type or "").strip().lower() or None),
             "oid": osm_id,
         }
-        digest = hashlib.sha256(
-            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
-        ).hexdigest()
+        digest = canonical_digest(payload)
         return f"geocode:{self._cache_version}:{digest}"
 
     def _result_from_cache(self, data: Any) -> GeocodeResult | None:
@@ -164,6 +162,7 @@ class NominatimGeocoder:
                 osm_id=(
                     int(chosen["osm_id"]) if chosen.get("osm_id") is not None else None
                 ),
+                country_code=self._country_code_from_result(chosen),
                 raw_bytes=raw,
             )
             # Cache successful resolutions only — GeocodingNotFound /
@@ -172,6 +171,55 @@ class NominatimGeocoder:
             if key is not None and self._cache is not None:
                 self._cache.set(key, result.model_dump())
             return result
+
+    def reverse_country_code(self, lon: float, lat: float) -> str | None:
+        """Reverse-geocode a lon/lat point to an ISO alpha-2 country code."""
+
+        key = (
+            f"reverse_country:{self._cache_version}:"
+            f"{round(float(lon), 6)}:{round(float(lat), 6)}"
+            if self._cache is not None
+            else None
+        )
+        if key is not None and self._cache is not None:
+            hit = self._cache.get(key)
+            if isinstance(hit, str):
+                return hit
+
+        with self._request_lock:
+            if key is not None and self._cache is not None:
+                hit = self._cache.get(key)
+                if isinstance(hit, str):
+                    return hit
+
+            raw = self._get(
+                f"{self._endpoint}/reverse",
+                {
+                    "lat": lat,
+                    "lon": lon,
+                    "format": "jsonv2",
+                    "addressdetails": 1,
+                    "zoom": 3,
+                    "accept-language": "en",
+                },
+            )
+            import json
+
+            try:
+                data = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise GeocodingUnavailable(
+                    f"Nominatim returned non-JSON for reverse lookup: {exc}"
+                ) from exc
+            if not isinstance(data, dict):
+                raise GeocodingUnavailable(
+                    "Nominatim returned an unexpected reverse payload shape "
+                    f"(expected object, got {type(data).__name__})."
+                )
+            code = self._country_code_from_result(data)
+            if key is not None and self._cache is not None and code is not None:
+                self._cache.set(key, code)
+            return code
 
     # ---- request construction ---------------------------------------
 
@@ -182,6 +230,7 @@ class NominatimGeocoder:
             "q": query,
             "format": "jsonv2",
             "polygon_geojson": 1,
+            "addressdetails": 1,
             "limit": self._max_results,
             # Pin language so display_name is deterministic across runs.
             "accept-language": "en",
@@ -201,6 +250,7 @@ class NominatimGeocoder:
             "osm_ids": f"{prefix}{osm_id}",
             "format": "jsonv2",
             "polygon_geojson": 1,
+            "addressdetails": 1,
             "accept-language": "en",
         }
         return f"{self._endpoint}/lookup", params
@@ -285,7 +335,6 @@ class NominatimGeocoder:
 
     @staticmethod
     def _parse(raw: bytes, url: str) -> list[dict[str, Any]]:
-        import json
 
         try:
             data = json.loads(raw)
@@ -304,6 +353,16 @@ class NominatimGeocoder:
     def _is_areal(result: dict[str, Any]) -> bool:
         geojson = result.get("geojson")
         return isinstance(geojson, dict) and geojson.get("type") in _AREAL_TYPES
+
+    @staticmethod
+    def _country_code_from_result(result: dict[str, Any]) -> str | None:
+        address = result.get("address")
+        if not isinstance(address, dict):
+            return None
+        code = address.get("country_code")
+        if not isinstance(code, str) or len(code.strip()) != 2:
+            return None
+        return code.strip().upper()
 
     def _select(
         self,

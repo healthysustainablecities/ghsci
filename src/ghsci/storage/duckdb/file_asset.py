@@ -109,5 +109,16 @@ class DuckdbFileAssetRepository:
         ).fetchall()
         return [_row_from_tuple(r) for r in rows]
 
+    def list_assets(self, *, zone: FileAssetZone | None = None) -> list[FileAssetRow]:
+        zone_clause = "WHERE zone = ? " if zone is not None else ""
+        params = [zone] if zone is not None else []
+        rows = self._con.execute(
+            f"SELECT {_COLUMNS} FROM catalog.file_asset "
+            f"{zone_clause}"
+            "ORDER BY created_at DESC",
+            params,
+        ).fetchall()
+        return [_row_from_tuple(r) for r in rows]
+
 
 __all__ = ["DuckdbFileAssetRepository"]

@@ -146,7 +146,13 @@ for _preset in (
     DatasetPreset(
         id="osm_geofabrik_planet_latest",
         loader="osm_loader",
-        default_params={"source": "geofabrik", "extract": "planet"},
+        # Mode-B auto-fetch pinned to Geofabrik (QuackOSM discovers the
+        # smallest extract containing the project AOI; "planet" = global
+        # coverage, not a literal planet download). ``osm_extract_source``
+        # is the real ``OsmLoaderParams`` field — the loader model is
+        # ``extra="forbid"``, so invented keys would fail every apply that
+        # selects this preset (see test_preset_default_params_match_loader).
+        default_params={"osm_extract_source": "Geofabrik"},
         metadata=DatasetMetadata(
             title="OpenStreetMap planet extract (Geofabrik)",
             short_name="OSM Planet",

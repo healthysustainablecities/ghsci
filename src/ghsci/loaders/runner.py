@@ -21,16 +21,19 @@ loader invocation as a working approximation.
 
 from __future__ import annotations
 
+import gc
 import hashlib
-import json
+import os
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci._hashing import canonical_json
 from ghsci.loaders.dag import topological_order
-from ghsci.loaders.decorator import LoaderSpec
+from ghsci.loaders.decorator import LoaderDefinitionError, LoaderSpec
 from ghsci.loaders.registry import LoaderRegistry, LoaderRegistryError
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.storage.ids import (
@@ -98,8 +101,10 @@ class LoaderRunner:
         orchestrator_run_id: RunId,
         scratch_dir: Path,
         artifact_dir: Path | None = None,
+        cache_dir: Path | None = None,
         code_version: str = "v1",
         registry: LoaderRegistry | None = None,
+        force_refresh: bool = False,
     ) -> None:
         self._backend = project_backend
         self._project_id = project_id
@@ -107,6 +112,15 @@ class LoaderRunner:
         self._orchestrator_run_id = orchestrator_run_id
         self._scratch_dir = scratch_dir
         self._artifact_dir = artifact_dir
+        self._cache_dir = cache_dir
+        """Durable CROSS-PROJECT cache root (``DeploymentConfig.cache.dir``),
+        threaded into ``LoaderContext.cache_dir`` for Tier-1 source downloads
+        (OSM extract, population raster). ``None`` → loaders fall back to
+        per-run scratch (re-download each run)."""
+        self._force_refresh = force_refresh
+        """Per-apply 'refresh sources' intent (operational, never snapshotted).
+        When True, source-fetch loaders open a fresh ingestion_run and the
+        artifact cache rebuilds every artifact — see ``LoaderContext.force_refresh``."""
         """Durable per-project artifact root (default ``None``).
         Threaded into ``LoaderContext.artifact_dir`` so loaders that
         emit durable side-artifacts referenced from canonical rows
@@ -196,19 +210,24 @@ class LoaderRunner:
         # runs AFTER param validation and BEFORE the fingerprint +
         # idempotency key, so the injected value flows into both. It
         # must return params that still satisfy the spec's parameters
-        # model (downstream steps re-validate). No-op for the loaders
-        # that don't declare it.
+        # model — the runner re-validates immediately below, so an
+        # injected-key typo fails loud here rather than passing
+        # through silently. No-op for the loaders that don't declare
+        # it.
         resolve_runtime = getattr(cls, "resolve_runtime_params", None)
         if callable(resolve_runtime):
             upstreams_for_hook = {
-                role: results[role]
-                for role in (
-                    *spec.upstream_loaders,
-                    *spec.optional_upstream_loaders,
-                )
-                if role in results
+                role: results[role] for role in spec.upstream_loaders if role in results
             }
-            params = resolve_runtime(params, upstreams_for_hook)
+            # ``force_refresh`` lets a fetch hook bypass its own cache (e.g.
+            # population's ``force_refetch``) so a 'refresh sources' apply pulls
+            # the latest upstream. Hooks that don't fetch ignore the kwarg.
+            params = self._validate_params(
+                spec,
+                resolve_runtime(
+                    params, upstreams_for_hook, force_refresh=self._force_refresh
+                ),
+            )
 
         # Compose the upstream identity for this loader's
         # idempotency key. Without this, a downstream loader (e.g.
@@ -223,7 +242,7 @@ class LoaderRunner:
         # change when any upstream's identity changes.
         upstream_ingestion_run_ids = sorted(
             str(results[role].ingestion_run_id)
-            for role in (*spec.upstream_loaders, *spec.optional_upstream_loaders)
+            for role in spec.upstream_loaders
             if role in results
         )
 
@@ -272,24 +291,35 @@ class LoaderRunner:
         # touches the canonical schema. v1 callers should treat
         # scenarios as bound to one apply lineage; recreate the
         # scenario after a re-apply.
+        # Stable per-loader input fingerprint (params + upstream identity +
+        # source content) — the Tier-2 artifact cache key. Computed WITHOUT the
+        # force-refresh salt so cache keys stay stable across applies; the
+        # refresh bust is handled by ``get_or_build(force=ctx.force_refresh)``.
+        input_fingerprint = self._idempotency_key(
+            spec,
+            source_id,
+            params,
+            upstream_ingestion_run_ids,
+            source_content_sha256,
+        )
         ingestion_run, reused = self._open_or_reuse_ingestion_run(
             spec=spec,
             source_id=source_id,
             params=params,
             upstream_ingestion_run_ids=upstream_ingestion_run_ids,
             source_content_sha256=source_content_sha256,
+            force_fresh=self._force_refresh,
         )
         ctx = self._build_context(
             spec=spec,
             source_id=source_id,
             ingestion_run_id=ingestion_run.id,
             params=params,
+            input_fingerprint=input_fingerprint,
         )
 
+        gc_was_enabled = False
         try:
-            import gc as _gc
-            import time as _t
-
             # Loader derives build long Python lists of small Pydantic
             # objects (FeatureWrite, RelationshipWrite). Generational GC
             # rescans the growing pool repeatedly — sample analysis of
@@ -298,38 +328,47 @@ class LoaderRunner:
             # GC for the duration of the derive + apply (a single
             # explicit collect happens at the end). Standard Python
             # perf pattern for bulk-construction workloads.
-            _gc_was_enabled = _gc.isenabled()
-            _gc.disable()
-            _t0 = _t.perf_counter()
+            gc_was_enabled = gc.isenabled()
+            gc.disable()
+            t0 = time.perf_counter()
             batch, std_asset, raw_asset = self._invoke_loader(cls, spec, ctx, results)
-            _t1 = _t.perf_counter()
+            t1 = time.perf_counter()
             self._evaluate_expectations(spec, batch, ingestion_run.id)
-            _t2 = _t.perf_counter()
+            t2 = time.perf_counter()
             applied = self._backend.apply_curated_write_batch(batch)
-            _t3 = _t.perf_counter()
-            import os as _os
-
-            if _os.environ.get("GHSCI_LOADER_TIMING"):
+            t3 = time.perf_counter()
+            if os.environ.get("GHSCI_LOADER_TIMING"):
                 print(  # noqa: T201 — env-gated dev diagnostic
                     f"  loader {spec.integration_role:>16s} "
-                    f"derive={(_t1 - _t0):.1f}s "
-                    f"expect={(_t2 - _t1):.2f}s "
-                    f"apply={(_t3 - _t2):.1f}s "
+                    f"derive={(t1 - t0):.1f}s "
+                    f"expect={(t2 - t1):.2f}s "
+                    f"apply={(t3 - t2):.1f}s "
                     f"feats={len(batch.features):,} "
                     f"obs={len(batch.observations):,} "
                     f"rels={len(batch.relationships):,}",
                     flush=True,
                 )
             if not reused:
+                # Raw-zone inventory: record the external files this loader
+                # read/fetched, so the Data page can show provenance. Skipped
+                # on reuse — an identical re-apply already has its rows
+                # (registration is idempotent on storage_uri anyway).
+                self._record_file_assets(
+                    cls,
+                    params=params,
+                    source_id=source_id,
+                    ingestion_run_id=ingestion_run.id,
+                    raw_asset=raw_asset,
+                )
                 self._complete_ingestion_run(ingestion_run.id, status="succeeded")
         except Exception:
             if not reused:
                 self._complete_ingestion_run(ingestion_run.id, status="failed")
             raise
         finally:
-            if _gc_was_enabled:
-                _gc.enable()
-                _gc.collect()
+            if gc_was_enabled:
+                gc.enable()
+                gc.collect()
 
         return {
             **results,
@@ -346,6 +385,74 @@ class LoaderRunner:
 
     # ---- internals --------------------------------------------------
 
+    def _record_file_assets(
+        self,
+        cls: type,
+        *,
+        params: dict[str, Any],
+        source_id: DataSourceId,
+        ingestion_run_id: Any,
+        raw_asset: Any | None,
+    ) -> None:
+        """Register raw-zone ``catalog.file_asset`` rows for this loader's
+        external inputs (the project's raw-data inventory).
+
+        Two sources, matching the loader taxonomy:
+        - External-fetch loaders (OsmLoader) hand back a ``RawAsset`` —
+          register it directly (sha256 already computed by the fetch).
+        - Derived loaders that read external files declare the optional
+          ``external_file_reports(params)`` classmethod (RasterGrid, Gtfs,
+          Region ``kind="file"``); each reported file is streamed-hashed +
+          stat'ed here. Called with the post-``resolve_runtime_params``
+          params so Mode-B population reports the downloaded clip.
+
+        Registration is idempotent on ``storage_uri`` (repository contract),
+        so durable cache paths dedupe across applies. Runs inside the
+        loader's try-block, before the ingestion_run completes — a failed
+        inventory write fails the task rather than silently dropping
+        provenance.
+        """
+        from ghsci.loaders._fingerprint import stream_file_into
+
+        repo = self._backend.file_asset
+        if raw_asset is not None:
+            path = Path(raw_asset.path)
+            fmt = (
+                raw_asset.metadata_json.get("format")
+                or path.suffix.lstrip(".").lower()
+                or "bin"
+            )
+            repo.register_file_asset(
+                source_id=raw_asset.source_id,
+                ingestion_run_id=raw_asset.ingestion_run_id,
+                zone="raw",
+                storage_uri=str(path),
+                format=str(fmt),
+                sha256=raw_asset.content_sha256,
+                size_bytes=path.stat().st_size if path.is_file() else None,
+                metadata_json={
+                    **raw_asset.metadata_json,
+                    "original_name": raw_asset.original_name,
+                },
+            )
+        reports_fn = getattr(cls, "external_file_reports", None)
+        if not callable(reports_fn):
+            return
+        for report in reports_fn(params):
+            path = Path(report.path)
+            digest = hashlib.sha256()
+            stream_file_into(digest, path)
+            repo.register_file_asset(
+                source_id=source_id,
+                ingestion_run_id=ingestion_run_id,
+                zone="raw",
+                storage_uri=str(path),
+                format=report.format,
+                sha256=digest.hexdigest(),
+                size_bytes=path.stat().st_size,
+                metadata_json={**report.metadata_json, "original_name": path.name},
+            )
+
     def _open_or_reuse_ingestion_run(
         self,
         *,
@@ -354,6 +461,7 @@ class LoaderRunner:
         params: dict[str, Any],
         upstream_ingestion_run_ids: list[str],
         source_content_sha256: str | None,
+        force_fresh: bool = False,
     ) -> tuple[Any, bool]:
         """Open a fresh ingestion_run, or reuse a prior succeeded one
         with the same deterministic idempotency_key. Returns
@@ -387,12 +495,19 @@ class LoaderRunner:
         reuse) is a v1.x slice — needs per-loader DB read-back so
         downstream loaders still get their upstream LoaderRunResult.
 
+        ``force_fresh`` (the per-apply 'refresh sources' intent) salts the
+        idempotency key with the orchestrator run id so it can never collide
+        with a prior succeeded row — a fresh ingestion_run always opens, so a
+        deliberate refresh re-ingests under new lineage (pairing with the
+        artifact cache's ``force`` bust to pull the latest upstream snapshot).
+
         On ``running`` collision the underlying repo raises
         ``DuplicateIngestionError`` and we propagate (single-process
         v1 should never see a concurrent in-flight loader for the
         same key)."""
         from ghsci.storage.errors import DuplicateIngestionError
 
+        salt = str(self._orchestrator_run_id) if force_fresh else None
         try:
             return (
                 self._open_ingestion_run(
@@ -401,6 +516,7 @@ class LoaderRunner:
                     params=params,
                     upstream_ingestion_run_ids=upstream_ingestion_run_ids,
                     source_content_sha256=source_content_sha256,
+                    salt=salt,
                 ),
                 False,
             )
@@ -412,6 +528,7 @@ class LoaderRunner:
                     params,
                     upstream_ingestion_run_ids,
                     source_content_sha256,
+                    salt=salt,
                 )
             )
             if existing is None or existing.status != "succeeded":
@@ -425,6 +542,8 @@ class LoaderRunner:
         params: dict[str, Any],
         upstream_ingestion_run_ids: list[str],
         source_content_sha256: str | None,
+        *,
+        salt: str | None = None,
     ) -> str:
         """Hash the full set of dimensions that uniquely identify the
         loader's output: project + source + transformation steps +
@@ -469,7 +588,7 @@ class LoaderRunner:
         path is purely an execution/read detail. (Codex M6 review
         #18.)"""
         params_for_key = {k: v for k, v in params.items() if k != "source_path"}
-        params_canon = json.dumps(params_for_key, sort_keys=True, default=str)
+        params_canon = canonical_json(params_for_key)
         material = "|".join(
             [
                 str(self._project_id),
@@ -480,6 +599,10 @@ class LoaderRunner:
                 params_canon,
                 ",".join(upstream_ingestion_run_ids),
                 source_content_sha256 or "",
+                # ``salt`` is empty for the normal stable key; a force-refresh
+                # apply passes the run id so the key is unique and a fresh
+                # ingestion_run always opens (never reuses a prior snapshot).
+                salt or "",
             ]
         )
         return hashlib.sha256(material.encode("utf-8")).hexdigest()
@@ -492,6 +615,7 @@ class LoaderRunner:
         params: dict[str, Any],
         upstream_ingestion_run_ids: list[str],
         source_content_sha256: str | None,
+        salt: str | None = None,
     ) -> Any:
         # One ingestion_run per loader invocation in slice 2; slice 5
         # refines this to one per transformation_step.
@@ -508,6 +632,7 @@ class LoaderRunner:
             params,
             upstream_ingestion_run_ids,
             source_content_sha256,
+            salt=salt,
         )
         return self._backend.ingestion_run.start_ingestion_run(
             source_id=source_id,
@@ -560,11 +685,13 @@ class LoaderRunner:
             return
         try:
             expectations = spec.expectation_set()
-        except Exception:
-            # Loader bug — the expectation_set must be constructible
-            # with no required arguments. Surface as a definition
-            # error rather than a run-time gate trip.
-            raise
+        except Exception as exc:
+            # Loader bug — surface as a definition error rather than
+            # a run-time gate trip.
+            raise LoaderDefinitionError(
+                f"loader {spec.integration_role!r} bug: expectation_set() "
+                "must be constructible with no required arguments"
+            ) from exc
 
         violations: list[str] = []
         if len(batch.features) < expectations.expected_min_features:
@@ -620,6 +747,7 @@ class LoaderRunner:
         source_id: DataSourceId,
         ingestion_run_id: IngestionRunId,
         params: dict[str, Any],
+        input_fingerprint: str | None = None,
     ) -> LoaderContext:
         role_dir = self._scratch_dir / spec.integration_role
         artifact_dir: Path | None = None
@@ -635,6 +763,11 @@ class LoaderRunner:
             standardized_dir=role_dir / "standardized",
             work_dir=role_dir / "work",
             artifact_dir=artifact_dir,
+            # ``cache_dir`` is the shared cross-project root — NOT role-suffixed;
+            # each loader picks its own namespace (e.g. ctx.cache_dir/"osm").
+            cache_dir=self._cache_dir,
+            input_fingerprint=input_fingerprint,
+            force_refresh=self._force_refresh,
             params=dict(params),
             started_at=datetime.now(UTC),
         )
@@ -667,13 +800,6 @@ class LoaderRunner:
         """
         instance = cls()
         upstreams = {role: results[role] for role in spec.upstream_loaders}
-        # Optional upstreams: include the result only if a producing
-        # loader ran in this chain; otherwise leave the key absent so
-        # the consuming derive() can use ``upstreams.get(role) is None``
-        # for the graceful-skip path.
-        for role in spec.optional_upstream_loaders:
-            if role in results:
-                upstreams[role] = results[role]
         std_asset: Any | None = None
         raw_asset: Any | None = None
         if spec.provider == "derived":

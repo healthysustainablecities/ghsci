@@ -6,7 +6,6 @@ provider: derived
 standardized_contract: vector_v1
 transformation_steps: [derive]
 upstream_loaders: [region]
-optional_upstream_loaders: []
 produces_feature_types: [grid_cell]
 produces_relationship_kinds: [spatial_containment]
 produces_observation_keys: []

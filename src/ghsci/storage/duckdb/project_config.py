@@ -23,6 +23,9 @@ from ghsci.catalog.resolution import (
     resolve_project_sources_json,
 )
 from ghsci.settings import ProjectConfig
+from ghsci.settings.draft import normalize_draft
+from ghsci.storage.codenames import free_codename
+from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import codename_conflict
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
@@ -43,20 +46,15 @@ class DuckdbProjectConfigRepository:
     # --- Helpers ----------------------------------------------------
 
     def _get_project_record(self, project_id: ProjectId) -> ProjectRecord | None:
-        # Read on a per-call cursor: this path is hit concurrently (the map
-        # viewport fires many tile requests, each validating the project), and a
-        # single DuckDBPyConnection is not safe for concurrent queries
-        # ("No open result set" / clobbered result sets). A cursor is an
-        # independent connection over the same database — safe for concurrent reads.
-        cur = self._con.cursor()
-        try:
-            row = cur.execute(
-                "SELECT id, codename, name, created_at, owner_id "
-                "FROM projects WHERE id = ?",
-                [str(project_id)],
-            ).fetchone()
-        finally:
-            cur.close()
+        # This path is hit concurrently (the map viewport fires many tile
+        # requests, each validating the project). ``self._con`` is a
+        # ``ThreadSafeConnection`` (per-thread cursor + serialization), so the
+        # read is safe with no per-call cursor.
+        row = self._con.execute(
+            "SELECT id, codename, name, created_at, owner_id "
+            "FROM projects WHERE id = ?",
+            [str(project_id)],
+        ).fetchone()
         if row is None:
             return None
         return ProjectRecord(
@@ -77,20 +75,6 @@ class DuckdbProjectConfigRepository:
             ).fetchone()
             is not None
         )
-
-    def _free_codename(self, codename: str, project_id: ProjectId) -> str:
-        """First codename no OTHER project holds: ``codename`` itself, else
-        ``{codename}-2``, ``{codename}-3``, …. Keeps the permissive draft
-        autosave from 500-ing on the UNIQUE ``codename`` column when several
-        blank projects share a default (e.g. ``untitled-project``); the user's
-        intended codename still rides in ``draft_config_json`` and is resolved
-        authoritatively at apply."""
-        candidate = codename
-        suffix = 2
-        while self._codename_taken_by_other(candidate, project_id):
-            candidate = f"{codename}-{suffix}"
-            suffix += 1
-        return candidate
 
     def _next_version(self, project_id: ProjectId) -> int:
         row = self._con.execute(
@@ -247,13 +231,20 @@ class DuckdbProjectConfigRepository:
             # A brand-new project: the codename column is UNIQUE, so a default
             # codename shared by several blank projects (``untitled-project``)
             # would 500 here. Uniquify instead — the autosave must never fail.
-            codename = self._free_codename(codename, project_id)
-            self._con.execute(
-                "INSERT INTO projects "
-                "(id, codename, name, created_at, draft_config_json) "
-                "VALUES (?, ?, ?, ?, ?)",
-                [str(project_id), codename, name, now, payload],
-            )
+            # ``atomic()`` serializes the check-then-insert across the FastAPI
+            # threadpool (its process-wide lock) so two concurrent first
+            # autosaves can't both claim the same free candidate.
+            with atomic(self._con):
+                codename = free_codename(
+                    codename,
+                    is_taken=lambda c: self._codename_taken_by_other(c, project_id),
+                )
+                self._con.execute(
+                    "INSERT INTO projects "
+                    "(id, codename, name, created_at, draft_config_json) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    [str(project_id), codename, name, now, payload],
+                )
             return ProjectRecord(
                 id=project_id,
                 codename=codename,
@@ -287,7 +278,7 @@ class DuckdbProjectConfigRepository:
         if row is None or row[0] is None:
             return None
         parsed: dict[str, object] = json.loads(row[0])
-        return parsed
+        return normalize_draft(parsed)
 
     def get_snapshot(self, snapshot_id: ConfigSnapshotId) -> ConfigSnapshot:
         row = self._con.execute(
@@ -340,21 +331,23 @@ class DuckdbProjectConfigRepository:
     def delete_project(self, project_id: ProjectId) -> None:
         if self._get_project_record(project_id) is None:
             raise UnknownProjectError(str(project_id))
-        # Snapshots first (``project_config_snapshot.project_id`` FKs
-        # ``projects(id)``), then the project row. These are deliberately NOT
-        # wrapped in ``atomic()``: DuckDB v1.x checks the FK on the parent
-        # DELETE against the *child rows deleted in the same transaction* and
-        # still raises — so the child delete must auto-commit before the parent
-        # delete (verified empirically). A crash between the two leaves a
-        # project with no snapshots, which a re-delete cleans up.
-        self._con.execute(
-            "DELETE FROM project_config_snapshot WHERE project_id = ?",
-            [str(project_id)],
-        )
-        self._con.execute(
-            "DELETE FROM projects WHERE id = ?",
-            [str(project_id)],
-        )
+        # One transaction: ``project_config_snapshot.project_id`` is an
+        # application-level reference (no SQL FK since the 0001 revision), and
+        # no other table FKs either row, so both DELETEs commit or roll back
+        # together. PRECONDITION: the caller (``DuckdbBackend.delete_project``)
+        # has already deleted the project's ``runs`` rows in a *prior,
+        # committed* transaction — ``runs.config_snapshot_id`` IS a real FK and
+        # DuckDB v1.x rejects a parent DELETE even when the child rows were
+        # deleted in the same transaction (verified empirically on 1.5.2).
+        with atomic(self._con):
+            self._con.execute(
+                "DELETE FROM project_config_snapshot WHERE project_id = ?",
+                [str(project_id)],
+            )
+            self._con.execute(
+                "DELETE FROM projects WHERE id = ?",
+                [str(project_id)],
+            )
 
 
 __all__ = ["DuckdbProjectConfigRepository"]

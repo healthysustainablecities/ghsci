@@ -6,7 +6,6 @@ provider: OpenStreetMap
 standardized_contract: vector_v1
 transformation_steps: [raw_fetch, standardize_to_geoparquet, to_curated]
 upstream_loaders: [region]
-optional_upstream_loaders: []
 produces_feature_types: []
 produces_relationship_kinds: []
 produces_observation_keys: []
@@ -71,15 +70,21 @@ the derivation.
 Three transformation steps, executed in order.
 
 1. **`raw_fetch`** — validate `ctx.params` into `OsmLoaderParams` and
-   stage the source PBF content-addressed under the Raw zone. Mode A
-   (`_fetch_raw_operator`) streams the operator-supplied file; Mode B
+   land the source PBF. Mode A (`_fetch_raw_operator`) streams the
+   operator-supplied file into the per-run Raw zone. Mode B
    (`_fetch_raw_auto`) resolves the AOI to an extract URL via QuackOSM's
-   auto-region API, downloads over HTTPS, and verifies the bytes against
-   the upstream `.md5` sidecar (skipped when only an ETag fallback is
-   available). Both modes use the same hardened staging lifecycle:
-   per-run staging dir, chunked read+hash pipeline, atomic
-   `Path.rename` to a content-addressed landing dir, exception-safe
-   cleanup of partial staging.
+   auto-region API and lands the extract in the **durable cross-project
+   Tier-1 cache** (`cache.dir/osm/<key>`, via the shared
+   `_artifact_cache.get_or_build`), keyed by the extract identity
+   (`extract_id` + upstream md5/etag) — both known *before* download. A
+   rebuild, or a sibling project in the same region, **reuses** the cached
+   extract instead of re-downloading; a new Geofabrik publication (changed
+   upstream md5) is a new key → a fresh download; `ctx.force_refresh`
+   re-downloads regardless. The download verifies the bytes against the
+   upstream `.md5` sidecar (skipped when only an ETag fallback is available);
+   a mismatch raises inside the staging build, so a corrupt PBF never lands
+   as a cache hit. Falls back to per-run scratch when no `cache_dir` is
+   plumbed (legacy callers / tests).
 2. **`standardize_to_geoparquet`** — run QuackOSM `convert_pbf_to_parquet`
    with optional AOI clipping (`geometry_filter` from `aoi_bbox`) and the
    `tags_filter` / `keep_all_tags` passthrough. The standardized
@@ -88,21 +93,18 @@ Three transformation steps, executed in order.
    parquet's `geo` metadata is parsed for the PROJJSON CRS block; when
    `expected_source_crs` is set and the parquet's CRS disagrees, the step
    raises `ExpectationSuiteFailed`.
-   **Durable + reusable landing.** The parquet lands in a content-addressed
-   directory `<artifact_dir>/standardized/<key16>/osm.parquet`, keyed by a
-   SHA-256 of everything that determines its bytes (raw PBF content hash,
-   `tags_filter`, `keep_all_tags`, `aoi_bbox`). The runner re-invokes the
-   whole fetch→standardize→to_curated chain on every apply (the `reused`
-   ingestion_run flag only governs run status, not the data path), so this
-   reuse-skip lives inside `standardize`: when the keyed parquet already
-   exists, QuackOSM is **not** re-invoked — the prior parse is reused
-   (avoiding the "PBF tax"), mirroring how `fetch_raw` reuses the downloaded
-   PBF and `NetworkLoader` reuses its graph artifact. QuackOSM writes to a
-   per-run scratch staging file that is atomically promoted into the content
-   dir, so a crash mid-parse never leaves a half-landed parquet. When no
-   durable `artifact_dir` is plumbed (legacy callers / tests), the content
-   dir falls back under the scratch `standardized_dir` — degrading to
-   re-parse-each-run rather than failing.
+   **Durable + reusable landing (Tier-2 artifact cache).** The parquet lands
+   via `_artifact_cache.get_or_build` in `<artifact_dir>/standardized/<key16>/
+   osm.parquet`, keyed by everything that determines its bytes (raw PBF content
+   hash, `tags_filter`, `keep_all_tags`, `aoi_bbox`). The runner re-invokes the
+   whole chain on every apply (the `reused` ingestion_run flag governs status,
+   not the data path), so this reuse-skip lives inside `standardize`: when the
+   keyed parquet already exists, QuackOSM is **not** re-invoked — the prior
+   parse is reused (avoiding the "PBF tax"); `ctx.force_refresh` re-parses
+   regardless. The helper stages in scratch and atomically promotes, so a crash
+   mid-parse never leaves a half-landed parquet. When no durable `artifact_dir`
+   is plumbed (legacy callers / tests), it falls back under the scratch
+   `standardized_dir` — degrading to re-parse-each-run rather than failing.
 3. **`to_curated`** — emits an **empty `CuratedWriteBatch`** (the
    Standardized parquet is the deliverable). Validates the
    `expected_min_records` gate inline, since the runner's expectation
@@ -112,6 +114,11 @@ Three transformation steps, executed in order.
 `source_fingerprint` folds source-content identity into the ingestion
 idempotency key: Mode A hashes the file bytes (SHA-256); Mode B returns
 `sha256("<extract_id>|<upstream_md5_or_etag>")`.
+
+As an external-fetch loader, the `RawAsset` returned by `fetch_raw` (the
+PBF — staged upload or downloaded extract) is registered by the runner as a
+raw-zone `catalog.file_asset` row at ingest time, reusing the fetch's
+sha256 (see `05_DATA_PIPELINE.md` "Raw-zone inventory").
 
 ## 5. Validation & expectations
 

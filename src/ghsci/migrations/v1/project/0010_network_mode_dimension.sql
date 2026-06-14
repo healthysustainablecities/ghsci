@@ -22,12 +22,11 @@ ALTER TABLE curated.indicator_result_set ADD COLUMN network_mode TEXT;
 UPDATE curated.indicator_result_set SET network_mode = 'walking'
 WHERE network_mode IS NULL;
 
--- Fold network_mode into the duplicate-run guard / lookup index, beside
--- scenario_id.
+-- A pre-index-free schema may have created this ART index. Drop it and do NOT
+-- recreate it: DuckDB 1.5.2 ART index maintenance fatal-aborts on mutable
+-- curated tables during re-apply churn (see migration 0006). The duplicate-run
+-- guard stays repository-level; network_mode still joins the in-app dedup key.
 DROP INDEX IF EXISTS ix_result_set_slug_fingerprint;
-CREATE INDEX IF NOT EXISTS ix_result_set_slug_fingerprint
-    ON curated.indicator_result_set
-    (indicator_slug, input_fingerprint, scenario_id, network_mode, status);
 
 -- Serving dedup must partition by network_mode too, so the latest succeeded
 -- set per (slug, scenario, mode) is current — otherwise a cycling re-apply

@@ -1,21 +1,25 @@
-"""Smoke tests for the Las Palmas parity harness scaffolding.
+"""Harness checks for the Las Palmas parity scaffolding.
 
 These tests verify the fixtures resolve the legacy checkouts
 (global-indicators code + ghsci-example reference outputs)
-correctly, every required input + reference output exists, and
-the loaders produce DataFrames of the expected shape. They do
-NOT run any v2 compute — that's M10.6.4+.
+correctly, every required input + reference output exists, the
+loaders produce DataFrames of the expected shape, and that v2 can
+ingest a real legacy input (the RegionLoader urban-centre smoke).
+They make **no** v2-vs-legacy equality claim — that's the
+``parity`` marker; these are the ``parity_harness`` prerequisites.
+A red here means the harness/reference data or a real-input ingest
+broke, not a parity regression.
 
 Run with::
 
-    pytest -m parity tests/parity/test_las_palmas_harness_smoke.py -v
+    pytest -m parity_harness tests/parity/test_las_palmas_harness_smoke.py -v
 """
 
 from __future__ import annotations
 
 import pytest
 
-pytestmark = pytest.mark.parity
+pytestmark = pytest.mark.parity_harness
 
 
 # ---- Inputs --------------------------------------------------------
@@ -228,3 +232,81 @@ def test_load_legacy_pt_stops_headway(las_palmas_reference):
 
     stops = load_legacy_intermediate_layer(las_palmas_reference, "pt_stops_headway")
     assert 700 < len(stops) < 900
+
+
+# ---- v2 ingest-of-real-legacy-input smoke ------------------------
+
+
+def test_region_loader_urban_centre_via_file(las_palmas_inputs, tmp_path):
+    """Harness smoke: v2 RegionLoader ingests the real legacy GHS-UCDB input via
+    a ``where`` filter and emits a sensible urban-centre polygon (the urban
+    polygon IS the region, no separate clip step). This is NOT a parity
+    comparison — it asserts no legacy answer-key value, only that the v2 loader
+    chain (config → file-read → reproject → emit) handles the real legacy input.
+
+    The ``where`` uses exact equality, matching legacy v0's OGR ``-where`` filter
+    (``example_ES_Las_Palmas_2023.yml`` ``UC_NM_MN=='Las Palmas de Gran Canaria'``).
+    """
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    import shapely.wkb
+    from shapely.geometry import Point, box
+
+    from ghsci.loaders.builtins.region import (
+        REGION_SOURCE_RECORD_REF,
+        RegionLoader,
+        RegionLoaderParams,
+    )
+    from ghsci.loaders.types import LoaderContext
+    from ghsci.roi import FileSpec
+    from ghsci.storage.ids import (
+        ConfigSnapshotId,
+        DataSourceId,
+        IngestionRunId,
+        ProjectId,
+    )
+
+    bbox_lonmin, bbox_latmin, bbox_lonmax, bbox_latmax = las_palmas_inputs.bbox_epsg4326
+
+    p = RegionLoaderParams(
+        kind="file",
+        feature_type_id=str(uuid4()),
+        file=FileSpec(
+            path=str(las_palmas_inputs.region_gpkg),
+            where='UC_NM_MN == "Las Palmas de Gran Canaria"',
+        ),
+    )
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        artifact_dir=tmp_path / "art",
+        params=p.model_dump(),
+        started_at=datetime.now(UTC),
+    )
+
+    batch = RegionLoader().derive(ctx, upstreams={})
+    # The default buffer_m (legacy 1600 m study buffer) emits the analysis
+    # region PLUS a buffered acquisition region; the urban-centre assertions
+    # below are about the (unbuffered) analysis region.
+    [feat] = [
+        f for f in batch.features if f.source_record_ref == REGION_SOURCE_RECORD_REF
+    ]
+    region_geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
+
+    # The urban polygon is non-empty, smaller than the municipal bbox, and
+    # contains the Las Palmas city centre (28.124°N, -15.43°W).
+    bbox_polygon = box(bbox_lonmin, bbox_latmin, bbox_lonmax, bbox_latmax)
+    assert not region_geom.is_empty
+    assert region_geom.area < bbox_polygon.area
+    assert region_geom.contains(Point(-15.43, 28.124))
+
+    # Provenance lands in attributes_json.
+    assert feat.attributes_json["path"] == str(las_palmas_inputs.region_gpkg)
+    assert "Las Palmas" in feat.attributes_json["where"]

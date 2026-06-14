@@ -496,3 +496,65 @@ def test_in_window_counts_handle_non_zero_padded_times() -> None:
         time_end="10:00:00",
     )
     assert counts == {"A": 1}
+
+
+def test_external_file_reports_one_per_feed() -> None:
+    """Raw-zone inventory: one gtfs.zip report per configured feed."""
+    from ghsci.loaders.builtins.gtfs import GtfsLoader
+
+    reports = GtfsLoader.external_file_reports(
+        {"feed_paths": ["/feeds/a.zip", "/feeds/b.zip"]}
+    )
+    assert [str(r.path) for r in reports] == ["/feeds/a.zip", "/feeds/b.zip"]
+    assert all(r.format == "gtfs.zip" for r in reports)
+    assert GtfsLoader.external_file_reports({}) == []
+
+
+@pytest.mark.unit
+def test_derive_caches_stop_records_and_force_refresh_recomputes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Tier-2 stats cache: the expensive per-feed gtfs-kit compute runs once;
+    a rebuild with unchanged inputs reuses the cached stop records. force_refresh
+    recomputes."""
+    computes = {"n": 0}
+
+    def _fake_compute(
+        self: GtfsLoader,
+        *,
+        feed_path: Path,
+        params: GtfsLoaderParams,
+        region_polygon: BaseGeometry,
+    ) -> list[_StopRecord]:
+        computes["n"] += 1
+        return [
+            _stop(feed_id=feed_path.stem, raw_id="S1", lon=12.5, lat=45.0, headway=5.0)
+        ]
+
+    monkeypatch.setattr(GtfsLoader, "_compute_one_feed", _fake_compute)
+
+    aoi = sg.box(12.0, 44.5, 13.0, 45.5)
+    region_upstream = _make_region_upstream(aoi)
+    base_params = GtfsLoaderParams(
+        feature_type_id=str(uuid4()),
+        feed_paths=[str(tmp_path / "feed_a.zip")],
+        representative_date="20240117",
+    ).model_dump()
+
+    def _derive(*, force: bool) -> Any:
+        # Shared artifact_dir so the Tier-2 cache persists across the two runs.
+        ctx = _make_ctx(params=base_params, tmp_path=tmp_path).model_copy(
+            update={"artifact_dir": tmp_path / "artifacts", "force_refresh": force}
+        )
+        return GtfsLoader().derive(ctx, {"region": region_upstream})
+
+    b1 = _derive(force=False)
+    assert computes["n"] == 1
+    assert len(b1.features) == 1
+    # Rebuild, unchanged inputs → cache HIT, no recompute, same feature.
+    b2 = _derive(force=False)
+    assert computes["n"] == 1
+    assert b2.features[0].attributes_json["headway_min"] == 5.0
+    # force_refresh → recompute.
+    _derive(force=True)
+    assert computes["n"] == 2

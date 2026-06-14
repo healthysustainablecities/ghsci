@@ -46,7 +46,7 @@ def test_yaml_round_trip_preserves_config() -> None:
     [
         (
             RegionFromWKT(wkt="POLYGON((0 0,1 0,1 1,0 1,0 0))"),
-            "region:\n  kind: wkt",
+            "\n  kind: wkt",
         ),
         (
             RegionFromGeoJSON(
@@ -55,7 +55,7 @@ def test_yaml_round_trip_preserves_config() -> None:
                     "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
                 }
             ),
-            "region:\n  kind: geojson",
+            "\n  kind: geojson",
         ),
     ],
 )
@@ -93,7 +93,9 @@ def test_yaml_export_uses_block_style() -> None:
     # braces. Empty mappings/sequences are still allowed to use compact
     # ``{}`` / ``[]`` (PyYAML always emits those compactly).
     assert "name: Sydney" in text
-    assert "region:\n  kind: place" in text
+    # Region renders as a block mapping (indented keys), not inline JSON braces.
+    assert "region:\n  buffer_m:" in text
+    assert "\n  kind: place" in text
     # Top-level keys land on their own line, never inlined.
     assert "name: Sydney\ncodename: sydney" in text
 

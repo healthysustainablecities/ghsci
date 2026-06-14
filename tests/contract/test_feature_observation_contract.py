@@ -192,6 +192,93 @@ def test_bulk_insert_features_retires_prior_current(project_backend: Any) -> Non
 
 
 @pytest.mark.contract
+def test_bulk_insert_features_retires_absent_orphans(project_backend: Any) -> None:
+    """Orphan retirement on re-apply: a re-apply (a NEW ingestion run)
+    emitting a DIFFERENT record_ref set must retire the prior set, not leave
+    it orphaned as current.
+
+    Regression for the "doubled grid" bug — RasterGridLoader re-running
+    after the population raster/AOI changed wrote a fresh ``px_*`` grid
+    while the prior grid stayed ``is_current``, so the map rendered two
+    overlapping grids. The incoming batch's ingestion run is authoritative
+    for its ``(feature_type_id, source_id)``: refs absent from a NEW-run batch
+    are retired; overlapping refs are preserved (no-op) or replaced. (Two
+    batches under the SAME run coexist — see
+    ``test_bulk_insert_features_same_run_batches_coexist``.)
+    """
+    ftype, src, run = _seed(project_backend)
+    # A real re-apply opens a NEW ingestion run; orphan retirement keys on it.
+    run2 = IngestionRunId(uuid4())
+    run3 = IngestionRunId(uuid4())
+
+    # Grid A: refs a1, a2, a3.
+    project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref=r)
+            for r in ("a1", "a2", "a3")
+        ]
+    )
+
+    # Grid B: a DISJOINT ref set (b1, b2) on a NEW run — the prior grid vanishes.
+    grid_b = project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(ftype_id=ftype, src_id=src, run_id=run2, record_ref=r)
+            for r in ("b1", "b2")
+        ]
+    )
+    listed = project_backend.feature.list_current_features(
+        feature_type_slug="grid_cell"
+    )
+    assert {r.source_record_ref for r in listed} == {"b1", "b2"}
+    assert {r.id for r in listed} == {r.id for r in grid_b}
+
+    # Partial overlap on ANOTHER new run: c-batch shares b1 (preserved no-op)
+    # and drops b2, adds c1. Only b2 should be retired.
+    [b1_row] = [r for r in grid_b if r.source_record_ref == "b1"]
+    project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(ftype_id=ftype, src_id=src, run_id=run3, record_ref=r)
+            for r in ("b1", "c1")
+        ]
+    )
+    listed = project_backend.feature.list_current_features(
+        feature_type_slug="grid_cell"
+    )
+    assert {r.source_record_ref for r in listed} == {"b1", "c1"}
+    # b1 was unchanged content → its feature_id is preserved (no churn).
+    preserved = {r.source_record_ref: r.id for r in listed}
+    assert preserved["b1"] == b1_row.id
+
+
+@pytest.mark.contract
+def test_bulk_insert_features_same_run_batches_coexist(project_backend: Any) -> None:
+    """Orphan retirement keys on the ingestion run: two ``bulk_insert_features``
+    batches written under the SAME run for one (feature_type, source) are
+    incremental ADDS that coexist — only a NEW run (a genuine re-apply) retires
+    absent refs. Without the run guard, the doubled-grid sweep would falsely
+    nuke siblings whenever a loader (or a test seam) writes a source's features
+    in more than one same-run batch (e.g. a decoy/drift feature added after the
+    canonical set). Counterpart to
+    ``test_bulk_insert_features_retires_absent_orphans``.
+    """
+    ftype, src, run = _seed(project_backend)
+    project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref=r)
+            for r in ("a1", "a2")
+        ]
+    )
+    # Second batch, SAME run, DISJOINT ref → a pure add, not a re-apply.
+    project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref="a3")]
+    )
+    listed = project_backend.feature.list_current_features(
+        feature_type_slug="grid_cell"
+    )
+    assert {r.source_record_ref for r in listed} == {"a1", "a2", "a3"}
+
+
+@pytest.mark.contract
 def test_distinct_record_refs_are_separate_features(
     project_backend: Any,
 ) -> None:
@@ -330,6 +417,54 @@ def test_list_current_observations_by_attribute_and_type(
         feature_type_slug="grid_cell",
     )
     assert {r.feature_id for r in rows} == {feat.id}
+
+
+@pytest.mark.contract
+def test_indicator_read_excludes_observations_on_retired_features(
+    project_backend: Any,
+) -> None:
+    """Observation reads gate on ``feature.is_current``.
+
+    When an orphaning re-apply retires a feature (its record_ref drops
+    out of the new batch), the observation repo's per-feature retirement
+    leaves that feature's observation ``is_current`` (it only retires
+    ``feature_id IN batch``). Indicator reads must NOT pick up those
+    dangling values, or population density double-counts across the
+    orphaned grid. Both ``list_current_observations`` and
+    ``list_current_values`` must exclude them.
+    """
+    ftype, src, run = _seed(project_backend)
+
+    # Grid A (ref a1) with a population value.
+    [feat_a] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref="a1")]
+    )
+    project_backend.observation.bulk_upsert_current_observations(
+        [_obs_write(feature_id=feat_a.id, src_id=src, run_id=run, value_numeric=1.0)]
+    )
+
+    # Orphaning re-apply on a NEW ingestion run: disjoint grid B (ref b1)
+    # retires feat_a. Its observation is left dangling (current obs on a
+    # retired feature).
+    run2 = IngestionRunId(uuid4())
+    [feat_b] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run2, record_ref="b1")]
+    )
+    project_backend.observation.bulk_upsert_current_observations(
+        [_obs_write(feature_id=feat_b.id, src_id=src, run_id=run2, value_numeric=2.0)]
+    )
+
+    obs_rows = project_backend.observation.list_current_observations(
+        attribute_key="population_total",
+        feature_type_slug="grid_cell",
+    )
+    assert {r.feature_id for r in obs_rows} == {feat_b.id}
+
+    values = project_backend.observation.list_current_values(
+        attribute_key="population_total",
+        feature_type_slug="grid_cell",
+    )
+    assert values == {feat_b.id: 2.0}
 
 
 @pytest.mark.contract

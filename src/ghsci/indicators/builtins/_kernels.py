@@ -273,7 +273,9 @@ def element_wise_weighted_mean(
 
 
 def within_city_z_sum(
-    input_rows_by_alias: dict[str, list[Any]],
+    # Values are Pydantic-row lists or a dict-projection (Slice 10);
+    # the loop below dispatches on isinstance, so keep this permissive.
+    input_rows_by_alias: dict[str, Any],
     *,
     component_aliases: dict[str, str],
 ) -> Iterable[IndicatorResultRow]:

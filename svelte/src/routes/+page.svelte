@@ -1,18 +1,22 @@
 <script lang="ts">
-	import { Settings, Map, SlidersHorizontal } from '@lucide/svelte';
-	import { useQueryClient } from '@tanstack/svelte-query';
-	import { Button } from '$lib/components/ui/button';
-	import { projectStore } from '$lib/stores/project.svelte';
-	import { settingsSections } from '$lib/settings/sections';
-	import { catalogEnumsQuery } from '$lib/api/queries';
 	import { api } from '$lib/api/client';
+	import { catalogEnumsQuery } from '$lib/api/queries';
 	import { problemMessage } from '$lib/api/submit';
 	import ProjectSelector from '$lib/components/project/ProjectSelector.svelte';
+	import { Button } from '$lib/components/ui/button';
+	import { settingsSections } from '$lib/settings/sections';
+	import { projectStore } from '$lib/stores/project.svelte';
+	import { Calculator, Database, Map, Settings, SlidersHorizontal } from '@lucide/svelte';
+	import { useQueryClient } from '@tanstack/svelte-query';
 
 	// Show the picker when no project is open, or on an explicit "Switch".
 	let browsing = $state(false);
 	// Surfaces a failed delete (e.g. 409 while a run is in flight).
 	let deleteError = $state<string | null>(null);
+	// Surfaces a failed open/create in the selector (e.g. backend unreachable) so a
+	// failed open keeps the selector open with a reason instead of silently
+	// dropping you onto a blank project.
+	let selectorError = $state<string | null>(null);
 
 	// One entry point into Settings — the shell's section nav handles the
 	// rest, so adding sections never adds dashboard buttons.
@@ -24,24 +28,34 @@
 
 	const queryClient = useQueryClient();
 
-	function openProject(id: string, identity: { name: string; codename: string }) {
-		void projectStore.open(id, identity);
-		browsing = false;
+	// Each handler awaits the store and closes the selector ONLY on success; on
+	// failure it keeps the selector open and surfaces the reason (the previous
+	// project, if any, stays active untouched).
+	async function openProject(id: string, identity: { name: string; codename: string }) {
+		selectorError = null;
+		const res = await projectStore.open(id, identity);
+		if (res.ok) browsing = false;
+		else selectorError = res.message;
 	}
 
-	function createProject(name: string) {
-		// Refresh the selector's list so the new project shows next time.
-		void projectStore
-			.create(name)
-			.then(() => queryClient.invalidateQueries({ queryKey: ['projects'] }));
-		browsing = false;
+	async function createProject(name: string) {
+		selectorError = null;
+		const res = await projectStore.create(name);
+		if (res.ok) {
+			await queryClient.invalidateQueries({ queryKey: ['projects'] });
+			browsing = false;
+		} else selectorError = res.message;
 	}
 
-	function createExample() {
-		void projectStore
-			.createExample()
-			.then(() => queryClient.invalidateQueries({ queryKey: ['projects'] }));
-		browsing = false;
+	// Find-or-create: pass the existing example identity (the selector knows it) so
+	// we reuse the row instead of minting a duplicate. Idempotent in the store.
+	async function openExample(existing?: { id: string; name: string; codename: string }) {
+		selectorError = null;
+		const res = await projectStore.ensureExampleProject(existing);
+		if (res.ok) {
+			await queryClient.invalidateQueries({ queryKey: ['projects'] });
+			browsing = false;
+		} else selectorError = res.message;
 	}
 
 	async function deleteProject(id: string, name: string) {
@@ -74,10 +88,11 @@
 {#if !projectStore.id || browsing}
 	<ProjectSelector
 		currentId={projectStore.id}
-		onopen={openProject}
-		oncreate={createProject}
-		onexample={createExample}
-		ondelete={deleteProject}
+		error={selectorError}
+		onOpenProject={openProject}
+		onCreateProject={createProject}
+		onOpenExample={openExample}
+		onDeleteProject={deleteProject}
 	/>
 {:else}
 	<main class="mx-auto max-w-3xl px-6 py-20 space-y-10">
@@ -127,27 +142,44 @@
 				<div>
 					<span class="text-muted-foreground block text-xs uppercase font-medium">Country</span>
 					<span class="font-mono text-foreground font-semibold uppercase"
-						>{projectStore.config.country.code || 'none'}</span
+						>{projectStore.config.region.country_code ||
+							projectStore.config.country?.code ||
+							'derived'}</span
 					>
 				</div>
 			</div>
 
 			<p class="text-muted-foreground pt-2 text-xs">
-				Opening the map builds its layers on first view, then rebuilds automatically whenever the
-				configuration changes.
+				Opening the map ingests and builds its data layers on first view, then rebuilds
+				automatically whenever the configuration changes. Indicators are computed on demand from the
+				Indicators page once the data is built.
 			</p>
 
 			<div class="flex items-center justify-between pt-2">
 				<div class="flex items-center gap-4">
 					<Button href="/explore" variant="default" class="gap-2 shadow-sm">
 						<Map class="size-4" />
-						Explore map
+						Explore
+					</Button>
+					<Button href="/indicators" variant="outline" class="gap-2">
+						<Calculator class="size-4" />
+						Indicators
+					</Button>
+					<Button href="/data" variant="outline" class="gap-2">
+						<Database class="size-4" />
+						Data
 					</Button>
 					<Button href={settingsHref} variant="outline" class="gap-2">
 						<Settings class="size-4" />
 						Settings
 					</Button>
-					<Button variant="ghost" onclick={() => (browsing = true)}>Switch project</Button>
+					<Button
+						variant="ghost"
+						onclick={() => {
+							selectorError = null;
+							browsing = true;
+						}}>Switch project</Button
+					>
 				</div>
 
 				<span class="text-muted-foreground text-xs flex items-center gap-2">

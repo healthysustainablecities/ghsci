@@ -33,11 +33,12 @@ from __future__ import annotations
 from typing import Any, Literal
 from uuid import UUID
 
-import shapely.geometry  # type: ignore[import-untyped]
-import shapely.wkb  # type: ignore[import-untyped]
+import shapely.geometry
+import shapely.wkb
 from pydantic import BaseModel, ConfigDict, model_validator
 from pyproj import Geod
 
+from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._population_fetch import PopulationFetchSpec
 from ghsci.loaders.decorator import source_loader
@@ -45,6 +46,7 @@ from ghsci.loaders.runner import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
     ExpectationSet,
+    ExternalFileReport,
     LoaderContext,
 )
 from ghsci.storage.ids import FeatureId, FeatureTypeId
@@ -368,7 +370,11 @@ class RasterGridLoader:
 
     @classmethod
     def resolve_runtime_params(
-        cls, params: dict[str, Any], upstreams: dict[str, Any]
+        cls,
+        params: dict[str, Any],
+        upstreams: dict[str, Any],
+        *,
+        force_refresh: bool = False,
     ) -> dict[str, Any]:
         """Mode B: when no ``source_path`` is configured but a ``fetch`` spec
         is, download the population raster for the resolved region's AOI into
@@ -379,6 +385,10 @@ class RasterGridLoader:
         the region upstream resolves and before ``source_fingerprint``,
         mirroring OsmLoader's ``aoi_bbox`` injection. Fetched files are plain
         clipped GeoTIFFs, so COG validation is disabled for them.
+
+        ``force_refresh`` (the per-apply 'refresh sources' intent) drives the
+        fetch spec's ``force_refetch`` so a refresh re-downloads the raster
+        (the population cache otherwise reuses it across applies).
         """
         if params.get("source_path"):
             return params
@@ -395,7 +405,10 @@ class RasterGridLoader:
             PopulationFetchSpec,
             fetch_population_raster,
         )
-        from ghsci.loaders.builtins._region_geometry import region_aoi_bbox
+        from ghsci.loaders.builtins._region_geometry import (
+            region_aoi_bbox,
+            region_aoi_country_alpha2,
+        )
 
         cache_dir = params.get("fetch_cache_dir")
         if not cache_dir:
@@ -418,8 +431,14 @@ class RasterGridLoader:
                 "from the resolved region."
             )
         spec = PopulationFetchSpec.model_validate(fetch)
+        if force_refresh:
+            # A 'refresh sources' apply bypasses the population cache too.
+            spec = spec.model_copy(update={"force_refetch": True})
+        country_alpha2 = params.get("fetch_country_alpha2")
+        if country_alpha2 is None and spec.provider == "worldpop":
+            country_alpha2 = region_aoi_country_alpha2(region, prefer_buffered=False)
         local_path = fetch_population_raster(
-            spec, bbox, params.get("fetch_country_alpha2"), Path(cache_dir)
+            spec, bbox, country_alpha2, Path(cache_dir)
         )
         return {
             **params,
@@ -484,6 +503,31 @@ class RasterGridLoader:
         stream_file_into(h, src)
         return h.hexdigest()
 
+    @classmethod
+    def external_file_reports(cls, params: dict[str, Any]) -> list[ExternalFileReport]:
+        """Raw-zone inventory entry for the raster the loader reads.
+
+        Called by the runner with the post-``resolve_runtime_params`` params,
+        so Mode B (auto-fetch) reports the downloaded local clip — the file
+        the grid was actually vectorised from — with the fetch intent
+        (provider/year) preserved in the metadata.
+        """
+        from pathlib import Path
+
+        source_path = params.get("source_path")
+        if not source_path:
+            return []
+        metadata: dict[str, Any] = {}
+        fetch = params.get("fetch")
+        if fetch is not None:
+            spec = PopulationFetchSpec.model_validate(fetch)
+            metadata["fetch"] = {"provider": spec.provider, "year": spec.year}
+        return [
+            ExternalFileReport(
+                path=Path(source_path), format="geotiff", metadata_json=metadata
+            )
+        ]
+
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
@@ -491,14 +535,22 @@ class RasterGridLoader:
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
 
         if params.validate_as_cog:
+            if params.source_path is None:
+                raise ValueError(
+                    "validate_as_cog=True requires source_path (the fetch "
+                    "hook injects it before derive; a missing path here is a "
+                    "wiring bug)"
+                )
             self._validate_cog(params.source_path)
 
         region_result: LoaderRunResult = upstreams["region"]
-        region_feature = self._pick_region(region_result, params.region_record_ref)
-        region_polygon_4326 = shapely.wkb.loads(
-            bytes.fromhex(region_feature.geometry_wkb_hex)
+        region_feat = _upstreams.region_feature(
+            region_result, params.region_record_ref, loader_name="RasterGridLoader"
         )
-        region_id: FeatureId = region_feature.id
+        region_polygon_4326 = shapely.wkb.loads(
+            bytes.fromhex(region_feat.geometry_wkb_hex)
+        )
+        region_id: FeatureId = region_feat.id
 
         if params.grid_method == "metric_regular":
             cells, observations, relationships = self._emit_metric_regular_grid(
@@ -540,18 +592,120 @@ class RasterGridLoader:
             )
 
     @staticmethod
-    def _pick_region(region_result: LoaderRunResult, record_ref: str) -> Any:
-        feats = region_result.applied.get("features", [])
-        for feat in feats:
-            if feat.source_record_ref == record_ref:
-                return feat
-        raise ValueError(
-            f"RasterGridLoader: region feature {record_ref!r} not found in "
-            f"upstream 'region' loader's results "
-            f"(saw {[f.source_record_ref for f in feats]!r}). "
-            "Set RasterGridLoaderParams.region_record_ref to match the "
-            "upstream region's source_record_ref."
+    def _open_region_window(
+        src: Any, params: RasterGridLoaderParams, region_polygon_4326: Any
+    ) -> tuple[Any, Any, Any, float | None, Any]:
+        """Shared raster-read prologue for all three ``grid_method``
+        modes: validate the band, resolve nodata (param override beats
+        raster metadata), project the region into the raster's CRS, and
+        read ONLY the window covering the region (avoid full raster
+        reads on continent-scale tiles).
+
+        Returns ``(band_data, window, window_transform, nodata,
+        region_in_src)`` where ``region_in_src`` is the region polygon
+        in the source raster's CRS.
+        """
+        import pyproj
+        import shapely.ops as sops
+        from rasterio.windows import from_bounds
+
+        if not 1 <= params.band <= src.count:
+            raise ValueError(
+                f"RasterGridLoader: band={params.band} is out of range "
+                f"for {params.source_path!r} (band_count={src.count})."
+            )
+        nodata = params.nodata if params.nodata is not None else src.nodata
+
+        to_src = pyproj.Transformer.from_crs(
+            "EPSG:4326", src.crs, always_xy=True
+        ).transform
+        region_in_src = sops.transform(to_src, region_polygon_4326)
+        try:
+            window = from_bounds(*region_in_src.bounds, transform=src.transform)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(
+                f"RasterGridLoader: region bounds {region_in_src.bounds} "
+                f"don't intersect raster {params.source_path!r}."
+            ) from exc
+        window = window.round_offsets().round_lengths()
+        band_data = src.read(params.band, window=window, masked=False)
+        return band_data, window, src.window_transform(window), nodata, region_in_src
+
+    def _emit_cell(
+        self,
+        ctx: LoaderContext,
+        params: RasterGridLoaderParams,
+        *,
+        feature_type_id: FeatureTypeId,
+        region_id: FeatureId,
+        record_ref: str,
+        cell_geom_4326: Any,
+        value: float,
+        row: int,
+        col: int,
+        area_intersection_pct: float,
+        extra_attrs: dict[str, Any],
+        lineage_extra: dict[str, Any],
+    ) -> tuple[FeatureWrite, ObservationWrite, RelationshipWrite]:
+        """Build the per-cell ``FeatureWrite`` + ``ObservationWrite`` +
+        ``spatial_containment`` ``RelationshipWrite`` triple shared by
+        all three ``grid_method`` modes.
+
+        The feature id is the deterministic UUID5 of ``record_ref``
+        (raster-global ``px_*`` / fishnet-stable ``mr_*`` /
+        reprojection-grid ``rt_*`` — see each mode's record_ref
+        derivation; do NOT change the formats, scenario replay depends
+        on them). ``area_km2`` is the geodesic WGS84 area precomputed
+        for downstream density kernels; ``area_intersection_pct`` is
+        the cell∩region area fraction computed in the mode's working
+        CRS (the params contract: every emitted cell carries it).
+        ``extra_attrs`` / ``lineage_extra`` carry the mode-specific
+        attribute and lineage tail keys.
+        """
+        cell_id = feature_id_for(feature_type_id, ctx.source_id, record_ref)
+        area_km2 = (
+            abs(float(_GEOD.geometry_area_perimeter(cell_geom_4326)[0])) / 1_000_000.0
         )
+        feature = FeatureWrite(
+            id=cell_id,
+            feature_type_id=feature_type_id,
+            type_slug="grid_cell",
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+            geometry_wkb_hex=shapely.wkb.dumps(cell_geom_4326).hex().upper(),
+            source_record_ref=record_ref,
+            attributes_json={
+                "row": row,
+                "col": col,
+                "area_intersection_pct": area_intersection_pct,
+                "area_km2": area_km2,
+                **extra_attrs,
+            },
+            valid_from=ctx.started_at,
+        )
+        observation = ObservationWrite(
+            feature_id=cell_id,
+            source_id=ctx.source_id,
+            ingestion_run_id=ctx.ingestion_run_id,
+            attribute_key=params.attribute_key,
+            value_type="numeric",
+            value_numeric=value,
+            unit=params.unit,
+            valid_from=ctx.started_at,
+            lineage_json={
+                "source_raster_path": params.source_path,
+                "band": params.band,
+                **lineage_extra,
+            },
+        )
+        relationship = RelationshipWrite(
+            parent_feature_id=region_id,
+            child_feature_id=cell_id,
+            relationship_kind="spatial_containment",
+            derived_from_ingestion_run_id=ctx.ingestion_run_id,
+            valid_from=ctx.started_at,
+        )
+        return feature, observation, relationship
 
     def _emit_metric_regular_grid(
         self,
@@ -599,7 +753,6 @@ class RasterGridLoader:
         import pyproj
         import rasterio
         import shapely.ops as sops
-        from rasterio.windows import from_bounds
 
         cells: list[FeatureWrite] = []
         observations: list[ObservationWrite] = []
@@ -614,6 +767,8 @@ class RasterGridLoader:
         ).transform
         region_metric = sops.transform(to_metric, region_polygon_4326)
         min_x, min_y, max_x, max_y = region_metric.bounds
+        if params.grid_size_m is None:
+            raise ValueError("grid_size_m is required for the metric fishnet grid mode")
         gsize = float(params.grid_size_m)
         # Snap origin to multiples of gsize so re-applies produce
         # deterministic cell ids (legacy uses ST_SnapToGrid).
@@ -641,31 +796,12 @@ class RasterGridLoader:
 
         # ---- Step 2: read raster + build pixel-area index -------
         with rasterio.open(params.source_path) as src:
-            if not 1 <= params.band <= src.count:
-                raise ValueError(
-                    f"RasterGridLoader: band={params.band} is out of range "
-                    f"for {params.source_path!r} (band_count={src.count})."
-                )
-            nodata = params.nodata if params.nodata is not None else src.nodata
-            raster_crs = str(src.crs)
-
-            to_raster = pyproj.Transformer.from_crs(
-                "EPSG:4326", raster_crs, always_xy=True
-            ).transform
+            band_data, _window, window_transform, nodata, region_in_raster = (
+                self._open_region_window(src, params, region_polygon_4326)
+            )
             metric_to_raster = pyproj.Transformer.from_crs(
-                params.grid_crs, raster_crs, always_xy=True
+                params.grid_crs, src.crs, always_xy=True
             ).transform
-            region_in_raster = sops.transform(to_raster, region_polygon_4326)
-            try:
-                window = from_bounds(*region_in_raster.bounds, transform=src.transform)
-            except Exception as exc:
-                raise ValueError(
-                    f"RasterGridLoader: region bounds don't intersect raster "
-                    f"{params.source_path!r}."
-                ) from exc
-            window = window.round_offsets().round_lengths()
-            band_data = src.read(params.band, window=window, masked=False)
-            window_transform = src.window_transform(window)
             px_size_x = abs(window_transform.a)
             px_size_y = abs(window_transform.e)
             origin_x = window_transform.c
@@ -734,6 +870,14 @@ class RasterGridLoader:
                 ):
                     continue
 
+                # Cell∩region fraction in the fishnet's working CRS
+                # (params contract: every emitted cell carries it).
+                inter_metric = cell_metric.intersection(region_metric)
+                area_pct = (
+                    inter_metric.area / cell_metric.area
+                    if cell_metric.area > 0
+                    else 0.0
+                )
                 # Build the storage-shape cell (geometry in EPSG:4326).
                 cell_4326 = sops.transform(to_4326, cell_metric)
                 # ``row``/``col`` are fishnet grid indices in the snapped
@@ -743,61 +887,30 @@ class RasterGridLoader:
                 # the source raster changed, breaking deterministic replay. The
                 # pixel-grid path (below) is the one that is legitimately
                 # raster-global.
-                record_ref = f"mr_{row}_{col}"
-                cell_id = feature_id_for(feature_type_id, ctx.source_id, record_ref)
-                # Geodesic area in km² for downstream density
-                # indicators (see Slice 5).
-                area_km2 = (
-                    abs(float(_GEOD.geometry_area_perimeter(cell_4326)[0]))
-                    / 1_000_000.0
+                feature, observation, relationship = self._emit_cell(
+                    ctx,
+                    params,
+                    feature_type_id=feature_type_id,
+                    region_id=region_id,
+                    record_ref=f"mr_{row}_{col}",
+                    cell_geom_4326=cell_4326,
+                    value=pop_sum,
+                    row=row,
+                    col=col,
+                    area_intersection_pct=area_pct,
+                    extra_attrs={
+                        "grid_method": "metric_regular",
+                        "grid_size_m": gsize,
+                    },
+                    lineage_extra={
+                        "grid_method": "metric_regular",
+                        "grid_size_m": gsize,
+                        "grid_crs": params.grid_crs,
+                    },
                 )
-                cells.append(
-                    FeatureWrite(
-                        id=cell_id,
-                        feature_type_id=feature_type_id,
-                        type_slug="grid_cell",
-                        source_id=ctx.source_id,
-                        ingestion_run_id=ctx.ingestion_run_id,
-                        geometry_wkb_hex=shapely.wkb.dumps(cell_4326).hex().upper(),
-                        source_record_ref=record_ref,
-                        attributes_json={
-                            "row": row,
-                            "col": col,
-                            "area_km2": area_km2,
-                            "grid_method": "metric_regular",
-                            "grid_size_m": gsize,
-                        },
-                        valid_from=ctx.started_at,
-                    )
-                )
-                observations.append(
-                    ObservationWrite(
-                        feature_id=cell_id,
-                        source_id=ctx.source_id,
-                        ingestion_run_id=ctx.ingestion_run_id,
-                        attribute_key=params.attribute_key,
-                        value_type="numeric",
-                        value_numeric=pop_sum,
-                        unit=params.unit,
-                        valid_from=ctx.started_at,
-                        lineage_json={
-                            "source_raster_path": params.source_path,
-                            "band": params.band,
-                            "grid_method": "metric_regular",
-                            "grid_size_m": gsize,
-                            "grid_crs": params.grid_crs,
-                        },
-                    )
-                )
-                relationships.append(
-                    RelationshipWrite(
-                        parent_feature_id=region_id,
-                        child_feature_id=cell_id,
-                        relationship_kind="spatial_containment",
-                        derived_from_ingestion_run_id=ctx.ingestion_run_id,
-                        valid_from=ctx.started_at,
-                    )
-                )
+                cells.append(feature)
+                observations.append(observation)
+                relationships.append(relationship)
         return cells, observations, relationships
 
     def _emit_reprojected_pixel_grid(
@@ -840,7 +953,6 @@ class RasterGridLoader:
             reproject,
         )
         from rasterio.windows import bounds as window_bounds
-        from rasterio.windows import from_bounds as window_from_bounds
 
         cells: list[FeatureWrite] = []
         observations: list[ObservationWrite] = []
@@ -848,36 +960,12 @@ class RasterGridLoader:
 
         target_crs = params.grid_crs
         with rasterio.open(params.source_path) as src:
-            if not 1 <= params.band <= src.count:
-                raise ValueError(
-                    f"RasterGridLoader: band={params.band} out of range "
-                    f"for {params.source_path!r} (band_count={src.count})."
-                )
-            nodata = params.nodata if params.nodata is not None else src.nodata
-
-            # Read ONLY the window covering the region, not the whole
-            # (possibly global) raster — project the region bounds into the
-            # source CRS and window the read there.
-            to_src = pyproj.Transformer.from_crs(
-                "EPSG:4326", src.crs, always_xy=True
-            ).transform
-            region_in_src = sops.transform(to_src, region_polygon_4326)
-            try:
-                window = window_from_bounds(
-                    *region_in_src.bounds, transform=src.transform
-                )
-            except Exception as exc:
-                raise ValueError(
-                    f"RasterGridLoader: region bounds don't intersect raster "
-                    f"{params.source_path!r}."
-                ) from exc
-            window = window.round_offsets().round_lengths()
-            src_data = src.read(params.band, window=window, masked=False).astype(
-                np.float64
+            band_data, window, src_window_transform, nodata, _region_in_src = (
+                self._open_region_window(src, params, region_polygon_4326)
             )
+            src_data = band_data.astype(np.float64)
             if src_data.size == 0:
                 return cells, observations, relationships
-            src_window_transform = src.window_transform(window)
             win_left, win_bottom, win_right, win_top = window_bounds(
                 window, src.transform
             )
@@ -947,69 +1035,47 @@ class RasterGridLoader:
                     maxy = origin_y - r * px_size_y
                     miny = maxy - px_size_y
                     pixel_target = shapely.geometry.box(minx, miny, maxx, maxy)
-                    # Region clip in the target CRS.
+                    # Region clip in the target CRS. ``area_pct`` is the
+                    # pixel∩region fraction in the mode's working CRS
+                    # (params contract: every emitted cell carries it).
                     if params.pixel_inclusion == "centroid":
                         if not region_target.contains(pixel_target.centroid):
                             continue
+                        area_pct = 1.0
                     else:
-                        if not pixel_target.intersects(region_target):
+                        inter = pixel_target.intersection(region_target)
+                        if inter.is_empty:
                             continue
+                        area_pct = (
+                            inter.area / pixel_target.area
+                            if pixel_target.area > 0
+                            else 0.0
+                        )
                     # Build storage-shape geometry in EPSG:4326.
                     pixel_4326 = sops.transform(to_4326, pixel_target)
-                    record_ref = f"rt_{r}_{c}"
-                    cell_id = feature_id_for(feature_type_id, ctx.source_id, record_ref)
-                    area_km2 = (
-                        abs(float(_GEOD.geometry_area_perimeter(pixel_4326)[0]))
-                        / 1_000_000.0
+                    feature, observation, relationship = self._emit_cell(
+                        ctx,
+                        params,
+                        feature_type_id=feature_type_id,
+                        region_id=region_id,
+                        record_ref=f"rt_{r}_{c}",
+                        cell_geom_4326=pixel_4326,
+                        value=raw,
+                        row=r,
+                        col=c,
+                        area_intersection_pct=area_pct,
+                        extra_attrs={
+                            "grid_method": "raster_pixels_in_target_crs",
+                            "grid_crs": target_crs,
+                        },
+                        lineage_extra={
+                            "grid_method": "raster_pixels_in_target_crs",
+                            "grid_crs": target_crs,
+                        },
                     )
-                    cells.append(
-                        FeatureWrite(
-                            id=cell_id,
-                            feature_type_id=feature_type_id,
-                            type_slug="grid_cell",
-                            source_id=ctx.source_id,
-                            ingestion_run_id=ctx.ingestion_run_id,
-                            geometry_wkb_hex=shapely.wkb.dumps(pixel_4326)
-                            .hex()
-                            .upper(),
-                            source_record_ref=record_ref,
-                            attributes_json={
-                                "row": r,
-                                "col": c,
-                                "area_km2": area_km2,
-                                "grid_method": "raster_pixels_in_target_crs",
-                                "grid_crs": target_crs,
-                            },
-                            valid_from=ctx.started_at,
-                        )
-                    )
-                    observations.append(
-                        ObservationWrite(
-                            feature_id=cell_id,
-                            source_id=ctx.source_id,
-                            ingestion_run_id=ctx.ingestion_run_id,
-                            attribute_key=params.attribute_key,
-                            value_type="numeric",
-                            value_numeric=raw,
-                            unit=params.unit,
-                            valid_from=ctx.started_at,
-                            lineage_json={
-                                "source_raster_path": params.source_path,
-                                "band": params.band,
-                                "grid_method": "raster_pixels_in_target_crs",
-                                "grid_crs": target_crs,
-                            },
-                        )
-                    )
-                    relationships.append(
-                        RelationshipWrite(
-                            parent_feature_id=region_id,
-                            child_feature_id=cell_id,
-                            relationship_kind="spatial_containment",
-                            derived_from_ingestion_run_id=ctx.ingestion_run_id,
-                            valid_from=ctx.started_at,
-                        )
-                    )
+                    cells.append(feature)
+                    observations.append(observation)
+                    relationships.append(relationship)
         return cells, observations, relationships
 
     def _iterate_pixels(
@@ -1028,42 +1094,19 @@ class RasterGridLoader:
         import pyproj
         import rasterio
         import shapely.ops as sops
-        from rasterio.windows import from_bounds
 
         cells: list[FeatureWrite] = []
         observations: list[ObservationWrite] = []
         relationships: list[RelationshipWrite] = []
 
         with rasterio.open(params.source_path) as src:
-            if not 1 <= params.band <= src.count:
-                raise ValueError(
-                    f"RasterGridLoader: band={params.band} is out of range "
-                    f"for {params.source_path!r} (band_count={src.count})."
-                )
-            nodata = params.nodata if params.nodata is not None else src.nodata
             raster_crs = src.crs
-
-            # Region geometry in raster CRS (one reprojection).
-            to_raster = pyproj.Transformer.from_crs(
-                "EPSG:4326", raster_crs, always_xy=True
-            ).transform
+            band_data, window, window_transform, nodata, region_in_raster = (
+                self._open_region_window(src, params, region_polygon_4326)
+            )
             to_4326 = pyproj.Transformer.from_crs(
                 raster_crs, "EPSG:4326", always_xy=True
             ).transform
-            region_in_raster = sops.transform(to_raster, region_polygon_4326)
-
-            # Read only the window covering the region (avoid full
-            # raster reads on continent-scale tiles).
-            try:
-                window = from_bounds(*region_in_raster.bounds, transform=src.transform)
-            except Exception as exc:  # noqa: BLE001
-                raise ValueError(
-                    f"RasterGridLoader: region bounds {region_in_raster.bounds} "
-                    f"don't intersect raster {params.source_path!r}."
-                ) from exc
-            window = window.round_offsets().round_lengths()
-            band_data = src.read(params.band, window=window, masked=False)
-            window_transform = src.window_transform(window)
 
             px_size_x = abs(window_transform.a)
             px_size_y = abs(window_transform.e)
@@ -1123,68 +1166,32 @@ class RasterGridLoader:
                         continue
 
                     pixel_4326 = sops.transform(to_4326, pixel_raster)
-                    # Geodesic area on WGS84 — same method
-                    # population_per_sqkm uses; precomputed here so
-                    # the kernel reads from attributes_json.
-                    area_km2 = (
-                        abs(float(_GEOD.geometry_area_perimeter(pixel_4326)[0]))
-                        / 1_000_000.0
-                    )
                     # Raster-global pixel coordinates (NOT window-
                     # local). Stable across runs irrespective of
                     # which sub-window the loader chose to read.
                     row_global = row_off + r
                     col_global = col_off + c
-                    record_ref = f"px_{row_global}_{col_global}"
-                    cell_id = feature_id_for(feature_type_id, ctx.source_id, record_ref)
-                    cells.append(
-                        FeatureWrite(
-                            id=cell_id,
-                            feature_type_id=feature_type_id,
-                            type_slug="grid_cell",
-                            source_id=ctx.source_id,
-                            ingestion_run_id=ctx.ingestion_run_id,
-                            geometry_wkb_hex=shapely.wkb.dumps(pixel_4326)
-                            .hex()
-                            .upper(),
-                            source_record_ref=record_ref,
-                            attributes_json={
-                                "row": row_global,
-                                "col": col_global,
-                                "area_intersection_pct": area_pct,
-                                "area_km2": area_km2,
-                            },
-                            valid_from=ctx.started_at,
-                        )
+                    feature, observation, relationship = self._emit_cell(
+                        ctx,
+                        params,
+                        feature_type_id=feature_type_id,
+                        region_id=region_id,
+                        record_ref=f"px_{row_global}_{col_global}",
+                        cell_geom_4326=pixel_4326,
+                        value=obs_value,
+                        row=row_global,
+                        col=col_global,
+                        area_intersection_pct=area_pct,
+                        extra_attrs={},
+                        lineage_extra={
+                            "row": row_global,
+                            "col": col_global,
+                            "raster_crs": str(raster_crs),
+                        },
                     )
-                    observations.append(
-                        ObservationWrite(
-                            feature_id=cell_id,
-                            source_id=ctx.source_id,
-                            ingestion_run_id=ctx.ingestion_run_id,
-                            attribute_key=params.attribute_key,
-                            value_type="numeric",
-                            value_numeric=obs_value,
-                            unit=params.unit,
-                            valid_from=ctx.started_at,
-                            lineage_json={
-                                "source_raster_path": params.source_path,
-                                "band": params.band,
-                                "row": row_global,
-                                "col": col_global,
-                                "raster_crs": str(raster_crs),
-                            },
-                        )
-                    )
-                    relationships.append(
-                        RelationshipWrite(
-                            parent_feature_id=region_id,
-                            child_feature_id=cell_id,
-                            relationship_kind="spatial_containment",
-                            derived_from_ingestion_run_id=ctx.ingestion_run_id,
-                            valid_from=ctx.started_at,
-                        )
-                    )
+                    cells.append(feature)
+                    observations.append(observation)
+                    relationships.append(relationship)
 
         return cells, observations, relationships
 

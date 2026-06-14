@@ -20,6 +20,7 @@ def make_geocode_result(
     display_name: str = "Test Place",
     osm_type: str | None = "relation",
     osm_id: int | None = 123,
+    country_code: str | None = None,
 ) -> GeocodeResult:
     """Build a ``GeocodeResult`` with a default unit-square polygon.
 
@@ -36,6 +37,11 @@ def make_geocode_result(
                 "display_name": display_name,
                 "osm_type": osm_type,
                 "osm_id": osm_id,
+                "address": (
+                    {"country_code": country_code.lower()}
+                    if country_code is not None
+                    else None
+                ),
                 "geojson": geometry,
             }
         ]
@@ -45,6 +51,7 @@ def make_geocode_result(
         display_name=display_name,
         osm_type=osm_type,
         osm_id=osm_id,
+        country_code=country_code,
         raw_bytes=raw,
     )
 
@@ -61,9 +68,11 @@ class FakeGeocodingService:
         self,
         result: GeocodeResult | None = None,
         *,
+        reverse_country_code: str | None = None,
         error: Exception | None = None,
     ) -> None:
         self._result = result if result is not None else make_geocode_result()
+        self._reverse_country_code = reverse_country_code
         self._error = error
         self.calls: list[dict[str, Any]] = []
 
@@ -88,6 +97,10 @@ class FakeGeocodingService:
         if self._error is not None:
             raise self._error
         return self._result
+
+    def reverse_country_code(self, lon: float, lat: float) -> str | None:
+        self.calls.append({"reverse_lon": lon, "reverse_lat": lat})
+        return self._reverse_country_code
 
 
 __all__ = ["FakeGeocodingService", "make_geocode_result"]

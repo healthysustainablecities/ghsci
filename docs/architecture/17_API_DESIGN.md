@@ -40,6 +40,15 @@ GHSCI's frontend, generated TypeScript SDK, Python notebooks, external dashboard
 | Request body size limit | 10 MB default for `application/json`; 100 MB for multipart uploads. Configurable per endpoint where the canonical resource is naturally larger (e.g. fixture uploads). |
 | URL length | 2 KB practical max; if filter combinations exceed, switch to `POST /search` pattern. |
 
+## Route ↔ service ↔ repository layering
+
+**Extract a service module (`*_service.py`) when a route does NON-TRIVIAL domain work; let routes call repositories directly for trivial reads.** A route needs a `*_service.py` when it does ANY of:
+
+- **(a) multi-step geometry / external-IO orchestration** — e.g. `region_service` (ROI resolve → buffer → reverse-geocode → disk cache → temp-file staging);
+- **(b) response assembly that joins multiple repositories or computes derived values** — e.g. `layers_service` (feature-count ∩ indicator-registry join → server-side choropleth quantiles → transport-layer promotion).
+
+Otherwise the route reads repositories directly: a single `repo.method()` + Pydantic mapping is **not** a service (projects list/draft/delete, assets inventory, current-region read, indicators list all do this). Do **not** wrap a trivial read in a service module for symmetry — that's the over-abstraction this rule guards against. The split is the *amount of domain work*, not a per-resource convention.
+
 ## Versioning policy
 
 - **`/api/v1/` is the only active prefix in v1.** Every endpoint lives under it.

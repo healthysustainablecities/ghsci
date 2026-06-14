@@ -29,14 +29,16 @@ import logging
 from typing import Any
 from uuid import UUID
 
-import shapely.wkb  # type: ignore[import-untyped]
+import shapely.wkb
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from ghsci._hashing import canonical_digest
 from ghsci.geocoding import GeocodingService
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.types import (
     CuratedWriteBatch,
     ExpectationSet,
+    ExternalFileReport,
     LoaderContext,
 )
 from ghsci.roi import (
@@ -48,7 +50,7 @@ from ghsci.roi import (
     require_valid_lonlat_bbox,
     resolve_roi,
 )
-from ghsci.roi._geometry import buffer_polygon
+from ghsci.roi._geometry import LEGACY_STUDY_BUFFER_M, buffer_polygon
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 
@@ -58,7 +60,7 @@ REGION_SOURCE_RECORD_REF = "project_region"
 """The fixed ``source_record_ref`` stamped on the analysis region feature.
 
 A second ``project_region_buffered`` feature is also emitted when
-``RegionLoaderParams.region_buffer_m > 0`` (edge-effect-mitigation buffer used
+``RegionLoaderParams.buffer_m > 0`` (edge-effect-mitigation buffer used
 for data acquisition); see ``REGION_BUFFERED_SOURCE_RECORD_REF``.
 
 Analysis loaders (RasterGrid → population grid, indicators, area) default their
@@ -68,7 +70,7 @@ when a buffer is configured."""
 
 REGION_BUFFERED_SOURCE_RECORD_REF = "project_region_buffered"
 """``source_record_ref`` of the buffered acquisition region (emitted only when
-``region_buffer_m > 0``). Same ``feature_type`` as the analysis region; the two
+``buffer_m > 0``). Same ``feature_type`` as the analysis region; the two
 features coexist because they differ by ``source_record_ref``."""
 
 
@@ -156,10 +158,12 @@ class RegionLoaderParams(BaseModel):
     doesn't manage the feature_type lifecycle; it just stamps the id on the
     feature row."""
 
-    region_buffer_m: float = 0.0
-    """Edge-effect buffer (metres) for data acquisition. ``0`` = analysis region
-    only. When ``> 0``, ``derive`` also emits a ``project_region_buffered``
-    feature (the analysis region buffered by this distance in ``buffer_crs``)."""
+    buffer_m: float = LEGACY_STUDY_BUFFER_M
+    """Edge-effect buffer (metres) for data acquisition (default 1600, the legacy
+    ``study_buffer``). ``0`` = analysis region only. When ``> 0``, ``derive`` also
+    emits a ``project_region_buffered`` feature (the analysis region buffered by
+    this distance in ``buffer_crs``). The resolver sets this from
+    ``ProjectConfig.region.buffer_m``."""
 
     buffer_crs: str | None = None
     """Metric CRS the buffer is computed in (the resolver passes the project's
@@ -253,15 +257,13 @@ class RegionLoader:
         cross-apply determinism relies on Nominatim stability or an explicit
         ``osm_id`` pin.)
         """
-        import hashlib
-        import json
 
         from ghsci.loaders._fingerprint import sha256_files
 
         # The buffer changes the emitted (buffered) feature for every kind, so it
         # is part of every fingerprint material below.
         material: dict[str, Any] = {
-            "region_buffer_m": params.get("region_buffer_m", 0.0),
+            "buffer_m": params.get("buffer_m", LEGACY_STUDY_BUFFER_M),
             "buffer_crs": params.get("buffer_crs"),
         }
 
@@ -300,8 +302,27 @@ class RegionLoader:
                 }
             )
 
-        blob = json.dumps(material, sort_keys=True, default=str)
-        return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+        return canonical_digest(material)
+
+    @classmethod
+    def external_file_reports(cls, params: dict[str, Any]) -> list[ExternalFileReport]:
+        """Raw-zone inventory entry for the ``kind="file"`` polygon file.
+
+        Every other kind (bounds / place / wkt / geojson) reads no external
+        files — the region is fully determined by params."""
+        from pathlib import Path
+
+        file_spec = params.get("file")
+        file_path = (
+            file_spec.get("path")
+            if isinstance(file_spec, dict)
+            else getattr(file_spec, "path", None)
+        )
+        if params.get("kind") != "file" or not file_path:
+            return []
+        path = Path(file_path)
+        fmt = path.suffix.lstrip(".").lower() or "vector"
+        return [ExternalFileReport(path=path, format=fmt)]
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
@@ -373,19 +394,19 @@ class RegionLoader:
 
         # Optional buffered acquisition region (edge-effect mitigation): the
         # network / POIs / open-space / sample-points are acquired against this.
-        if params.region_buffer_m > 0:
+        if params.buffer_m > 0:
             buffered_attrs: dict[str, Any] = {
                 "crs": "EPSG:4326",
                 "kind": params.kind,
                 "buffered_from": REGION_SOURCE_RECORD_REF,
-                "region_buffer_m": params.region_buffer_m,
+                "buffer_m": params.buffer_m,
             }
             if params.buffer_crs is not None:
                 buffered_attrs["buffer_crs"] = params.buffer_crs
             features.append(
                 _region_feature(
                     buffer_polygon(
-                        roi.geometry, params.region_buffer_m, crs=params.buffer_crs
+                        roi.geometry, params.buffer_m, crs=params.buffer_crs
                     ),
                     REGION_BUFFERED_SOURCE_RECORD_REF,
                     buffered_attrs,

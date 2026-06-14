@@ -53,10 +53,14 @@ def _make_ctx(params_dict: dict[str, Any], tmp_path: Path) -> LoaderContext:
 
 
 def _params(**place: Any) -> RegionLoaderParams:
+    # ``buffer_m=0`` keeps these single-feature assertions pre-buffer: the loader
+    # default is now the 1600 m legacy study_buffer, which would emit a second
+    # ``project_region_buffered`` feature.
     return RegionLoaderParams(
         kind="place",
         feature_type_id=str(uuid4()),
         place=PlaceSpec(**place),
+        buffer_m=0.0,
     )
 
 

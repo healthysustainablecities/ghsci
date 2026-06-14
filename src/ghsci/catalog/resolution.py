@@ -9,11 +9,11 @@ rows and is frozen into the snapshot's ``config_json``.
 from __future__ import annotations
 
 import hashlib
-import json
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci._hashing import canonical_json
 from ghsci.catalog.loaders import loader_registry as default_loader_registry
 from ghsci.catalog.presets import preset_registry as default_preset_registry
 from ghsci.settings.metadata import DatasetMetadata
@@ -129,4 +129,4 @@ def resolve_project_sources_json(config: ProjectConfig) -> str:
         "gtfs": [_resolve_one(s) for s in sources.gtfs],
         "custom_data": [_resolve_one(s) for s in sources.custom_data],
     }
-    return json.dumps(out, default=str, sort_keys=True)
+    return canonical_json(out)

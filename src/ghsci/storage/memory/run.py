@@ -140,18 +140,25 @@ class InMemoryRunRepository:
         return None
 
     def list_for_project(
-        self, project_id: ProjectId, *, limit: int = 50
+        self, project_id: ProjectId, *, limit: int = 50, kind: RunKind | None = None
     ) -> list[RunRow]:
-        rows = [r for r in self._rows.values() if r.project_id == project_id]
+        rows = [
+            r
+            for r in self._rows.values()
+            if r.project_id == project_id and (kind is None or r.kind == kind)
+        ]
         rows.sort(key=lambda r: r.created_at, reverse=True)
         return rows[:limit]
 
-    def latest_succeeded(self, project_id: ProjectId) -> RunRow | None:
+    def latest_succeeded(
+        self, project_id: ProjectId, *, kind: RunKind | None = None
+    ) -> RunRow | None:
         rows = [
             r
             for r in self._rows.values()
             if r.project_id == project_id
             and r.status in ("succeeded", "partial_success")
+            and (kind is None or r.kind == kind)
         ]
         rows.sort(key=lambda r: r.created_at, reverse=True)
         return rows[0] if rows else None

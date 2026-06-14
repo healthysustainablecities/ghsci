@@ -1,6 +1,7 @@
 """``/api/v1/projects`` endpoints.
 
-- ``POST /api/v1/projects/{project_id}`` — save the project's intent.
+- ``PUT  /api/v1/projects/{project_id}/draft`` — autosave the partial
+  work-in-progress config (permissive; validated only at apply).
 - ``POST /api/v1/projects/{project_id}/apply`` — snapshot the config
   and launch an orchestrator run; returns ``run_id`` immediately.
 - ``GET  /api/v1/projects/{project_id}/snapshots`` — cursor-paged list,
@@ -18,18 +19,20 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import tempfile
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from ghsci.api.body import JsonParseError, parse_project_config
+from ghsci.api.body import parse_project_config
 from ghsci.api.dependencies import ProjectConfigRepoDep
-from ghsci.api.errors import InFlightConfigConflictError
+from ghsci.api.errors import DraftNotFoundError, InFlightConfigConflictError
 from ghsci.api.idempotency import (
     CachedResponse,
     IdempotencyStore,
@@ -46,11 +49,12 @@ from ghsci.code_version import code_version
 from ghsci.indicators import indicator_registry
 from ghsci.orchestration import (
     Orchestrator,
+    UnresolvableConfigError,
     resolve_apply_args,
     validate_static_apply_config,
 )
-from ghsci.orchestration.resolver import UnresolvableConfigError
-from ghsci.settings.project_config import ProjectConfig
+from ghsci.orchestration.worker_ipc import WorkerJob
+from ghsci.orchestration.worker_runner import spawn_worker
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
@@ -62,11 +66,24 @@ from ghsci.storage.interfaces.project_config import (
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
 
+_log = logging.getLogger(__name__)
+
+RunStatus = Literal[
+    "pending",
+    "running",
+    "succeeded",
+    "partial_success",
+    "failed",
+    "cancelled",
+]
+
+_TERMINAL_STATUSES = frozenset({"succeeded", "partial_success", "failed", "cancelled"})
+
 
 class ProjectSummary(BaseModel):
     """A project's identity row: both the ``GET /api/v1/projects`` list item
-    (web selector) and the ``save_intent`` / ``save_draft`` response — the same
-    four identity fields."""
+    (web selector) and the ``save_draft`` response — the same four identity
+    fields."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -109,48 +126,63 @@ class ApplyResponse(BaseModel):
     config_version: int
     code_version: str
     run_id: UUID
-    status: Literal[
-        "pending",
-        "running",
-        "succeeded",
-        "partial_success",
-        "failed",
-        "cancelled",
-    ]
+    status: RunStatus
     idempotent_replayed: bool = False
 
 
-def _scratch_root(request: Request) -> Path:
-    """Parent directory under which the orchestrator materializes a
-    per-run scratch subdirectory inside ``prepare()``. Resolves to
-    ``deployment.storage.data_dir / scratch`` when a deployment is
-    bound (production), or the OS tempdir's ``ghsci-scratch`` for
-    tests that wire a backend directly via ``create_app(backend)``.
-    No filesystem I/O here — the orchestrator owns the actual
-    ``mkdir`` once the run_id exists, so we don't leak placeholder
-    subdirectories per request."""
-    deployment = getattr(request.app.state, "deployment", None)
-    if deployment is not None:
-        return Path(deployment.storage.data_dir) / "scratch"
-    return Path(tempfile.gettempdir()) / "ghsci-scratch"
+@dataclass(frozen=True)
+class _ApplyPaths:
+    """Every deployment-derived filesystem location the apply path needs,
+    resolved once per request. With no deployment bound (MemoryBackend /
+    tests that wire a backend directly via ``create_app(backend)``), the
+    OS tempdir stands in and uploads/staging are disabled.
 
-
-def _artifact_root(request: Request, project_id: ProjectId) -> Path:
-    """Durable per-project artifact root for loaders that emit files
-    referenced from canonical ``curated.feature`` rows
-    (e.g. NetworkLoader's pickled graph). Distinct from scratch:
-    survives operator/TTL cleanup of the scratch tree so historical
-    sentinel rows keep their on-disk references valid.
-
-    Resolves to ``deployment.storage.data_dir / artifacts / <project_id>``
-    when a deployment is bound (production), or the OS tempdir's
-    ``ghsci-artifacts/<project_id>`` for tests that wire a backend
-    directly via ``create_app(backend)``. Codex slice-4 review round 3 #1.
+    - ``scratch_root``: parent under which the orchestrator materializes a
+      per-run scratch subdirectory inside ``prepare()``. No filesystem I/O
+      here — the orchestrator owns the ``mkdir`` once the run_id exists.
+    - ``artifact_root``: durable per-project root for loader-emitted files
+      referenced from canonical rows (e.g. NetworkLoader's pickled graph);
+      survives scratch TTL cleanup. Codex slice-4 review round 3 #1.
+    - ``population_cache_dir``: shared across projects so the (large)
+      per-country/tile population download happens once; the subprocess
+      worker derives the same via ``deployment.cache.dir_for``.
     """
+
+    uploads_dir: Path | None
+    uploads_max_size_bytes: int | None
+    staging_dir: Path | None
+    population_cache_dir: Path
+    cache_root: Path
+    scratch_root: Path
+    artifact_root: Path
+
+
+def _resolve_paths(request: Request, project_id: ProjectId) -> _ApplyPaths:
     deployment = getattr(request.app.state, "deployment", None)
-    if deployment is not None:
-        return Path(deployment.storage.data_dir) / "artifacts" / str(project_id)
-    return Path(tempfile.gettempdir()) / "ghsci-artifacts" / str(project_id)
+    if deployment is None:
+        tmp = Path(tempfile.gettempdir())
+        return _ApplyPaths(
+            uploads_dir=None,
+            uploads_max_size_bytes=None,
+            staging_dir=None,
+            population_cache_dir=Path("data") / "cache" / "population",
+            cache_root=Path("data") / "cache",
+            scratch_root=tmp / "ghsci-scratch",
+            artifact_root=tmp / "ghsci-artifacts" / str(project_id),
+        )
+    data_dir = Path(deployment.storage.data_dir)
+    return _ApplyPaths(
+        uploads_dir=deployment.storage.uploads_dir,
+        uploads_max_size_bytes=deployment.storage.uploads_max_size_bytes,
+        staging_dir=data_dir / "staging",
+        population_cache_dir=deployment.cache.dir_for("population"),
+        # Cross-project Tier-1 cache root (``cache.dir``); each loader namespaces
+        # under it (``cache.dir/osm`` etc.). ``cache.enabled=False`` disables
+        # caching globally; loaders fall back to recompute when this is unused.
+        cache_root=deployment.cache.dir,
+        scratch_root=data_dir / "scratch",
+        artifact_root=data_dir / "artifacts" / str(project_id),
+    )
 
 
 @router.get("", status_code=status.HTTP_200_OK)
@@ -159,37 +191,18 @@ def list_projects(repo: ProjectConfigRepoDep) -> list[ProjectSummary]:
     return [ProjectSummary.from_record(record) for record in repo.list_projects()]
 
 
-@router.post("/{project_id}", status_code=status.HTTP_200_OK)
-async def save_intent(
-    project_id: UUID,
-    repo: ProjectConfigRepoDep,
-    request: Request,
-) -> ProjectSummary:
-    config = await parse_project_config(request)
-    record = repo.save_intent(ProjectId(project_id), config)
-    return ProjectSummary.from_record(record)
-
-
 @router.put("/{project_id}/draft", status_code=status.HTTP_200_OK)
-async def save_draft(
+def save_draft(
     project_id: UUID,
+    draft: DraftBody,
     repo: ProjectConfigRepoDep,
-    request: Request,
 ) -> ProjectSummary:
     """Persist the project's work-in-progress draft config.
 
-    Unlike ``POST /{project_id}`` (save_intent — a complete, validated
-    ``ProjectConfig``), this accepts a **partial** config object and
-    stores it verbatim. Only ``name``/``codename`` are required (for
-    the ``projects`` identity row); every other section is optional.
-    Completeness is validated only at apply."""
-    body = await request.body()
-    text = body.decode("utf-8") if body else ""
-    try:
-        raw: Any = json.loads(text) if text else {}
-    except json.JSONDecodeError as exc:
-        raise JsonParseError(str(exc)) from exc
-    draft = DraftBody.model_validate(raw)
+    Unlike apply (a complete, validated ``ProjectConfig``), this accepts
+    a **partial** config object and stores it verbatim. Only ``name`` /
+    ``codename`` are required (for the ``projects`` identity row); every
+    other section is optional. Completeness is validated only at apply."""
     record = repo.save_draft(
         ProjectId(project_id),
         name=draft.name,
@@ -204,14 +217,16 @@ def get_draft(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
 ) -> dict[str, Any]:
-    """The project's current draft config, or 404 when there is no
-    draft yet (the web store treats 404 as "hydrate from defaults").
+    """The project's current draft config. 404s distinguish an unknown
+    project (``not_found``) from a project that has no draft yet
+    (``no_draft``); the web store hydrates from defaults on either.
 
     YAML rendering is served by the stateless ``POST /api/v1/config/annotate``
     (which renders the *current* client config, not the persisted draft)."""
+    repo.get_project(ProjectId(project_id))  # → 404 not_found if absent
     draft = repo.get_draft(ProjectId(project_id))
     if draft is None:
-        raise UnknownProjectError(str(project_id))
+        raise DraftNotFoundError(str(project_id))
     return draft
 
 
@@ -229,6 +244,8 @@ def delete_project(project_id: UUID, request: Request) -> Response:
 def _build_apply_payload(
     snapshot: ConfigSnapshot, run_id: UUID, run_status: str
 ) -> dict[str, object]:
+    # ``run_status`` comes from the runs table, whose CHECK constraint
+    # matches the ``RunStatus`` literal; Pydantic re-validates at runtime.
     return ApplyResponse(
         project_id=snapshot.project_id,
         snapshot_id=snapshot.id,
@@ -236,17 +253,8 @@ def _build_apply_payload(
         config_version=snapshot.config_version,
         code_version=snapshot.code_version,
         run_id=run_id,
-        status=run_status,  # type: ignore[arg-type]
+        status=cast("RunStatus", run_status),
     ).model_dump(mode="json")
-
-
-def _config_hash(config: ProjectConfig) -> str:
-    """Mirror the snapshot-creation-time hash so we can compare a
-    request's config against the in-flight snapshot WITHOUT creating
-    a new snapshot row. Returns the same hash that
-    ``ProjectConfigRepository.create_snapshot`` would compute."""
-    _canonical, hash_ = hash_project_config(config)
-    return hash_
 
 
 def _apply_identity(config_hash: str, content_sha256: str | None) -> str:
@@ -297,7 +305,14 @@ async def apply(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
     request: Request,
+    refresh: Annotated[bool, Query()] = False,
 ) -> Response:
+    # ``refresh=true`` is the per-apply 'refresh sources' bust: re-download /
+    # re-compute every cached artifact and open fresh ingestion runs (pull the
+    # latest upstream snapshot). Operational only — NOT part of the config
+    # snapshot or the apply identity, so a refresh of an unchanged config is a
+    # normal new run (not an idempotent replay of the cached build).
+    force_refresh = refresh
     config = await parse_project_config(request)
     # ---- Idempotency-Key short-circuit (per 17_API_DESIGN.md) ----
     idempotency_key = request.headers.get("idempotency-key")
@@ -324,39 +339,14 @@ async def apply(
 
     backend = request.app.state.backend
     project_pid = ProjectId(project_id)
-    # Bound up-front so the post-try dispatch block type-checks; exactly one is
-    # populated in Phase 5 depending on ``use_worker``.
+    # Bound up-front so the post-try dispatch block (and the cleanup
+    # closures) can never hit an UnboundLocalError; exactly one of
+    # ``orch``/``handle`` is populated in Phase 5 depending on ``use_worker``,
+    # and ``run_row`` is assigned by the Phase-3+4 open.
     use_worker = False
     orch: Any = None
     handle: Any = None
-
-    def _existing_run_response(
-        existing_run: Any, existing_snap: ConfigSnapshot
-    ) -> Response:
-        """Build the 202 response for "an apply is already in
-        flight for this config". Pulled out so the pre-flight and
-        post-open race paths share one response shape."""
-        payload = _build_apply_payload(
-            existing_snap, existing_run.id, existing_run.status
-        )
-        body = json.dumps(payload).encode("utf-8")
-        headers = {
-            "content-type": "application/json",
-            "Location": f"/api/v1/runs/{existing_run.id}",
-        }
-        if cache_key is not None:
-            get_store(request).store(
-                cache_key,
-                CachedResponse(
-                    body=body, status=status.HTTP_202_ACCEPTED, headers=headers
-                ),
-            )
-        return Response(
-            content=body,
-            status_code=status.HTTP_202_ACCEPTED,
-            headers=headers,
-            media_type="application/json",
-        )
+    run_row: Any = None
 
     try:
         # ---- Phase 1: backend-free static validation + staging ----
@@ -367,39 +357,25 @@ async def apply(
         # review #14: same path + different bytes used to collide
         # on the pre-staging config_hash).
         deployment = getattr(request.app.state, "deployment", None)
-        uploads_dir = deployment.storage.uploads_dir if deployment is not None else None
-        uploads_max = (
-            deployment.storage.uploads_max_size_bytes
-            if deployment is not None
-            else None
-        )
-        if deployment is not None:
-            staging_dir: Path | None = Path(deployment.storage.data_dir) / "staging"
-        else:
-            # No deployment (MemoryBackend / tests) ⇒ no uploads_dir ⇒ no staging.
-            staging_dir = None
-        # Cache dir for auto-fetched population rasters (GHSL / WorldPop). Shared
-        # across projects so the (large) per-country/tile download happens once.
-        population_cache_dir = (
-            Path(deployment.storage.data_dir) / "cache" / "population"
-            if deployment is not None
-            else Path("data") / "cache" / "population"
-        )
+        paths = _resolve_paths(request, project_pid)
         static_apply = validate_static_apply_config(
             config,
-            uploads_dir=uploads_dir,
-            uploads_max_size_bytes=uploads_max,
-            staging_dir=staging_dir,
+            uploads_dir=paths.uploads_dir,
+            uploads_max_size_bytes=paths.uploads_max_size_bytes,
+            staging_dir=paths.staging_dir,
         )
         canonical_pop_params = static_apply.canonical_pop_params
         canonical_osm_params = static_apply.canonical_osm_params
         canonical_region_params = static_apply.canonical_region_params
+        canonical_gtfs_params = static_apply.canonical_gtfs_params
         content_sha256 = static_apply.content_sha256
 
         # Apply identity = config_hash + content_sha256. When the
         # sandbox is off, content_sha256 is None and identity ==
-        # config_hash (existing v1 dev-mode behavior).
-        config_hash = _config_hash(config)
+        # config_hash (existing v1 dev-mode behavior). Same hash that
+        # ``ProjectConfigRepository.create_snapshot`` computes, so the
+        # in-flight comparison needs no new snapshot row.
+        _canonical, config_hash = hash_project_config(config)
         request_identity = _apply_identity(config_hash, content_sha256)
 
         # The Phase-1 staging may have produced staged copies on
@@ -420,6 +396,34 @@ async def apply(
                     # the staging dir's eventual TTL cleanup (v1.x).
                     pass
 
+        def _existing_run_response(
+            existing_run: Any, existing_snap: ConfigSnapshot
+        ) -> Response:
+            """Build the 202 response for "an apply is already in
+            flight for this config". Pulled out so the pre-flight and
+            post-open race paths share one response shape."""
+            payload = _build_apply_payload(
+                existing_snap, existing_run.id, existing_run.status
+            )
+            body = json.dumps(payload).encode("utf-8")
+            headers = {
+                "content-type": "application/json",
+                "Location": f"/api/v1/runs/{existing_run.id}",
+            }
+            if cache_key is not None:
+                get_store(request).store(
+                    cache_key,
+                    CachedResponse(
+                        body=body, status=status.HTTP_202_ACCEPTED, headers=headers
+                    ),
+                )
+            return Response(
+                content=body,
+                status_code=status.HTTP_202_ACCEPTED,
+                headers=headers,
+                media_type="application/json",
+            )
+
         def _conflict(in_flight_run_id: Any, in_flight_identity: Any) -> None:
             """A same-project apply with a DIFFERENT identity is already in
             flight → 409. Drop our staged copy + idempotency reservation first.
@@ -427,6 +431,12 @@ async def apply(
             _cleanup_staged_copy()
             if cache_key is not None:
                 get_store(request).discard(cache_key)
+            _log.info(
+                "apply rejected for project %s: in-flight run %s holds a "
+                "different config identity",
+                project_pid,
+                in_flight_run_id,
+            )
             raise InFlightConfigConflictError(
                 in_flight_run_id=str(in_flight_run_id),
                 in_flight_config_hash=in_flight_identity,
@@ -437,14 +447,22 @@ async def apply(
             """Mark the owned run failed (best-effort) + unlink staged copies when
             a Phase-5 setup/spawn step raises before dispatch."""
             try:
-                backend.run.complete_run(
-                    run_row.id,
-                    status="failed",
-                    completed_at=datetime.now(UTC),
-                    error=f"{label}: {type(exc).__name__}: {exc}",
-                )
+                if run_row is not None:
+                    backend.run.complete_run(
+                        run_row.id,
+                        status="failed",
+                        completed_at=datetime.now(UTC),
+                        error=f"{label}: {type(exc).__name__}: {exc}",
+                    )
             except Exception:
-                pass
+                # The run strands ``pending`` until startup reconciliation;
+                # the log line is the operator's only signal in the meantime.
+                _log.warning(
+                    "could not mark run %s failed after %s error",
+                    run_row.id,
+                    label,
+                    exc_info=True,
+                )
             _cleanup_staged_copy()
 
         # ---- Phase 2a: project identity immutability check -----
@@ -466,6 +484,11 @@ async def apply(
                 _cleanup_staged_copy()
                 if cache_key is not None:
                     get_store(request).discard(cache_key)
+                _log.info(
+                    "apply rejected for project %s: codename/name are "
+                    "immutable post-creation",
+                    project_pid,
+                )
                 raise UnresolvableConfigError(
                     f"project {project_pid} already exists with "
                     f"codename={existing_project.codename!r} "
@@ -514,7 +537,11 @@ async def apply(
         run_row, snapshot, was_opened = backend.open_apply_atomic(
             project_pid,
             config,
-            intent_json={"source": "api", "identity_hash": request_identity},
+            intent_json={
+                "source": "api",
+                "identity_hash": request_identity,
+                "force_refresh": force_refresh,
+            },
             scenario_id=None,
             created_by="api",
             code_version=code_version(),
@@ -544,9 +571,6 @@ async def apply(
             # Release any cached project-DB handle so the worker can open the
             # project DB read-write exclusively (DuckDB is single-writer/file).
             backend.close_project_backend(project_pid)
-            from ghsci.orchestration.worker_ipc import WorkerJob
-            from ghsci.orchestration.worker_runner import spawn_worker
-
             job = WorkerJob(
                 run_id=run_row.id,
                 project_id=project_pid,
@@ -556,15 +580,22 @@ async def apply(
                 canonical_pop_params=canonical_pop_params,
                 canonical_osm_params=canonical_osm_params,
                 canonical_region_params=canonical_region_params,
-                uploads_dir=str(uploads_dir) if uploads_dir is not None else None,
-                uploads_max_size_bytes=uploads_max,
-                staging_dir=str(staging_dir) if staging_dir is not None else None,
-                scratch_dir=str(_scratch_root(request)),
-                artifact_dir=str(_artifact_root(request, project_pid)),
+                canonical_gtfs_params=canonical_gtfs_params,
+                uploads_dir=(
+                    str(paths.uploads_dir) if paths.uploads_dir is not None else None
+                ),
+                uploads_max_size_bytes=paths.uploads_max_size_bytes,
+                staging_dir=(
+                    str(paths.staging_dir) if paths.staging_dir is not None else None
+                ),
+                scratch_dir=str(paths.scratch_root),
+                artifact_dir=str(paths.artifact_root),
+                cache_dir=str(paths.cache_root),
                 staged_paths=list(staged_paths),
                 code_version=code_version(),
                 created_by="api",
                 trace_context=request.headers.get("traceparent"),
+                force_refresh=force_refresh,
             )
             workers = request.app.state.workers
 
@@ -593,13 +624,14 @@ async def apply(
                 args = resolve_apply_args(
                     config,
                     project_backend,
-                    uploads_dir=uploads_dir,
-                    uploads_max_size_bytes=uploads_max,
-                    staging_dir=staging_dir,
+                    uploads_dir=paths.uploads_dir,
+                    uploads_max_size_bytes=paths.uploads_max_size_bytes,
+                    staging_dir=paths.staging_dir,
                     canonical_pop_params=canonical_pop_params,
                     canonical_osm_params=canonical_osm_params,
                     canonical_region_params=canonical_region_params,
-                    population_cache_dir=population_cache_dir,
+                    canonical_gtfs_params=canonical_gtfs_params,
+                    population_cache_dir=paths.population_cache_dir,
                 )
             except Exception as exc:
                 _fail_run_and_cleanup("phase5_setup", exc)
@@ -612,11 +644,14 @@ async def apply(
                 project_backend=project_backend,
                 project_id=project_pid,
                 config_snapshot_id=snapshot.id,
-                scratch_dir=_scratch_root(request),
-                artifact_dir=_artifact_root(request, project_pid),
+                scratch_dir=paths.scratch_root,
+                artifact_dir=paths.artifact_root,
+                cache_dir=paths.cache_root,
                 code_version=code_version(),
                 loader_classes=args.loader_classes,
-                indicator_slugs=args.indicator_slugs,
+                # Apply = ingest-only. Indicators run as a separate
+                # ``indicator_only`` run (POST …/indicators/run).
+                indicator_slugs=[],
                 sources=args.sources,
                 params_by_role=args.params_by_role,
                 network_mode=args.network_mode,
@@ -625,6 +660,7 @@ async def apply(
                 event_bus=request.app.state.event_bus,
                 lineage_emitter=request.app.state.lineage_emitter,
                 cleanup_paths_on_terminal=cleanup_paths,
+                force_refresh=force_refresh,
             )
             run_row = orch.prepare(run_row=run_row)
     except Exception:
@@ -674,7 +710,10 @@ async def apply(
         "content-type": "application/json",
         "Location": f"/api/v1/runs/{run_row.id}",
     }
-    if wait_s > 0 and final_status != "running":
+    # Only claim the preference was honored when the run actually reached a
+    # terminal status within the window — a timed-out wait can leave the
+    # status "pending" (worker path) as well as "running" (RFC 7240).
+    if wait_s > 0 and final_status in _TERMINAL_STATUSES:
         headers["Preference-Applied"] = f"wait={int(wait_s)}"
 
     response = Response(

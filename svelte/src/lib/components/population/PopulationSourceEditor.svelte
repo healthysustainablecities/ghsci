@@ -29,12 +29,16 @@
 	// upload. A pending state (empty params) never overrides the choice.
 	let mode = $state<Mode>('upload');
 	$effect(() => {
-		const f = projectStore.config.sources.population.params.fetch as
-			| { provider?: string }
-			| undefined;
-		if (f?.provider === 'worldpop') mode = 'worldpop';
-		else if (f?.provider === 'ghsl') mode = 'ghsl';
-		else if (projectStore.config.sources.population.params.source_path) mode = 'upload';
+		// Read EVERY reactive input before branching: Svelte 5 tracks only the
+		// reads that actually execute, so a `source_path` read hidden behind the
+		// provider branches would be dropped as a dependency whenever a provider
+		// is set — and a later switch to upload-only params wouldn't re-run this.
+		const p = projectStore.config.sources.population.params;
+		const provider = (p.fetch as { provider?: string } | undefined)?.provider;
+		const sourcePath = p.source_path;
+		if (provider === 'worldpop') mode = 'worldpop';
+		else if (provider === 'ghsl') mode = 'ghsl';
+		else if (sourcePath) mode = 'upload';
 	});
 
 	function setPopulation(preset: string, p: Record<string, unknown>): void {
@@ -89,8 +93,8 @@
 			<p class="text-muted-foreground text-xs">
 				The per-country WorldPop 100 m raster is downloaded once and clipped to your region at
 				apply. <strong>Constrained</strong> places population only on detected built-up areas
-				(better for urban density); <strong>unconstrained</strong> spreads it across all land. Requires
-				the project's country to be set.
+				(better for urban density); <strong>unconstrained</strong> spreads it across all land. The country
+				is derived from the resolved study area when available.
 			</p>
 		</div>
 	{:else if mode === 'ghsl'}

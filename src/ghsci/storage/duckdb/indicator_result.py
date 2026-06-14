@@ -23,6 +23,8 @@ from uuid import uuid4
 
 import duckdb
 
+from ghsci.storage.duckdb._shared import aware as _aware
+from ghsci.storage.duckdb._shared import validate_feature_ids_exist
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import DuplicateRunError, NotFoundError
 from ghsci.storage.ids import (
@@ -37,12 +39,6 @@ from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultRow,
     IndicatorResultSetRow,
 )
-
-
-def _aware(dt: Any) -> Any:
-    if dt is None or dt.tzinfo is not None:
-        return dt
-    return dt.replace(tzinfo=UTC)
 
 
 def _scenario_predicate(scenario_id: ScenarioId | None) -> tuple[str, list[Any]]:
@@ -191,27 +187,14 @@ class DuckdbIndicatorResultRepository:
             if existing is None:
                 raise NotFoundError(str(result_set_id))
 
-            # Application-layer FK validation for feature_id (the SQL
-            # FK was dropped in migration 0006 because DuckDB v1.x
-            # blocks UPDATEs on FK-referenced parents — see migration
-            # comment). Validates every distinct feature_id in one
-            # query so the cost stays O(unique features) regardless
-            # of batch size.
-            distinct_fids = {str(r.feature_id) for r in materialized}
-            if distinct_fids:
-                placeholders = ",".join(["?"] * len(distinct_fids))
-                fid_params = list(distinct_fids)
-                found_rows = self._con.execute(
-                    f"SELECT id FROM curated.feature WHERE id IN ({placeholders})",
-                    fid_params,
-                ).fetchall()
-                found = {str(r[0]) for r in found_rows}
-                missing = distinct_fids - found
-                if missing:
-                    raise NotFoundError(
-                        f"indicator_result references {len(missing)} unknown "
-                        f"feature_id(s); first: {next(iter(missing))!r}",
-                    )
+            # Application-layer FK validation for feature_id (SQL FK
+            # dropped in migration 0006 — DuckDB v1.x blocks UPDATEs
+            # on FK-referenced parents).
+            validate_feature_ids_exist(
+                self._con,
+                {str(r.feature_id) for r in materialized},
+                entity="indicator_result",
+            )
 
             # Batched INSERT — the prior per-row execute() loop was
             # 95% of indicator runtime (~310ms for a 1176-row Family-1
@@ -386,13 +369,21 @@ class DuckdbIndicatorResultRepository:
     def list_values_for_set(
         self,
         result_set_id: Any,
-    ) -> dict[Any, float]:
+        *,
+        include_nulls: bool = False,
+    ) -> dict[Any, float | None]:
+        # ``include_nulls`` mirrors ObservationRepository.list_current_values:
+        # default drops NULL value_numeric; legacy consumers need the NULL
+        # feature_ids to detect an all-null upstream column.
+        null_filter = "" if include_nulls else " AND value_numeric IS NOT NULL"
         rows = self._con.execute(
             "SELECT feature_id, value_numeric FROM curated.indicator_result "
-            "WHERE result_set_id = ? AND value_numeric IS NOT NULL",
+            f"WHERE result_set_id = ?{null_filter}",
             [str(result_set_id)],
         ).fetchall()
-        return {FeatureId(r[0]): float(r[1]) for r in rows}
+        return {
+            FeatureId(r[0]): (float(r[1]) if r[1] is not None else None) for r in rows
+        }
 
     def aggregate_by_parent(
         self,

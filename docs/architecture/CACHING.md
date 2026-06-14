@@ -33,6 +33,42 @@ already provides the backends.
 **No Redis in v1.** `file`/`memory` cover the single-machine, no-Docker posture. Redis is a future
 one-line config swap (a `cachelib` backend) *if* we go multi-machine — not a dependency now.
 
+## Durable artifact cache — loader downloads + derived computations
+
+Separate from the `cachelib` KV layer (small memoizations), loaders cache **expensive files**
+through one shared primitive, `src/ghsci/loaders/_artifact_cache.py`. The runner re-runs each
+loader's data path on every apply (reuse only governs ingestion-run *status*), so a cache check
+must gate the expensive op **inside** the loader. The key insight: cache keys are **input
+fingerprints**, so a changed input → a different key → a miss → a rebuild. Invalidation is correct
+by construction; no per-loader hand-enumeration of params (the bug that made the old network cache
+output-addressed and rebuild-every-time).
+
+`get_or_build(landing, members, build, force=…)` is the primitive: a **hit** (all `members` exist)
+returns without calling `build`; a **miss** runs `build(staging)` then atomically promotes
+staging → landing. Two tiers, chosen by artifact nature (`durable_base(ctx, ns, tier=…)`):
+
+| Tier | What | Location | Key | Examples |
+|---|---|---|---|---|
+| **1 — source downloads** | bytes fetched from an external provider, identified by their **source** (project-independent) | `cache.dir/<ns>` (**cross-project** — one download serves every project in that region) | source identity | OSM region extract (`cache.dir/osm`, key = `extract_id`+upstream md5); population raster (`cache.dir/population`, key = provider/variant/year/bbox) |
+| **2 — derived computations** | outputs of running code over inputs, identified by their **inputs** (project-dependent) | `artifact_dir/<ns>` (**per-project**) | `ctx.input_fingerprint` (= the runner idempotency material: params + upstream identity + source content) | OSM parse (`…/osm/standardized`), network graph (`…/network/graph`), GTFS stats (`…/gtfs/stats`) |
+
+`LoaderContext` carries both durable roots (`cache_dir`, `artifact_dir`) plus the per-loader
+`input_fingerprint` and the `force_refresh` flag — all threaded by the runner. When a durable root
+is absent (legacy callers / tests), the tier falls back to per-run scratch (recompute each run,
+never fail).
+
+### Cache invalidation — three bust levels
+
+1. **Per-apply `force_refresh`** (the user-facing one): `POST /projects/{id}/apply?refresh=true` —
+   surfaced as "Refresh sources" on the Data page and "Fresh data" next to Explore's Rebuild. It is
+   *operational*, never written to the config snapshot or the apply identity. It opens a **fresh
+   ingestion_run** (the runner salts the idempotency key with the run id) and `get_or_build(force=…)`
+   rebuilds every artifact, so a rebuild pulls the latest upstream (e.g. the current Overpass /
+   Geofabrik snapshot). Population's `force_refetch` is driven by the same flag.
+2. **Operational**: deleting `cache.dir/<ns>` (Tier 1) or `artifacts/<project>/<ns>` (Tier 2) is
+   always safe — the next apply rebuilds.
+3. **Global kill-switch**: `cache.enabled=false`.
+
 ## Production properties (what keeps a cache from biting)
 
 - **Fail-open** — every `get`/`set` is wrapped; a backend fault (disk full, corrupt file,

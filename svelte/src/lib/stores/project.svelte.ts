@@ -1,7 +1,13 @@
 import { api } from '$lib/api/client';
+import { problemMessage } from '$lib/api/submit';
 import { untrack } from 'svelte';
 
-// The current project's config — a single runes-backed document, authored
+/** Outcome of opening/creating a project. A discriminated union so callers can
+ *  branch on success (close the selector) vs. failure (keep it open + show why)
+ *  instead of guessing from swallowed errors. */
+export type ProjectOpenResult = { ok: true } | { ok: false; message: string };
+
+// The current project's draft config — a single runes-backed document, authored
 // incrementally (general + region now; population/OSM later). It is a
 // *partial draft*: persisted permissively to the backend via `PUT …/draft`
 // and only validated as a complete ProjectConfig at apply. See
@@ -13,19 +19,27 @@ import { untrack } from 'svelte';
 //                     current project id (resume-on-open)
 // Writes ship the whole document (PUT-replace); last-write-wins is fine at
 // single-user/single-machine scale (the upgrade is RFC 7386 merge-patch).
-export interface ProjectConfig {
+//
+// A `type` (not `interface`) so it gets TypeScript's implicit index signature
+// and stays assignable to the generated `DraftBody` request type (`{ name,
+// codename } & { [key: string]: unknown }`) without casts.
+export type ProjectDraftConfig = {
 	name: string;
 	codename: string;
 	description: string;
 	target_year: number;
-	country: {
+	country?: {
 		code: string;
-	};
-	metric_crs: {
+	} | null;
+	metric_crs?: {
 		id: string;
-	};
+	} | null;
 	region: {
 		kind: 'bounds' | 'place' | 'wkt' | 'geojson' | 'file';
+		// Acquisition buffer in metres (edge-effect mitigation; default 1600 =
+		// legacy, 0 = none). A region property — applies to every kind, and the
+		// backend reads it from here for both the preview halo and apply.
+		buffer_m?: number;
 		bbox?: [number, number, number, number];
 		query?: string;
 		// Place kind: the resolved OSM boundary identity. Apply REQUIRES this pin
@@ -54,11 +68,10 @@ export interface ProjectConfig {
 			preset: string | null;
 			params: Record<string, unknown>;
 		};
-		// OSM is mandatory (see defaultConfig). Typed optional only to tolerate
-		// legacy drafts created before OSM existed — the editor seeds it on open
-		// so a project never stays without it. `params` carries ONLY
-		// OsmLoaderParams fields (the loader is extra="forbid"); `aoi_bbox` is
-		// deliberately NOT set here — OsmLoader derives it from the region at apply.
+		// OSM is mandatory for apply. The editor can temporarily clear/reseed it
+		// while switching modes; `params` carries ONLY OsmLoaderParams fields (the
+		// loader is extra="forbid"). `aoi_bbox` is deliberately NOT set here —
+		// OsmLoader derives it from the region at apply.
 		osm?: OsmSource | null;
 	};
 	// How the routable street network is built from OSM (travel-mode profile +
@@ -70,39 +83,38 @@ export interface ProjectConfig {
 	// editor yet — advanced knobs, edited via YAML; kept here so drafts
 	// round-trip losslessly.
 	sample_points?: SamplePointsCfg;
-	accessibility?: AccessibilityCfg;
+	indicators?: IndicatorsCfg;
 	poi?: PoiCfg;
-	open_space?: OpenSpaceCfg;
-}
+};
 
+// Internal helper types for ProjectDraftConfig's sections. Only StreetNetwork
+// (and its unions) are exported — StreetNetworkEditor consumes them; the rest
+// have no external consumers.
 export type NetworkProfile = 'walking' | 'cycling' | 'driving';
 export type OriginModel = 'street_sample_points' | 'grid';
 
-export interface SamplePointsCfg {
+interface SamplePointsCfg {
 	interval_m: number;
 	clip_to_grid_cells: boolean;
 }
-export interface AccessibilityCfg {
-	accessibility_distance_m: number;
-	density_buffer_m: number;
-	intersection_count_tolerance_m: number | null;
-	density_formula: 'network_buffer_sum' | 'unique_cell_mean';
+// Per-indicator method/parameter config (mirrors backend
+// ``project_config.indicators`` / IndicatorSettings). overrides: {slug: {param:
+// value}} validated against each indicator's schema at apply; disabled: slugs to
+// skip (modern vs __legacy variant selection).
+export interface IndicatorsCfg {
+	overrides: Record<string, Record<string, unknown>>;
+	disabled: string[];
 }
-export interface PoiCfg {
+interface PoiCfg {
 	who_destinations_path: string | null;
 	layer2_overlay_path: string | null;
 	id_presets_dir: string | null;
-}
-export interface OpenSpaceCfg {
-	base_taxonomy: 'v2' | 'legacy_v0';
-	overlay_path: string | null;
 }
 
 export interface StreetNetwork {
 	profile: NetworkProfile;
 	origin_model: OriginModel;
 	simplify: boolean;
-	intersection_tolerance_m: number | null;
 	retain_all: boolean;
 	connection_threshold: number | null;
 	reader: 'pyrosm' | 'overpass';
@@ -148,7 +160,9 @@ export interface OsmSource {
 
 const ID_KEY = 'ghsci_current_project_id';
 const CACHE_KEY = 'ghsci_current_project';
-const SAVE_DEBOUNCE_MS = 1000;
+/** Exported for the store's tests — the timing assertions must advance fake
+ *  timers by exactly this window, not a hardcoded copy that silently drifts. */
+export const SAVE_DEBOUNCE_MS = 1000;
 // Autosave retry: a transient failure (network blip / backend restart / 5xx)
 // retries with capped exponential backoff so the red "Sync error" clears itself
 // once the backend is reachable again. A 4xx (the draft itself is rejected) is
@@ -173,7 +187,7 @@ export const LAS_PALMAS_CODENAME = 'las-palmas-example';
  *  preset + a download-mode OSM source. OSM is mandatory (44 of 45 indicators
  *  need it); `aoi_bbox` is NOT set here — OsmLoader derives it from the region
  *  at apply. */
-function defaultSources(): ProjectConfig['sources'] {
+function defaultDraftSources(): ProjectDraftConfig['sources'] {
 	return {
 		population: {
 			loader: 'raster_grid_loader',
@@ -193,72 +207,58 @@ function defaultSources(): ProjectConfig['sources'] {
 	};
 }
 
-/** Default street-network settings (walking, legacy-friendly topology). */
+/** Default street-network settings (walking; standard simplified routable graph). */
 export function defaultStreetNetwork(): StreetNetwork {
 	return {
 		profile: 'walking',
 		origin_model: 'street_sample_points',
-		simplify: false,
-		intersection_tolerance_m: 10.0,
+		simplify: true,
 		retain_all: false,
 		connection_threshold: null,
-		reader: 'pyrosm'
+		reader: 'overpass'
+	};
+}
+
+/** Backend-matching defaults for the accessibility-pipeline sections, so a new
+ *  project's draft serialises them explicitly (= prior dict-default behaviour). */
+function defaultAccessPipeline(): Pick<ProjectDraftConfig, 'sample_points' | 'indicators' | 'poi'> {
+	return {
+		sample_points: { interval_m: 30.0, clip_to_grid_cells: false },
+		// Empty per-indicator config = every indicator on its modern defaults.
+		indicators: { overrides: {}, disabled: [] },
+		poi: { who_destinations_path: null, layer2_overlay_path: null, id_presets_dir: null }
 	};
 }
 
 /** A NEW project: neutral identity (overwritten by create()'s name), region
  *  left blank (the user defines the study area), but the universal source
  *  defaults pre-filled so only the project-specific parts need attention. */
-/** Backend-matching defaults for the accessibility-pipeline sections, so a new
- *  project's draft serialises them explicitly (= prior dict-default behaviour). */
-function defaultAccessPipeline(): Pick<
-	ProjectConfig,
-	'sample_points' | 'accessibility' | 'poi' | 'open_space'
-> {
-	return {
-		sample_points: { interval_m: 30.0, clip_to_grid_cells: false },
-		accessibility: {
-			accessibility_distance_m: 1500.0,
-			density_buffer_m: 1000.0,
-			intersection_count_tolerance_m: null,
-			density_formula: 'network_buffer_sum'
-		},
-		poi: { who_destinations_path: null, layer2_overlay_path: null, id_presets_dir: null },
-		open_space: { base_taxonomy: 'v2', overlay_path: null }
-	};
-}
-
-function defaultConfig(): ProjectConfig {
+function defaultProjectDraft(): ProjectDraftConfig {
 	return {
 		name: 'Untitled project',
 		codename: 'untitled-project',
 		description: '',
 		target_year: 2026,
-		country: { code: 'ES' },
-		metric_crs: { id: 'EPSG:32628' },
-		region: { kind: 'bounds' },
-		sources: defaultSources(),
+		country: null,
+		metric_crs: null,
+		region: { kind: 'place' },
+		sources: defaultDraftSources(),
 		street_network: defaultStreetNetwork(),
 		...defaultAccessPipeline()
 	};
 }
 
-/** The bundled, complete, apply-ready Las Palmas example — so a new user can
- *  explore the whole app (including a valid region) without configuring from
- *  scratch. Distinct from a blank new project. */
-export function lasPalmasExample(): ProjectConfig {
-	return {
-		name: 'Las Palmas (example)',
-		codename: LAS_PALMAS_CODENAME,
-		description: 'Example project — Las Palmas de Gran Canaria, Spain.',
-		target_year: 2026,
-		country: { code: 'ES' },
-		metric_crs: { id: 'EPSG:32628' },
-		region: { kind: 'bounds', bbox: [-15.47, 28.06, -15.33, 28.18] },
-		sources: defaultSources(),
-		street_network: defaultStreetNetwork(),
-		...defaultAccessPipeline()
-	};
+/** Fetch the canonical Las Palmas example config from the backend — the SINGLE
+ *  source of truth (`GET /api/v1/config/example`). The backend builds it from
+ *  the typed `ProjectConfig`, so it is always current-schema and the frontend no
+ *  longer hand-maintains a duplicate (which is how a removed section like
+ *  `open_space` used to linger in persisted example drafts). Merged over the
+ *  blank-project defaults defensively. Returns `null` on a transient failure so
+ *  the caller can surface a message instead of seeding a half-built example. */
+async function fetchExampleDraft(): Promise<ProjectDraftConfig | null> {
+	const { data, error } = await api.GET('/api/v1/config/example');
+	if (error || !data) return null;
+	return { ...defaultProjectDraft(), ...(data as Partial<ProjectDraftConfig>) };
 }
 
 // Editor → draft write contract. The settings editors deliberately use one of
@@ -279,7 +279,7 @@ export class ProjectStore {
 	/** Current project id (uuid). Persisted to localStorage so the app
 	 *  resumes the same project on reload. */
 	id = $state<string>('');
-	config = $state<ProjectConfig>(defaultConfig());
+	config = $state<ProjectDraftConfig>(defaultProjectDraft());
 	syncStatus = $state<'synced' | 'saving' | 'error'>('synced');
 	/** JSON of the document the backend has CONFIRMED saved. Advanced only after
 	 *  a successful PUT — so a failed save is never mistaken for saved (no silent
@@ -295,12 +295,23 @@ export class ProjectStore {
 	 *  edits made during the (tens-of-ms) load window is correct. */
 	private hydrating = $state<boolean>(false);
 
+	/** True while a project is being resumed/loaded (constructor resume on reload,
+	 *  or open() from the selector). Project-scoped route guards read this so they
+	 *  don't bounce to the selector while `id` is transiently empty during the
+	 *  async reload-restore — they wait until the resume settles. */
+	get resuming(): boolean {
+		return this.hydrating;
+	}
+
 	// `pending` is the latest document awaiting a successful save, tagged with the
 	// project id it belongs to (so a debounced save can't write project A's draft
 	// to project B after a switch). One timer drives both the debounce and retry.
 	private saveTimer: ReturnType<typeof setTimeout> | undefined;
 	private pending: { id: string; json: string } | null = null;
 	private retryDelay = RETRY_BASE_MS;
+	// Shared in-flight promise for `ensureExampleProject` so a double-click does
+	// one create/open (idempotency guard).
+	private _examplePending: Promise<ProjectOpenResult> | null = null;
 
 	constructor() {
 		// SSR render: keep static defaults; all persistence is browser-only.
@@ -315,7 +326,7 @@ export class ProjectStore {
 			const cached = localStorage.getItem(CACHE_KEY);
 			if (cached) {
 				try {
-					this.config = { ...defaultConfig(), ...JSON.parse(cached) };
+					this.config = { ...defaultProjectDraft(), ...JSON.parse(cached) };
 				} catch (e) {
 					console.error('Failed to parse cached project config:', e);
 				}
@@ -362,7 +373,7 @@ export class ProjectStore {
 	close(): void {
 		this.cancelSave();
 		this.id = '';
-		this.config = defaultConfig();
+		this.config = defaultProjectDraft();
 		this.lastSavedJson = JSON.stringify(this.config);
 		this.syncStatus = 'synced';
 		try {
@@ -374,62 +385,104 @@ export class ProjectStore {
 	}
 
 	/** Open an existing project (from the selector) and resume it on reload.
-	 *  `identity` (name/codename, known from the project list) lets us repair a
-	 *  project that exists but has no draft yet — e.g. one created before drafts
-	 *  existed, or via the API — by seeding a draft instead of 404-bouncing. */
-	async open(id: string, identity?: { name: string; codename: string }): Promise<void> {
-		this.cancelSave();
-		this.id = id;
-		// Suppress autosave for the whole fetch+apply window (see `hydrating`): the
-		// `this.id = id` write above schedules the autosave effect, which would
-		// otherwise run during the await and could queue a save of the OUTGOING
-		// project's config under the new id.
-		this.hydrating = true;
-		try {
-			const { data, error, response } = await api.GET('/api/v1/projects/{project_id}/draft', {
-				params: { path: { project_id: id } }
-			});
-			if (data && !error) {
-				this.applyDraft(data as Partial<ProjectConfig>);
+	 *  `identity` (name/codename, known from the project list) lets us seed a
+	 *  draft when a project exists only as an applied snapshot or API-created row. */
+	async open(
+		id: string,
+		identity?: { name: string; codename: string }
+	): Promise<ProjectOpenResult> {
+		// Fetch-before-mutate: load the draft FIRST and only commit store state on
+		// success. So the currently-open project stays visible+active during the
+		// load and, on a transient failure, is left completely untouched (no blank
+		// "Untitled project", no stranded resume pointer) — the caller keeps the
+		// selector open and shows the message.
+		const { data, error, response } = await api.GET('/api/v1/projects/{project_id}/draft', {
+			params: { path: { project_id: id } }
+		});
+
+		if (data && !error) {
+			this.cancelSave();
+			this.id = id;
+			this.hydrating = true; // applyDraft sets config+lastSavedJson atomically → no spurious save
+			try {
+				this.applyDraft(data as Partial<ProjectDraftConfig>);
 				this.writePointer(id);
 				this.syncStatus = 'synced';
-				return;
+			} finally {
+				this.hydrating = false;
 			}
-			if (response?.status === 404) {
-				// Project exists but has no draft → adopt its latest snapshot (the real
-				// last-applied config, e.g. the bundled Las Palmas), else seed a blank
-				// draft from identity + defaults. Either path persists a draft + the
-				// resume pointer (via adoptAndSave), so it reloads normally.
-				await this.adoptFromSnapshotOr(id, { ...defaultConfig(), ...(identity ?? {}) });
-				return;
-			}
-			// Transient error (network/backend down): show defaults but DON'T strand a
-			// resume pointer — a half-open project with no local draft would re-404 on
-			// reload and could be force-forgotten. The user reopens from the selector.
-			this.config = defaultConfig();
-			this.lastSavedJson = JSON.stringify(this.config);
-			this.syncStatus = 'synced';
-		} finally {
-			this.hydrating = false;
+			return { ok: true };
 		}
+
+		if (response?.status === 404) {
+			// Project exists but has no draft → adopt its latest snapshot (the real
+			// last-applied config, e.g. the bundled Las Palmas), else seed a blank
+			// draft from identity + defaults. Either path persists a draft + the
+			// resume pointer (via adoptAndSave), so it reloads normally.
+			this.cancelSave();
+			this.id = id;
+			this.hydrating = true;
+			try {
+				await this.adoptFromSnapshotOr(id, { ...defaultProjectDraft(), ...(identity ?? {}) });
+			} finally {
+				this.hydrating = false;
+			}
+			return { ok: true };
+		}
+
+		// Transient error (network/backend down): leave the previous project intact.
+		return { ok: false, message: problemMessage(error, 'Could not open the project.') };
 	}
 
 	/** Create a new project: mint an id, seed defaults + the given name, and
-	 *  persist the draft (which creates the backend project row). */
-	async create(name: string): Promise<void> {
-		this.cancelSave();
-		this.id = crypto.randomUUID();
-		await this.adoptAndSave({ ...defaultConfig(), name, codename: slugify(name) });
+	 *  persist the draft (which creates the backend project row). The initial save
+	 *  is synchronous: success means the project exists on the backend; failure
+	 *  leaves the current project untouched and the selector open.
+	 *
+	 *  CONTRACT: the store is query-layer-agnostic, so callers that display the
+	 *  project list must invalidate the `['projects']` query on success. */
+	async create(name: string): Promise<ProjectOpenResult> {
+		const id = crypto.randomUUID();
+		const draft = { ...defaultProjectDraft(), name, codename: slugify(name) };
+		const result = await this.saveInitialDraft(id, draft);
+		if (!result.ok) return result;
+		this.commitSavedDraft(id, draft);
+		return { ok: true };
 	}
 
-	/** Create the bundled Las Palmas example — a complete, apply-ready config so
-	 *  a new user can explore the whole app without configuring from scratch.
-	 *  The selector only calls this when no example exists yet (find-or-create),
-	 *  so its codename can't clash. */
-	async createExample(): Promise<void> {
-		this.cancelSave();
-		this.id = crypto.randomUUID();
-		await this.adoptAndSave(lasPalmasExample());
+	/** Open the bundled Las Palmas example, creating it once if needed
+	 *  (find-or-create). Idempotent: an in-flight call is shared, so a rapid
+	 *  double-click does ONE create/open. Pass the example's identity (the
+	 *  selector already knows it from the project list) to reuse the existing row
+	 *  instead of minting a duplicate; the unique `codename` is the DB backstop.
+	 *
+	 *  CONTRACT: as with create(), callers must invalidate the `['projects']`
+	 *  query when this creates a new row. */
+	ensureExampleProject(existing?: {
+		id: string;
+		name: string;
+		codename: string;
+	}): Promise<ProjectOpenResult> {
+		if (this._examplePending) return this._examplePending;
+		const run = async (): Promise<ProjectOpenResult> => {
+			// Always (re)seed from the canonical backend example, whether the row
+			// exists or not. An example project created against an OLDER schema is
+			// HEALED — its stale draft (e.g. a now-removed `open_space` section) is
+			// replaced — rather than reused. The example is a canonical demo, so
+			// refresh-on-open is the intended "reset to example" semantic.
+			const draft = await fetchExampleDraft();
+			if (!draft) return { ok: false, message: 'Could not load the example project.' };
+			const id = existing?.id ?? crypto.randomUUID();
+			const result = await this.saveInitialDraft(id, draft); // PUT = upsert (create or heal)
+			if (!result.ok) return result;
+			this.commitSavedDraft(id, draft);
+			return { ok: true };
+		};
+		const pending = run().finally(() => {
+			this._examplePending = null;
+		});
+		this._examplePending = pending;
+		return pending;
 	}
 
 	/** Autosave the whole document on change (debounced). No-op until a
@@ -477,7 +530,7 @@ export class ProjectStore {
 				return;
 			}
 			if (error || !data) return; // transient → keep cache/defaults
-			this.applyDraft(data as Partial<ProjectConfig>);
+			this.applyDraft(data as Partial<ProjectDraftConfig>);
 		} finally {
 			this.hydrating = false;
 		}
@@ -487,7 +540,7 @@ export class ProjectStore {
 	 *  `null` when it has no snapshots. Lets the store hydrate a project that was
 	 *  created via apply/API (a snapshot but no draft) with its REAL config
 	 *  instead of blank defaults. */
-	private async seedFromLatestSnapshot(id: string): Promise<ProjectConfig | null> {
+	private async seedFromLatestSnapshot(id: string): Promise<ProjectDraftConfig | null> {
 		const list = await api.GET('/api/v1/projects/{project_id}/snapshots', {
 			params: { path: { project_id: id } }
 		});
@@ -503,7 +556,7 @@ export class ProjectStore {
 		if (!raw) return null;
 		try {
 			const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-			return { ...defaultConfig(), ...(parsed as Partial<ProjectConfig>) };
+			return { ...defaultProjectDraft(), ...(parsed as Partial<ProjectDraftConfig>) };
 		} catch (e) {
 			console.error('Failed to parse snapshot config_json:', e);
 			return null;
@@ -513,10 +566,10 @@ export class ProjectStore {
 	/** Merge a fetched draft over defaults and make it the current document +
 	 *  offline cache. The shared success-path of open()/hydrate(); does NOT touch
 	 *  the resume pointer or syncStatus — those differ between the two callers. */
-	private applyDraft(data: Partial<ProjectConfig>): void {
-		const merged = { ...defaultConfig(), ...data };
+	private applyDraft(data: Partial<ProjectDraftConfig>): void {
+		const merged = { ...defaultProjectDraft(), ...data };
 		this.config = merged;
-		this.lastSavedJson = JSON.stringify(merged);
+		this.lastSavedJson = JSON.stringify(this.config);
 		this.writeCache(this.lastSavedJson);
 	}
 
@@ -525,7 +578,10 @@ export class ProjectStore {
 	 *  snapshot. Returns false when both are absent (nothing adopted). Shared by
 	 *  the 404 paths: open() passes identity defaults; hydrate() passes null and
 	 *  closes the phantom project when this returns false. */
-	private async adoptFromSnapshotOr(id: string, fallback: ProjectConfig | null): Promise<boolean> {
+	private async adoptFromSnapshotOr(
+		id: string,
+		fallback: ProjectDraftConfig | null
+	): Promise<boolean> {
 		const config = (await this.seedFromLatestSnapshot(id)) ?? fallback;
 		if (config === null) return false;
 		await this.adoptAndSave(config);
@@ -533,14 +589,44 @@ export class ProjectStore {
 	}
 
 	/** Seed `this.config` from a known-good config and persist it immediately —
-	 *  the shared body of create() / createExample() / open()'s 404-adopt.
+	 *  the shared body of open()'s 404-adopt path.
 	 *  Callers set `this.id` first. */
-	private async adoptAndSave(config: ProjectConfig): Promise<void> {
+	private async adoptAndSave(config: ProjectDraftConfig): Promise<void> {
 		this.config = config;
 		this.lastSavedJson = JSON.stringify(config);
 		this.writePointer(this.id);
 		this.writeCache(this.lastSavedJson);
 		await this.saveNow();
+	}
+
+	private commitSavedDraft(id: string, config: ProjectDraftConfig): void {
+		this.cancelSave();
+		this.id = id;
+		this.config = config;
+		this.lastSavedJson = JSON.stringify(config);
+		this.syncStatus = 'synced';
+		this.writePointer(id);
+		this.writeCache(this.lastSavedJson);
+	}
+
+	private async saveInitialDraft(
+		id: string,
+		config: ProjectDraftConfig
+	): Promise<ProjectOpenResult> {
+		try {
+			const { error } = await api.PUT('/api/v1/projects/{project_id}/draft', {
+				params: { path: { project_id: id } },
+				body: config
+			});
+			if (!error) return { ok: true };
+			return {
+				ok: false,
+				message: problemMessage(error, 'Could not save the project.')
+			};
+		} catch (err) {
+			console.error('Failed to save initial project draft:', err);
+			return { ok: false, message: 'Could not save the project.' };
+		}
 	}
 
 	/** Save the current draft immediately (create / adopt-on-open). */
@@ -562,7 +648,8 @@ export class ProjectStore {
 		try {
 			const { error, response } = await api.PUT('/api/v1/projects/{project_id}/draft', {
 				params: { path: { project_id: pending.id } },
-				body: JSON.parse(pending.json) as never
+				// JSON.parse returns `any`; assert the draft shape we serialized.
+				body: JSON.parse(pending.json) as ProjectDraftConfig
 			});
 			if (!error) {
 				// Saved. Record it for the still-current project; if a newer edit

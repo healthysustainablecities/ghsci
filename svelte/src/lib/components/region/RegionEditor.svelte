@@ -23,7 +23,7 @@
 	} = $props();
 
 	type Kind = 'bounds' | 'place' | 'wkt' | 'geojson' | 'file';
-	let kind = $state<Kind>('bounds');
+	let kind = $state<Kind>('place');
 
 	// No pre-filled values — the user fills these in. (`null` number inputs
 	// render empty.)
@@ -48,6 +48,9 @@
 	let filePath = $state<string | null>(null);
 	let fileName = $state<string | null>(null);
 	let fileSize = $state<number | null>(null);
+	// Acquisition buffer (metres) — common to every kind. Default 1600 (legacy);
+	// empty input falls back to the default at assemble time, 0 disables.
+	let bufferM = $state<number | null>(1600);
 
 	let formError = $state<string | null>(null);
 
@@ -66,6 +69,7 @@
 		if (reg && JSON.stringify(reg) === untrack(() => lastEmittedJson)) return;
 		if (reg) {
 			kind = reg.kind;
+			bufferM = reg.buffer_m ?? 1600; // common to every kind
 			if (reg.kind === 'bounds' && reg.bbox) {
 				minLon = reg.bbox[0];
 				minLat = reg.bbox[1];
@@ -91,28 +95,36 @@
 	// fires). Every branch returns a well-formed `RegionInput`; incomplete input
 	// yields just `{ kind }`, which the page treats as not-yet-previewable.
 	function assembleRegion(): RegionInput {
+		// ``buffer_m`` is common to every kind; merge it into whatever the
+		// kind-specific branch builds. Empty input → the 1600 default; 0 disables.
+		const buffer = { buffer_m: bufferM ?? 1600 };
+		let region: RegionInput;
 		if (kind === 'bounds') {
-			return minLon != null && minLat != null && maxLon != null && maxLat != null
-				? { kind, bbox: [minLon, minLat, maxLon, maxLat] }
+			region =
+				minLon != null && minLat != null && maxLon != null && maxLat != null
+					? { kind, bbox: [minLon, minLat, maxLon, maxLat] }
+					: { kind };
+		} else if (kind === 'place') {
+			region = {
+				kind,
+				...(query ? { query } : {}),
+				...(country ? { country_code: country } : {})
+			};
+		} else if (kind === 'wkt') {
+			region = wkt ? { kind, wkt, crs: wktCrs } : { kind };
+		} else if (kind === 'geojson') {
+			region = geojsonText ? { kind, geojson: JSON.parse(geojsonText) } : { kind };
+		} else {
+			region = filePath
+				? {
+						kind,
+						path: filePath,
+						...(fileName ? { original_filename: fileName } : {}),
+						...(fileSize != null ? { size_bytes: fileSize } : {})
+					}
 				: { kind };
 		}
-		if (kind === 'place') {
-			return { kind, ...(query ? { query } : {}), ...(country ? { country_code: country } : {}) };
-		}
-		if (kind === 'wkt') {
-			return wkt ? { kind, wkt, crs: wktCrs } : { kind };
-		}
-		if (kind === 'geojson') {
-			return geojsonText ? { kind, geojson: JSON.parse(geojsonText) } : { kind };
-		}
-		return filePath
-			? {
-					kind,
-					path: filePath,
-					...(fileName ? { original_filename: fileName } : {}),
-					...(fileSize != null ? { size_bytes: fileSize } : {})
-				}
-			: { kind };
+		return { ...region, ...buffer };
 	}
 
 	// Record what we emit so the seed effect can skip its echo, then hand it to the
@@ -144,8 +156,8 @@
 	<div class="space-y-2">
 		<Label for="region-kind">Kind</Label>
 		<Select id="region-kind" bind:value={kind}>
-			<option value="bounds">Bounding box</option>
 			<option value="place">Place name</option>
+			<option value="bounds">Bounding box</option>
 			<option value="wkt">WKT</option>
 			<option value="geojson">GeoJSON</option>
 			<option value="file">Boundary file</option>
@@ -212,11 +224,26 @@
 					filePath = path;
 					fileName = filename;
 					fileSize = sizeBytes;
-					emit({ kind: 'file', path, original_filename: filename, size_bytes: sizeBytes });
+					emit({
+						kind: 'file',
+						path,
+						original_filename: filename,
+						size_bytes: sizeBytes,
+						buffer_m: bufferM ?? 1600
+					});
 				}}
 			/>
 		</div>
 	{/if}
+
+	<div class="space-y-1.5">
+		<Label for="region-buffer">Acquisition buffer (metres)</Label>
+		<Input id="region-buffer" type="number" min="0" step="100" bind:value={bufferM} />
+		<p class="text-muted-foreground text-xs">
+			Expands the area data is fetched for (network, POIs, open space) so boundary-adjacent features
+			aren't cut off. Shown as a dashed halo on the map. 0 = none; 1600 = legacy default.
+		</p>
+	</div>
 
 	{#if formError}
 		<p class="text-destructive text-sm">{formError}</p>

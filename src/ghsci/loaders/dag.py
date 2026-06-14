@@ -14,6 +14,7 @@ already-selected loaders.
 
 from __future__ import annotations
 
+import graphlib
 from collections.abc import Iterable
 
 from ghsci.loaders.decorator import LoaderSpec
@@ -40,30 +41,16 @@ def topological_order(
     (e.g. the caller asks for ``[RasterGridLoader]`` but it depends on
     ``RegionLoader`` registered globally). Resolved upstreams are added
     to the output, so the returned list is the *closure* over the
-    **required** upstream dependencies of the input set, in topological
-    order.
-
-    **Optional upstreams are NEVER auto-pulled from the registry.** An
-    optional upstream is honored purely as an ordering edge, and only
-    when the caller already included the producing loader in the input
-    set. "Optional" means the consumer can run without it and the
-    *caller* (the resolver) owns the decision of whether the project
-    configured that source. The global builtin registry always carries
-    every builtin loader, so resolving optionals from it would re-add
-    loaders the caller deliberately excluded: a GTFS-less project leaves
-    ``GtfsLoader`` out of ``loaders``, but ``AccessibilityLoader``
-    declares ``gtfs`` as an optional upstream — pulling it back in from
-    the registry would schedule a ``gtfs`` task the runner then fails
-    (no registered ``gtfs`` data_source), hard-failing the whole apply.
+    required upstream dependencies of the input set, in topological
+    order. (The resolver owns which optional sources a project includes;
+    a loader that doesn't need an upstream simply doesn't declare it.)
     """
     selected: dict[str, type] = {}  # integration_role → loader class
     for cls in loaders:
         spec = _spec_of(cls)
         selected[spec.integration_role] = cls
 
-    # Walk the REQUIRED-upstream closure. Optional upstreams are not
-    # walked here — they're honored only as edges below, and only when
-    # the producing loader is already in the input set (see docstring).
+    # Walk the required-upstream closure.
     reg = registry
     pending: list[type] = list(loaders)
     while pending:
@@ -96,38 +83,34 @@ def topological_order(
             selected[up_role] = up_cls
             pending.append(up_cls)
 
-    # Kahn's algorithm.
+    # Topological sort over the required-upstream edges. ``graphlib`` owns the
+    # predecessor-counting + cycle detection; we keep the deterministic
+    # lexicographically-smallest tie-break among ready roles (``min`` each step,
+    # input-order-independent — matches the resolver's expected chain order).
+    # Every required upstream is in ``selected`` (the closure walk above
+    # resolved it or raised), so every predecessor is a node.
     incoming: dict[str, set[str]] = {
-        role: set(_spec_of(cls).upstream_loaders)
-        | set(_spec_of(cls).optional_upstream_loaders)
-        for role, cls in selected.items()
+        role: set(_spec_of(cls).upstream_loaders) for role, cls in selected.items()
     }
-    # Restrict edges to the selected set. A required upstream not in
-    # ``selected`` is impossible (we raised above); an OPTIONAL upstream
-    # not in ``selected`` is the normal "caller didn't include it" case
-    # (e.g. GTFS-less project) — its edge is simply dropped, so the
-    # consumer orders as if the optional producer doesn't exist.
-    for role, ups in incoming.items():
-        incoming[role] = {u for u in ups if u in selected}
-
-    ready: list[str] = sorted([r for r, ups in incoming.items() if not ups])
-    out_order: list[str] = []
-    while ready:
-        role = ready.pop(0)
-        out_order.append(role)
-        for downstream, ups in incoming.items():
-            if role in ups:
-                ups.remove(role)
-                if not ups and downstream not in out_order and downstream not in ready:
-                    ready.append(downstream)
-        ready.sort()  # stable per-step alphabetical to keep order deterministic
-
-    if len(out_order) != len(selected):
-        leftover = set(selected) - set(out_order)
+    sorter = graphlib.TopologicalSorter(incoming)
+    try:
+        sorter.prepare()
+    except graphlib.CycleError as exc:
+        # exc.args[1] is a list of nodes forming a cycle.
+        cycle_members = sorted(set(exc.args[1]) & set(selected))
         raise CycleDetectedError(
             "loader DAG has a cycle",
-            context={"cycle_members": sorted(leftover)},
-        )
+            context={"cycle_members": cycle_members},
+        ) from exc
+
+    out_order: list[str] = []
+    ready = set(sorter.get_ready())
+    while ready:
+        role = min(ready)
+        out_order.append(role)
+        ready.remove(role)
+        sorter.done(role)
+        ready.update(sorter.get_ready())
 
     return [selected[r] for r in out_order]
 

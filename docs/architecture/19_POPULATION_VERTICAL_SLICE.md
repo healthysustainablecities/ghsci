@@ -136,7 +136,7 @@ The architecture is documentation-first; every commitment is a *claim* until exe
 
 - **Raster-native cells loader** — `RasterGridLoader` exercises `derive` (one-shot: COG validation → region clip → per-pixel emit). Tests: content fingerprinting via `source_fingerprint`, optional COG validation gate, `ExpectationSet` gate on emitted observations.
 - **Pure derivation loader** — `GridLoader` (upstream `region`, no external fetch) and `RegionLoader` exercise the loader-chaining pattern. Tests: `upstream_loaders` resolution, derivation-step idempotency keyed on upstream `ingestion_run.id`.
-- **`CuratedWriteBatch` with relationships** — `GridLoader` writes `feature_relationship` rows (`grid_cell` → `region`, `spatial_containment`) atomically with the features. Tests: current-row uniqueness invariant on the relationship table; closure table maintenance.
+- **`CuratedWriteBatch` with relationships** — `GridLoader` writes `feature_relationship` rows (`grid_cell` → `region`, `spatial_containment`) atomically with the features. Tests: current-row uniqueness invariant on the relationship table; transitive descendants/ancestors recomputed on read.
 - **Validation gate behavior** — deliberately corrupt a Standardized raster fixture; confirm records route to `catalog.ingestion_quarantine` rather than silently propagating.
 
 ### Canonical data model claims tested

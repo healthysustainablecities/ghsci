@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import { projectStore, type ProjectConfig } from '$lib/stores/project.svelte';
+	import { projectStore, type ProjectDraftConfig } from '$lib/stores/project.svelte';
 	import { configSchemaQuery } from '$lib/api/queries';
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
@@ -84,7 +84,7 @@
 				typeof value === 'object' &&
 				canonicalJson(value) !== canonicalJson(projectStore.config)
 			) {
-				projectStore.config = value as ProjectConfig;
+				projectStore.config = value as ProjectDraftConfig;
 			}
 		}, 300);
 	}
@@ -143,13 +143,13 @@
 		},
 		country: {
 			label: 'Country',
-			hint: 'Choose the project country (ISO 3166-1 alpha-2).',
-			href: '/settings/general'
+			hint: 'Country is derived from the resolved region where possible; use YAML only for an explicit override.',
+			href: '/settings/region'
 		},
 		metric_crs: {
 			label: 'Metric CRS',
-			hint: 'Set a projected CRS for areas/buffers (e.g. EPSG:32628).',
-			href: '/settings/general'
+			hint: 'Metric CRS is auto-picked from the study area where possible; use YAML only for an explicit override.',
+			href: '/settings/config'
 		},
 		target_year: {
 			label: 'Target year',

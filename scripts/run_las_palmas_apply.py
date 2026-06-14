@@ -22,17 +22,20 @@ import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pandas as pd  # noqa: F401  (used implicitly by indicator runtime)
 
 from ghsci.indicators import indicator_registry
+from ghsci.indicators.builtins.accessibility import DESTINATION_CATEGORIES
 from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.orchestration import resolve_apply_args
+from ghsci.orchestration.resolver import resolve_indicator_run_args
 from ghsci.settings import (
-    AccessibilityConfig,
     CountryReference,
     CRSReference,
+    IndicatorSettings,
     ProjectConfig,
     ProjectSources,
     SamplePointsConfig,
@@ -116,6 +119,16 @@ def _resolve_inputs() -> dict[str, Path]:
         / "urban_regions"
         / "Example"
         / "Las Palmas de Gran Canaria - GHS_STAT_UCDB2015MT_GLOBE_R2019A_V1_2.gpkg",
+        # Legacy ``study_region_boundary`` (CNIG admin polygon). The legacy
+        # analysis boundary ``urban_study_region`` = this ∩ the GHS-UCDB urban
+        # polygon (``urban_intersection: true``) — see _build_urban_study_region.
+        "study_boundary_geojson": _DATA
+        / "region_boundaries"
+        / "Example"
+        / (
+            "Las Palmas de Gran Canaria - Centro Nacional de Información "
+            "Geográfica - WGS84 - EPSG4326.geojson"
+        ),
         "osm_pbf": _DATA
         / "OpenStreetMap"
         / "Example"
@@ -125,6 +138,109 @@ def _resolve_inputs() -> dict[str, Path]:
         / "Example"
         / "gtfs_es_las_palmas_de_gran_canaria_guaguas_20230222.zip",
     }
+
+
+def _legacy_indicator_overrides() -> dict[str, dict[str, Any]]:
+    """Per-indicator legacy-parity overrides for every accessibility producer.
+    Per-indicator-only (no master profile), so the family-wide knobs
+    (``sample_point_snap`` etc.) are set on each producer slug."""
+    distance = {
+        "accessibility_distance_m": 500,
+        "sample_point_snap": "two_node_interpolation",
+    }
+    density = {
+        "density_formula": "unique_cell_mean",
+        "intersection_count_tolerance_m": 17,
+        "sample_point_snap": "two_node_interpolation",
+    }
+    overrides: dict[str, dict[str, Any]] = {
+        d.producer_slug: dict(distance) for d in DESTINATION_CATEGORIES
+    }
+    for slug in ("sp_local_nh_avg_pop_density", "sp_local_nh_avg_intersection_density"):
+        overrides[slug] = dict(density)
+    return overrides
+
+
+def _build_urban_study_region(inputs: dict[str, Path]) -> Path:
+    """Reproduce legacy's ``urban_study_region`` = ``study_region_boundary`` (CNIG
+    admin polygon) ∩ ``urban_region`` (GHS-UCDB urban centre, ``urban_query``
+    filter), the boundary legacy clips the population grid + indicators to
+    (``_01_create_study_region.py``'s ``ST_Intersection`` under
+    ``urban_intersection: true``).
+
+    v2's ``RegionFromFile`` is single-file + ``where`` (no two-source
+    intersection), so we pre-intersect once here and point the region at the
+    resulting single polygon — matching the v2 design intent (the region IS the
+    precomputed urban_study_region; no separate clip step). Pointing at the raw
+    GHS-UCDB polygon instead (111.6 km²) overshoots legacy's 63.0 km² boundary by
+    1.77x, inflating the grid (8,143 vs 3,821 cells) and population (+25.8%)."""
+    import geopandas as gpd
+
+    urb = gpd.read_file(inputs["urban_gpkg"])
+    # Legacy urban_query: UC_NM_MN=='Las Palmas de Gran Canaria' and CTR_MN_NM=='Spain'.
+    if "UC_NM_MN" in urb.columns:
+        urb = urb[urb["UC_NM_MN"] == "Las Palmas de Gran Canaria"]
+    if "CTR_MN_NM" in urb.columns:
+        urb = urb[urb["CTR_MN_NM"] == "Spain"]
+    study = gpd.read_file(inputs["study_boundary_geojson"])
+
+    urb_4326 = urb.to_crs("EPSG:4326")
+    study_4326 = study.to_crs("EPSG:4326")
+    urban_study = urb_4326.geometry.union_all().intersection(
+        study_4326.geometry.union_all()
+    )
+
+    out_gdf = gpd.GeoDataFrame(
+        {"name": ["Las Palmas de Gran Canaria"]},
+        geometry=[urban_study],
+        crs="EPSG:4326",
+    )
+    out_path = _REPORT_DIR / "urban_study_region.geojson"
+    _REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    out_gdf.to_file(out_path, driver="GeoJSON")
+    # Report the area so the run log shows the boundary matches legacy's 62.99 km².
+    area_km2 = out_gdf.to_crs("EPSG:5635").geometry.area.iloc[0] / 1e6
+    print(f"urban_study_region = study ∩ urban: {area_km2:.2f} km² → {out_path}")
+    return out_path
+
+
+def _dump_sample_point_metrics(pb: Any, producer_result_sets: dict[str, Any]) -> None:
+    """Write one wide CSV — one row per sample point with its lon/lat (EPSG:4326)
+    and every produced ``sp_distance_*_m`` / ``sp_local_nh_avg_*`` value — for the
+    end-to-end production-parity comparison against legacy's
+    ``indicators_sample_points`` (spatial join, since ids don't align)."""
+    if not producer_result_sets:
+        return
+    import shapely.wkb
+
+    from ghsci.loaders.builtins._geo import reproject
+
+    net = pb.feature.list_current_features(feature_type_slug="network")
+    if not net:
+        return
+    net_crs = net[0].attributes_json.get("target_crs", "EPSG:3857")
+
+    sps = pb.feature.list_current_features(feature_type_slug="sample_point")
+    rows: dict[Any, dict[str, Any]] = {}
+    for feat in sps:
+        pt = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
+        lonlat = reproject(pt, src_crs=net_crs, dst_crs="EPSG:4326")
+        rows[feat.id] = {
+            "sample_point_id": str(feat.id),
+            "lon": lonlat.x,
+            "lat": lonlat.y,
+        }
+
+    for slug, rs_id in producer_result_sets.items():
+        for r in pb.indicator_result.list_results(rs_id):
+            row = rows.get(r.feature_id)
+            if row is not None:
+                row[slug] = r.value_numeric
+
+    df = pd.DataFrame(list(rows.values()))
+    out = _REPORT_DIR / "sample_point_metrics.csv"
+    df.to_csv(out, index=False)
+    print(f"Per-sample-point producer metrics: {out} ({len(df):,} rows)")
 
 
 def main() -> None:
@@ -137,6 +253,10 @@ def main() -> None:
     print("=" * 70)
     print("v2 apply against Las Palmas — population pipeline")
     print("=" * 70)
+
+    # Legacy-equivalent analysis boundary (study ∩ urban), pre-intersected to a
+    # single polygon for v2's single-file region.
+    urban_study_region_path = _build_urban_study_region(inputs)
 
     project_id = ProjectId(uuid4())
     backend, pb = _open_backend(project_id)
@@ -153,20 +273,21 @@ def main() -> None:
             # urban vs ~401,346 municipal) without a separate clip step —
             # the urban polygon is contained in the municipal boundary, so
             # using it directly is equivalent.
+            # Legacy analysis boundary = urban_study_region = CNIG admin ∩
+            # GHS-UCDB urban centre (62.99 km²), pre-intersected to a single
+            # polygon (v2 RegionFromFile has no two-source intersection). Using
+            # the raw GHS-UCDB polygon (111.6 km²) overshoots by 1.77x and
+            # inflates the grid/population — see _build_urban_study_region.
+            # buffer_m=1600 (legacy study_buffer) buffers the region for network
+            # acquisition only; paired with sample_points.clip_to_grid_cells=True
+            # so sample points stay inside the urban polygon.
             region=RegionFromFile(
-                path=inputs["urban_gpkg"],
-                where='UC_NM_MN.str.contains("Las Palmas", na=False)',
+                path=urban_study_region_path,
+                buffer_m=1600,
             ),
             metric_crs=CRSReference(id="EPSG:5635"),
             target_year=2020,
             country=CountryReference(code="ES"),
-            # Legacy GHSCI v0 buffers the urban polygon by study_buffer=1600 m
-            # (in the project's metric CRS) before extracting the network, so it
-            # captures network nodes just outside the urban polygon that
-            # pedestrians might walk through. Paired with
-            # sample_points.clip_to_grid_cells=True so sample points stay inside
-            # the urban polygon while the network extends to the buffer.
-            region_buffer_m=1600,
             # Travel-mode + topology (typed section; replaces network_overrides).
             # intersection_tolerance_m=None skips osmnx.consolidate_intersections
             # so the network is preserved as-read from pyrosm — without it the
@@ -201,21 +322,22 @@ def main() -> None:
             # Legacy parity (paired with region_buffer_m=1600): drop sample
             # points outside grid cells so the network can extend into the
             # buffer while the sample-point set stays inside the urban polygon.
-            sample_points=SamplePointsConfig(clip_to_grid_cells=True),
-            # Legacy-parity density: mean of pre-computed per-cell densities over
-            # the unique grid cells reached within the network buffer
-            # (_11_neighbourhood_analysis.py). Modern default
-            # ("network_buffer_sum") computes Σ(reachable)/π·km², ~55% of legacy.
-            accessibility=AccessibilityConfig(
-                density_formula="unique_cell_mean",
-                # Legacy counts intersections via consolidate_intersections
-                # clusters; with pyrosm's denser graph, tol≈17 yields ~5,769
-                # clusters (within 7% of legacy 5,405) — compensating reader drift.
-                intersection_count_tolerance_m=17,
+            # dedup_coincident drops the duplicate junction points legacy removed
+            # via DELETE … st_equals (_07_locate_origins_destinations.py).
+            sample_points=SamplePointsConfig(
+                clip_to_grid_cells=True, dedup_coincident=True
             ),
+            # Per-indicator legacy-parity overrides (the indicator config surface,
+            # separate from the loader sections above). Legacy: distances via
+            # two-node interpolation capped at 500 m (setup_sp.create_full_nodes);
+            # density = mean of per-cell densities over reached cells
+            # (unique_cell_mean) with intersections consolidated at tol≈17 (pyrosm
+            # denser graph yields ~5,769 clusters ≈ legacy 5,405). Built per slug
+            # because there is no project-level master profile.
+            indicators=IndicatorSettings(overrides=_legacy_indicator_overrides()),
             sources=ProjectSources(
                 population=SourceSelection(
-                    loader="ghs_pop_loader",
+                    loader="raster_grid_loader",
                     preset="ghs_pop_2023a",
                     params={
                         "source_path": str(inputs["raster"]),
@@ -298,10 +420,9 @@ def main() -> None:
         )
 
         args = resolve_apply_args(cfg, pb)
-        print("\nResolver returned:")
+        print("\nResolver returned (apply is ingest-only):")
         print(f"  loader_classes:  {[c.__name__ for c in args.loader_classes]}")
         print(f"  sources:         {sorted(args.sources.keys())}")
-        print(f"  indicator_slugs: {args.indicator_slugs}")
 
         # Run the loader chain through the runner (the same code path the
         # orchestrator drives — without the run/task bookkeeping).
@@ -348,14 +469,27 @@ def main() -> None:
         # The full sweep belongs in M10.7.6; iteration during M10.7.2/.3
         # uses a representative subset (--indicators=sanity) to verify the
         # loader chain wiring without paying that cost.
+        # Indicator-only planning is a separate resolver pass that probes the
+        # prior ingest's state (features/observations/result-sets) and maps the
+        # typed accessibility config onto producer params (params_by_slug). The
+        # apply resolver (resolve_apply_args) is ingest-only and threads no
+        # indicator params — so the accessibility producers MUST run via this
+        # path to honour density_formula / sample_point_snap / cutoff etc.
+        ind_args = resolve_indicator_run_args(cfg, pb)
+        print("\nIndicator-run resolver:")
+        print(f"  indicator_slugs: {len(ind_args.indicator_slugs)} scheduled")
+        print(f"  params_by_slug:  {sorted(ind_args.params_by_slug)}")
+
         indicator_results: list[dict[str, object]] = []
-        if args.indicator_slugs and _indicator_mode() != "off":
+        # result_set id per producer slug, for the per-sample-point dump below.
+        producer_result_sets: dict[str, Any] = {}
+        if ind_args.indicator_slugs and _indicator_mode() != "off":
             slugs_to_run = (
                 _SANITY_SLUGS
                 if _indicator_mode() == "sanity"
-                else list(args.indicator_slugs)
+                else list(ind_args.indicator_slugs)
             )
-            slugs_to_run = [s for s in slugs_to_run if s in args.indicator_slugs]
+            slugs_to_run = [s for s in slugs_to_run if s in ind_args.indicator_slugs]
             print(f"\nIndicator runtime: {_indicator_mode()} mode — {slugs_to_run}")
             from ghsci.indicators import IndicatorWorker
             from ghsci.storage.ids import TaskId
@@ -369,13 +503,23 @@ def main() -> None:
             )
             for slug in slugs_to_run:
                 t0 = datetime.now(UTC)
-                rs = worker.run_indicator(slug=slug, task_id=TaskId(uuid4()))
+                rs = worker.run_indicator(
+                    slug=slug,
+                    task_id=TaskId(uuid4()),
+                    network_mode=ind_args.network_mode,
+                    parameters_json=ind_args.params_by_slug.get(slug),
+                )
                 elapsed = (datetime.now(UTC) - t0).total_seconds()
                 n_rows = len(pb.indicator_result.list_results(rs.id))
+                if slug.startswith("sp_distance_") or slug.startswith(
+                    "sp_local_nh_avg_"
+                ):
+                    producer_result_sets[slug] = rs.id
                 indicator_results.append(
                     {"slug": slug, "rows": n_rows, "elapsed_s": elapsed}
                 )
                 print(f"  {slug}: {n_rows:,} result rows in {elapsed:.1f}s")
+            _dump_sample_point_metrics(pb, producer_result_sets)
         elif _indicator_mode() == "off":
             print("\nIndicator runtime: SKIPPED (set GHSCI_RUN_INDICATORS=sanity|all)")
         else:
@@ -390,7 +534,7 @@ def main() -> None:
             "input_osm_pbf": str(inputs["osm_pbf"]),
             "loader_chain": [c.__name__ for c in args.loader_classes],
             "indicator_mode": _indicator_mode(),
-            "indicator_slugs_scheduled": list(args.indicator_slugs),
+            "indicator_slugs_scheduled": list(ind_args.indicator_slugs),
             "indicator_results": indicator_results,
             "results": {
                 "region_features": len(region_feats),
@@ -414,7 +558,7 @@ def main() -> None:
                 },
             },
             "honest_scope": {
-                "indicators_computed": list(args.indicator_slugs),
+                "indicators_computed": list(ind_args.indicator_slugs),
                 "indicators_NOT_computed": (
                     "After M10.7.1 the chain runs RegionLoader -> "
                     "RasterGridLoader -> OsmLoader -> NetworkLoader and "

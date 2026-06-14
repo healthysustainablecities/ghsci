@@ -42,6 +42,15 @@ class InMemoryFeatureRepository:
     def _identity(self, write: FeatureWrite) -> tuple[Any, Any, str]:
         return (write.feature_type_id, write.source_id, write.source_record_ref)
 
+    def existing_ids(self, ids: Iterable[FeatureId]) -> set[FeatureId]:
+        """Return the subset of ``ids`` present in ``curated.feature``.
+
+        Public existence probe used by the observation / indicator_result /
+        feature_relationship adapters for app-layer FK validation, so they
+        don't reach into this repository's private row map.
+        """
+        return {fid for fid in ids if fid in self._rows}
+
     def bulk_insert_features(
         self, features: Iterable[FeatureWrite]
     ) -> list[FeatureRow]:
@@ -144,6 +153,43 @@ class InMemoryFeatureRepository:
             self._rows[new_row.id] = new_row
             inserted.append(new_row)
 
+        # Orphan retirement (parity with the DuckDB adapter), keyed on the
+        # ingestion run. The incoming batch's ingestion run is authoritative
+        # for each (feature_type_id, source_id) group: retire a current row in
+        # that group only when it is BOTH absent from this batch's refs AND
+        # from a DIFFERENT ingestion run. That retires the orphans of a CHANGED
+        # re-apply (new ingestion_run_id → e.g. RasterGridLoader after the AOI
+        # changes emits new px_{row}_{col} ids), without falsely retiring:
+        #   * siblings written in the SAME run (a chunked/multi-batch write, or
+        #     two features authored by one ingestion) — the run guard keeps
+        #     them; this is why a one-element incremental batch no longer nukes
+        #     its same-source siblings (the old ref-only sweep did);
+        #   * branch-1 UNCHANGED features across a content-changed re-apply —
+        #     they keep their old run_id but their ref reappears in the batch,
+        #     so the ref guard keeps them.
+        from collections import defaultdict
+
+        keep_refs: dict[tuple[Any, Any], set[str]] = defaultdict(set)
+        keep_runs: dict[tuple[Any, Any], set[Any]] = defaultdict(set)
+        for write in writes:
+            group = (write.feature_type_id, write.source_id)
+            keep_refs[group].add(write.source_record_ref)
+            keep_runs[group].add(write.ingestion_run_id)
+        for row_id, row in list(self._rows.items()):
+            if not row.is_current:
+                continue
+            group = (row.feature_type_id, row.source_id)
+            refs = keep_refs.get(group)
+            if refs is None:
+                continue  # group not touched by this batch
+            if row.source_record_ref in refs:
+                continue  # re-emitted this batch → keep
+            if row.ingestion_run_id in keep_runs[group]:
+                continue  # same ingestion run (incremental sibling) → keep
+            self._rows[row_id] = row.model_copy(
+                update={"valid_to": now, "is_current": False}
+            )
+
         return inserted
 
     def get(
@@ -224,6 +270,7 @@ class InMemoryFeatureRepository:
         scenario_id: ScenarioId | None = None,
         bbox: tuple[float, float, float, float] | None = None,
         limit: int | None = None,
+        include_observations: list[str] | None = None,
     ) -> list[FeatureGeoJSONRow]:
         # GeoJSON serialization is DuckDB-native (``ST_AsGeoJSON``). The
         # in-memory backend is a test double with no spatial deps and
@@ -246,6 +293,7 @@ class InMemoryFeatureRepository:
         extent: int = 4096,
         buffer: int = 64,
         simplify_tolerance_m: float | None = None,
+        include_observation: str | None = None,
     ) -> bytes | None:
         # MVT generation is DuckDB-native (ST_AsMVT). The in-memory test double
         # has no spatial engine — tiles are DuckDB-only (production runs on

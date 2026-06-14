@@ -67,8 +67,14 @@ def project_backend(
 
 def _net_params(**kw: Any) -> NetworkLoaderParams:
     """``NetworkLoaderParams`` for tests, injecting the resolver-owned
-    ``target_crs`` (set from the project ``metric_crs`` in production)."""
+    ``target_crs`` (set from the project ``metric_crs`` in production) and
+    defaulting to the pyrosm reader and ``apply_osmnx_simplify=False`` so the
+    synthetic minimal graph survives intact (``simplify_graph`` would collapse
+    it); these contract tests exercise sentinel/persistence plumbing, not live
+    Overpass."""
     kw.setdefault("target_crs", "EPSG:3857")
+    kw.setdefault("pbf_reader", "pyrosm")
+    kw.setdefault("apply_osmnx_simplify", False)
     return NetworkLoaderParams(**kw)
 
 
@@ -274,7 +280,6 @@ def test_network_loader_round_trips_sentinel_through_backend(
         params=_net_params(
             feature_type_id=str(net_ftype.id),
             retain_all=False,
-            intersection_tolerance_m=None,
         ).model_dump(),
     )
     batch = NetworkLoader().derive(
@@ -320,7 +325,6 @@ def test_network_loader_reapply_retires_prior_sentinel(
     params = _net_params(
         feature_type_id=str(net_ftype.id),
         retain_all=False,
-        intersection_tolerance_m=None,
     ).model_dump()
 
     # First apply (work_dir = apply1/work).
@@ -393,7 +397,6 @@ def test_network_loader_reapply_with_identical_content_is_no_op(
     params = _net_params(
         feature_type_id=str(net_ftype.id),
         retain_all=False,
-        intersection_tolerance_m=None,
     ).model_dump()
 
     # Same work_root for both applies → same artifact_path → no-op
@@ -448,7 +451,6 @@ def test_network_artifact_lives_under_artifact_dir_not_scratch(
         params=_net_params(
             feature_type_id=str(net_ftype.id),
             retain_all=False,
-            intersection_tolerance_m=None,
         ).model_dump(),
     )
     batch = NetworkLoader().derive(
@@ -513,7 +515,6 @@ def test_network_artifact_survives_scratch_cleanup(
         params=_net_params(
             feature_type_id=str(net_ftype.id),
             retain_all=False,
-            intersection_tolerance_m=None,
         ).model_dump(),
         started_at=datetime.now(UTC),
     )
@@ -570,7 +571,6 @@ def test_network_loader_raises_clear_error_when_artifact_dir_unset(
         params=_net_params(
             feature_type_id=str(net_ftype.id),
             retain_all=False,
-            intersection_tolerance_m=None,
         ).model_dump(),
         started_at=datetime.now(UTC),
     )
@@ -582,10 +582,11 @@ def test_network_loader_raises_clear_error_when_artifact_dir_unset(
 def test_network_artifact_path_is_content_addressed_with_recorded_sha(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
-    """The sentinel records the artifact's full sha256, AND the
-    artifact's parent directory carries the sha256 prefix. Both
-    invariants together let downstream consumers verify they
-    loaded the bytes the sentinel describes."""
+    """The sentinel records the artifact's full sha256 (= sha256(nodes ||
+    edges) on disk), so downstream consumers can verify they loaded the bytes
+    the sentinel describes. The landing is input-addressed (under
+    ``artifact_dir/graph/<input_fingerprint>``) — the recorded sha is the
+    integrity check, not the path."""
     import hashlib
 
     backend, project_id = project_backend
@@ -600,7 +601,6 @@ def test_network_artifact_path_is_content_addressed_with_recorded_sha(
         params=_net_params(
             feature_type_id=str(net_ftype.id),
             retain_all=False,
-            intersection_tolerance_m=None,
         ).model_dump(),
     )
     batch = NetworkLoader().derive(
@@ -617,9 +617,9 @@ def test_network_artifact_path_is_content_addressed_with_recorded_sha(
     digest.update(nodes_path.read_bytes())
     digest.update(edges_path.read_bytes())
     assert digest.hexdigest() == recorded_sha
-    # The 8-char prefix matches the parent dir name (both files share it).
-    assert nodes_path.parent.name == recorded_sha[:8]
-    assert edges_path.parent.name == recorded_sha[:8]
+    # Both files share one input-addressed landing dir under the "graph" namespace.
+    assert nodes_path.parent == edges_path.parent
+    assert nodes_path.parent.parent.name == "graph"
 
 
 @pytest.mark.contract
@@ -665,7 +665,6 @@ def test_network_loader_failed_run_leaves_no_orphan_in_work_dir(
         work_root=tmp_path,
         params=_net_params(
             feature_type_id=str(net_ftype.id),
-            intersection_tolerance_m=None,
         ).model_dump(),
     )
     from ghsci.storage.errors import ExpectationSuiteFailed
@@ -684,3 +683,58 @@ def test_network_loader_failed_run_leaves_no_orphan_in_work_dir(
     )
     assert work_parquets == [], f"failed derive() left orphan: {work_parquets!r}"
     assert std_parquets == [], f"failed derive() promoted artifact: {std_parquets!r}"
+
+
+@pytest.mark.contract
+def test_network_graph_build_reused_across_runs_unless_forced(
+    project_backend: tuple[Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Input-addressed Tier-2 cache: a rebuild with unchanged inputs SKIPS the
+    expensive graph build (the reported network inefficiency). force_refresh
+    rebuilds; the sentinel still resolves to the cached parquet either way."""
+    backend, project_id = project_backend
+    region_upstream = _make_region_upstream(backend)
+    osm_upstream = _make_osm_upstream(tmp_path / "fake.pbf")
+    net_ftype, net_source = _seed_network_feature_type_and_source(backend)
+    params = _net_params(
+        feature_type_id=str(net_ftype.id), retain_all=False
+    ).model_dump()
+
+    builds = {"n": 0}
+    real_build = NetworkLoader._build_graph
+
+    def _counting_build(self: NetworkLoader, **kw: Any) -> Any:
+        builds["n"] += 1
+        return real_build(self, **kw)
+
+    monkeypatch.setattr(NetworkLoader, "_build_graph", _counting_build)
+
+    def _derive(*, force: bool) -> Any:
+        ctx = _make_ctx(
+            project_id=project_id,
+            source_id=net_source.id,
+            work_root=tmp_path / "shared",  # same artifact_dir across runs
+            params=params,
+        ).model_copy(update={"force_refresh": force})
+        [sentinel] = (
+            NetworkLoader()
+            .derive(ctx, {"region": region_upstream, "osm": osm_upstream})
+            .features
+        )
+        return sentinel
+
+    s1 = _derive(force=False)
+    assert builds["n"] == 1
+    # Second run, unchanged inputs → cache HIT, no rebuild; same artifact path.
+    s2 = _derive(force=False)
+    assert builds["n"] == 1
+    assert s2.attributes_json["nodes_path"] == s1.attributes_json["nodes_path"]
+    assert (
+        s2.attributes_json["artifact_sha256"] == s1.attributes_json["artifact_sha256"]
+    )
+    assert s2.attributes_json["n_nodes"] == s1.attributes_json["n_nodes"]
+    # force_refresh → rebuild even on a warm cache.
+    _derive(force=True)
+    assert builds["n"] == 2

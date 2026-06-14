@@ -347,7 +347,11 @@ class DuckdbBackend:
                     now,
                 ],
             )
-        run_row = self.run.get(RunId(run_id))
+            # Read the row back INSIDE the transaction: if this raises, the
+            # whole open rolls back, preserving the contract that a raise
+            # means nothing was inserted (the memory backend returns the row
+            # from open_run directly and has the same all-or-nothing shape).
+            run_row = self.run.get(RunId(run_id))
         return run_row, snapshot, True
 
     def delete_project(self, project_id: ProjectId) -> None:
@@ -361,10 +365,19 @@ class DuckdbBackend:
         self.project_config.get_project(project_id)  # → UnknownProjectError if absent
         if self.run.find_in_flight(project_id, None) is not None:
             raise ProjectInUseError(str(project_id))
-        # Global rows, child-first (FK order).
-        self.task.delete_for_project(project_id)
-        self.run.delete_for_project(project_id)
-        self.project_config.delete_project(project_id)
+        # Global rows, child-first, in TWO transactions — deliberately not one:
+        # ``runs.config_snapshot_id`` is a real SQL FK, and DuckDB v1.x rejects
+        # the parent (snapshot) DELETE even when the child ``runs`` rows were
+        # deleted in the same transaction (verified empirically on 1.5.2). So
+        # the runs delete must COMMIT before the snapshot delete. A crash
+        # between the two leaves a project whose runs/tasks are gone but whose
+        # snapshots remain — a re-delete cleans that up.
+        from ghsci.storage.duckdb.transactions import atomic
+
+        with atomic(self._global_con):
+            self.task.delete_for_project(project_id)
+            self.run.delete_for_project(project_id)
+        self.project_config.delete_project(project_id)  # internally atomic
         # Release the cached connection (frees the DuckDB file lock) before unlink.
         self.close_project_backend(project_id)
         # Per-project DB dir + durable artifacts dir.

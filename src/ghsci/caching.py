@@ -70,9 +70,8 @@ class _FailOpen:
             return False
 
 
-def _backend_for(namespace: str, policy: CacheNamespacePolicy, root: Path) -> Cache:
+def _backend_for(policy: CacheNamespacePolicy, directory: Path) -> Cache:
     if policy.backend == "file":
-        directory = root / namespace
         directory.mkdir(parents=True, exist_ok=True)
         return FileSystemCache(
             str(directory),
@@ -97,7 +96,8 @@ def get_cache(namespace: str, deployment: DeploymentConfig | None = None) -> Cac
     if not cache_cfg.enabled:
         return _FailOpen(NullCache(), namespace)
     policy = cache_cfg.policy_for(namespace)
-    return _FailOpen(_backend_for(namespace, policy, Path(cache_cfg.dir)), namespace)
+    # dir_for is the single source for per-namespace file-cache paths.
+    return _FailOpen(_backend_for(policy, cache_cfg.dir_for(namespace)), namespace)
 
 
 __all__ = ["Cache", "get_cache"]

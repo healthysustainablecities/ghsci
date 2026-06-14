@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+from ghsci.storage._fk import unknown_feature_ids_error
 from ghsci.storage.ids import FeatureId, ObservationId, ScenarioId
 from ghsci.storage.interfaces.observation import (
     ObservationRow,
@@ -46,7 +47,7 @@ class InMemoryObservationRepository:
         # are writes — a missing feature handle is a wiring bug, not a reason to
         # silently skip validation and diverge from DuckDB (which always checks).
         if writes:
-            from ghsci.storage.errors import NotFoundError, PreconditionFailedError
+            from ghsci.storage.errors import PreconditionFailedError
 
             if self._features is None:
                 raise PreconditionFailedError(
@@ -54,13 +55,9 @@ class InMemoryObservationRepository:
                     "(_bind_features); cannot validate feature_id references."
                 )
             distinct = {w.feature_id for w in writes}
-            existing = {fid for fid in distinct if fid in self._features._rows}  # noqa: SLF001
-            missing = distinct - existing
+            missing = distinct - self._features.existing_ids(distinct)
             if missing:
-                raise NotFoundError(
-                    f"observation references {len(missing)} unknown "
-                    f"feature_id(s); first: {next(iter(missing))!r}",
-                )
+                raise unknown_feature_ids_error("observation", missing)
 
         inserted: list[ObservationRow] = []
         now = datetime.now(UTC)
@@ -134,6 +131,7 @@ class InMemoryObservationRepository:
                 r
                 for r in rows
                 if (fr := feat_rows.get(r.feature_id)) is not None
+                and fr.is_current
                 and fr.type_slug == feature_type_slug
             ]
         rows.sort(key=lambda r: (r.created_at, str(r.id)))

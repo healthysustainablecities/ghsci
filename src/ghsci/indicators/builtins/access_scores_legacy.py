@@ -32,8 +32,8 @@ from ghsci.indicators.builtins._params_legacy import AccessScoreLegacyParams
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     IndicatorContext,
+    IndicatorResultInput,
     IndicatorResultRow,
-    ObservationInput,
 )
 
 
@@ -61,11 +61,13 @@ def _binary_score_kernel(
     legacy correctly preserved missing-data state, then poison
     every downstream aggregation with false zeros.
     """
-    # Slice 9 (extended): ObservationInput(projection="values_with_nulls")
-    # delivers inputs["distance_m"] as dict[FeatureId, float | None].
-    # Skipping Pydantic ObservationRow materialization halves the per-
-    # indicator wall-clock at Las Palmas scale (2.8s → 1.2s for 41k
-    # rows, mirroring the modern Slice 9 result).
+    # IndicatorResultInput(projection="values_with_nulls") delivers
+    # inputs["distance_m"] as dict[FeatureId, float | None] — the upstream
+    # distance producer's per-feature values WITH the null feature_ids
+    # retained, so the all-null-column branch below can fire when an entire
+    # destination category is missing (e.g. no GTFS → every
+    # sp_distance_pt_stop_m row null). Same shape the former
+    # ObservationInput(projection="values_with_nulls") gave; kernel unchanged.
     distances: dict[Any, float | None] = inputs["distance_m"]
 
     # Pandas .isnull() classifies only None / NaN as null; ±Inf is
@@ -107,54 +109,54 @@ def _binary_score_kernel(
 
 
 # Same manifest shape as the modern variants but slugs carry the
-# ``__legacy`` suffix. Attribute keys are unchanged: both legacy
-# and modern read the SAME upstream observations from
-# AccessibilityLoader; only the scoring formula differs.
+# ``__legacy`` suffix. Both legacy and modern read the SAME upstream
+# distance producer (``sp_distance_<x>_m``); only the scoring formula
+# differs. (slug, name, upstream distance-producer slug).
 _FAMILY_1_LEGACY: tuple[tuple[str, str, str], ...] = (
     (
         "sp_access_fresh_food_market_score__legacy",
         "Sample-point access to fresh food market (legacy binary)",
-        "distance_to_nearest_fresh_food_market_m",
+        "sp_distance_fresh_food_market_m",
     ),
     (
         "sp_access_convenience_score__legacy",
         "Sample-point access to convenience store (legacy binary)",
-        "distance_to_nearest_convenience_m",
+        "sp_distance_convenience_m",
     ),
     (
         "sp_access_pt_osm_any_score__legacy",
         "Sample-point access to public transport, OSM (legacy binary)",
-        "distance_to_nearest_public_transport_osm_m",
+        "sp_distance_public_transport_osm_m",
     ),
     (
         "sp_access_public_open_space_any_score__legacy",
         "Sample-point access to public open space, any size (legacy binary)",
-        "distance_to_nearest_public_open_space_any_m",
+        "sp_distance_public_open_space_any_m",
     ),
     (
         "sp_access_public_open_space_large_score__legacy",
         "Sample-point access to public open space, >=1.5 ha (legacy binary)",
-        "distance_to_nearest_public_open_space_large_m",
+        "sp_distance_public_open_space_large_m",
     ),
     (
         "sp_access_pt_gtfs_any_score__legacy",
         "Sample-point access to public transport, GTFS any (legacy binary)",
-        "distance_to_nearest_pt_stop_m",
+        "sp_distance_pt_stop_m",
     ),
     (
         "sp_access_pt_gtfs_freq_30_score__legacy",
         "Sample-point access to public transport, GTFS <=30min headway (legacy binary)",
-        "distance_to_nearest_pt_stop_with_headway_le_30min_m",
+        "sp_distance_pt_stop_headway_le_30_m",
     ),
     (
         "sp_access_pt_gtfs_freq_20_score__legacy",
         "Sample-point access to public transport, GTFS <=20min headway (legacy binary)",
-        "distance_to_nearest_pt_stop_with_headway_le_20min_m",
+        "sp_distance_pt_stop_headway_le_20_m",
     ),
 )
 
 
-def _make_legacy(slug: str, name: str, attribute_key: str) -> Any:
+def _make_legacy(slug: str, name: str, dependency_slug: str) -> Any:
     """Per-indicator decorator factory; same module-scope binding
     pattern as the modern variants for ``implementation_ref``
     resolvability."""
@@ -175,15 +177,14 @@ def _make_legacy(slug: str, name: str, attribute_key: str) -> Any:
         slug=slug,
         name=name,
         description=(
-            "Binary accessibility score (legacy v0): 1 if a destination "
-            f"of category {attribute_key.replace('distance_to_nearest_', '').replace('_m', '')!r} "
-            "is reachable within the threshold network distance, 0 otherwise. "
-            "Reproduces the formula used in the published GHSCI 25-city study "
-            "(Liu et al. 2022)."
+            "Binary accessibility score (legacy v0): 1 if a destination is "
+            f"reachable within the threshold network distance ({dependency_slug!r}), "
+            "0 otherwise. Reproduces the formula used in the published GHSCI "
+            "25-city study (Liu et al. 2022)."
         ),
         category="accessibility",
         version="1-legacy",
-        computation_kind="direct",
+        computation_kind="composite",
         result_grain="sample_point",
         value_type="numeric",
         unit="score_0_or_1",
@@ -191,9 +192,8 @@ def _make_legacy(slug: str, name: str, attribute_key: str) -> Any:
         valid_max=1.0,
         aggregation_method="mean",
         inputs={
-            "distance_m": ObservationInput(
-                attribute_key=attribute_key,
-                feature_type_slug="sample_point",
+            "distance_m": IndicatorResultInput(
+                dependency_indicator_slug=dependency_slug,
                 projection="values_with_nulls",
             ),
         },

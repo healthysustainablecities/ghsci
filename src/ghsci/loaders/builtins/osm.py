@@ -40,6 +40,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci.loaders._fingerprint import stream_file_into
 from ghsci.loaders.builtins._region_geometry import region_aoi_bbox
 from ghsci.loaders.crs import crs_equals
 from ghsci.loaders.decorator import source_loader
@@ -65,18 +66,13 @@ def _file_chunks(path: Path, *, chunk_size: int = 64 * 1024) -> Iterable[bytes]:
             yield chunk
 
 
-def _md5_of_file(path: Path, *, chunk_size: int = 64 * 1024) -> str:
+def _md5_of_file(path: Path) -> str:
     """MD5 hex digest of a file. Used to verify auto-fetched
     PBFs against the upstream's ``.md5`` sidecar (Geofabrik's
     integrity convention). MD5 is fine for transport-integrity
     verification — not a security primitive."""
     digest = hashlib.md5()  # noqa: S324 — transport integrity, not security
-    with path.open("rb") as fp:
-        while True:
-            chunk = fp.read(chunk_size)
-            if not chunk:
-                break
-            digest.update(chunk)
+    stream_file_into(digest, path)
     return digest.hexdigest()
 
 
@@ -271,10 +267,18 @@ class OsmLoader:
 
     @classmethod
     def resolve_runtime_params(
-        cls, params: dict[str, Any], upstreams: dict[str, Any]
+        cls,
+        params: dict[str, Any],
+        upstreams: dict[str, Any],
+        *,
+        force_refresh: bool = False,
     ) -> dict[str, Any]:
         """Inject ``aoi_bbox`` from the resolved region geometry when the
         operator did not supply one.
+
+        (``force_refresh`` is accepted for the common hook signature but unused
+        here — the OSM download bust is handled in ``fetch_raw`` via
+        ``ctx.force_refresh``.)
 
         ``aoi_bbox`` drives BOTH Mode B auto-fetch (discovering the
         smallest containing extract) and the standardize-time clip that
@@ -332,8 +336,6 @@ class OsmLoader:
                     "does not exist; cannot compute the content "
                     "fingerprint."
                 )
-            from ghsci.loaders._fingerprint import stream_file_into
-
             digest = hashlib.sha256()
             stream_file_into(digest, src)
             return digest.hexdigest()
@@ -410,11 +412,19 @@ class OsmLoader:
 
     def _fetch_raw_auto(self, ctx: LoaderContext, params: OsmLoaderParams) -> RawAsset:
         """Mode B (slice 2): resolve the AOI to a Geofabrik (or
-        BBBike / OSMfr) extract URL, download via httpx, verify
-        against the upstream MD5 sidecar, land content-addressed
-        under ``raw_dir`` via the same staging-dir lifecycle.
+        BBBike / OSMfr) extract URL and land the PBF in the **durable,
+        cross-project Tier-1 cache** (``cache.dir/osm``), keyed by the
+        extract identity ``(extract_id, upstream_md5_or_etag)`` — both
+        known *before* download. A rebuild (or a sibling project in the
+        same region) reuses the cached extract instead of re-downloading;
+        a new Geofabrik publication changes the upstream md5 → a new key →
+        a fresh download. ``ctx.force_refresh`` re-downloads regardless.
+        Falls back to per-run scratch when no ``cache_dir`` is plumbed.
         """
         import httpx
+
+        from ghsci.loaders import _artifact_cache as ac
+        from ghsci.loaders._fingerprint import stream_file_into
 
         assert params.aoi_bbox is not None  # noqa: S101 — runtime-checked above
         extract_id, url, upstream_md5_or_etag = _resolve_auto_extract(
@@ -423,66 +433,70 @@ class OsmLoader:
             sidecar_timeout_seconds=params.sidecar_timeout_seconds,
         )
         # Local file name preserves the upstream's filename so
-        # operator-eyeballing the staged Raw zone is intuitive.
+        # operator-eyeballing the cached Raw zone is intuitive.
         file_name = url.rsplit("/", 1)[-1]
-
-        # Stream the download through the same chunked landing
-        # pipeline. The MD5 returned by ``_resolve_auto_extract``
-        # is the upstream's MD5 of the FULL file; we verify
-        # against it post-download. Fingerprint key is
-        # ``sha256("<extract_id>|<upstream_md5>")`` per
-        # ``source_fingerprint`` — the actual bytes' sha256 is
-        # captured separately as ``content_sha256`` in RawAsset.
-        def _chunks() -> Iterable[bytes]:
-            with httpx.stream(
-                "GET",
-                url,
-                follow_redirects=True,
-                timeout=params.fetch_timeout_seconds,
-            ) as response:
-                response.raise_for_status()
-                yield from response.iter_bytes(64 * 1024)
-
-        # Wrap ``_chunks`` in a zero-arg lambda for symmetry with
-        # Mode A's call shape. ``_chunks`` is a generator function;
-        # the lambda makes the callable→generator boundary
-        # explicit so a future retry path inside
-        # ``_stream_to_landing`` can re-invoke it cleanly. (M8
-        # slice 2 review round 2 #B1.)
-        sha256, landing_pbf = self._stream_to_landing(
-            ctx,
-            file_name=file_name,
-            chunk_iter=lambda: _chunks(),
+        # MD5 verification only when the upstream gave us a real MD5 hex (the
+        # .md5 sidecar); the ETag fallback isn't guaranteed MD5-shaped.
+        has_md5 = len(upstream_md5_or_etag) == 32 and all(
+            c in "0123456789abcdefABCDEF" for c in upstream_md5_or_etag
         )
 
-        # MD5 verification: only when the upstream gave us an
-        # actual MD5 hex (32 hex chars). The ETag fallback is
-        # not guaranteed to be MD5-shaped; skip verify in that
-        # case (the .md5 sidecar is the strict path).
-        verified_md5 = False
-        if len(upstream_md5_or_etag) == 32 and all(
-            c in "0123456789abcdefABCDEF" for c in upstream_md5_or_etag
-        ):
-            actual_md5 = _md5_of_file(landing_pbf)
-            if actual_md5.lower() != upstream_md5_or_etag.lower():
-                # Tear down the corrupt download via rmtree (NOT
-                # rmdir — the landing dir contains the just-
-                # downloaded file at this point, so rmdir would
-                # fail with ENOTEMPTY and silently leave the
-                # corrupted PBF behind for the next apply to
-                # cache-hit on). M8 slice 2 review #1.
-                shutil.rmtree(landing_pbf.parent, ignore_errors=True)
-                raise ValueError(
-                    f"OsmLoader: downloaded PBF {landing_pbf!s} MD5 "
-                    f"{actual_md5} does not match upstream "
-                    f"{upstream_md5_or_etag} (extract_id={extract_id!r}). "
-                    "Treat as transient corruption — rerun the apply."
-                )
-            verified_md5 = True
+        def _download(staging: Path) -> None:
+            """Stream the extract into ``staging/<file_name>`` + verify md5. A
+            raise tears the staging dir down (get_or_build), so a corrupt
+            download never lands as a future cache hit."""
+
+            def _chunks() -> Iterable[bytes]:
+                with httpx.stream(
+                    "GET",
+                    url,
+                    follow_redirects=True,
+                    timeout=params.fetch_timeout_seconds,
+                ) as response:
+                    response.raise_for_status()
+                    yield from response.iter_bytes(64 * 1024)
+
+            dest = staging / file_name
+            chunks = _chunks()
+            try:
+                with dest.open("wb") as fp_out:
+                    for chunk in chunks:
+                        fp_out.write(chunk)
+            finally:
+                close = getattr(chunks, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001 — best-effort socket release
+                        pass
+            if has_md5:
+                actual_md5 = _md5_of_file(dest)
+                if actual_md5.lower() != upstream_md5_or_etag.lower():
+                    raise ValueError(
+                        f"OsmLoader: downloaded PBF {dest!s} MD5 {actual_md5} "
+                        f"does not match upstream {upstream_md5_or_etag} "
+                        f"(extract_id={extract_id!r}). Treat as transient "
+                        "corruption — rerun the apply."
+                    )
+
+        base = ac.durable_base(ctx, "osm", tier=1)
+        key = ac.fingerprint(extract_id, upstream_md5_or_etag)
+        landing = ac.get_or_build(
+            base / key,
+            [file_name],
+            _download,
+            force=ctx.force_refresh,
+        )
+        landing_pbf = landing / file_name
+        # content_sha256 (the actual bytes' hash, distinct from the extract-
+        # identity cache key) is recomputed from the cached file — a cheap
+        # local hash vs a re-download, correct on both hit and miss.
+        digest = hashlib.sha256()
+        stream_file_into(digest, landing_pbf)
 
         return RawAsset(
             path=landing_pbf,
-            content_sha256=sha256,
+            content_sha256=digest.hexdigest(),
             source_id=ctx.source_id,
             ingestion_run_id=ctx.ingestion_run_id,
             original_name=file_name,
@@ -493,7 +507,7 @@ class OsmLoader:
                 "extract_id": extract_id,
                 "extract_source": params.osm_extract_source,
                 "upstream_md5_or_etag": upstream_md5_or_etag,
-                "verified_md5": verified_md5,
+                "verified_md5": has_md5,
                 "aoi_bbox": list(params.aoi_bbox),
             },
         )
@@ -551,43 +565,6 @@ class OsmLoader:
             shutil.rmtree(staging, ignore_errors=True)
             raise
 
-    @staticmethod
-    def _standardized_landing(
-        ctx: LoaderContext, raw: RawAsset, params: OsmLoaderParams
-    ) -> Path:
-        """Content-addressed durable directory for the Standardized parquet.
-
-        Keyed by everything that determines the parquet's bytes: the raw PBF
-        content hash, the tag filter, ``keep_all_tags``, and the AOI bbox.
-        Lives under the durable ``artifact_dir`` so it survives scratch
-        cleanup and is reusable across applies; falls back to the scratch
-        ``standardized_dir`` when no durable root is plumbed (legacy callers /
-        tests) — degrading to the pre-P2-C behaviour (re-parse each run)
-        rather than failing.
-        """
-        import json
-
-        key_material = json.dumps(
-            {
-                "raw_sha256": raw.content_sha256,
-                "tags_filter": params.tags_filter,
-                "keep_all_tags": params.keep_all_tags,
-                "aoi_bbox": list(params.aoi_bbox) if params.aoi_bbox else None,
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
-        std_key = hashlib.sha256(key_material.encode("utf-8")).hexdigest()
-        # Under the durable root, namespace with a ``standardized`` segment
-        # (the root also holds raw/network artifacts); the scratch
-        # ``standardized_dir`` already *is* that zone, so don't double it.
-        base = (
-            ctx.artifact_dir / "standardized"
-            if ctx.artifact_dir is not None
-            else ctx.standardized_dir
-        )
-        return base / std_key[:16]
-
     def standardize(self, ctx: LoaderContext, raw: RawAsset) -> StandardizedAsset:
         """Convert the raw PBF to a Standardized GeoParquet via
         QuackOSM. Clips to the project AOI (from upstream
@@ -605,6 +582,8 @@ class OsmLoader:
         import shapely.wkb
         from quackosm import convert_pbf_to_parquet
 
+        from ghsci.loaders import _artifact_cache as ac
+
         params = OsmLoaderParams.model_validate(ctx.params)
 
         # Resolve AOI from ``params.aoi_bbox``. The runner only
@@ -618,42 +597,41 @@ class OsmLoader:
         if params.aoi_bbox is not None:
             aoi_geom = shapely.geometry.box(*params.aoi_bbox)
 
-        # Durable, content-addressed Standardized landing. The runner
-        # re-invokes the whole fetch→standardize→to_curated chain on every
-        # apply (the ``reused`` ingestion_run flag only governs status, not
-        # the data path), so without this the PBF would be re-parsed by
-        # QuackOSM on every re-apply — the "PBF tax". Keying the landing on
-        # everything that determines the parquet's bytes (raw sha + tag
-        # filter + AOI) lets a second apply *reuse* the prior parse, exactly
-        # as ``fetch_raw`` already reuses the downloaded PBF and
-        # ``NetworkLoader`` reuses its graph artifact (P1).
-        landing = self._standardized_landing(ctx, raw, params)
-        result_path = landing / "osm.parquet"
+        # Durable, content-addressed Standardized parse (Tier-2 artifact cache).
+        # The runner re-invokes the whole fetch→standardize→to_curated chain on
+        # every apply (the ``reused`` ingestion_run flag governs status, not the
+        # data path), so without this the PBF would be re-parsed by QuackOSM on
+        # every rebuild — the "PBF tax". The cache key is everything that
+        # determines the parquet's bytes (raw sha + tag filter + keep_all_tags +
+        # AOI) so a tag/AOI change re-parses; ``get_or_build`` skips the parse on
+        # a hit (members already present). ``force_refresh`` re-parses regardless.
+        # Tier-2 namespace = the artifact KIND ("standardized"); ctx.artifact_dir
+        # is already the per-role durable dir (``…/artifacts/<project>/osm``).
+        base = ac.durable_base(ctx, "standardized", tier=2)
+        key = ac.fingerprint(
+            raw.content_sha256,
+            params.tags_filter,
+            params.keep_all_tags,
+            list(params.aoi_bbox) if params.aoi_bbox else None,
+        )
 
-        if not result_path.exists():
-            # Stage to a fresh scratch path, then atomically promote the
-            # single parquet into the content dir. The reuse check is on
-            # ``result_path``, not ``landing``, so a crash after mkdir but
-            # before rename simply re-stages next run (no half-landed dir).
-            staging = ctx.work_dir / f".std_staging_{ctx.ingestion_run_id}"
-            shutil.rmtree(staging, ignore_errors=True)
-            staging.mkdir(parents=True, exist_ok=True)
-            staged_parquet = staging / "osm.parquet"
-            try:
-                convert_pbf_to_parquet(
-                    pbf_path=raw.path,
-                    tags_filter=params.tags_filter,
-                    geometry_filter=aoi_geom,
-                    result_file_path=staged_parquet,
-                    keep_all_tags=params.keep_all_tags,
-                    verbosity_mode="silent",
-                    working_directory=ctx.work_dir / "quackosm",
-                )
-                landing.mkdir(parents=True, exist_ok=True)
-                if not result_path.exists():
-                    staged_parquet.rename(result_path)
-            finally:
-                shutil.rmtree(staging, ignore_errors=True)
+        def _parse(staging: Path) -> None:
+            convert_pbf_to_parquet(
+                pbf_path=raw.path,
+                tags_filter=params.tags_filter,
+                geometry_filter=aoi_geom,
+                result_file_path=staging / "osm.parquet",
+                keep_all_tags=params.keep_all_tags,
+                verbosity_mode="silent",
+                # QuackOSM's own scratch workspace — distinct from the durable
+                # landing the helper promotes.
+                working_directory=ctx.work_dir / "quackosm",
+            )
+
+        landing = ac.get_or_build(
+            base / key[:16], ["osm.parquet"], _parse, force=ctx.force_refresh
+        )
+        result_path = landing / "osm.parquet"
 
         # Read back the parquet briefly for metadata. We stick to
         # pyarrow rather than geopandas to keep the metadata
@@ -661,7 +639,7 @@ class OsmLoader:
         # full materialization just for a row-count.
         import pyarrow.parquet as pq
 
-        pq_meta = pq.read_metadata(result_path)
+        pq_meta = pq.read_metadata(result_path)  # type: ignore[no-untyped-call]
         record_count = pq_meta.num_rows
 
         # CRS gate (M7 slice 3 pattern). QuackOSM writes a PROJJSON
@@ -774,17 +752,20 @@ class OsmLoader:
         return CuratedWriteBatch()
 
     @classmethod
-    def _expected_source_crs(cls) -> str | None:
-        """Read ``expected_source_crs`` off the loader spec — same
+    def _expectation_field(cls, name: str, default: Any) -> Any:
+        """Read one expectation field off the loader spec — same
         channel ``LoaderRunner._evaluate_expectations`` uses, so a
         future runtime-supplied expectation propagates to BOTH
-        gates without drift. Mirrors RasterGridLoader's pattern."""
+        gates without drift. Mirrors RasterGridLoader's pattern.
+        Returns ``default`` when no spec is attached (bare class
+        in tests); wraps expectation-set construction failures in
+        ``ExpectationSuiteFailed``."""
         try:
             spec = cls.__loader_spec__  # type: ignore[attr-defined]
         except AttributeError:
-            return None
+            return default
         try:
-            return spec.expectation_set().expected_source_crs
+            return getattr(spec.expectation_set(), name)
         except Exception as exc:
             from ghsci.storage.errors import ExpectationSuiteFailed
 
@@ -794,31 +775,21 @@ class OsmLoader:
                 context={
                     "error_code": "loader_specific",
                     "loader": "OsmLoader",
-                    "site": "_expected_source_crs",
+                    "site": f"_{name}",
                 },
             ) from exc
 
     @classmethod
+    def _expected_source_crs(cls) -> str | None:
+        """Read ``expected_source_crs`` off the loader spec."""
+        crs: str | None = cls._expectation_field("expected_source_crs", None)
+        return crs
+
+    @classmethod
     def _expected_min_records(cls) -> int:
         """Read ``expected_min_records`` off the loader spec."""
-        try:
-            spec = cls.__loader_spec__  # type: ignore[attr-defined]
-        except AttributeError:
-            return 1
-        try:
-            return spec.expectation_set().expected_min_records
-        except Exception as exc:
-            from ghsci.storage.errors import ExpectationSuiteFailed
-
-            raise ExpectationSuiteFailed(
-                f"OsmLoader: failed to construct expectation set: "
-                f"{type(exc).__name__}: {exc}",
-                context={
-                    "error_code": "loader_specific",
-                    "loader": "OsmLoader",
-                    "site": "_expected_min_records",
-                },
-            ) from exc
+        min_records: int = cls._expectation_field("expected_min_records", 1)
+        return min_records
 
 
 __all__ = [

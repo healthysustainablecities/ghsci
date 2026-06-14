@@ -6,7 +6,9 @@
 	// tiles (heavy point layers render as raw circles).
 	import { browser } from '$app/environment';
 	import { VectorTileSource, FillLayer, LineLayer, CircleLayer } from 'svelte-maplibre-gl';
-	import type { LayerManifestEntry } from '$lib/api/layers';
+	import { type LayerManifestEntry } from '$lib/api/layers';
+	import { layerPaint } from './layerCatalog';
+	import { prefsStore } from '$lib/stores/preferences.svelte';
 
 	let { layer, version = null }: { layer: LayerManifestEntry; version?: string | null } = $props();
 
@@ -22,28 +24,43 @@
 				]
 			: []
 	);
+
+	// Same shared `layerPaint` builder as GeoJsonLayer (the tile bakes each
+	// feature's choropleth value in under `attribute`, so the identical derivation
+	// works for both transports). Reading the reactive store keeps it live.
+	const paint = $derived(layerPaint(layer, prefsStore.prefs));
 </script>
 
 {#if layer.tile_url_template}
-	<VectorTileSource id={`mvt-${layer.type_slug}`} {tiles} minzoom={0} maxzoom={22}>
+	<!-- promoteId promotes the tile feature's `id` property to the MapLibre feature
+		 id (per source-layer), so feature-state hover-highlight works on tile edges.
+		 Deterministic layer ids mirror GeoJsonLayer so the hover controller hit-tests
+		 the same scheme (layerCatalog.paintLayerIds). -->
+	<VectorTileSource
+		id={`mvt-${layer.type_slug}`}
+		{tiles}
+		minzoom={0}
+		maxzoom={22}
+		promoteId={{ [layer.type_slug]: 'id' }}
+	>
 		{#if layer.render_as === 'fill'}
 			<FillLayer
+				id={`${layer.type_slug}:fill`}
 				sourceLayer={layer.type_slug}
-				paint={{ 'fill-color': layer.color, 'fill-opacity': 0.25 }}
+				paint={paint.choropleth?.fill ?? paint.fill.fill}
 			/>
 			<LineLayer
+				id={`${layer.type_slug}:outline`}
 				sourceLayer={layer.type_slug}
-				paint={{ 'line-color': layer.color, 'line-width': 1 }}
+				paint={paint.choropleth?.outline ?? paint.fill.outline}
 			/>
 		{:else if layer.render_as === 'line'}
-			<LineLayer
-				sourceLayer={layer.type_slug}
-				paint={{ 'line-color': layer.color, 'line-width': 1.5 }}
-			/>
+			<LineLayer id={`${layer.type_slug}:line`} sourceLayer={layer.type_slug} paint={paint.line} />
 		{:else}
 			<CircleLayer
+				id={`${layer.type_slug}:circle`}
 				sourceLayer={layer.type_slug}
-				paint={{ 'circle-color': layer.color, 'circle-radius': 3, 'circle-opacity': 0.85 }}
+				paint={paint.circle}
 			/>
 		{/if}
 	</VectorTileSource>

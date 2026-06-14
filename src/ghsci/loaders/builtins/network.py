@@ -13,10 +13,22 @@ v2 sources the OSM bytes from OsmLoader's already-fetched Raw
 PBF — ``upstreams["osm"].raw_asset.path`` — and reads the
 pedestrian network out via ``pyrosm`` (offline PBF reader; no
 Overpass dependency). The returned nodes + edges
-``GeoDataFrame``\\s feed ``osmnx.graph_from_gdfs`` so the rest of
-the OSMnx pipeline (``project_graph``, ``consolidate_intersections``,
-``compose`` for multi-polygon AOIs, weakly-connected-component
-pruning) stays unchanged from legacy.
+``GeoDataFrame``\\s feed ``osmnx.graph_from_gdfs`` and the standard
+OSMnx routable-network pipeline (``simplify_graph``,
+weakly-connected-component pruning, ``project_graph``).
+
+**Routing graph = the simplified graph.** This is the
+industry-standard routable representation (OSMnx/Boeing, Pandana,
+and engines like OTP/Valhalla/r5): intersection nodes joined by
+polyline edges, largest connected component retained. We do **not**
+run ``osmnx.consolidate_intersections(rebuild_graph=True)`` to mint
+the routing graph — that is an *analysis* convenience for
+intersection-density statistics, and rebuilding the graph from it
+collapses dense clusters into super-nodes with straight radial
+connectors (the "starburst" artifact). The intersection-density
+metric that wants consolidation is computed **non-destructively**
+by the accessibility density indicator (``intersection_count_tolerance_m``,
+``rebuild_graph=False``), so the routing graph stays clean.
 
 **Output**: two **GeoArrow-encoded GeoParquet** files —
 ``nodes.parquet`` (osmid, x, y, Point) and ``edges.parquet``
@@ -25,8 +37,8 @@ pruning) stays unchanged from legacy.
 feature in ``CuratedWriteBatch``. The sentinel's ``attributes_json``
 carries ``nodes_path``/``edges_path``/``artifact_sha256`` + summary
 stats (``n_nodes``, ``n_edges``, ``target_crs``,
-``intersection_tolerance_m``, ``connection_threshold``,
-``profile``, ``retain_all``, ``apply_osmnx_simplify``) so
+``connection_threshold``, ``profile``, ``retain_all``,
+``apply_osmnx_simplify``) so
 downstream accessibility indicators can locate + rebuild the graph
 + audit how it was built without re-running NetworkLoader. The
 sentinel feature is the architectural anchor: lifecycle (current /
@@ -37,10 +49,10 @@ retire-and-replace cleanly.
 the prior pickled NetworkX blob). Rationale: portable, version-safe
 (pickle breaks across NetworkX/Python versions), DuckDB/QGIS-
 inspectable, and GeoArrow-encodable (homogeneous geom per file →
-zero-copy to lonboard/deck.gl). AccessibilityLoader rebuilds the
+zero-copy to lonboard/deck.gl). The accessibility indicators rebuild the
 in-memory osmnx graph via ``graph_from_gdfs`` on load, so routing
-and the legacy ``consolidate_intersections`` density path are
-byte-for-byte equivalent (parity-gated).
+and the intersection-density count path operate on the same
+on-disk graph.
 
 **No PostGIS / pgRouting**: per the plan's "single-tenant
 single-machine v1" posture (``16_SECURITY_AND_DEPLOYMENT.md``).
@@ -62,10 +74,12 @@ Steps run only if their gate is enabled:
   3. **Build NetworkX graph** (``ox.graph_from_gdfs``). Always
      runs.
   4. **Simplify** (``ox.simplify_graph``) — gated on
-     ``apply_osmnx_simplify`` (default ``False``). Collapses
+     ``apply_osmnx_simplify`` (default ``True``). Collapses
      degree-2 chain nodes (shape vertices along straight street
-     segments) into edge geometry. Use for legacy-equivalent
-     graphs and topology-only indicators.
+     segments) into edge geometry, leaving true intersection
+     nodes joined by polyline edges. This is the standard
+     routable representation; leave ``True`` unless an indicator
+     specifically needs raw shape-vertex topology.
   5. **Largest-component prune** — gated on ``retain_all=False``
      (default). Drop everything except the largest weakly-
      connected component.
@@ -73,32 +87,12 @@ Steps run only if their gate is enabled:
      ``connection_threshold`` (default ``None``). Drop components
      smaller than the threshold.
   7. **Project to metric CRS** (``ox.project_graph``). Always
-     runs (consolidate + length-based metrics need metres).
-  8. **Consolidate intersections** (``ox.consolidate_intersections``)
-     — gated on ``intersection_tolerance_m`` (default ``10.0``;
-     set ``None`` to skip). Merge nodes within the tolerance.
+     runs (length-based metrics need metres).
 
-This composition lets a project define one NetworkLoader source
-for legacy-parity slugs (e.g., ``apply_osmnx_simplify=True``,
-``intersection_tolerance_m=None``) and another for modern slugs
-(e.g., ``apply_osmnx_simplify=False``, ``intersection_tolerance_m=12``)
-in the same ``ProjectConfig``. Both run on the same input PBF;
-each indicator binds to whichever source matches its
-expectations.
-
-**Configuration recipes** (M10.6.4 measured on Las Palmas; legacy
-target = 14,617 nodes / 20,739 edges):
-
-| Recipe | Knobs | Result |
-|---|---|---|
-| Modern (current default) | ``apply_osmnx_simplify=False``, ``intersection_tolerance_m=12`` | 15,965 / 19,954 (Δ +9.2% / -3.8%) |
-| Legacy-leaning A | ``apply_osmnx_simplify=True``, ``intersection_tolerance_m=None`` | 13,418 / 18,706 (Δ -8.2% / -9.8%) |
-| Topology-only | ``apply_osmnx_simplify=True``, ``intersection_tolerance_m=10`` | 9,781 / 14,689 (overshoots) |
-
-None hit sub-1% from a single PBF read alone — the residual gap
-is a pyrosm-vs-osmium *reader* difference (pyrosm includes nodes
-osmium discards). Closing it would require a second reader
-behind a future ``pbf_reader`` knob; deferred.
+The intersection-density indicator does its own non-destructive
+intersection count
+(``intersection_count_tolerance_m``, ``rebuild_graph=False``); the
+routing graph is never rebuilt by consolidation here.
 
 **Reader alternatives evaluated (M10.6.4)**:
 
@@ -129,7 +123,7 @@ from uuid import UUID
 
 import shapely.geometry
 import shapely.wkb
-from pydantic import BaseModel, ConfigDict, PositiveFloat, PositiveInt
+from pydantic import BaseModel, ConfigDict, PositiveInt
 
 from ghsci.loaders._fingerprint import stream_file_into
 from ghsci.loaders.builtins import _upstreams
@@ -150,6 +144,12 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 # threadpool / pytest-xdist) can't observe or corrupt a transiently-patched
 # highway-exclude filter. See ``NetworkLoader._read_pbf_to_gdfs``.
 _PYROSM_CONF_LOCK = threading.Lock()
+
+# ``osmnx.settings.overpass_settings`` is equally process-global; serialize the
+# mutate → query → restore sequence in ``_read_overpass_to_graph`` so a
+# concurrent date-pinned Overpass read can't bleed its ``[date:"..."]`` pin
+# into (or have its restore clobbered by) another run's query.
+_OVERPASS_SETTINGS_LOCK = threading.Lock()
 
 
 class NetworkLoaderParams(BaseModel):
@@ -175,24 +175,24 @@ class NetworkLoaderParams(BaseModel):
     overpass filter) come from ``network_profiles.NETWORK_PROFILES``, so no
     mode-specific constant is hardcoded in this loader."""
 
-    pbf_reader: Literal["pyrosm", "overpass"] = "pyrosm"
+    pbf_reader: Literal["overpass", "pyrosm"] = "overpass"
     """PBF reader implementation.
 
-    ``"pyrosm"`` (default): offline, reproducible — reads the OSM
-    bytes from OsmLoader's already-fetched PBF via the ``pyrosm``
-    library. Standard v2 behavior; airgapped-deploy compatible.
-
-    ``"overpass"`` (legacy GHSCI v0 reproducibility mode): online —
+    ``"overpass"`` (default): online —
     queries the Overpass API via ``osmnx.graph_from_polygon`` with
-    the project region polygon and a custom highway filter. This
-    reproduces legacy ``_03_create_network_resources.py`` exactly,
-    including the data-snapshot subtleties (Overpass may filter or
-    deduplicate differently than what's encoded in the local PBF).
-    Use this when bit-exact parity with a published Boeing & Higgs
-    2022 / Liu et al. 2022 reference matters.
+    the project region polygon and a custom highway filter. This is
+    the direct OSMnx path and reproduces legacy
+    ``_03_create_network_resources.py`` behavior, including the
+    data-snapshot subtleties (Overpass may filter or deduplicate
+    differently than what's encoded in the local PBF).
 
     Requires internet connectivity at apply time. Combine with
-    ``overpass_date`` to pin a historical snapshot."""
+    ``overpass_date`` to pin a historical snapshot.
+
+    ``"pyrosm"``: offline, reproducible — reads the OSM bytes from
+    OsmLoader's already-fetched PBF via the ``pyrosm`` library. This
+    remains useful for airgapped deploys, but it is not
+    graph-identical to OSMnx/Overpass for the same AOI."""
 
     overpass_date: str | None = None
     """ISO-8601 timestamp (``YYYY-MM-DDTHH:MM:SSZ``) or just date
@@ -202,6 +202,17 @@ class NetworkLoaderParams(BaseModel):
     [date:"<value>"]'`` per legacy ``_03_create_network_resources.py``.
 
     Only meaningful when ``pbf_reader="overpass"``. Ignored otherwise.
+
+    **Stale-cache hazard when left ``None``.** With
+    ``pbf_reader="overpass"`` the loader has no ``source_fingerprint``
+    (there are no local source bytes to hash, and fingerprinting must not
+    hit the network), so the runner's idempotency key is built from params
+    + upstream ids alone. A dateless Overpass config therefore yields the
+    SAME key on every apply: the first apply's graph is pinned, and a
+    re-apply months later silently reuses it instead of re-querying
+    current Overpass. Set ``overpass_date`` explicitly (changing it
+    changes the key, forcing a rebuild) — or use ``pbf_reader="pyrosm"``,
+    whose PBF bytes are fingerprinted — for reproducibility and refresh.
     """
 
     overpass_filter_override: str | None = None
@@ -231,14 +242,6 @@ class NetworkLoaderParams(BaseModel):
     isolates that may snap origin/destination samples to broken
     networks)."""
 
-    intersection_tolerance_m: PositiveFloat | None = 10.0
-    """Pass to ``osmnx.consolidate_intersections``: merge nodes
-    within ``tolerance_m`` of each other (legacy default 10 m;
-    typical urban range 5–20 m). Set ``None`` to skip
-    consolidation entirely (raw OSMnx graph is preserved).
-    Consolidation runs AFTER projection so the tolerance is
-    metric, not degrees."""
-
     connection_threshold: PositiveInt | None = None
     """When set, drop weakly-connected components whose node count
     falls below the threshold. ``None`` (default) keeps every
@@ -247,52 +250,29 @@ class NetworkLoaderParams(BaseModel):
     simplification — a future v1.x can add edge-length-based
     pruning if needed."""
 
-    target_crs: str
-    """Metric CRS for ``project_graph`` — set by the resolver from the
-    project's ``metric_crs`` (no baked-in default). Must be metric:
-    ``consolidate_intersections`` + edge-length-based indicators all assume
-    metres. Legacy parity = set the project ``metric_crs`` to ``EPSG:3857``."""
+    target_crs: str | None = None
+    """Metric CRS for ``project_graph``. When unset, the loader auto-picks a
+    local UTM CRS from the resolved region centroid. Must be metric:
+    edge-length-based indicators assume metres."""
 
-    apply_osmnx_simplify: bool = False
-    """If ``True``, run ``osmnx.simplify_graph`` after
-    ``graph_from_gdfs`` and before ``consolidate_intersections`` /
-    ``project_graph``. Collapses degree-2 chain nodes (shape
-    vertices along straight street segments) into edge geometry.
+    apply_osmnx_simplify: bool = True
+    """Run ``osmnx.simplify_graph`` after ``graph_from_gdfs`` and
+    before ``project_graph``. Collapses degree-2 chain nodes (shape
+    vertices along straight street segments) into edge geometry,
+    leaving true intersection nodes joined by polyline edges.
 
-    Composable with every other graph-construction knob on this
-    model (``intersection_tolerance_m``, ``retain_all``,
-    ``connection_threshold``, ``target_crs``) — boolean rather
-    than enum so future tunables can be combined freely.
+    ``True`` (default) is the standard routable representation used
+    across OSMnx/Pandana and routing engines (OTP/Valhalla/r5):
+    routing happens between intersections, with each logical street
+    a single edge — so "intersections per km" and edge-length
+    metrics behave correctly. Without simplification, intersection
+    density over-reports badly (every shape vertex counts as a
+    node).
 
-    When to enable:
-
-    - **Reproducing legacy v0 numbers**: legacy's osmium → osmnx
-      pipeline simplified by default. Combine with
-      ``intersection_tolerance_m`` matching the legacy YAML
-      (typically 10–12 m). M10.6.4 measured impact on Las Palmas:
-      pyrosm (no simplify) yields 15,965 nodes / 19,954 edges;
-      pyrosm + osmnx_simplify yields fewer of both — see the
-      parity tests for the current numbers and the parity plan
-      for tuning notes.
-
-    - **Edge-length-based metrics that need topology-only edges**:
-      walkability / route-density indicators that count
-      "intersections per km" want each *logical* street to be a
-      single edge, not N micro-segments at every shape vertex.
-
-    When to leave ``False`` (default):
-
-    - **Preserving raw OSM topology** for indicators that operate
-      on shape-vertex geometry (e.g. visual map rendering,
-      route-fidelity simulations).
-    - **Modern v2 indicators** that have been calibrated against
-      the un-simplified pyrosm graph.
-
-    The choice is per-loader-run, not global; a project can run
-    one NetworkLoader configuration for legacy slugs and another
-    for modern slugs by parameterizing two separate sources in
-    its ``ProjectConfig``.
-    """
+    Set ``False`` only for the rare indicator that genuinely needs
+    raw shape-vertex topology. The choice is per-loader-run, so a
+    project can parameterize two separate NetworkLoader sources in
+    its ``ProjectConfig`` if it needs both."""
 
 
 class NetworkExpectations(ExpectationSet):
@@ -329,17 +309,19 @@ class NetworkLoader:
         params = NetworkLoaderParams.model_validate(ctx.params)
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
 
-        osm_result: LoaderRunResult = upstreams["osm"]
-        pbf_path = _upstreams.require_osm_asset(
-            osm_result, kind="raw", loader_name="NetworkLoader"
-        )
-        if not pbf_path.exists():
-            raise FileNotFoundError(
-                f"NetworkLoader: upstream OSM raw PBF {pbf_path!s} not "
-                "found on disk. Either the Raw zone was cleaned between "
-                "loaders (don't do that) or the apply pipeline is "
-                "skipping the OsmLoader fetch_raw step (file a bug)."
+        pbf_path: Path | None = None
+        if params.pbf_reader == "pyrosm":
+            osm_result: LoaderRunResult = upstreams["osm"]
+            pbf_path = _upstreams.require_osm_asset(
+                osm_result, kind="raw", loader_name="NetworkLoader"
             )
+            if not pbf_path.exists():
+                raise FileNotFoundError(
+                    f"NetworkLoader: upstream OSM raw PBF {pbf_path!s} not "
+                    "found on disk. Either the Raw zone was cleaned between "
+                    "loaders (don't do that) or the apply pipeline is "
+                    "skipping the OsmLoader fetch_raw step (file a bug)."
+                )
 
         region_result: LoaderRunResult = upstreams["region"]
         # The edge-effect-mitigation buffer (legacy ``study_buffer``) is applied
@@ -350,43 +332,107 @@ class NetworkLoader:
         region_polygon = _upstreams.region_polygon(
             region_result, params.region_record_ref, loader_name="NetworkLoader"
         )
+        from ghsci.roi._geometry import _auto_utm_crs, assert_crs_covers
 
-        graph = self._build_graph(
-            pbf_path=pbf_path,
-            region_polygon=region_polygon,
-            params=params,
-        )
+        if params.target_crs is None:
+            target_crs = _auto_utm_crs(region_polygon)
+        else:
+            # An explicitly-configured metric_crs that doesn't cover the AOI (e.g. a
+            # region-specific CRS carried over to a far-away region) projects the
+            # network to infinite coordinates — reject with the correct local UTM.
+            target_crs = params.target_crs
+            assert_crs_covers(target_crs, region_polygon)
 
-        n_nodes = graph.number_of_nodes()
-        n_edges = graph.number_of_edges()
-        # Validate FIRST — empty / near-empty graphs are almost always
-        # a misconfig (wrong AOI, wrong profile, PBF doesn't cover
-        # the region) and we must fail the run BEFORE any artifact
-        # lands on disk. Codex slice-4 review #1: the prior order
-        # (write-then-validate) could leave a useless pickle in
-        # ``work_dir`` even on rejection, and a downstream sentinel
-        # that survived would point at potentially-corrupt bytes.
-        if n_nodes < 1 or n_edges < 1:
-            from ghsci.storage.errors import ExpectationSuiteFailed
+        # Tier-2 **input-addressed** artifact cache. Key off the runner's
+        # per-loader input fingerprint (params + upstream OSM/region identity),
+        # so a rebuild with unchanged inputs SKIPS the expensive pyrosm/osmnx
+        # graph build *entirely* — the old cache content-addressed the OUTPUT
+        # bytes, so it could only skip the parquet write, never the build. Any
+        # network param (profile, simplify, prune, filters, target_crs) or
+        # upstream change → a new fingerprint → a rebuild. ``force_refresh``
+        # rebuilds regardless (and, for pbf_reader="overpass", re-queries to pull
+        # the latest snapshot). Falls back to a local fingerprint when the
+        # context carries none (a caller that bypassed the runner).
+        import json
 
-            raise ExpectationSuiteFailed(
-                f"NetworkLoader: built graph has {n_nodes} nodes and "
-                f"{n_edges} edges — at least one of each is required. "
-                "Check params.profile matches your PBF's tagging "
-                "and params.region_record_ref points at the right AOI.",
-                context={
-                    "error_code": "value_out_of_range",
-                    "n_nodes": n_nodes,
-                    "n_edges": n_edges,
-                    "ingestion_run_id": str(ctx.ingestion_run_id),
-                },
+        from ghsci.loaders import _artifact_cache as ac
+        from ghsci.loaders.builtins._network_io import write_network_parquet
+        from ghsci.storage.errors import ExpectationSuiteFailed
+
+        if ctx.artifact_dir is None:
+            raise ValueError(
+                "NetworkLoader: ctx.artifact_dir is None. The network "
+                "GeoParquet artifacts must land in a durable per-project "
+                "directory outside the per-run scratch tree (which operators "
+                "may clean by TTL). Configure the runner with "
+                "`artifact_dir=<deployment.storage.data_dir>/artifacts/"
+                "<project_id>` (or analogous) before applying this loader."
+            )
+        # Validation floors from the spec's ``NetworkExpectations`` (defaults
+        # 1/1), enforced inside the build BEFORE any artifact lands on disk — so
+        # a misconfigured empty graph fails the run and never caches.
+        expectations = self._expectations()
+        min_nodes = expectations.expected_min_nodes
+        min_edges = expectations.expected_min_edges
+
+        def _build(staging: Path) -> None:
+            graph = self._build_graph(
+                pbf_path=pbf_path,
+                region_polygon=region_polygon,
+                params=params,
+                target_crs=target_crs,
+            )
+            built_nodes = graph.number_of_nodes()
+            built_edges = graph.number_of_edges()
+            if built_nodes < min_nodes or built_edges < min_edges:
+                raise ExpectationSuiteFailed(
+                    f"NetworkLoader: built graph has {built_nodes} nodes and "
+                    f"{built_edges} edges — at least {min_nodes} node(s) and "
+                    f"{min_edges} edge(s) are required. "
+                    "Check params.profile matches your PBF's tagging "
+                    "and params.region_record_ref points at the right AOI.",
+                    context={
+                        "error_code": "value_out_of_range",
+                        "n_nodes": built_nodes,
+                        "n_edges": built_edges,
+                        "expected_min_nodes": min_nodes,
+                        "expected_min_edges": min_edges,
+                        "ingestion_run_id": str(ctx.ingestion_run_id),
+                    },
+                )
+            stage_nodes = staging / "nodes.parquet"
+            stage_edges = staging / "edges.parquet"
+            write_network_parquet(graph, stage_nodes, stage_edges)
+            digest = hashlib.sha256()
+            for part in (stage_nodes, stage_edges):
+                stream_file_into(digest, part)
+            # ``meta.json`` lets a cache HIT emit the sentinel (counts + artifact
+            # sha) without rebuilding the graph.
+            (staging / "meta.json").write_text(
+                json.dumps(
+                    {
+                        "n_nodes": built_nodes,
+                        "n_edges": built_edges,
+                        "artifact_sha256": digest.hexdigest(),
+                    }
+                )
             )
 
-        # Persist nodes+edges as content-addressed GeoArrow GeoParquet under the
-        # durable ``ctx.artifact_dir`` (distinct from the TTL-cleaned scratch
-        # tree). Same content → same dir (no churn / no overwrite of a file a
-        # retired sentinel references); different content → a distinct dir.
-        nodes_path, edges_path, content_sha256 = self._persist_network(graph, ctx)
+        key = ctx.input_fingerprint or ac.fingerprint(
+            ctx.params, shapely.wkb.dumps(region_polygon).hex(), target_crs
+        )
+        landing = ac.get_or_build(
+            ctx.artifact_dir / "graph" / key[:16],
+            ["nodes.parquet", "edges.parquet", "meta.json"],
+            _build,
+            force=ctx.force_refresh,
+        )
+        meta = json.loads((landing / "meta.json").read_text())
+        n_nodes = int(meta["n_nodes"])
+        n_edges = int(meta["n_edges"])
+        content_sha256 = str(meta["artifact_sha256"])
+        nodes_path = landing / "nodes.parquet"
+        edges_path = landing / "edges.parquet"
 
         # The sentinel carries the AOI polygon as its geometry — the
         # network IS scoped to that polygon, so the natural
@@ -411,10 +457,9 @@ class NetworkLoader:
                 "artifact_sha256": content_sha256,
                 "n_nodes": n_nodes,
                 "n_edges": n_edges,
-                "target_crs": params.target_crs,
+                "target_crs": target_crs,
                 "profile": params.profile,
                 "retain_all": params.retain_all,
-                "intersection_tolerance_m": params.intersection_tolerance_m,
                 "connection_threshold": params.connection_threshold,
                 "apply_osmnx_simplify": params.apply_osmnx_simplify,
             },
@@ -422,91 +467,34 @@ class NetworkLoader:
         )
         return CuratedWriteBatch(features=[feature])
 
-    def _persist_network(
-        self, graph: Any, ctx: LoaderContext
-    ) -> tuple[Path, Path, str]:
-        """Persist ``graph`` as two **GeoArrow-encoded GeoParquet** files —
-        ``nodes.parquet`` (osmid, x, y, Point geometry) and ``edges.parquet``
-        (u, v, key, length, LineString geometry) — under a content-addressed
-        durable directory ``ctx.artifact_dir / <sha[:8]> /``.
-
-        Returns ``(nodes_path, edges_path, content_sha256_hex)``. This replaces
-        the prior opaque pickled-NetworkX artifact: GeoParquet is portable,
-        DuckDB/QGIS-inspectable, version-safe, and (homogeneous geom per file)
-        GeoArrow-encodable — feeding lonboard/deck.gl zero-copy. AccessibilityLoader
-        rebuilds the in-memory osmnx graph via ``graph_from_gdfs`` on load, so
-        routing AND the legacy ``consolidate_intersections`` density path are
-        byte-for-byte equivalent (parity-gated).
-
-        Same content → same landing dir (idempotent re-apply, no overwrite of a
-        file a retired sentinel still references); different content → a distinct
-        dir. ``ctx.artifact_dir`` is the deployment-level durable root (distinct
-        from the TTL-cleaned scratch tree); ``None`` is a deployment misconfig for
-        any apply including NetworkLoader.
-        """
-        from ghsci.loaders.builtins._network_io import write_network_parquet
-
-        if ctx.artifact_dir is None:
-            raise ValueError(
-                "NetworkLoader: ctx.artifact_dir is None. The network "
-                "GeoParquet artifacts must land in a durable per-project "
-                "directory outside the per-run scratch tree (which operators "
-                "may clean by TTL). Configure the runner with "
-                "`artifact_dir=<deployment.storage.data_dir>/artifacts/"
-                "<project_id>` (or analogous) before applying this loader."
-            )
-        ctx.work_dir.mkdir(parents=True, exist_ok=True)
-        ctx.artifact_dir.mkdir(parents=True, exist_ok=True)
-
-        # Stage in work_dir, hash both files' bytes, promote atomically.
-        staging = ctx.work_dir / f".staging_network_{ctx.ingestion_run_id}"
-        staging.mkdir(parents=True, exist_ok=True)
-        stage_nodes = staging / "nodes.parquet"
-        stage_edges = staging / "edges.parquet"
-        try:
-            write_network_parquet(graph, stage_nodes, stage_edges)
-            digest = hashlib.sha256()
-            for part in (stage_nodes, stage_edges):
-                stream_file_into(digest, part)
-            content_sha256 = digest.hexdigest()
-
-            import shutil
-
-            landing_dir = ctx.artifact_dir / content_sha256[:8]
-            nodes_path = landing_dir / "nodes.parquet"
-            edges_path = landing_dir / "edges.parquet"
-            if nodes_path.exists() and edges_path.exists():
-                # Both already durable (idempotent re-apply) — drop staging.
-                shutil.rmtree(staging, ignore_errors=True)
-            else:
-                # Either nothing landed yet, or a prior promote left a partial
-                # (one of two files) — e.g. a crash between the two renames.
-                # Two-file promotion can't be a single atomic syscall, so clear
-                # any partial first, then promote both, so a retired sentinel
-                # never ends up pointing at a half-written pair.
-                landing_dir.mkdir(parents=True, exist_ok=True)
-                nodes_path.unlink(missing_ok=True)
-                edges_path.unlink(missing_ok=True)
-                stage_nodes.rename(nodes_path)
-                stage_edges.rename(edges_path)
-                shutil.rmtree(staging, ignore_errors=True)
-            return nodes_path, edges_path, content_sha256
-        except Exception:
-            import shutil
-
-            shutil.rmtree(staging, ignore_errors=True)
-            raise
+    @classmethod
+    def _expectations(cls) -> NetworkExpectations:
+        """The node/edge floors for the pre-persist graph gate, read off the
+        loader spec's ``expectation_set`` — the same channel
+        ``LoaderRunner._evaluate_expectations`` uses — so a subclass that
+        re-decorates with a stricter ``NetworkExpectations`` actually gates
+        the build (mirrors OsmLoader's ``_expected_min_records`` pattern).
+        Falls back to the defaults (1 node / 1 edge) when the class is
+        undecorated or carries a non-network expectation set."""
+        spec = getattr(cls, "__loader_spec__", None)
+        expectation_set = getattr(spec, "expectation_set", None)
+        if expectation_set is not None:
+            expectations = expectation_set()
+            if isinstance(expectations, NetworkExpectations):
+                return expectations
+        return NetworkExpectations()
 
     def _build_graph(
         self,
         *,
-        pbf_path: Path,
+        pbf_path: Path | None,
         region_polygon: Any,
         params: NetworkLoaderParams,
+        target_crs: str,
     ) -> Any:
         """Read the pedestrian network from ``pbf_path`` clipped to
         ``region_polygon``; build a routable OSMnx graph; apply the
-        configured prune/consolidate/project pipeline; return the
+        configured simplify/prune/project pipeline; return the
         graph.
 
         Multi-polygon handling: legacy v0 iterated each component
@@ -519,7 +507,7 @@ class NetworkLoader:
         Test seam: subclasses / monkeypatching can replace
         ``self._read_pbf_to_gdfs`` (returns ``(nodes_gdf, edges_gdf)``
         for a given PBF path + bounding polygon) without rebuilding
-        the consolidate/prune/project pipeline."""
+        the simplify/prune/project pipeline."""
         import networkx as nx
         import osmnx as ox
 
@@ -544,6 +532,8 @@ class NetworkLoader:
                 overpass_date=params.overpass_date,
             )
         else:
+            if pbf_path is None:
+                raise ValueError("NetworkLoader: pbf_path is required for pyrosm mode.")
             nodes_gdf, edges_gdf = self._read_pbf_to_gdfs(
                 pbf_path=pbf_path,
                 region_polygon=region_polygon,
@@ -556,7 +546,7 @@ class NetworkLoader:
             graph = ox.graph_from_gdfs(nodes_gdf, edges_gdf)
 
         # Short-circuit on empty input — neither the prune nor the
-        # consolidate pathways are well-defined on an empty graph
+        # simplify pathways are well-defined on an empty graph
         # (``max()`` over no components raises). The empty-graph
         # gate at the end of ``derive`` will raise
         # ``ExpectationSuiteFailed`` with a structured error_code,
@@ -567,11 +557,16 @@ class NetworkLoader:
 
         if params.apply_osmnx_simplify:
             # Collapse degree-2 chain nodes (shape vertices along
-            # straight street segments) into edge geometry, mirroring
-            # the legacy v0 osmium → osmnx pipeline. Raw pyrosm
-            # output carries every non-orphan node; simplified
-            # graphs only carry true intersection nodes.
+            # straight street segments) into edge geometry. Raw pyrosm
+            # output carries every non-orphan node; simplified graphs
+            # only carry true intersection nodes.
             graph = ox.simplify_graph(graph)
+            # simplify can collapse a pathologically tiny graph to
+            # nothing; re-check before the prune/project steps (``max()``
+            # over components would raise). derive's empty-graph gate then
+            # surfaces the structured "no pedestrian streets" error.
+            if graph.number_of_nodes() == 0:
+                return graph
 
         if not params.retain_all:
             # Keep only the largest weakly-connected component.
@@ -589,49 +584,26 @@ class NetworkLoader:
                     kept_nodes.update(component)
             graph = graph.subgraph(kept_nodes).copy()
 
-        # Project to metric CRS BEFORE consolidation — the
-        # tolerance is in metres, so it'd be incorrect to
-        # consolidate first (degree-units would warp non-uniformly
-        # by latitude).
+        # Project to metric CRS (length-based metrics need metres).
         source_crs_for_edge_geoms = str(graph.graph.get("crs") or "EPSG:4326")
-        graph = ox.project_graph(graph, to_crs=params.target_crs)
-        # osmnx.project_graph reprojects node x/y but does NOT touch
-        # pre-existing edge ``geometry`` LineStrings carried over from
-        # pyrosm's get_network(). With consolidate_intersections ON
-        # (rebuild_graph=True), this was masked because consolidate
-        # rebuilt edge geometries from projected node positions.
-        # With consolidate OFF (legacy-parity mode), the original
-        # 4326-degree LineStrings persist alongside 3857-metre node
-        # coords — and SamplePointLoader's edge-walk emits sample
-        # points in degree-space that no projected grid cell covers,
-        # producing 0 containment relationships. Reproject edge
-        # geometries explicitly to match the node CRS.
+        graph = ox.project_graph(graph, to_crs=target_crs)
+        # Non-finite geometry from a projection overflow (a metric_crs that doesn't
+        # cover the AOI — rejected pre-build by assert_crs_covers — or the
+        # edge-reprojection heuristic below misjudging) is caught definitively on the
+        # persisted nodes+edges by write_network_parquet's _assert_finite_geometry.
+        # osmnx.project_graph reprojects node x/y but its handling of
+        # pre-existing edge ``geometry`` LineStrings (carried over from
+        # pyrosm's get_network() when simplify is off) is code-path
+        # dependent. If those stay in 4326-degree coords alongside the
+        # projected metre node coords, SamplePointLoader's edge-walk emits
+        # sample points in degree-space that no projected grid cell covers,
+        # producing 0 containment relationships. Reproject edge geometries
+        # explicitly to match the node CRS (no-ops when osmnx already did).
         self._reproject_edge_geoms(
             graph,
             src_crs=source_crs_for_edge_geoms,
-            dst_crs=params.target_crs,
+            dst_crs=target_crs,
         )
-
-        if params.intersection_tolerance_m is not None:
-            graph = ox.consolidate_intersections(
-                graph,
-                tolerance=params.intersection_tolerance_m,
-                rebuild_graph=True,
-                dead_ends=False,
-            )
-            # Repair corrupted edge geometries from consolidate_intersections.
-            # On Las Palmas (intersection_tolerance_m=12), osmnx rebuilds
-            # edges between merged super-nodes by concatenating LineStrings
-            # that traverse old (pre-merge) node positions. The resulting
-            # geometry can detour wildly, with geom.length 100x+ the
-            # straight-line distance between the new endpoints — observed
-            # ratio 71% of Las Palmas edges, with 12,470 edges reporting
-            # >100 km for sub-100 m straight-line distances. SamplePointLoader
-            # then walks geom.length at 30 m intervals and OOMs trying to
-            # emit billions of sample points; AccessibilityLoader's Dijkstra
-            # weights become meaningless too. Replace corrupted geometries
-            # with straight lines + recompute length from endpoints.
-            graph = self._repair_consolidated_edges(graph)
         return graph
 
     @staticmethod
@@ -655,29 +627,21 @@ class NetworkLoader:
           ``EPSG:3857`` finite-bounds rectangle → ``geom.bounds ==
           (inf, inf, inf, inf)``).
 
-        Heuristic: check the first edge's first coordinate. If
-        ``abs(x) > 180 or abs(y) > 90``, geometry is already projected
-        (not lat/lon) and we skip — osmnx already handled it.
-        Otherwise reproject every edge.
+        Per-edge detection (NOT a single global sample): ``project_graph`` can leave
+        edges in a MIXED state — some rebuilt in ``dst_crs`` from the projected nodes,
+        some left in ``src_crs`` — so we decide edge-by-edge from each geometry's own
+        first coordinate. A single global sample misjudges a mixed graph and
+        double-projects the already-projected edges (metres treated as degrees →
+        coordinates outside the CRS domain → ``inf`` — the disconnected-network bug).
+        A geographic (``src_crs``) coordinate is always ``|lon| <= 180`` and
+        ``|lat| <= 90``; a projected one is not — so reproject ONLY the still-geographic
+        edges and leave the rest untouched.
         """
         import shapely.ops
         from pyproj import Transformer
 
         if src_crs == dst_crs:
             return
-        sample_edge = next(iter(graph.edges(data=True)), None)
-        if sample_edge is None:
-            return
-        sample_geom = sample_edge[2].get("geometry")
-        if sample_geom is not None:
-            try:
-                x0, y0 = next(iter(sample_geom.coords))
-                if abs(x0) > 180 or abs(y0) > 90:
-                    # Already in a projected CRS — osmnx.project_graph
-                    # handled it (typical when simplify_graph ran first).
-                    return
-            except (AttributeError, StopIteration, TypeError):
-                pass
         transformer = Transformer.from_crs(src_crs, dst_crs, always_xy=True)
         project = transformer.transform
 
@@ -688,56 +652,12 @@ class NetworkLoader:
             geom = data.get("geometry")
             if geom is None:
                 continue
-            data["geometry"] = shapely.ops.transform(_xform, geom)
-
-    @staticmethod
-    def _repair_consolidated_edges(graph: Any) -> Any:
-        """Detect + replace edges whose post-consolidate geometry has a
-        ``geom.length`` wildly larger than the straight-line distance
-        between endpoints. Replaces geometry with a 2-point LineString
-        and recomputes ``length`` from endpoint Euclidean distance in
-        the projected metric CRS.
-
-        Tolerance: geom.length / endpoint_d > 5 OR endpoint_d == 0 with
-        geom.length > 100 m. Real urban edges with intermediate
-        curvature rarely exceed 2x the straight-line distance; 5x is a
-        very permissive cap that still catches the consolidate-bug
-        signature (typically 100x-100000x)."""
-        import math
-
-        import shapely.geometry
-
-        edges_to_repair: list[tuple[Any, Any, Any]] = []
-        for u, v, k, data in graph.edges(keys=True, data=True):
-            geom = data.get("geometry")
-            if geom is None:
-                continue
             try:
-                u_data = graph.nodes[u]
-                v_data = graph.nodes[v]
-                endpoint_d = math.hypot(
-                    u_data["x"] - v_data["x"],
-                    u_data["y"] - v_data["y"],
-                )
-            except (KeyError, TypeError):
+                x0, y0 = next(iter(geom.coords))
+            except (AttributeError, StopIteration, TypeError):
                 continue
-            geom_len = float(geom.length)
-            if endpoint_d > 0:
-                if geom_len > endpoint_d * 5.0:
-                    edges_to_repair.append((u, v, k))
-            elif geom_len > 100.0:
-                # Self-loop (u == v in space) with absurd geom length
-                edges_to_repair.append((u, v, k))
-
-        for u, v, k in edges_to_repair:
-            u_data = graph.nodes[u]
-            v_data = graph.nodes[v]
-            new_geom = shapely.geometry.LineString(
-                [(u_data["x"], u_data["y"]), (v_data["x"], v_data["y"])]
-            )
-            graph.edges[u, v, k]["geometry"] = new_geom
-            graph.edges[u, v, k]["length"] = float(new_geom.length)
-        return graph
+            if abs(x0) <= 180 and abs(y0) <= 90:
+                data["geometry"] = shapely.ops.transform(_xform, geom)
 
     @staticmethod
     def _prepare_for_osmnx(nodes_gdf: Any, edges_gdf: Any) -> tuple[Any, Any]:
@@ -749,17 +669,18 @@ class NetworkLoader:
             nodes_gdf = nodes_gdf.assign(x=nodes_gdf["lon"], y=nodes_gdf["lat"])
         if nodes_gdf.index.name != "osmid":
             nodes_gdf = nodes_gdf.rename(columns={"id": "osmid"}).set_index("osmid")
-        if "key" not in edges_gdf.columns and list(edges_gdf.index.names) != [
-            "u",
-            "v",
-            "key",
-        ]:
-            edges_gdf = edges_gdf.assign(key=0)
         if list(edges_gdf.index.names) != ["u", "v", "key"]:
+            if "key" not in edges_gdf.columns:
+                edges_gdf = edges_gdf.copy()
+                edges_gdf["key"] = edges_gdf.groupby(["u", "v"], sort=False).cumcount()
+            edges_gdf = edges_gdf.set_index(["u", "v", "key"])
+        if not edges_gdf.index.is_unique:
+            edges_gdf = edges_gdf.reset_index()
+            edges_gdf["key"] = edges_gdf.groupby(["u", "v"], sort=False).cumcount()
             edges_gdf = edges_gdf.set_index(["u", "v", "key"])
         # pyrosm preserves OSM `tags` as Python dicts, which are
-        # unhashable and break osmnx's consolidate_intersections
-        # (which calls set() on column values). Drop it from both —
+        # unhashable and break osmnx graph ops that call set() on
+        # column values (e.g. simplify_graph). Drop it from both —
         # we don't use the raw tags blob downstream.
         if "tags" in nodes_gdf.columns:
             nodes_gdf = nodes_gdf.drop(columns=["tags"])
@@ -790,8 +711,7 @@ class NetworkLoader:
         Mirrors ``_03_create_network_resources.py:109-114``. Requires
         internet connectivity at apply time. The returned graph is
         in EPSG:4326 (geographic) and not yet simplified — the
-        existing pipeline (simplify → prune → project → consolidate)
-        runs on top.
+        existing pipeline (simplify → prune → project) runs on top.
 
         Held in its own method as a test seam: unit tests
         monkeypatch this to return synthetic graphs without hitting
@@ -803,28 +723,31 @@ class NetworkLoader:
         # travel-mode profile (``NETWORK_PROFILES``); no walking-specific
         # constant is hardcoded here. When ``custom_filter`` is ``None`` osmnx
         # falls back to its built-in filter for ``osmnx_network_type``.
-        # ``ox.settings`` is process-global; snapshot and restore so a
-        # date-pinned query here can't bleed into later osmnx calls in the
-        # same process.
-        saved_overpass_settings = ox.settings.overpass_settings
-        try:
-            if overpass_date is not None:
-                # Pin the Overpass query to a historical snapshot.
-                # Translates to overpass_settings ``[date:"..."]``. Per
-                # osmnx 2.x convention.
-                ox.settings.overpass_settings = (
-                    f'[out:json][timeout:90][date:"{overpass_date}"]'
-                )
+        # ``ox.settings`` is process-global; snapshot and restore — under
+        # ``_OVERPASS_SETTINGS_LOCK`` (same discipline as ``_PYROSM_CONF_LOCK``)
+        # so a concurrent run can't observe a transient ``[date:"..."]`` pin or
+        # race the restore — so a date-pinned query here can't bleed into later
+        # osmnx calls in the same process.
+        with _OVERPASS_SETTINGS_LOCK:
+            saved_overpass_settings = ox.settings.overpass_settings
+            try:
+                if overpass_date is not None:
+                    # Pin the Overpass query to a historical snapshot.
+                    # Translates to overpass_settings ``[date:"..."]``. Per
+                    # osmnx 2.x convention.
+                    ox.settings.overpass_settings = (
+                        f'[out:json][timeout:90][date:"{overpass_date}"]'
+                    )
 
-            return ox.graph_from_polygon(
-                region_polygon,
-                custom_filter=custom_filter,
-                retain_all=retain_all,
-                network_type=osmnx_network_type,
-                simplify=False,
-            )
-        finally:
-            ox.settings.overpass_settings = saved_overpass_settings
+                return ox.graph_from_polygon(
+                    region_polygon,
+                    custom_filter=custom_filter,
+                    retain_all=retain_all,
+                    network_type=osmnx_network_type,
+                    simplify=False,
+                )
+            finally:
+                ox.settings.overpass_settings = saved_overpass_settings
 
     def _read_pbf_to_gdfs(
         self,
@@ -841,7 +764,7 @@ class NetworkLoader:
         ``pyrosm_network_type`` + ``edge_excludes`` come from the resolved
         travel-mode profile. Held in its own method as a test seam: unit tests
         monkeypatch this to return synthetic GeoDataFrames so the
-        consolidate / prune / project pipeline can be exercised
+        simplify / prune / project pipeline can be exercised
         without a real PBF on disk."""
         from pyrosm import OSM
 
@@ -876,7 +799,9 @@ class NetworkLoader:
                 # The durable fix is a non-pyrosm reader (overpass).
                 import warnings
 
-                from pandas.errors import ChainedAssignmentError
+                from pandas.errors import (  # type: ignore[attr-defined]
+                    ChainedAssignmentError,
+                )
 
                 osm = OSM(str(pbf_path), bounding_box=region_polygon)
                 with warnings.catch_warnings():

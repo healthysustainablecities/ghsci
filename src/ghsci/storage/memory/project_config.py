@@ -15,6 +15,8 @@ from ghsci.catalog.resolution import (
     resolve_project_sources_json,
 )
 from ghsci.settings import ProjectConfig
+from ghsci.settings.draft import normalize_draft
+from ghsci.storage.codenames import free_codename
 from ghsci.storage.errors import codename_conflict
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
@@ -118,21 +120,6 @@ class InMemoryProjectConfigRepository:
             for pid, rec in self._projects.items()
         )
 
-    def _free_codename(self, codename: str, project_id: ProjectId) -> str:
-        """First codename no OTHER project holds: ``codename`` itself, else
-        ``{codename}-2``, ``{codename}-3``, …. Mirrors the DuckDB adapter so the
-        two backends agree when several blank projects share a default
-        codename."""
-        taken = {
-            rec.codename for pid, rec in self._projects.items() if pid != project_id
-        }
-        if codename not in taken:
-            return codename
-        suffix = 2
-        while f"{codename}-{suffix}" in taken:
-            suffix += 1
-        return f"{codename}-{suffix}"
-
     def save_draft(
         self,
         project_id: ProjectId,
@@ -148,7 +135,10 @@ class InMemoryProjectConfigRepository:
             # a silent duplicate — the autosave must never fail or diverge.
             record = ProjectRecord(
                 id=project_id,
-                codename=self._free_codename(codename, project_id),
+                codename=free_codename(
+                    codename,
+                    is_taken=lambda c: self._codename_taken_by_other(c, project_id),
+                ),
                 name=name,
                 created_at=datetime.now(UTC),
             )
@@ -157,9 +147,8 @@ class InMemoryProjectConfigRepository:
             # only when it's free (codename is a unique identity); otherwise the
             # existing one is kept (the intended codename rides in the draft).
             new_codename = codename
-            if codename != existing.codename and any(
-                pid != project_id and rec.codename == codename
-                for pid, rec in self._projects.items()
+            if codename != existing.codename and self._codename_taken_by_other(
+                codename, project_id
             ):
                 new_codename = existing.codename
             record = existing.model_copy(
@@ -170,7 +159,8 @@ class InMemoryProjectConfigRepository:
         return record
 
     def get_draft(self, project_id: ProjectId) -> dict[str, object] | None:
-        return self._drafts.get(project_id)
+        draft = self._drafts.get(project_id)
+        return normalize_draft(draft) if draft is not None else None
 
     def get_snapshot(self, snapshot_id: ConfigSnapshotId) -> ConfigSnapshot:
         try:
@@ -179,8 +169,13 @@ class InMemoryProjectConfigRepository:
             raise UnknownSnapshotError(str(snapshot_id)) from exc
 
     def list_snapshots(self, project_id: ProjectId) -> list[ConfigSnapshot]:
-        ids = self._by_project.get(project_id, [])
-        return [self._snapshots[i] for i in reversed(ids)]
+        # Same explicit ordering as the DuckDB adapter's
+        # ``ORDER BY created_at DESC, config_version DESC`` — insertion order
+        # alone is not a contract when two snapshots share a timestamp.
+        snaps = [self._snapshots[i] for i in self._by_project.get(project_id, [])]
+        return sorted(
+            snaps, key=lambda s: (s.created_at, s.config_version), reverse=True
+        )
 
     def delete_project(self, project_id: ProjectId) -> None:
         if project_id not in self._projects:

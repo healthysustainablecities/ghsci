@@ -1,10 +1,11 @@
-"""``curated.feature_relationship`` + closure-table maintenance.
+"""``curated.feature_relationship`` repository port.
 
 Three v1 kinds (``spatial_containment``, ``network_proximity``,
-``euclidean_proximity``) per ``06_CANONICAL_DATA_MODEL.md``. Closure
-maintenance is the trickiest single piece in v1 (per the M4 risk
-note in the roadmap); this Protocol only declares the surface — the
-M4 DuckDB adapter implements the maintenance algorithm.
+``euclidean_proximity``) per ``06_CANONICAL_DATA_MODEL.md``. Transitive
+containment descendants/ancestors are **recomputed on read** (recursive CTE in
+the duckdb adapter / shared BFS in memory + scenarios) — there is no
+materialized closure table (removed; see
+``docs/ARCH_REMEDIATION_PLAN_2026-06-14.md`` P1-03').
 """
 
 from __future__ import annotations
@@ -73,13 +74,12 @@ class FeatureRelationshipRepository(Protocol):
         self,
         relationships: Iterable[RelationshipWrite],
     ) -> list[RelationshipRow]:
-        """Atomic insert + retire-current + closure-maintenance.
+        """Atomic insert + retire-current.
 
         Enforces the per-kind partial-unique invariant from the
-        architecture's "Rules per kind" table. For
-        ``spatial_containment`` rows, maintains
-        ``curated.feature_relationship_closure`` in the same
-        transaction. Cycle attempts raise ``CycleDetectedError``.
+        architecture's "Rules per kind" table (``spatial_containment`` is
+        one-parent-per-child). Cycle attempts raise ``CycleDetectedError``
+        (checked by walking the base containment edges).
         """
 
     def list_children_of(
@@ -110,7 +110,7 @@ class FeatureRelationshipRepository(Protocol):
         descendant_type_slug: str | None = None,
         scenario_id: ScenarioId | None = None,
     ) -> list[RelationshipRow]:
-        """Transitive descendants via closure table; ``max_depth=None`` = unbounded."""
+        """Transitive descendants (recomputed on read); ``max_depth=None`` = unbounded."""
 
     def list_ancestors_of(
         self,
@@ -120,7 +120,7 @@ class FeatureRelationshipRepository(Protocol):
         max_depth: int | None = None,
         scenario_id: ScenarioId | None = None,
     ) -> list[RelationshipRow]:
-        """Transitive ancestors via closure table."""
+        """Transitive ancestors (recomputed on read)."""
 
     def list_proximate(
         self,

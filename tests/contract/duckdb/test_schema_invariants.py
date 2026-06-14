@@ -36,7 +36,6 @@ _PROJECT_TABLES = {
     "curated.feature",
     "curated.observation",
     "curated.feature_relationship",
-    "curated.feature_relationship_closure",
     "curated.scenario_delta",
     "curated.indicator_definition",
     "curated.indicator_input",
@@ -55,6 +54,13 @@ _SERVING_VIEWS = {
     "serving.indicator_result_set_v",
     "serving.indicator_result_current_v",
     "serving.indicator_result_compare_v",
+}
+
+_MUTABLE_CURATED_TABLES_WITHOUT_SQL_PRIMARY_KEY = {
+    "feature",
+    "observation",
+    "feature_relationship",
+    "indicator_result",
 }
 
 
@@ -264,20 +270,6 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
         "is_current",
         "created_at",
     },
-    ("curated", "feature_relationship_closure"): {
-        "id",
-        "ancestor_feature_id",
-        "descendant_feature_id",
-        "relationship_kind",
-        "depth",
-        "path_json",
-        "scenario_id",
-        "is_removal",
-        "valid_from",
-        "valid_to",
-        "is_current",
-        "created_at",
-    },
     ("curated", "scenario_delta"): {
         "id",
         "scenario_id",
@@ -456,6 +448,45 @@ def test_global_unique_indexes(global_db: duckdb.DuckDBPyConnection) -> None:
 
 
 @pytest.mark.contract
+def test_update_projects_allowed_with_snapshot_and_run(
+    global_db: duckdb.DuckDBPyConnection,
+) -> None:
+    """Regression: the web draft autosave issues ``UPDATE projects SET
+    codename, name, draft_config_json``. DuckDB v1.x blocks UPDATE/DELETE on a
+    FK-referenced parent, so ``project_config_snapshot.project_id`` and
+    ``runs.project_id`` are application-level references, NOT DB-enforced FKs
+    (0001_orchestration.sql). With a snapshot + run present (i.e. an applied
+    project), UPDATE projects must still succeed — previously raised
+    ``duckdb.ConstraintException`` ("still referenced by a foreign key")."""
+
+    pid = "00000000-0000-0000-0000-0000000000aa"
+    sid = "00000000-0000-0000-0000-0000000000bb"
+    rid = "00000000-0000-0000-0000-0000000000cc"
+    global_db.execute(
+        "INSERT INTO projects (id, codename, name) VALUES (?, 'p1', 'P1')", [pid]
+    )
+    global_db.execute(
+        "INSERT INTO project_config_snapshot "
+        "(id, project_id, config_version, config_hash, config_json, "
+        " resolved_sources_json, source, code_version) "
+        "VALUES (?, ?, 1, 'h', '{}', '{}', 'api', 'abc/0.1.0')",
+        [sid, pid],
+    )
+    global_db.execute(
+        "INSERT INTO runs "
+        "(id, project_id, config_snapshot_id, kind, intent_json, "
+        " status, created_by, code_version) "
+        "VALUES (?, ?, ?, 'apply', '{}', 'pending', 'system', 'abc/0.1.0')",
+        [rid, pid, sid],
+    )
+
+    global_db.execute("UPDATE projects SET name = 'P1 renamed' WHERE id = ?", [pid])
+
+    row = global_db.execute("SELECT name FROM projects WHERE id = ?", [pid]).fetchone()
+    assert row is not None and row[0] == "P1 renamed"
+
+
+@pytest.mark.contract
 def test_runs_status_check_rejects_unknown(
     global_db: duckdb.DuckDBPyConnection,
 ) -> None:
@@ -504,21 +535,87 @@ def test_project_tables_and_views_present(
 
 
 @pytest.mark.contract
-def test_feature_geometry_rtree_index_present(
+def test_high_churn_curated_tables_do_not_have_sql_primary_keys(
     project_db: duckdb.DuckDBPyConnection,
 ) -> None:
-    """``rt_feature_geometry`` is the R-tree spatial index required by
-    the city-scale performance budgets per
-    docs/architecture/06_CANONICAL_DATA_MODEL.md."""
+    """DuckDB 1.5.x can escalate mutated-table ART primary-key index
+    failures into fatal process aborts on large re-apply workloads. These
+    retire-then-append tables keep application-level id uniqueness and
+    ``NOT NULL`` ids, but intentionally do not own SQL primary-key indexes."""
 
-    indexes = {
+    primary_key_tables = {
+        row[0]
+        for row in project_db.execute(
+            "SELECT table_name FROM duckdb_constraints() "
+            "WHERE schema_name = 'curated' "
+            "AND constraint_type = 'PRIMARY KEY'"
+        ).fetchall()
+    }
+    unexpected = _MUTABLE_CURATED_TABLES_WITHOUT_SQL_PRIMARY_KEY & primary_key_tables
+    assert not unexpected, (
+        "high-churn curated tables must not have DuckDB primary-key indexes: "
+        f"{sorted(unexpected)}"
+    )
+
+    not_null_id_tables = {
+        row[0]
+        for row in project_db.execute(
+            "SELECT table_name FROM duckdb_constraints() "
+            "WHERE schema_name = 'curated' "
+            "AND constraint_type = 'NOT NULL' "
+            "AND constraint_column_names = ['id']"
+        ).fetchall()
+    }
+    missing_not_null = (
+        _MUTABLE_CURATED_TABLES_WITHOUT_SQL_PRIMARY_KEY - not_null_id_tables
+    )
+    assert not missing_not_null, (
+        "high-churn curated id columns must remain NOT NULL: "
+        f"{sorted(missing_not_null)}"
+    )
+
+
+@pytest.mark.contract
+def test_mutable_curated_tables_have_no_art_secondary_indexes(
+    project_db: duckdb.DuckDBPyConnection,
+) -> None:
+    """DuckDB 1.5.2 ART index maintenance can fatal-abort the process on the
+    retire-then-reinsert churn of a re-apply (rebuild), so high-churn curated
+    tables avoid ART secondary indexes. ``feature`` keeps only the spatial RTREE
+    needed for map bbox reads; the rest are index-free and read via filtered
+    columnar scans (fast at single-city scale). Reintroducing an ART index here
+    reintroduces the rebuild crash — see migrations 0002/0003/0006/0010."""
+
+    # Seed every high-churn table to "no indexes" from the shared constant (so the
+    # two tests can't drift), then allow feature its one spatial RTREE.
+    expected: dict[str, set[str]] = {
+        t: set() for t in _MUTABLE_CURATED_TABLES_WITHOUT_SQL_PRIMARY_KEY
+    }
+    expected["feature"] = {"rt_feature_geometry"}
+    for table, allowed in expected.items():
+        indexes = {
+            row[0]
+            for row in project_db.execute(
+                "SELECT index_name FROM duckdb_indexes() "
+                "WHERE schema_name = 'curated' AND table_name = ?",
+                [table],
+            ).fetchall()
+        }
+        assert indexes == allowed, f"{table} indexes: {sorted(indexes)}"
+
+    # indicator_result_set: the worker mutates status rows; no ART secondary
+    # indexes (0010 also drops the network_mode dup-guard index).
+    result_set_secondary = {
         row[0]
         for row in project_db.execute(
             "SELECT index_name FROM duckdb_indexes() "
-            "WHERE schema_name = 'curated' AND table_name = 'feature'"
+            "WHERE schema_name = 'curated' "
+            "AND table_name = 'indicator_result_set'"
         ).fetchall()
     }
-    assert "rt_feature_geometry" in indexes
+    assert not result_set_secondary, (
+        f"indicator_result_set indexes: {sorted(result_set_secondary)}"
+    )
 
 
 @pytest.mark.contract

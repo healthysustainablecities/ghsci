@@ -53,20 +53,31 @@ class WorkerJob(BaseModel):
     run_id: RunId
     project_id: ProjectId
     config_snapshot_id: ConfigSnapshotId
+    run_kind: Literal["apply", "indicator_only"] = "apply"
+    """Which pipeline this job runs: ``apply`` = the ingest loader chain
+    (resolved via ``resolve_apply_args``); ``indicator_only`` = indicator
+    computation against already-ingested project state (resolved via
+    ``resolve_indicator_run_args``; the staging/canonical-params fields
+    below are unused)."""
     config_json: str
     deployment_json: str
     canonical_pop_params: dict[str, Any] | None = None
     canonical_osm_params: dict[str, Any] | None = None
     canonical_region_params: dict[str, Any] | None = None
+    canonical_gtfs_params: list[dict[str, Any]] | None = None
     uploads_dir: str | None = None
     uploads_max_size_bytes: int | None = None
     staging_dir: str | None = None
     scratch_dir: str
     artifact_dir: str | None = None
+    cache_dir: str | None = None
+    """Cross-project Tier-1 cache root (``deployment.cache.dir``)."""
     staged_paths: list[str] = []
     code_version: str
     created_by: str = "api"
     trace_context: str | None = None
+    force_refresh: bool = False
+    """Per-apply 'refresh sources' bust (operational, not snapshotted)."""
 
 
 class _Event(BaseModel):

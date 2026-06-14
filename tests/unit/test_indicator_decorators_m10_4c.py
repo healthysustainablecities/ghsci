@@ -49,13 +49,32 @@ def _all_slugs() -> set[str]:
     import importlib
 
     import ghsci.indicators.builtins.access_scores as access_scores
+    import ghsci.indicators.builtins.accessibility as accessibility
     import ghsci.indicators.builtins.composites as composites
     import ghsci.indicators.builtins.density as density
     import ghsci.indicators.builtins.population_per_sqkm as population
 
-    for module in (access_scores, density, composites, population):
+    for module in (accessibility, access_scores, density, composites, population):
         importlib.reload(module)
     return {s.slug for s in indicator_registry.all_specs()}
+
+
+# The 8 Family-1 access scores (sp_access_*_score) excluding the Family-3
+# sp_access_pt_any_score composite that shares the prefix. They are now
+# ``composite`` (they read the upstream distance producer via
+# IndicatorResultInput), so they can't be filtered by computation_kind.
+_FAMILY_1_SLUGS = frozenset(
+    {
+        "sp_access_fresh_food_market_score",
+        "sp_access_convenience_score",
+        "sp_access_pt_osm_any_score",
+        "sp_access_public_open_space_any_score",
+        "sp_access_public_open_space_large_score",
+        "sp_access_pt_gtfs_any_score",
+        "sp_access_pt_gtfs_freq_30_score",
+        "sp_access_pt_gtfs_freq_20_score",
+    }
+)
 
 
 # ---- registration coverage -----------------------------------------
@@ -63,15 +82,8 @@ def _all_slugs() -> set[str]:
 
 def test_family_1_registers_eight_access_scores() -> None:
     _all_slugs()
-    # Filter to direct-kind only (sp_access_pt_any_score is a Family-3
-    # composite that shares the slug prefix).
-    family_1 = [
-        s
-        for s in indicator_registry.all_specs()
-        if s.slug.startswith("sp_access_") and s.computation_kind == "direct"
-    ]
-    slugs = {s.slug for s in family_1}
-    assert len(family_1) == 8, sorted(slugs)
+    slugs = {s.slug for s in indicator_registry.all_specs()}
+    assert _FAMILY_1_SLUGS <= slugs, sorted(_FAMILY_1_SLUGS - slugs)
     assert "sp_access_fresh_food_market_score" in slugs
     assert "sp_access_pt_gtfs_freq_20_score" in slugs
 
@@ -91,14 +103,13 @@ def test_family_3_registers_three_composites() -> None:
     assert "sp_walkability_index" in slugs
 
 
-def test_total_v1_indicator_count_is_16_after_4c() -> None:
-    """16 = population_per_sqkm + Family 1 (8) + Family 2 (2) +
-    Family 2-gc (2) + Family 3 (3). Family 4 (5) and Family 5 (5)
-    land in slice 10.4d, taking the total to 25 + the original
-    population_per_sqkm = 26 registered (catalog claims 25 v1
-    indicators; population_per_sqkm is an extra reference)."""
+def test_total_v1_indicator_count_after_accessibility_producers() -> None:
+    """24 = population_per_sqkm (1) + accessibility producers (8 distance +
+    2 sample-point density = 10) + Family 1 access scores (8) + Family 2-gc
+    grid roll-ups (2) + Family 3 composites (3). Family 4/5 + legacy land via
+    the other modules (not reloaded here)."""
     slugs = _all_slugs()
-    assert len(slugs) == 16
+    assert len(slugs) == 24
 
 
 # ---- kernel-shape sanity (no worker plumbing) -----------------------
@@ -194,12 +205,11 @@ def test_family_1_specs_use_access_score_params() -> None:
     from ghsci.indicators.builtins._params import AccessScoreParams
 
     _all_slugs()
-    family_1_slugs = [
-        s for s in indicator_registry.all_specs() if s.slug.startswith("sp_access_")
+    family_1_specs = [
+        s for s in indicator_registry.all_specs() if s.slug in _FAMILY_1_SLUGS
     ]
-    family_1_slugs = [s for s in family_1_slugs if s.computation_kind == "direct"]
-    assert len(family_1_slugs) == 8
-    for spec in family_1_slugs:
+    assert len(family_1_specs) == 8
+    for spec in family_1_specs:
         assert spec.parameters_model is AccessScoreParams, spec.slug
 
 

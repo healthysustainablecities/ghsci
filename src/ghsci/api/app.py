@@ -14,28 +14,39 @@ Two entry points:
 
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 
 from ghsci.api.body import JsonParseError
 from ghsci.api.errors import (
+    DraftNotFoundError,
     InFlightConfigConflictError,
+    IngestRequiredError,
+    NoSchedulableIndicatorsError,
     PayloadTooLargeError,
+    PipelineRunningError,
     RegionResolutionError,
     UploadRejectedError,
+    draft_not_found_handler,
     idempotency_error_handler,
     in_flight_config_conflict_handler,
+    ingest_required_handler,
     invalid_cursor_handler,
     json_parse_error_handler,
+    no_schedulable_indicators_handler,
     not_found_handler,
     payload_too_large_handler,
+    pipeline_running_handler,
     project_in_use_handler,
     region_resolution_handler,
+    request_validation_handler,
     storage_error_handler,
     unhandled_exception_handler,
     unknown_project_handler,
@@ -56,8 +67,10 @@ from ghsci.api.pagination import (
     InvalidCursorError,
     UnsupportedCursorVersionError,
 )
+from ghsci.api.routes.assets import router as assets_router
 from ghsci.api.routes.catalog import router as catalog_router
 from ghsci.api.routes.config import router as config_router
+from ghsci.api.routes.indicators import router as indicators_router
 from ghsci.api.routes.layers import router as layers_router
 from ghsci.api.routes.projects import router as projects_router
 from ghsci.api.routes.regions import project_router as project_regions_router
@@ -216,9 +229,16 @@ def create_app(
         InFlightConfigConflictError, in_flight_config_conflict_handler
     )
     app.add_exception_handler(RegionResolutionError, region_resolution_handler)
+    app.add_exception_handler(IngestRequiredError, ingest_required_handler)
+    app.add_exception_handler(
+        NoSchedulableIndicatorsError, no_schedulable_indicators_handler
+    )
+    app.add_exception_handler(PipelineRunningError, pipeline_running_handler)
+    app.add_exception_handler(DraftNotFoundError, draft_not_found_handler)
     app.add_exception_handler(UploadRejectedError, upload_rejected_handler)
     app.add_exception_handler(PayloadTooLargeError, payload_too_large_handler)
     app.add_exception_handler(ValidationError, validation_handler)
+    app.add_exception_handler(RequestValidationError, request_validation_handler)
     app.add_exception_handler(InvalidCursorError, invalid_cursor_handler)
     app.add_exception_handler(
         UnsupportedCursorVersionError, unsupported_cursor_version_handler
@@ -241,6 +261,8 @@ def create_app(
     app.include_router(catalog_router)
     app.include_router(config_router)
     app.include_router(uploads_router)
+    app.include_router(indicators_router)
+    app.include_router(assets_router)
     app.include_router(layers_router)
     return app
 
@@ -285,13 +307,25 @@ def create_app_from_deployment(
         try:
             yield
         finally:
-            # Terminate any live apply workers before releasing the backend so a
-            # subprocess can't outlive the API holding a project-DB file lock.
-            for handle in list(getattr(_app.state, "workers", {}).values()):
+            # Terminate — then kill — any live apply workers before releasing the
+            # backend. A worker also self-exits when the API dies (it watches a
+            # parent-liveness pipe, see worker_runner.spawn_worker), so this is the
+            # fast path for a graceful stop; the watchdog covers crashes/kill -9.
+            # The worker treats SIGTERM as a cooperative-cancel request and may not
+            # exit, so escalate to SIGKILL after a short grace.
+            handles = list(getattr(_app.state, "workers", {}).values())
+            for handle in handles:
                 try:
                     handle.terminate()
                 except Exception:  # noqa: BLE001 - best-effort shutdown
                     pass
+            if handles:
+                time.sleep(0.5)
+                for handle in handles:
+                    try:
+                        handle.kill()
+                    except Exception:  # noqa: BLE001 - best-effort shutdown
+                        pass
             close = getattr(backend, "close", None)
             if callable(close):
                 close()

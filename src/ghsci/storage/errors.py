@@ -195,6 +195,18 @@ class PreconditionFailedError(StorageError):
     status = 409
 
 
+class DbLockedError(StorageError):
+    """The per-project DuckDB file is locked by another process — typically a
+    still-running (or orphaned) apply worker holding the single-writer lock. It
+    clears as soon as that process exits, so it's transient: clients retry
+    shortly. Raised by ``open_connection`` when ``duckdb.connect`` fails with a
+    lock IOException; mapped to RFC 9457 409 ``db_locked`` by the generic
+    ``StorageError`` handler (so no dedicated handler is needed)."""
+
+    code = "db_locked"
+    status = 409
+
+
 def codename_conflict(codename: str) -> PreconditionFailedError:
     """A new/renamed project's codename is already held by another project.
     Single source for the message, shared by both repository backends so a
@@ -209,6 +221,7 @@ def codename_conflict(codename: str) -> PreconditionFailedError:
 __all__ = [
     "CatalogSyncError",
     "CycleDetectedError",
+    "DbLockedError",
     "DuplicateIngestionError",
     "DuplicateRunError",
     "ExpectationSuiteFailed",

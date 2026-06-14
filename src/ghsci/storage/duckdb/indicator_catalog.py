@@ -31,6 +31,7 @@ from typing import Any
 
 import duckdb
 
+from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import CycleDetectedError, NotFoundError
 from ghsci.storage.interfaces.indicator_catalog import (
@@ -39,12 +40,6 @@ from ghsci.storage.interfaces.indicator_catalog import (
     IndicatorDependencyRow,
     IndicatorInputRow,
 )
-
-
-def _aware(dt: Any) -> Any:
-    if dt is None or dt.tzinfo is not None:
-        return dt
-    return dt.replace(tzinfo=UTC)
 
 
 def _detect_cycle(deps: list[IndicatorDependencyRow]) -> None:

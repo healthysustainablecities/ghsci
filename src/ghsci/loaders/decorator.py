@@ -13,8 +13,10 @@ Decorator-time validation (per ``09_INDICATOR_LIFECYCLE.md``'s
 * ``transformation_steps`` non-empty.
 * ``standardized_contract`` ∈ {raster_v1, vector_v1, network_v1,
   tabular_v1, gtfs_v1}.
-* ``upstream_loaders`` is a list of strings; if ``provider="derived"``
-  the list must be non-empty.
+* ``upstream_loaders`` is a list of strings. Derived loaders may
+  declare an empty list — that's the "root" derived loader pattern
+  (e.g. ``RegionLoader``), which derives from project configuration
+  with no upstream loader.
 * ``produces_feature_types`` / ``produces_relationship_kinds`` /
   ``produces_observation_keys`` declare what the loader writes;
   used by the DAG runner for plan-time consistency checks.
@@ -70,18 +72,9 @@ class LoaderSpec(BaseModel):
     transformation_steps: list[str]
     standardized_contract: StandardizedContract
     upstream_loaders: list[str] = []
-    optional_upstream_loaders: list[str] = []
-    """Upstream roles whose absence is tolerated at apply time. The
-    DAG resolver skips optional upstreams when no loader is registered
-    for the role; the consuming loader's ``derive`` must handle the
-    ``upstreams[role] is None`` case gracefully. Example:
-    ``AccessibilityLoader`` lists ``gtfs`` here because a project
-    without transit data still produces walkable destinations."""
     produces_feature_types: list[str] = []
     produces_relationship_kinds: list[str] = []
     produces_observation_keys: list[str] = []
-    expected_update_frequency: str | None = None
-    standardized_partitioning: dict[str, Any] = {}
     parameters_model: type[BaseModel] | None = None
     """Optional Pydantic model for typed loader parameters. The
     JSON Schema is generated from this and frozen on
@@ -149,12 +142,9 @@ def source_loader(
     transformation_steps: list[str],
     standardized_contract: StandardizedContract,
     upstream_loaders: list[str] | None = None,
-    optional_upstream_loaders: list[str] | None = None,
     produces_feature_types: list[str] | None = None,
     produces_relationship_kinds: list[str] | None = None,
     produces_observation_keys: list[str] | None = None,
-    expected_update_frequency: str | None = None,
-    standardized_partitioning: dict[str, Any] | None = None,
     parameters: type[BaseModel] | None = None,
     expectation_set: type[ExpectationSet] | None = None,
 ) -> Any:
@@ -178,12 +168,9 @@ def source_loader(
             transformation_steps=list(transformation_steps),
             standardized_contract=standardized_contract,
             upstream_loaders=list(upstream_loaders or []),
-            optional_upstream_loaders=list(optional_upstream_loaders or []),
             produces_feature_types=list(produces_feature_types or []),
             produces_relationship_kinds=list(produces_relationship_kinds or []),
             produces_observation_keys=list(produces_observation_keys or []),
-            expected_update_frequency=expected_update_frequency,
-            standardized_partitioning=dict(standardized_partitioning or {}),
             parameters_model=parameters,
             expectation_set=expectation_set,
         )

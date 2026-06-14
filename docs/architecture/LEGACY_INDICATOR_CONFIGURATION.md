@@ -622,7 +622,7 @@ location.
 
 | Legacy key (live) | v2 equivalent |
 |---|---|
-| `settings.project.study_buffer = 1600` | `ProjectConfig.region_buffer_m = 1600.0` |
+| `settings.project.study_buffer = 1600` | `ProjectConfig.region.buffer_m = 1600.0` |
 | `settings.project.units = 'm'` | implicit (v2 stores EPSG:4326, projects per-op) |
 | `settings.network_analysis.pedestrian` | `NetworkLoaderParams.overpass_walk_filter` (when `pbf_reader="overpass"`) |
 | `settings.network_analysis.neighbourhood_distance = 1000` | `accessibility.density_buffer_m = 1000.0` |
@@ -635,7 +635,7 @@ location.
 | `population.raster_nodata = -200` | `RasterGridLoaderParams.nodata = -200.0` |
 | `network.intersection_tolerance = 12` (for `intersections_*` PostGIS table; routing graph stays un-consolidated because `rebuild_graph=False`) | `NetworkLoaderParams.intersection_tolerance_m = 12.0` + `accessibility.intersection_count_tolerance_m = 12.0` (set both to the same value for parity) |
 | `network.osmnx_retain_all = false` | `NetworkLoaderParams.retain_all = False` |
-| `network.buffered_region = true` | implied by `NetworkLoaderParams.region_buffer_m = 1600.0` |
+| `network.buffered_region = true` | implied by `ProjectConfig.region.buffer_m = 1600.0` |
 | `network.connection_threshold = None` | `NetworkLoaderParams.connection_threshold = None` |
 | `gtfs_feeds[feed].interpolate_stop_times = false` | `GtfsLoaderParams.interpolate_stop_times = False` |
 | `gtfs_feeds[feed].start_date_mmdd / end_date_mmdd` | `GtfsLoaderParams.representative_date` (v2 picks one date; legacy uses a date range — pick a representative weekday) |

@@ -62,6 +62,7 @@ class GeocodeResult(BaseModel):
     display_name: str
     osm_type: str | None = None
     osm_id: int | None = None
+    country_code: str | None = None
     raw_bytes: bytes
 
 
@@ -82,6 +83,8 @@ class GeocodingService(Protocol):
         osm_type: str | None = None,
         osm_id: int | None = None,
     ) -> GeocodeResult: ...
+
+    def reverse_country_code(self, lon: float, lat: float) -> str | None: ...
 
 
 __all__ = [

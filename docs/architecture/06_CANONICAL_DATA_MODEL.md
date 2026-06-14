@@ -19,8 +19,7 @@ Configuration snapshots are part of the global orchestration/config layer, not t
 | `curated` | `feature_type` | Feature class registry |
 | `curated` | `feature` | Spatial objects with identity |
 | `curated` | `observation` | Measured/derived attribute values per feature |
-| `curated` | `feature_relationship` | Typed relationships (containment, proximity, membership) |
-| `curated` | `feature_relationship_closure` | Pre-materialized transitive closure for containment kinds |
+| `curated` | `feature_relationship` | Typed relationships (containment, proximity, membership); transitive containment closure recomputed on read |
 | `curated` | `scenario_delta` | Append-only typed deltas per scenario |
 | `curated` | `indicator_definition` | Synced from Python `@indicator` registry |
 | `curated` | `indicator_input` | Per-indicator typed input contract rows |
@@ -110,7 +109,6 @@ erDiagram
     FEATURE ||--o{ OBSERVATION : described_by
     FEATURE ||--o{ FEATURE_RELATIONSHIP : "child of"
     FEATURE ||--o{ FEATURE_RELATIONSHIP : "parent of"
-    FEATURE_RELATIONSHIP ||--o{ FEATURE_RELATIONSHIP_CLOSURE : "transitive closure"
     SCENARIO ||--o{ SCENARIO : "parent_scenario_id"
     SCENARIO ||--o{ SCENARIO_DELTA : declares
     SCENARIO ||--o{ INDICATOR_RESULT_SET : "scenario_id (overlay)"
@@ -400,7 +398,7 @@ Minimum fields:
 - `parent_feature_id` — references `curated.feature.id`. For containment kinds: the coarser feature (e.g. grid_cell). For proximity kinds: the "from" / source feature.
 - `child_feature_id` — references `curated.feature.id`. For containment: the finer feature (e.g. sample_point). For proximity: the "to" / target feature.
 - `relationship_kind` — controlled vocabulary; v1 enum has 3 values:
-  - `spatial_containment` — child geometry contained in parent geometry; one-parent-per-child; transitive (closure table maintained). Used by every grid-cell and city-grain aggregation indicator.
+  - `spatial_containment` — child geometry contained in parent geometry; one-parent-per-child; transitive (descendants/ancestors recomputed on read). Used by every grid-cell and city-grain aggregation indicator.
   - `network_proximity` — child reachable from parent within a stated network distance via the project's pedestrian network. Many-to-many; non-transitive. Used by the `AccessibilityLoader` to persist nearest-N proximity sets across indicator runs.
   - `euclidean_proximity` — child within stated crow-flies distance. Many-to-many; non-transitive. Used for "buffer" semantics where network distance is not required.
 
@@ -418,7 +416,7 @@ Rules per kind:
 
 | `relationship_kind` | Cardinality | Transitive | Uniqueness invariant for `is_current = true` |
 |---|---|---|---|
-| `spatial_containment` | one parent per child | yes (closure maintained) | `(child_feature_id, relationship_kind, scenario_id)` |
+| `spatial_containment` | one parent per child | yes (recomputed on read) | `(child_feature_id, relationship_kind, scenario_id)` |
 | `network_proximity` | many-to-many | no | `(parent_feature_id, child_feature_id, relationship_kind, relationship_metric, scenario_id)` |
 | `euclidean_proximity` | many-to-many | no | `(parent_feature_id, child_feature_id, relationship_kind, relationship_metric, scenario_id)` |
 
@@ -428,47 +426,25 @@ Other rules:
 
 - The repository's `bulk_upsert_current_relationships` is the only legal write path; direct `UPDATE … SET is_current = true` is forbidden.
 - Replacement retires old current rows (`valid_to = now()`, `is_current = false`) in the same transaction as the new insert.
-- For transitive kinds (currently `spatial_containment`), the repository **maintains `curated.feature_relationship_closure` automatically** on every upsert (see below). Application code never writes to the closure table directly.
+- For transitive kinds (currently `spatial_containment`), transitive descendants/ancestors are **recomputed on read** (see "Transitive containment reads" below) — there is no materialized closure table. Cycle prevention on write walks the base edges.
 - `parent_feature_id` and `child_feature_id` must reference features whose `feature_type.parent_type_slug` advisory is consistent with containment-kind relationships — sync warns at startup if a loader produces features without producing the expected relationship rows.
 
-## `curated.feature_relationship_closure`
+## Transitive containment reads — recomputed on read
 
-Stores the **transitive closure** of containment-style relationships (currently `spatial_containment`; future transitive kinds added additively) so multi-level queries ("all sample points within this region, regardless of intermediate grid_cell layer") are O(1) index-supported lookups rather than recursive CTEs.
+`spatial_containment` is transitive: callers need "all sample points within this region, regardless of the intermediate grid_cell layer". There is **no materialized closure table** — transitive descendants/ancestors are recomputed on read by walking the base `curated.feature_relationship` edges:
 
-This is the standard closure-table pattern (Joe Celko, *Trees and Hierarchies in SQL*) used by every mature analytical platform that deals with hierarchical dimensions of variable depth.
+- **duckdb adapter** — a recursive CTE over `curated.feature_relationship`.
+- **memory adapter + scenario overlay** — a shared BFS (`ghsci.storage._closure_read.bfs_closure`).
 
-Minimum fields:
+Cycle prevention on write walks the same base edges (`assert_acyclic_containment`). The read methods (`list_descendants_of` / `list_ancestors_of`) synthesize `RelationshipRow`s reporting the queried node as ancestor/descendant; `max_depth` caps the walk inclusively.
 
-- `id`
-- `ancestor_feature_id` — references `curated.feature.id`
-- `descendant_feature_id` — references `curated.feature.id`
-- `relationship_kind` — one of the transitive kinds (currently `spatial_containment`).
-- `depth` — integer ≥ 1. Direct parent-child = 1. Two-step = 2. And so on. (`depth = 0` self-rows are not stored; callers handle self separately for clarity.)
-- `path_json` — ordered list of intermediate feature ids `[ancestor, …, descendant]`. Used by the repository's maintenance algorithm to retire path-affected closure rows on edge retirement (a documented exception to the JSON-column policy: repository internal maintenance is allowed to query JSON; sync, planner, worker, and application code are not). Also useful for debugging and lineage UI.
-- `scenario_id` — nullable; baseline = `NULL`. Scenario overlay applies the same way as the base relationship table.
-- `is_removal` — boolean, default `false`. When `true` and `scenario_id IS NOT NULL`, this row records that under the named scenario the corresponding closure path is *removed* — a "shadow retirement" used so scenario reads can mask out paths whose underlying edges were removed by the scenario without touching baseline closure rows. Always `false` for baseline rows.
-- `valid_from`, `valid_to`, `is_current` — mirrored from the underlying chain; if any base relationship in the path is retired, the closure rows depending on it are retired in the same transaction.
-- `created_at`
+**Why no closure table.** Containment hierarchies are shallow — only `region → grid_cell → sample_point` (depth ≤ 2) at single-city scale — and the transitive read methods have *zero production callers* (the worker's `grouped_by` resolves a single direct-parent level; multi-level grouping is a roadmapped capability served identically by the recompute reads). A materialized closure with parallel memory/duckdb maintenance was the riskiest, most-duplicated code in the storage layer; deleting it and recomputing on read (sub-millisecond at depth ≤ 2) makes the memory/duckdb divergence structurally impossible. The adapter-parity test (`tests/contract/test_adapter_parity.py`) guards that the duckdb CTE and the memory BFS agree. See `docs/ARCH_REMEDIATION_PLAN_2026-06-14.md` P1-03'.
 
-Rules:
+> **Superseded design (never implemented).** Earlier drafts specified a `curated.feature_relationship_closure` table maintained by a four-case Celko closure-update algorithm (with a `path_json` column), plus scenario-tagged closure rows and `is_removal` "shadow-retirement" rows for scenario overlays. None of that shipped: scenarios always recomputed transitive closure on read (BFS over the effective overlay edge set), and no closure row was ever written with a non-null `scenario_id`. The recompute-on-read design above replaces it for baseline too.
 
-- The closure table is **derived state**. Application code never inserts directly. The `FeatureRelationshipRepository` owns maintenance: each `bulk_upsert_current_relationships` call updates the closure within the same transaction.
-- **Maintenance algorithm** on insert of base row `(A, B)`: 1. Add `(A, B, 1, [A, B])` to closure. 2. For each existing closure row `(X, A, d_x, path_x)`, add `(X, B, d_x + 1, path_x ++ [B])`. 3. For each existing closure row `(B, Y, d_y, path_y)`, add `(A, Y, d_y + 1, [A] ++ path_y)`. 4. For each existing pair where X is ancestor of A and Y is descendant of B, add `(X, Y, d_x + 1 + d_y, path_x ++ path_y[1:])`.
-- **Maintenance on retirement** of base row `(A, B)`: every closure row whose `path_json` contains both A→B as an adjacent pair is retired in the same transaction. The repository does this via a set query keyed on the path, not by traversal.
-- **Current-row uniqueness invariant:** at most one row per `(ancestor_feature_id, descendant_feature_id, relationship_kind, scenario_id)` with `is_current = true`. (Multiple paths between the same pair cannot exist for a one-parent-per-child kind; the constraint catches data drift.)
-- `parent_feature_id` and `child_feature_id` semantics in `feature_relationship` map to `ancestor_feature_id` and `descendant_feature_id` in the closure (parent ⟶ ancestor).
-- Closure is maintained for **transitive kinds only**. Proximity and membership kinds do not generate closure rows (they're non-transitive).
+### Transitive reads under scenario overlay
 
-### Closure maintenance under scenario overlay
-
-The contract:
-
-- The repository maintains `feature_relationship_closure` rows tagged with `scenario_id` for transitive kinds, in the same transaction as the underlying `feature_relationship` insert.
-- Scenario closure rows are **additive** (never overwrite baseline rows). Reads under `scenario_id=S` walk S's ancestor chain via `ScenarioRepository.resolve_ancestor_chain`, union visible baseline + scenario closure rows, and respect `is_removal` shadow rows for paths whose underlying edges were removed by a scenario.
-- Application code never writes closure rows directly under any circumstance. The protocol surface is `bulk_upsert_current_relationships(rows, scenario_id=…)`; the maintenance algorithm is repository-internal.
-- Performance bound: scenario maintenance is bounded by the scenario's delta-set size times the per-edge closure size (depth × children-per-level). For typical v1 scenarios (≤ 100 deltas, depth ≤ 2), this is sub-second.
-
-The implementation is the standard transitive-closure update extended to a scoped overlay; the algorithm is straightforward enough that documenting it in the architecture doc invites premature over-fitting. Implementer derives the four cases (insert / remove × baseline / scenario) from the contract above and the acceptance tests (Tier 3 contract suite).
+Reads under `scenario_id=S` apply the relationship overlay (`relationship_add` / `relationship_remove` deltas along S's ancestor chain via `ScenarioRepository.resolve_ancestor_chain`) to the baseline edge set, then recompute the closure via the same shared BFS over the *effective* edges. A cycle introduced by the overlay raises `CycleDetectedError`. Bounded by the scenario's delta-set size + base edge count (depth ≤ 2, ≤ 100 deltas → sub-second).
 
 ## `catalog.scenario`
 
@@ -773,7 +749,7 @@ The logical model is backend-neutral, but every backend must guarantee acceptabl
 | Fingerprint hit-check at plan time | `(indicator_slug, input_fingerprint, scenario_id)` filtered by `status IN ('running','succeeded')` | Index-supported; this is also the duplicate-run guard composite key. |
 | Materialization cache hit | `(role='materialization', source_indicator_result_set_id)` on `file_asset` | Index-supported. |
 | Resolve children of a parent feature for `grouped_by` (single level) | `(parent_feature_id, relationship_kind)` filtered by `is_current = true` on `feature_relationship`; equivalent reverse lookup on `(child_feature_id, relationship_kind)` | Index-supported. |
-| Resolve transitive descendants for multi-level `grouped_by` | `(ancestor_feature_id, relationship_kind)` filtered by `is_current = true` on `feature_relationship_closure` | Index-supported; replaces the recursive-CTE pattern. Closure pre-materialized by the repository. |
+| Resolve transitive descendants for multi-level `grouped_by` | recompute on read by walking `feature_relationship` from `(parent_feature_id, relationship_kind)` filtered by `is_current = true` | Recursive CTE (duckdb) / shared BFS (memory); depth ≤ 2 at single-city scale so a read-time walk is sub-millisecond. No materialized closure table. |
 | Resolve proximity within distance threshold | `(parent_feature_id, relationship_kind, relationship_metric)` with `distance_m <= max_distance` filter on `feature_relationship` | Compound index on `(parent_feature_id, relationship_kind, relationship_metric, distance_m)`. |
 | Resolve scenario overlay reads | All `feature` / `observation` / `feature_relationship` reads with `scenario_id` parameter | Index-supported on `(scenario_id, feature_type_id)` and equivalents; overlay union performed via repository, not application code. |
 
@@ -788,10 +764,10 @@ The qualitative "index-supported" rule above is binding; the budgets below are *
 | `list_current_observations((attribute_key, feature_type_slug))` | ≤ 50 ms |
 | `list_current_features(feature_type_slug, spatial filter)` | ≤ 100 ms |
 | `list_children_of(parent_feature_id, "spatial_containment")` (single level, baseline) | ≤ 20 ms |
-| `list_descendants_of(ancestor_feature_id, "spatial_containment")` (closure read, baseline) | ≤ 50 ms |
+| `list_descendants_of(ancestor_feature_id, "spatial_containment")` (recompute-on-read, baseline) | ≤ 50 ms |
 | `list_proximate(source_feature_id, ..., max_distance_m)` | ≤ 50 ms |
 | Indicator duplicate-run guard lookup | ≤ 10 ms |
-| `feature_relationship_closure` read with `scenario_id=S` (depth-5 chain, ≤ 1k delta rows) | ≤ 200 ms |
+| `list_descendants_of(..., scenario_id=S)` recompute under overlay (depth ≤ 2, ≤ 1k delta rows) | ≤ 200 ms |
 | Full scenario overlay resolution (depth 5, ≤ 10⁴ baseline + delta rows total) | ≤ 1 s |
 | Indicator result_set bulk write (10⁵ rows) | ≤ 10 s |
 | Apply-DAG construction (≤ 50 nodes) | ≤ 500 ms (orchestration concern; cross-listed here because the planner reads catalog tables; canonical home is [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md)) |

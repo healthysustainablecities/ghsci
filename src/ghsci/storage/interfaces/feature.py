@@ -162,6 +162,7 @@ class FeatureRepository(Protocol):
         scenario_id: ScenarioId | None = None,
         bbox: tuple[float, float, float, float] | None = None,
         limit: int | None = None,
+        include_observations: list[str] | None = None,
     ) -> list[FeatureGeoJSONRow]:
         """Current features of one type, geometry as parsed GeoJSON.
 
@@ -170,6 +171,12 @@ class FeatureRepository(Protocol):
         truncation). Geometry serialization is DuckDB-native
         (``ST_AsGeoJSON``); the memory backend (test-only) raises
         ``NotImplementedError`` — see ``docs/architecture/03_STORAGE_ABSTRACTION.md``.
+
+        ``include_observations`` merges each named ``curated.observation``
+        ``attribute_key``'s current numeric value into the feature's
+        ``properties`` (keyed by attribute_key). Powers choropleth layers (e.g.
+        grid cells coloured by ``population_total``). Features with no current
+        observation for a key simply omit it.
         """
 
     def read_layer_tile(
@@ -183,9 +190,15 @@ class FeatureRepository(Protocol):
         extent: int = 4096,
         buffer: int = 64,
         simplify_tolerance_m: float | None = None,
+        include_observation: str | None = None,
     ) -> bytes | None:
         """One Mapbox Vector Tile (MVT) for a ``(z, x, y)`` slippy tile, or
         ``None`` when the tile contains no features (HTTP 204).
+
+        ``include_observation`` bakes that ``curated.observation``
+        ``attribute_key``'s current numeric value into each tile feature (the
+        MVT-transport counterpart of ``list_current_features_geojson``'s
+        ``include_observations``) so choropleth layers colour by it at any zoom.
 
         DuckDB-native (``ST_AsMVT`` / ``ST_AsMVTGeom`` / ``ST_TileEnvelope``);
         the memory backend (test-only) raises ``NotImplementedError``. The MVT

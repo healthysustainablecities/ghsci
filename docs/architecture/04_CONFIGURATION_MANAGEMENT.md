@@ -161,7 +161,7 @@ When a project doesn't override a default, the catalog default is used. When a p
 
 | Sub-model | Implemented in | Notes |
 |---|---|---|
-| `name`, `codename`, `description`, `region`, `region_buffer_m`, `metric_crs`, `default_source_crs`, `target_year`, `country`, `sources`, `documentation`, `policy_review_path`, `timezone` | **implemented** | The fields needed to validate, snapshot, and apply. `default_source_crs` is only a fallback for CRS-less source files; it is not a project CRS. `region_buffer_m` is the legacy `study_buffer`. |
+| `name`, `codename`, `description`, `region`, `metric_crs`, `default_source_crs`, `target_year`, `country`, `sources`, `documentation`, `policy_review_path`, `timezone` | **implemented** | The fields needed to validate, snapshot, and apply. `default_source_crs` is only a fallback for CRS-less source files; it is not a project CRS. The acquisition buffer lives on the region as `region.buffer_m` (the legacy `study_buffer`). |
 | `street_network: StreetNetworkConfig` | **implemented** (slice 1/2b) | Travel-mode `profile` + `origin_model` + topology + reader. Replaces the former `sources.network_overrides`. The profile is stamped as the per-run `network_mode` dimension. |
 | `sample_points`, `accessibility`, `poi`, `open_space` (typed sections) | **implemented** (fast-follow) | The OSM-derived accessibility-pipeline knobs. Replace the former `sources.{sample_points,accessibility,poi,open_space}_overrides` dicts (see `accessibility.py`). |
 | `indicators: IndicatorSelection` | planned | Not a field in v1 — the resolver auto-schedules the catalog (44/45 when `sources.osm` is set). |
@@ -179,7 +179,7 @@ ProjectConfig
 
   # ---- Region (analytical scope) ----
   region                    RegionDefinition  # tagged union (file | place | bounds | wkt | geojson)
-  region_buffer_m           float             = 0.0   # legacy study_buffer; buffers the AOI before extraction
+                                              #   .buffer_m float = 1600.0  # legacy study_buffer; buffers the AOI before extraction (0 disables)
   metric_crs                CRSReference      # references catalog (e.g. {id: "EPSG:5635"})
   default_source_crs        CRSReference | None = None  # fallback for CRS-less source files (not a project CRS)
   target_year               int               # YYYY
@@ -193,7 +193,7 @@ ProjectConfig
   sample_points             SamplePointsConfig  = SamplePointsConfig()   # origin sampling (interval_m, clip_to_grid_cells)
   accessibility             AccessibilityConfig = AccessibilityConfig()  # routing radius, density buffer, scoring formula
   poi                       PoiConfig           = PoiConfig()            # POI destination taxonomy overlays
-  open_space                OpenSpaceConfig     = OpenSpaceConfig()      # public-open-space taxonomy/cascade
+  # (open space has no config section — fixed legacy definition in code)
 
   # ---- What to compute (PLANNED — see status table; not yet fields) ----
   # indicators              IndicatorSelection           # v1: resolver auto-schedules the catalog (44/45 when sources.osm set)
@@ -441,6 +441,8 @@ sources:
 
 Bundled selections are short. Custom uploads carry their citation + license — the system rejects custom selections that do not, because reports cannot cite anonymous data.
 
+> **v1 apply gate:** `custom_data` selections validate and snapshot, but no loader is wired for them yet. `validate_static_apply_config` rejects a non-empty `custom_data` with a clear "not yet supported at apply" error rather than silently ignoring the data mid-apply.
+
 ##### Sub-models — Indicators / reports
 
 ```text
@@ -550,8 +552,10 @@ ProjectDocumentation
 #   accessibility_distance_m       -> accessibility.accessibility_distance_m
 #   neighbourhood_distance_m       -> accessibility.density_buffer_m
 #   sample_point_spacing_m         -> sample_points.interval_m
-#   study_region_buffer_m          -> region_buffer_m (top-level)
-#   osmnx_intersection_tolerance_m -> street_network.intersection_tolerance_m
+#   study_region_buffer_m          -> region.buffer_m
+#   osmnx_intersection_tolerance_m -> accessibility.intersection_count_tolerance_m
+#       (legacy used it only for the intersection *count*, rebuild_graph=False;
+#        the routing graph is never consolidated)
 #   pedestrian_network_filter      -> street_network.edge_filter_overrides /
 #                                     overpass_filter_override
 # (soft_threshold_slope is an indicator-kernel parameter, not project config.)
@@ -726,6 +730,14 @@ A project's config is authored **incrementally** — one settings section at a t
 - **Snapshot** — `project_config_snapshot` (immutable). Created only at **apply**, where the draft is validated as a *complete* `ProjectConfig` and frozen for reproducible execution.
 
 So **completeness is enforced only at apply**, never during authoring — mirroring Terraform `plan/apply`, Kubernetes desired-spec vs admission, and CMS draft-vs-publish. A project may sit indefinitely as a region-only draft; apply is what demands the rest.
+
+### Schema evolution & bundled examples
+
+`ProjectConfig` is `extra="forbid"`: **unknown fields are an error, not silently ignored**. Combined with the project's *no backward compatibility* posture (CLAUDE.md), this means a draft/snapshot persisted before a schema change (a removed/renamed section) becomes invalid by design — there is **no compat shim and no migration layer** in v1.
+
+To keep that posture from breaking the **bundled examples**, an example is **not** a persisted artifact that can go stale. It is a **single backend-owned typed factory** — `ghsci.settings.examples.las_palmas_example_config()` — served at `GET /api/v1/config/example` and consumed by the web "Open example" flow (which *re-seeds* the example draft from it on open, healing any older persisted copy). Because the factory returns a real `ProjectConfig`, an example is **current-schema by construction**: a removed field would fail to construct in CI, not silently ship a broken example. This replaced a duplicated frontend TypeScript copy that drifted from the Pydantic schema (it left a removed `open_space` section in persisted example drafts). *(The legacy-parity config in `scripts/run_las_palmas_apply.py` is intentionally a separate artifact — bundled local inputs + v0-parity tuning — not the same config.)*
+
+**Deferred:** a real config **schema-versioning + migration** capability (a `schema_version` + ordered migrations applied in the normalization stage) is the correct way to let *real users'* configs survive schema changes. It is intentionally **not** built in v1 — there are no real users yet, and it would be premature machinery. Add it when configs must outlive schema changes.
 
 ## Applying configuration
 

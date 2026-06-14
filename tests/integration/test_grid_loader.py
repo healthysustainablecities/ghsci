@@ -120,6 +120,10 @@ def test_grid_loader_writes_cells_and_containment(
             "region": {
                 "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
                 "feature_type_id": str(region_ftype.id),
+                # buffer off → a single (analysis) region; this suite tests the
+                # grid loader, not the buffered acquisition region that
+                # RegionLoader also emits when buffer_m > 0.
+                "buffer_m": 0.0,
             },
             "grid_cells": {
                 "cell_size_deg": 0.5,
@@ -162,6 +166,10 @@ def test_grid_loader_closure_populated(
             "region": {
                 "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
                 "feature_type_id": str(region_ftype.id),
+                # buffer off → a single (analysis) region; this suite tests the
+                # grid loader, not the buffered acquisition region that
+                # RegionLoader also emits when buffer_m > 0.
+                "buffer_m": 0.0,
             },
             "grid_cells": {
                 "cell_size_deg": 0.5,
@@ -199,6 +207,10 @@ def test_grid_loader_reapply_with_new_size_retires_prior_cells(
             "region": {
                 "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
                 "feature_type_id": str(region_ftype.id),
+                # buffer off → a single (analysis) region; this suite tests the
+                # grid loader, not the buffered acquisition region that
+                # RegionLoader also emits when buffer_m > 0.
+                "buffer_m": 0.0,
             },
             "grid_cells": {
                 "cell_size_deg": 0.5,  # 2x2 = 4 cells
@@ -213,6 +225,10 @@ def test_grid_loader_reapply_with_new_size_retires_prior_cells(
             "region": {
                 "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
                 "feature_type_id": str(region_ftype.id),
+                # buffer off → a single (analysis) region; this suite tests the
+                # grid loader, not the buffered acquisition region that
+                # RegionLoader also emits when buffer_m > 0.
+                "buffer_m": 0.0,
             },
             "grid_cells": {
                 "cell_size_deg": 0.25,  # 4x4 = 16 cells
@@ -245,6 +261,10 @@ def test_grid_loader_rejects_unknown_region_record_ref(
                 "region": {
                     "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
                     "feature_type_id": str(region_ftype.id),
+                    # buffer off → a single (analysis) region; this suite tests
+                    # the grid loader, not the buffered acquisition region that
+                    # RegionLoader also emits when buffer_m > 0.
+                    "buffer_m": 0.0,
                 },
                 "grid_cells": {
                     "cell_size_deg": 0.5,
@@ -274,6 +294,10 @@ def test_grid_loader_validates_cell_size(
                 "region": {
                     "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
                     "feature_type_id": str(region_ftype.id),
+                    # buffer off → a single (analysis) region; this suite tests
+                    # the grid loader, not the buffered acquisition region that
+                    # RegionLoader also emits when buffer_m > 0.
+                    "buffer_m": 0.0,
                 },
                 "grid_cells": {
                     "cell_size_deg": 0.0,  # invalid

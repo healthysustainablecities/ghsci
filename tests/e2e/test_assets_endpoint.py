@@ -1,0 +1,140 @@
+"""Tier 5 — ``GET /api/v1/projects/{id}/assets`` (the Data-page inventory).
+
+The recording path (loader runner → ``catalog.file_asset``) is covered by
+the runner unit tests + the real-chain integration test; here the rows are
+seeded directly and the endpoint's join (citation block), zone filter, and
+guards are exercised over HTTP.
+"""
+
+from __future__ import annotations
+
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from ghsci.api import create_app
+from ghsci.storage.ids import IngestionRunId, ProjectId
+from ghsci.storage.memory import MemoryBackend
+
+
+@pytest.fixture
+def client() -> TestClient:
+    return TestClient(create_app(MemoryBackend()))
+
+
+def _seed_project(backend: MemoryBackend, pid: str) -> None:
+    backend.project_config.save_draft(
+        ProjectId(UUID(pid)),
+        name="Mini",
+        codename="mini",
+        config={"name": "Mini", "codename": "mini"},
+    )
+
+
+def _seed_assets(backend: MemoryBackend, pid: str) -> dict[str, str]:
+    pb = backend.open_project_backend(ProjectId(UUID(pid)))
+    src = pb.source_catalog.register_or_get_source(
+        slot_name="population",
+        provider="worldpop",
+        storage_type="raster",
+        integration_role="population",
+        loader="raster_grid",
+        upstream_version="R2025A",
+        preset_id=None,
+        citation={
+            "title": "WorldPop 100m",
+            "attribution": "WorldPop",
+            "license": "CC-BY-4.0",
+            "citations": ["WorldPop"],
+        },
+    )
+    run_id = IngestionRunId(uuid4())
+    raw = pb.file_asset.register_file_asset(
+        source_id=src.id,
+        ingestion_run_id=run_id,
+        zone="raw",
+        storage_uri="/cache/population/es_2024_clip.tif",
+        format="geotiff",
+        sha256="ab" * 32,
+        size_bytes=12345,
+        metadata_json={"original_name": "es_2024_clip.tif"},
+    )
+    std = pb.file_asset.register_file_asset(
+        source_id=src.id,
+        ingestion_run_id=run_id,
+        zone="standardized",
+        storage_uri="/std/es_2024.cog",
+        format="cog",
+    )
+    return {"raw_id": str(raw.id), "std_id": str(std.id)}
+
+
+@pytest.mark.e2e
+def test_assets_listing_joins_citation_and_filters_by_zone(
+    client: TestClient,
+) -> None:
+    pid = str(uuid4())
+    backend = client.app.state.backend
+    _seed_project(backend, pid)
+    ids = _seed_assets(backend, pid)
+
+    raw = client.get(f"/api/v1/projects/{pid}/assets", params={"zone": "raw"})
+    assert raw.status_code == 200, raw.text
+    items = raw.json()["items"]
+    assert [i["id"] for i in items] == [ids["raw_id"]]
+    (item,) = items
+    assert item["file_name"] == "es_2024_clip.tif"
+    assert item["format"] == "geotiff"
+    assert item["sha256"] == "ab" * 32
+    assert item["size_bytes"] == 12345
+    assert item["retrieved_at"]
+    # Citation block joined from catalog.data_source.
+    assert item["provider"] == "worldpop"
+    assert item["title"] == "WorldPop 100m"
+    assert item["license"] == "CC-BY-4.0"
+    assert item["attribution"] == "WorldPop"
+    assert item["source_slot"] == "population"
+
+    everything = client.get(f"/api/v1/projects/{pid}/assets").json()["items"]
+    assert {i["id"] for i in everything} == {ids["raw_id"], ids["std_id"]}
+
+
+@pytest.mark.e2e
+def test_assets_listing_empty_project(client: TestClient) -> None:
+    pid = str(uuid4())
+    _seed_project(client.app.state.backend, pid)
+    response = client.get(f"/api/v1/projects/{pid}/assets")
+    assert response.status_code == 200
+    assert response.json() == {"items": []}
+
+
+@pytest.mark.e2e
+def test_assets_listing_unknown_project_404(client: TestClient) -> None:
+    response = client.get(f"/api/v1/projects/{uuid4()}/assets")
+    assert response.status_code == 404
+
+
+@pytest.mark.e2e
+def test_assets_listing_pipeline_running_409(client: TestClient) -> None:
+    pid = str(uuid4())
+    backend = client.app.state.backend
+    _seed_project(backend, pid)
+    cfg_pid = ProjectId(UUID(pid))
+    from ghsci.testing import make_project_config
+
+    snap = backend.project_config.create_snapshot(
+        cfg_pid, make_project_config(), source="api", code_version="t"
+    )
+    backend.run.open_run(
+        project_id=cfg_pid,
+        config_snapshot_id=snap.id,
+        kind="apply",
+        intent_json={},
+        scenario_id=None,
+        created_by="t",
+        code_version="t",
+    )
+    response = client.get(f"/api/v1/projects/{pid}/assets")
+    assert response.status_code == 409
+    assert response.json()["code"] == "pipeline_running"

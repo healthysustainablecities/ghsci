@@ -12,12 +12,11 @@ indicator selection UI) come online.
 """
 
 from ghsci.settings.accessibility import (
-    AccessibilityConfig,
-    OpenSpaceConfig,
     PoiConfig,
     SamplePointsConfig,
 )
 from ghsci.settings.deployment import DeploymentConfig
+from ghsci.settings.indicators import IndicatorSettings
 from ghsci.settings.metadata import DatasetMetadata, DateRange
 from ghsci.settings.project_config import (
     CountryReference,
@@ -37,13 +36,12 @@ from ghsci.settings.sources import ProjectSources, SourceSelection
 from ghsci.settings.street_network import StreetNetworkConfig
 
 __all__ = [
-    "AccessibilityConfig",
     "CRSReference",
     "CountryReference",
     "DatasetMetadata",
     "DateRange",
     "DeploymentConfig",
-    "OpenSpaceConfig",
+    "IndicatorSettings",
     "PoiConfig",
     "ProjectConfig",
     "ProjectDocumentation",

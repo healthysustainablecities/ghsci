@@ -1,37 +1,41 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import 'maplibre-gl/dist/maplibre-gl.css';
-	import type { GeoJSONSource, Map as MlMap, StyleSpecification } from 'maplibre-gl';
+	import type { GeoJSONSource, Map as MlMap } from 'maplibre-gl';
 	import { cn } from '$lib/utils';
+	import { BASEMAP_STYLE_URL } from '$lib/components/map/basemap';
+	import {
+		aoiBufferLinePaint,
+		aoiRegionFillPaint,
+		aoiRegionLinePaint
+	} from '$lib/components/map/aoi';
 
-	// Reusable map preview: draws a GeoJSON geometry on a key-free OSM basemap and
-	// fits to its bbox. Not region-specific — any geo config can use it. Behaviour
-	// is prop-driven so the component is reusable:
-	//   - `loading`  → shows the overlay (e.g. while the data is being fetched)
+	// AOI map preview: draws the project region on the shared basemap as the
+	// canonical AOI depiction — the real boundary SOLID, the buffer halo DASHED —
+	// using the same `aoi` spec as the Explore map, so the two are pixel-consistent.
+	// Behaviour is prop-driven:
+	//   - `loading`  → shows the overlay (e.g. while the preview is being fetched)
 	//   - `animate`  → fly/ease to the bbox (default OFF: an instant fit)
 	//   - `fit`      → padding / maxZoom / fly duration
-	//   - `fillColor` / `lineColor` → styling
 	//
 	// Anti-flicker: an opaque curtain covers the map until it has fully SETTLED at
 	// the region (MapLibre `idle` = camera done + basemap tiles loaded), then the
 	// curtain fades out — so the world→region jump and the tile pop-in are never
 	// seen. A re-fetch shows a lighter blur instead, keeping the map visible.
 	let {
-		geometry = null,
+		regionGeometry = null,
+		bufferGeometry = null,
 		bbox = null,
 		loading = false,
 		animate = false,
-		fit = {},
-		fillColor = '#6366f1',
-		lineColor = '#6366f1'
+		fit = {}
 	}: {
-		geometry?: GeoJSON.Geometry | null;
+		regionGeometry?: GeoJSON.Geometry | null;
+		bufferGeometry?: GeoJSON.Geometry | null;
 		bbox?: [number, number, number, number] | null;
 		loading?: boolean;
 		animate?: boolean;
 		fit?: { padding?: number; maxZoom?: number; duration?: number };
-		fillColor?: string;
-		lineColor?: string;
 	} = $props();
 
 	let container: HTMLDivElement;
@@ -42,23 +46,10 @@
 	let appliedBbox = false;
 	let revealArmed = false;
 
-	const STYLE: StyleSpecification = {
-		version: 8,
-		sources: {
-			osm: {
-				type: 'raster',
-				tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-				tileSize: 256,
-				attribution: '© OpenStreetMap contributors'
-			}
-		},
-		layers: [{ id: 'osm', type: 'raster', source: 'osm' }]
-	};
-
 	onMount(() => {
 		let m: MlMap | undefined;
 		import('maplibre-gl').then(({ Map }) => {
-			m = new Map({ container, style: STYLE, center: [0, 20], zoom: 1 });
+			m = new Map({ container, style: BASEMAP_STYLE_URL, center: [0, 20], zoom: 1 });
 			map = m;
 			m.on('load', () => (ready = true));
 		});
@@ -67,26 +58,37 @@
 
 	$effect(() => {
 		if (!map || !ready) return;
-		const data: GeoJSON.FeatureCollection = {
+		const fc = (g: GeoJSON.Geometry | null): GeoJSON.FeatureCollection => ({
 			type: 'FeatureCollection',
-			features: geometry ? [{ type: 'Feature', geometry, properties: {} }] : []
-		};
-		const src = map.getSource('region');
-		if (src && 'setData' in src) {
-			(src as GeoJSONSource).setData(data);
+			features: g ? [{ type: 'Feature', geometry: g, properties: {} }] : []
+		});
+		const regionData = fc(regionGeometry);
+		const bufferData = fc(bufferGeometry);
+		const rSrc = map.getSource('aoi-region');
+		if (rSrc && 'setData' in rSrc) {
+			(rSrc as GeoJSONSource).setData(regionData);
+			(map.getSource('aoi-buffer') as GeoJSONSource).setData(bufferData);
 		} else {
-			map.addSource('region', { type: 'geojson', data });
+			map.addSource('aoi-region', { type: 'geojson', data: regionData });
+			map.addSource('aoi-buffer', { type: 'geojson', data: bufferData });
+			// Buffer (dashed) under the boundary; faint fill under the solid line.
 			map.addLayer({
-				id: 'region-fill',
-				type: 'fill',
-				source: 'region',
-				paint: { 'fill-color': fillColor, 'fill-opacity': 0.25 }
+				id: 'aoi-buffer-line',
+				type: 'line',
+				source: 'aoi-buffer',
+				paint: aoiBufferLinePaint()
 			});
 			map.addLayer({
-				id: 'region-line',
+				id: 'aoi-region-fill',
+				type: 'fill',
+				source: 'aoi-region',
+				paint: aoiRegionFillPaint()
+			});
+			map.addLayer({
+				id: 'aoi-region-line',
 				type: 'line',
-				source: 'region',
-				paint: { 'line-color': lineColor, 'line-width': 2 }
+				source: 'aoi-region',
+				paint: aoiRegionLinePaint()
 			});
 		}
 		if (bbox) {

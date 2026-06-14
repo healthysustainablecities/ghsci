@@ -105,7 +105,7 @@ class IndicatorResultInput(_InputCommon):
     contribution is captured by the upstream observation lineage in
     the indicator's fingerprint."""
 
-    projection: Literal["values"] | None = None
+    projection: Literal["values", "values_with_nulls"] | None = None
     """Per-feature values pushdown — skips Pydantic
     ``IndicatorResultRow`` materialisation.
 
@@ -117,6 +117,13 @@ class IndicatorResultInput(_InputCommon):
     ``list[IndicatorResultRow]``. Non-finite values are filtered at
     the SQL level (NULL excluded; the kernel's old per-row
     isfinite() check still applies in Python for NaN / Inf safety).
+
+    ``"values_with_nulls"``: same path but includes feature_ids whose
+    upstream result is null; kernel receives ``dict[FeatureId, float | None]``.
+    Mirrors ``ObservationInput`` — the Family 1 ``__legacy`` access scores
+    need column-level null detection (an all-null upstream distance column,
+    e.g. ``sp_distance_pt_stop_m`` in a no-GTFS project, must propagate as
+    missing data, not 0).
 
     Same motivation as Slice 9 on ObservationInput: Family 3
     composites (``sp_daily_living_score``, ``sp_walkability_index``,

@@ -28,7 +28,12 @@ from ghsci.settings import (
     SourceSelection,
 )
 from ghsci.settings.metadata import DatasetMetadata
-from ghsci.testing import make_osm_source, make_population_source, make_project_config
+from ghsci.testing import (
+    make_osm_source,
+    make_population_source,
+    make_project_config,
+    make_project_sources,
+)
 
 
 def _make_pop_raster(path: Path) -> None:
@@ -57,6 +62,25 @@ def _osm_metadata() -> DatasetMetadata:
         attribution="© OpenStreetMap contributors",
         license="ODbL",
         citations=["OpenStreetMap"],
+    )
+
+
+def _gtfs_source(path: Path, **param_overrides: object) -> SourceSelection:
+    params: dict[str, object] = {
+        "source_path": str(path),
+        "representative_date": "20240515",
+        **param_overrides,
+    }
+    return SourceSelection(
+        loader="gtfs_loader",
+        preset=None,
+        metadata=DatasetMetadata(
+            title="Test GTFS feed",
+            attribution="Test agency",
+            license="CC-BY-4.0",
+            citations=["Test agency 2024"],
+        ),
+        params={k: v for k, v in params.items() if v is not None},
     )
 
 
@@ -372,4 +396,165 @@ def test_uploads_dir_rejects_region_shapefile_upload(tmp_path: Path) -> None:
     cfg = _config(pop, None).model_copy(update={"region": RegionFromFile(path=region)})
 
     with pytest.raises(UnresolvableConfigError, match="single-file vector formats"):
+        validate_static_apply_config(cfg, uploads_dir=uploads, staging_dir=staging)
+
+
+@pytest.mark.unit
+def test_osm_preset_default_params_merged_into_canonical(tmp_path: Path) -> None:
+    """A preset-backed OSM source must arrive at apply with the preset's
+    ``default_params`` merged via ``resolve_source_selection`` — reading the
+    RAW selection params silently dropped them (a preset-only OSM source
+    arrived empty and lost its pinned extract provider)."""
+    pop = tmp_path / "pop.tif"
+    _make_pop_raster(pop)
+    cfg = make_project_config(
+        population=make_population_source(
+            params={"source_path": str(pop), "validate_as_cog": False}
+        ),
+        osm=SourceSelection(loader="osm_loader", preset="osm_geofabrik_planet_latest"),
+    )
+    result = validate_static_apply_config(cfg)
+    assert result.canonical_osm_params["osm_extract_source"] == "Geofabrik"
+
+
+@pytest.mark.unit
+def test_non_empty_custom_data_rejected_at_apply(tmp_path: Path) -> None:
+    """``custom_data`` sources have no loader wired into the apply chain yet.
+    They must be REJECTED at static validation, not validated + snapshotted
+    and then silently ignored mid-apply."""
+    pop = tmp_path / "pop.tif"
+    _make_pop_raster(pop)
+    sources = make_project_sources(
+        population=make_population_source(
+            params={"source_path": str(pop), "validate_as_cog": False}
+        ),
+        custom_data=[
+            SourceSelection(
+                loader="raster_grid_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="My custom layer",
+                    attribution="me",
+                    license="CC0-1.0",
+                    citations=["me 2026"],
+                ),
+                params={"source_path": "custom.tif"},
+            )
+        ],
+    )
+    cfg = make_project_config(sources=sources)
+    with pytest.raises(UnresolvableConfigError, match="custom_data"):
+        validate_static_apply_config(cfg)
+
+
+@pytest.mark.unit
+def test_gtfs_entry_missing_source_path_rejected(tmp_path: Path) -> None:
+    """A GTFS entry without ``source_path`` fails static validation (the
+    check moved here from the chain wiring so it runs before save_intent)."""
+    pop = tmp_path / "pop.tif"
+    _make_pop_raster(pop)
+    bad_gtfs = SourceSelection(
+        loader="gtfs_loader",
+        preset=None,
+        metadata=DatasetMetadata(
+            title="Bad GTFS",
+            attribution="x",
+            license="CC-BY-4.0",
+            citations=["x"],
+        ),
+        params={"representative_date": "20240515"},  # no source_path
+    )
+    cfg = make_project_config(
+        population=make_population_source(
+            params={"source_path": str(pop), "validate_as_cog": False}
+        ),
+        gtfs=[bad_gtfs],
+    )
+    with pytest.raises(UnresolvableConfigError, match="source_path"):
+        validate_static_apply_config(cfg)
+
+
+@pytest.mark.unit
+def test_canonical_gtfs_params_carry_merged_entry_params(tmp_path: Path) -> None:
+    """Without uploads mode, the static result still canonicalizes every GTFS
+    entry (merged params, raw path) so the chain wiring consumes ONE shape."""
+    pop = tmp_path / "pop.tif"
+    feed = tmp_path / "feed.zip"
+    _make_pop_raster(pop)
+    feed.write_bytes(b"fake-gtfs-zip")
+    cfg = make_project_config(
+        population=make_population_source(
+            params={"source_path": str(pop), "validate_as_cog": False}
+        ),
+        gtfs=[_gtfs_source(feed, threshold_class="frequent_30")],
+    )
+    result = validate_static_apply_config(cfg)
+    assert len(result.canonical_gtfs_params) == 1
+    entry = result.canonical_gtfs_params[0]
+    assert entry["source_path"] == str(feed)
+    assert entry["representative_date"] == "20240515"
+    assert entry["threshold_class"] == "frequent_30"
+    assert result.staged_paths == []  # no staging without uploads_dir
+
+
+@pytest.mark.unit
+def test_uploads_dir_stages_gtfs_feed_and_hashes_content(tmp_path: Path) -> None:
+    """When uploads_dir is set, each GTFS feed .zip is staged through the
+    SAME sandbox as the population raster + OSM PBF, the staged copy is
+    tracked for cleanup, and the feed's bytes contribute to the apply
+    identity."""
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    pop = uploads / "pop.tif"
+    feed = uploads / "feed.zip"
+    _make_pop_raster(pop)
+    feed.write_bytes(b"fake-gtfs-zip")
+
+    cfg = make_project_config(
+        population=make_population_source(
+            params={"source_path": str(pop), "validate_as_cog": False}
+        ),
+        gtfs=[_gtfs_source(feed)],
+    )
+    result = validate_static_apply_config(cfg, uploads_dir=uploads, staging_dir=staging)
+    staged_feed = result.canonical_gtfs_params[0]["source_path"]
+    assert staged_feed != str(feed)
+    assert Path(staged_feed).is_relative_to(staging)
+    assert staged_feed in result.staged_paths
+    assert result.content_sha256 is not None
+
+    # Identity changes when the GTFS bytes change.
+    feed.write_bytes(b"DIFFERENT gtfs bytes")
+    result2 = validate_static_apply_config(
+        cfg, uploads_dir=uploads, staging_dir=staging
+    )
+    assert result.content_sha256 != result2.content_sha256, (
+        "content_sha256 should change when GTFS bytes change — "
+        "GTFS staging not folded into the apply identity"
+    )
+
+
+@pytest.mark.unit
+def test_uploads_dir_rejects_gtfs_source_path_outside_sandbox(tmp_path: Path) -> None:
+    """A GTFS feed path that resolves outside uploads_dir gets the same
+    rejection as the population raster and the OSM PBF — closing the
+    TOCTOU/symlink-escape window for operator-supplied GTFS paths."""
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    pop = uploads / "pop.tif"
+    _make_pop_raster(pop)
+    feed_outside = tmp_path / "outside.zip"
+    feed_outside.write_bytes(b"outside")
+
+    cfg = make_project_config(
+        population=make_population_source(
+            params={"source_path": str(pop), "validate_as_cog": False}
+        ),
+        gtfs=[_gtfs_source(feed_outside)],
+    )
+    with pytest.raises(UnresolvableConfigError, match="outside"):
         validate_static_apply_config(cfg, uploads_dir=uploads, staging_dir=staging)

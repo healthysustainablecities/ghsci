@@ -57,7 +57,7 @@ GridLoader) reprojects on the fly via shapely + pyproj.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import UUID
 
 import shapely.geometry
@@ -135,7 +135,7 @@ class SamplePointLoaderParams(BaseModel):
     every sample point along every network edge regardless of
     grid_cell coverage.
 
-    Legacy GHSCI v0 parity: when ``ProjectConfig.region_buffer_m``
+    Legacy GHSCI v0 parity: when ``ProjectConfig.region.buffer_m``
     is set (the legacy ``study_buffer`` step), the network is built
     from the buffered region (``project_region_buffered``) and so
     extends outside the urban polygon to capture peripheral edges
@@ -153,6 +153,13 @@ class SamplePointLoaderParams(BaseModel):
     Set ``True`` to drop sample points without grid_cell coverage —
     matches legacy v0 behaviour where sample points stayed inside
     the urban polygon while the network extended into the buffer."""
+
+    dedup_coincident: bool = False
+    """When ``True``, drop geometrically-coincident sample points (e.g. the
+    duplicate points emitted at a junction where several edges share a start
+    node). Legacy GHSCI v0 parity (``_07_locate_origins_destinations``'s
+    ``DELETE … st_equals``); opt-in like ``clip_to_grid_cells`` so the modern
+    default leaves every interpolated point in place."""
 
     @field_validator("interval_m")
     @classmethod
@@ -221,8 +228,10 @@ class SamplePointLoader:
         # ``params.grid_crs`` (typ. EPSG:4326). Reproject the grid cells INTO
         # the network CRS so containment runs in a single coordinate space
         # (a no-op when the CRSes match — pyproj short-circuits identity).
+        from ghsci.loaders.builtins._network_io import network_crs as _net_crs
+
         graph = self._load_network_graph(upstreams["network"])
-        network_crs = self._network_crs(graph)
+        network_crs = _net_crs(graph)
         reprojected = self._reproject_cells(grid_cells, params.grid_crs, network_crs)
 
         cell_polygons = [(cell_id, polygon) for cell_id, _ref, polygon in reprojected]
@@ -242,20 +251,57 @@ class SamplePointLoader:
         features: list[FeatureWrite] = []
         relationships: list[RelationshipWrite] = []
 
+        # Dedup of geometrically-coincident junction points (legacy v0
+        # ``_07_locate_origins_destinations`` ``DELETE … st_equals``): edges that
+        # share a start node each emit a point at that node's coordinates. The
+        # seen-set drops the duplicates (legacy regime only; opt-in like
+        # ``clip_to_grid_cells``). Rounded to mm to coalesce float noise.
+        seen_coords: set[tuple[float, float]] = set()
+
+        # Collapse reciprocal edges: an osmnx ``MultiDiGraph`` stores every
+        # two-way street as BOTH ``u→v`` and ``v→u`` (pedestrian networks are
+        # 100% reciprocal). Walking ``graph.edges()`` directed would sample each
+        # physical street twice (~2x the sample points, e.g. Las Palmas 69k vs
+        # legacy 34k). Sample each segment ONCE by skipping an undirected pair
+        # already walked. Keyed on ``(frozenset((u, v)), key)`` so a genuine
+        # parallel edge (same direction, different key) is kept while the
+        # reciprocal (opposite direction, same key) is dropped. Always on — this
+        # is correct for every profile (routing stays undirected regardless) and
+        # is a sampling-grain fix, not a method choice, so not a config switch.
+        seen_edges: set[tuple[frozenset[Any], Any]] = set()
+
         point_index = 0
         for u, v, _key, edge_data in graph.edges(keys=True, data=True):
             edge_geom = self._edge_geometry(graph, u, v, edge_data)
             if edge_geom is None or edge_geom.length == 0:
                 continue
-            for sub_point in self._walk_edge(edge_geom, params.interval_m):
+            undirected_key = (frozenset((u, v)), _key)
+            if undirected_key in seen_edges:
+                continue
+            seen_edges.add(undirected_key)
+            # Project the two endpoint nodes onto the edge geometry ONCE per edge.
+            # ``project`` returns the along-edge arc length of each endpoint (0 or
+            # length, robust to OSMnx storing the geometry reversed vs u→v) — the
+            # legacy ``ST_LineLocatePoint`` of n1/n2. Per-point offsets are the
+            # absolute difference against the sample point's own along-edge
+            # distance (legacy ``ST_LineSubstring(LEAST/GREATEST(...))``).
+            llp_u, llp_v = self._endpoint_measures(graph, u, v, edge_geom)
+            for sub_point, dist_along in self._walk_edge(edge_geom, params.interval_m):
                 # Assign the id from the absolute walk-position and advance
-                # the counter for EVERY sub-point, before the clip decision
+                # the counter for EVERY sub-point, before the clip/dedup decision
                 # below. If the counter only advanced for kept points, toggling
-                # clip_to_grid_cells would shift every following point's
-                # source_record_ref (and thus its deterministic feature_id),
-                # breaking scenario replay across a flag change.
+                # clip_to_grid_cells / dedup_coincident would shift every
+                # following point's source_record_ref (and thus its deterministic
+                # feature_id), breaking scenario replay across a flag change.
                 current_index = point_index
                 point_index += 1
+                if params.dedup_coincident:
+                    coord_key = (round(sub_point.x, 3), round(sub_point.y, 3))
+                    if coord_key in seen_coords:
+                        continue
+                    seen_coords.add(coord_key)
+                n1_distance = abs(dist_along - llp_u)
+                n2_distance = abs(dist_along - llp_v)
                 # Containment: point-in-polygon via the STRtree.
                 # First matching cell wins (sample points should
                 # fall in exactly one cell; on a shared boundary
@@ -264,7 +310,7 @@ class SamplePointLoader:
                 container = self._find_container_via_tree(
                     sub_point, cell_tree, cell_polygons
                 )
-                # Legacy GHSCI v0 parity: when region_buffer_m is set,
+                # Legacy GHSCI v0 parity: when region.buffer_m is set,
                 # the network is built from the buffered region and
                 # extends outside the urban
                 # polygon; without clipping, sample points along
@@ -287,6 +333,11 @@ class SamplePointLoader:
                         type_slug="sample_point",
                         source_id=ctx.source_id,
                         ingestion_run_id=ctx.ingestion_run_id,
+                        # ``sub_point`` is in the network's metric CRS (typ.
+                        # EPSG:3857), NOT canonical 4326 — sample_point is the one
+                        # curated layer stored in metric CRS (CLAUDE.md "sample_point
+                        # CRS" gotcha). Do NOT reproject to 4326 here; map read paths
+                        # transform FROM this CRS via ``_layer_geometry_crs``.
                         geometry_wkb_hex=shapely.wkb.dumps(sub_point).hex().upper(),
                         name=None,
                         source_record_ref=source_record_ref,
@@ -294,6 +345,15 @@ class SamplePointLoader:
                             "edge_u": str(u),
                             "edge_v": str(v),
                             "point_index": current_index,
+                            # Two-node interpolation inputs (legacy parity). n1/n2
+                            # are the edge-endpoint OSMnx node ids; the offsets are
+                            # the along-edge metres from this point to each. Stored
+                            # always (harmless metadata; the modern nearest_node
+                            # snap ignores them).
+                            "n1": str(u),
+                            "n2": str(v),
+                            "n1_distance": float(n1_distance),
+                            "n2_distance": float(n2_distance),
                         },
                         valid_from=ctx.started_at,
                     )
@@ -325,8 +385,8 @@ class SamplePointLoader:
         ``source_record_ref`` so re-applies are deterministic and a
         cell maps to the same origin id across runs. The centroid is
         taken in network CRS (the polygons are already reprojected), so
-        AccessibilityLoader snaps it to the graph exactly as it does an
-        edge-walk point — no downstream code distinguishes the two
+        the accessibility indicators snap it to the graph exactly as they do
+        an edge-walk point — no downstream code distinguishes the two
         origin models."""
         features: list[FeatureWrite] = []
         relationships: list[RelationshipWrite] = []
@@ -368,7 +428,7 @@ class SamplePointLoader:
 
     def _load_network_graph(self, network_result: LoaderRunResult) -> Any:
         """Rebuild the osmnx graph from the network sentinel's GeoArrow
-        GeoParquet nodes+edges (shared with AccessibilityLoader)."""
+        GeoParquet nodes+edges (shared read path in ``_network_io``)."""
         from ghsci.loaders.builtins._network_io import load_network_graph
 
         return load_network_graph(network_result)
@@ -422,7 +482,7 @@ class SamplePointLoader:
         intermediate vertices; otherwise we synthesize a straight
         line from the endpoint node coordinates."""
         if "geometry" in edge_data and edge_data["geometry"] is not None:
-            return edge_data["geometry"]
+            return cast(BaseGeometry, edge_data["geometry"])
         try:
             u_data = graph.nodes[u]
             v_data = graph.nodes[v]
@@ -432,49 +492,40 @@ class SamplePointLoader:
         except (KeyError, TypeError):
             return None
 
+    def _endpoint_measures(
+        self, graph: Any, u: Any, v: Any, edge_geom: BaseGeometry
+    ) -> tuple[float, float]:
+        """``(llp_u, llp_v)`` — the along-edge arc length of each endpoint node,
+        via ``edge_geom.project(node_point)``. Returns ``(0, length)`` if the
+        node coordinates are unavailable (defensive; M8 NetworkLoader always
+        writes x/y), assuming the geometry runs u→v in that fallback."""
+        try:
+            u_pt = shapely.geometry.Point(graph.nodes[u]["x"], graph.nodes[u]["y"])
+            v_pt = shapely.geometry.Point(graph.nodes[v]["x"], graph.nodes[v]["y"])
+        except (KeyError, TypeError):
+            return 0.0, float(edge_geom.length)
+        return float(edge_geom.project(u_pt)), float(edge_geom.project(v_pt))
+
     def _walk_edge(
         self, edge_geom: BaseGeometry, interval_m: float
-    ) -> Iterable[shapely.geometry.Point]:
-        """Yield Points evenly spaced along the LineString. The
-        first point sits at distance 0 (edge start), then at
+    ) -> Iterable[tuple[shapely.geometry.Point, float]]:
+        """Yield ``(Point, distance_along_edge)`` evenly spaced along the
+        LineString. The first point sits at distance 0 (edge start), then at
         ``interval_m, 2*interval_m, …`` until the end of the edge.
         The end-of-edge point is included only when it lands
         exactly on a multiple — otherwise we'd double-count when
-        two edges share an endpoint."""
+        two edges share an endpoint.
+
+        The distance-along-edge is the legacy ``ST_LineLocatePoint`` measure the
+        two-node interpolation needs (``n1_distance``/``n2_distance`` are derived
+        from it against the projected endpoint positions in ``derive``)."""
         length = edge_geom.length
         if length == 0:
             return
         d = 0.0
         while d <= length:
-            yield edge_geom.interpolate(d)
+            yield edge_geom.interpolate(d), d
             d += interval_m
-
-    def _network_crs(self, graph: Any) -> str:
-        from ghsci.loaders.builtins._network_io import network_crs
-
-        return network_crs(graph)
-
-    def _find_container(
-        self,
-        point: shapely.geometry.Point,
-        cell_polygons: list[tuple[Any, BaseGeometry]],
-    ) -> Any | None:
-        """Linear scan over grid cells; return the FIRST cell whose
-        polygon covers the point. Uses ``covers`` (interior + boundary)
-        rather than ``contains`` (interior only) so that a sample
-        point landing exactly on a cell boundary still gets a parent
-        — which matters at the 30m sample-spacing scale where edge
-        starts at network nodes that happen to fall on grid boundaries
-        produce many such points. The "first cell wins" rule keeps
-        re-applies deterministic for points on shared boundaries.
-
-        O(n) scan kept for unit-test convenience; the production
-        path (``derive``) uses the STRtree-backed ``_find_container_via_tree``.
-        """
-        for cell_id, polygon in cell_polygons:
-            if polygon.covers(point):
-                return cell_id
-        return None
 
     def _build_cell_tree(
         self,
@@ -509,7 +560,8 @@ class SamplePointLoader:
         bbox+strict-intersect filter; we then run the authoritative
         ``polygon.covers(point)`` test on the (typically very few)
         intersecting candidates to handle the boundary-inclusive
-        case (matches the linear-scan ``_find_container`` semantics).
+        case (``covers`` includes the boundary; ``contains`` would
+        orphan sample points landing exactly on a cell edge/corner).
 
         When multiple cells cover the point (boundary case), picks
         the lowest tree-index match — deterministic "first cell wins"

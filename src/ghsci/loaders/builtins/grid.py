@@ -2,12 +2,16 @@
 ``grid_cell`` features and writes containment relationships in one
 atomic batch.
 
-**Status — a non-default alternative.** The v1 default population/grid path
-is ``RasterGridLoader`` (cells = raster pixels), which the resolver wires into
-every apply. ``GridLoader`` (synthetic tessellation, ``integration_role=
-"grid_cells"``) is registered and fully tested but is **not** wired into the
-default apply chain — it is retained for legacy vector-grid parity and
-non-raster grid use, selectable explicitly. See ``orchestration/resolver.py``.
+**Status — UNREACHABLE from the apply path (tracked for removal).** The v1
+default population/grid path is ``RasterGridLoader`` (cells = raster pixels),
+which the resolver wires into every apply. ``GridLoader`` (synthetic
+tessellation, ``integration_role="grid_cells"``) is registered and fully
+tested, but **no code path ever selects it** — the resolver hardcodes
+``RasterGridLoader`` and the "selectable explicitly" affordance below has no
+implementation. As of the 2026-06 data-pipeline review it is reachable only
+from its own unit tests. Retained for now for potential legacy vector-grid /
+non-raster-grid use; revisit and DELETE (~360 LOC) if no selector is added.
+See ``orchestration/resolver.py`` and the [[gridloader-unreachable]] memory.
 
 Per ``docs/architecture/05_DATA_PIPELINE.md`` "CuratedWriteBatch with
 relationships": grid cells AND their ``spatial_containment``
@@ -38,10 +42,11 @@ from collections.abc import Iterator
 from typing import Any
 from uuid import UUID
 
-import shapely.geometry  # type: ignore[import-untyped]
-import shapely.wkb  # type: ignore[import-untyped]
+import shapely.geometry
+import shapely.wkb
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
@@ -186,11 +191,11 @@ class GridLoader:
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
 
         region_result: LoaderRunResult = upstreams["region"]
-        region_feature = self._pick_region(region_result, params.region_record_ref)
-        region_polygon = shapely.wkb.loads(
-            bytes.fromhex(region_feature.geometry_wkb_hex)
+        region_feat = _upstreams.region_feature(
+            region_result, params.region_record_ref, loader_name="GridLoader"
         )
-        region_id: FeatureId = region_feature.id
+        region_polygon = shapely.wkb.loads(bytes.fromhex(region_feat.geometry_wkb_hex))
+        region_id: FeatureId = region_feat.id
 
         cells: list[FeatureWrite] = []
         relationships: list[RelationshipWrite] = []
@@ -215,14 +220,9 @@ class GridLoader:
             # Pairs with bulk_insert_features's content-equality
             # no-op: same id + same content → no churn → scenarios
             # that reference baseline cells by feature_id stay valid.
-            cell_record_ref_for_id = (
-                f"{params.source_record_ref_prefix}_{index_x}_{index_y}"
-            )
-            cell_id = feature_id_for(
-                feature_type_id, ctx.source_id, cell_record_ref_for_id
-            )
-            wkb_hex = shapely.wkb.dumps(cell_polygon).hex().upper()
             cell_record_ref = f"{params.source_record_ref_prefix}_{index_x}_{index_y}"
+            cell_id = feature_id_for(feature_type_id, ctx.source_id, cell_record_ref)
+            wkb_hex = shapely.wkb.dumps(cell_polygon).hex().upper()
             cells.append(
                 FeatureWrite(
                     id=cell_id,
@@ -256,25 +256,6 @@ class GridLoader:
             )
 
         return CuratedWriteBatch(features=cells, relationships=relationships)
-
-    def _pick_region(self, region_result: LoaderRunResult, record_ref: str) -> Any:
-        """Return the FeatureRow for the named region from the
-        upstream's ``applied['features']``. Strict match on
-        ``source_record_ref`` — no "single-feature fallback" because
-        that would silently pick the wrong region in multi-region
-        projects (e.g., upstream emits ``metro_region`` but caller
-        defaults to ``project_region``)."""
-        feats = region_result.applied.get("features", [])
-        for feat in feats:
-            if feat.source_record_ref == record_ref:
-                return feat
-        raise ValueError(
-            f"GridLoader: region feature {record_ref!r} not found in "
-            f"upstream 'region' loader's results "
-            f"(saw {[f.source_record_ref for f in feats]!r}). "
-            "Set GridLoaderParams.region_record_ref to match the "
-            "upstream region's source_record_ref."
-        )
 
 
 def _walk_grid(
@@ -333,6 +314,13 @@ def _walk_grid_metric(
     """
     import pyproj
     import shapely.ops as sops
+
+    from ghsci.roi._geometry import assert_crs_covers
+
+    # Same guard as the network's target_crs and the region buffer: a metric CRS that
+    # doesn't cover the region projects it to infinity → a garbage grid. Fail loud
+    # with the correct local zone rather than tessellate over inf bounds.
+    assert_crs_covers(metric_crs, region_polygon)
 
     to_metric = pyproj.Transformer.from_crs(
         "EPSG:4326", metric_crs, always_xy=True

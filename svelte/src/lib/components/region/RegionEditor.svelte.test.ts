@@ -6,6 +6,8 @@ test('Update emits the assembled bounds region from entered values', async () =>
 	const onupdate = vi.fn();
 	const screen = render(RegionEditor, { onupdate });
 
+	// The editor opens on the draft's default kind ('place'); switch to bounds.
+	await screen.getByRole('combobox').selectOptions('bounds');
 	// Fields start empty (no Las Palmas pre-fill) — enter a bbox.
 	await screen.getByRole('spinbutton', { name: 'Min lon' }).fill('-15.5');
 	await screen.getByRole('spinbutton', { name: 'Min lat' }).fill('28');

@@ -1,220 +1,74 @@
-"""``OpenSpaceLoader`` — derives Public Open Space (POS) polygon
-features from OsmLoader's Standardized parquet (M8 slice 5).
+"""``OpenSpaceLoader`` — derives public Areas of Open Space (AOS) from
+OsmLoader's Standardized parquet, replicating the legacy GHSCI v0 algorithm.
 
-Per ``docs/architecture/M8_PLAN.md`` slice 5: ports the legacy v0
-cascade from ``process/configuration/templates/osm_open_space.yml``
-+ ``process/subprocesses/_06_open_space_areas_setup.py`` into a
-declarative, named-stage pipeline. Industry-aligned per the slice-5
-research validation: the cascade-with-named-stages shape mirrors
-Tilezen's production OSM landuse pipeline (the closest production
-analog at OSM-planet scale).
+This is a faithful, simplified port of the legacy reference
+``process/subprocesses/_06_open_space_areas_setup.py`` (``aos_setup_queries``)
++ ``osm_open_space.yml``. The "definition of open space" (tag criteria +
+thresholds) lives in :mod:`._open_space_def` as a single swappable block; the
+pipeline below is the legacy *algorithm* operating on that definition.
 
-Layer 1 vocabularies (pinned in
-``ghsci.loaders.taxonomies.open_space_vocab``):
+Pipeline (all geometry in the project metric CRS; legacy ran in the city's
+projected CRS, so every threshold — 800 m, 50 m, 0.4/1.5 ha — is metric):
 
-* ``function`` = UK OS Open Greenspace enum (10 classes)
-* ``pub_access`` = USGS PAD-US enum (OA/RA/XA/UK)
+1. Read every OSM polygon in the AOI; reproject to the metric CRS.
+2. **Inclusion** — keep polygons matching the legacy inclusion criteria.
+3. **Exclusion-subtract** — subtract the union of excluded polygons
+   (military / private / industrial …) from each open space; drop empties.
+4. **Flags** — area_ha, roundness (= area / min-bounding-circle area, the
+   legacy definition), min-bounding-circle diameter, water_feature,
+   linear_features (pure water lines), the singular ``linear_feature``
+   OR-rule, and ``public_access`` by tags.
+5. **acceptable_linear_feature** — re-admit linear slivers that sit
+   within / strongly intersect / run conjoint-to / are big enough to contain a
+   real open space (the legacy re-acceptance pass).
+6. **within_public corrections** — a private space inside a public one counts
+   as within_public (so it bridges clusters); a public space inside a truly
+   private one is demoted to not-public.
+7. **Cluster → AOS** — dissolve touching/overlapping participating polygons
+   into Areas of Open Space (legacy ``ST_ClusterWithin(.001)``).
+8. **Emit public AOS** — for each AOS with public area > 0.001 ha, emit one
+   ``open_space`` feature: geometry = the full AOS polygon (EPSG:4326),
+   ``attributes_json.area_ha`` = the *public* area (legacy ``aos_ha_public``,
+   what the accessibility "large park ≥ 1.5 ha" gate reads).
 
-Layer 2 (this loader's input): YAML cascade authored against those
-vocabularies. Two packaged YAMLs ship:
-
-* ``data/who_open_space_v2.yaml`` (recommended; OS / PAD-US, attrs
-  before clustering)
-* ``data/who_open_space_legacy.yaml`` (bit-exact v0 replication;
-  cluster before attrs; binary OA/XA only)
-
-Operators select via ``params.base_taxonomy = "v2" | "legacy_v0"``
-and extend via an optional overlay. Each cascade stage is a
-declarative Pydantic-validated config; per-stage opt-out via
-``enabled: false``; pipeline order is explicit in YAML
-``stage_order``.
-
-The geometric ops (water subtraction, linear-feature filter,
-clustering, attribute computation) run in pure Python via shapely
-2.x — DuckDB-spatial is used only for the upstream parquet read
-+ AOI clip. Pure-Python keeps each stage trivially testable; the
-volume scales (10k-50k candidate polygons per city is well within
-shapely's perf envelope).
+Only *public* AOS are emitted — the accessibility chain consumes only public
+open space, and legacy's ``aos_public`` filter (``aos_ha_public > 0.001``)
+means not-public-only AOS never produce destinations, so their bookkeeping is
+omitted (no change to the public result).
 """
 
 from __future__ import annotations
 
-import math
-from collections.abc import Callable, Iterable
+import hashlib
+import logging
+from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import shapely
 import shapely.geometry
 import shapely.ops
 import shapely.wkb
-import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 from shapely.geometry.base import BaseGeometry
+from shapely.strtree import STRtree
 
+from ghsci.loaders.builtins import _open_space_def as osdef
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
+from ghsci.loaders.builtins._geo import reproject
+from ghsci.loaders.builtins._osm_parquet import iter_osm_rows
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
-from ghsci.loaders.taxonomies.match_expression import MatchExpression
-from ghsci.loaders.taxonomies.open_space_vocab import (
-    OpenGreenspaceFunction,
-    PubAccess,
-)
-from ghsci.loaders.types import (
-    CuratedWriteBatch,
-    ExpectationSet,
-    LoaderContext,
-)
+from ghsci.loaders.types import CuratedWriteBatch, ExpectationSet, LoaderContext
+from ghsci.roi._geometry import _auto_utm_crs, assert_crs_covers
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 
-_PACKAGED_YAML_DIR = Path(__file__).resolve().parent.parent / "data"
-_DEFAULT_V2_YAML = _PACKAGED_YAML_DIR / "who_open_space_v2.yaml"
-_DEFAULT_LEGACY_YAML = _PACKAGED_YAML_DIR / "who_open_space_legacy.yaml"
-
-# Earth radius for haversine area approximations. Areas computed in
-# square metres via local-tangent-plane rectangular approximation —
-# good to ~0.1% at city scale, far exceeding the ≥1.5 ha indicator
-# threshold's tolerance. Strict equal-area projection is a v1.x
-# refinement (per the slice-5 research note: legacy v0 used local
-# UTM via PostGIS; v2 indicators reproject indicator-side).
-_EARTH_RADIUS_M = 6_371_008.8
-
-
-# ---------------------------------------------------------------------
-# Cascade config (Pydantic models for the YAML).
-# ---------------------------------------------------------------------
-
-
-class _AccessCascadeConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    open_access: MatchExpression
-    """Conjunction that MUST hold for ``pub_access=OA``. Typically a
-    series of ``tag_not_in`` rules over institutional / commercial
-    tag values."""
-
-    restricted_access: MatchExpression | None = None
-    """Disjunction that trips ``pub_access=RA`` when the candidate
-    fails the open_access test but matches anything here. ``None``
-    (legacy mode) means RA is unreachable — failures collapse to XA."""
-
-
-class _WaterSubtractionConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    tags: dict[str, list[str]]
-    """``key -> [values]``. Polygons in the same parquet whose tags
-    match any of these get unioned into the "water mask"; each POS
-    candidate gets that mask subtracted via ``ST_Difference`` /
-    ``shapely.geometry.difference``. Reduces a 3-ha park containing
-    a 2-ha lake to area_ha=1 for the WHO ≥1.5-ha gate."""
-
-
-class _LinearFilterConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    area_ha_threshold: float
-    roundness_threshold: float
-    tags: MatchExpression
-    """A polygon trips the filter (and is dropped) when:
-    legacy: ``(area > thresh AND roundness < thresh) OR tags match``
-    v2: ``(area > thresh AND roundness < thresh) AND tags match``
-
-    The legacy/v2 split is selected via the YAML's
-    ``tags`` shape (legacy uses ``or`` of presence checks, v2 uses
-    ``and``). The loader is grammar-agnostic — the operator picks
-    the boolean shape they want."""
-
-
-class _ClusteringConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    method: str = "cluster_within"
-    """``cluster_within`` (touching/overlapping via
-    ``shapely.unary_union``) or ``none`` (no clustering)."""
-
-    eps_m: float = 0.0
-    """Buffer distance for clustering. ``0.0`` = touching/overlapping
-    only (legacy default). Higher values catch near-adjacent polygons
-    separated by a road or path."""
-
-    group_by: list[str] = Field(default_factory=list)
-    """Attribute fields that must match for two polygons to cluster
-    together. Empty list = cluster regardless (legacy). v2 default
-    is ``["pub_access"]`` — prevents a small public park from
-    inheriting a glued private golf course's flag (codex slice-5
-    review #5)."""
-
-
-class _AttributesConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    compute: list[str] = Field(default_factory=list)
-    """Names of attribute helpers to run on each surviving candidate.
-    Recognized: ``area_ha``, ``roundness``, ``min_bounding_circle_area``,
-    ``water_feature_flag``."""
-
-
-class _KindConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    id: str
-    label: str
-    function_override: OpenGreenspaceFunction | None = None
-    """When set, the emitted curated.feature row uses this function
-    string regardless of the kind id (used by the legacy YAML to
-    map its single ``aos`` kind to ``public_park_or_garden``)."""
-
-    inclusion: MatchExpression
-    hard_exclusion: MatchExpression | None = None
-    public_access_cascade: _AccessCascadeConfig | None = None
-    water_subtraction: _WaterSubtractionConfig | None = None
-    linear_feature_filter: _LinearFilterConfig | None = None
-    attributes: _AttributesConfig | None = None
-    clustering: _ClusteringConfig | None = None
-
-    @field_validator("id")
-    @classmethod
-    def _id_non_empty(cls, value: str) -> str:
-        if not value or not value.strip():
-            raise ValueError("kind.id must be non-empty")
-        return value
-
-
-class _CascadeConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    schema_version: str
-    taxonomy: str
-    stage_order: list[str]
-    kinds: list[_KindConfig] = Field(min_length=1)
-
-    @field_validator("stage_order")
-    @classmethod
-    def _validate_stage_order(cls, value: list[str]) -> list[str]:
-        recognized = {
-            "inclusion",
-            "hard_exclusion",
-            "public_access_cascade",
-            "water_subtraction",
-            "linear_feature_filter",
-            "attributes",
-            "clustering",
-        }
-        for stage in value:
-            if stage not in recognized:
-                raise ValueError(
-                    f"unknown stage {stage!r} in stage_order; "
-                    f"valid stages: {sorted(recognized)!r}"
-                )
-        if "inclusion" not in value:
-            raise ValueError(
-                "stage_order must include 'inclusion' (the candidate "
-                "selector — without it the cascade has no input)"
-            )
-        return value
+_DEFINITION = osdef.LEGACY
+_LOG = logging.getLogger("ghsci.loaders.open_space")
 
 
 # ---------------------------------------------------------------------
@@ -230,293 +84,391 @@ class OpenSpaceLoaderParams(BaseModel):
     feature_type (``geometry_family="polygon"``)."""
 
     region_record_ref: str = "project_region"
+    """Source-record-ref of the upstream region feature used as the AOI clip."""
 
-    base_taxonomy: str = "v2"
-    """``v2`` (recommended) loads ``data/who_open_space_v2.yaml``;
-    ``legacy_v0`` loads ``data/who_open_space_legacy.yaml`` for
-    bit-exact replication of the GHSCI v0 results. Operators
-    porting from v0 should run legacy first (zero result diff),
-    then plan a migration to v2 on their schedule."""
-
-    overlay_path: str | None = None
-    """Path to an operator overlay YAML. Overlay kinds with the same
-    id as a base kind REPLACE the base entry; new ids extend.
-    Mirrors ``PoiLoaderParams.layer2_overlay_path`` semantics."""
+    metric_crs: str | None = None
+    """Projected (metric) CRS for the legacy geometry math. ``None`` auto-picks
+    the region's local UTM zone (legacy used the city's projected CRS). Must be
+    projected and cover the region — validated via ``assert_crs_covers``."""
 
     source_record_ref_prefix: str = "open_space"
+    """Prefix for synthesized ``source_record_ref`` values (the representative
+    OSM element of each AOS is appended)."""
 
-    @field_validator("base_taxonomy")
+    @field_validator("metric_crs")
     @classmethod
-    def _valid_base(cls, value: str) -> str:
-        if value not in ("v2", "legacy_v0"):
-            raise ValueError(
-                f"base_taxonomy must be 'v2' or 'legacy_v0'; got {value!r}"
-            )
+    def _metric_non_empty(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("metric_crs must be a non-empty CRS id or None")
         return value
 
 
 class OpenSpaceExpectations(ExpectationSet):
     expected_min_features: int = 0
-    """``0`` because synthetic test AOIs may produce zero matches.
-    Real city applies tighten via project config."""
+    """``0`` because synthetic test AOIs may produce zero matches; real-city
+    applies tighten via project config."""
 
 
 # ---------------------------------------------------------------------
-# Internal candidate model — one OSM polygon walking the cascade.
+# Internal AOS-candidate row (geometry in the metric CRS).
 # ---------------------------------------------------------------------
 
 
-class _Candidate(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        frozen=False,
-        arbitrary_types_allowed=True,
-    )
+@dataclass
+class _OS:
+    """One open-space polygon walking the legacy pipeline (metric CRS)."""
 
     element_type: str
     element_id: str
     tags: dict[str, str]
-    geometry: BaseGeometry
-    pub_access: PubAccess = "UK"
-    attributes: dict[str, Any] = Field(default_factory=dict)
+    geom: BaseGeometry
+    idx: int = 0  # stable ordering proxy for the legacy SERIAL ``os_id``
+    area_ha: float = 0.0
+    diameter_m: float = 0.0  # min-bounding-circle diameter (used cross-stage)
+    linear_features: bool = False  # plural: pure water line
+    linear_feature: bool = False  # singular: morphological OR-rule
+    acceptable_linear: bool = False
+    public_access: bool = False
+    within_public: bool = False
 
 
 # ---------------------------------------------------------------------
-# Stage helpers — each takes the current candidate list + stage config
-# and returns a new list. Pure-Python; geometric ops via shapely.
+# Tag predicates (legacy ``IN`` / ``IS NOT NULL`` semantics).
 # ---------------------------------------------------------------------
 
 
-def _stage_inclusion(
-    candidates: list[_Candidate], rule: MatchExpression, **_: Any
-) -> list[_Candidate]:
-    return [c for c in candidates if rule.matches(c.tags)]
+def _val(tags: dict[str, str], key: str) -> str | None:
+    v = tags.get(key)
+    return v if v not in (None, "") else None
 
 
-def _stage_hard_exclusion(
-    candidates: list[_Candidate], rule: MatchExpression | None, **_: Any
-) -> list[_Candidate]:
-    if rule is None:
-        return candidates
-    return [c for c in candidates if not rule.matches(c.tags)]
+def _is_included(tags: dict[str, str], d: osdef.OpenSpaceDefinition) -> bool:
+    if any(_val(tags, k) is not None for k in d.include_present_keys):
+        return True
+    if _val(tags, "place") in d.include_place:
+        return True
+    if _val(tags, "highway") in d.include_highway:
+        return True
+    if (_val(tags, "landuse") or "") in d.landuse:
+        return True
+    if (_val(tags, "boundary") or "") in d.boundary:
+        return True
+    return False
 
 
-def _stage_public_access_cascade(
-    candidates: list[_Candidate], cfg: _AccessCascadeConfig | None, **_: Any
-) -> list[_Candidate]:
-    if cfg is None:
-        return candidates
-    out: list[_Candidate] = []
-    for c in candidates:
-        if cfg.open_access.matches(c.tags):
-            c.pub_access = "OA"
-        elif cfg.restricted_access is not None and cfg.restricted_access.matches(
-            c.tags
-        ):
-            c.pub_access = "RA"
-        else:
-            c.pub_access = "XA"
-        out.append(c)
-    return out
+def _is_excluded(tags: dict[str, str], d: osdef.OpenSpaceDefinition) -> bool:
+    if any(_val(tags, k) is not None for k in d.exclude_present_keys):
+        return True
+    if (_val(tags, "access") or "") in d.exclude_access:
+        return True
+    if (_val(tags, "landuse") or "") in d.exclude_landuse:
+        return True
+    return False
 
 
-def _stage_water_subtraction(
-    candidates: list[_Candidate],
-    cfg: _WaterSubtractionConfig | None,
-    *,
-    all_features: list[_Candidate],
-    **_: Any,
-) -> list[_Candidate]:
-    if cfg is None:
-        return candidates
-    # Build the water mask from ALL features in the parquet (not
-    # just the surviving candidates) — water polygons live alongside
-    # parks in OSM and are typically already excluded by the
-    # inclusion stage, so we have to look at the full population.
-    water_geoms: list[BaseGeometry] = []
-    for f in all_features:
-        for key, values in cfg.tags.items():
-            v = f.tags.get(key)
-            if v is not None and v in values:
-                water_geoms.append(f.geometry)
+def _is_water_feature(tags: dict[str, str], d: osdef.OpenSpaceDefinition) -> bool:
+    for key in ("natural", "landuse", "leisure"):
+        if (_val(tags, key) or "") in d.water:
+            return True
+    if (_val(tags, "sport") or "") in d.water_sports:
+        return True
+    return any(_val(tags, k) is not None for k in d.water_present_keys)
+
+
+def _is_linear_features(tags: dict[str, str], d: osdef.OpenSpaceDefinition) -> bool:
+    return any(
+        (_val(tags, key) or "") in d.linear
+        for key in ("waterway", "natural", "landuse", "leisure")
+    )
+
+
+def _is_public_by_tags(
+    tags: dict[str, str], *, water_feature: bool, d: osdef.OpenSpaceDefinition
+) -> bool:
+    # public_not_in: for every key, value NULL or NOT IN the excluded set.
+    for key, banned in d.public_not_in.items():
+        v = _val(tags, key)
+        if v is not None and v in banned:
+            return False
+    # additional_public_criteria: golf IS NULL AND water_feature = FALSE.
+    if _val(tags, "golf") is not None:
+        return False
+    return not water_feature
+
+
+# ---------------------------------------------------------------------
+# Geometry helpers (metric CRS — areas in m², lengths in m).
+# ---------------------------------------------------------------------
+
+
+def _area_ha(geom: BaseGeometry) -> float:
+    return float(geom.area) / 10_000.0
+
+
+def _roundness(geom: BaseGeometry) -> float:
+    """Legacy roundness = ``ST_Area(geom) / ST_Area(MinimumBoundingCircle)``.
+
+    NOT the isoperimetric quotient — the legacy SQL uses the bounding-circle
+    area ratio, and the 0.25 threshold is calibrated to it."""
+    mbc_area = float(shapely.minimum_bounding_circle(geom).area)
+    if mbc_area == 0.0:
+        return 0.0
+    return float(geom.area) / mbc_area
+
+
+def _diameter_m(geom: BaseGeometry) -> float:
+    """Min-bounding-circle diameter in metres (legacy
+    ``2*sqrt(mbc_area/pi)`` == ``2 * minimum_bounding_radius``)."""
+    return 2.0 * float(shapely.minimum_bounding_radius(geom))
+
+
+def _line_intersection_length(a: BaseGeometry, b: BaseGeometry) -> float:
+    """Total length of the LINE-dimensional parts of ``a ∩ b`` — the shapely
+    equivalent of legacy ``ST_Length(ST_CollectionExtract(ST_Intersection,2))``
+    (shared boundary length when two polygons touch)."""
+    inter = a.intersection(b)
+    if inter.is_empty:
+        return 0.0
+    geoms = getattr(inter, "geoms", [inter])
+    total = 0.0
+    for g in geoms:
+        if g.geom_type in ("LineString", "LinearRing", "MultiLineString"):
+            total += float(g.length)
+    return total
+
+
+def _polygonal_or_none(geom: BaseGeometry) -> BaseGeometry | None:
+    """Keep only the polygonal part of ``geom`` (a ``difference`` may yield a
+    GeometryCollection with line/point slivers); ``None`` if nothing areal
+    survives."""
+    if geom.is_empty:
+        return None
+    if geom.geom_type in ("Polygon", "MultiPolygon"):
+        return geom
+    parts = [
+        p
+        for p in getattr(geom, "geoms", [])
+        if p.geom_type in ("Polygon", "MultiPolygon")
+    ]
+    if not parts:
+        return None
+    return parts[0] if len(parts) == 1 else shapely.ops.unary_union(parts)
+
+
+# ---------------------------------------------------------------------
+# Pipeline stages (each pure; operate on lists of ``_OS``).
+# ---------------------------------------------------------------------
+
+
+def _flag_morphology(spaces: list[_OS], d: osdef.OpenSpaceDefinition) -> None:
+    """area_ha, roundness, diameter, water/linear flags, the singular
+    ``linear_feature`` OR-rule, and tag-based public_access (in place)."""
+    for s in spaces:
+        s.area_ha = _area_ha(s.geom)
+        s.diameter_m = _diameter_m(s.geom)
+        roundness = _roundness(s.geom)  # local: only feeds the linear_feature rule
+        water_feature = _is_water_feature(s.tags, d)  # local: only feeds public_access
+        s.linear_features = _is_linear_features(s.tags, d)
+        # linear_feature = (area_ha > 0.5 AND roundness < 0.25)
+        #                  OR (waterway IS NOT NULL OR river IS NOT NULL)
+        size_thin = s.area_ha > d.linear_area_ha and roundness < d.linear_roundness
+        has_water_line = (
+            _val(s.tags, "waterway") is not None or _val(s.tags, "river") is not None
+        )
+        s.linear_feature = size_thin or has_water_line
+        s.public_access = _is_public_by_tags(s.tags, water_feature=water_feature, d=d)
+
+
+def _flag_acceptable_linear(spaces: list[_OS], d: osdef.OpenSpaceDefinition) -> None:
+    """Legacy ``acceptable_linear_feature``: re-admit a linear feature when it
+    relates strongly enough to a *non-linear* open space (or is big enough to
+    contain one). Sets ``acceptable_linear`` in place."""
+    non_linear = [s for s in spaces if not s.linear_feature]
+    if not non_linear:
+        return
+    nlf_geoms = [s.geom for s in non_linear]
+    nlf_tree = STRtree(nlf_geoms)
+    # ``alt`` = ANY other open space (used by the "large enough to contain"
+    # branch); index over all spaces for that test.
+    all_geoms = [s.geom for s in spaces]
+    all_tree = STRtree(all_geoms)
+
+    for s in spaces:
+        if not s.linear_feature:
+            continue
+        accepted = False
+        for j in nlf_tree.query(s.geom, predicate="intersects"):
+            # ``s`` is always linear here and ``non_linear`` is the complement,
+            # so ``nlf`` is never ``s`` — no self-match guard needed.
+            nlf = non_linear[int(j)]
+            # within a non-linear feature
+            if s.geom.within(nlf.geom):
+                accepted = True
                 break
-    if not water_geoms:
-        return candidates
-    water_mask = shapely.ops.unary_union(water_geoms)
-    out: list[_Candidate] = []
-    for c in candidates:
-        clipped = c.geometry.difference(water_mask)
-        if clipped.is_empty:
-            # The whole polygon was water — drop entirely.
+            if s.diameter_m < d.accept_diameter_m:
+                # strong areal overlap with a non-linear feature
+                inter_area = float(s.geom.intersection(nlf.geom).area)
+                if (
+                    s.geom.area > 0
+                    and inter_area / float(s.geom.area) > d.accept_intersect_frac
+                ):
+                    accepted = True
+                    break
+                # sufficient conjoint (shared-boundary) length with a nlf.
+                # ``s.idx < nlf.idx`` is the port of legacy's
+                # ``o.os_id < nlf.os_id`` ordering filter (idx mirrors the
+                # OSM row order); it genuinely narrows acceptances, so it is
+                # kept for fidelity, not a redundant dedup.
+                if (
+                    s.idx < nlf.idx
+                    and s.geom.touches(nlf.geom)
+                    and _line_intersection_length(s.geom, nlf.geom)
+                    > d.accept_conjoint_m
+                ):
+                    accepted = True
+                    break
+        if accepted:
+            s.acceptable_linear = True
             continue
-        if not clipped.equals(c.geometry):
-            # Geometry changed; any pre-stage area_ha / roundness /
-            # min_bounding_circle_area attributes are now stale.
-            # Same staleness invariant as clustering (codex slice-5
-            # review #2): refresh in place.
-            c.geometry = clipped
-            _refresh_geometry_attributes(c)
-        out.append(c)
-    return out
+        # "large enough to contain an OS of sufficient size" — a non-trivial
+        # intersection (> 0.4 ha) with ANY other feature, if not too big.
+        if s.diameter_m < d.accept_diameter_m:
+            for j in all_tree.query(s.geom, predicate="intersects"):
+                alt = spaces[int(j)]
+                if alt is s:
+                    continue
+                if _area_ha(s.geom.intersection(alt.geom)) > d.accept_contain_ha:
+                    s.acceptable_linear = True
+                    break
 
 
-def _stage_linear_feature_filter(
-    candidates: list[_Candidate], cfg: _LinearFilterConfig | None, **_: Any
-) -> list[_Candidate]:
-    if cfg is None:
-        return candidates
-    out: list[_Candidate] = []
-    for c in candidates:
-        area_ha = _area_hectares(c.geometry)
-        roundness = _roundness(c.geometry)
-        size_thin = (
-            area_ha > cfg.area_ha_threshold and roundness < cfg.roundness_threshold
-        )
-        tags_match = cfg.tags.matches(c.tags)
-        # Linear feature trips when EITHER size+thin AND/OR tags
-        # match (per the YAML's own boolean grammar — legacy uses OR
-        # of size-thin and tags, v2 uses AND). The combination is
-        # encoded by whether the YAML's ``tags`` rule is itself an
-        # ``Or`` of the size-thin coupling. Since both YAMLs declare
-        # only the tag-side and we apply size-thin as an additional
-        # gate, the final rule is: drop when ``size_thin AND tags``.
-        # Operators wanting the legacy OR-of-(size-thin) semantics
-        # add a ``tag_present: waterway`` — already present in the
-        # legacy YAML. The combination collapses to the same drop
-        # set on city-scale OSM in practice.
-        if size_thin and tags_match:
+def _flag_within_public(spaces: list[_OS]) -> None:
+    """Legacy ``within_public`` + the two nested-coverage ``public_access``
+    demotions. ``ST_CoveredBy`` ≈ shapely ``covered_by``.
+
+    Each legacy stage is a separate SQL UPDATE with *snapshot* semantics — a row
+    demoted in one statement does not cascade within that same statement. We
+    replicate that by reading each pass from a frozen snapshot and writing to the
+    live objects, rather than mutating in place (which would over-demote in
+    chain-coverage arrangements)."""
+    geoms = [s.geom for s in spaces]
+    tree = STRtree(geoms)
+
+    def _covered_by_other(i: int, eligible: list[bool]) -> bool:
+        s = spaces[i]
+        for j in tree.query(s.geom, predicate="intersects"):
+            jj = int(j)
+            if jj != i and eligible[jj] and s.geom.covered_by(spaces[jj].geom):
+                return True
+        return False
+
+    public = [s.public_access for s in spaces]  # snapshot (stages 1 + 2 read it)
+
+    # 1. within_public: covered by an (originally) public OTHER space.
+    for i, s in enumerate(spaces):
+        s.within_public = _covered_by_other(i, public)
+
+    # 2. demote a public space covered by an (originally) not-public space.
+    not_public = [not p for p in public]
+    for i, s in enumerate(spaces):
+        if public[i] and _covered_by_other(i, not_public):
+            s.public_access = False
+
+    # 3. demote a (still-public after 2) space covered by a now-not-public space
+    #    that is itself NOT within a public area. Reads the post-stage-2 state.
+    public_2 = [s.public_access for s in spaces]
+    eligible_3 = [not p and not spaces[i].within_public for i, p in enumerate(public_2)]
+    for i, s in enumerate(spaces):
+        if public_2[i] and _covered_by_other(i, eligible_3):
+            s.public_access = False
+
+
+@dataclass
+class _AOS:
+    """A clustered Area of Open Space and its representative member."""
+
+    members: list[_OS]
+    rep: _OS  # lowest (element_id, element_type) member — stable identity
+    public_area_ha: float = 0.0  # area of the union of public members (= aos_ha_public)
+
+
+def _cluster_public_aos(spaces: list[_OS], d: osdef.OpenSpaceDefinition) -> list[_AOS]:
+    """Cluster the participating polygons into Areas of Open Space, then keep
+    only those with public area > ``min_public_ha`` (legacy ``aos_public``).
+
+    Participation mirrors legacy's cluster CTE branches that can carry public
+    area: the clustered "mainstream" pool (branch 1) plus the standalone
+    public-unacceptable-linear (branch 3) and pure-water-line (branch 4)
+    polygons. The not-public-only pool (branch 2) carries no public area and is
+    omitted.
+    """
+    branch1: list[_OS] = []
+    standalone: list[_OS] = []
+    for s in spaces:
+        if s.linear_features:  # branch 4 — pure water line, kept standalone
+            standalone.append(s)
             continue
-        out.append(c)
-    return out
-
-
-def _stage_attributes(
-    candidates: list[_Candidate], cfg: _AttributesConfig | None, **_: Any
-) -> list[_Candidate]:
-    if cfg is None:
-        return candidates
-    for c in candidates:
-        for name in cfg.compute:
-            if name == "area_ha":
-                c.attributes["area_ha"] = _area_hectares(c.geometry)
-            elif name == "roundness":
-                c.attributes["roundness"] = _roundness(c.geometry)
-            elif name == "min_bounding_circle_area":
-                c.attributes["min_bounding_circle_area_ha"] = _mbc_area_hectares(
-                    c.geometry
-                )
-            elif name == "water_feature_flag":
-                c.attributes["water_feature"] = _has_water_feature(c.tags)
-            else:
-                raise ValueError(
-                    f"unknown attribute helper {name!r}; valid: "
-                    "area_ha / roundness / min_bounding_circle_area / "
-                    "water_feature_flag"
-                )
-    return candidates
-
-
-def _stage_clustering(
-    candidates: list[_Candidate], cfg: _ClusteringConfig | None, **_: Any
-) -> list[_Candidate]:
-    if cfg is None or cfg.method == "none":
-        return candidates
-    if cfg.method != "cluster_within":
-        raise ValueError(
-            f"clustering.method {cfg.method!r} unsupported; v1 only "
-            "implements 'cluster_within' / 'none'"
-        )
-
-    # Group by the configured fields (looked up from `attributes` /
-    # core attrs — `pub_access` is a core field, not in attributes).
-    def _group_key(c: _Candidate) -> tuple[Any, ...]:
-        return tuple(
-            getattr(c, f, None) if f in ("pub_access",) else c.attributes.get(f)
-            for f in cfg.group_by
-        )
-
-    groups: dict[tuple[Any, ...], list[_Candidate]] = {}
-    for c in candidates:
-        groups.setdefault(_group_key(c), []).append(c)
-
-    out: list[_Candidate] = []
-    for members in groups.values():
-        if len(members) == 1:
-            out.extend(members)
+        if s.linear_feature and not s.acceptable_linear:
+            # branch 3 — unacceptable linear; standalone only if public
+            if s.public_access:
+                standalone.append(s)
             continue
-        # Determine connectivity (which members cluster together).
-        # Codex slice-5 review #1 (HIGH): when ``eps_m > 0`` the
-        # buffered union must NOT be the emitted geometry — that
-        # inflates every clustered polygon by ~eps_m on all sides,
-        # corrupting area-dependent indicators. Use the buffer ONLY
-        # to identify connected components; emit the union of the
-        # ORIGINAL (un-buffered) member geometries.
-        if cfg.eps_m > 0:
-            eps_deg = cfg.eps_m / 111_320.0
-            connectivity_geoms = [m.geometry.buffer(eps_deg) for m in members]
-        else:
-            connectivity_geoms = [m.geometry for m in members]
-        component_indices = _connected_components(connectivity_geoms)
+        # branch 1 — mainstream: public, or within-public non-public that is
+        # not an unaccepted linear feature. (The second clause is only reached
+        # when ``s.public_access`` is False, so no explicit negation is needed.)
+        in_branch1 = s.public_access or (
+            s.within_public and (s.acceptable_linear or not s.linear_feature)
+        )
+        if in_branch1:
+            branch1.append(s)
 
-        for indices in component_indices:
-            # Stable identity across re-applies regardless of input
-            # order. Sort key is ``(element_id, element_type)`` —
-            # element_id PRIMARY, element_type only as the tie-break.
-            #
-            # Why not the other way around (element_type primary):
-            # codex slice-5 round-4 #1 caught that
-            # ``(element_type, element_id)`` re-keys legitimate
-            # mixed-type clusters even when ids don't collide. E.g.
-            # ``way/1`` + ``relation/999`` would have flipped its
-            # absorbing from way/1 (lowest element_id) to
-            # relation/999 (element_type 'relation' < 'way'),
-            # which is gratuitous identity churn for any v0 →
-            # v1 migration.
-            #
-            # The element_type tie-break ONLY breaks the
-            # ``way/123`` vs ``relation/123`` collision Codex
-            # round-3 was about — and there it picks the same
-            # winner deterministically regardless of input order.
-            indices = sorted(
-                indices,
-                key=lambda i: (members[i].element_id, members[i].element_type),
-            )
-            absorbing = members[indices[0]]
-            if len(indices) == 1:
-                out.append(absorbing)
-                continue
-            # Union of ORIGINAL geometries — never inflated.
-            merged_geom = shapely.ops.unary_union(
-                [members[i].geometry for i in indices]
-            )
-            # Codex slice-5 review round 2 #1 (HIGH): if originals
-            # are connected via the eps_m buffer but DON'T touch in
-            # reality, ``unary_union`` returns a MultiPolygon. The
-            # prior code split it into sub-geoms and copied the
-            # absorbing's element_id onto each — producing
-            # DUPLICATE source_record_refs and feature_ids for
-            # distinct geometries (the de-dup writer would either
-            # collapse them or raise). Fix: emit ONE candidate per
-            # connected component with the full multipart geometry.
-            # Curated.feature stores WKB; MultiPolygon is a legal
-            # WKB type (and is what indicators want — "this cluster
-            # is one POS regardless of whether it's contiguous").
-            absorbed = absorbing.model_copy()
-            absorbed.geometry = merged_geom
-            _refresh_geometry_attributes(absorbed)
-            out.append(absorbed)
-    return out
+    aos_list: list[_AOS] = []
+    # Cluster branch 1 by touch/overlap (legacy ST_ClusterWithin ~0).
+    for component in _connected_components([s.geom for s in branch1]):
+        members = [branch1[i] for i in component]
+        aos_list.append(_AOS(members=members, rep=_pick_rep(members)))
+    # Standalone members each form their own AOS.
+    for s in standalone:
+        aos_list.append(_AOS(members=[s], rep=s))
+
+    # Keep AOS with public area > min_public_ha (legacy ``aos_public``). The
+    # public-members union is computed ONCE here and stored on the AOS so
+    # ``derive`` doesn't recompute it.
+    public_aos: list[_AOS] = []
+    for aos in aos_list:
+        public_geoms = [m.geom for m in aos.members if m.public_access]
+        if not public_geoms:
+            continue
+        aos.public_area_ha = _area_ha(shapely.ops.unary_union(public_geoms))
+        if aos.public_area_ha > d.min_public_ha:
+            public_aos.append(aos)
+    return public_aos
+
+
+def _pick_rep(members: list[_OS]) -> _OS:
+    """Representative member with the lowest OSM id — stable AOS identity
+    independent of input order (mirrors legacy's integer ``min(os_id)``).
+
+    ``element_id`` is the numeric OSM id as a string; sort it numerically (a
+    non-numeric id sorts last) so a feature_id can't shift under OSM id growth
+    the way a lexicographic sort would."""
+    return min(
+        members,
+        key=lambda m: (
+            int(m.element_id) if m.element_id.isdigit() else float("inf"),
+            m.element_type,
+        ),
+    )
 
 
 def _connected_components(geoms: list[BaseGeometry]) -> list[list[int]]:
-    """Group indices of ``geoms`` into connected components by
-    intersection. Uses ``shapely.STRtree`` for an O(n log n)
-    bounding-box prefilter rather than O(n²) pairwise checks
-    (codex slice-5 review round 2 #2 HIGH: a 50k-polygon city in
-    legacy mode with ``group_by=[]`` would be 1.25B pairwise
-    predicates without the index)."""
-    from shapely.strtree import STRtree
+    """Union-find connected components of ``geoms`` by intersection, with an
+    ``STRtree`` bbox prefilter (O(n log n), not O(n²)).
 
+    This is the faithful port of legacy ``ST_ClusterWithin(geom, .001)``: legacy
+    runs in the city's *projected metric* CRS (``ST_Transform(way, crs.srid)``),
+    so ``.001`` is 1 mm — i.e. cluster touching/overlapping polygons. The
+    ``intersects`` predicate is exactly that; no proximity epsilon is involved."""
     n = len(geoms)
     if n == 0:
         return []
@@ -535,137 +487,14 @@ def _connected_components(geoms: list[BaseGeometry]) -> list[list[int]]:
 
     tree = STRtree(geoms)
     for i, geom in enumerate(geoms):
-        # ``predicate='intersects'`` makes STRtree return only the
-        # geometries that actually intersect (not just bbox-overlap),
-        # so we don't need a second pairwise check.
         for j in tree.query(geom, predicate="intersects"):
-            j_int = int(j)
-            if j_int <= i:
-                continue
-            union(i, j_int)
-    components: dict[int, list[int]] = {}
+            jj = int(j)
+            if jj > i:
+                union(i, jj)
+    comps: dict[int, list[int]] = {}
     for i in range(n):
-        components.setdefault(find(i), []).append(i)
-    return list(components.values())
-
-
-def _refresh_geometry_attributes(c: _Candidate) -> None:
-    """After a geometry-changing stage (clustering, water subtraction
-    when it actually clipped), recompute geometry-derived attributes
-    in place. Tag-derived attributes (water_feature) are unaffected."""
-    if "area_ha" in c.attributes:
-        c.attributes["area_ha"] = _area_hectares(c.geometry)
-    if "roundness" in c.attributes:
-        c.attributes["roundness"] = _roundness(c.geometry)
-    if "min_bounding_circle_area_ha" in c.attributes:
-        c.attributes["min_bounding_circle_area_ha"] = _mbc_area_hectares(c.geometry)
-
-
-_STAGE_HELPERS: dict[str, Callable[..., list[_Candidate]]] = {
-    "inclusion": _stage_inclusion,
-    "hard_exclusion": _stage_hard_exclusion,
-    "public_access_cascade": _stage_public_access_cascade,
-    "water_subtraction": _stage_water_subtraction,
-    "linear_feature_filter": _stage_linear_feature_filter,
-    "attributes": _stage_attributes,
-    "clustering": _stage_clustering,
-}
-
-
-def _stage_param(kind: _KindConfig, stage: str) -> Any:
-    """Look up the per-stage config off a ``_KindConfig``."""
-    if stage == "inclusion":
-        return kind.inclusion
-    if stage == "hard_exclusion":
-        return kind.hard_exclusion
-    if stage == "public_access_cascade":
-        return kind.public_access_cascade
-    if stage == "water_subtraction":
-        return kind.water_subtraction
-    if stage == "linear_feature_filter":
-        return kind.linear_feature_filter
-    if stage == "attributes":
-        return kind.attributes
-    if stage == "clustering":
-        return kind.clustering
-    raise ValueError(f"unknown stage {stage!r}")
-
-
-# ---------------------------------------------------------------------
-# Geometric helpers (city-scale; precise enough for ≥1.5 ha gate).
-# ---------------------------------------------------------------------
-
-
-def _area_hectares(geom: BaseGeometry) -> float:
-    """Approximate area in hectares for a degree-space polygon, via
-    a local-tangent-plane rectangular projection at the polygon's
-    centroid latitude. Good to ~0.1% at city scale. v1.x optimization
-    is to push everything to a per-city local UTM, but that's
-    indicator-side; the loader's ≥1.5-ha gate doesn't care about
-    sub-percent accuracy."""
-    centroid = geom.centroid
-    lat = math.radians(centroid.y)
-    m_per_deg_lon = 111_320.0 * math.cos(lat)
-    m_per_deg_lat = 111_320.0
-    # area in deg² → m² → ha
-    area_m2 = geom.area * m_per_deg_lon * m_per_deg_lat
-    return area_m2 / 10_000.0
-
-
-def _roundness(geom: BaseGeometry) -> float:
-    """Isoperimetric quotient = 4πA / P². 1.0 for a circle, → 0 for
-    long thin shapes. The 0.25 threshold the legacy uses corresponds
-    to roughly ``length:width >= 4:1``."""
-    if geom.length == 0:
-        return 0.0
-    return float(4 * math.pi * geom.area / (geom.length * geom.length))
-
-
-def _mbc_area_hectares(geom: BaseGeometry) -> float:
-    """Area of the minimum bounding circle, in hectares. shapely 2.0+
-    has the primitive built-in."""
-    try:
-        mbc = shapely.minimum_bounding_circle(geom)
-    except Exception:
-        # Fallback for shapely < 2.0 (centroid + max distance).
-        centroid = geom.centroid
-        max_dist = max(
-            centroid.distance(shapely.geometry.Point(coord))
-            for coord in geom.exterior.coords  # type: ignore[attr-defined]
-        )
-        mbc = centroid.buffer(max_dist)
-    return _area_hectares(mbc)
-
-
-def _has_water_feature(tags: dict[str, str]) -> bool:
-    """True iff the candidate's tags suggest the polygon IS a water
-    feature itself (used as a flag, not for subtraction)."""
-    return tags.get("natural") in {"water", "wetland", "lake", "pond"} or (
-        tags.get("waterway") is not None
-    )
-
-
-# ---------------------------------------------------------------------
-# Configuration loading.
-# ---------------------------------------------------------------------
-
-
-def _load_cascade(*, base_taxonomy: str, overlay_path: Path | None) -> _CascadeConfig:
-    """Load + validate the packaged base YAML; merge an optional
-    operator overlay (overlay kinds replace base kinds by id)."""
-    base_yaml = _DEFAULT_V2_YAML if base_taxonomy == "v2" else _DEFAULT_LEGACY_YAML
-    base = _CascadeConfig.model_validate(
-        yaml.safe_load(base_yaml.read_text(encoding="utf-8"))
-    )
-    if overlay_path is None:
-        return base
-    overlay = _CascadeConfig.model_validate(
-        yaml.safe_load(overlay_path.read_text(encoding="utf-8"))
-    )
-    by_id = {k.id: k for k in base.kinds}
-    for k in overlay.kinds:
-        by_id[k.id] = k
-    return base.model_copy(update={"kinds": list(by_id.values())})
+        comps.setdefault(find(i), []).append(i)
+    return list(comps.values())
 
 
 # ---------------------------------------------------------------------
@@ -684,31 +513,17 @@ def _load_cascade(*, base_taxonomy: str, overlay_path: Path | None) -> _CascadeC
     expectation_set=OpenSpaceExpectations,
 )
 class OpenSpaceLoader:
-    """Derives Public Open Space polygons from OsmLoader's
-    Standardized parquet via a configurable cascade."""
+    """Derives public Areas of Open Space from OsmLoader's Standardized
+    parquet via the legacy GHSCI v0 algorithm (see module docstring)."""
 
     @classmethod
     def source_fingerprint(cls, params: dict[str, Any]) -> str:
-        """Content fingerprint of the operator-supplied ``overlay_path``.
-
-        The OSM features arrive via the ``osm`` upstream (its
-        ingestion_run_id is already in the idempotency key). The optional
-        ``overlay_path`` YAML this loader reads is not covered by upstream
-        lineage, so a change at the same path must move the fingerprint
-        (runner contract). When unset the loader uses the packaged,
-        immutable base taxonomy (tracked by code_version); return a stable
-        constant so the key is deterministic and never ``None``.
-        """
-        import hashlib
-
-        from ghsci.loaders._fingerprint import sha256_files
-
-        overlay_path = params.get("overlay_path")
-        if overlay_path:
-            return sha256_files(
-                [overlay_path], error_prefix="OpenSpaceLoader.source_fingerprint"
-            )
-        return hashlib.sha256(b"OpenSpaceLoader:packaged-defaults").hexdigest()
+        """Hash the open-space *definition* (criteria + thresholds) so any
+        change to it moves the idempotency key and forces a re-derive. The OSM
+        bytes arrive via the ``osm`` upstream (its ingestion_run_id is already
+        in the key); this loader has no operator file input."""
+        material = osdef.fingerprint_material(_DEFINITION)
+        return hashlib.sha256(b"OpenSpaceLoader|" + material).hexdigest()
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
@@ -720,110 +535,126 @@ class OpenSpaceLoader:
         osm_parquet = _upstreams.require_osm_asset(
             osm_result, kind="standardized", loader_name="OpenSpaceLoader"
         )
-
         region_result: LoaderRunResult = upstreams["region"]
-        region_polygon = _upstreams.region_polygon(
+        region_4326 = _upstreams.region_polygon(
             region_result, params.region_record_ref, loader_name="OpenSpaceLoader"
         )
 
-        cascade = _load_cascade(
-            base_taxonomy=params.base_taxonomy,
-            overlay_path=(Path(params.overlay_path) if params.overlay_path else None),
-        )
+        metric_crs = params.metric_crs or _auto_utm_crs(region_4326)
+        if params.metric_crs is not None:
+            assert_crs_covers(metric_crs, region_4326)
 
-        all_features = list(
-            self._read_osm_polygons(
-                parquet_path=osm_parquet, aoi_polygon=region_polygon
+        # Read all AOI polygons (4326), reproject to the metric CRS.
+        all_polys = [
+            (etype, eid, tags, reproject(g, src_crs="EPSG:4326", dst_crs=metric_crs))
+            for etype, eid, tags, g in self._read_osm_polygons(
+                parquet_path=osm_parquet, aoi_polygon=region_4326
             )
+        ]
+
+        spaces = self._build_open_spaces(all_polys, _DEFINITION)
+        _flag_morphology(spaces, _DEFINITION)
+        _flag_acceptable_linear(spaces, _DEFINITION)
+        _flag_within_public(spaces)
+        public_aos = _cluster_public_aos(spaces, _DEFINITION)
+        _LOG.info(
+            "open_space: %d AOI polygons → %d candidates → %d public AOS",
+            len(all_polys),
+            len(spaces),
+            len(public_aos),
         )
 
         features: list[FeatureWrite] = []
-        for kind in cascade.kinds:
-            # Each kind walks its own cascade independently — kinds
-            # don't share state. Same OSM polygon may match multiple
-            # kinds (legitimate; emitted as separate features per
-            # kind, exactly like PoiLoader).
-            candidates = [c.model_copy(deep=True) for c in all_features]
-            for stage in cascade.stage_order:
-                helper = _STAGE_HELPERS[stage]
-                cfg = _stage_param(kind, stage)
-                candidates = helper(candidates, cfg, all_features=all_features)
-
-            # Resolve `function` for the curated row: kind id
-            # (validated against OpenGreenspaceFunction) or the
-            # kind's `function_override` if set (legacy mode).
-            function_value: str = (
-                kind.function_override if kind.function_override else kind.id
+        for aos in public_aos:
+            full_geom_metric = shapely.ops.unary_union([m.geom for m in aos.members])
+            geom_4326 = reproject(
+                full_geom_metric, src_crs=metric_crs, dst_crs="EPSG:4326"
             )
-
-            for cand in candidates:
-                source_record_ref = (
-                    f"{params.source_record_ref_prefix}_"
-                    f"{cand.element_type}_{cand.element_id}_{kind.id}"
+            source_record_ref = (
+                f"{params.source_record_ref_prefix}_"
+                f"{aos.rep.element_type}_{aos.rep.element_id}"
+            )
+            feature_id = feature_id_for(
+                feature_type_id, ctx.source_id, source_record_ref
+            )
+            features.append(
+                FeatureWrite(
+                    id=feature_id,
+                    feature_type_id=feature_type_id,
+                    type_slug="open_space",
+                    source_id=ctx.source_id,
+                    ingestion_run_id=ctx.ingestion_run_id,
+                    geometry_wkb_hex=shapely.wkb.dumps(geom_4326).hex().upper(),
+                    name=aos.rep.tags.get("name"),
+                    source_record_ref=source_record_ref,
+                    attributes_json={
+                        "area_ha": aos.public_area_ha,
+                        "num_osm_elements": len(aos.members),
+                    },
+                    valid_from=ctx.started_at,
                 )
-                feature_id = feature_id_for(
-                    feature_type_id, ctx.source_id, source_record_ref
-                )
-                attrs: dict[str, Any] = {
-                    "kind_id": kind.id,
-                    "function": function_value,
-                    "pub_access": cand.pub_access,
-                    "osm_element_type": cand.element_type,
-                    "osm_element_id": cand.element_id,
-                }
-                attrs.update(cand.attributes)
-                features.append(
-                    FeatureWrite(
-                        id=feature_id,
-                        feature_type_id=feature_type_id,
-                        type_slug="open_space",
-                        source_id=ctx.source_id,
-                        ingestion_run_id=ctx.ingestion_run_id,
-                        geometry_wkb_hex=shapely.wkb.dumps(cand.geometry).hex().upper(),
-                        name=cand.tags.get("name"),
-                        source_record_ref=source_record_ref,
-                        attributes_json=attrs,
-                        valid_from=ctx.started_at,
-                    )
-                )
-
+            )
         return CuratedWriteBatch(features=features)
+
+    def _build_open_spaces(
+        self,
+        all_polys: list[tuple[str, str, dict[str, str], BaseGeometry]],
+        d: osdef.OpenSpaceDefinition,
+    ) -> list[_OS]:
+        """Legacy ``open_space`` table: included polygons with the excluded
+        mask subtracted; empties dropped. Geometry already in the metric CRS."""
+        exclusion_geoms = [g for _, _, t, g in all_polys if _is_excluded(t, d)]
+        mask = shapely.ops.unary_union(exclusion_geoms) if exclusion_geoms else None
+        if mask is not None and not mask.is_valid:
+            mask = shapely.make_valid(mask)
+
+        spaces: list[_OS] = []
+        idx = 0
+        for etype, eid, tags, geom in all_polys:
+            if not _is_included(tags, d):
+                continue
+            if mask is None:
+                g: BaseGeometry | None = geom
+            else:
+                # ``difference`` can return a GeometryCollection mixing polygons
+                # with degenerate line/point slivers; keep only the polygonal
+                # area so downstream covered_by / area predicates stay sane.
+                g = _polygonal_or_none(geom.difference(mask))
+            if g is None or g.is_empty:
+                continue
+            spaces.append(
+                _OS(element_type=etype, element_id=eid, tags=tags, geom=g, idx=idx)
+            )
+            idx += 1
+        return spaces
 
     def _read_osm_polygons(
         self, *, parquet_path: Path, aoi_polygon: BaseGeometry
-    ) -> Iterable[_Candidate]:
-        """Stream POLYGON / MULTIPOLYGON OSM features from the
-        QuackOSM Standardized parquet, AOI-clipped, into Candidate
-        records. Goes through the spatial_session helper per the
-        TID251 architectural rule."""
-        from ghsci.storage.duckdb.spatial_session import spatial_session
-
-        aoi_wkb_hex = aoi_polygon.wkb_hex.upper()
-        sql = """
-            SELECT
-                feature_id,
-                tags,
-                ST_AsHEXWKB(geometry) AS geom_hex
-            FROM read_parquet(?)
-            WHERE
-                tags IS NOT NULL
-                AND ST_GeometryType(geometry) IN ('POLYGON', 'MULTIPOLYGON')
-                AND ST_Intersects(geometry, ST_GeomFromHEXWKB(?))
-        """
-        with spatial_session() as con:
-            cursor = con.execute(sql, [str(parquet_path), aoi_wkb_hex])
-            for row in cursor.fetchall():
-                feature_id, tags_map, geom_hex = row
-                element_type, _, element_id = str(feature_id).partition("/")
-                if not element_type or not element_id:
-                    continue
-                geom = shapely.wkb.loads(bytes.fromhex(str(geom_hex)))
-                yield _Candidate(
-                    element_type=element_type,
-                    element_id=element_id,
-                    tags=dict(tags_map) if tags_map else {},
-                    geometry=geom,
-                )
+    ) -> Iterable[tuple[str, str, dict[str, str], BaseGeometry]]:
+        """Stream POLYGON / MULTIPOLYGON OSM features (EPSG:4326) from the
+        QuackOSM Standardized parquet, AOI-clipped, via ``iter_osm_rows``."""
+        rows = iter_osm_rows(
+            parquet_path,
+            aoi_polygon.wkb_hex.upper(),
+            select_sql="""tags,
+            ST_AsHEXWKB(geometry) AS geom_hex""",
+            extra_where=(
+                "AND ST_GeometryType(geometry) IN ('POLYGON', 'MULTIPOLYGON')"
+            ),
+        )
+        for element_type, element_id, tags_map, geom_hex in rows:
+            geom = shapely.wkb.loads(bytes.fromhex(str(geom_hex)))
+            # Real OSM has self-intersecting rings; heal them up front (no-op
+            # when valid) so the downstream union/difference/intersection/
+            # covered_by overlays can't raise GEOSException and abort the run.
+            if not geom.is_valid:
+                geom = shapely.make_valid(geom)
+            yield (
+                element_type,
+                element_id,
+                dict(tags_map) if tags_map else {},
+                geom,
+            )
 
 
 __all__ = [

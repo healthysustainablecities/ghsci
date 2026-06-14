@@ -6,7 +6,6 @@ provider: derived
 standardized_contract: vector_v1
 transformation_steps: [derive]
 upstream_loaders: []
-optional_upstream_loaders: []
 produces_feature_types: [region]
 produces_relationship_kinds: []
 produces_observation_keys: []
@@ -15,12 +14,12 @@ parameters_fields:
   [
     bounds,
     buffer_crs,
+    buffer_m,
     feature_type_id,
     file,
     geojson,
     kind,
     place,
-    region_buffer_m,
     wkt,
   ]
 expectation_set: RegionExpectations
@@ -90,7 +89,7 @@ described here but are not yet on the model or in the front matter.
 | `bounds` | `ghsci.roi.BoundsSpec \| None` | `None` | `kind="bounds"` | Implemented | Bounding box. The spec carries `bbox` = `(lon_min, lat_min, lon_max, lat_max)` and `crs` (default `EPSG:4326`, the only accepted value — stored geometry is always EPSG:4326). CRS lives on each kind's own spec (`file.source_crs` for CRS-less files; `wkt.crs` for inline WKT); there is **no top-level `crs` param** (`extra="forbid"` rejects one). |
 | `file` | `ghsci.roi.FileSpec \| None` | `None` | `kind="file"` | Implemented | Polygon read from disk — `path`, optional `layer`, optional pandas `where` filter, optional `source_crs` fallback for files without embedded CRS metadata. Production uploads mode accepts single-file vector formats (`.gpkg`, `.geojson`, `.json`, `.fgb`); convert Shapefile sidecar datasets to GeoPackage before upload. To reproduce legacy urban-intersection, point this at the urban-centre polygon with a `where` filter. |
 | `feature_type_id` | `str` | — | always | Implemented | The pre-registered `feature_type.id` for `region`, stamped on the feature row. |
-| `region_buffer_m` | `float` | `0.0` | optional | Implemented | Edge-effect-mitigation buffer (metres) for **data acquisition**. `0` emits only the analysis `project_region`. When `> 0`, `derive` also emits a second `project_region_buffered` feature — the analysis region buffered by this distance in `buffer_crs` — which acquisition loaders (network / POIs / open-space / sample-points) select via their `region_record_ref`. The analysis region (population grid, indicators, area, reporting) stays unbuffered. Legacy `study_buffer` ≈ `1600`. |
+| `buffer_m` | `float` | `1600.0` | optional | Implemented | Edge-effect-mitigation buffer (metres) for **data acquisition** (default `1600`, the legacy `study_buffer`; `0` disables). The resolver sets this from `ProjectConfig.region.buffer_m`. `0` emits only the analysis `project_region`. When `> 0`, `derive` also emits a second `project_region_buffered` feature — the analysis region buffered by this distance in `buffer_crs` — which acquisition loaders (network / POIs / open-space / sample-points) select via their `region_record_ref`. The analysis region (population grid, indicators, area, reporting) stays unbuffered. |
 | `buffer_crs` | `str \| None` | `None` | optional | Implemented | Metric CRS the buffer is computed in (the resolver passes the project's `metric_crs`). `None` auto-picks the UTM zone from the region centroid. |
 | `place` | `ghsci.roi.PlaceSpec \| None` | `None` | `kind="place"` | Implemented | The geocoding request: a `query` place-name string, optional `country_code` (ISO 3166-1 alpha-2 bias), `which_result` (1-based disambiguation index, osmnx convention), and `osm_type` + `osm_id` (pin an exact OSM boundary for reproducible re-resolution — both or neither). |
 | `wkt` | `ghsci.roi.WKTSpec \| None` | `None` | `kind="wkt"` | Implemented | Inline WKT geometry (`wkt`) with optional source `crs` (default `EPSG:4326`); resolved and reprojected to EPSG:4326. |
@@ -151,12 +150,12 @@ Every resolved ROI is validated to final EPSG:4326 lon/lat bounds within
    fixed `source_record_ref` `"project_region"` (the module constant
    `REGION_SOURCE_RECORD_REF` — downstream loaders join to the region on
    this value; v1 has one region per project so it is not configurable).
-4. When `region_buffer_m > 0`, also emit a second `region` `FeatureWrite`
-   whose geometry is the analysis polygon buffered by `region_buffer_m`
+4. When `buffer_m > 0`, also emit a second `region` `FeatureWrite`
+   whose geometry is the analysis polygon buffered by `buffer_m`
    metres (in `buffer_crs`, or an auto-picked UTM zone) via
    `ghsci.roi.buffer_polygon`, stamped with `source_record_ref`
    `"project_region_buffered"` (the constant `REGION_BUFFERED_SOURCE_RECORD_REF`)
-   and an `attributes_json` recording `buffered_from`, `region_buffer_m`, and
+   and an `attributes_json` recording `buffered_from`, `buffer_m`, and
    `buffer_crs`. The two features coexist because current-row uniqueness is on
    `(feature_type_id, source_id, source_record_ref)`. This is the
    edge-effect-mitigation buffer: acquisition loaders select the buffered
@@ -168,7 +167,7 @@ Every resolved ROI is validated to final EPSG:4326 lon/lat bounds within
 
 `RegionExpectations` sets `expected_min_features = 1` — a v1 region
 project has at least one region feature (the analysis region), plus a
-second buffered region when `region_buffer_m > 0`. The floor of `1` is a
+second buffered region when `buffer_m > 0`. The floor of `1` is a
 backstop: `derive` either returns that feature (or two) or raises before
 this check.
 `expected_min_observations`, `expected_min_relationships`, and
@@ -328,9 +327,14 @@ files, so its fingerprint is a stable SHA-256 over the region-defining params
 contract: a missing file raises rather than collapsing the idempotency key to
 params-only.
 
-Every kind also folds `region_buffer_m` + `buffer_crs` into the hashed
+Every kind also folds `buffer_m` + `buffer_crs` into the hashed
 material, so changing the buffer invalidates the prior ingestion (the buffered
 feature it emits changes) rather than silently reusing a stale run.
+
+`external_file_reports` (optional runner hook) reports the `kind="file"`
+polygon file (format = its suffix) for the raw-zone `catalog.file_asset`
+inventory; every other kind reads no external files and reports nothing
+(see `05_DATA_PIPELINE.md` "Raw-zone inventory").
 
 `kind="place"` is geocoded at run time, and `source_fingerprint` is a
 classmethod the runner calls **before** the fetch — it has no access to the

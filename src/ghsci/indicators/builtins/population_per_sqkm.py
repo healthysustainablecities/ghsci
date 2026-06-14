@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-import shapely.wkb  # type: ignore[import-untyped]
+import shapely.wkb
 from pyproj import Geod
 
 from ghsci.indicators.decorator import indicator

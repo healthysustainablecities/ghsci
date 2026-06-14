@@ -17,6 +17,8 @@ from uuid import uuid4
 
 import duckdb
 
+from ghsci.storage.duckdb._shared import aware as _aware
+from ghsci.storage.duckdb._shared import validate_feature_ids_exist
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.ids import (
     DataSourceId,
@@ -38,15 +40,6 @@ _COLUMNS = (
     "unit, quality_flag, confidence, lineage_json, "
     "valid_from, valid_to, is_current, created_at"
 )
-
-
-def _aware(dt: Any) -> Any:
-    """Attach UTC tz to a DuckDB-returned naive datetime."""
-    if dt is None or dt.tzinfo is not None:
-        return dt
-    from datetime import UTC
-
-    return dt.replace(tzinfo=UTC)
 
 
 def _row_from_tuple(row: tuple[Any, ...]) -> ObservationRow:
@@ -94,27 +87,13 @@ class DuckdbObservationRepository:
 
         with atomic(self._con):
             # App-layer FK validation: feature_id must exist in
-            # curated.feature. The SQL FK was dropped in migration
-            # 0002 (DuckDB v1.x UPDATE-on-FK-referenced-parent
-            # blocker; same pattern as feature_relationship in 0003
-            # and indicator_result in 0006).
-            from ghsci.storage.errors import NotFoundError
-
-            distinct = {str(w.feature_id) for w in writes}
-            if distinct:
-                placeholders = ",".join(["?"] * len(distinct))
-                params = list(distinct)
-                found_rows = self._con.execute(
-                    f"SELECT id FROM curated.feature WHERE id IN ({placeholders})",
-                    params,
-                ).fetchall()
-                found = {str(r[0]) for r in found_rows}
-                missing = distinct - found
-                if missing:
-                    raise NotFoundError(
-                        f"observation references {len(missing)} unknown "
-                        f"feature_id(s); first: {next(iter(missing))!r}",
-                    )
+            # curated.feature (SQL FK dropped in migration 0002 —
+            # DuckDB v1.x UPDATE-on-FK-referenced-parent blocker).
+            validate_feature_ids_exist(
+                self._con,
+                {str(w.feature_id) for w in writes},
+                entity="observation",
+            )
 
             # Batched retire: one UPDATE per unique attribute_key
             # filtering by feature_id IN (...). Per-row UPDATEs were
@@ -207,6 +186,11 @@ class DuckdbObservationRepository:
     ) -> list[ObservationRow]:
         clauses = [
             "o.is_current = TRUE",
+            # Gate on the FEATURE's currency too: an observation can be
+            # current while its feature was retired by an orphaning
+            # re-apply (different source_record_ref set). Without this,
+            # indicators read stale values off retired features.
+            "f.is_current = TRUE",
             "o.attribute_key = ?",
             "f.type_slug = ?",
         ]
@@ -274,12 +258,16 @@ class DuckdbObservationRepository:
             "FROM curated.observation o "
             "JOIN curated.feature f ON f.id = o.feature_id "
             "WHERE o.is_current = TRUE "
+            # Exclude observations whose feature was retired by an
+            # orphaning re-apply (see list_current_observations).
+            "AND f.is_current = TRUE "
             "AND o.attribute_key = ? "
             f"AND f.type_slug = ?{null_filter}"
         )
-        rows = self._con.execute(sql, [attribute_key, feature_type_slug]).fetchall()
+        raw_rows = self._con.execute(sql, [attribute_key, feature_type_slug]).fetchall()
         return {
-            FeatureId(r[0]): (float(r[1]) if r[1] is not None else None) for r in rows
+            FeatureId(r[0]): (float(r[1]) if r[1] is not None else None)
+            for r in raw_rows
         }
 
     def list_for_feature(

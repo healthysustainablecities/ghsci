@@ -6,7 +6,6 @@ provider: derived
 standardized_contract: gtfs_v1
 transformation_steps: [derive]
 upstream_loaders: [region]
-optional_upstream_loaders: []
 produces_feature_types: [pt_stop]
 produces_relationship_kinds: []
 produces_observation_keys: []
@@ -97,9 +96,25 @@ The single `derive` step:
    / `threshold_min`, `passes_threshold`, `interpolated`, and
    `split_directions`.
 
+**Tier-2 stats cache.** The expensive part (steps 2–5: `gtfs_kit.read_feed` +
+`compute_stop_stats` across all feeds, region-clipped) runs inside the shared
+`_artifact_cache.get_or_build`, keyed by `ctx.input_fingerprint` (feed bytes via
+`source_fingerprint` + stats params + region identity) under
+`ctx.artifact_dir/stats/<fp16>/stop_records.json`. A rebuild with unchanged
+inputs reuses the cached stop records (gtfs-kit is **not** re-run); a changed
+feed / param / region → a new fingerprint → recompute; `ctx.force_refresh`
+recomputes regardless. The cheap feature emission (step 6) runs from the records
+either way.
+
 `source_fingerprint` SHA-256-hashes the bytes of every feed (order
 significant; symlinks rejected) so a monthly feed refresh at the same
 path forces a fresh ingestion run.
+
+`external_file_reports` (optional runner hook) reports one entry per
+configured feed zip (`format="gtfs.zip"`) for the raw-zone
+`catalog.file_asset` inventory — the runner hashes + stats each file and
+registers the rows at ingest time (see `05_DATA_PIPELINE.md` "Raw-zone
+inventory").
 
 ## 5. Validation & expectations
 

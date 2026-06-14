@@ -73,13 +73,17 @@ def test_walk_edge_yields_points_at_fixed_interval() -> None:
     loader = SamplePointLoader()
     # 100m straight line in EPSG:3857 metric units.
     line = sg.LineString([(0, 0), (100, 0)])
-    points = list(loader._walk_edge(line, interval_m=30.0))  # noqa: SLF001
-    # Expected at 0, 30, 60, 90 (next 120 > 100, so stops).
-    assert len(points) == 4
+    walked = list(loader._walk_edge(line, interval_m=30.0))  # noqa: SLF001
+    # Expected at 0, 30, 60, 90 (next 120 > 100, so stops). Each entry is
+    # ``(Point, distance_along_edge)``.
+    assert len(walked) == 4
+    points = [pt for pt, _d in walked]
+    dists = [d for _pt, d in walked]
     assert pytest.approx(points[0].x) == 0
     assert pytest.approx(points[1].x) == 30
     assert pytest.approx(points[2].x) == 60
     assert pytest.approx(points[3].x) == 90
+    assert dists == pytest.approx([0.0, 30.0, 60.0, 90.0])
 
 
 @pytest.mark.unit
@@ -87,11 +91,11 @@ def test_walk_edge_handles_zero_length_edge() -> None:
     """Coincident endpoints (degenerate edge) → no points."""
     loader = SamplePointLoader()
     line = sg.LineString([(0, 0), (0, 0.0000001)])  # ~0 length
-    points = list(loader._walk_edge(line, interval_m=30.0))  # noqa: SLF001
+    walked = list(loader._walk_edge(line, interval_m=30.0))  # noqa: SLF001
     # The first point at d=0 IS yielded — that's intentional, since
     # a zero-length edge represents a node we still want to sample.
     # But interval_m beyond 0 immediately exceeds length, so only 1.
-    assert len(points) == 1
+    assert len(walked) == 1
 
 
 @pytest.mark.unit
@@ -100,14 +104,27 @@ def test_walk_edge_at_exact_multiple_includes_endpoint() -> None:
     counts because d=100 ≤ length=100."""
     loader = SamplePointLoader()
     line = sg.LineString([(0, 0), (100, 0)])
-    points = list(loader._walk_edge(line, interval_m=50.0))  # noqa: SLF001
-    assert len(points) == 3
-    assert pytest.approx(points[-1].x) == 100
+    walked = list(loader._walk_edge(line, interval_m=50.0))  # noqa: SLF001
+    assert len(walked) == 3
+    assert pytest.approx(walked[-1][0].x) == 100
+    assert pytest.approx(walked[-1][1]) == 100
 
 
 # ---------------------------------------------------------------------
-# Containment scan.
+# Containment query (STRtree-backed — the production path).
 # ---------------------------------------------------------------------
+
+
+def _find_container(
+    loader: SamplePointLoader,
+    point: sg.Point,
+    cell_polygons: list[tuple[Any, Any]],
+) -> Any | None:
+    """Exercise the production STRtree containment path."""
+    tree = loader._build_cell_tree(cell_polygons)  # noqa: SLF001
+    return loader._find_container_via_tree(  # noqa: SLF001
+        point, tree, cell_polygons
+    )
 
 
 @pytest.mark.unit
@@ -116,8 +133,7 @@ def test_find_container_returns_first_matching_cell_id() -> None:
     cell_a = (uuid4(), sg.box(0, 0, 10, 10))
     cell_b = (uuid4(), sg.box(20, 0, 30, 10))
     point = sg.Point(5, 5)
-    container = loader._find_container(point, [cell_a, cell_b])  # noqa: SLF001
-    assert container == cell_a[0]
+    assert _find_container(loader, point, [cell_a, cell_b]) == cell_a[0]
 
 
 @pytest.mark.unit
@@ -130,8 +146,21 @@ def test_find_container_covers_boundary_points() -> None:
     cell = (uuid4(), sg.box(0, 0, 10, 10))
     on_corner = sg.Point(0, 0)
     on_edge = sg.Point(0, 5)
-    assert loader._find_container(on_corner, [cell]) == cell[0]  # noqa: SLF001
-    assert loader._find_container(on_edge, [cell]) == cell[0]  # noqa: SLF001
+    assert _find_container(loader, on_corner, [cell]) == cell[0]
+    assert _find_container(loader, on_edge, [cell]) == cell[0]
+
+
+@pytest.mark.unit
+def test_find_container_on_shared_boundary_picks_lowest_index_cell() -> None:
+    """A point on a boundary shared by two cells must deterministically
+    resolve to the lowest-index cell ("first cell wins") so re-applies
+    are stable regardless of STRtree internal ordering."""
+    loader = SamplePointLoader()
+    cell_a = (uuid4(), sg.box(0, 0, 10, 10))
+    cell_b = (uuid4(), sg.box(10, 0, 20, 10))
+    on_shared_edge = sg.Point(10, 5)
+    assert _find_container(loader, on_shared_edge, [cell_a, cell_b]) == cell_a[0]
+    assert _find_container(loader, on_shared_edge, [cell_b, cell_a]) == cell_b[0]
 
 
 @pytest.mark.unit
@@ -139,8 +168,7 @@ def test_find_container_returns_none_for_point_outside_all_cells() -> None:
     loader = SamplePointLoader()
     cell = (uuid4(), sg.box(0, 0, 10, 10))
     point = sg.Point(50, 50)
-    container = loader._find_container(point, [cell])  # noqa: SLF001
-    assert container is None
+    assert _find_container(loader, point, [cell]) is None
 
 
 # ---------------------------------------------------------------------
@@ -718,7 +746,7 @@ def test_derive_handles_mixed_crs_metric_network_4326_grid(
     assert len(batch.relationships) == 16, (
         f"mixed-CRS containment produced {len(batch.relationships)} "
         f"relationships for 16 sample points; reprojection must run "
-        "before _find_container or every point is orphaned."
+        "before _find_container_via_tree or every point is orphaned."
     )
 
 
@@ -784,3 +812,187 @@ def test_sample_point_ids_stable_across_clip_toggle(
         assert refs_noclip[geom] == ref
     # And the kept set does NOT restart from index 0 (early points clipped).
     assert all(not ref.endswith("_00000000") for ref in refs_clip.values())
+
+
+# ---------------------------------------------------------------------
+# Two-node interpolation inputs: endpoint offsets + junction dedup
+# (legacy v0 parity).
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_endpoint_measures_are_direction_agnostic() -> None:
+    """``_endpoint_measures`` returns each endpoint's along-edge arc length
+    (0 / length), robust to the geometry being stored reversed vs u→v —
+    mirroring legacy ``ST_LineLocatePoint``."""
+    loader = SamplePointLoader()
+    graph = _build_synthetic_graph()  # node 1 at (0,0), node 2 at (100,0)
+    forward = sg.LineString([(0, 0), (100, 0)])
+    assert loader._endpoint_measures(graph, 1, 2, forward) == (0.0, 100.0)  # noqa: SLF001
+    reversed_geom = sg.LineString([(100, 0), (0, 0)])
+    assert loader._endpoint_measures(  # noqa: SLF001
+        graph, 1, 2, reversed_geom
+    ) == (100.0, 0.0)
+
+
+@pytest.mark.unit
+def test_derive_stores_endpoint_offsets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every street sample point carries n1/n2 (edge-endpoint node ids) and the
+    along-edge offsets to each, summing to the edge length."""
+    graph = _build_synthetic_graph()
+    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
+
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()), interval_m=30.0, grid_crs="EPSG:3857"
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    batch = SamplePointLoader().derive(
+        ctx,
+        {
+            "region": _make_region_upstream(),
+            "network": _make_network_upstream(graph, tmp_path),
+            "raster_grid": _make_grid_upstream(num_cells=4),
+        },
+    )
+
+    # The point at d=30 on edge (1,2): (0,0)->(100,0). n1=1 @ 30 m, n2=2 @ 70 m.
+    target = next(
+        f
+        for f in batch.features
+        if abs(shapely.wkb.loads(bytes.fromhex(f.geometry_wkb_hex)).x - 30.0) < 1e-6
+        and abs(shapely.wkb.loads(bytes.fromhex(f.geometry_wkb_hex)).y) < 1e-6
+        and f.attributes_json["n1"] == "1"
+    )
+    attrs = target.attributes_json
+    assert attrs["n1"] == "1"
+    assert attrs["n2"] == "2"
+    assert attrs["n1_distance"] == pytest.approx(30.0)
+    assert attrs["n2_distance"] == pytest.approx(70.0)
+    assert attrs["n1_distance"] + attrs["n2_distance"] == pytest.approx(100.0)
+
+
+def _star_graph() -> nx.MultiDiGraph:
+    """Node 1 at the origin with three 60 m edges fanning out — so three edges
+    share the same START node and each emits a coincident d=0 point at (0,0)."""
+    g = nx.MultiDiGraph()
+    g.graph["crs"] = "EPSG:3857"
+    g.add_node(1, x=0, y=0)
+    g.add_node(2, x=60, y=0)
+    g.add_node(3, x=0, y=60)
+    g.add_node(4, x=-60, y=0)
+    for v in (2, 3, 4):
+        g.add_edge(1, v, key=0)
+    return g
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("dedup", "expected"),
+    [(False, 9), (True, 7)],
+)
+def test_derive_dedup_drops_coincident_junction_points(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dedup: bool, expected: int
+) -> None:
+    """Three 60 m edges share node 1, so three coincident points land at (0,0).
+    With ``dedup_coincident`` (legacy parity) two of them are dropped; the
+    default keeps every interpolated point. clip is off, so grid coverage does
+    not affect the count."""
+    graph = _star_graph()
+    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
+
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()),
+            interval_m=30.0,
+            grid_crs="EPSG:3857",
+            dedup_coincident=dedup,
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    batch = SamplePointLoader().derive(
+        ctx,
+        {
+            "region": _make_region_upstream(),
+            "network": _make_network_upstream(graph, tmp_path),
+            "raster_grid": _make_grid_upstream(num_cells=4),
+        },
+    )
+    # 3 edges × points at 0,30,60 = 9 interpolated; dedup removes 2 of the
+    # 3 coincident (0,0) points.
+    assert len(batch.features) == expected
+    if dedup:
+        origin_pts = [
+            f
+            for f in batch.features
+            if abs(shapely.wkb.loads(bytes.fromhex(f.geometry_wkb_hex)).x) < 1e-6
+            and abs(shapely.wkb.loads(bytes.fromhex(f.geometry_wkb_hex)).y) < 1e-6
+        ]
+        assert len(origin_pts) == 1
+
+
+def _reciprocal_graph() -> nx.MultiDiGraph:
+    """A single 60 m street stored BOTH ways (u→v and v→u), as osmnx represents
+    a two-way pedestrian street. Walking directed would sample it twice."""
+    g = nx.MultiDiGraph()
+    g.graph["crs"] = "EPSG:3857"
+    g.add_node(1, x=0, y=0)
+    g.add_node(2, x=60, y=0)
+    g.add_edge(1, 2, key=0)
+    g.add_edge(2, 1, key=0)  # reciprocal
+    return g
+
+
+@pytest.mark.unit
+def test_derive_collapses_reciprocal_edges(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A two-way street (reciprocal u→v + v→u edges) is sampled ONCE, not twice.
+    At 30 m on a 60 m segment that is 3 points (0, 30, 60), not 6 — the fix for
+    the directed double-walk that inflated sample points ~2x vs legacy."""
+    graph = _reciprocal_graph()
+    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: graph)
+
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()), interval_m=30.0, grid_crs="EPSG:3857"
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    batch = SamplePointLoader().derive(
+        ctx,
+        {
+            "region": _make_region_upstream(),
+            "network": _make_network_upstream(graph, tmp_path),
+            "raster_grid": _make_grid_upstream(num_cells=4),
+        },
+    )
+    # One direction walked: points at 0, 30, 60 m → 3 (not 6).
+    assert len(batch.features) == 3

@@ -11,13 +11,13 @@ DuckDB reads don't block the event loop (matching ``regions.get_current_region``
 
 from __future__ import annotations
 
-import json
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import ValidationError
 
+from ghsci.api.errors import PipelineRunningError
 from ghsci.api.etag import etagged_json
 from ghsci.api.layer_registry import LAYER_REGISTRY
 from ghsci.api.layers_service import (
@@ -27,6 +27,10 @@ from ghsci.api.layers_service import (
     LayersManifestResponse,
     build_layers_manifest,
     feature_collection,
+)
+from ghsci.api.project_db import (
+    apply_in_flight_run,
+    open_project_backend_or_404,
 )
 from ghsci.catalog.resolution import hash_project_config
 from ghsci.settings import ProjectConfig
@@ -38,56 +42,20 @@ router = APIRouter(prefix="/api/v1/projects", tags=["layers"])
 _LAYERS_CACHE_CONTROL = "private, max-age=0, must-revalidate"
 
 
-def _open_project_backend(request: Request, project_id: UUID) -> Any:
-    backend = request.app.state.backend
-    pid = ProjectId(project_id)
-    backend.project_config.get_project(pid)  # 404 (UnknownProjectError) if absent
-    return backend.open_project_backend(pid)
-
-
-def _apply_in_flight_run(request: Request, project_id: UUID) -> Any:
-    """The in-flight (pending/running) apply ``RunRow`` for the project, or
-    ``None`` — the worker owns the project DB exclusively (DuckDB single-writer),
-    so the API must not open it while this is set."""
-    backend = request.app.state.backend
-    return backend.run.find_in_flight(ProjectId(project_id), None)
-
-
-def _pipeline_running_409(project_id: UUID) -> Response:
-    """RFC 9457 problem for read routes that need the project DB while a worker
-    holds it. The manifest route returns 200 + ``pipeline_running`` instead."""
-    body = json.dumps(
-        {
-            "type": "https://docs.ghsci.org/errors/pipeline_running",
-            "title": "Pipeline running",
-            "status": 409,
-            "detail": (
-                f"an apply is in progress for project {project_id}; "
-                "layers are unavailable until it completes"
-            ),
-            "code": "pipeline_running",
-            "context": {"project_id": str(project_id)},
-        }
-    ).encode("utf-8")
-    return Response(
-        content=body,
-        status_code=status.HTTP_409_CONFLICT,
-        media_type="application/problem+json",
-    )
-
-
 def _last_run_payload(row: Any) -> LastRun:
     return LastRun(run_id=str(row.id), status=row.status, error=row.error)
 
 
 def _snapshot_hash(backend: Any, snapshot_id: Any) -> str:
-    return backend.project_config.get_snapshot(snapshot_id).config_hash
+    return str(backend.project_config.get_snapshot(snapshot_id).config_hash)
 
 
 def _built_hash(backend: Any, project_id: ProjectId) -> str | None:
     """``config_hash`` of the config that produced the live data — the latest
-    succeeded/partial run's snapshot. ``None`` when nothing has been built."""
-    succeeded = backend.run.latest_succeeded(project_id)
+    succeeded/partial **ingest** (kind=apply) run's snapshot. ``None`` when
+    nothing has been built. Indicator/report runs don't ingest layers, so
+    they never count as "the build"."""
+    succeeded = backend.run.latest_succeeded(project_id, kind="apply")
     if succeeded is None:
         return None
     return _snapshot_hash(backend, succeeded.config_snapshot_id)
@@ -122,7 +90,10 @@ def _freshness(
     {empty, stale} (→ building/fresh/failed)."""
     built_hash = _built_hash(backend, project_id)
     current_hash = _current_config_hash(backend, project_id, built_hash)
-    runs = backend.run.list_for_project(project_id, limit=1)
+    # Kind-filtered: data_state is about INGEST freshness. A failed
+    # indicator_only run must not flip the Explore map to "failed" when the
+    # ingested layers themselves are fresh.
+    runs = backend.run.list_for_project(project_id, limit=1, kind="apply")
     latest = runs[0] if runs else None
     last_run = _last_run_payload(latest) if latest is not None else None
 
@@ -156,7 +127,7 @@ def get_layers_manifest(
 ) -> Response:
     backend = request.app.state.backend
     pid = ProjectId(project_id)
-    in_flight = _apply_in_flight_run(request, project_id)
+    in_flight = apply_in_flight_run(request, project_id)
     if in_flight is not None:
         # Worker owns the project DB — don't open it. Report "building" and carry
         # the in-flight run (for live progress) + the prior build's hash as the
@@ -176,7 +147,7 @@ def get_layers_manifest(
             request,
             cache_control=_LAYERS_CACHE_CONTROL,
         )
-    project_backend = _open_project_backend(request, project_id)
+    project_backend = open_project_backend_or_404(request, project_id)
     data_state, version, last_run = _freshness(backend, pid)
     manifest = build_layers_manifest(
         project_backend,
@@ -206,15 +177,20 @@ def get_layer_geojson(
             f"unknown layer {type_slug!r}",
             context={"type_slug": type_slug, "project_id": str(project_id)},
         )
-    if _apply_in_flight_run(request, project_id) is not None:
-        return _pipeline_running_409(project_id)
-    project_backend = _open_project_backend(request, project_id)
+    if apply_in_flight_run(request, project_id) is not None:
+        raise PipelineRunningError(str(project_id))
+    project_backend = open_project_backend_or_404(request, project_id)
     cap = int(limit) if limit is not None else DEFAULT_FEATURE_CAP
+    # A choropleth layer (e.g. grid_cell coloured by population_total) carries its
+    # observation value as a per-feature property so the frontend can build a
+    # data-driven ramp + matching legend; flat-fill layers request none.
+    choropleth_attr = LAYER_REGISTRY[type_slug].choropleth_attribute
     # Fetch cap+1 so the response can flag truncation honestly.
     rows = project_backend.feature.list_current_features_geojson(
         feature_type_slug=type_slug,
         scenario_id=ScenarioId(scenario_id) if scenario_id is not None else None,
         limit=cap + 1,
+        include_observations=[choropleth_attr] if choropleth_attr else None,
     )
     payload = feature_collection(rows, cap=cap).model_dump(mode="json")
     return etagged_json(payload, request, cache_control=_LAYERS_CACHE_CONTROL)
@@ -242,15 +218,20 @@ def get_layer_tile(
             f"unknown layer {type_slug!r}",
             context={"type_slug": type_slug, "project_id": str(project_id)},
         )
-    if _apply_in_flight_run(request, project_id) is not None:
-        return _pipeline_running_409(project_id)
-    project_backend = _open_project_backend(request, project_id)
+    if apply_in_flight_run(request, project_id) is not None:
+        raise PipelineRunningError(str(project_id))
+    project_backend = open_project_backend_or_404(request, project_id)
+    # A choropleth layer (e.g. grid_cell by population_total) bakes its observation
+    # value into each tile feature so the client colours by it at any zoom — the
+    # MVT counterpart of the geojson path's include_observations.
+    choropleth_attr = LAYER_REGISTRY[type_slug].choropleth_attribute
     tile = project_backend.feature.read_layer_tile(
         type_slug=type_slug,
         z=z,
         x=x,
         y=y,
         scenario_id=ScenarioId(scenario_id) if scenario_id is not None else None,
+        include_observation=choropleth_attr,
     )
     if tile is None:
         return Response(status_code=status.HTTP_204_NO_CONTENT)

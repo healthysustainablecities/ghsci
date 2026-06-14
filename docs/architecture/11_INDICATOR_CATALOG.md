@@ -8,12 +8,23 @@ The catalog is the v1 reference set carried over from the legacy GHSCI methodolo
 
 ## Catalog at a glance
 
-26 indicators across seven rosters (5 families + 2 grid-cell sub-rosters):
+36 modern indicators across eight rosters (roster 0 accessibility producers + 5 families + 2 grid-cell sub-rosters). The 8 distance producers are the M11 accessibility-as-indicators addition; with the 19 `__legacy` variants the registry totals 53 slugs:
+
+> **Accessibility metrics are indicators, not a loader.** The per-sample-point
+> network distances and neighbourhood densities (the multi-source Dijkstra) are a
+> roster of **10 scalar `direct` producer indicators** in
+> `indicators/builtins/accessibility.py` (`sp_distance_<x>_m` ×8 + the two
+> `sp_local_nh_avg_*`), not a loader's observations. They read
+> `FeatureInput("network"/"sample_point"/destination)` + `ObservationInput("population_total")`,
+> rebuild the routable graph from the network sentinel, and run the Dijkstra/density
+> (ported verbatim from the former `AccessibilityLoader`). Family 1/2 below became
+> **`composite`** consumers of these producers via `IndicatorResultInput`.
 
 | # | Family | Count | `result_grain` | Reads from |
 |---|---|---|---|---|
-| 1 | Direct sample-point access scores | 8 | `sample_point` | observations precomputed by `AccessibilityLoader` / `GtfsLoader` |
-| 2 | Local-neighbourhood densities | 2 | `sample_point` | observations precomputed by `AccessibilityLoader` |
+| 0 | Accessibility producers (distance + density) | 10 | `sample_point` | network + sample_point + destination features (Dijkstra/density); `direct` |
+| 1 | Sample-point access scores | 8 | `sample_point` | the `sp_distance_<x>_m` producer results (`composite`, `IndicatorResultInput`) |
+| 2 | Local-neighbourhood densities | 2 | `sample_point` | the `sp_local_nh_avg_*` producers (the producers themselves; see roster 0) |
 | 2-gc | Grid-cell composite densities | 2 | `grid_cell` | per-grid-cell mean of the sample-point density counterpart (`computation_kind="composite"`, `grouped_by="grid_cell"`) |
 | 2-gc-d | Grid-cell direct population density | 1 | `grid_cell` | `RasterGridLoader` per-pixel population observations, read directly (`computation_kind="direct"`, pass-through, no aggregation) — `population_per_sqkm`, the population vertical slice ([`19_POPULATION_VERTICAL_SLICE.md`](19_POPULATION_VERTICAL_SLICE.md)) |
 | 3 | Composite sample-point scores | 3 | `sample_point` | other indicators' results (`computation_kind="composite"`) |
@@ -24,20 +35,20 @@ All sample-point and grid-cell indicators are reusable across cities; city-grain
 
 `grouped_by` resolution for Family 4 + 5 is a **direct** parent-relationship lookup (one closure level), not a transitive closure walk: `sample_point.parent_type_slug='grid_cell'` and `grid_cell.parent_type_slug='region'`. The transitive closure-walk primitive in `10_INDICATOR_EXECUTION.md` §"`grouped_by` resolution" is implemented for spec completeness but no v1 indicator currently uses it.
 
-## Family 1 — Direct sample-point access scores (8)
+## Family 1 — Sample-point access scores (8, `composite`)
 
-Soft-threshold scoring of pre-computed accessibility observations against a fixed distance threshold (default 500m network distance). Score formula: `score = 1 / (1 + exp(slope * (distance_m - threshold_m) / threshold_m))`, slope default = 5 (per `accessibility_distance` and `soft_threshold_slope` parameter defaults from `04_CONFIGURATION_MANAGEMENT.md` Layer A).
+Soft-threshold scoring of the upstream **distance producer** result against a fixed distance threshold (default 500m network distance). Score formula: `score = 1 / (1 + exp(slope * (distance_m - threshold_m) / threshold_m))`, slope default = 5 (per `accessibility_distance` and `soft_threshold_slope` parameter defaults from `04_CONFIGURATION_MANAGEMENT.md` Layer A). Each is `computation_kind="composite"` reading its producer via `IndicatorResultInput(projection="values")` (the `__legacy` binary variants use `"values_with_nulls"` for all-null-column detection).
 
-| # | Slug | `value_type` | Reads observation (produced by) | Notes |
+| # | Slug | `value_type` | Reads distance producer | Notes |
 |---|---|---|---|---|
-| 1.1 | `sp_access_fresh_food_market_score` | `numeric` (0–1) | `distance_to_nearest_fresh_food_market_m` (`AccessibilityLoader`) | category = `fresh_food_market` |
-| 1.2 | `sp_access_convenience_score` | `numeric` (0–1) | `distance_to_nearest_convenience_m` (`AccessibilityLoader`) | category = `convenience` |
-| 1.3 | `sp_access_pt_osm_any_score` | `numeric` (0–1) | `distance_to_nearest_public_transport_osm_m` (`AccessibilityLoader`) | OSM-tagged stops, any mode |
-| 1.4 | `sp_access_public_open_space_any_score` | `numeric` (0–1) | `distance_to_nearest_public_open_space_any_m` (`OpenSpaceLoader`+`AccessibilityLoader`) | any size |
-| 1.5 | `sp_access_public_open_space_large_score` | `numeric` (0–1) | `distance_to_nearest_public_open_space_large_m` (`OpenSpaceLoader`+`AccessibilityLoader`) | ≥ 1.5 ha (configurable) |
-| 1.6 | `sp_access_pt_gtfs_any_score` | `numeric` (0–1) | `distance_to_nearest_pt_stop_m` (`GtfsLoader`+`AccessibilityLoader`) | any GTFS-derived stop |
-| 1.7 | `sp_access_pt_gtfs_freq_30_score` | `numeric` (0–1) | `distance_to_nearest_pt_stop_with_headway_le_30min_m` (`GtfsLoader`+`AccessibilityLoader`) | filter via `pt_stop_median_headway_min_<period>` ≤ 30 |
-| 1.8 | `sp_access_pt_gtfs_freq_20_score` | `numeric` (0–1) | `distance_to_nearest_pt_stop_with_headway_le_20min_m` (`GtfsLoader`+`AccessibilityLoader`) | filter ≤ 20 |
+| 1.1 | `sp_access_fresh_food_market_score` | `numeric` (0–1) | `sp_distance_fresh_food_market_m` | category = `fresh_food_market` |
+| 1.2 | `sp_access_convenience_score` | `numeric` (0–1) | `sp_distance_convenience_m` | category = `convenience` |
+| 1.3 | `sp_access_pt_osm_any_score` | `numeric` (0–1) | `sp_distance_public_transport_osm_m` | OSM-tagged stops, any mode |
+| 1.4 | `sp_access_public_open_space_any_score` | `numeric` (0–1) | `sp_distance_public_open_space_any_m` | any size |
+| 1.5 | `sp_access_public_open_space_large_score` | `numeric` (0–1) | `sp_distance_public_open_space_large_m` | ≥ 1.5 ha (configurable) |
+| 1.6 | `sp_access_pt_gtfs_any_score` | `numeric` (0–1) | `sp_distance_pt_stop_m` | any GTFS-derived stop |
+| 1.7 | `sp_access_pt_gtfs_freq_30_score` | `numeric` (0–1) | `sp_distance_pt_stop_headway_le_30_m` | headway ≤ 30 min |
+| 1.8 | `sp_access_pt_gtfs_freq_20_score` | `numeric` (0–1) | `sp_distance_pt_stop_headway_le_20_m` | headway ≤ 20 min |
 
 **Decorator skeleton (representative — applies to all 8):**
 
@@ -63,16 +74,16 @@ Soft-threshold scoring of pre-computed accessibility observations against a fixe
 
 `AccessScoreParams` Pydantic model carries `threshold_m: int = 500` and `slope: float = 5.0`; defaults are app-catalog values, project may override.
 
-## Family 2 — Local-neighbourhood densities (2)
+## Family 2 — Local-neighbourhood densities (2, `direct` producers)
 
-Pass-through of pre-computed sample-point neighbourhood-density observations (default radius = 1000m network).
+These ARE the density producer indicators (roster 0): per-sample-point neighbourhood density within a network buffer (default radius = 1000m), computed by bounded Dijkstra over the network (default radius = 1000m).
 
-| # | Slug | `value_type` | Reads observation (produced by) |
+| # | Slug | `value_type` | Computes |
 |---|---|---|---|
-| 2.1 | `sp_local_nh_avg_pop_density` | `numeric` (people/km²) | `population_within_1000m_network_per_sqkm` (`AccessibilityLoader` zonal aggregation against `population_per_sqkm` raster observations) |
-| 2.2 | `sp_local_nh_avg_intersection_density` | `numeric` (intersections/km²) | `intersection_density_within_1000m_network_per_sqkm` (`AccessibilityLoader` — see "Intersection feature derivation" in [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md)) |
+| 2.1 | `sp_local_nh_avg_pop_density` | `numeric` (people/km²) | population (from `population_total` on `grid_cell`, split over the cell's network nodes) summed over the buffer-reachable set / disc area |
+| 2.2 | `sp_local_nh_avg_intersection_density` | `numeric` (intersections/km²) | degree-≥3 nodes in the buffer-reachable set / disc area (or `consolidate_intersections` clusters under the legacy `intersection_count_tolerance_m`) |
 
-Both have `computation_kind="direct"`, `aggregation_method="mean"`. Radius is a parameter (`neighbourhood_distance_m`, default 1000) supplied by `AccessibilityLoader` parameters; the indicator simply names the corresponding observation.
+Both have `computation_kind="direct"`, `aggregation_method="mean"`. Inputs: `FeatureInput("network"/"sample_point"/"grid_cell")` + `ObservationInput("population_total","grid_cell")`. The buffer radius + formula + intersection tolerance are per-project `DensityProducerParams` mapped from `project_config.accessibility` via the indicator-parameter channel (see `10_INDICATOR_EXECUTION.md`).
 
 ## Family 2-gc — Grid-cell densities (2)
 
@@ -204,23 +215,26 @@ All five are **population-weighted means** — the kernel weights each grid cell
 
 The two grouped inputs share the same grouping key, so the kernel receives aligned `dict[region_id, list[(value, weight)]]` and computes a population-weighted mean per region.
 
-## Indicator-to-loader chain summary
+## Indicator-to-producer / loader chain summary
 
-For each indicator family, the chain of producing loaders that must run before it:
+The accessibility Dijkstra is no longer a loader — it is the roster-0 producer
+indicators. The chain that must run before each family:
 
 ```text
-Family 1 → AccessibilityLoader (which depends on
-              NetworkLoader + SamplePointLoader + PoiLoader + OpenSpaceLoader
-              (all derived from OsmLoader's standardized PBF)
-              + RasterGridLoader (population per grid_cell; for items 1.6–1.8 only:
-                                                          + GtfsLoader)
-Family 2 → AccessibilityLoader (population observations, intersection observations)
-Family 3 → Family 1 + Family 2 results (no new loaders)
-Family 4 → Family 1 + Family 2 results (no new loaders)
-Family 5 → Family 4 results + RasterGridLoader (population per grid_cell)
+Ingest loaders (apply run): Region, RasterGrid, Osm, Network, SamplePoint, Poi,
+                            OpenSpace (+ Gtfs when transit configured) — produce
+                            the curated features the producers consume.
+Roster 0 (compute run) → the accessibility producer indicators (sp_distance_*_m,
+              sp_local_nh_avg_*): read network + sample_point + destination
+              features + population_total observations; run the Dijkstra/density.
+Family 1 → its sp_distance_*_m producer result (IndicatorResultInput)
+Family 2 → IS roster 0 (the sp_local_nh_avg_* producers)
+Family 3 → Family 1 + Family 2 results (no new producers)
+Family 4 → Family 1 + Family 2 results grouped to grid_cell
+Family 5 → Family 4 results grouped to region + RasterGridLoader population
 ```
 
-The DAG planner ([`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md), "Planner contract") resolves this automatically from `indicator_input` and `indicator_dependency` rows synced from the catalog.
+The DAG planner ([`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md), "Planner contract") resolves this automatically: the producers' `FeatureInput`/`ObservationInput` leaves are satisfied by the ingest chain's `produces_*`, and the `IndicatorResultInput` edges topologically order producers before their consumers.
 
 ## Coverage check (every input traces to a producer)
 
@@ -233,7 +247,7 @@ The DAG planner ([`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md), "Plan
 | `population_total_<year>` per grid_cell | `RasterGridLoader` per-pixel observation step | [`19_POPULATION_VERTICAL_SLICE.md`](19_POPULATION_VERTICAL_SLICE.md) |
 | `pt_stop_median_headway_min_<period>` per pt_stop | `GtfsLoader.compute_headway` step | [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), `GtfsLoader` |
 | `walkability_z_reference` (benchmark mean/sd) | App-catalog reference benchmark dataset (Layer A) | [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md), "App catalog" |
-| `feature_relationship` rows (sample_point → grid_cell, grid_cell → region) | `SamplePointLoader` writes the first; `GridLoader` writes the second; closure maintained automatically | [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), `CuratedWriteBatch` |
+| `feature_relationship` rows (sample_point → grid_cell, grid_cell → region) | `SamplePointLoader` writes the first; `GridLoader` writes the second; transitive descendants/ancestors recomputed on read | [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), `CuratedWriteBatch` |
 
 Every input listed in this catalog has a documented producer. No orphaned dependencies.
 
@@ -251,5 +265,5 @@ These are listed for clarity of architectural extensibility; none ship in v1.
 - [`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md) — planner / worker / `grouped_by` resolution / closure walk.
 - [`09_INDICATOR_LIFECYCLE.md`](09_INDICATOR_LIFECYCLE.md) — catalog sync.
 - [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md) — every loader producing the inputs above.
-- [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md) — `feature_relationship`, `feature_relationship_closure`, value-column-union invariant.
+- [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md) — `feature_relationship`, transitive containment reads (recompute-on-read), value-column-union invariant.
 - [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md), Layer A — bundled reference benchmark, default parameters.

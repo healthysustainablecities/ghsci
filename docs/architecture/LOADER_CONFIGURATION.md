@@ -9,7 +9,7 @@ here.
 > **Per-loader normative specs.** This page focuses on the parity-sensitive
 > ingestion loaders (Region, RasterGrid, Grid, Network) and their modern-vs-legacy
 > recipes. The **complete, normative parameter contract for every builtin loader**
-> — including OSM, POI, OpenSpace, SamplePoint, GTFS, and Accessibility — lives in
+> — including OSM, POI, OpenSpace, SamplePoint, and GTFS — lives in
 > [`specs/loaders/<integration_role>.md`](specs/loaders/) (kept in sync with code by
 > `tests/unit/test_loader_spec_parity.py`). Per-project override knobs for the
 > derived loaders are summarized in "Per-project override knobs" below.
@@ -228,38 +228,47 @@ Reads the OSM PBF and builds a routable pedestrian graph.
 | `region_record_ref` | str | `"project_region"` | `"project_region"` | `"project_region"` |
 | `profile` | `"walking"`/`"cycling"`/`"driving"` | `"walking"` | `"walking"` | `"walking"` |
 | `retain_all` | bool | `False` (largest comp) | `False` | `False` |
-| `intersection_tolerance_m` | float \| None | `10.0` | `12.0` (legacy YAML) | `None` (skip after simplify) |
 | `connection_threshold` | int \| None | `None` | `None` | `None` |
 | `target_crs` | str | resolver-set from `metric_crs` | local UTM if available | `EPSG:3857` (set project `metric_crs`) |
-| **`apply_osmnx_simplify`** (config: `simplify`) | bool | `False` | `False` | `True` |
+| **`apply_osmnx_simplify`** (config: `simplify`) | bool | `True` | `True` | `True` |
 
 > Configured via the typed top-level **`street_network`** section (profile,
-> origin_model, simplify, intersection_tolerance_m, retain_all,
-> connection_threshold, reader), not a `network_overrides` dict. The
-> `feature_type_id` / `region_record_ref` / `target_crs` rows are resolver-owned.
-> The profile's concrete edge filters come from
-> `network_profiles.NETWORK_PROFILES`. `origin_model` is forwarded by the
+> origin_model, simplify, retain_all, connection_threshold, reader), not a
+> `network_overrides` dict. The `feature_type_id` / `region_record_ref` /
+> `target_crs` rows are resolver-owned. The profile's concrete edge filters come
+> from `network_profiles.NETWORK_PROFILES`. `origin_model` is forwarded by the
 > resolver into `sample_points` params (the SamplePointLoader generation path).
+>
+> **`reader="overpass"` without `overpass_date` pins the first apply's graph.**
+> The overpass reader has no `source_fingerprint` (no local bytes to hash;
+> fingerprinting must not hit the network), so the idempotency key is built
+> from params + upstream ids alone — a dateless config yields the same key on
+> every apply, and a re-apply months later silently reuses the original graph
+> instead of re-querying current Overpass. Set `overpass_date` (changing it
+> forces a rebuild) or use `reader="pyrosm"` (the PBF bytes are fingerprinted)
+> for reproducibility/refresh.
+>
+> The routing graph is the **simplified** graph (standard routable
+> representation). NetworkLoader does **not** run
+> `consolidate_intersections(rebuild_graph=True)` — that collapsed dense
+> intersection clusters into a single super-node with straight radial
+> connectors (a map "starburst" + corrupt routing topology). Intersection
+> density is counted non-destructively by the accessibility density
+> indicator (`intersection_count_tolerance_m`, `rebuild_graph=False`).
 
 ### Pipeline order
 
-The 8-step pipeline is documented in `NetworkLoader`'s class
-docstring; every step is gated on a parameter so configurations
-compose. Knobs are independent booleans/values rather than enums
-so combinations are unambiguous.
+The pipeline is documented in `NetworkLoader`'s class docstring;
+every step is gated on a parameter so configurations compose. Knobs
+are independent booleans/values rather than enums so combinations
+are unambiguous.
 
-### Measured recipes on Las Palmas (legacy = 14,617 nodes / 20,739 edges)
+### Reader-level parity note (Las Palmas, legacy = 14,617 nodes / 20,739 edges)
 
-| Recipe | Knobs | Result | Δ vs legacy |
-|---|---|---|---|
-| Modern (current default) | `apply_osmnx_simplify=False, intersection_tolerance_m=12` | 15,965 / 19,954 | +9.2% / -3.8% |
-| Legacy-leaning | `apply_osmnx_simplify=True, intersection_tolerance_m=None` | 13,418 / 18,706 | -8.2% / -9.8% |
-| Topology-only | `apply_osmnx_simplify=True, intersection_tolerance_m=10` | 9,781 / 14,689 | overshoots both |
-
-No single recipe hits sub-1% from a single PBF read alone — the
-residual gap is a **reader-level** difference (pyrosm includes
-nodes osmium discards). Closing it would require a second
-reader behind a future `pbf_reader` knob (deferred).
+With the default simplified pipeline, the residual node/edge-count
+gap vs legacy is a **reader-level** difference (pyrosm includes
+nodes osmium discards), not a pipeline knob. Closing it would require another
+reader (e.g. pyosmium) behind the existing `pbf_reader` knob (deferred).
 
 ### Reader alternatives evaluated (M10.6.4)
 
@@ -281,25 +290,33 @@ loaders) expose their knobs through **typed top-level config sections**, not
 `*_overrides` dicts (the dicts were removed in the fast-follow). The resolver
 maps each section's operator-facing fields into the matching loader's
 `params_by_role`, and sets the resolver-owned keys (`feature_type_id`,
-`region_record_ref`, `source_record_ref_prefix`, CRS pins, `pop_attribute_key`,
-`target_year`, `origin_model`) itself — those are structurally absent from the
+`region_record_ref`, `source_record_ref_prefix`, CRS pins, `target_year`,
+`origin_model`) itself — those are structurally absent from the
 typed sections (`extra="forbid"`), so no key-stripping is needed.
 
 | Config section | Forwards to | Operator-facing keys |
 |---|---|---|
-| `street_network` | `NetworkLoaderParams` | `profile`, `origin_model`, `simplify`, `retain_all`, `intersection_tolerance_m` |
+| `street_network` | `NetworkLoaderParams` | `profile`, `origin_model`, `simplify`, `retain_all`, `connection_threshold` |
 | `sample_points` | `SamplePointLoaderParams` | `interval_m`, `clip_to_grid_cells` |
 | `poi` | `PoiLoaderParams` | `layer2_overlay_path` (additive destination overlay), `who_destinations_path`, `id_presets_dir` |
-| `open_space` | `OpenSpaceLoaderParams` | `overlay_path` (per-kind/per-stage cascade overlay), `base_taxonomy` (`"v2"` / `"legacy_v0"`) |
-| `accessibility` | `AccessibilityLoaderParams` | `density_formula`, `accessibility_distance_m`, `density_buffer_m`, `intersection_count_tolerance_m` |
+| `open_space` | `OpenSpaceLoaderParams` | `metric_crs` (resolver-wired; rest are defaults) |
 
-`poi` and `open_space` are the **per-project seam for redefining which POIs /
-what public open space count** without editing packaged taxonomies or code:
-point them at a YAML overlay (declarative `MatchExpression` rules for POIs;
-per-stage cascade rules for open space). Overlay files are fingerprinted
-(`source_fingerprint`), so a re-apply re-derives whenever the overlay changes.
-Full key lists are in the per-loader specs under
-[`specs/loaders/`](specs/loaders/).
+The `accessibility` config section (`density_formula`, `accessibility_distance_m`,
+`density_buffer_m`, `intersection_count_tolerance_m`) is **not** a loader knob — the
+accessibility computation is a set of scalar `direct` indicators, so the resolver
+maps that section onto the producer indicator slugs via the indicator-parameter
+channel (`accessibility_params_by_slug` → `params_by_slug` →
+`worker.run_indicator(parameters_json=…)`), the indicator-side analogue of
+`params_by_role`. See `10_INDICATOR_EXECUTION.md`.
+
+`poi` is the **per-project seam for redefining which POIs count** without
+editing packaged taxonomies or code: point it at a YAML overlay (declarative
+`MatchExpression` rules). Overlay files are fingerprinted (`source_fingerprint`),
+so a re-apply re-derives whenever the overlay changes. **Open space** has no
+per-project seam — `OpenSpaceLoader` uses a fixed legacy GHSCI v0 definition
+(`loaders/builtins/_open_space_def.py`); to change it, edit that module (the
+definition is fingerprinted, so a re-apply re-derives). Full key lists are in
+the per-loader specs under [`specs/loaders/`](specs/loaders/).
 
 ---
 

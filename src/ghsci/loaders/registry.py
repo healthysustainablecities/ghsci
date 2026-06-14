@@ -8,8 +8,6 @@ know about?". Concrete loaders are registered at import time via the
 
 from __future__ import annotations
 
-from typing import Any
-
 from ghsci.loaders.decorator import LoaderSpec
 
 
@@ -92,10 +90,6 @@ class LoaderRegistry:
 # Process-global registry. ``@source_loader`` writes to this; the
 # loader DAG runner reads from it.
 loader_registry: LoaderRegistry = LoaderRegistry()
-
-
-def _suppress_unused_any() -> Any:  # pragma: no cover
-    return Any
 
 
 __all__ = ["LoaderRegistry", "LoaderRegistryError", "loader_registry"]

@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import io
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
 
 from ghsci.orchestration import worker_ipc
 from ghsci.orchestration.events import make_run_status_event, make_task_status_event
+from ghsci.orchestration.worker import _resolve_worker_apply_args
 from ghsci.orchestration.worker_adapters import (
     WorkerEventBus,
     WorkerGlobalBackend,
@@ -29,7 +32,9 @@ from ghsci.orchestration.worker_ipc import (
     TaskReady,
     TaskRunning,
     TasksPlanned,
+    WorkerJob,
 )
+from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     IngestionRunId,
@@ -192,3 +197,174 @@ def test_event_bus_cancellation_flag_and_noop_publish() -> None:
     assert bus.is_cancelled(run_id) is True
     bus.clear_cancellation(run_id)  # no-op for the worker; flag stays set
     assert bus.is_cancelled(run_id) is True
+
+
+# --- apply-args wiring -------------------------------------------------------
+
+
+def _job(tmp_path: Path) -> WorkerJob:
+    # config_json/deployment_json are parsed in main() before the helper runs, so
+    # the helper never reads them — dummy values are fine for the wiring test.
+    return WorkerJob(
+        run_id=RunId(uuid4()),
+        project_id=ProjectId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        config_json="{}",
+        deployment_json="{}",
+        scratch_dir=str(tmp_path / "scratch"),
+        code_version="test",
+        staging_dir=str(tmp_path / "staging"),
+    )
+
+
+@pytest.mark.unit
+def test_worker_threads_population_cache_dir_into_resolve(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The worker injects ``population_cache_dir`` (derived from its deployment's
+    ``cache.dir``) so Mode-B population fetch gets ``fetch_cache_dir`` — the bug
+    was the worker calling resolve_apply_args without it, unlike the in-process
+    path. Also confirms the job's own fields (e.g. staging_dir) still thread through.
+    """
+    captured: dict[str, Any] = {}
+
+    def _fake_resolve(config: Any, project_backend: Any, **kwargs: Any) -> object:
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(
+        "ghsci.orchestration.resolver.resolve_apply_args", _fake_resolve
+    )
+
+    deployment = DeploymentConfig(storage={"data_dir": str(tmp_path / "d")})
+    job = _job(tmp_path)
+
+    _resolve_worker_apply_args(deployment, object(), object(), job)
+
+    assert captured["population_cache_dir"] == deployment.cache.dir_for("population")
+    assert captured["population_cache_dir"] == tmp_path / "d" / "cache" / "population"
+    # job-sourced args are still passed through (helper didn't drop them).
+    assert captured["staging_dir"] == str(tmp_path / "staging")
+
+
+@pytest.mark.unit
+def test_worker_threads_canonical_gtfs_params_into_resolve(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The API's Phase-1 staging already produced canonical (preset-merged +
+    sandbox-staged) GTFS source params; the worker must hand them to
+    ``resolve_apply_args`` — exactly like ``canonical_osm_params`` — so the
+    resolver's fallback doesn't re-derive AND RE-STAGE a second copy of every
+    GTFS zip per apply. Asserts the value survives the WorkerJob JSON
+    round-trip (the real stdin handoff) and reaches the resolver kwarg.
+    """
+    gtfs_params = [
+        {"source_path": str(tmp_path / "staging" / "feed_a.zip"), "agency": "a"},
+        {"source_path": str(tmp_path / "staging" / "feed_b.zip")},
+    ]
+    job = _job(tmp_path).model_copy(
+        update={
+            "canonical_osm_params": {"osm_extract_source": "Geofabrik"},
+            "canonical_gtfs_params": gtfs_params,
+        }
+    )
+    # Round-trip through the wire format, as worker_runner → worker.main() does.
+    job = WorkerJob.model_validate_json(job.model_dump_json())
+    assert job.canonical_gtfs_params == gtfs_params
+
+    captured: dict[str, Any] = {}
+
+    def _fake_resolve(config: Any, project_backend: Any, **kwargs: Any) -> object:
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(
+        "ghsci.orchestration.resolver.resolve_apply_args", _fake_resolve
+    )
+
+    deployment = DeploymentConfig(storage={"data_dir": str(tmp_path / "d")})
+    _resolve_worker_apply_args(deployment, object(), object(), job)
+
+    assert captured["canonical_gtfs_params"] == gtfs_params
+    # the sibling canonical kwargs ride along unchanged
+    assert captured["canonical_osm_params"] == {"osm_extract_source": "Geofabrik"}
+    assert captured["canonical_pop_params"] is None
+    assert captured["canonical_region_params"] is None
+
+
+# --- run_kind (ingest vs indicator_only) -------------------------------------
+
+
+@pytest.mark.unit
+def test_worker_job_run_kind_defaults_to_apply_and_round_trips(
+    tmp_path: Path,
+) -> None:
+    """``run_kind`` defaults to ``apply`` (every existing producer keeps its
+    semantics) and survives the JSON stdin handoff for ``indicator_only``."""
+    job = _job(tmp_path)
+    assert job.run_kind == "apply"
+
+    ind = job.model_copy(update={"run_kind": "indicator_only"})
+    round_tripped = WorkerJob.model_validate_json(ind.model_dump_json())
+    assert round_tripped.run_kind == "indicator_only"
+
+
+@pytest.mark.unit
+def test_resolve_run_phases_apply_is_ingest_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An ``apply`` job resolves the loader chain and NO indicator slugs —
+    apply runs are ingest-only after the run split."""
+    from ghsci.orchestration.worker import _resolve_run_phases
+
+    class _FakeApplyArgs:
+        loader_classes = [object]
+        sources = {"region": "src-1"}
+        params_by_role = {"region": {}}
+        network_mode = "walking"
+
+    monkeypatch.setattr(
+        "ghsci.orchestration.resolver.resolve_apply_args",
+        lambda config, project_backend, **kwargs: _FakeApplyArgs(),
+    )
+
+    deployment = DeploymentConfig(storage={"data_dir": str(tmp_path / "d")})
+    phases = _resolve_run_phases(deployment, object(), object(), _job(tmp_path))
+
+    assert phases["indicator_slugs"] == []
+    assert phases["loader_classes"] == [object]
+    assert phases["sources"] == {"region": "src-1"}
+    assert phases["network_mode"] == "walking"
+
+
+@pytest.mark.unit
+def test_resolve_run_phases_indicator_only_has_no_loaders(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An ``indicator_only`` job resolves the schedulable slugs against prior
+    project state and runs NO loaders; ``resolve_apply_args`` (which would
+    re-stage sources / mutate the source catalog) must not be touched."""
+    from ghsci.orchestration.resolver import IndicatorRunArgs
+    from ghsci.orchestration.worker import _resolve_run_phases
+
+    monkeypatch.setattr(
+        "ghsci.orchestration.resolver.resolve_indicator_run_args",
+        lambda config, project_backend: IndicatorRunArgs(
+            indicator_slugs=["population_per_sqkm"], network_mode="cycling"
+        ),
+    )
+
+    def _boom(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("resolve_apply_args must not run for indicator_only")
+
+    monkeypatch.setattr("ghsci.orchestration.resolver.resolve_apply_args", _boom)
+
+    deployment = DeploymentConfig(storage={"data_dir": str(tmp_path / "d")})
+    job = _job(tmp_path).model_copy(update={"run_kind": "indicator_only"})
+    phases = _resolve_run_phases(deployment, object(), object(), job)
+
+    assert phases["loader_classes"] == []
+    assert phases["sources"] == {}
+    assert phases["params_by_role"] == {}
+    assert phases["indicator_slugs"] == ["population_per_sqkm"]
+    assert phases["network_mode"] == "cycling"

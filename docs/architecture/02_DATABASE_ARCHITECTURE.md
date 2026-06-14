@@ -43,7 +43,6 @@ flowchart LR
       feature["curated.feature"]
       obs["curated.observation"]
       rel["curated.feature_relationship"]
-      relc["curated.feature_relationship_closure"]
       sdelta["curated.scenario_delta"]
       idef["curated.indicator_definition"]
       iinp["curated.indicator_input"]
@@ -65,7 +64,6 @@ flowchart LR
     ftype --> feature
     feature --> obs
     feature --> rel
-    rel --> relc
     scenario --> sdelta
     sdelta -.overlay.-> feature
     sdelta -.overlay.-> obs
@@ -83,7 +81,7 @@ flowchart LR
     views --> ires
 ```
 
-The scenario **data model is active in v1**: `catalog.scenario`, `curated.scenario_delta`, the `scenario_id` columns on `runs`, `indicator_result_set`, `feature_relationship`, and `feature_relationship_closure` all ship in the v1 schema. The repository layer applies scenario overlays at read time (see `03_STORAGE_ABSTRACTION.md`, "Scenario-aware read methods"). (The scenario *authoring/compare API* is parked — see `14_SCENARIO_ARCHITECTURE.md` "Status".)
+The scenario **data model is active in v1**: `catalog.scenario`, `curated.scenario_delta`, and the `scenario_id` columns on `runs`, `indicator_result_set`, and `feature_relationship` all ship in the v1 schema. The repository layer applies scenario overlays at read time (see `03_STORAGE_ABSTRACTION.md`, "Scenario-aware read methods"). (The scenario *authoring/compare API* is parked — see `14_SCENARIO_ARCHITECTURE.md` "Status".)
 
 The legacy `jobs` and `artifacts` tables from the pre-rebuild schema are **not part of v1**. `runs`/`tasks` replace `jobs`; `catalog.file_asset` (per-project) replaces `artifacts`. See `20_MIGRATION_STRATEGY.md` Phase 7.
 
@@ -103,7 +101,7 @@ Configuration tables in the global DB are allowed because they represent user in
 
 ## Per-project transaction primitive
 
-Every DuckDB write path that mutates more than one statement (retire-then-insert for current-row uniqueness, base-row + closure maintenance, indicator results spanning the result_set + per-feature rows, catalog syncs that delete + bulk-insert) **must** wrap the whole sequence in `ghsci.storage.duckdb.transactions.atomic()`. That helper is the single canonical primitive — it owns the defensive ROLLBACK / BEGIN / try / COMMIT / except / ROLLBACK lifecycle, and is the only place in the storage layer that touches DuckDB's transaction commands. New adapters must consume it; ad-hoc inline `BEGIN`/`COMMIT` is not allowed (`ruff` and code review enforce this; the helper is the audit point).
+Every DuckDB write path that mutates more than one statement (retire-then-insert for current-row uniqueness, indicator results spanning the result_set + per-feature rows, catalog syncs that delete + bulk-insert) **must** wrap the whole sequence in `ghsci.storage.duckdb.transactions.atomic()`. That helper is the single canonical primitive — it owns the defensive ROLLBACK / BEGIN / try / COMMIT / except / ROLLBACK lifecycle, and is the only place in the storage layer that touches DuckDB's transaction commands. New adapters must consume it; ad-hoc inline `BEGIN`/`COMMIT` is not allowed (`ruff` and code review enforce this; the helper is the audit point).
 
 `atomic()` is **reentrant**: nested calls on the same connection yield without opening a new transaction (the outermost block owns COMMIT/ROLLBACK). This lets composer code like `DuckdbProjectBackend.apply_curated_write_batch` wrap multiple repo methods — each of which independently uses `atomic()` for its own integrity — in one outer transaction. An exception inside any inner block propagates out and the outermost block rolls back. The reentrancy is tracked **per thread** via a `threading.local` depth counter, and each `atomic()` block is **thread-serialized** by a per-connection `threading.RLock` held in a module-level `weakref.WeakKeyDictionary` keyed by connection (entries auto-disappear on connection GC). DuckDB connections don't permit attribute assignment, so the `WeakKeyDictionary` is the workable indirection. (An earlier process-wide `WeakSet` shape had no synchronization and let two threads race into `BEGIN` on the same connection — replaced by the RLock + per-thread depth counter.)
 
@@ -158,7 +156,7 @@ Migrations are **forward-only** (no down-migrations) and **additive** (new colum
 The project DB owns canonical spatial state:
 
 - `catalog` schema for sources, assets, ingestion runs, ingestion quarantine, and scenarios.
-- `curated` schema for feature types, features, observations, feature relationships and closure, scenario deltas, indicator definitions / inputs / dependencies / result sets / results, and report definitions / runs.
+- `curated` schema for feature types, features, observations, feature relationships, scenario deltas, indicator definitions / inputs / dependencies / result sets / results, and report definitions / runs.
 - `serving` schema for read-only views used by APIs, workers, and tiles.
 
 For DuckDB, the project DB path remains under the project directory, keyed by
@@ -177,7 +175,7 @@ For a future PostgreSQL/PostGIS backend, the same logical schemas and repository
 | Global | (default) | `projects`, `project_config_snapshot` — project intent and immutable validated snapshots. | This doc + [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md) (`project_config_snapshot` schema) |
 | Global | (default) | `runs`, `tasks` — run + task lifecycle. | [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md) ("Run model", "Task model") |
 | Per-project | `catalog` | Source registration, presets, ingestion attempts, file assets, ingestion quarantine, scenarios. | [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md) |
-| Per-project | `curated` | Feature types, features, observations, feature_relationship + closure, scenario deltas, indicator definitions / inputs / dependencies / result sets / results, report definitions + runs. | [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md) + [`13_REPORTS.md`](13_REPORTS.md) |
+| Per-project | `curated` | Feature types, features, observations, feature_relationship, scenario deltas, indicator definitions / inputs / dependencies / result sets / results, report definitions + runs. | [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md) + [`13_REPORTS.md`](13_REPORTS.md) |
 | Per-project | `serving` | Read-only views over curated tables (preferred read interface for APIs and tile services). | [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md) |
 | Per-project | `runtime` | Reserved for future per-project execution scratch. Not used in v1. | — |
 

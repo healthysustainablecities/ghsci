@@ -68,9 +68,9 @@ def test_comments_come_from_the_catalog_only() -> None:
     data = _as_data(make_project_config())
     out = project_config_to_annotated_yaml(data, comments={"name": "MY CUSTOM NOTE"})
     assert "# MY CUSTOM NOTE" in out
-    # `region_buffer_m`'s long model docstring must NOT appear (it's not in the
+    # `region.buffer_m`'s long model docstring must NOT appear (it's not in the
     # injected catalog).
-    assert "Edge-effect buffer applied to the study region" not in out
+    assert "Edge-effect-mitigation buffer for" not in out
 
 
 @pytest.mark.unit

@@ -14,7 +14,12 @@ import networkx as nx
 import pytest
 from shapely.geometry import LineString, MultiLineString
 
-from ghsci.loaders.builtins._network_io import load_network_graph, write_network_parquet
+from ghsci.loaders.builtins._network_io import (
+    load_network_graph,
+    network_crs,
+    read_network_target_crs,
+    write_network_parquet,
+)
 
 
 def _graph(*, mixed: bool = False) -> nx.MultiDiGraph:
@@ -43,19 +48,15 @@ def _graph(*, mixed: bool = False) -> nx.MultiDiGraph:
     return g
 
 
-def _sentinel(nodes: Path, edges: Path) -> SimpleNamespace:
+def _sentinel(
+    nodes: Path, edges: Path, *, target_crs: str | None = "EPSG:3857"
+) -> SimpleNamespace:
+    attrs: dict[str, str] = {"nodes_path": str(nodes), "edges_path": str(edges)}
+    if target_crs is not None:
+        attrs["target_crs"] = target_crs
     return SimpleNamespace(
         applied={
-            "features": [
-                SimpleNamespace(
-                    type_slug="network",
-                    attributes_json={
-                        "nodes_path": str(nodes),
-                        "edges_path": str(edges),
-                        "target_crs": "EPSG:3857",
-                    },
-                )
-            ]
+            "features": [SimpleNamespace(type_slug="network", attributes_json=attrs)]
         }
     )
 
@@ -100,6 +101,72 @@ def test_mixed_geometry_edges_do_not_crash(tmp_path: Path) -> None:
     )
     assert graph.number_of_nodes() == 4
     assert graph.number_of_edges() == 5
+
+
+@pytest.mark.unit
+def test_write_refuses_non_finite_edge_geometry(tmp_path: Path) -> None:
+    """Residual-1 guard: nodes are finite but an EDGE geometry overflowed to inf
+    (e.g. the edge-reprojection heuristic treating metres as degrees). A node-only
+    check would miss it, so the writer validates the actual edge bytes and refuses —
+    a persisted inf network renders as the disconnected fragments we're preventing."""
+    g = _graph()
+    g.add_edge(
+        1,
+        3,
+        0,
+        length=1.0,
+        geometry=LineString([(0.0, 0.0), (float("inf"), float("inf"))]),
+        osmid=1313,
+    )
+    n_path, e_path = tmp_path / "n.parquet", tmp_path / "e.parquet"
+    with pytest.raises(ValueError, match="non-finite"):
+        write_network_parquet(g, n_path, e_path)
+    # Refused before any write — no partial artifact left behind.
+    assert not n_path.exists() and not e_path.exists()
+
+
+@pytest.mark.unit
+def test_read_network_target_crs_reads_sentinel() -> None:
+    result = _sentinel(Path("n.parquet"), Path("e.parquet"), target_crs="EPSG:32628")
+    assert read_network_target_crs(result) == "EPSG:32628"
+
+
+@pytest.mark.unit
+def test_read_network_target_crs_missing_sentinel_raises() -> None:
+    with pytest.raises(ValueError, match="no sentinel feature"):
+        read_network_target_crs(SimpleNamespace(applied={"features": []}))
+
+
+@pytest.mark.unit
+def test_read_network_target_crs_missing_crs_raises_not_falls_back() -> None:
+    """A sentinel without ``target_crs`` (older NetworkLoader artifact) must
+    fail loud — the prior silent EPSG:3857 fallback made every downstream
+    spatial intersect match nothing (sample_point CRS gotcha)."""
+    result = _sentinel(Path("n.parquet"), Path("e.parquet"), target_crs=None)
+    with pytest.raises(ValueError, match="target_crs"):
+        read_network_target_crs(result)
+
+
+@pytest.mark.unit
+def test_network_crs_missing_graph_attr_raises_not_falls_back() -> None:
+    import networkx as nx
+
+    with pytest.raises(ValueError, match="no 'crs' attribute"):
+        network_crs(nx.MultiDiGraph())
+    assert network_crs(nx.MultiDiGraph(crs="EPSG:32628")) == "EPSG:32628"
+
+
+@pytest.mark.unit
+def test_load_network_graph_missing_target_crs_raises(tmp_path: Path) -> None:
+    """The rebuild path refuses a sentinel without ``target_crs`` instead of
+    silently stamping EPSG:3857 onto the graph."""
+    g = _graph()
+    write_network_parquet(g, tmp_path / "n.parquet", tmp_path / "e.parquet")
+    sentinel = _sentinel(
+        tmp_path / "n.parquet", tmp_path / "e.parquet", target_crs=None
+    )
+    with pytest.raises(ValueError, match="target_crs"):
+        load_network_graph(sentinel)
 
 
 @pytest.mark.unit
