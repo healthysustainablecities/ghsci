@@ -27,6 +27,8 @@ type Listing = {
 		result_set_id: string | null;
 		completed_at: string | null;
 		network_mode: string | null;
+		is_legacy?: boolean;
+		variant_slug?: string | null;
 	}>;
 	ingested: boolean;
 	network_mode: string;
@@ -119,11 +121,59 @@ test('renders the catalog with computed badges and the summary count', async () 
 	);
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText('Population density')).toBeInTheDocument();
-	await expect.element(screen.getByText('1 of 2 indicators computed')).toBeInTheDocument();
+	// Overall summary: "1" computed of "/ 2 indicators computed".
+	await expect.element(screen.getByText('/ 2 indicators computed')).toBeInTheDocument();
 	await expect.element(screen.getByText('Computed', { exact: true })).toBeInTheDocument();
 	await expect.element(screen.getByText('Not computed')).toBeInTheDocument();
 	// Listing alone never launches a run.
 	expect(post).not.toHaveBeenCalled();
+});
+
+test('a modern↔legacy pair renders as one logical row; parity toggle reveals the legacy status', async () => {
+	wireGet(
+		listing({
+			items: [
+				{
+					slug: 'sp_access_market_score',
+					name: 'Market access',
+					category: 'accessibility',
+					result_grain: 'sample_point',
+					unit: 'score_0_1',
+					computed: true,
+					result_set_id: 'rs1',
+					completed_at: '2026-06-12T10:00:00Z',
+					network_mode: 'walking',
+					is_legacy: false,
+					variant_slug: 'sp_access_market_score__legacy'
+				},
+				{
+					slug: 'sp_access_market_score__legacy',
+					name: 'Market access (legacy)',
+					category: 'accessibility',
+					result_grain: 'sample_point',
+					unit: 'score_0_1',
+					computed: false,
+					result_set_id: null,
+					completed_at: null,
+					network_mode: null,
+					is_legacy: true,
+					variant_slug: 'sp_access_market_score'
+				}
+			]
+		})
+	);
+	const screen = render(Harness, { client: new QueryClient() });
+	// The pair collapses to ONE row keyed by the modern slug — the legacy name
+	// never gets its own row, and the summary counts the pair once.
+	await expect.element(screen.getByText('Market access')).toBeInTheDocument();
+	await expect.element(screen.getByText('/ 1 indicators computed')).toBeInTheDocument();
+	expect(screen.getByText('Market access (legacy)').query()).toBeNull();
+	// Default view: a faint "legacy" marker signals the twin exists.
+	await expect.element(screen.getByText('legacy', { exact: true })).toBeInTheDocument();
+	// Turn on Compare legacy (parity) → the row shows Modern / Legacy status.
+	await screen.getByRole('switch').click();
+	await expect.element(screen.getByText('Modern', { exact: true })).toBeInTheDocument();
+	await expect.element(screen.getByText('Legacy', { exact: true })).toBeInTheDocument();
 });
 
 test('Compute button POSTs the indicator run and invalidates on terminal', async () => {
@@ -138,6 +188,97 @@ test('Compute button POSTs the indicator run and invalidates on terminal', async
 			timeout: 4000
 		})
 		.toBeGreaterThan(1);
+});
+
+test('live run progress flips a row to Computed before the listing refetches', async () => {
+	// Listing NEVER reports the indicator computed; only the in-flight run's task
+	// status does. Drives the live-progress overlay (the page can't refetch the
+	// listing mid-run — it 409s while the run holds the project DB).
+	const body = listing({
+		items: [
+			{
+				slug: 'population_per_sqkm',
+				name: 'Population density',
+				category: 'population',
+				result_grain: 'grid_cell',
+				unit: 'people_per_km2',
+				computed: false,
+				result_set_id: null,
+				completed_at: null,
+				network_mode: null
+			}
+		]
+	});
+	get.mockImplementation((path: string) => {
+		if (path.endsWith('/indicators')) return Promise.resolve({ data: body, error: undefined });
+		if (path.includes('/tasks'))
+			return Promise.resolve({
+				data: { items: [{ node_ref: 'population_per_sqkm', status: 'succeeded' }] },
+				error: undefined
+			});
+		// Stays 'running' (non-terminal) → no terminal refetch; the row can only
+		// turn Computed via the live task overlay.
+		if (path.includes('/runs/'))
+			return Promise.resolve({
+				data: {
+					status: 'running',
+					task_counts: { total: 1, succeeded: 1, failed: 0, skipped: 0, cancelled: 0 }
+				},
+				error: undefined
+			});
+		return Promise.resolve({ data: undefined, error: undefined });
+	});
+	const screen = render(Harness, { client: new QueryClient() });
+	// Before the run: the only status is the idle "Not computed" icon.
+	await expect.element(screen.getByText('Not computed')).toBeInTheDocument();
+	await screen.getByRole('button', { name: /compute indicators/i }).click();
+	// The run reports the task succeeded → the row shows Computed live, and the
+	// summary count advances, even though the listing still says computed:false.
+	await expect.element(screen.getByText('Computed', { exact: true })).toBeInTheDocument();
+});
+
+test('a re-run resets a previously-computed row to pending until this run recomputes it', async () => {
+	// Listing reports the indicator already computed (from a prior run). A new run
+	// is in flight with the task still pending — the live status must OVERRIDE the
+	// stale green so the page reflects THIS run's progress, not 100% done.
+	const body = listing({
+		items: [
+			{
+				slug: 'population_per_sqkm',
+				name: 'Population density',
+				category: 'population',
+				result_grain: 'grid_cell',
+				unit: 'people_per_km2',
+				computed: true,
+				result_set_id: 'rs1',
+				completed_at: '2026-06-12T10:00:00Z',
+				network_mode: 'walking'
+			}
+		]
+	});
+	get.mockImplementation((path: string) => {
+		if (path.endsWith('/indicators')) return Promise.resolve({ data: body, error: undefined });
+		if (path.includes('/tasks'))
+			return Promise.resolve({
+				data: { items: [{ node_ref: 'population_per_sqkm', status: 'pending' }] },
+				error: undefined
+			});
+		if (path.includes('/runs/'))
+			return Promise.resolve({
+				data: {
+					status: 'running',
+					task_counts: { total: 1, succeeded: 0, failed: 0, skipped: 0, cancelled: 0 }
+				},
+				error: undefined
+			});
+		return Promise.resolve({ data: undefined, error: undefined });
+	});
+	const screen = render(Harness, { client: new QueryClient() });
+	// Before the re-run: the listing's persisted result shows Computed.
+	await expect.element(screen.getByText('Computed', { exact: true })).toBeInTheDocument();
+	await screen.getByRole('button', { name: /compute indicators/i }).click();
+	// During the re-run the live 'pending' task overrides the stale green.
+	await expect.element(screen.getByText('Pending')).toBeInTheDocument();
 });
 
 test('not ingested → prompt to build from Explore instead of the summary', async () => {
