@@ -123,6 +123,31 @@ test('the row compute checkbox toggles the indicator in config.indicators.disabl
 		.toContain('sp_access_market_score');
 });
 
+test('an indicator with no parameters renders a plain, non-expandable row', async () => {
+	// Configurable only via its variant pairing, with an empty parameter schema —
+	// nothing to edit, so the row must not be a collapsible toggle button.
+	wireGet([
+		{
+			slug: 'sp_walk_index',
+			name: 'Walk index',
+			category: 'accessibility',
+			result_grain: 'sample_point',
+			unit: null,
+			computed: false,
+			result_set_id: null,
+			completed_at: null,
+			network_mode: null,
+			is_legacy: false,
+			variant_slug: 'sp_walk_index__legacy',
+			parameters_schema: {}
+		}
+	]);
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText('Walk index')).toBeInTheDocument();
+	// No expand toggle for the row (the family card header is the only button).
+	expect(screen.getByRole('button', { name: /walk index/i }).query()).toBeNull();
+});
+
 test('Configure legacy variants reveals the legacy variant form', async () => {
 	wireGet(items());
 	const screen = render(Harness, { client: new QueryClient() });
