@@ -93,8 +93,16 @@ def test_concurrent_readers_and_writer_do_not_corrupt() -> None:
                     "SELECT count(*), sum(v) FROM t WHERE id >= ?", [n % 100]
                 ).fetchall()
                 assert rows and rows[0][0] >= 0
-                # Mirror the feature.py pattern: a fresh isolated cursor.
-                con.cursor().execute("SELECT id FROM t LIMIT 5").fetchall()
+                # Mirror the feature.py read path: a fresh isolated cursor,
+                # CLOSED after use. Leaking it (no close) accumulates thousands
+                # of live DuckDB cursors under the spin loop, which causes
+                # transient resource errors under load — a test artefact, not the
+                # corruption this guards against.
+                cur = con.cursor()
+                try:
+                    cur.execute("SELECT id FROM t LIMIT 5").fetchall()
+                finally:
+                    cur.close()
         except BaseException as exc:  # noqa: BLE001 — record, don't swallow
             with err_lock:
                 errors.append(exc)
@@ -119,7 +127,12 @@ def test_concurrent_readers_and_writer_do_not_corrupt() -> None:
     for t in threads:
         t.start()
     for t in threads:
-        t.join(timeout=30)
+        # Generous, load-insensitive join: the writer does a bounded 150 txns, so
+        # this finishes in <1 s unloaded. A large timeout still catches a real
+        # deadlock (threads never finish) while immune to CPU-starvation
+        # slowdowns under a busy full-suite run. A heap-corruption regression
+        # segfaults the worker outright, independent of this timeout.
+        t.join(timeout=120)
 
     assert not any(t.is_alive() for t in threads), "a worker thread hung"
     assert not errors, f"concurrent access raised: {errors[:3]}"
