@@ -100,7 +100,6 @@ The user-facing project definition. Everything the analyst chooses lives here.
 | `sample_points` | `SamplePointsConfig` | `SamplePointsConfig()` | Origin sampling along the network (§2.7). Replaces `sources.sample_points_overrides`. |
 | `accessibility` | `AccessibilityConfig` | `AccessibilityConfig()` | Routing radius / density buffer / scoring formula (§2.7). Replaces `sources.accessibility_overrides`. |
 | `poi` | `PoiConfig` | `PoiConfig()` | Per-project POI (destination) taxonomy overlays (§2.7). Replaces `sources.poi_overrides`. |
-| `open_space` | `OpenSpaceConfig` | `OpenSpaceConfig()` | Per-project public-open-space taxonomy/cascade (§2.7). Replaces `sources.open_space_overrides`. |
 | `documentation` | `ProjectDocumentation` | `ProjectDocumentation()` | Author and contact info — see §2.5. |
 | `policy_review_path` | `Path \| None` | `None` | Optional path to a policy-review markdown/PDF; surfaces verbatim in the project report. |
 | `timezone` | `str \| None` | `None` | IANA timezone (e.g. `"Europe/Madrid"`). Used for SSE timestamp rendering and report date formatting. Falls back to `DeploymentConfig.ui.default_timezone` when `None`. |
@@ -201,8 +200,7 @@ this into `NetworkLoaderParams` (§5.4), supplying identity + `target_crs` itsel
 |---|---|---|---|
 | `profile` | `Literal["walking","cycling","driving"]` | `"walking"` | Travel mode the network is built for — selects the OSM edge filter. One mode per apply; every indicator result_set is stamped with this as its `network_mode` (the travel-mode run dimension) so walk/bike/car results from separate applies coexist and compare. |
 | `origin_model` | `Literal["street_sample_points","grid"]` | `"street_sample_points"` | Where accessibility origins come from. `street_sample_points` (GHSCI method, Liu et al. 2022) interpolates points along the network every `interval_m`; `grid` (industry-standard — r5py / Conveyal / IPEA) places one origin per population grid-cell centroid. Both emit `sample_point` features into the **same** indicator graph — the selector never changes an indicator's definition; under `grid` each cell has exactly one origin so per-cell aggregation is an identity. |
-| `simplify` | `bool` | `False` | Run `osmnx.simplify_graph` (collapse degree-2 chain nodes). |
-| `intersection_tolerance_m` | `PositiveFloat \| None` | `10.0` | `osmnx.consolidate_intersections` merge tolerance (metres). `None` skips consolidation. |
+| `simplify` | `bool` | `True` | Run `osmnx.simplify_graph` (collapse degree-2 chain nodes into edge geometry) — the standard routable graph. `False` for raw shape-vertex topology. |
 | `retain_all` | `bool` | `False` | `False` keeps only the largest weakly-connected component; `True` keeps every island. |
 | `connection_threshold` | `PositiveInt \| None` | `None` | Drop weakly-connected components below this node count. |
 | `reader` | `Literal["pyrosm","overpass"]` | `"pyrosm"` | `pyrosm` reads OsmLoader's offline PBF (reproducible); `overpass` queries the Overpass API (legacy v0 mode; needs internet). |
@@ -231,7 +229,7 @@ from these models (`extra="forbid"`).
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `interval_m` | `PositiveFloat` | `30.0` | Spacing between sample points along each edge (m). Legacy = 30. |
-| `clip_to_grid_cells` | `bool` | `False` | Drop sample points outside every grid cell — legacy parity when paired with `region_buffer_m`. |
+| `clip_to_grid_cells` | `bool` | `False` | Drop sample points outside every grid cell — legacy parity when paired with `region.buffer_m`. |
 
 **`accessibility: AccessibilityConfig`** — routing radius, density buffer, scoring.
 
@@ -251,12 +249,11 @@ destinations (overlay files fingerprinted → re-apply re-derives on change).
 | `layer2_overlay_path` | `str \| None` | `None` | Additive destination-category overlay (id-keyed merge, `MatchExpression` grammar). |
 | `id_presets_dir` | `str \| None` | `None` | Vendored iD-tagging-schema presets for `select_preset` rules. |
 
-**`open_space: OpenSpaceConfig`** — per-project redefinition of public open space.
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `base_taxonomy` | `Literal["v2","legacy_v0"]` | `"v2"` | Base open-space cascade (modern vs legacy parity). |
-| `overlay_path` | `str \| None` | `None` | Per-kind/per-stage cascade overlay (inclusion / exclusion / public-access / water / clustering). |
+> **Open space has no per-project config section.** `OpenSpaceLoader` uses a
+> fixed legacy GHSCI v0 definition (`loaders/builtins/_open_space_def.py`); it
+> takes only the resolver-wired `metric_crs` (from `ProjectConfig.metric_crs`).
+> To change the definition, edit `_open_space_def.py` — the change is
+> fingerprinted, so a re-apply re-derives open space.
 
 ---
 
@@ -276,13 +273,14 @@ selections** — loader processing knobs live in typed top-level sections (§2.6
 | `population` | `SourceSelection` | required | Population raster source. Drives `RasterGridLoader`. Typically GHS-POP, WorldPop, or a national gridded census product. |
 | `osm` | `SourceSelection` | required | OpenStreetMap source. **Mandatory** (no default) — 44/45 indicators need a pedestrian network or POIs, so there is no population-only product mode; a config omitting `osm` is rejected at `ProjectConfig` construction. |
 | `gtfs` | `list[SourceSelection]` | `[]` | Zero or more GTFS feeds. When non-empty, `GtfsLoader` runs and PT-related indicators activate. |
-| `custom_data` | `list[SourceSelection]` | `[]` | Reserved for custom user-provided datasets (M11+). |
+| `custom_data` | `list[SourceSelection]` | `[]` | Reserved for custom user-provided datasets (M11+). Accepted in drafts/saved configs, but **apply rejects a non-empty list** (`UnresolvableConfigError`) until a loader is wired — never silently ignored. |
 
 > **Breaking change (fast-follow):** the former `sample_points_overrides` /
 > `accessibility_overrides` / `poi_overrides` / `open_space_overrides` dicts on
 > `ProjectSources` are **removed**. Their knobs are now typed top-level sections
-> — `sample_points`, `accessibility`, `poi`, `open_space` (§2.7) — exactly like
-> `street_network` (§2.6) replaced `network_overrides`. A stale config carrying
+> — `sample_points`, `accessibility`, `poi` (§2.7) — exactly like
+> `street_network` (§2.6) replaced `network_overrides`. (Open space has no
+> config section — its definition is fixed in code.) A stale config carrying
 > the old keys is rejected by `extra="forbid"`. These loaders derive from
 > upstream loader output (not external data), so they were never full
 > `SourceSelection` rows; the typed sections give them validation,
@@ -435,8 +433,10 @@ All loader params share these conventions:
 - `extra="forbid"`, `frozen=True`.
 - Passed in via `SourceSelection.params` (for ingestion loaders) or mapped by
   the resolver from typed config sections — `street_network` (§2.6) and the
-  accessibility-pipeline sections `sample_points` / `accessibility` / `poi` /
-  `open_space` (§2.7) — for derive-only loaders.
+  accessibility-pipeline sections `sample_points` / `accessibility` / `poi`
+  (§2.7) — for derive-only loaders. (`OpenSpaceLoader` has no config section;
+  the resolver wires only its `feature_type_id` / `region_record_ref` /
+  `metric_crs`.)
 - Validated at apply-time. Errors surface as RFC 9457 problem responses on the
   API.
 
@@ -455,7 +455,7 @@ Defines the **project's analysis region** as one feature row of type `region`.
 | `wkt` | `ghsci.roi.WKTSpec \| None` | `None` | Required when `kind="wkt"`. Inline WKT with optional `crs`; defaults to EPSG:4326 and reprojects to storage CRS. |
 | `geojson` | `ghsci.roi.GeoJSONSpec \| None` | `None` | Required when `kind="geojson"`. GeoJSON geometry, Feature, or FeatureCollection interpreted as EPSG:4326 per RFC 7946. |
 | `feature_type_id` | `str` | required | Pre-registered `feature_type.id` for `region`. |
-| `region_buffer_m` | `float` | `0.0` | Edge-effect-mitigation buffer (metres) for **data acquisition**. `0` emits only the analysis `project_region`; `> 0` also emits a `project_region_buffered` feature that acquisition loaders (network / POI / open-space / sample-points) select via their `region_record_ref`. Legacy `study_buffer` ≈ `1600`. |
+| `buffer_m` | `float` | `1600.0` | Edge-effect-mitigation buffer (metres) for **data acquisition** (default `1600`, the legacy `study_buffer`; set `0` to disable). Sourced from `region.buffer_m`. `0` emits only the analysis `project_region`; `> 0` also emits a `project_region_buffered` feature that acquisition loaders (network / POI / open-space / sample-points) select via their `region_record_ref`. |
 | `buffer_crs` | `str \| None` | `None` | Metric CRS the buffer is computed in (the resolver passes the project `metric_crs`). `None` auto-picks the UTM zone from the region centroid. |
 
 **`ghsci.roi.FileSpec`**
@@ -542,11 +542,10 @@ configure `street_network`, not this model directly.
 | `overpass_date` | `str \| None` | `None` | ISO-8601 snapshot timestamp; only used when `pbf_reader="overpass"`. |
 | `overpass_filter_override` | `str \| None` | `None` | Advanced: override the profile's Overpass-QL filter. `None` uses the profile default. |
 | `edge_filter_overrides` | `list[str] \| None` | `None` | Advanced: override the profile's pyrosm highway-exclude list. `None` uses the profile default. |
-| `retain_all` | `bool` | `False` | `False`: keep largest weakly-connected component (legacy default). `True`: keep every island. |
-| `intersection_tolerance_m` | `float \| None` | `10.0` | Pass to `osmnx.consolidate_intersections(tolerance)`. Set `None` to skip consolidation entirely. |
+| `retain_all` | `bool` | `False` | `False`: keep largest weakly-connected component (default). `True`: keep every island. |
 | `connection_threshold` | `int \| None` | `None` | Drop weakly-connected components below this node count. |
 | `target_crs` | `str` | required (resolver-set) | Metric CRS for `project_graph` — set by the resolver from the project `metric_crs` (no baked-in default). |
-| `apply_osmnx_simplify` | `bool` | `False` | Run `osmnx.simplify_graph` before consolidate/project. Collapses degree-2 chain nodes. |
+| `apply_osmnx_simplify` | `bool` | `True` | Run `osmnx.simplify_graph` before projection, collapsing degree-2 chain nodes into edge geometry — the standard routable graph. |
 
 ### 5.5 `OsmLoaderParams`
 
@@ -634,21 +633,21 @@ Generates regularly-spaced sample points along the network edges.
 | `interval_m` | `float` | `30.0` | Spacing along each network edge. Legacy / Higgs et al. 2019: 30 m. |
 | `grid_crs` | `str` | required | CRS of upstream grid_cell features. **No default** — must be set explicitly. v1: `"EPSG:4326"`. |
 | `source_record_ref_prefix` | `str` | `"sp"` | Record-ref prefix. |
-| `clip_to_grid_cells` | `bool` | `False` | When `True`, drop sample points that don't fall inside any upstream `grid_cell`. **Required for legacy parity** when `NetworkLoader.region_buffer_m` is set — without clipping, suburban points along buffered edges corrupt within-city z-scores. |
+| `clip_to_grid_cells` | `bool` | `False` | When `True`, drop sample points that don't fall inside any upstream `grid_cell`. **Required for legacy parity** when `region.buffer_m` is set — without clipping, suburban points along buffered edges corrupt within-city z-scores. |
 
 ### 5.10 `OpenSpaceLoaderParams`
 
-`src/ghsci/loaders/builtins/open_space.py:223-253`
+`src/ghsci/loaders/builtins/open_space.py`
 
-Extracts public open-space polygons from OSM.
+Derives public Areas of Open Space from OSM via the legacy GHSCI v0 algorithm
+(definition fixed in `_open_space_def.py`).
 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `feature_type_id` | `str` | required | `feature_type.id` for `open_space`. |
 | `region_record_ref` | `str` | `"project_region"` | Upstream region. |
-| `base_taxonomy` | `str` | `"v2"` | `"v2"` (recommended) loads `data/who_open_space_v2.yaml`; `"legacy_v0"` loads `data/who_open_space_legacy.yaml` for bit-exact GHSCI v0 replication. |
-| `overlay_path` | `str \| None` | `None` | Operator overlay YAML. Same-id kinds replace base entries; new ids extend. |
-| `source_record_ref_prefix` | `str` | `"open_space"` | Record-ref prefix. |
+| `metric_crs` | `str \| None` | `None` | Projected CRS for the legacy geometry math; `None` auto-picks the region's local UTM. |
+| `source_record_ref_prefix` | `str` | `"open_space"` | Record-ref prefix (representative AOS element appended). |
 
 ---
 
@@ -775,8 +774,7 @@ sources:
 street_network:
   profile: "walking"        # walking | cycling | driving
   origin_model: "street_sample_points"   # or "grid"
-  simplify: false
-  intersection_tolerance_m: 10.0
+  simplify: true            # standard routable graph (default)
   retain_all: false
   reader: "pyrosm"
 
@@ -790,9 +788,8 @@ accessibility:
   density_formula: "unique_cell_mean"
   intersection_count_tolerance_m: 10.0
 
-# poi / open_space accept taxonomy overlays; omitted = packaged defaults.
-open_space:
-  base_taxonomy: "v2"
+# poi accepts taxonomy overlays; omitted = packaged defaults.
+# (open space has no config section — fixed legacy definition.)
 ```
 
 The matching deployment env (`.env`):

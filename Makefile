@@ -12,7 +12,10 @@
 # `pytest`/`ruff`/`mypy` may resolve to a different interpreter whose DuckDB
 # renders a different system schema and fails the version-sensitive schema
 # baseline. See docs/architecture/02_DATABASE_ARCHITECTURE.md.
-PY := .venv/bin/python
+# Local dev runs through the project venv (DuckDB 1.5.2+, not the framework
+# python's older DuckDB). Overridable so CI — which `pip install`s into the
+# runner's python, not a `.venv` — can run the same targets with `PY=python`.
+PY ?= .venv/bin/python
 
 help:
 	@echo "GHSCI test targets (see docs/architecture/15_TESTING.md):"
@@ -72,7 +75,7 @@ test-perf-compare:
 # outputs at /Users/rschifan/Desktop/projects/ghsci-example/). See
 # docs/architecture/M10_LEGACY_PARITY_PLAN.md.
 test-parity:
-	$(PY) -m pytest -q -m parity tests/parity
+	$(PY) -m pytest -q -m "parity or parity_harness" tests/parity
 
 # Apply v1 migrations to a fresh in-memory DuckDB and run the schema-
 # invariants suite. Acceptance gate for M3.

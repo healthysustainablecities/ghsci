@@ -50,6 +50,7 @@ def _all_specs() -> list[Any]:
     indicator_registry._kernels.clear()  # noqa: SLF001
     import ghsci.indicators.builtins.access_scores as a
     import ghsci.indicators.builtins.access_scores_legacy as al
+    import ghsci.indicators.builtins.accessibility as acc
     import ghsci.indicators.builtins.city_aggregations as cag
     import ghsci.indicators.builtins.city_aggregations_legacy as cagl
     import ghsci.indicators.builtins.composites as c
@@ -59,7 +60,7 @@ def _all_specs() -> list[Any]:
     import ghsci.indicators.builtins.grid_aggregations_legacy as gal
     import ghsci.indicators.builtins.population_per_sqkm as pop
 
-    for module in (a, al, c, cl, d, ga, gal, cag, cagl, pop):
+    for module in (acc, a, al, c, cl, d, ga, gal, cag, cagl, pop):
         importlib.reload(module)
     return indicator_registry.all_specs()
 
@@ -68,8 +69,10 @@ def _all_specs() -> list[Any]:
 
 
 def test_total_indicator_count_after_m10_6() -> None:
-    """26 (modern + reference) + 19 (legacy) = 45."""
-    assert len(_all_specs()) == 45
+    """53 = the prior 45 (26 modern + reference, 19 legacy) + 8 new
+    accessibility distance producers. The 2 sample-point density metrics moved
+    from density.py to accessibility.py but kept their slugs (no count change)."""
+    assert len(_all_specs()) == 53
 
 
 def test_exactly_19_legacy_variants() -> None:
@@ -108,14 +111,15 @@ def test_indicators_without_legacy_variant() -> None:
 
 def test_family_1_legacy_eight_slugs_register() -> None:
     _all_specs()
-    # Filter to direct-kind only — sp_access_pt_any_score__legacy
-    # is the Family 3.1 composite that shares the prefix.
+    # The 8 Family-1 __legacy access scores. They are now ``composite`` (they
+    # read the upstream distance producer via IndicatorResultInput), so filter
+    # by slug shape — excluding sp_access_pt_any_score__legacy (Family 3.1).
     legacy = [
         s
         for s in indicator_registry.all_specs()
         if s.slug.startswith("sp_access_")
         and s.slug.endswith("__legacy")
-        and s.computation_kind == "direct"
+        and "pt_any" not in s.slug
     ]
     assert len(legacy) == 8
 

@@ -18,6 +18,7 @@ from uuid import uuid4
 
 import duckdb
 
+from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import (
@@ -31,13 +32,6 @@ from ghsci.storage.interfaces.report import (
     ReportDefinitionRow,
     ReportRunRow,
 )
-
-
-def _aware(dt: Any) -> Any:
-    if dt is None or dt.tzinfo is not None:
-        return dt
-    return dt.replace(tzinfo=UTC)
-
 
 _DEF_COLUMNS = (
     "slug, name, category, output_kind, languages_supported, "

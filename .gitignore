@@ -92,6 +92,14 @@ working/*
 reports/las_palmas/_scratch/
 reports/las_palmas/_artifacts/
 reports/las_palmas/_indicator_scratch/
+# Large generated per-run artifacts (only summary.json + population_observations.csv
+# are tracked as the audit trail — see note above).
+reports/las_palmas/sample_point_metrics.csv
+reports/las_palmas/urban_study_region.geojson
+reports/*.log
+
+# Throwaway local debug scripts (e.g. ad-hoc Playwright repros).
+svelte/_repro.mjs
 
 # Per-indicator benchmark suite outputs
 reports/las_palmas/_db/

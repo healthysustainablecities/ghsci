@@ -71,3 +71,27 @@ def test_fail_open_swallows_backend_errors() -> None:
 def test_cache_dir_derives_from_data_dir(tmp_path: Path) -> None:
     deployment = DeploymentConfig(storage={"data_dir": str(tmp_path / "d")})
     assert deployment.cache.dir == tmp_path / "d" / "cache"
+
+
+@pytest.mark.unit
+def test_dir_for_is_a_namespace_subdir_of_cache_dir(tmp_path: Path) -> None:
+    # Single source for file-cache paths; e.g. auto-fetched population rasters
+    # land in dir_for("population") (the resolver injects it as fetch_cache_dir).
+    deployment = DeploymentConfig(storage={"data_dir": str(tmp_path / "d")})
+    assert (
+        deployment.cache.dir_for("population")
+        == tmp_path / "d" / "cache" / "population"
+    )
+
+
+@pytest.mark.unit
+def test_dir_for_honours_explicit_cache_dir(tmp_path: Path) -> None:
+    # An explicit cache.dir wins over the data_dir-derived default — the
+    # population fetch must follow the operator's chosen cache root.
+    deployment = DeploymentConfig(
+        storage={"data_dir": str(tmp_path / "d")},
+        cache={"dir": str(tmp_path / "elsewhere")},
+    )
+    assert (
+        deployment.cache.dir_for("population") == tmp_path / "elsewhere" / "population"
+    )

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -128,10 +129,16 @@ class WorkerHandle:
         backend: Any,
         bus: Any | None,
         on_done: Callable[[WorkerHandle], None] | None = None,
+        liveness_write_fd: int | None = None,
     ) -> None:
         self.run_id = run_id
         self._proc = proc
         self._read_fd = read_fd
+        # Write end of the parent-liveness pipe (see spawn_worker). The API holds it
+        # open for the worker's lifetime; closing it (here, on finish, or when the
+        # API process dies) sends the worker's watchdog EOF. None on the in-process
+        # / test path.
+        self._liveness_write_fd = liveness_write_fd
         self._backend = backend
         self._bus = bus
         self._on_done = on_done
@@ -145,13 +152,25 @@ class WorkerHandle:
         self._thread.start()
 
     def terminate(self) -> None:
-        """Request cooperative cancel (SIGTERM); the worker stops between tasks."""
-        if self._proc.poll() is None:
-            self._proc.terminate()
+        """Request cooperative cancel: SIGTERM the worker's process group, whose
+        handler flips the cancel flag the orchestrator polls between tasks. Signals
+        the group (not just the worker) so any native child is included."""
+        self._signal_group(signal.SIGTERM)
 
     def kill(self) -> None:
-        if self._proc.poll() is None:
-            self._proc.kill()
+        """Force-kill the worker's whole process group (worker + any native child)."""
+        self._signal_group(signal.SIGKILL)
+
+    def _signal_group(self, sig: int) -> None:
+        if self._proc.poll() is not None:
+            return  # already exited
+        try:
+            # The worker is its own session/group leader (spawn_worker uses
+            # start_new_session), so its PGID == its PID; signalling the group reaps
+            # native (GDAL) children too.
+            os.killpg(os.getpgid(self._proc.pid), sig)
+        except (ProcessLookupError, PermissionError):
+            pass  # raced with exit / not signallable — nothing to do
 
     @property
     def pid(self) -> int:
@@ -173,11 +192,23 @@ class WorkerHandle:
         finally:
             self._finish()
 
+    def _close_liveness(self) -> None:
+        """Release the parent's hold on the liveness pipe. Idempotent."""
+        if self._liveness_write_fd is not None:
+            try:
+                os.close(self._liveness_write_fd)
+            except OSError:
+                pass
+            self._liveness_write_fd = None
+
     def _finish(self) -> None:
         try:
             rc: int | None = self._proc.wait(timeout=30)
         except Exception:  # noqa: BLE001
             rc = None
+        # The worker has exited (its IPC pipe hit EOF); drop our liveness write end
+        # so the fd doesn't leak across the API process's many applies.
+        self._close_liveness()
         if self.terminal_status is None:
             self._finalize_failed(rc)
         self.completed.set()
@@ -224,30 +255,58 @@ def spawn_worker(
     passed via ``GHSCI_WORKER_IPC_FD``); its stdout/stderr (native-stack noise +
     logs) go to ``<scratch_dir>/worker-<run_id>.log`` for debugging.
 
+    The worker runs in its own session/process group (``start_new_session``) and
+    holds the read end of a **liveness pipe** (fd via ``GHSCI_PARENT_LIVENESS_FD``)
+    whose write end the API keeps open: if the API dies for any reason the kernel
+    closes that end, the worker reads EOF and exits, so it can never orphan while
+    holding the project-DB lock. ``WorkerHandle`` owns the write end.
+
     ``_argv`` overrides the worker command (tests use a fake worker process).
     """
     read_fd, write_fd = os.pipe()
+    # Liveness pipe: the API parent holds the WRITE end for this worker's lifetime;
+    # the worker watches the READ end and exits the instant it sees EOF (the parent
+    # died — kill -9, --reload restart, crash), so an orphan can never keep the
+    # project-DB lock. See worker._watch_liveness_and_exit.
+    life_r, life_w = os.pipe()
     env = dict(os.environ)
     env["GHSCI_WORKER_IPC_FD"] = str(write_fd)
+    env["GHSCI_PARENT_LIVENESS_FD"] = str(life_r)
+    # Dump a native (C) stack on a fatal signal (e.g. a DuckDB FATAL escalating
+    # to SIGABRT) into the worker log, so crashes that bypass Python exception
+    # handling are still diagnosable.
+    env["PYTHONFAULTHANDLER"] = "1"
     argv = _argv or [sys.executable, "-m", "ghsci.orchestration.worker"]
 
     log_path = Path(job.scratch_dir) / f"worker-{job.run_id}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log_file = open(log_path, "ab")  # noqa: SIM115 - closed after Popen dups it
+    spawned = False
     try:
         proc: subprocess.Popen[bytes] = subprocess.Popen(
             argv,
             stdin=subprocess.PIPE,
             stdout=log_file,
             stderr=subprocess.STDOUT,
-            pass_fds=(write_fd,),
+            # Inherit the IPC write end + the liveness READ end. NOT life_w: if the
+            # child held a write end, EOF would never fire when the API alone dies.
+            pass_fds=(write_fd, life_r),
+            # Own session/process group: insulates the worker from terminal/`make`
+            # signals and lets WorkerHandle reap it (and native children) via killpg.
+            start_new_session=True,
             env=env,
         )
+        spawned = True
     finally:
-        # Parent drops its copies: of the write end (so EOF fires when the child
-        # exits) and of the log file (the child holds its own dup).
+        # Parent drops its copies: the IPC write end (so EOF fires when the child
+        # exits), the liveness READ end (the parent keeps only the WRITE end), and
+        # the log file (the child holds its own dup). On spawn failure, also release
+        # the liveness WRITE end so it doesn't leak.
         os.close(write_fd)
+        os.close(life_r)
         log_file.close()
+        if not spawned:
+            os.close(life_w)
 
     assert proc.stdin is not None
     proc.stdin.write(job.model_dump_json().encode("utf-8"))
@@ -260,6 +319,7 @@ def spawn_worker(
         backend=backend,
         bus=bus,
         on_done=on_done,
+        liveness_write_fd=life_w,
     )
     handle.start()
     return handle

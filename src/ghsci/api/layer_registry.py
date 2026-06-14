@@ -46,6 +46,12 @@ class LayerStyle(BaseModel):
     cluster: bool = False
     default_visible: bool = False
     scenario_aware: bool = True
+    choropleth_attribute: str | None = None
+    """When set, the layer is drawn as a graduated choropleth coloured by this
+    observation ``attribute_key`` (a per-feature ``curated.observation`` value),
+    instead of a flat fill. The geojson serve path joins this attribute onto each
+    feature's ``properties`` so the frontend can build a data-driven ramp + a
+    matching legend. ``None`` ⇒ flat single-colour fill (the default)."""
 
 
 # Paint order via ``z_index``: polygons low, points/lines high so dense point
@@ -59,13 +65,17 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
         transport_hint="geojson",
         default_visible=True,
     ),
+    # Only the region is shown by default; every other layer is opt-in via the
+    # Explore legend (a fresh map opens clean — just the study-area boundary).
     "grid_cell": LayerStyle(
         name="Grid cells",
         render_as="fill",
         color="#6366f1",
         z_index=20,
         transport_hint="geojson",
-        default_visible=True,
+        # Grid cells carry the vectorised population raster as a per-cell
+        # ``population_total`` observation; render them as a population choropleth.
+        choropleth_attribute="population_total",
     ),
     "open_space": LayerStyle(
         name="Open spaces",
@@ -85,7 +95,7 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
     "poi": LayerStyle(
         name="Points of interest",
         render_as="circle",
-        color="#ec4899",
+        color="#e15759",
         z_index=60,
         transport_hint="geojson",
         cluster=True,
@@ -106,7 +116,7 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
     "sample_point": LayerStyle(
         name="Sample points",
         render_as="circle",
-        color="#a855f7",
+        color="#b07aa1",
         z_index=70,
         transport_hint="mvt",
     ),

@@ -108,7 +108,7 @@ def test_worker_events_replay_mirrors_in_process_dispatch(tmp_path: Path) -> Non
             scratch_dir=tmp_path / "scratch",
             code_version="test",
             loader_classes=args["loader_classes"],
-            indicator_slugs=args["indicator_slugs"],
+            indicator_slugs=[],  # apply is ingest-only
             sources=args["sources"],
             params_by_role=args["params_by_role"],
             network_mode=args["network_mode"],

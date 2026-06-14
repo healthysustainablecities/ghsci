@@ -26,7 +26,7 @@ export function problemMessage(error: unknown, fallback = 'Request failed.'): st
 }
 
 /** Turn Pydantic's `context.errors` ([{ loc, msg }]) into a deduped,
- *  human-readable list of what to fix (e.g. "region is required; metric_crs is
+ *  human-readable list of what to fix (e.g. "region is required; sources is
  *  required"), or `null` when there are none. */
 function fieldErrorMessage(errs: unknown): string | null {
 	if (!Array.isArray(errs) || errs.length === 0) return null;

@@ -27,7 +27,7 @@ This directory defines the target architecture for GHSCI's canonical spatial dat
 
 ## Target system
 
-GHSCI remains DuckDB-first. The global orchestration DuckDB owns: projects, immutable config snapshots, runs, and tasks. Each project also owns a spatial database that becomes the canonical source of loaded spatial data, observations, feature relationships + closure, scenarios + deltas, indicator metadata + results, and report runs. In v1 that spatial database is DuckDB by default, but application code must depend on repository interfaces so PostgreSQL/PostGIS can be added later without changing indicators, APIs, or ingestion workflows.
+GHSCI remains DuckDB-first. The global orchestration DuckDB owns: projects, immutable config snapshots, runs, and tasks. Each project also owns a spatial database that becomes the canonical source of loaded spatial data, observations, feature relationships, scenarios + deltas, indicator metadata + results, and report runs. In v1 that spatial database is DuckDB by default, but application code must depend on repository interfaces so PostgreSQL/PostGIS can be added later without changing indicators, APIs, or ingestion workflows.
 
 Configuration is a first-class interface. Users may edit project intent through YAML, generated web forms, or direct YAML text editing in the web UI. The same typed config model and JSON Schema validate every path. Once a config is applied, the exact normalized config snapshot is stored with the project/run so it can be reproduced. Loaded source state, lineage, observations, and results live in the configured project spatial backend. DuckDB is the v1 default.
 

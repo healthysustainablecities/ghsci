@@ -83,7 +83,7 @@ def make_project_sources(
     override its default; ``**overrides`` covers any other field (e.g. ``gtfs``,
     ``custom_data``). (Processing config — ``street_network`` and the
     accessibility-pipeline sections ``sample_points`` / ``accessibility`` /
-    ``poi`` / ``open_space`` — lives on ``ProjectConfig``, not here; pass it to
+    ``poi`` — lives on ``ProjectConfig``, not here; pass it to
     ``make_project_config``.)"""
     defaults: dict[str, Any] = {
         "population": population or make_population_source(),
@@ -96,6 +96,7 @@ def make_project_sources(
 def make_project_config(
     *,
     region: Any | None = None,
+    buffer_m: float = 0.0,
     population: SourceSelection | None = None,
     osm: SourceSelection | None = None,
     gtfs: list[SourceSelection] | None = None,
@@ -110,15 +111,24 @@ def make_project_config(
     keyword args, hand a fully-built ``sources`` to replace the bundle, or pass
     any top-level field (``name``, ``target_year``, …) through ``**overrides``.
 
+    ``buffer_m`` sets ``region.buffer_m`` (the acquisition buffer). It is a
+    **test seam**: the shipped product default is 1600 m, but synthetic fixtures
+    use tiny bboxes a 1600 m buffer would balloon (changing counts / slowing
+    runs), so the factory defaults it to 0. Tests exercising the buffer pass
+    ``buffer_m=1600`` explicitly.
+
     This is the *only* place mandatory sources are enumerated for tests — adding
     a future mandatory source is a one-line change to ``make_project_sources``.
     """
     if sources is None:
         sources = make_project_sources(population=population, osm=osm, gtfs=gtfs)
+    region_obj = (region or RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5))).model_copy(
+        update={"buffer_m": buffer_m}
+    )
     defaults: dict[str, Any] = {
         "name": "test-project",
         "codename": "test",
-        "region": region or RegionFromBounds(bbox=(0.0, 0.0, 0.5, 0.5)),
+        "region": region_obj,
         "metric_crs": CRSReference(id="EPSG:32633"),
         "target_year": 2024,
         "country": CountryReference(code="ES"),

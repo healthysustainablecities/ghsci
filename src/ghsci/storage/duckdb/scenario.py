@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import duckdb
 
+from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.errors import (
     CycleDetectedError,
     NotFoundError,
@@ -45,13 +46,6 @@ _DELTA_COLUMNS = (
     "target_feature_id, target_attribute_key, payload_json, "
     "derived_from_ingestion_run_id, created_at"
 )
-
-
-def _aware(dt: Any) -> Any:
-    """Attach UTC tz to a DuckDB-returned naive datetime."""
-    if dt is None or dt.tzinfo is not None:
-        return dt
-    return dt.replace(tzinfo=UTC)
 
 
 def _scenario_from_row(row: tuple[Any, ...]) -> Scenario:

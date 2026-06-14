@@ -66,5 +66,12 @@ class InMemoryFileAssetRepository:
             key=lambda r: r.created_at,
         )
 
+    def list_assets(self, *, zone: FileAssetZone | None = None) -> list[FileAssetRow]:
+        return sorted(
+            (r for r in self._rows.values() if zone is None or r.zone == zone),
+            key=lambda r: r.created_at,
+            reverse=True,
+        )
+
 
 __all__ = ["InMemoryFileAssetRepository"]

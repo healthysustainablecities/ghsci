@@ -11,11 +11,11 @@ for comparison ``serving.indicator_result_compare_v``.
 from __future__ import annotations
 
 import json
-from datetime import UTC
 from typing import Any
 
 import duckdb
 
+from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.ids import (
     FeatureId,
     IndicatorResultSetId,
@@ -27,12 +27,6 @@ from ghsci.storage.interfaces.serving import (
     ServingFeatureRow,
     ServingIndicatorResultRow,
 )
-
-
-def _aware(dt: Any) -> Any:
-    if dt is None or dt.tzinfo is not None:
-        return dt
-    return dt.replace(tzinfo=UTC)
 
 
 class DuckdbServingRepository:

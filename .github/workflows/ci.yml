@@ -17,6 +17,10 @@ on:
 
 env:
   PYTHON_VERSION: "3.12"
+  # CI installs into the runner's python (no `.venv`), so point the Makefile's
+  # overridable `PY` at it — `make test-*` / `make lint` / `make type-check`
+  # then run the identical commands as local, without the `.venv/bin/` prefix.
+  PY: python
 
 jobs:
   fast:
@@ -42,7 +46,6 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e .[test]
-          pip install ruff mypy
 
       - name: Tier 1 (decorator)
         run: make test-decorator
@@ -70,18 +73,16 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e .[test]
-          pip install ruff mypy
 
       - name: Ruff (lint + format check)
-        run: |
-          ruff check src/ tests/
-          ruff format --check src/ tests/
+        run: make lint
 
-      # Type-check is advisory in M0; promoted to mandatory in M2 once
-      # repository ports define typed signatures.
-      - name: Mypy (advisory)
-        run: mypy src/ghsci || true
-        continue-on-error: true
+      # Type-check is a MANDATORY gate (mypy --strict via [tool.mypy] strict=true);
+      # mypy is pinned in the ``[test]`` extra so the gate doesn't flake on an
+      # unrelated mypy release. ``make type-check`` runs ``$(PY) -m mypy src/ghsci``
+      # with ``PY=python`` (set in env above) — identical to local.
+      - name: Mypy (strict)
+        run: make type-check
 
   pre-merge:
     name: + Tier 4 (pre-merge / labeled PRs)

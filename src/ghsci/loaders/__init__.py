@@ -6,9 +6,10 @@ Per ``docs/architecture/05_DATA_PIPELINE.md`` "Loader contract":
   observations. External fetching is one kind of first step; reading
   upstream loaders' outputs is another.
 - Loaders are typed Pydantic-modelled units, registered via the
-  ``@source_loader`` decorator. The catalog sync algorithm
-  (``LoaderRegistry.sync_to_catalog``) projects every registered
-  loader into ``catalog.data_source`` rows on first apply.
+  ``@source_loader`` decorator into the process-global
+  ``loader_registry``. ``catalog.data_source`` rows are registered
+  separately at apply time (via the project backend's
+  ``source_catalog`` repository) when a source is first selected.
 - The loader DAG runner resolves dependencies via ``upstream_loaders``
   and runs steps in topological order.
 
@@ -18,10 +19,12 @@ This module is the public surface; internal organization:
 - ``registry`` — process-global ``LoaderRegistry``.
 - ``types`` — ``RawAsset``, ``StandardizedAsset``, ``CuratedWriteBatch``,
   ``LoaderContext``, ``ExpectationSet`` base.
-
-M5 slice 1 ships the decorator + registry + types. Concrete loaders
-(``RegionLoader``, ``GridLoader``, ``RasterGridLoader``) and the loader DAG
-runner land in subsequent slices.
+- ``runner`` / ``dag`` — the loader DAG runner + topological ordering.
+- ``builtins`` — the 9 concrete loaders (``RegionLoader``,
+  ``GridLoader``, ``RasterGridLoader``, ``NetworkLoader``, ``OsmLoader``,
+  ``GtfsLoader``, ``OpenSpaceLoader``, ``PoiLoader``, ``SamplePointLoader``),
+  eagerly registered on import. (The accessibility Dijkstra is no longer a
+  loader — it runs as scalar ``direct`` indicators.)
 """
 
 # Eagerly register every builtin loader. Importing this side-effect

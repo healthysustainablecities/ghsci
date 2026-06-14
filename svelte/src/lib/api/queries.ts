@@ -10,20 +10,27 @@ import { browser } from '$app/environment';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
 import { unwrap } from '$lib/api/submit';
-import type { ProjectConfig } from '$lib/stores/project.svelte';
+import type { ProjectDraftConfig } from '$lib/stores/project.svelte';
 
 // The region as the editor assembles it / the store holds it — a single shape
 // across the editor, the store, and the preview query (type-only import, so no
 // runtime cycle). Every field but `kind` is optional, so an in-progress region
 // still fits.
-export type RegionInput = ProjectConfig['region'];
+export type RegionInput = ProjectDraftConfig['region'];
 
 /** The actual region-preview fetch. Extracted so it can be unit-tested for
  *  dedup independently of component rendering. */
-export async function fetchRegionPreview(region: RegionInput) {
+export async function fetchRegionPreview(
+	region: RegionInput,
+	options: { deriveCountryCode?: boolean } = {}
+) {
 	return unwrap(
 		await api.POST('/api/v1/regions/preview', {
-			body: { region, include_geometry: true } as never
+			body: {
+				region,
+				include_geometry: true,
+				derive_country_code: options.deriveCountryCode ?? false
+			} as never
 		})
 	);
 }

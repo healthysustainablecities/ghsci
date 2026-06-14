@@ -63,6 +63,10 @@ def _polygon_geojson() -> dict[str, Any]:
 
 
 def _derive(p: RegionLoaderParams, tmp_path: Path) -> Any:
+    # These helpers assert the single analysis-region feature; pin buffer_m=0
+    # (the loader default is 1600, which would also emit a buffered feature).
+    # The buffered path has its own dedicated test.
+    p = p.model_copy(update={"buffer_m": 0.0})
     [feat] = (
         RegionLoader()
         .derive(_make_ctx(p.model_dump(), tmp_path), upstreams={})
@@ -163,6 +167,7 @@ def test_derive_without_buffer_emits_single_feature(tmp_path: Path) -> None:
     p = RegionLoaderParams(
         bounds=BoundsSpec(bbox=(-15.5, 28.0, -15.3, 28.2)),
         feature_type_id=str(uuid4()),
+        buffer_m=0.0,  # default is 1600; disable to assert the single-feature case
     )
     features = (
         RegionLoader()
@@ -183,7 +188,7 @@ def test_derive_with_buffer_emits_buffered_acquisition_feature(tmp_path: Path) -
     p = RegionLoaderParams(
         bounds=BoundsSpec(bbox=bbox),
         feature_type_id=str(uuid4()),
-        region_buffer_m=1600.0,
+        buffer_m=1600.0,
         buffer_crs="EPSG:32628",
     )
     features = (
@@ -211,8 +216,27 @@ def test_derive_with_buffer_emits_buffered_acquisition_feature(tmp_path: Path) -
 
     buf_attrs = by_ref[REGION_BUFFERED_SOURCE_RECORD_REF].attributes_json
     assert buf_attrs["buffered_from"] == REGION_SOURCE_RECORD_REF
-    assert buf_attrs["region_buffer_m"] == 1600.0
+    assert buf_attrs["buffer_m"] == 1600.0
     assert buf_attrs["buffer_crs"] == "EPSG:32628"
+
+
+@pytest.mark.unit
+def test_buffer_m_default_is_the_single_legacy_constant() -> None:
+    """One source of truth: the region's ``buffer_m`` AND the loader param both
+    default to ``LEGACY_STUDY_BUFFER_M`` (1600). Guards against the default
+    drifting or the two diverging again."""
+    from ghsci.roi._geometry import LEGACY_STUDY_BUFFER_M
+    from ghsci.settings.region import RegionFromBounds
+
+    assert LEGACY_STUDY_BUFFER_M == 1600.0
+    assert RegionFromBounds(bbox=(0.0, 0.0, 1.0, 1.0)).buffer_m == LEGACY_STUDY_BUFFER_M
+    assert (
+        RegionLoaderParams(
+            bounds=BoundsSpec(bbox=(0.0, 0.0, 1.0, 1.0)),
+            feature_type_id=str(uuid4()),
+        ).buffer_m
+        == LEGACY_STUDY_BUFFER_M
+    )
 
 
 @pytest.mark.unit
@@ -221,8 +245,9 @@ def test_fingerprint_shifts_when_buffer_changes() -> None:
     base = RegionLoaderParams(
         bounds=BoundsSpec(bbox=(-15.5, 28.0, -15.3, 28.2)),
         feature_type_id=str(uuid4()),
+        buffer_m=0.0,
     ).model_dump(mode="json")
-    buffered = {**base, "region_buffer_m": 1600.0}
+    buffered = {**base, "buffer_m": 1600.0}
     assert fp(base) != fp(buffered)
     assert fp(buffered) == fp(buffered)
 
@@ -393,3 +418,23 @@ def test_derive_geojson_rejects_non_polygon(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="no polygonal area"):
         RegionLoader().derive(_make_ctx(p.model_dump(), tmp_path), upstreams={})
+
+
+def test_external_file_reports_only_for_kind_file() -> None:
+    """Raw-zone inventory: kind="file" reports the polygon file (format from
+    its suffix); every other kind reads no external files."""
+    from ghsci.loaders.builtins.region import RegionLoader
+
+    reports = RegionLoader.external_file_reports(
+        {"kind": "file", "file": {"path": "/data/boundary.geojson"}}
+    )
+    assert len(reports) == 1
+    assert str(reports[0].path) == "/data/boundary.geojson"
+    assert reports[0].format == "geojson"
+
+    assert (
+        RegionLoader.external_file_reports(
+            {"kind": "bounds", "bounds": {"bbox": [0, 0, 1, 1]}}
+        )
+        == []
+    )

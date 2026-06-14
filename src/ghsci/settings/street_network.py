@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, PositiveFloat, PositiveInt
+from pydantic import BaseModel, ConfigDict, PositiveInt
 
 # Must match the keys of ``ghsci.loaders.builtins.network_profiles.NETWORK_PROFILES``
 # (enforced by tests). Defined here independently so the settings layer does not
@@ -63,14 +63,13 @@ class StreetNetworkConfig(BaseModel):
     cell carries exactly one origin (its centroid), so per-cell aggregation is
     an identity rather than a mean over many points."""
 
-    simplify: bool = False
+    simplify: bool = True
     """Run ``osmnx.simplify_graph`` (collapse degree-2 chain nodes into edge
-    geometry) before consolidation/projection. Legacy v0 used ``True``."""
-
-    intersection_tolerance_m: PositiveFloat | None = 10.0
-    """Merge nodes within this many metres via
-    ``osmnx.consolidate_intersections`` (legacy default 10 m; typical urban
-    range 5–20 m). ``None`` skips consolidation entirely."""
+    geometry, leaving intersection nodes joined by polyline edges) before
+    projection. ``True`` (default) is the standard routable representation —
+    routing happens between intersections, and "intersections per km" /
+    edge-length metrics behave correctly. Set ``False`` only for the rare
+    indicator that needs raw shape-vertex topology."""
 
     retain_all: bool = False
     """``False`` (default) keeps only the largest weakly-connected component
@@ -81,10 +80,11 @@ class StreetNetworkConfig(BaseModel):
     (default) keeps whatever the largest-component / ``retain_all`` logic
     produced."""
 
-    reader: Literal["pyrosm", "overpass"] = "pyrosm"
-    """Network reader. ``pyrosm`` (default) reads OsmLoader's offline PBF —
-    reproducible, airgap-friendly. ``overpass`` queries the Overpass API via
-    osmnx (legacy GHSCI v0 reproducibility mode; needs internet)."""
+    reader: Literal["overpass", "pyrosm"] = "overpass"
+    """Network reader. ``overpass`` (default) queries the Overpass API via
+    osmnx, matching the direct OSMnx network path. ``pyrosm`` reads
+    OsmLoader's offline PBF — reproducible and airgap-friendly, but not
+    graph-identical to OSMnx/Overpass."""
 
     overpass_date: str | None = None
     """ISO-8601 timestamp/date to pin the Overpass snapshot. Only meaningful

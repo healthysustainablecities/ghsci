@@ -11,6 +11,7 @@ import logging
 from typing import Any
 
 from fastapi import Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
@@ -66,6 +67,58 @@ class InFlightConfigConflictError(Exception):
 
 class RegionResolutionError(Exception):
     """A region preview/resolve request could not be turned into a valid ROI."""
+
+
+class IngestRequiredError(Exception):
+    """``POST …/indicators/run`` for a project with no successful ingest
+    (kind=``apply``) run — there is no data to compute indicators against.
+    Maps to RFC 9457 409 ``ingest_required``: build the project first."""
+
+    def __init__(self, project_id: str) -> None:
+        self.project_id = project_id
+        super().__init__(
+            f"project {project_id} has no successfully ingested data; "
+            "apply the project config first, then compute indicators"
+        )
+
+
+class NoSchedulableIndicatorsError(Exception):
+    """``POST …/indicators/run`` resolved zero schedulable indicators against
+    the project's ingested data. Maps to RFC 9457 422
+    ``no_schedulable_indicators`` — the ingested state satisfies no
+    registered indicator's declared inputs (e.g. the ingest was partial)."""
+
+    def __init__(self, project_id: str) -> None:
+        self.project_id = project_id
+        super().__init__(
+            f"no registered indicator's inputs are satisfiable from project "
+            f"{project_id}'s ingested data; re-run the build and check for "
+            "failed loader steps"
+        )
+
+
+class PipelineRunningError(Exception):
+    """A project-DB read was attempted while an apply holds the project DB
+    lock (the worker owns it read-write exclusively). Maps to RFC 9457 409
+    ``pipeline_running`` — the client polls until the apply completes."""
+
+    def __init__(self, project_id: str) -> None:
+        self.project_id = project_id
+        super().__init__(
+            f"an apply is in progress for project {project_id}; "
+            "project data is unavailable until it completes"
+        )
+
+
+class DraftNotFoundError(Exception):
+    """``GET …/draft`` for a project that has no draft yet. Distinct from
+    ``UnknownProjectError`` so the 404 body says "no draft" rather than the
+    misleading "project not found" (the web store hydrates from defaults on
+    this 404 either way)."""
+
+    def __init__(self, project_id: str) -> None:
+        self.project_id = project_id
+        super().__init__(f"project {project_id} has no draft config")
 
 
 class UploadRejectedError(Exception):
@@ -191,6 +244,56 @@ async def in_flight_config_conflict_handler(
     )
 
 
+async def pipeline_running_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, PipelineRunningError)
+    return _problem(
+        request,
+        status=409,
+        code="pipeline_running",
+        title="Pipeline running",
+        detail=str(exc),
+        context={"project_id": exc.project_id},
+    )
+
+
+async def draft_not_found_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, DraftNotFoundError)
+    return _problem(
+        request,
+        status=404,
+        code="no_draft",
+        title="Draft not found",
+        detail=str(exc),
+        context={"project_id": exc.project_id},
+    )
+
+
+async def ingest_required_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, IngestRequiredError)
+    return _problem(
+        request,
+        status=409,
+        code="ingest_required",
+        title="No ingested data to compute indicators against",
+        detail=str(exc),
+        context={"project_id": exc.project_id},
+    )
+
+
+async def no_schedulable_indicators_handler(
+    request: Request, exc: Exception
+) -> JSONResponse:
+    assert isinstance(exc, NoSchedulableIndicatorsError)
+    return _problem(
+        request,
+        status=422,
+        code="no_schedulable_indicators",
+        title="No indicators are schedulable",
+        detail=str(exc),
+        context={"project_id": exc.project_id},
+    )
+
+
 async def region_resolution_handler(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, RegionResolutionError)
     return _problem(
@@ -292,6 +395,29 @@ async def validation_handler(request: Request, exc: Exception) -> JSONResponse:
         # validators put in ``ctx`` (e.g. a ValueError) — it isn't JSON
         # serializable and would otherwise 500. ``msg`` already carries the text.
         context={"errors": exc.errors(include_url=False, include_context=False)},
+    )
+
+
+async def request_validation_handler(request: Request, exc: Exception) -> JSONResponse:
+    """FastAPI-raised validation failures (typed body/query/path params) in the
+    same RFC 9457 shape as the manual-parse routes — without this, a declared
+    body param or an out-of-range query param surfaces FastAPI's default 422
+    format, breaking the one-error-shape contract of ``17_API_DESIGN.md``."""
+    assert isinstance(exc, RequestValidationError)
+    return _problem(
+        request,
+        status=400,
+        code="request_validation_failed",
+        title="Request validation failed",
+        detail="The request did not validate against the expected schema.",
+        # Keep only the always-serializable fields — ``ctx``/``input`` can
+        # carry raw exception objects or bytes, which would 500 the handler.
+        context={
+            "errors": [
+                {"type": e["type"], "loc": list(map(str, e["loc"])), "msg": e["msg"]}
+                for e in exc.errors()
+            ]
+        },
     )
 
 

@@ -15,11 +15,10 @@ import re
 from pydantic import AnyUrl, BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from ghsci.settings.accessibility import (
-    AccessibilityConfig,
-    OpenSpaceConfig,
     PoiConfig,
     SamplePointsConfig,
 )
+from ghsci.settings.indicators import IndicatorSettings
 from ghsci.settings.region import RegionDefinition
 from ghsci.settings.sources import ProjectSources
 from ghsci.settings.street_network import StreetNetworkConfig
@@ -68,7 +67,14 @@ class ProjectDocumentation(BaseModel):
 
 
 class ProjectConfig(BaseModel):
-    """User intent for one project — Layer B per 04_CONFIGURATION_MANAGEMENT."""
+    """User intent for one project — Layer B per 04_CONFIGURATION_MANAGEMENT.
+
+    Validation posture (deliberate): ``extra="forbid"`` everywhere, but NOT
+    Pydantic ``strict=True`` — strict mode rejects list→tuple coercion, which
+    breaks every YAML-imported config (YAML parses ``bbox`` as a list) and
+    python-dict construction in tests. Type discipline comes from
+    ``extra="forbid"`` + field validators instead.
+    """
 
     model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
@@ -77,16 +83,10 @@ class ProjectConfig(BaseModel):
     description: str | None = None
 
     region: RegionDefinition
-    region_buffer_m: float = Field(default=0.0, ge=0.0)
-    """Edge-effect buffer applied to the study region for **data acquisition**,
-    in metres (``0`` = no buffer; legacy/recommended value ``1600``). When set,
-    ``RegionLoader`` also emits a ``project_region_buffered`` feature: the
-    network / POIs / open-space / sample-points are acquired against the buffered
-    region (so edge-adjacent data isn't lost), while the population grid,
-    indicators, area and reporting stay on the unbuffered ``project_region``.
-    Buffering is done in ``metric_crs``."""
-    metric_crs: CRSReference
-    """Operator-declared operation CRS for workflows that need projected
+    # The acquisition buffer is a region property — see ``region.buffer_m``
+    # (``ghsci.settings.region._RegionBase``), default 1600 m (legacy study_buffer).
+    metric_crs: CRSReference | None = None
+    """Optional operator-declared operation CRS for workflows that need projected
     coordinates. v2 raster-native
     indicators (population_per_sqkm, density observations) compute
     areas via ``pyproj.Geod(ellps="WGS84").geometry_area_perimeter``
@@ -103,7 +103,7 @@ class ProjectConfig(BaseModel):
     This is not a project CRS and never overrides file metadata or explicit
     source-level CRS settings."""
     target_year: int = Field(ge=1900, le=2100)
-    country: CountryReference
+    country: CountryReference | None = None
 
     sources: ProjectSources
 
@@ -117,17 +117,17 @@ class ProjectConfig(BaseModel):
     """Origin sampling along the network (``interval_m``, ``clip_to_grid_cells``).
     Replaces ``sources.sample_points_overrides``."""
 
-    accessibility: AccessibilityConfig = AccessibilityConfig()
-    """Accessibility routing radius, density buffer, and scoring formula.
-    Replaces ``sources.accessibility_overrides``."""
+    indicators: IndicatorSettings = IndicatorSettings()
+    """Per-indicator method/parameter configuration (``overrides`` + ``disabled``)
+    — a separate surface from the loader sections above because these knobs are
+    per *indicator*. Accessibility routing radius, density buffer/formula,
+    sample-point snap, access-score thresholds, etc. live here as per-slug
+    overrides; modern defaults apply when omitted. See
+    ``ghsci.settings.indicators.IndicatorSettings``."""
 
     poi: PoiConfig = PoiConfig()
     """Per-project POI (destination) taxonomy overlays. Replaces
     ``sources.poi_overrides``."""
-
-    open_space: OpenSpaceConfig = OpenSpaceConfig()
-    """Per-project public-open-space taxonomy/cascade. Replaces
-    ``sources.open_space_overrides``."""
 
     documentation: ProjectDocumentation = ProjectDocumentation()
 

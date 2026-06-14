@@ -36,25 +36,17 @@ def client() -> TestClient:
 
 
 @pytest.mark.e2e
-def test_save_intent_round_trip(client: TestClient) -> None:
-    pid = str(uuid4())
-    response = client.post(f"/api/v1/projects/{pid}", json=_config_payload())
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["project_id"] == pid
-    assert body["codename"] == "sydney-1000"
-
-
-@pytest.mark.e2e
-def test_save_intent_duplicate_codename_returns_409(client: TestClient) -> None:
+def test_apply_duplicate_codename_returns_409(
+    client: TestClient, stub_apply_chain
+) -> None:
     """A project claiming a codename another project already holds gets a typed
     409 (``precondition_failed``) via the StorageError handler — not a 500 from
-    the DuckDB UNIQUE constraint. Apply goes through the same ``save_intent``
-    (inside ``open_apply_atomic``), so this guards the apply path too."""
-    first = client.post(f"/api/v1/projects/{uuid4()}", json=_config_payload())
-    assert first.status_code == 200, first.text
+    the DuckDB UNIQUE constraint. The collision is raised by ``save_intent``
+    inside ``open_apply_atomic`` (Phase 3+4 of apply)."""
+    first = client.post(f"/api/v1/projects/{uuid4()}/apply", json=_config_payload())
+    assert first.status_code == 202, first.text
 
-    clash = client.post(f"/api/v1/projects/{uuid4()}", json=_config_payload())
+    clash = client.post(f"/api/v1/projects/{uuid4()}/apply", json=_config_payload())
     assert clash.status_code == 409, clash.text
     assert clash.headers["content-type"].startswith("application/problem+json")
     assert clash.json()["code"] == "precondition_failed"

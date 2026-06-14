@@ -37,7 +37,7 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     "region.geojson": "kind=geojson: an inline GeoJSON geometry/feature (EPSG:4326).",
     "region.original_filename": "The file you uploaded.",
     "region.path": "Internal storage reference (auto-managed — see original_filename).",
-    "region_buffer_m": "Edge-effect buffer for data acquisition (metres; 0 = none, 1600 = legacy).",
+    "region.buffer_m": "Edge-effect buffer for data acquisition (metres; 0 = none, 1600 = legacy).",
     "metric_crs": "Projected CRS for areas/buffers, e.g. EPSG:32628.",
     "default_source_crs": "Fallback CRS for source files that declare none.",
     # --- Scope --------------------------------------------------------------
@@ -61,9 +61,11 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     "sources.custom_data": "Optional custom datasets (list).",
     # --- Accessibility pipeline (typed sections; were sources.*_overrides) ---
     "sample_points": "Origin sampling along the network (interval_m, clip_to_grid_cells).",
-    "accessibility": "Accessibility routing radius, density buffer, and scoring formula.",
     "poi": "Per-project POI (destination) taxonomy overlays.",
-    "open_space": "Per-project public-open-space taxonomy/cascade.",
+    # --- Per-indicator method/parameter config (separate from loader sections) -
+    "indicators": "Per-indicator method/parameter config (overrides + disabled).",
+    "indicators.overrides": "Per-slug param overrides {slug: {param: value}}; modern defaults if omitted.",
+    "indicators.disabled": "Indicator slugs to skip (pick modern vs __legacy variant).",
     # --- Street network -----------------------------------------------------
     "street_network": (
         "How the routable street network is built from OSM "

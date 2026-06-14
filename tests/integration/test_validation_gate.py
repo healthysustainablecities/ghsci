@@ -160,6 +160,10 @@ def test_raster_grid_loader_aborts_when_all_pixels_nodata(
                 "region": {
                     "bounds": {"bbox": (0.0, 0.0, 1.0, 1.0)},
                     "feature_type_id": str(seeded["region_ftype"].id),
+                    # buffer off → a single (analysis) region, so the count
+                    # assertion below stays exact; this test is about the
+                    # RasterGridLoader nodata gate, not the buffered region.
+                    "buffer_m": 0.0,
                 },
                 "raster_grid": {
                     "feature_type_id": str(seeded["grid_ftype"].id),

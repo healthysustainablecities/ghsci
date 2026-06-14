@@ -64,8 +64,13 @@ test = [
     "pytest-html>=4.2.0",
     "pytest-benchmark>=4.0.0",         # per-indicator benchmark suite (tests/perf)
     "ruff>=0.15.0",
-    "mypy>=1.20.0",
+    "mypy>=1.20,<1.21",                # bounded pin: the CI type-check gate is
+                                       # mandatory (ci.yml), so an unrelated mypy
+                                       # minor release must not flake it.
     "types-PyYAML>=6.0.12",
+    "types-shapely>=2.1.0",            # shapely ships no py.typed marker
+    "types-networkx>=3.6.1",           # networkx ships no py.typed marker
+    "pandas-stubs>=3.0.3",             # pandas ships no py.typed marker
     "osmium>=4.3",                     # M8 OsmLoader test fixtures (synth PBF)
 ]
 
@@ -160,8 +165,17 @@ warn_no_return = true
 warn_unreachable = true
 strict_equality = true
 
-# Mypy module overrides for libraries without complete type stubs are
-# added per-milestone in the same PR that introduces the import (e.g.
-# shapely/geopandas/pyogrio in M3; rasterio/rio-cogeo/exactextract in M5;
-# osmnx/rustworkx in M7; gtfs-kit in M9). M0 source imports zero such
-# libraries, so no overrides are declared here.
+# Mypy module overrides for libraries that ship neither a py.typed marker
+# nor a third-party stub package. shapely, networkx, and pandas are typed
+# via the types-shapely / types-networkx / pandas-stubs dev dependencies;
+# the libraries below have no stubs available, so their imports are treated
+# as untyped (Any) rather than erroring on every import line.
+[[tool.mypy.overrides]]
+module = [
+    "geopandas.*",
+    "rasterio.*",
+    "pyrosm.*",
+    "gtfs_kit.*",
+    "scipy.*",
+]
+ignore_missing_imports = true

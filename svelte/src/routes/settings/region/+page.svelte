@@ -82,8 +82,13 @@
 					which_result: region.which_result ?? null
 				});
 				if (!stillCurrent()) return;
+				const resolvedCountry =
+					typeof resolved.region.country_code === 'string'
+						? resolved.region.country_code.toUpperCase()
+						: null;
 				toPersist = {
 					...region,
+					...(resolvedCountry ? { country_code: resolvedCountry } : {}),
 					// The geocoder only returns node/way/relation; cast the API's
 					// broader `string | null` to the config's literal union.
 					osm_type: (resolved.osm_type ?? undefined) as 'node' | 'way' | 'relation' | undefined,
@@ -93,13 +98,25 @@
 					resolved.osm_type && resolved.osm_id
 						? { osm_type: resolved.osm_type, osm_id: resolved.osm_id }
 						: null;
+				if (resolvedCountry) {
+					projectStore.config.country = { code: resolvedCountry };
+				}
 			} else {
-				await queryClient.fetchQuery({
+				// SAME key as the display `regionPreviewQuery` (no suffix): this
+				// staleTime:0 fetch both re-validates AND refreshes the display
+				// query's cache entry, so the map render below is a cache hit —
+				// one POST per Update, not two. The derive-country response is a
+				// superset of the display payload, so sharing the entry is safe.
+				const preview = await queryClient.fetchQuery({
 					queryKey: ['region-preview', region],
-					queryFn: () => fetchRegionPreview(region),
+					queryFn: () => fetchRegionPreview(region, { deriveCountryCode: true }),
 					staleTime: 0
 				});
 				if (!stillCurrent()) return; // a newer commit / project / config won
+				const derivedCountry = preview.provenance?.country_code;
+				if (typeof derivedCountry === 'string' && derivedCountry.length === 2) {
+					projectStore.config.country = { code: derivedCountry.toUpperCase() };
+				}
 				pinnedOsm = null; // non-place kinds need no pin
 			}
 			committed = { ...toPersist }; // valid → becomes the good region (drives map)
@@ -118,6 +135,7 @@
 	const query = regionPreviewQuery(() => committed);
 	const data = $derived(query.data);
 	const geometry = $derived((data?.geometry_geojson as GeoJSON.Geometry | null) ?? null);
+	const bufferGeometry = $derived((data?.buffer_geojson as GeoJSON.Geometry | null) ?? null);
 	const bbox = $derived(data?.bbox ?? null);
 	const provenance = $derived((data?.provenance ?? {}) as Record<string, unknown>);
 	const displayName = $derived(
@@ -185,7 +203,7 @@
 		{#if showMapColumn}
 			<div class="relative min-h-[420px]">
 				{#if showMap}
-					<MapPreview {geometry} {bbox} {loading} />
+					<MapPreview regionGeometry={geometry} {bufferGeometry} {bbox} {loading} />
 				{/if}
 				<!-- Labels the map as the SAVED region — so when you edit a different
 					kind, it's clear the map isn't your in-progress edit. -->

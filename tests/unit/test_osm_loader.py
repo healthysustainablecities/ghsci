@@ -388,23 +388,34 @@ def test_osm_fetch_raw_mode_b_downloads_via_httpx_and_lands(
 
     monkeypatch.setattr(_httpx, "stream", _fake_httpx_stream)
 
-    ctx = _make_ctx(tmp_path)
+    # Tier-1 cross-project cache: the extract lands under ``cache_dir/osm/<key>``.
+    ctx = _make_ctx(tmp_path).model_copy(update={"cache_dir": tmp_path / "cache"})
     ctx.params["aoi_bbox"] = (7.41, 43.72, 7.43, 43.74)
-    ctx.raw_dir.mkdir()
 
     raw = OsmLoader().fetch_raw(ctx)
 
     assert raw.path.exists()
     assert raw.path.name == "monaco-latest.osm.pbf"
-    assert raw.path.parent.parent == ctx.raw_dir
-    assert len(raw.path.parent.name) == 8
+    osm_cache = tmp_path / "cache" / "osm"
+    assert osm_cache in raw.path.parents
     assert raw.metadata_json["fetch_mode"] == "auto"
     assert raw.metadata_json["extract_id"] == "Geofabrik_monaco"
     assert raw.metadata_json["upstream_md5_or_etag"] == real_md5
     assert raw.metadata_json["verified_md5"] is True
     assert raw.metadata_json["aoi_bbox"] == [7.41, 43.72, 7.43, 43.74]
-    leftover = list(ctx.raw_dir.glob(".staging_tmp_*"))
+    # No staging dir leaked under the cache base.
+    leftover = list(osm_cache.glob(".staging_*"))
     assert leftover == [], f"staging dir leaked: {leftover}"
+
+    # A second fetch is a cache HIT — same landing, and httpx is never called
+    # again (the patched stream would raise if it were).
+    def _no_download(*_a, **_k):  # type: ignore[no-untyped-def]
+        raise AssertionError("re-downloaded on a warm cache")
+
+    monkeypatch.setattr(_httpx, "stream", _no_download)
+    raw2 = OsmLoader().fetch_raw(ctx)
+    assert raw2.path == raw.path
+    assert raw2.content_sha256 == raw.content_sha256
 
 
 @pytest.mark.unit
@@ -463,12 +474,10 @@ def test_osm_fetch_raw_mode_b_md5_mismatch_raises_loud(
 def test_osm_fetch_raw_mode_b_md5_mismatch_purges_corrupted_landing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Regression (M8 slice 2 review #1): when MD5 verification
-    fails AFTER the bytes have already landed in the content-
-    addressed dir, the cleanup MUST tear down the entire
-    landing dir (rmtree). Pre-fix used Path.rmdir which silently
-    fails on a non-empty directory, leaving the corrupted PBF
-    behind for the next apply to cache-hit on."""
+    """Regression (M8 slice 2 review #1): when MD5 verification fails, NO
+    corrupted PBF may survive in the cache for a later apply to hit on. The
+    download runs inside ``get_or_build``'s staging dir, so a mismatch raise
+    tears the staging down and never promotes a landing."""
     from ghsci.loaders.builtins import osm as osm_module
 
     real_pbf = tmp_path / "src" / "monaco-latest.osm.pbf"
@@ -501,20 +510,16 @@ def test_osm_fetch_raw_mode_b_md5_mismatch_purges_corrupted_landing(
 
     monkeypatch.setattr(_httpx, "stream", lambda *a, **k: _FakeStream(pbf_bytes))
 
-    ctx = _make_ctx(tmp_path)
+    ctx = _make_ctx(tmp_path).model_copy(update={"cache_dir": tmp_path / "cache"})
     ctx.params["aoi_bbox"] = (7.41, 43.72, 7.43, 43.74)
-    ctx.raw_dir.mkdir()
 
     with pytest.raises(ValueError, match="MD5"):
         OsmLoader().fetch_raw(ctx)
 
-    sha_dirs = [
-        p for p in ctx.raw_dir.iterdir() if p.is_dir() and not p.name.startswith(".")
-    ]
-    assert sha_dirs == [], (
-        f"corrupted landing dir not torn down: {sha_dirs}; "
-        "next apply would silently cache-hit on the corrupt PBF"
-    )
+    # No corrupt PBF survives anywhere under the cache — the next apply can't
+    # cache-hit on it.
+    survivors = list((tmp_path / "cache").rglob("*.osm.pbf"))
+    assert survivors == [], f"corrupted PBF survived: {survivors}"
 
 
 @pytest.mark.unit

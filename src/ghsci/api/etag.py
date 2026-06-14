@@ -9,16 +9,17 @@ schema (and future read-only endpoints) share one implementation.
 from __future__ import annotations
 
 import hashlib
-import json
 from typing import Any
 
 from fastapi import Request, Response, status
+
+from ghsci._hashing import canonical_blob
 
 
 def etagged_json(payload: Any, request: Request, *, cache_control: str) -> Response:
     """Serialize ``payload`` to canonical JSON with an ETag + ``Cache-Control``;
     return 304 (no body) when the client's ``If-None-Match`` already matches."""
-    body = json.dumps(payload, default=str, sort_keys=True).encode("utf-8")
+    body = canonical_blob(payload)
     etag = '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
     headers = {"ETag": etag, "Cache-Control": cache_control}
     if request.headers.get("if-none-match") == etag:

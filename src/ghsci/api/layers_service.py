@@ -29,6 +29,23 @@ _log = logging.getLogger("ghsci.api.layers")
 DEFAULT_FEATURE_CAP = 50_000
 
 
+class ChoroplethMeta(BaseModel):
+    """Graduated-colour scale for a choropleth layer, computed server-side once so
+    every tile + the legend share the SAME class breaks (per-tile MVT can't derive
+    global quantiles). The frontend maps ``breaks`` → ramp colours.
+
+    ``breaks`` are the interior quantile boundaries (``len == classes - 1``,
+    strictly increasing); ``min``/``max`` bound the legend. Colours are a frontend
+    concern (the ramp lives there), so they're intentionally not carried here."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    attribute: str
+    breaks: list[float]
+    min: float
+    max: float
+
+
 class LayerManifestEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -43,6 +60,7 @@ class LayerManifestEntry(BaseModel):
     cluster: bool
     default_visible: bool
     scenario_aware: bool
+    choropleth: ChoroplethMeta | None = None
     geojson_url: str | None = None
     tile_url_template: str | None = None
 
@@ -94,6 +112,56 @@ class LayerFeatureCollection(BaseModel):
     features: list[dict[str, Any]]
     count: int
     truncated: bool = False
+
+
+# Number of choropleth classes (= ramp length on the frontend). 5 is the
+# legibility sweet spot for a city grid; keep in sync with CHOROPLETH_RAMP.
+_CHOROPLETH_CLASSES = 5
+
+
+def _quantile_breaks(values: list[float], classes: int) -> list[float]:
+    """Interior quantile breaks for ``classes`` classes (``classes - 1`` values),
+    strictly increasing and strictly inside (min, max). Quantile (not
+    equal-interval) so a few dense cells don't wash the scale out; degenerate data
+    (all equal) returns ``[]`` (a single class)."""
+    if not values:
+        return []
+    s = sorted(values)
+    lo, hi = s[0], s[-1]
+    if lo == hi:
+        return []
+    raw = [s[(i * (len(s) - 1)) // classes] for i in range(1, classes)]
+    # De-dupe + keep strictly interior so the frontend `step` stops are valid.
+    return sorted({b for b in raw if lo < b < hi})
+
+
+def _choropleth_meta(
+    project_backend: Any,
+    *,
+    style: LayerStyle,
+    type_slug: str,
+    scenario_id: ScenarioId | None,
+) -> ChoroplethMeta | None:
+    """Build the choropleth scale for a layer that declares a choropleth
+    attribute, or ``None`` when it has no usable numeric values (caller falls back
+    to a flat fill)."""
+    attr = style.choropleth_attribute
+    if attr is None:
+        return None
+    values_by_feature = project_backend.observation.list_current_values(
+        attribute_key=attr,
+        feature_type_slug=type_slug,
+        scenario_id=scenario_id,
+    )
+    values = [v for v in values_by_feature.values() if v is not None]
+    if not values:
+        return None
+    return ChoroplethMeta(
+        attribute=attr,
+        breaks=_quantile_breaks(values, _CHOROPLETH_CLASSES),
+        min=min(values),
+        max=max(values),
+    )
 
 
 def resolve_transport(style: LayerStyle, count: int) -> TransportHint:
@@ -157,6 +225,12 @@ def build_layers_manifest(
                 cluster=style.cluster and transport == "geojson",
                 default_visible=style.default_visible,
                 scenario_aware=style.scenario_aware,
+                choropleth=_choropleth_meta(
+                    project_backend,
+                    style=style,
+                    type_slug=slug,
+                    scenario_id=scenario_id,
+                ),
                 geojson_url=(f"{base}/geojson" if transport == "geojson" else None),
                 tile_url_template=(
                     f"/api/v1/projects/{project_id}/tiles/{slug}/{{z}}/{{x}}/{{y}}.mvt"
@@ -199,6 +273,7 @@ def feature_collection(rows: list[Any], *, cap: int) -> LayerFeatureCollection:
 
 __all__ = [
     "DEFAULT_FEATURE_CAP",
+    "ChoroplethMeta",
     "DataState",
     "LastRun",
     "LayerFeatureCollection",

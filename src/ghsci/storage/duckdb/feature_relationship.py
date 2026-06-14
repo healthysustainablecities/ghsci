@@ -22,8 +22,11 @@ from uuid import UUID, uuid4
 
 import duckdb
 
+from ghsci.storage._closure_read import Direction, assert_acyclic_containment
+from ghsci.storage._relationship_validation import reject_self_loop, validate_kind
+from ghsci.storage.duckdb._shared import aware as _aware
+from ghsci.storage.duckdb._shared import validate_feature_ids_exist
 from ghsci.storage.duckdb.transactions import atomic
-from ghsci.storage.errors import CycleDetectedError, PreconditionFailedError
 from ghsci.storage.ids import (
     FeatureId,
     IngestionRunId,
@@ -52,14 +55,6 @@ _REL_COLUMNS = (
 )
 
 
-def _aware(dt: Any) -> Any:
-    """Attach UTC tz to a DuckDB-returned naive datetime so the row
-    sorts consistently with in-memory backend rows (tz-aware UTC)."""
-    if dt is None or dt.tzinfo is not None:
-        return dt
-    return dt.replace(tzinfo=UTC)
-
-
 def _row_from_tuple(row: tuple[Any, ...]) -> RelationshipRow:
     return RelationshipRow(
         id=RelationshipId(row[0]),
@@ -81,41 +76,9 @@ def _row_from_tuple(row: tuple[Any, ...]) -> RelationshipRow:
     )
 
 
-def _closure_to_row(
-    closure_id: UUID,
-    ancestor: UUID,
-    descendant: UUID,
-    kind: RelationshipKind,
-    depth: int,
-    path_json: str,
-    scenario_id: UUID | None,
-    is_removal: bool,
-    valid_from: datetime,
-    valid_to: datetime | None,
-    is_current: bool,
-    created_at: datetime,
-) -> RelationshipRow:
-    return RelationshipRow(
-        id=RelationshipId(closure_id),
-        parent_feature_id=FeatureId(ancestor),
-        child_feature_id=FeatureId(descendant),
-        relationship_kind=kind,
-        relationship_metric=None,
-        distance_m=None,
-        derived_from_ingestion_run_id=_ZERO_RUN_ID,
-        scenario_id=ScenarioId(scenario_id) if scenario_id is not None else None,
-        is_removal=is_removal,
-        metadata_json={
-            "closure_depth": depth,
-            "closure_path": json.loads(path_json),
-        },
-        valid_from=_aware(valid_from),
-        valid_to=_aware(valid_to),
-        is_current=is_current,
-        created_at=_aware(created_at),
-    )
-
-
+# Synthesized transitive-read rows are not produced by a single ingestion run
+# (their ancestry spans the walked edges); no consumer reads this field, so a
+# zero sentinel is used.
 _ZERO_RUN_ID = IngestionRunId(UUID("00000000-0000-0000-0000-000000000000"))
 
 
@@ -157,8 +120,8 @@ class DuckdbFeatureRelationshipRepository:
         # Cheap Python-only validation up front so we don't pay
         # rollback cost on a malformed input.
         for write in writes:
-            self._validate_kind(write)
-            self._reject_self_loop(write)
+            validate_kind(write)
+            reject_self_loop(write)
 
         with atomic(self._con):
             self._validate_feature_ids_exist(writes)
@@ -171,6 +134,33 @@ class DuckdbFeatureRelationshipRepository:
                 inserted_ids.extend(self._bulk_handle_proximity(proximity, now=now))
             if transitive:
                 inserted_ids.extend(self._bulk_handle_transitive(transitive, now=now))
+
+            # Endpoint-validity sweep (full-set-replacement hygiene): a
+            # relationship row is invalid the moment either endpoint feature
+            # is retired. The per-child retire inside the handlers only covers
+            # children REAPPEARING in this batch; when a loader re-applies with
+            # a different child set (e.g. RasterGridLoader after the population
+            # raster/AOI changes), the prior set's features are retired by
+            # bulk_insert_features but their relationships linger as
+            # is_current. Retire any current row of a kind in THIS batch whose
+            # parent/child is no longer current. Safe because the runner writes
+            # features (with orphan-retirement) BEFORE relationships in one
+            # apply_curated_write_batch, and the rows just inserted above have
+            # validated-current endpoints so they are never swept. (Transitive
+            # reads recompute over the surviving base edges — no closure to
+            # sweep.)
+            for kind in {w.relationship_kind for w in writes}:
+                self._con.execute(
+                    "UPDATE curated.feature_relationship "
+                    "SET valid_to = ?, is_current = FALSE "
+                    "WHERE is_current = TRUE AND scenario_id IS NULL "
+                    "AND relationship_kind = ? "
+                    "AND (parent_feature_id NOT IN "
+                    "       (SELECT id FROM curated.feature WHERE is_current = TRUE) "
+                    "     OR child_feature_id NOT IN "
+                    "       (SELECT id FROM curated.feature WHERE is_current = TRUE))",
+                    [now, kind],
+                )
 
         if not inserted_ids:
             return []
@@ -217,48 +207,38 @@ class DuckdbFeatureRelationshipRepository:
         *,
         now: datetime,
     ) -> list[str]:
-        children = [str(w.child_feature_id) for w in writes]
-        parents = [str(w.parent_feature_id) for w in writes]
-        children_set = set(children)
-        parents_set = set(parents)
+        children_set = {str(w.child_feature_id) for w in writes}
+        parents_set = {str(w.parent_feature_id) for w in writes}
 
-        # Intra-batch dependency check: if any child in this batch is
-        # also a parent in this batch (A→B and B→C in one call), the
-        # bulk closure prefetch is stale by the time the second edge
-        # is processed. Fall back to the per-write loop for
-        # correctness. The common case (SamplePointLoader: 30k
-        # sample_point→grid_cell where no sample_point is a parent)
-        # hits the fast path.
+        # Intra-batch dependency: a child in this batch is also a parent in
+        # this batch (A→B and B→C in one call), or a child appears twice. The
+        # bulk per-child retire + bulk insert can't preserve one-parent-per-
+        # child in that case, so fall back to the per-edge path. The common
+        # case (SamplePointLoader: 30k sample_point→grid_cell where no
+        # sample_point is a parent) hits the fast path.
         if children_set & parents_set:
             return self._slow_handle_one_kind(kind, writes, now=now)
 
-        # ---- 1. Bulk cycle check ----------------------------------
-        # Cycle = closure already has (ancestor=child, descendant=parent)
-        # for this kind. Fetch every such row in ONE query rather than
-        # N per-edge SELECTs.
-        cycle_rows = self._fetch_closure_rows(
-            kind=kind,
-            ancestor_in=children_set,
-            descendant_in=parents_set,
-        )
-        cycle_pairs: set[tuple[str, str]] = {(str(r[0]), str(r[1])) for r in cycle_rows}
+        # ---- 1. Cycle check over the base edges -------------------
+        # A new edge P→C would create a cycle iff C is already an ancestor of
+        # P. Walk up P's ancestor chain via the current base parent map. (No
+        # child here is also a parent in this batch, so the DB-only map is
+        # sufficient — each edge is checked independently.)
+        parent_of = self._fetch_parent_map(kind)
         for w in writes:
-            if (str(w.child_feature_id), str(w.parent_feature_id)) in cycle_pairs:
-                raise CycleDetectedError(
-                    "containment cycle would be created",
-                    context={
-                        "parent": str(w.parent_feature_id),
-                        "child": str(w.child_feature_id),
-                    },
-                )
+            assert_acyclic_containment(
+                parent_of,
+                str(w.parent_feature_id),
+                str(w.child_feature_id),
+                context={
+                    "parent": str(w.parent_feature_id),
+                    "child": str(w.child_feature_id),
+                },
+            )
 
         # ---- 2. Bulk retire existing relationships for these children
         # Containment is one-parent-per-child; retire any current
         # relationship for any child in this batch.
-        existing_for_children = self._fetch_existing_containment(kind, children_set)
-        edges_to_retire_in_closure: list[tuple[str, str]] = [
-            (str(p), str(c)) for p, c in existing_for_children
-        ]
         if children_set:
             _CHUNK = 5000
             children_list = sorted(children_set)
@@ -273,14 +253,12 @@ class DuckdbFeatureRelationshipRepository:
                     f"AND child_feature_id IN ({placeholders})",
                     [now, kind, *chunk],
                 )
-        self._retire_closure_for_edges(
-            edges=edges_to_retire_in_closure, kind=kind, scenario_id=None, now=now
-        )
 
         # ---- 3. Bulk INSERT into feature_relationship --------------
         # Vectorized Arrow ingestion — same pattern as observation /
         # feature, ~3-5x faster than parameterized INSERT VALUES at
-        # Las Palmas scale.
+        # Las Palmas scale. No closure to maintain: transitive reads
+        # recompute over these base edges via a recursive CTE.
         new_ids = [str(uuid4()) for _ in writes]
         if writes:
             import pyarrow as _pa
@@ -317,138 +295,6 @@ class DuckdbFeatureRelationshipRepository:
             finally:
                 self._con.unregister("_rel_bulk_insert")
 
-        # ---- 4. Bulk maintain closure -----------------------------
-        # Pre-fetch all closure rows that could contribute to new
-        # transitive edges (ancestors of parents, descendants of
-        # children). For the common "leaf-parent" case
-        # (SamplePointLoader writing sample_point→grid_cell where
-        # grid_cell has no ancestors yet and sample_point has no
-        # descendants), both fetches return empty and we land exactly
-        # one closure row per write.
-        ancestors_of_parents = self._fetch_closure_rows(
-            kind=kind, descendant_in=parents_set
-        )
-        descendants_of_children = self._fetch_closure_rows(
-            kind=kind, ancestor_in=children_set
-        )
-        # Build per-parent / per-child indexes.
-        by_descendant: dict[str, list[tuple[str, int, list[str]]]] = defaultdict(list)
-        for anc, desc, depth, path_json in ancestors_of_parents:
-            by_descendant[str(desc)].append(
-                (str(anc), int(depth), json.loads(path_json))
-            )
-        by_ancestor: dict[str, list[tuple[str, int, list[str]]]] = defaultdict(list)
-        for anc, desc, depth, path_json in descendants_of_children:
-            by_ancestor[str(anc)].append((str(desc), int(depth), json.loads(path_json)))
-
-        # Compose closure inserts in Python.
-        closure_rows: list[tuple[str, str, RelationshipKind, int, str, datetime]] = []
-        for w in writes:
-            p, c = str(w.parent_feature_id), str(w.child_feature_id)
-            # Case 1: direct edge.
-            closure_rows.append((p, c, kind, 1, json.dumps([p, c]), now))
-            # Case 2: ancestors of parent reach child.
-            for anc, anc_depth, anc_path in by_descendant.get(p, []):
-                closure_rows.append(
-                    (
-                        anc,
-                        c,
-                        kind,
-                        anc_depth + 1,
-                        json.dumps([*anc_path, c]),
-                        now,
-                    )
-                )
-            # Case 3: parent reaches descendants of child.
-            for desc, desc_depth, desc_path in by_ancestor.get(c, []):
-                closure_rows.append(
-                    (
-                        p,
-                        desc,
-                        kind,
-                        desc_depth + 1,
-                        json.dumps([p, *desc_path]),
-                        now,
-                    )
-                )
-            # Case 4: cross-product (ancestor → descendant via this edge).
-            for anc, anc_depth, anc_path in by_descendant.get(p, []):
-                for desc, desc_depth, desc_path in by_ancestor.get(c, []):
-                    closure_rows.append(
-                        (
-                            anc,
-                            desc,
-                            kind,
-                            anc_depth + 1 + desc_depth,
-                            json.dumps([*anc_path, *desc_path]),
-                            now,
-                        )
-                    )
-
-        # Retire any prior closure entries with matching (ancestor,
-        # descendant, kind) in chunks. Composite IN is awkward with
-        # casts (see feature.py history); use unique sets per side.
-        retire_anc_desc: list[tuple[str, str]] = [(a, d) for a, d, *_ in closure_rows]
-        if retire_anc_desc:
-            # Group by ancestor for chunked UPDATEs (typical batches
-            # have many child writes against a few parents → few
-            # unique ancestors).
-            by_anc: dict[str, list[str]] = defaultdict(list)
-            for a, d in retire_anc_desc:
-                by_anc[a].append(d)
-            _RETIRE_CHUNK = 5000
-            for anc, descs in by_anc.items():
-                # De-dup descendants per ancestor.
-                unique_descs = sorted(set(descs))
-                for start in range(0, len(unique_descs), _RETIRE_CHUNK):
-                    chunk_d = unique_descs[start : start + _RETIRE_CHUNK]
-                    placeholders = ",".join(["?"] * len(chunk_d))
-                    self._con.execute(
-                        "UPDATE curated.feature_relationship_closure "
-                        "SET valid_to = ?, is_current = FALSE "
-                        "WHERE is_current = TRUE AND scenario_id IS NULL "
-                        "AND relationship_kind = ? "
-                        "AND ancestor_feature_id = ? "
-                        f"AND descendant_feature_id IN ({placeholders})",
-                        [now, kind, anc, *chunk_d],
-                    )
-
-        # Bulk INSERT closure rows — vectorized Arrow ingestion.
-        if closure_rows:
-            import pyarrow as _pa
-
-            n = len(closure_rows)
-            table = _pa.table(
-                {
-                    "id": [str(uuid4()) for _ in closure_rows],
-                    "ancestor_feature_id": [r[0] for r in closure_rows],
-                    "descendant_feature_id": [r[1] for r in closure_rows],
-                    "relationship_kind": [r[2] for r in closure_rows],
-                    "depth": [r[3] for r in closure_rows],
-                    "path_json": [r[4] for r in closure_rows],
-                    "scenario_id": [None] * n,
-                    "is_removal": [False] * n,
-                    "valid_from": [r[5] for r in closure_rows],
-                    "valid_to": [None] * n,
-                    "is_current": [True] * n,
-                    "created_at": [r[5] for r in closure_rows],
-                }
-            )
-            self._con.register("_clos_bulk_insert", table)
-            try:
-                self._con.execute(
-                    "INSERT INTO curated.feature_relationship_closure ("
-                    " id, ancestor_feature_id, descendant_feature_id, "
-                    " relationship_kind, depth, path_json, scenario_id, "
-                    " is_removal, valid_from, valid_to, is_current, created_at) "
-                    "SELECT id, ancestor_feature_id, descendant_feature_id, "
-                    " relationship_kind, depth, path_json, scenario_id, "
-                    " is_removal, valid_from, valid_to, is_current, created_at "
-                    "FROM _clos_bulk_insert"
-                )
-            finally:
-                self._con.unregister("_clos_bulk_insert")
-
         return new_ids
 
     def _slow_handle_one_kind(
@@ -458,77 +304,35 @@ class DuckdbFeatureRelationshipRepository:
         *,
         now: datetime,
     ) -> list[str]:
-        """Per-write fallback for batches with intra-batch dependency
-        chains (A→B and B→C in the same call). Keeps the legacy
-        semantics where each edge sees the state including edges from
-        earlier in the same batch."""
+        """Per-edge fallback for batches with an intra-batch dependency chain
+        (A→B and B→C in the same call) or a child appearing twice. Each edge
+        sees the state including edges from earlier in the same batch, so the
+        in-memory parent map is updated as we go for both the cycle check and
+        one-parent-per-child retirement."""
+        parent_of = self._fetch_parent_map(kind)
         inserted_ids: list[str] = []
         for write in writes:
-            self._reject_cycle(write)
+            p, c = str(write.parent_feature_id), str(write.child_feature_id)
+            assert_acyclic_containment(
+                parent_of, p, c, context={"parent": p, "child": c}
+            )
             self._retire_existing_containment(write, now=now)
             new_id = self._insert_relationship(write, now=now)
             inserted_ids.append(str(new_id))
-            self._maintain_closure_on_insert(
-                parent=write.parent_feature_id,
-                child=write.child_feature_id,
-                kind=write.relationship_kind,
-                scenario_id=None,
-                now=now,
-            )
+            parent_of[c] = p  # one-parent-per-child: this edge sets c's parent
         return inserted_ids
 
-    def _fetch_closure_rows(
-        self,
-        *,
-        kind: RelationshipKind,
-        ancestor_in: set[str] | None = None,
-        descendant_in: set[str] | None = None,
-    ) -> list[tuple[Any, Any, Any, Any]]:
-        """Bulk-fetch closure rows filtered by kind + ancestor and/or
-        descendant set membership. Returns
-        (ancestor_id, descendant_id, depth, path_json) tuples. Empty
-        sets → empty result."""
-        clauses = [
-            "is_current = TRUE",
-            "scenario_id IS NULL",
-            "relationship_kind = ?",
-        ]
-        params: list[Any] = [kind]
-        if ancestor_in is not None:
-            if not ancestor_in:
-                return []
-            placeholders = ",".join(["?"] * len(ancestor_in))
-            clauses.append(f"ancestor_feature_id IN ({placeholders})")
-            params.extend(sorted(ancestor_in))
-        if descendant_in is not None:
-            if not descendant_in:
-                return []
-            placeholders = ",".join(["?"] * len(descendant_in))
-            clauses.append(f"descendant_feature_id IN ({placeholders})")
-            params.extend(sorted(descendant_in))
-        sql = (
-            "SELECT ancestor_feature_id, descendant_feature_id, depth, path_json "
-            "FROM curated.feature_relationship_closure "
-            f"WHERE {' AND '.join(clauses)}"
-        )
-        return self._con.execute(sql, params).fetchall()
-
-    def _fetch_existing_containment(
-        self, kind: RelationshipKind, children: set[str]
-    ) -> list[tuple[Any, Any]]:
-        """Bulk-fetch (parent, child) pairs of current containment
-        relationships whose children fall in ``children``."""
-        if not children:
-            return []
-        placeholders = ",".join(["?"] * len(children))
-        return self._con.execute(
-            "SELECT parent_feature_id, child_feature_id "
+    def _fetch_parent_map(self, kind: RelationshipKind) -> dict[str, str]:
+        """Map each child to its current parent for ``kind`` (containment is
+        one-parent-per-child). Used by the walk-up cycle check on write."""
+        rows = self._con.execute(
+            "SELECT child_feature_id, parent_feature_id "
             "FROM curated.feature_relationship "
             "WHERE is_current = TRUE AND scenario_id IS NULL "
-            "AND relationship_kind = ? "
-            f"AND child_feature_id IN ({placeholders})",
-            [kind, *sorted(children)],
+            "AND relationship_kind = ?",
+            [kind],
         ).fetchall()
+        return {str(child): str(parent) for child, parent in rows}
 
     # ---- Bulk proximity path ---------------------------------------
 
@@ -619,71 +423,13 @@ class DuckdbFeatureRelationshipRepository:
     # ---- Validation -------------------------------------------------
 
     def _validate_feature_ids_exist(self, writes: list[RelationshipWrite]) -> None:
-        """In-transaction SELECT that every parent/child feature_id
-        in the batch exists in curated.feature. Raises NotFoundError
-        with the offending ids in context. Same pattern as the
-        IndicatorResultRepository FK validation."""
-        from ghsci.storage.errors import NotFoundError
-
+        """In-transaction check that every parent/child feature_id in the
+        batch exists in curated.feature (SQL FK dropped in migration 0003)."""
         distinct: set[str] = set()
         for w in writes:
             distinct.add(str(w.parent_feature_id))
             distinct.add(str(w.child_feature_id))
-        if not distinct:
-            return
-        placeholders = ",".join(["?"] * len(distinct))
-        params = list(distinct)
-        found_rows = self._con.execute(
-            f"SELECT id FROM curated.feature WHERE id IN ({placeholders})",
-            params,
-        ).fetchall()
-        found = {str(r[0]) for r in found_rows}
-        missing = distinct - found
-        if missing:
-            raise NotFoundError(
-                f"feature_relationship references {len(missing)} unknown "
-                f"feature_id(s); first: {next(iter(missing))!r}",
-            )
-
-    def _validate_kind(self, write: RelationshipWrite) -> None:
-        if write.relationship_kind == "spatial_containment":
-            if write.relationship_metric is not None or write.distance_m is not None:
-                raise PreconditionFailedError(
-                    "spatial_containment carries no metric/distance"
-                )
-        else:
-            if write.relationship_metric is None:
-                raise PreconditionFailedError(
-                    f"{write.relationship_kind} requires relationship_metric"
-                )
-
-    def _reject_self_loop(self, write: RelationshipWrite) -> None:
-        if write.parent_feature_id == write.child_feature_id:
-            raise CycleDetectedError(
-                "self-loop attempted",
-                context={"feature_id": str(write.parent_feature_id)},
-            )
-
-    def _reject_cycle(self, write: RelationshipWrite) -> None:
-        existing = self._con.execute(
-            "SELECT 1 FROM curated.feature_relationship_closure "
-            "WHERE is_current = TRUE AND scenario_id IS NULL "
-            "AND relationship_kind = ? "
-            "AND ancestor_feature_id = ? AND descendant_feature_id = ?",
-            [
-                write.relationship_kind,
-                str(write.child_feature_id),
-                str(write.parent_feature_id),
-            ],
-        ).fetchone()
-        if existing is not None:
-            raise CycleDetectedError(
-                "containment cycle would be created",
-                context={
-                    "parent": str(write.parent_feature_id),
-                    "child": str(write.child_feature_id),
-                },
-            )
+        validate_feature_ids_exist(self._con, distinct, entity="feature_relationship")
 
     # ---- Retirement -------------------------------------------------
 
@@ -691,32 +437,13 @@ class DuckdbFeatureRelationshipRepository:
         self, write: RelationshipWrite, *, now: datetime
     ) -> None:
         """Containment is one-parent-per-child; retire any current
-        relationship for this child (regardless of parent), and cascade
-        through closure."""
-        existing = self._con.execute(
-            "SELECT parent_feature_id, child_feature_id "
-            "FROM curated.feature_relationship "
-            "WHERE is_current = TRUE AND scenario_id IS NULL "
-            "AND relationship_kind = ? AND child_feature_id = ?",
-            [write.relationship_kind, str(write.child_feature_id)],
-        ).fetchall()
-        if not existing:
-            return
-
+        relationship for this child (regardless of parent)."""
         self._con.execute(
             "UPDATE curated.feature_relationship "
             "SET valid_to = ?, is_current = FALSE "
             "WHERE is_current = TRUE AND scenario_id IS NULL "
             "AND relationship_kind = ? AND child_feature_id = ?",
             [now, write.relationship_kind, str(write.child_feature_id)],
-        )
-        # Stringify happens inside ``_retire_closure_for_edges`` so the path
-        # comparison (JSON string-form UUIDs) matches DuckDB's UUID objects.
-        self._retire_closure_for_edges(
-            edges=existing,
-            kind=write.relationship_kind,
-            scenario_id=None,
-            now=now,
         )
 
     def _retire_existing_proximity(
@@ -760,206 +487,6 @@ class DuckdbFeatureRelationshipRepository:
             ],
         )
         return new_id
-
-    # ---- Closure maintenance ---------------------------------------
-
-    def _maintain_closure_on_insert(
-        self,
-        *,
-        parent: FeatureId,
-        child: FeatureId,
-        kind: RelationshipKind,
-        scenario_id: ScenarioId | None,
-        now: datetime,
-    ) -> None:
-        # Case 1: direct edge.
-        self._add_closure_entry(
-            ancestor=str(parent),
-            descendant=str(child),
-            kind=kind,
-            depth=1,
-            path=[str(parent), str(child)],
-            scenario_id=str(scenario_id) if scenario_id else None,
-            now=now,
-        )
-
-        # Read existing current closure (excluding the row we just inserted).
-        scenario_filter = (
-            "scenario_id IS NULL" if scenario_id is None else "scenario_id = ?"
-        )
-        scenario_params = [] if scenario_id is None else [str(scenario_id)]
-
-        ancestors_of_parent = self._con.execute(
-            "SELECT ancestor_feature_id, descendant_feature_id, depth, path_json "
-            f"FROM curated.feature_relationship_closure "
-            f"WHERE is_current = TRUE AND {scenario_filter} "
-            "AND relationship_kind = ? "
-            "AND descendant_feature_id = ? "
-            "AND NOT (ancestor_feature_id = ? AND descendant_feature_id = ?)",
-            [
-                *scenario_params,
-                kind,
-                str(parent),
-                str(parent),
-                str(child),
-            ],
-        ).fetchall()
-
-        descendants_of_child = self._con.execute(
-            "SELECT ancestor_feature_id, descendant_feature_id, depth, path_json "
-            f"FROM curated.feature_relationship_closure "
-            f"WHERE is_current = TRUE AND {scenario_filter} "
-            "AND relationship_kind = ? "
-            "AND ancestor_feature_id = ? "
-            "AND NOT (ancestor_feature_id = ? AND descendant_feature_id = ?)",
-            [
-                *scenario_params,
-                kind,
-                str(child),
-                str(parent),
-                str(child),
-            ],
-        ).fetchall()
-
-        # Case 2: ancestors of parent reach child.
-        for x_anc, _x_desc, x_depth, x_path_json in ancestors_of_parent:
-            x_path = json.loads(x_path_json)
-            self._add_closure_entry(
-                ancestor=x_anc,
-                descendant=str(child),
-                kind=kind,
-                depth=x_depth + 1,
-                path=[*x_path, str(child)],
-                scenario_id=str(scenario_id) if scenario_id else None,
-                now=now,
-            )
-
-        # Case 3: parent reaches descendants of child.
-        for _y_anc, y_desc, y_depth, y_path_json in descendants_of_child:
-            y_path = json.loads(y_path_json)
-            self._add_closure_entry(
-                ancestor=str(parent),
-                descendant=y_desc,
-                kind=kind,
-                depth=y_depth + 1,
-                path=[str(parent), *y_path],
-                scenario_id=str(scenario_id) if scenario_id else None,
-                now=now,
-            )
-
-        # Case 4: cross-product. The path stitches ancestor-of-parent,
-        # parent (last node of x_path), child (first node of y_path),
-        # and descendant-of-child. Both endpoints of the just-inserted
-        # (parent, child) edge must appear adjacent in the resulting
-        # path so _retire_closure_for_edges can match them on retirement
-        # — concatenate the two paths verbatim (no slicing).
-        for x_anc, _x_desc, x_depth, x_path_json in ancestors_of_parent:
-            x_path = json.loads(x_path_json)
-            for _y_anc, y_desc, y_depth, y_path_json in descendants_of_child:
-                y_path = json.loads(y_path_json)
-                self._add_closure_entry(
-                    ancestor=x_anc,
-                    descendant=y_desc,
-                    kind=kind,
-                    depth=x_depth + 1 + y_depth,
-                    path=[*x_path, *y_path],
-                    scenario_id=str(scenario_id) if scenario_id else None,
-                    now=now,
-                )
-
-    def _add_closure_entry(
-        self,
-        *,
-        ancestor: str,
-        descendant: str,
-        kind: RelationshipKind,
-        depth: int,
-        path: list[str],
-        scenario_id: str | None,
-        now: datetime,
-    ) -> None:
-        # Per-pair uniqueness for current rows.
-        scenario_clause = (
-            "scenario_id IS NULL" if scenario_id is None else "scenario_id = ?"
-        )
-        scenario_params = [] if scenario_id is None else [scenario_id]
-
-        self._con.execute(
-            "UPDATE curated.feature_relationship_closure "
-            "SET valid_to = ?, is_current = FALSE "
-            f"WHERE is_current = TRUE AND {scenario_clause} "
-            "AND relationship_kind = ? "
-            "AND ancestor_feature_id = ? AND descendant_feature_id = ?",
-            [now, *scenario_params, kind, ancestor, descendant],
-        )
-
-        new_id = uuid4()
-        self._con.execute(
-            "INSERT INTO curated.feature_relationship_closure ("
-            " id, ancestor_feature_id, descendant_feature_id, "
-            " relationship_kind, depth, path_json, scenario_id, "
-            " is_removal, valid_from, valid_to, is_current, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, FALSE, ?, NULL, TRUE, ?)",
-            [
-                str(new_id),
-                ancestor,
-                descendant,
-                kind,
-                depth,
-                json.dumps(path),
-                scenario_id,
-                now,
-                now,
-            ],
-        )
-
-    def _retire_closure_for_edges(
-        self,
-        *,
-        edges: Iterable[tuple[Any, Any]],
-        kind: RelationshipKind,
-        scenario_id: ScenarioId | None,
-        now: datetime,
-    ) -> None:
-        """Retire every closure row whose path contains ANY of the given
-        ``(parent, child)`` pairs as consecutive nodes.
-
-        Batched: scans the current closure rows for this kind ONCE and
-        matches every pair in a single Python pass, instead of a
-        full-table scan per edge (the prior per-edge version was O(edges ×
-        closure_rows) inside one transaction — quadratic at city scale).
-        """
-        pairs = {(str(p), str(c)) for p, c in edges}
-        if not pairs:
-            return
-
-        scenario_clause = (
-            "scenario_id IS NULL" if scenario_id is None else "scenario_id = ?"
-        )
-        scenario_params = [] if scenario_id is None else [str(scenario_id)]
-
-        rows = self._con.execute(
-            "SELECT id, path_json FROM curated.feature_relationship_closure "
-            f"WHERE is_current = TRUE AND {scenario_clause} "
-            "AND relationship_kind = ?",
-            [*scenario_params, kind],
-        ).fetchall()
-
-        retire_ids: list[str] = []
-        for row_id, path_json in rows:
-            path = json.loads(path_json)
-            for i in range(len(path) - 1):
-                if (path[i], path[i + 1]) in pairs:
-                    retire_ids.append(str(row_id))
-                    break
-
-        if retire_ids:
-            placeholders = ",".join(["?"] * len(retire_ids))
-            self._con.execute(
-                f"UPDATE curated.feature_relationship_closure "
-                f"SET valid_to = ?, is_current = FALSE WHERE id IN ({placeholders})",
-                [now, *retire_ids],
-            )
 
     # ---- Single-level reads ----------------------------------------
 
@@ -1044,26 +571,12 @@ class DuckdbFeatureRelationshipRepository:
                 max_depth=max_depth,
             )
 
-        clauses = [
-            "is_current = TRUE",
-            "scenario_id IS NULL",
-            "relationship_kind = ?",
-            "ancestor_feature_id = ?",
-        ]
-        params: list[Any] = [relationship_kind, str(ancestor_feature_id)]
-        if max_depth is not None:
-            clauses.append("depth <= ?")
-            params.append(int(max_depth))
-
-        rows = self._con.execute(
-            "SELECT id, ancestor_feature_id, descendant_feature_id, "
-            "       relationship_kind, depth, path_json, scenario_id, "
-            "       is_removal, valid_from, valid_to, is_current, created_at "
-            "FROM curated.feature_relationship_closure "
-            f"WHERE {' AND '.join(clauses)} ORDER BY created_at, id",
-            params,
-        ).fetchall()
-        return [_closure_to_row(*r) for r in rows]
+        return self._recompute_transitive(
+            source=ancestor_feature_id,
+            kind=relationship_kind,
+            direction="descendants",
+            max_depth=max_depth,
+        )
 
     def list_ancestors_of(
         self,
@@ -1088,26 +601,92 @@ class DuckdbFeatureRelationshipRepository:
                 max_depth=max_depth,
             )
 
-        clauses = [
-            "is_current = TRUE",
-            "scenario_id IS NULL",
-            "relationship_kind = ?",
-            "descendant_feature_id = ?",
-        ]
-        params: list[Any] = [relationship_kind, str(descendant_feature_id)]
-        if max_depth is not None:
-            clauses.append("depth <= ?")
-            params.append(int(max_depth))
+        return self._recompute_transitive(
+            source=descendant_feature_id,
+            kind=relationship_kind,
+            direction="ancestors",
+            max_depth=max_depth,
+        )
 
+    def _recompute_transitive(
+        self,
+        *,
+        source: FeatureId,
+        kind: RelationshipKind,
+        direction: Direction,
+        max_depth: int | None,
+    ) -> list[RelationshipRow]:
+        """Baseline transitive reads recomputed on read via a recursive CTE
+        over the base containment edges (the materialized closure table was
+        removed). ``direction="descendants"`` follows parent→child; the result
+        rows report ``source`` as parent. Depth ≤ 2 at single-city scale, so
+        this is sub-millisecond; the adapter-parity test guards that it agrees
+        with the memory backend's shared BFS."""
+        if direction == "descendants":
+            seed_col, step_col, step_join = (
+                "child_feature_id",
+                "r.child_feature_id",
+                "r.parent_feature_id = w.node",
+            )
+        else:
+            seed_col, step_col, step_join = (
+                "parent_feature_id",
+                "r.parent_feature_id",
+                "r.child_feature_id = w.node",
+            )
+        seed_match = (
+            "parent_feature_id = ?"
+            if direction == "descendants"
+            else "child_feature_id = ?"
+        )
+        # The base graph is an acyclic one-parent-per-child forest, so the
+        # recursion always terminates; the depth bound is the max_depth cap
+        # (or a defensive ceiling well above the depth-2 hierarchy).
+        cap = max_depth if max_depth is not None else 10_000
         rows = self._con.execute(
-            "SELECT id, ancestor_feature_id, descendant_feature_id, "
-            "       relationship_kind, depth, path_json, scenario_id, "
-            "       is_removal, valid_from, valid_to, is_current, created_at "
-            "FROM curated.feature_relationship_closure "
-            f"WHERE {' AND '.join(clauses)} ORDER BY created_at, id",
-            params,
+            "WITH RECURSIVE w(node, depth) AS ("
+            f"  SELECT {seed_col}, 1 FROM curated.feature_relationship "
+            "  WHERE is_current = TRUE AND scenario_id IS NULL "
+            f"    AND relationship_kind = ? AND {seed_match} "
+            "  UNION ALL "
+            f"  SELECT {step_col}, w.depth + 1 FROM w "
+            f"  JOIN curated.feature_relationship r ON {step_join} "
+            "    AND r.is_current = TRUE AND r.scenario_id IS NULL "
+            "    AND r.relationship_kind = ? "
+            "  WHERE w.depth < ? "
+            ") SELECT node, MIN(depth) AS depth FROM w GROUP BY node",
+            [kind, str(source), kind, cap],
         ).fetchall()
-        return [_closure_to_row(*r) for r in rows]
+
+        now = datetime.now(UTC)
+        out: list[RelationshipRow] = []
+        for node, depth in rows:
+            if max_depth is not None and int(depth) > max_depth:
+                continue
+            neighbor = FeatureId(node)
+            out.append(
+                RelationshipRow(
+                    id=RelationshipId(uuid4()),
+                    parent_feature_id=(
+                        source if direction == "descendants" else neighbor
+                    ),
+                    child_feature_id=(
+                        neighbor if direction == "descendants" else source
+                    ),
+                    relationship_kind=kind,
+                    relationship_metric=None,
+                    distance_m=None,
+                    derived_from_ingestion_run_id=_ZERO_RUN_ID,
+                    scenario_id=None,
+                    is_removal=False,
+                    metadata_json={},
+                    valid_from=now,
+                    valid_to=None,
+                    is_current=True,
+                    created_at=now,
+                )
+            )
+        return out
 
     # ---- Proximity reads -------------------------------------------
 
@@ -1161,14 +740,34 @@ class DuckdbFeatureRelationshipRepository:
         child_type_slug: str,
         scenario_id: ScenarioId | None = None,
     ) -> list[RelationshipRow]:
-        del child_type_slug
         if scenario_id is None:
-            rows = self._con.execute(
-                f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
-                "WHERE is_current = TRUE AND scenario_id IS NULL "
-                "AND relationship_kind = ?",
-                [relationship_kind],
-            ).fetchall()
+            # Gate BOTH endpoints on feature.is_current and honour
+            # child_type_slug. A relationship row can be current while a
+            # parent/child feature was retired by an orphaning re-apply
+            # (different source_record_ref set) — without the join those
+            # dangling rows leak to the indicator grouping. The
+            # child-type filter also disambiguates a kind shared by
+            # multiple loaders (spatial_containment = region→grid_cell
+            # AND grid_cell→sample_point); the prior code returned both
+            # and relied on the worker's parent-only post-filter.
+            rel_cols = ", ".join(f"r.{c.strip()}" for c in _REL_COLUMNS.split(","))
+            sql = (
+                f"SELECT {rel_cols} FROM curated.feature_relationship r "
+                "JOIN curated.feature pf "
+                "  ON pf.id = r.parent_feature_id AND pf.is_current = TRUE "
+                "JOIN curated.feature cf "
+                "  ON cf.id = r.child_feature_id AND cf.is_current = TRUE "
+                "WHERE r.is_current = TRUE AND r.scenario_id IS NULL "
+                "AND r.relationship_kind = ?"
+            )
+            params: list[Any] = [relationship_kind]
+            # Empty child_type_slug = "don't filter by child type" (the
+            # aggregate_by_parent path passes "" and filters by PARENT type
+            # instead). The is_current endpoint gating above always applies.
+            if child_type_slug:
+                sql += " AND cf.type_slug = ?"
+                params.append(child_type_slug)
+            rows = self._con.execute(sql, params).fetchall()
             return [_row_from_tuple(r) for r in rows]
         assert self._scenarios is not None, "scenario repo not bound"
         return apply_relationship_overlay(

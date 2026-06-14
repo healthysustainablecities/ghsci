@@ -24,11 +24,11 @@ describe('problemMessage', () => {
 				context: {
 					errors: [
 						{ loc: ['body', 'region'], msg: 'Field required' },
-						{ loc: ['body', 'metric_crs'], msg: 'Field required' }
+						{ loc: ['body', 'sources'], msg: 'Field required' }
 					]
 				}
 			})
-		).toBe('region is required; metric_crs is required');
+		).toBe('region is required; sources is required');
 	});
 
 	test('drops the body prefix and dedupes repeated field errors', () => {

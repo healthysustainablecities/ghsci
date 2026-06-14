@@ -6,7 +6,6 @@ provider: derived
 standardized_contract: vector_v1
 transformation_steps: [derive]
 upstream_loaders: [region]
-optional_upstream_loaders: []
 produces_feature_types: [grid_cell]
 produces_relationship_kinds: [spatial_containment]
 produces_observation_keys: []
@@ -58,7 +57,7 @@ not build synthetic grids unrelated to a raster (that is `GridLoader`).
 | `unit` | `str` | `raster_unit` | — | Observation `unit` (e.g. `people`, `metres`, `index_-1_to_1`). |
 | `nodata` | `float \| None` | `None` | — | Override the raster's embedded NoData value. `None` honours the raster's own metadata. NoData pixels emit no cell and no observation. |
 | `pixel_inclusion` | `Literal["intersect","centroid"]` | `intersect` | — | `intersect`: every pixel touching the region polygon. `centroid`: only pixels whose centroid is inside the region — faster, binary in/out, matches legacy v0's `urban_sample_point_count` convention. |
-| `min_intersection_pct` | `float \| None` | `None` | — | Drop pixels whose region-intersection covers less than this fraction (0.0–1.0) of the pixel area. Only meaningful with `pixel_inclusion="intersect"`. Reproduces the legacy `ST_Area(intersection)/ST_Area(pixel) >= 0.1` filter. |
+| `min_intersection_pct` | `float \| None` | `None` | — | Drop pixels whose region-intersection covers less than this fraction (0.0–1.0) of the pixel area. Only meaningful with `pixel_inclusion="intersect"`. Reproduces the legacy `ST_Area(intersection)/ST_Area(pixel) >= 0.1` filter. Regardless of whether the filter is active (and regardless of `grid_method`), every emitted cell records the computed fraction in `attributes_json["area_intersection_pct"]` — centroid inclusion records `1.0` (binary in/out). |
 | `min_value_threshold` | `float \| None` | `None` | — | Drop pixels whose value (post-rounding) is below the threshold. Legacy GHS-POP parity: `1.0` (matches `pop_min_threshold: 1`). |
 | `round_value` | `bool` | `False` | — | Emit `round(raw)` as the observation value (and the value compared against the threshold). Legacy GHS-POP parity: `True`. |
 | `grid_method` | `Literal["raster_pixels","metric_regular","raster_pixels_in_target_crs"]` | `raster_pixels` | — | Grid construction strategy. `raster_pixels`: each pixel is a cell (modern v2). `metric_regular`: regular metric fishnet with area-weighted pixel sums (legacy-leaning). `raster_pixels_in_target_crs`: reproject raster to `grid_crs` first, then vectorise (true legacy v0 mode). |
@@ -114,10 +113,12 @@ The single `derive` step:
    `round_value`, optional `min_value_threshold`, and the
    `pixel_inclusion` / `min_intersection_pct` boundary policy; derive a
    deterministic UUID5 id from a raster-global `(row, col)` record ref
-   (`px_*` / `mr_*` / `rt_*`); compute geodesic `area_km2`; reproject the
-   geometry to EPSG:4326; and emit one `grid_cell` `FeatureWrite`, one
-   `ObservationWrite` (with raster-path lineage), and one
-   `spatial_containment` `RelationshipWrite` from the region to the cell.
+   (`px_*` / `mr_*` / `rt_*`); compute geodesic `area_km2` and the
+   cell∩region `area_intersection_pct` (in the mode's working CRS) for
+   `attributes_json`; reproject the geometry to EPSG:4326; and emit one
+   `grid_cell` `FeatureWrite`, one `ObservationWrite` (with raster-path
+   lineage), and one `spatial_containment` `RelationshipWrite` from the
+   region to the cell.
 6. Return a `CuratedWriteBatch` carrying all cells, observations, and
    relationships.
 
@@ -125,6 +126,13 @@ The single `derive` step:
 runner's ingestion idempotency key tracks content identity — a re-apply
 after the file changes at the same path gets a fresh `ingestion_run`
 rather than silently rewriting canonical rows under stale lineage.
+
+`external_file_reports` (optional runner hook) reports the raster at
+`source_path` for the raw-zone `catalog.file_asset` inventory; the runner
+calls it with the post-`resolve_runtime_params` params, so Mode B reports
+the downloaded local clip with the fetch intent (provider/year) preserved
+in `metadata_json.fetch`. The runner hashes + stats the file and registers
+the row at ingest time (see `05_DATA_PIPELINE.md` "Raw-zone inventory").
 
 ## 5. Validation & expectations
 

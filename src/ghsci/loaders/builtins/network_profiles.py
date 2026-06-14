@@ -4,12 +4,13 @@ A *profile* is the travel mode the routable street network is built for —
 ``walking`` / ``cycling`` / ``driving``. Each profile maps to the concrete OSM
 edge-filter knobs the two reader paths need:
 
-- **pyrosm** (offline, default): ``pyrosm_network_type`` selects pyrosm's
+- **pyrosm** (offline): ``pyrosm_network_type`` selects pyrosm's
   built-in highway filter; ``edge_excludes`` optionally overrides the
   highway-exclude list (``None`` = pyrosm's built-in filter for that type).
-- **overpass** (legacy parity): ``osmnx_network_type`` selects osmnx's built-in
+- **overpass** (default): ``osmnx_network_type`` selects osmnx's built-in
   filter; ``overpass_filter`` optionally supplies a custom Overpass-QL filter
-  (``None`` = osmnx's built-in filter for that type).
+  (``None`` = osmnx's built-in filter for that type). This is the direct OSMnx
+  graph path.
 
 This registry is the single place that knows mode-specific edge rules — it
 replaces the walking-specific constants that used to be hardcoded in
@@ -17,11 +18,11 @@ replaces the walking-specific constants that used to be hardcoded in
 pyrosm walk-exclude default). Adding a mode = adding one entry; nothing in the
 loader is mode-specific anymore.
 
-**Walking parity is exact by construction.** The ``walking`` entry reproduces
-today's defaults precisely: ``edge_excludes=None`` (= pyrosm's built-in walking
-filter, the current default when no exclude override is set) and
-``overpass_filter`` = the historical Boeing & Higgs regex (the current overpass
-default). So default walking behaviour is byte-identical on both reader paths.
+The ``walking`` entry keeps both reader configurations explicit:
+``edge_excludes=None`` leaves pyrosm's built-in walking filter untouched, while
+``overpass_filter`` uses the historical Boeing & Higgs regex for the direct
+OSMnx path. These readers are not graph-identical; choose ``overpass`` when
+OSMnx parity matters, and ``pyrosm`` when offline PBF processing matters.
 """
 
 from __future__ import annotations

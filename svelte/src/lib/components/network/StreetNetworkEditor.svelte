@@ -56,12 +56,12 @@
 		<div class="space-y-2">
 			<Label for="sn-reader" class="text-sm font-semibold tracking-wide">Reader</Label>
 			<Select id="sn-reader" bind:value={sn.reader}>
-				<option value="pyrosm">pyrosm (offline, reproducible)</option>
-				<option value="overpass">overpass (legacy v0; needs internet)</option>
+				<option value="overpass">Overpass / OSMnx (default; needs internet)</option>
+				<option value="pyrosm">pyrosm (offline PBF; not OSMnx-exact)</option>
 			</Select>
 			<p class="text-xs text-muted-foreground">
-				<code>pyrosm</code> reads the downloaded OSM extract offline. <code>overpass</code> queries the
-				Overpass API for bit-exact legacy reproduction.
+				<code>overpass</code> queries OSM through OSMnx directly. <code>pyrosm</code> reads the downloaded
+				OSM extract offline, but it can produce a different graph for the same area.
 			</p>
 		</div>
 	</div>
@@ -75,7 +75,8 @@
 			<span>
 				<span class="font-semibold">Simplify graph</span>
 				<span class="block text-xs text-muted-foreground">
-					Collapse degree-2 chain nodes into edge geometry (osmnx <code>simplify_graph</code>).
+					Collapse degree-2 chain nodes into edge geometry (osmnx <code>simplify_graph</code>) — the
+					standard routable graph. On by default; turn off only for raw shape-vertex topology.
 				</span>
 			</span>
 		</label>
@@ -89,26 +90,6 @@
 				</span>
 			</span>
 		</label>
-
-		<div class="space-y-2">
-			<Label for="sn-tolerance" class="text-sm font-semibold tracking-wide"
-				>Intersection tolerance (m)</Label
-			>
-			<Input
-				id="sn-tolerance"
-				type="number"
-				min="0"
-				step="0.5"
-				class={inputClass}
-				value={sn.intersection_tolerance_m ?? ''}
-				oninput={(e) =>
-					(sn.intersection_tolerance_m = numberOrNull((e.target as HTMLInputElement).value))}
-			/>
-			<p class="text-xs text-muted-foreground">
-				Merge nodes within this many metres (osmnx <code>consolidate_intersections</code>). Leave
-				blank to skip consolidation.
-			</p>
-		</div>
 
 		<div class="space-y-2">
 			<Label for="sn-threshold" class="text-sm font-semibold tracking-wide"
@@ -131,7 +112,8 @@
 	</div>
 
 	<p class="text-xs text-muted-foreground">
-		The metric CRS used to project the graph is taken from the project's <strong>metric_crs</strong>
-		(General settings) — not configured here.
+		The metric CRS used to project the graph is auto-picked from the study area unless an explicit <strong
+			>metric_crs</strong
+		> override is set in YAML.
 	</p>
 </div>

@@ -137,6 +137,10 @@ def build_real_orchestrator(
             "region": {
                 "bounds": {"bbox": tuple(bbox)},
                 "feature_type_id": str(seeded["region_ftype"]),
+                # buffer off → a single (analysis) region. This minimal-chain seam
+                # exercises plumbing, not the buffered acquisition region that
+                # RegionLoader also emits when buffer_m > 0.
+                "buffer_m": 0.0,
             },
             "raster_grid": {
                 "feature_type_id": str(seeded["grid_ftype"]),

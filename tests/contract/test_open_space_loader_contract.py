@@ -1,9 +1,10 @@
 """Tier 3 — OpenSpaceLoader end-to-end against project_backend.
 
-Synthesizes a tiny QuackOSM-shaped GeoParquet via DuckDB-spatial,
-exercises OpenSpaceLoader.derive() end-to-end on both backends, and
-asserts the two packaged YAMLs (v2 + legacy_v0) BOTH produce sane
-output on the same input — the bit-exact-replication contract."""
+Synthesizes a tiny QuackOSM-shaped GeoParquet via DuckDB-spatial, runs
+OpenSpaceLoader.derive() on both backends, and asserts the legacy algorithm's
+public-AOS output: only publicly-accessible parks survive, geometry round-trips
+to EPSG:4326, and ``area_ha`` is present for the accessibility size gate.
+"""
 
 from __future__ import annotations
 
@@ -58,48 +59,58 @@ def project_backend(
             backend.close()
 
 
-def _make_synthetic_parquet(parquet_path: Path) -> None:
-    """A few OSM polygons covering the typical cascade paths:
+# Polygons placed at a real lon/lat (Las Palmas-ish: ~-15.4, 28.1) so the
+# auto-UTM pick is a sensible local zone; ~0.001° boxes ≈ 100 m ≈ 1 ha.
+_LON, _LAT = -15.43, 28.10
 
-    - way/1: leisure=park, no exclusionary tags → should pass cascade
-    - way/2: leisure=park, access=private → hard_exclusion drops it
-    - way/3: leisure=garden → matches inclusion but downgrades pub_access
-    - way/4: natural=water → not a park (used for water_subtraction)
-    - way/5: a public park overlapping the lake (for water_subtraction)
-    - way/6: leisure=park, amenity=school → public_access_cascade drops to XA
+
+def _box(i: int, j: int, *, size: float = 0.001) -> str:
+    x0, y0 = _LON + i * 0.002, _LAT + j * 0.002
+    x1, y1 = x0 + size, y0 + size
+    return f"POLYGON (({x0} {y0}, {x1} {y0}, {x1} {y1}, {x0} {y1}, {x0} {y0}))"
+
+
+def _make_synthetic_parquet(parquet_path: Path) -> None:
+    """OSM polygons exercising the legacy public-AOS rules:
+
+    - way/1: leisure=park, public          → emitted
+    - way/2: leisure=park, access=private   → excluded (subtracted away)
+    - way/3: leisure=garden                 → included but NOT public
+    - way/4: natural=water                  → fails inclusion
+    - way/5: leisure=park, public           → emitted (separate AOS)
+    - way/6: leisure=park, amenity=school   → included but NOT public
     """
     from ghsci.storage.duckdb.spatial_session import spatial_session
 
+    parquet_path.parent.mkdir(parents=True, exist_ok=True)
     with spatial_session() as con:
         con.execute(
-            """
+            f"""
             CREATE TABLE osm_features AS
             SELECT
                 feature_id::VARCHAR AS feature_id,
                 tags::MAP(VARCHAR, VARCHAR) AS tags,
                 ST_GeomFromText(wkt) AS geometry
             FROM (VALUES
-                ('way/1', MAP(['leisure', 'name'], ['park', 'Central Park']),
-                 'POLYGON ((0.001 0.001, 0.002 0.001, 0.002 0.002, 0.001 0.002, 0.001 0.001))'),
-                ('way/2', MAP(['leisure', 'access'], ['park', 'private']),
-                 'POLYGON ((0.003 0.003, 0.004 0.003, 0.004 0.004, 0.003 0.004, 0.003 0.003))'),
+                ('way/1', MAP(['leisure','name'], ['park','Central Park']),
+                 '{_box(0, 0)}'),
+                ('way/2', MAP(['leisure','access'], ['park','private']),
+                 '{_box(2, 2)}'),
                 ('way/3', MAP(['leisure'], ['garden']),
-                 'POLYGON ((0.005 0.005, 0.006 0.005, 0.006 0.006, 0.005 0.006, 0.005 0.005))'),
+                 '{_box(3, 3)}'),
                 ('way/4', MAP(['natural'], ['water']),
-                 'POLYGON ((0.007 0.0070, 0.0080 0.0070, 0.0080 0.0080, 0.007 0.0080, 0.007 0.0070))'),
-                ('way/5', MAP(['leisure', 'name'], ['park', 'East Park']),
-                 'POLYGON ((0.011 0.011, 0.012 0.011, 0.012 0.012, 0.011 0.012, 0.011 0.011))'),
-                ('way/6', MAP(['leisure', 'amenity'], ['park', 'school']),
-                 'POLYGON ((0.009 0.009, 0.0095 0.009, 0.0095 0.0095, 0.009 0.0095, 0.009 0.009))')
+                 '{_box(4, 4)}'),
+                ('way/5', MAP(['leisure','name'], ['park','East Park']),
+                 '{_box(6, 6)}'),
+                ('way/6', MAP(['leisure','amenity'], ['park','school']),
+                 '{_box(8, 8)}')
             ) AS t(feature_id, tags, wkt)
             """
         )
         con.execute(f"COPY osm_features TO '{parquet_path}' (FORMAT 'parquet')")
 
 
-def _seed_open_space_feature_type_and_source(
-    backend: Any,
-) -> tuple[Any, Any]:
+def _seed_open_space_feature_type_and_source(backend: Any) -> tuple[Any, Any]:
     ftype = backend.feature_type.upsert_feature_type(
         type_slug="open_space",
         name="Public Open Space",
@@ -123,7 +134,7 @@ def _seed_open_space_feature_type_and_source(
     return ftype, source
 
 
-_AOI = sg.box(0.0, 0.0, 0.02, 0.02)
+_AOI = sg.box(_LON - 0.005, _LAT - 0.005, _LON + 0.03, _LAT + 0.03)
 _AOI_WKB_HEX = shapely.wkb.dumps(_AOI).hex().upper()
 
 
@@ -203,7 +214,6 @@ def _make_ctx(
     project_id: ProjectId,
     source_id: DataSourceId,
     work_root: Path,
-    base_taxonomy: str,
     feature_type_id: str,
 ) -> LoaderContext:
     return LoaderContext(
@@ -215,198 +225,70 @@ def _make_ctx(
         raw_dir=work_root / "raw",
         standardized_dir=work_root / "std",
         work_dir=work_root / "work",
-        params=OpenSpaceLoaderParams(
-            feature_type_id=feature_type_id,
-            base_taxonomy=base_taxonomy,
-        ).model_dump(),
+        params=OpenSpaceLoaderParams(feature_type_id=feature_type_id).model_dump(),
         started_at=datetime.now(UTC),
     )
 
 
-# ---------------------------------------------------------------------
-# v2 path.
-# ---------------------------------------------------------------------
-
-
-@pytest.mark.contract
-def test_open_space_loader_v2_emits_expected_kinds_and_pub_access(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    backend, project_id = project_backend
-    parquet_path = tmp_path / "osm.parquet"
-    _make_synthetic_parquet(parquet_path)
-
-    region_upstream = _make_region_upstream(backend)
-    osm_upstream = _make_osm_upstream(parquet_path)
-    os_ftype, os_source = _seed_open_space_feature_type_and_source(backend)
-
-    ctx = _make_ctx(
-        project_id=project_id,
-        source_id=os_source.id,
-        work_root=tmp_path,
-        base_taxonomy="v2",
-        feature_type_id=str(os_ftype.id),
-    )
-    batch = OpenSpaceLoader().derive(
-        ctx, {"region": region_upstream, "osm": osm_upstream}
-    )
-
-    # Ways 1, 3, 5, 6 match `inclusion` (leisure=*); way/2 trips
-    # hard_exclusion (access=private); way/4 fails inclusion entirely
-    # (no leisure/beach/place=square/highway=pedestrian).
-    # Each surviving candidate emits one feature under the
-    # `public_park_or_garden` kind (the only v2 kind ACTIVE).
-    by_element = {f.attributes_json["osm_element_id"]: f for f in batch.features}
-    assert "1" in by_element  # leisure=park, public
-    assert "2" not in by_element  # access=private dropped
-    assert "3" in by_element  # leisure=garden (kept; v2 garden=>RA)
-    assert "4" not in by_element  # natural=water (no leisure tag)
-    assert "5" in by_element
-    assert "6" in by_element  # leisure=park, but amenity=school
-
-    # pub_access classification:
-    # - way/1 leisure=park, no school/golf/etc → OA
-    # - way/3 leisure=garden → RA via the restricted_access cascade
-    # - way/6 leisure=park + amenity=school → XA
-    assert by_element["1"].attributes_json["pub_access"] == "OA"
-    assert by_element["3"].attributes_json["pub_access"] == "RA"
-    assert by_element["6"].attributes_json["pub_access"] == "XA"
-
-    # function field is set from the kind id (or override).
-    assert by_element["1"].attributes_json["function"] == "public_park_or_garden"
-
-    # area_ha is computed (v2 attrs-before-cluster ordering).
-    assert "area_ha" in by_element["1"].attributes_json
-    assert by_element["1"].attributes_json["area_ha"] > 0
-
-
-@pytest.mark.contract
-def test_open_space_loader_v2_round_trips_through_backend(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    backend, project_id = project_backend
+def _derive(backend: Any, project_id: ProjectId, tmp_path: Path) -> CuratedWriteBatch:
     parquet_path = tmp_path / "osm.parquet"
     _make_synthetic_parquet(parquet_path)
     region_upstream = _make_region_upstream(backend)
     osm_upstream = _make_osm_upstream(parquet_path)
     os_ftype, os_source = _seed_open_space_feature_type_and_source(backend)
-
     ctx = _make_ctx(
         project_id=project_id,
         source_id=os_source.id,
         work_root=tmp_path,
-        base_taxonomy="v2",
         feature_type_id=str(os_ftype.id),
     )
-    batch = OpenSpaceLoader().derive(
+    return OpenSpaceLoader().derive(
         ctx, {"region": region_upstream, "osm": osm_upstream}
     )
+
+
+@pytest.mark.contract
+def test_emits_only_public_parks_as_aos(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    backend, project_id = project_backend
+    batch = _derive(backend, project_id, tmp_path)
+
+    refs = {f.source_record_ref for f in batch.features}
+    # way/1 + way/5 are the only public parks → 2 disjoint AOS.
+    assert refs == {"open_space_way_1", "open_space_way_5"}, refs
+    # Private (2), garden (3), water (4), school-park (6) → no public AOS.
+
+    for f in batch.features:
+        assert f.type_slug == "open_space"
+        assert f.attributes_json["area_ha"] > 0
+        assert f.attributes_json["num_osm_elements"] == 1
+        # geometry round-trips and is valid lon/lat (EPSG:4326).
+        geom = shapely.wkb.loads(bytes.fromhex(f.geometry_wkb_hex))
+        minx, miny, maxx, maxy = geom.bounds
+        assert -180 <= minx <= 180 and -90 <= miny <= 90
+
+
+@pytest.mark.contract
+def test_public_aos_round_trip_through_backend(
+    project_backend: tuple[Any, ProjectId], tmp_path: Path
+) -> None:
+    backend, project_id = project_backend
+    batch = _derive(backend, project_id, tmp_path)
     backend.apply_curated_write_batch(batch)
 
     rows = backend.feature.list_current_features(feature_type_slug="open_space")
-    assert len(rows) >= 1
-    # Each curated row has the function + pub_access fields.
+    assert len(rows) == 2
     for row in rows:
-        assert row.attributes_json["function"] == "public_park_or_garden"
-        assert row.attributes_json["pub_access"] in {"OA", "RA", "XA", "UK"}
-
-
-# ---------------------------------------------------------------------
-# Legacy path (bit-exact v0 replication).
-# ---------------------------------------------------------------------
+        assert "area_ha" in row.attributes_json
+        assert row.attributes_json["area_ha"] > 0
 
 
 @pytest.mark.contract
-def test_open_space_loader_legacy_replicates_v0_aos_kind(
+def test_deterministic_feature_ids_across_reapply(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
-    """Legacy mode emits the single anonymous v0 ``aos`` kind, mapped
-    via function_override to ``public_park_or_garden`` so the curated
-    rows are still v2-shape."""
     backend, project_id = project_backend
-    parquet_path = tmp_path / "osm.parquet"
-    _make_synthetic_parquet(parquet_path)
-    region_upstream = _make_region_upstream(backend)
-    osm_upstream = _make_osm_upstream(parquet_path)
-    os_ftype, os_source = _seed_open_space_feature_type_and_source(backend)
-
-    ctx = _make_ctx(
-        project_id=project_id,
-        source_id=os_source.id,
-        work_root=tmp_path,
-        base_taxonomy="legacy_v0",
-        feature_type_id=str(os_ftype.id),
-    )
-    batch = OpenSpaceLoader().derive(
-        ctx, {"region": region_upstream, "osm": osm_upstream}
-    )
-    # All emitted features carry kind_id=aos AND function=public_park_or_garden.
-    for f in batch.features:
-        assert f.attributes_json["kind_id"] == "aos"
-        assert f.attributes_json["function"] == "public_park_or_garden"
-
-    # Legacy is binary OA/XA — no RA values in legacy output.
-    pub_accesses = {f.attributes_json["pub_access"] for f in batch.features}
-    assert "RA" not in pub_accesses
-
-
-@pytest.mark.contract
-def test_open_space_loader_legacy_school_park_classified_xa(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    """The way/6 fixture has leisure=park + amenity=school. Both v2
-    and legacy must classify it as NOT publicly accessible (the
-    legacy NOT-IN cascade includes amenity=school)."""
-    backend, project_id = project_backend
-    parquet_path = tmp_path / "osm.parquet"
-    _make_synthetic_parquet(parquet_path)
-    region_upstream = _make_region_upstream(backend)
-    osm_upstream = _make_osm_upstream(parquet_path)
-    os_ftype, os_source = _seed_open_space_feature_type_and_source(backend)
-
-    ctx = _make_ctx(
-        project_id=project_id,
-        source_id=os_source.id,
-        work_root=tmp_path,
-        base_taxonomy="legacy_v0",
-        feature_type_id=str(os_ftype.id),
-    )
-    batch = OpenSpaceLoader().derive(
-        ctx, {"region": region_upstream, "osm": osm_upstream}
-    )
-    school_park = next(
-        (f for f in batch.features if f.attributes_json["osm_element_id"] == "6"),
-        None,
-    )
-    assert school_park is not None
-    assert school_park.attributes_json["pub_access"] == "XA"
-
-
-@pytest.mark.contract
-def test_v2_and_legacy_both_drop_private_park(
-    project_backend: tuple[Any, ProjectId], tmp_path: Path
-) -> None:
-    """way/2 has access=private — the hard_exclusion cascade
-    drops it in BOTH v2 and legacy modes (same tag list)."""
-    backend, project_id = project_backend
-    parquet_path = tmp_path / "osm.parquet"
-    _make_synthetic_parquet(parquet_path)
-    region_upstream = _make_region_upstream(backend)
-    osm_upstream = _make_osm_upstream(parquet_path)
-    os_ftype, os_source = _seed_open_space_feature_type_and_source(backend)
-
-    for taxonomy in ("v2", "legacy_v0"):
-        ctx = _make_ctx(
-            project_id=project_id,
-            source_id=os_source.id,
-            work_root=tmp_path / taxonomy,
-            base_taxonomy=taxonomy,
-            feature_type_id=str(os_ftype.id),
-        )
-        batch = OpenSpaceLoader().derive(
-            ctx, {"region": region_upstream, "osm": osm_upstream}
-        )
-        ids = {f.attributes_json["osm_element_id"] for f in batch.features}
-        assert "2" not in ids, (
-            f"taxonomy={taxonomy!r} did not drop access=private way/2"
-        )
+    first = _derive(backend, project_id, tmp_path)
+    second = _derive(backend, project_id, tmp_path / "again")
+    assert {f.id for f in first.features} == {f.id for f in second.features}

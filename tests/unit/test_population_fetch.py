@@ -204,7 +204,13 @@ def _fake_ghsl_tile(only: tuple[int, int] | None = (7, 17)):  # noqa: ANN202
     ``only`` (the land tile) and returns ``None`` for any other (ocean)."""
 
     def _impl(
-        epoch: int, row: int, col: int, cache_dir: Path, timeout_s: float
+        epoch: int,
+        row: int,
+        col: int,
+        cache_dir: Path,
+        timeout_s: float,
+        *,
+        force_refetch: bool = False,
     ) -> Path | None:
         if only is None or (row, col) != only:
             return None
@@ -214,6 +220,15 @@ def _fake_ghsl_tile(only: tuple[int, int] | None = (7, 17)):  # noqa: ANN202
         return tif
 
     return _impl
+
+
+def _write_fake_ghsl_zip(zip_path: Path, tif_bytes: bytes = b"tif-bytes") -> None:
+    """A minimal GHSL tile zip: one ``.tif`` member with the given bytes."""
+    import zipfile
+
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("tile.tif", tif_bytes)
 
 
 @pytest.mark.unit
@@ -239,6 +254,202 @@ def test_fetch_ghsl_skips_ocean_tiles(
     spec = PopulationFetchSpec(provider="ghsl", year=2024)
     out = fetch_population_raster(spec, (-10.5, 28.06, -9.5, 28.18), None, tmp_path)
     assert out.exists()
+
+
+@pytest.mark.unit
+def test_ghsl_tile_cached_tif_skips_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An already-extracted tile tif is a cache hit — no download."""
+    calls: list[str] = []
+    monkeypatch.setattr(
+        pf, "_download_to_cache", lambda url, *a, **k: calls.append(url) or True
+    )
+    tif = tmp_path / "_src" / "ghsl_E2025_R7_C17.tif"
+    tif.parent.mkdir(parents=True, exist_ok=True)
+    tif.write_bytes(b"cached")
+
+    out = pf._download_extract_ghsl_tile(2025, 7, 17, tmp_path, 60.0)
+    assert out == tif and tif.read_bytes() == b"cached"
+    assert calls == []
+
+
+@pytest.mark.unit
+def test_ghsl_tile_force_refetch_bypasses_tif_and_zip_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``force_refetch=True`` ignores BOTH the cached tif and the cached zip
+    (mirroring the WorldPop ``_src`` guard) and re-downloads + re-extracts."""
+    calls: list[str] = []
+
+    def fake_download(
+        url: str, dest: Path, *, timeout_s: float, allow_missing: bool = False
+    ) -> bool:
+        calls.append(url)
+        _write_fake_ghsl_zip(dest, b"fresh-tif")
+        return True
+
+    monkeypatch.setattr(pf, "_download_to_cache", fake_download)
+    src = tmp_path / "_src"
+    src.mkdir(parents=True, exist_ok=True)
+    (src / "ghsl_E2025_R7_C17.tif").write_bytes(b"stale-tif")
+    _write_fake_ghsl_zip(src / "ghsl_E2025_R7_C17.zip", b"stale-zip-tif")
+
+    out = pf._download_extract_ghsl_tile(
+        2025, 7, 17, tmp_path, 60.0, force_refetch=True
+    )
+    assert len(calls) == 1
+    assert out is not None and out.read_bytes() == b"fresh-tif"
+
+
+@pytest.mark.unit
+def test_fetch_ghsl_passes_force_refetch_to_tile_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``_fetch_ghsl`` threads ``spec.force_refetch`` into the per-tile
+    download (the prior code dropped it — a force refetch silently reused
+    the cached tile tif)."""
+    seen: dict[str, bool] = {}
+
+    def fake_tile(
+        epoch: int,
+        row: int,
+        col: int,
+        cache_dir: Path,
+        timeout_s: float,
+        *,
+        force_refetch: bool = False,
+    ) -> Path | None:
+        seen["force_refetch"] = force_refetch
+        tif = cache_dir / "_src" / f"ghsl_E{epoch}_R{row}_C{col}.tif"
+        tif.parent.mkdir(parents=True, exist_ok=True)
+        write_population_raster(tif, **_COUNTRY_KW)
+        return tif
+
+    monkeypatch.setattr(pf, "_download_extract_ghsl_tile", fake_tile)
+    spec = PopulationFetchSpec(provider="ghsl", year=2024, force_refetch=True)
+    out = fetch_population_raster(spec, _AOI, None, tmp_path)
+    assert out.exists()
+    assert seen["force_refetch"] is True
+
+
+@pytest.mark.unit
+def test_ghsl_tile_extract_failure_leaves_no_part_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If the tif extraction fails mid-way (e.g. the atomic rename), the
+    ``.part`` temp must be cleaned up — same try/finally discipline as every
+    other writer in the module."""
+    src = tmp_path / "_src"
+    _write_fake_ghsl_zip(src / "ghsl_E2025_R7_C17.zip")
+
+    def boom(self: Path, target: Path) -> Path:
+        raise OSError("simulated rename failure")
+
+    monkeypatch.setattr(Path, "replace", boom)
+    with pytest.raises(OSError, match="simulated rename failure"):
+        pf._download_extract_ghsl_tile(2025, 7, 17, tmp_path, 60.0)
+    assert not list(src.glob("*.part*"))
+    assert not (src / "ghsl_E2025_R7_C17.tif").exists()
+
+
+@pytest.mark.unit
+def test_download_to_cache_happy_path_writes_file(tmp_path: Path) -> None:
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"payload")
+
+    dest = tmp_path / "file.tif"
+    ok = pf._download_to_cache(
+        "https://example.org/x.tif",
+        dest,
+        timeout_s=600.0,
+        transport=httpx.MockTransport(handler),
+    )
+    assert ok is True
+    assert dest.read_bytes() == b"payload"
+    # File is atomically renamed from .part; the .part temp must not linger.
+    assert not list(dest.parent.glob("*.part*"))
+
+
+@pytest.mark.unit
+def test_download_to_cache_404_allow_missing_returns_false(tmp_path: Path) -> None:
+    """The sparse GHSL tile grid 404s on ocean tiles; allow_missing swallows it."""
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404)
+
+    dest = tmp_path / "ocean.tif"
+    result = pf._download_to_cache(
+        "https://example.org/ocean_tile.zip",
+        dest,
+        timeout_s=600.0,
+        allow_missing=True,
+        transport=httpx.MockTransport(handler),
+    )
+    assert result is False
+    assert not dest.exists()
+
+
+@pytest.mark.unit
+def test_download_to_cache_follows_redirects(tmp_path: Path) -> None:
+    """WorldPop / GHSL 30x-redirect to the actual file — follow_redirects must
+    be on the Client."""
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/start":
+            return httpx.Response(
+                302, headers={"Location": "https://example.org/final.tif"}
+            )
+        return httpx.Response(200, content=b"redirected-payload")
+
+    dest = tmp_path / "file.tif"
+    ok = pf._download_to_cache(
+        "https://example.org/start",
+        dest,
+        timeout_s=600.0,
+        transport=httpx.MockTransport(handler),
+    )
+    assert ok is True
+    assert dest.read_bytes() == b"redirected-payload"
+
+
+@pytest.mark.unit
+def test_download_to_cache_default_transport_retries_connect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The production default transport retries connection failures
+    (``HTTPTransport(retries=3)``) and the Client gets the split connect/read
+    timeout (a scalar would make a dead host take the full 600 s to fail)."""
+    import httpx
+
+    captured: dict[str, object] = {}
+    real_client_init = httpx.Client.__init__
+
+    def spy_init(self: httpx.Client, **kwargs: object) -> None:  # noqa: ANN001
+        captured["timeout"] = kwargs.get("timeout")
+        captured["follow_redirects"] = kwargs.get("follow_redirects")
+        real_client_init(self, **kwargs)
+
+    def fake_http_transport(**kwargs: object) -> httpx.MockTransport:
+        captured["retries"] = kwargs.get("retries")
+        return httpx.MockTransport(lambda req: httpx.Response(200, content=b"x"))
+
+    monkeypatch.setattr(httpx, "HTTPTransport", fake_http_transport)
+    monkeypatch.setattr(httpx.Client, "__init__", spy_init)
+
+    dest = tmp_path / "file.tif"
+    assert pf._download_to_cache("https://example.org/x.tif", dest, timeout_s=600.0)
+    assert dest.read_bytes() == b"x"
+    assert captured["retries"] == 3
+    assert captured["follow_redirects"] is True
+    timeout = captured["timeout"]
+    assert isinstance(timeout, httpx.Timeout)
+    assert timeout.connect == 30.0
+    assert timeout.read == 600.0
 
 
 @pytest.mark.unit
@@ -294,6 +505,7 @@ def test_resolve_runtime_params_fetches_and_injects(
     feat = SimpleNamespace(
         source_record_ref=REGION_SOURCE_RECORD_REF,
         geometry_wkb_hex=shapely.wkb.dumps(poly).hex(),
+        attributes_json={"country_code": "ES"},
     )
     region_result = SimpleNamespace(batch=SimpleNamespace(features=[feat]))
 
@@ -301,7 +513,6 @@ def test_resolve_runtime_params_fetches_and_injects(
         "feature_type_id": "x",
         "fetch": {"provider": "worldpop", "year": 2024, "variant": "constrained"},
         "fetch_cache_dir": str(tmp_path),
-        "fetch_country_alpha2": "ES",
     }
     out = RasterGridLoader.resolve_runtime_params(params, {"region": region_result})
     assert out["source_path"] == str(clip)
@@ -309,6 +520,49 @@ def test_resolve_runtime_params_fetches_and_injects(
     assert seen["provider"] == "worldpop" and seen["alpha2"] == "ES"
     # AOI bbox derived from the unbuffered region polygon.
     assert tuple(round(c, 2) for c in seen["bbox"]) == _AOI  # type: ignore[union-attr]
+
+
+@pytest.mark.unit
+def test_resolve_runtime_params_prefers_explicit_worldpop_country(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shapely.geometry
+    import shapely.wkb
+
+    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
+    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+
+    clip = tmp_path / "clip.tif"
+    clip.write_bytes(b"fake-geotiff")
+    seen: dict[str, object] = {}
+
+    def fake_fetch(
+        spec: PopulationFetchSpec,
+        bbox: tuple[float, float, float, float],
+        alpha2: str | None,
+        cache_dir: Path,
+    ) -> Path:
+        seen["alpha2"] = alpha2
+        return clip
+
+    monkeypatch.setattr(pf, "fetch_population_raster", fake_fetch)
+
+    poly = shapely.geometry.box(*_AOI)
+    feat = SimpleNamespace(
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+        geometry_wkb_hex=shapely.wkb.dumps(poly).hex(),
+        attributes_json={"country_code": "IT"},
+    )
+    region_result = SimpleNamespace(batch=SimpleNamespace(features=[feat]))
+    params = {
+        "feature_type_id": "x",
+        "fetch": {"provider": "worldpop", "year": 2024, "variant": "constrained"},
+        "fetch_cache_dir": str(tmp_path),
+        "fetch_country_alpha2": "ES",
+    }
+
+    RasterGridLoader.resolve_runtime_params(params, {"region": region_result})
+    assert seen["alpha2"] == "ES"
 
 
 @pytest.mark.unit

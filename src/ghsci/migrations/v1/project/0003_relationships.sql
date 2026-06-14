@@ -1,10 +1,16 @@
--- Per-project DB schema — typed feature relationships + closure.
+-- Per-project DB schema — typed feature relationships.
 --
--- Per docs/architecture/06_CANONICAL_DATA_MODEL.md
--- "curated.feature_relationship" + "curated.feature_relationship_closure".
+-- Per docs/architecture/06_CANONICAL_DATA_MODEL.md "curated.feature_relationship".
 --
--- Three v1 kinds: spatial_containment (transitive, closure maintained),
--- network_proximity, euclidean_proximity.
+-- Three v1 kinds: spatial_containment (transitive — descendants/ancestors
+-- recomputed on read), network_proximity, euclidean_proximity.
+--
+-- There is no materialized transitive-closure table: it had zero production
+-- readers and its parallel memory/duckdb maintenance was the riskiest code in
+-- the storage layer. Transitive descendants/ancestors are recomputed on read
+-- (recursive CTE in the duckdb adapter / shared BFS in memory + scenarios) —
+-- containment hierarchies are depth <= 2 at single-city scale, so a read-time
+-- walk is sub-millisecond. See docs/ARCH_REMEDIATION_PLAN_2026-06-14.md P1-03'.
 --
 -- Per-kind partial-unique invariants (per the architecture's
 -- "Rules per kind" table) are **enforced at the repository layer** —
@@ -25,7 +31,7 @@
 -- caller is responsible for verifying — same pattern as
 -- indicator_result.feature_id (see migration 0006).
 CREATE TABLE IF NOT EXISTS curated.feature_relationship (
-    id                            UUID     PRIMARY KEY,
+    id                            UUID     NOT NULL,
     parent_feature_id             UUID     NOT NULL,
     child_feature_id              UUID     NOT NULL,
     relationship_kind             TEXT     NOT NULL,
@@ -59,54 +65,7 @@ CREATE TABLE IF NOT EXISTS curated.feature_relationship (
     CHECK (NOT is_removal OR scenario_id IS NOT NULL)
 );
 
-CREATE INDEX IF NOT EXISTS ix_relationship_parent
-    ON curated.feature_relationship
-    (parent_feature_id, relationship_kind, is_current);
-CREATE INDEX IF NOT EXISTS ix_relationship_child
-    ON curated.feature_relationship
-    (child_feature_id, relationship_kind, is_current);
-CREATE INDEX IF NOT EXISTS ix_relationship_kind_current
-    ON curated.feature_relationship (relationship_kind, is_current, scenario_id);
--- Distance filter — required for list_proximate's index-supported reads.
-CREATE INDEX IF NOT EXISTS ix_relationship_distance
-    ON curated.feature_relationship
-    (relationship_kind, relationship_metric, distance_m)
-    -- WHERE clause omitted: DuckDB v1.5 lacks partial-index support.
-    ;
-
--- ---- curated.feature_relationship_closure -------------------------
--- Pre-materialized transitive closure for containment-style kinds
--- (currently spatial_containment). Joe-Celko closure-table pattern.
--- Maintained by FeatureRelationshipRepository.bulk_upsert_current_-
--- relationships in the same transaction as the underlying base-row
--- write; application code never inserts directly.
--- ancestor_feature_id / descendant_feature_id reference
--- curated.feature.id; the SQL FK is omitted for the same DuckDB v1.x
--- UPDATE-on-FK-referenced-parent reason as feature_relationship
--- above. The closure table is only ever populated by
--- FeatureRelationshipRepository's closure-maintenance algorithm; no
--- other write path inserts here.
-CREATE TABLE IF NOT EXISTS curated.feature_relationship_closure (
-    id                       UUID     PRIMARY KEY,
-    ancestor_feature_id      UUID     NOT NULL,
-    descendant_feature_id    UUID     NOT NULL,
-    relationship_kind        TEXT     NOT NULL,
-    depth                    INTEGER  NOT NULL,
-    path_json                JSON     NOT NULL,
-    scenario_id              UUID,
-    is_removal               BOOLEAN  NOT NULL DEFAULT false,
-    valid_from               TIMESTAMP NOT NULL,
-    valid_to                 TIMESTAMP,
-    is_current               BOOLEAN  NOT NULL,
-    created_at               TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CHECK (relationship_kind IN ('spatial_containment')),
-    CHECK (depth >= 1),
-    CHECK (NOT is_removal OR scenario_id IS NOT NULL)
-);
-
-CREATE INDEX IF NOT EXISTS ix_closure_ancestor
-    ON curated.feature_relationship_closure
-    (ancestor_feature_id, relationship_kind, is_current);
-CREATE INDEX IF NOT EXISTS ix_closure_descendant
-    ON curated.feature_relationship_closure
-    (descendant_feature_id, relationship_kind, is_current);
+-- NOTE: no ART secondary indexes on this retire-then-insert table. DuckDB 1.5.2
+-- fatal-aborts during ART index maintenance when current rows are retired on
+-- re-apply (same reason as curated.feature/observation). Relationship reads use
+-- filtered columnar scans at single-city scale.

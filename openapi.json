@@ -31,91 +31,13 @@
         }
       }
     },
-    "/api/v1/projects/{project_id}": {
-      "post": {
-        "tags": [
-          "projects"
-        ],
-        "summary": "Save Intent",
-        "operationId": "save_intent_api_v1_projects__project_id__post",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProjectSummary"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "projects"
-        ],
-        "summary": "Delete Project",
-        "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible.**\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a run is\nin flight. The backend orchestrates the cross-tier + filesystem cleanup.",
-        "operationId": "delete_project_api_v1_projects__project_id__delete",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/projects/{project_id}/draft": {
       "put": {
         "tags": [
           "projects"
         ],
         "summary": "Save Draft",
-        "description": "Persist the project's work-in-progress draft config.\n\nUnlike ``POST /{project_id}`` (save_intent \u2014 a complete, validated\n``ProjectConfig``), this accepts a **partial** config object and\nstores it verbatim. Only ``name``/``codename`` are required (for\nthe ``projects`` identity row); every other section is optional.\nCompleteness is validated only at apply.",
+        "description": "Persist the project's work-in-progress draft config.\n\nUnlike apply (a complete, validated ``ProjectConfig``), this accepts\na **partial** config object and stores it verbatim. Only ``name`` /\n``codename`` are required (for the ``projects`` identity row); every\nother section is optional. Completeness is validated only at apply.",
         "operationId": "save_draft_api_v1_projects__project_id__draft_put",
         "parameters": [
           {
@@ -129,6 +51,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftBody"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -157,7 +89,7 @@
           "projects"
         ],
         "summary": "Get Draft",
-        "description": "The project's current draft config, or 404 when there is no\ndraft yet (the web store treats 404 as \"hydrate from defaults\").\n\nYAML rendering is served by the stateless ``POST /api/v1/config/annotate``\n(which renders the *current* client config, not the persisted draft).",
+        "description": "The project's current draft config. 404s distinguish an unknown\nproject (``not_found``) from a project that has no draft yet\n(``no_draft``); the web store hydrates from defaults on either.\n\nYAML rendering is served by the stateless ``POST /api/v1/config/annotate``\n(which renders the *current* client config, not the persisted draft).",
         "operationId": "get_draft_api_v1_projects__project_id__draft_get",
         "parameters": [
           {
@@ -197,6 +129,43 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}": {
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Delete Project",
+        "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible.**\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a run is\nin flight. The backend orchestrates the cross-tier + filesystem cleanup.",
+        "operationId": "delete_project_api_v1_projects__project_id__delete",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/apply": {
       "post": {
         "tags": [
@@ -213,6 +182,16 @@
               "type": "string",
               "format": "uuid",
               "title": "Project Id"
+            }
+          },
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Refresh"
             }
           }
         ],
@@ -893,6 +872,26 @@
         }
       }
     },
+    "/api/v1/config/example": {
+      "get": {
+        "tags": [
+          "config"
+        ],
+        "summary": "Example Config",
+        "description": "The canonical bundled Las Palmas example config \u2014 the single source of\ntruth the web \"Open example\" flow seeds its draft from. A real,\ncurrent-schema ``ProjectConfig`` by construction (``extra=\"forbid\"``), so it\ncan never drift from the model the way the former duplicated TS factory did.\nETag-cached like ``/schema``.",
+        "operationId": "example_config_api_v1_config_example_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/uploads/profiles": {
       "get": {
         "tags": [
@@ -956,6 +955,159 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UploadResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/indicators": {
+      "get": {
+        "tags": [
+          "indicators"
+        ],
+        "summary": "List Indicators",
+        "description": "The project's indicator catalog joined with computed status.\n\n``computed`` reflects whether a current succeeded result_set exists for\nthe slug under the last successful ingest's travel mode. 409\n``pipeline_running`` while any run holds the project DB.",
+        "operationId": "list_indicators_api_v1_projects__project_id__indicators_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndicatorListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/indicators/run": {
+      "post": {
+        "tags": [
+          "indicators"
+        ],
+        "summary": "Run Indicators",
+        "description": "Launch an ``indicator_only`` run against the last successful ingest.\n\n- 409 ``ingest_required`` when nothing has been ingested yet.\n- 202 idempotent replay when the same indicator run is already in flight.\n- 409 ``in_flight_config_conflict`` when any *other* run is in flight.\n- 422 ``no_schedulable_indicators`` when the ingested state satisfies no\n  registered indicator's inputs (no run row is opened).",
+        "operationId": "run_indicators_api_v1_projects__project_id__indicators_run_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/assets": {
+      "get": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "List Assets",
+        "description": "The project's file-asset inventory, newest-first; ``zone`` filters to\none medallion zone. 409 ``pipeline_running`` while a run holds the\nproject DB.",
+        "operationId": "list_assets_api_v1_projects__project_id__assets_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "zone",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "raw",
+                    "standardized",
+                    "curated",
+                    "serving",
+                    "report"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Zone"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetListResponse"
                 }
               }
             }
@@ -1214,6 +1366,167 @@
   },
   "components": {
     "schemas": {
+      "AssetItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "zone": {
+            "type": "string",
+            "enum": [
+              "raw",
+              "standardized",
+              "curated",
+              "serving",
+              "report"
+            ],
+            "title": "Zone"
+          },
+          "file_name": {
+            "type": "string",
+            "title": "File Name"
+          },
+          "storage_uri": {
+            "type": "string",
+            "title": "Storage Uri"
+          },
+          "format": {
+            "type": "string",
+            "title": "Format"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "retrieved_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Retrieved At"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License"
+          },
+          "attribution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribution"
+          },
+          "source_slot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Slot"
+          },
+          "ingestion_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ingestion Run Id"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metadata",
+            "default": {}
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "zone",
+          "file_name",
+          "storage_uri",
+          "format",
+          "retrieved_at"
+        ],
+        "title": "AssetItem",
+        "description": "One file asset + its source's citation block."
+      },
+      "AssetListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssetItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "AssetListResponse"
+      },
       "Body_upload_api_v1_uploads_post": {
         "properties": {
           "file": {
@@ -1252,6 +1565,39 @@
         ],
         "title": "CancelResponse",
         "description": "``POST /runs/{id}/cancel`` 202 body."
+      },
+      "ChoroplethMeta": {
+        "properties": {
+          "attribute": {
+            "type": "string",
+            "title": "Attribute"
+          },
+          "breaks": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Breaks"
+          },
+          "min": {
+            "type": "number",
+            "title": "Min"
+          },
+          "max": {
+            "type": "number",
+            "title": "Max"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "attribute",
+          "breaks",
+          "min",
+          "max"
+        ],
+        "title": "ChoroplethMeta",
+        "description": "Graduated-colour scale for a choropleth layer, computed server-side once so\nevery tile + the legend share the SAME class breaks (per-tile MVT can't derive\nglobal quantiles). The frontend maps ``breaks`` \u2192 ramp colours.\n\n``breaks`` are the interior quantile boundaries (``len == classes - 1``,\nstrictly increasing); ``min``/``max`` bound the legend. Colours are a frontend\nconcern (the ramp lives there), so they're intentionally not carried here."
       },
       "CurrentRegionResponse": {
         "properties": {
@@ -1319,6 +1665,18 @@
             ],
             "title": "Geometry Geojson"
           },
+          "buffer_geojson": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buffer Geojson"
+          },
           "preview_hash": {
             "anyOf": [
               {
@@ -1374,6 +1732,28 @@
         ],
         "title": "CurrentRegionResponse"
       },
+      "DraftBody": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name"
+          },
+          "codename": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Codename"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "name",
+          "codename"
+        ],
+        "title": "DraftBody",
+        "description": "Permissive validation for ``PUT \u2026/draft``. The draft is a\nwork-in-progress, possibly-incomplete config (see\n``04_CONFIGURATION_MANAGEMENT.md`` \"Draft vs snapshot\"), so the\nonly hard requirement is the identity needed for the ``projects``\nrow; every other section is optional and passes through via\n``extra=\"allow\"``. Full ``ProjectConfig`` validation is deferred\nto apply."
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1386,6 +1766,163 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "IndicatorListItem": {
+        "properties": {
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "result_grain": {
+            "type": "string",
+            "title": "Result Grain"
+          },
+          "computation_kind": {
+            "type": "string",
+            "title": "Computation Kind"
+          },
+          "value_type": {
+            "type": "string",
+            "title": "Value Type"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "parameters_schema": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Parameters Schema",
+            "default": {}
+          },
+          "is_legacy": {
+            "type": "boolean",
+            "title": "Is Legacy",
+            "default": false
+          },
+          "variant_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Slug"
+          },
+          "computed": {
+            "type": "boolean",
+            "title": "Computed"
+          },
+          "result_set_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Set Id"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "network_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network Mode"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "slug",
+          "name",
+          "result_grain",
+          "computation_kind",
+          "value_type",
+          "computed"
+        ],
+        "title": "IndicatorListItem",
+        "description": "One catalog indicator + its computed status for this project.\n\nCarries the indicator's ``parameters_schema`` (JSON Schema from its Pydantic\nparameter model) and modern\u2194``__legacy`` pairing so the web UI can render a\nper-indicator config form and a variant toggle. The current per-project\noverride/disabled *values* are NOT here \u2014 the UI reads those from its own\nproject draft (``config.indicators``)."
+      },
+      "IndicatorListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IndicatorListItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "ingested": {
+            "type": "boolean",
+            "title": "Ingested"
+          },
+          "network_mode": {
+            "type": "string",
+            "title": "Network Mode"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "ingested",
+          "network_mode"
+        ],
+        "title": "IndicatorListResponse"
       },
       "LastRun": {
         "properties": {
@@ -1467,6 +2004,16 @@
           "scenario_aware": {
             "type": "boolean",
             "title": "Scenario Aware"
+          },
+          "choropleth": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChoroplethMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "geojson_url": {
             "anyOf": [
@@ -1771,6 +2318,18 @@
             ],
             "title": "Geometry Geojson"
           },
+          "buffer_geojson": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buffer Geojson"
+          },
           "preview_hash": {
             "anyOf": [
               {
@@ -1857,7 +2416,7 @@
           "created_at"
         ],
         "title": "ProjectSummary",
-        "description": "A project's identity row: both the ``GET /api/v1/projects`` list item\n(web selector) and the ``save_intent`` / ``save_draft`` response \u2014 the same\nfour identity fields."
+        "description": "A project's identity row: both the ``GET /api/v1/projects`` list item\n(web selector) and the ``save_draft`` response \u2014 the same four identity\nfields."
       },
       "RegionSummary": {
         "properties": {
@@ -1924,6 +2483,18 @@
               }
             ],
             "title": "Geometry Geojson"
+          },
+          "buffer_geojson": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buffer Geojson"
           },
           "preview_hash": {
             "anyOf": [

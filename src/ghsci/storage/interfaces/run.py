@@ -125,17 +125,21 @@ class RunRepository(Protocol):
         ...
 
     def list_for_project(
-        self, project_id: ProjectId, *, limit: int = 50
+        self, project_id: ProjectId, *, limit: int = 50, kind: RunKind | None = None
     ) -> list[RunRow]:
-        """Newest-first."""
+        """Newest-first. ``kind`` filters to one run kind (``None`` = all)."""
         ...
 
-    def latest_succeeded(self, project_id: ProjectId) -> RunRow | None:
+    def latest_succeeded(
+        self, project_id: ProjectId, *, kind: RunKind | None = None
+    ) -> RunRow | None:
         """The newest run that produced data — status ``succeeded`` or
         ``partial_success`` (a partial still writes region/grid before a
         later failure). ``None`` when the project has no such run. Its
         ``config_snapshot_id`` identifies the config that built the live
-        data, which the Explore manifest uses to decide freshness."""
+        data, which the Explore manifest uses to decide freshness.
+        ``kind`` filters to one run kind (``kind="apply"`` = the newest
+        successful **ingest**, ignoring indicator/report runs)."""
         ...
 
     def reconcile_orphaned(self) -> int:

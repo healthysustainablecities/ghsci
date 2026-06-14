@@ -8,8 +8,8 @@ The architecture should be adopted gradually. The goal is a controlled transitio
 flowchart TD
     docs["1. Approve architecture docs"] --> config["2. Define config model + snapshots"]
     config --> ports["3. Define storage ports"]
-    ports --> schema["4. Add DuckDB project DB migrations<br/>(idempotency, current-row uniqueness, freshness, quarantine,<br/>relationships + closure, scenarios + deltas)"]
-    schema --> repos["5. Add DuckDB repository adapters<br/>(incl. ScenarioRepository, closure-aware reads)"]
+    ports --> schema["4. Add DuckDB project DB migrations<br/>(idempotency, current-row uniqueness, freshness, quarantine,<br/>relationships, scenarios + deltas)"]
+    schema --> repos["5. Add DuckDB repository adapters<br/>(incl. ScenarioRepository, recompute-on-read transitive reads)"]
     repos --> pop["6. Implement population vertical slice"]
     pop --> api["7. Add canonical API reads<br/>(incl. scenario apply + comparison endpoints)"]
     api --> migrate["8. Migrate indicators one by one"]
@@ -75,7 +75,7 @@ The repository adapters in Phase 5 need to know the concurrency, uniqueness, and
 - **Ingestion idempotency.** `catalog.ingestion_run.idempotency_key` + `source_content_sha256`, with the partial uniqueness guard on `(idempotency_key)` for `status IN ('running', 'succeeded')`. See `06_CANONICAL_DATA_MODEL.md`, "Ingestion idempotency".
 - **Current-row uniqueness.** Partial unique constraints (or repository-enforced invariants) on `curated.feature`, `curated.observation`, and `curated.feature_relationship` so only one `is_current = true` row exists per identity tuple. See `06_CANONICAL_DATA_MODEL.md`, "Current-row uniqueness" under each table.
 - **Feature relationships.** `curated.feature_relationship` table with `parent_feature_id`, `child_feature_id`, `relationship_kind` (v1: `spatial_containment`, `network_proximity`, `euclidean_proximity`), `relationship_metric`, `distance_m`, temporal columns, and active `scenario_id`. The advisory `parent_type_slug` field on `curated.feature_type`. See `06_CANONICAL_DATA_MODEL.md`, "`curated.feature_relationship`".
-- **Closure table.** `curated.feature_relationship_closure` for transitive containment-style relationships; maintained automatically by the repository on every relationship upsert. Powers multi-level `grouped_by` reads (`grouped_by="region"` from sample_point inputs walks the closure rather than recursing).
+- **Transitive containment reads.** Multi-level `grouped_by` reads (`grouped_by="region"` from sample_point inputs) recompute transitive descendants/ancestors on read by walking the base `feature_relationship` edges (recursive CTE in duckdb / shared BFS in memory). No materialized closure table — depth ≤ 2 at single-city scale (see `06_CANONICAL_DATA_MODEL.md` "Transitive containment reads").
 - **Scenario tables.** `catalog.scenario` and `curated.scenario_delta`. v1 implements scenario behavior; the tables are not reserved-only.
 - **Source freshness columns.** `catalog.data_source.expected_update_frequency` and `last_known_upstream_version`.
 - **Quarantine table.** `catalog.ingestion_quarantine` for record-level validation failures (see `06_CANONICAL_DATA_MODEL.md`).
@@ -160,7 +160,7 @@ Several feature types the indicators depend on are not directly fetched from ext
 |---|---|---|
 | `network` (sentinel; nodes/edges GeoParquet) | `NetworkLoader` (`network`) | `region` + `osm` |
 | `poi` | `PoiLoader` (`poi`) | `region` + `osm` (with destination-taxonomy overlay) |
-| `open_space` | `OpenSpaceLoader` (`open_space`) | `region` + `osm` (with open-space cascade overlay) |
+| `open_space` | `OpenSpaceLoader` (`open_space`) | `region` + `osm` (fixed legacy open-space definition) |
 | `grid_cell` | `RasterGridLoader` (`raster_grid`); `GridLoader` (`grid_cells`) | `region` |
 | `sample_point` | `SamplePointLoader` (`sample_points`) | `region` + `network` + `raster_grid` |
 | `pt_stop` (with headway observations) | `GtfsLoader` (`gtfs`) | `region` |

@@ -41,11 +41,18 @@ def _snapshot(backend: MemoryBackend, pid: ProjectId, cfg: Any) -> Any:
     )
 
 
-def _run(backend: MemoryBackend, pid: ProjectId, snap_id: Any, status: str) -> Any:
+def _run(
+    backend: MemoryBackend,
+    pid: ProjectId,
+    snap_id: Any,
+    status: str,
+    *,
+    kind: str = "apply",
+) -> Any:
     row = backend.run.open_run(
         project_id=pid,
         config_snapshot_id=snap_id,
-        kind="apply",
+        kind=kind,
         intent_json={},
         scenario_id=None,
         created_by="t",
@@ -135,6 +142,45 @@ def test_building_while_apply_in_flight() -> None:
     assert body["data_state"] == "building"
     assert body["pipeline_running"] is True
     assert body["last_run"]["status"] in ("pending", "running")
+
+
+@pytest.mark.e2e
+def test_failed_indicator_run_leaves_data_state_fresh() -> None:
+    """``data_state`` reflects INGEST freshness only: a newer FAILED
+    ``indicator_only`` run must not flip the Explore map to "failed" (the
+    ingested layers are intact) nor shadow the build's config hash."""
+    client, backend = _client_backend()
+    pid = ProjectId(uuid4())
+    cfg = make_project_config()
+    _save_full_draft(backend, pid, cfg)
+    snap = _snapshot(backend, pid, cfg)
+    _run(backend, pid, snap.id, "succeeded")
+    _run(backend, pid, snap.id, "failed", kind="indicator_only")
+    body = _manifest(client, pid)
+    assert body["data_state"] == "fresh"
+    assert body["version"] == snap.config_hash
+    assert body["last_run"]["status"] == "succeeded"
+
+
+@pytest.mark.e2e
+def test_succeeded_indicator_run_does_not_mask_stale_ingest() -> None:
+    """A succeeded ``indicator_only`` run after a draft edit must not make a
+    stale build look fresh — only an apply (ingest) run rebuilds layers."""
+    client, backend = _client_backend()
+    pid = ProjectId(uuid4())
+    cfg = make_project_config()
+    _save_full_draft(backend, pid, cfg)
+    snap = _snapshot(backend, pid, cfg)
+    _run(backend, pid, snap.id, "succeeded")
+    # Edit the draft → stale; a fresh snapshot of the NEW config used only
+    # by an indicator run must not count as "built".
+    cfg2 = cfg.model_copy(update={"name": f"{cfg.name} v2"})
+    _save_full_draft(backend, pid, cfg2)
+    snap2 = _snapshot(backend, pid, cfg2)
+    _run(backend, pid, snap2.id, "succeeded", kind="indicator_only")
+    body = _manifest(client, pid)
+    assert body["data_state"] == "stale"
+    assert body["version"] == snap.config_hash
 
 
 @pytest.mark.e2e

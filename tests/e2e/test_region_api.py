@@ -124,9 +124,9 @@ def _seed_current_region(backend: MemoryBackend, project_id: ProjectId) -> None:
 @pytest.mark.parametrize(
     "region",
     [
-        {"kind": "bounds", "bbox": [0.0, 0.0, 1.0, 1.0]},
-        {"kind": "wkt", "wkt": "POLYGON((0 0,1 0,1 1,0 1,0 0))"},
-        {"kind": "geojson", "geojson": _polygon_geojson()},
+        {"kind": "bounds", "bbox": [0.0, 0.0, 1.0, 1.0], "buffer_m": 0.0},
+        {"kind": "wkt", "wkt": "POLYGON((0 0,1 0,1 1,0 1,0 0))", "buffer_m": 0.0},
+        {"kind": "geojson", "geojson": _polygon_geojson(), "buffer_m": 0.0},
     ],
 )
 def test_region_preview_inline_success(
@@ -147,14 +147,17 @@ def test_region_preview_inline_success(
 
 @pytest.mark.e2e
 def test_region_preview_buffer_enlarges_footprint(client: TestClient) -> None:
-    """``region_buffer_m`` previews the buffered acquisition footprint: a larger
+    """``region.buffer_m`` previews the buffered acquisition footprint: a larger
     area and a wider bbox than the unbuffered region, and it perturbs the
     preview hash (so a buffer change busts a cached preview)."""
-    region = {"kind": "bounds", "bbox": [-15.5, 28.0, -15.3, 28.2]}
-    base = client.post("/api/v1/regions/preview", json={"region": region})
+    bbox = [-15.5, 28.0, -15.3, 28.2]
+    base = client.post(
+        "/api/v1/regions/preview",
+        json={"region": {"kind": "bounds", "bbox": bbox, "buffer_m": 0.0}},
+    )
     buffered = client.post(
         "/api/v1/regions/preview",
-        json={"region": region, "region_buffer_m": 1600.0},
+        json={"region": {"kind": "bounds", "bbox": bbox, "buffer_m": 1600.0}},
     )
 
     assert base.status_code == 200, base.text
@@ -250,13 +253,14 @@ def test_region_preview_file_source_crs_and_default_source_crs(
                 "kind": "file",
                 "path": str(path),
                 "source_crs": "EPSG:4326",
+                "buffer_m": 0.0,
             }
         },
     )
     via_default = client.post(
         "/api/v1/regions/preview",
         json={
-            "region": {"kind": "file", "path": str(path)},
+            "region": {"kind": "file", "path": str(path), "buffer_m": 0.0},
             "default_source_crs": {"id": "EPSG:4326"},
         },
     )
@@ -281,6 +285,7 @@ def test_region_preview_embedded_file_crs_overrides_source_crs(
                 "kind": "file",
                 "path": str(path),
                 "source_crs": "EPSG:3857",
+                "buffer_m": 0.0,
             }
         },
     )

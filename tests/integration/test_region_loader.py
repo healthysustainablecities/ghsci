@@ -95,6 +95,11 @@ def test_region_loader_writes_one_feature(
                 "kind": "bounds",
                 "bounds": {"bbox": [0.0, 0.0, 1.0, 1.0]},
                 "feature_type_id": str(ftype.id),
+                # buffer off → a single (analysis) region. This suite tests the
+                # analysis-region round-trip; the buffered acquisition region
+                # RegionLoader emits when buffer_m > 0 is covered by the unit
+                # tests (test_region_loader_unit.py / test_roi.py).
+                "buffer_m": 0.0,
             }
         },
     )
@@ -148,6 +153,8 @@ def test_region_loader_place_mode_end_to_end(
             "kind": "place",
             "place": {"query": "Las Palmas de Gran Canaria", "country_code": "ES"},
             "feature_type_id": str(ftype.id),
+            # buffer off → a single (analysis) region (see writes_one_feature).
+            "buffer_m": 0.0,
         }
     }
     results = runner.run(
@@ -198,6 +205,8 @@ def test_region_loader_reapply_creates_new_current_row(
             "region": {
                 "bounds": {"bbox": [0.0, 0.0, 1.0, 1.0]},
                 "feature_type_id": str(ftype.id),
+                # buffer off → a single (analysis) region (see writes_one_feature).
+                "buffer_m": 0.0,
             }
         },
     )
@@ -208,6 +217,7 @@ def test_region_loader_reapply_creates_new_current_row(
             "region": {
                 "bounds": {"bbox": [5.0, 5.0, 6.0, 6.0]},
                 "feature_type_id": str(ftype.id),
+                "buffer_m": 0.0,
             }
         },
     )

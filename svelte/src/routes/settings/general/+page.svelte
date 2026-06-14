@@ -84,42 +84,21 @@
 			</div>
 		</div>
 
-		<!-- Temporal and Spatial Context Card -->
+		<!-- Analysis Year Card -->
 		<div class="bg-card text-card-foreground rounded-xl border shadow-sm p-6 space-y-6">
-			<h3 class="text-md font-bold tracking-tight border-b pb-2">Analysis Scope</h3>
-			<div class="grid grid-cols-2 gap-4">
-				<!-- Target Year -->
-				<div class="space-y-2">
-					<Label for="project-year" class="text-sm font-semibold tracking-wide">Target Year</Label>
-					<Input
-						id="project-year"
-						type="number"
-						bind:value={projectStore.config.target_year}
-						placeholder="2026"
-						class="transition-all duration-200 focus-visible:ring-2 focus-visible:ring-primary"
-					/>
-					<p class="text-[11px] text-muted-foreground">
-						The year that calculations and population estimates will anchor on.
-					</p>
-				</div>
-
-				<!-- Country Code -->
-				<div class="space-y-2">
-					<Label for="project-country" class="text-sm font-semibold tracking-wide"
-						>Country Code</Label
-					>
-					<Input
-						id="project-country"
-						type="text"
-						bind:value={projectStore.config.country.code}
-						placeholder="ES"
-						maxlength={2}
-						class="uppercase font-mono transition-all duration-200 focus-visible:ring-2 focus-visible:ring-primary"
-					/>
-					<p class="text-[11px] text-muted-foreground">
-						ISO 3166-1 alpha-2 code representing the country (e.g. ES, US, AU).
-					</p>
-				</div>
+			<h3 class="text-md font-bold tracking-tight border-b pb-2">Analysis Year</h3>
+			<div class="space-y-2">
+				<Label for="project-year" class="text-sm font-semibold tracking-wide">Target Year</Label>
+				<Input
+					id="project-year"
+					type="number"
+					bind:value={projectStore.config.target_year}
+					placeholder="2026"
+					class="transition-all duration-200 focus-visible:ring-2 focus-visible:ring-primary"
+				/>
+				<p class="text-[11px] text-muted-foreground">
+					The year that calculations and population estimates will anchor on.
+				</p>
 			</div>
 		</div>
 	</div>

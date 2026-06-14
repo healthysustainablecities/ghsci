@@ -59,6 +59,36 @@ def test_topological_order_input_order_independent() -> None:
 
 
 @pytest.mark.unit
+def test_topological_order_diamond() -> None:
+    """A -> {B, C} -> D. B and C unlock together; the lexicographically-
+    smallest-ready tie-break orders them deterministically (B before C),
+    independent of input order."""
+    a = _derived("a", [])
+    b = _derived("b", ["a"])
+    c = _derived("c", ["a"])
+    d = _derived("d", ["b", "c"])
+    ordered = topological_order([d, c, b, a])  # scrambled input
+    roles = [cls.__loader_spec__.integration_role for cls in ordered]
+    assert roles == ["a", "b", "c", "d"]
+
+
+@pytest.mark.unit
+def test_topological_order_reorders_newly_ready_lexicographically() -> None:
+    """Multi-level: processing ``a_root`` unlocks ``m_mid`` (m < z), which must
+    come BEFORE the already-ready ``z_root`` — the smallest-ready role is
+    re-evaluated every step (NOT fixed insertion order). This is the case
+    where a naive ``graphlib.static_order`` would diverge from the
+    deterministic lexicographic chain order the resolver depends on."""
+    a_root = _derived("a_root", [])
+    z_root = _derived("z_root", [])
+    m_mid = _derived("m_mid", ["a_root"])
+    sink = _derived("sink", ["m_mid", "z_root"])
+    ordered = topological_order([sink, z_root, m_mid, a_root])
+    roles = [cls.__loader_spec__.integration_role for cls in ordered]
+    assert roles == ["a_root", "m_mid", "z_root", "sink"]
+
+
+@pytest.mark.unit
 def test_topological_order_resolves_upstream_via_registry() -> None:
     """If a loader's upstream isn't in the input set, the registry
     pulls it in transitively."""
@@ -172,96 +202,12 @@ def test_topological_order_isolated_registry() -> None:
     ]
 
 
-def _derived_with_optional(role: str, required: list[str], optional: list[str]) -> type:
-    @source_loader(
-        provider="derived",
-        integration_role=role,
-        upstream_loaders=required,
-        optional_upstream_loaders=optional,
-        transformation_steps=["derive"],
-        standardized_contract="vector_v1",
-    )
-    class _L:
-        pass
-
-    _L.__name__ = f"L_{role}"
-    return _L
-
-
 @pytest.mark.unit
-def test_optional_upstream_silently_skipped_when_not_registered() -> None:
-    """An optional upstream with no registered producer is dropped
-    from the closure — no error raised. Mirrors the v2 'project
-    without GTFS' case for AccessibilityLoader."""
-    region = _derived("region", [])
-    consumer = _derived_with_optional("acc", ["region"], ["gtfs"])
-    reg = LoaderRegistry()
-    reg.register(region)
-    reg.register(consumer)
-    ordered = topological_order([consumer], registry=reg)
-    roles = [c.__loader_spec__.integration_role for c in ordered]
-    assert roles == ["region", "acc"]
-    assert "gtfs" not in roles
-
-
-@pytest.mark.unit
-def test_optional_upstream_skipped_without_registry() -> None:
-    """The reg=None path also tolerates absent optional upstreams.
-    Without this, registry-less callers (unit tests, ad-hoc planners)
-    couldn't construct chains that declare optional upstream roles."""
-    consumer = _derived_with_optional("acc", [], ["gtfs"])
-    ordered = topological_order([consumer])
-    assert [c.__loader_spec__.integration_role for c in ordered] == ["acc"]
-
-
-@pytest.mark.unit
-def test_optional_upstream_not_pulled_from_registry_when_absent_from_input() -> None:
-    """An optional upstream is NEVER auto-pulled from the registry, even
-    when a producer IS registered. "Optional" means the caller decides
-    whether to include it — registry presence must not force it in.
-
-    This is the GTFS-less-project invariant: ``GtfsLoader`` is a
-    registered builtin, but a project whose ``sources.gtfs`` is empty
-    leaves it out of the input set and must NOT get a ``gtfs`` task in
-    its DAG. Auto-pulling it (the prior behaviour) scheduled a ``gtfs``
-    loader the runner then failed for lack of a registered ``gtfs``
-    data_source, hard-failing the whole apply."""
-    region = _derived("region", [])
-    gtfs = _derived("gtfs", ["region"])  # registered, but NOT in input set
-    consumer = _derived_with_optional("acc", ["region"], ["gtfs"])
-    reg = LoaderRegistry()
-    for c in (region, gtfs, consumer):
-        reg.register(c)
-    ordered = topological_order([consumer], registry=reg)
-    roles = [c.__loader_spec__.integration_role for c in ordered]
-    assert roles == ["region", "acc"]
-    assert "gtfs" not in roles
-
-
-@pytest.mark.unit
-def test_optional_upstream_ordered_ahead_when_in_input_set() -> None:
-    """When the caller DOES include the optional upstream in the input
-    set (a project WITH GTFS), the optional edge is honored and the
-    upstream is ordered ahead of its consumer — same as a required
-    upstream."""
-    region = _derived("region", [])
-    gtfs = _derived("gtfs", ["region"])
-    consumer = _derived_with_optional("acc", ["region"], ["gtfs"])
-    reg = LoaderRegistry()
-    for c in (region, gtfs, consumer):
-        reg.register(c)
-    # Caller includes gtfs explicitly (the resolver does this when
-    # ``sources.gtfs`` is configured).
-    ordered = topological_order([region, gtfs, consumer], registry=reg)
-    roles = [c.__loader_spec__.integration_role for c in ordered]
-    assert roles == ["region", "gtfs", "acc"]
-
-
-@pytest.mark.unit
-def test_required_upstream_still_raises_when_absent() -> None:
-    """The required/optional distinction matters — moving a role to
-    optional must not weaken the required-upstream guarantee."""
-    consumer = _derived_with_optional("acc", ["network"], ["gtfs"])
+def test_required_upstream_raises_when_absent() -> None:
+    """A required upstream that is neither in the input set nor resolvable from
+    the registry raises ``LoaderRegistryError`` — the runner never invokes a
+    loader whose upstream is unresolved."""
+    consumer = _derived("acc", ["network"])
     reg = LoaderRegistry()
     reg.register(consumer)  # no network producer
     with pytest.raises(LoaderRegistryError, match="network"):

@@ -8,10 +8,19 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ghsci.roi import require_osm_pin_pair, require_valid_lonlat_bbox
+from ghsci.roi._geometry import LEGACY_STUDY_BUFFER_M
 
 
 class _RegionBase(BaseModel):
     model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
+
+    buffer_m: float = Field(default=LEGACY_STUDY_BUFFER_M, ge=0.0)
+    """Edge-effect-mitigation buffer for **data acquisition**, in metres
+    (default ``1600`` — the legacy GHSCI ``study_buffer``; ``0`` disables). When
+    ``> 0``, network / POIs / open-space / sample-points are acquired against the
+    region buffered by this distance so boundary-adjacent data isn't truncated,
+    while the population grid, indicators, area and reporting stay on the
+    unbuffered analysis region. Common to every region ``kind``."""
 
 
 class RegionFromFile(_RegionBase):

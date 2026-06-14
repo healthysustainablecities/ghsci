@@ -5,6 +5,8 @@
 	// its result stays cached for instant re-show.
 	import { GeoJSONSource, FillLayer, LineLayer, CircleLayer } from 'svelte-maplibre-gl';
 	import { layerGeojsonQuery, type LayerManifestEntry } from '$lib/api/layers';
+	import { layerPaint } from './layerCatalog';
+	import { prefsStore } from '$lib/stores/preferences.svelte';
 
 	let { projectId, layer }: { projectId: string; layer: LayerManifestEntry } = $props();
 
@@ -12,19 +14,31 @@
 		() => projectId,
 		() => layer.type_slug
 	);
+
+	// All paint comes from the shared `layerPaint` builder (the same derivation
+	// drives MvtLayer). Reading the reactive store inside the $derived means a
+	// preference change re-applies on the map live (RawLayer diffs the paint object
+	// and calls setPaintProperty). A `choropleth` layer paints its fill+outline
+	// from the server scale (same scale the legend renders); else the flat fill.
+	const paint = $derived(layerPaint(layer, prefsStore.prefs));
 </script>
 
 {#if features.data}
-	<GeoJSONSource id={layer.type_slug} data={features.data}>
+	<!-- promoteId='_id' makes the feature's `_id` (its uuid) the MapLibre feature
+		 id, so `feature-state` hover-highlight + tooltip lookups have a stable key.
+		 Deterministic layer ids ({slug}:fill|outline|circle) let the hover
+		 controller hit-test exactly these layers (see layerCatalog.paintLayerIds). -->
+	<GeoJSONSource id={layer.type_slug} data={features.data} promoteId="_id">
 		{#if layer.render_as === 'fill'}
-			<FillLayer paint={{ 'fill-color': layer.color, 'fill-opacity': 0.25 }} />
-			<LineLayer paint={{ 'line-color': layer.color, 'line-width': 1 }} />
-		{:else if layer.render_as === 'line'}
-			<LineLayer paint={{ 'line-color': layer.color, 'line-width': 2 }} />
-		{:else}
-			<CircleLayer
-				paint={{ 'circle-color': layer.color, 'circle-radius': 4, 'circle-opacity': 0.85 }}
+			<FillLayer id={`${layer.type_slug}:fill`} paint={paint.choropleth?.fill ?? paint.fill.fill} />
+			<LineLayer
+				id={`${layer.type_slug}:outline`}
+				paint={paint.choropleth?.outline ?? paint.fill.outline}
 			/>
+		{:else if layer.render_as === 'line'}
+			<LineLayer id={`${layer.type_slug}:line`} paint={paint.line} />
+		{:else}
+			<CircleLayer id={`${layer.type_slug}:circle`} paint={paint.circle} />
 		{/if}
 	</GeoJSONSource>
 {/if}

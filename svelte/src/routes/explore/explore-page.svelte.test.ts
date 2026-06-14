@@ -142,3 +142,54 @@ test('incomplete → finish-configuring prompt; no apply', async () => {
 	await new Promise((r) => setTimeout(r, 80));
 	expect(post).not.toHaveBeenCalled();
 });
+
+test('building → renders the per-step checklist with labels + descriptions', async () => {
+	// A running build: the manifest reports building + an in-flight run, and the
+	// run's task list drives the checklist (region done, network running, the
+	// rest pending).
+	get.mockImplementation((path: string) => {
+		if (path.endsWith('/layers'))
+			return Promise.resolve({
+				data: manifest({
+					data_state: 'building',
+					pipeline_running: true,
+					last_run: { run_id: 'r1', status: 'running', error: null }
+				}),
+				error: undefined
+			});
+		if (path.includes('/region'))
+			return Promise.resolve({ data: { bbox: [0, 0, 1, 1] }, error: undefined });
+		if (path.includes('/tasks'))
+			return Promise.resolve({
+				data: {
+					items: [
+						{ node_ref: 'derived.region.derive', status: 'succeeded' },
+						{ node_ref: 'derived.network.derive', status: 'running' },
+						{ node_ref: 'derived.accessibility.derive', status: 'pending' }
+					]
+				},
+				error: undefined
+			});
+		if (path.includes('/runs/'))
+			return Promise.resolve({
+				data: {
+					status: 'running',
+					task_counts: { total: 3, succeeded: 1, failed: 0, skipped: 0, cancelled: 0 }
+				},
+				error: undefined
+			});
+		return Promise.resolve({ data: undefined, error: undefined });
+	});
+
+	const screen = render(Harness, { client: new QueryClient() });
+	// Overall progress line (N of total complete).
+	await expect.element(screen.getByText(/1 of 3 steps complete/i)).toBeInTheDocument();
+	// Each step's friendly label + description render (unique to the checklist).
+	await expect.element(screen.getByText('Study area')).toBeInTheDocument();
+	await expect
+		.element(screen.getByText(/Constructing the pedestrian street network/i))
+		.toBeInTheDocument();
+	await expect
+		.element(screen.getByText(/Computing walkable access from each sample point/i))
+		.toBeInTheDocument();
+});

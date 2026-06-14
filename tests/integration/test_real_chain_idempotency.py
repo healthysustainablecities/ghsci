@@ -20,6 +20,9 @@ Per ``12_ORCHESTRATION.md`` "Idempotency at task dispatch (resume support)":
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -395,3 +398,100 @@ def test_re_apply_reaches_same_end_state_and_reuses_ingestion_runs(
             f"loader {node_ref} did not reuse the prior ingestion_run "
             f"({ing_a} vs {second_ids.get(node_ref)})"
         )
+
+
+@pytest.mark.integration
+def test_duckdb_real_chain_reapply_subprocess_exits_cleanly(
+    tmp_path: Path,
+) -> None:
+    """Regression for DuckDB 1.5.x fatal primary-key ART aborts on
+    re-apply. The full Las Palmas chain is too network-bound for CI,
+    so this runs the synthetic real_chain in a separate Python process
+    and captures stdout/stderr in the same worker-log style used by
+    ``spawn_worker``. A native DuckDB fatal would surface as SIGABRT
+    (return code -6) and no terminal success JSON."""
+
+    log_path = tmp_path / "scratch" / "worker-synthetic-reapply.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    child = f"""
+import json
+from pathlib import Path
+from uuid import uuid4
+
+from ghsci.settings import DeploymentConfig
+from ghsci.storage.duckdb import DuckdbBackend
+from ghsci.storage.ids import ProjectId
+from tests._support.real_chain import run_real_apply, write_population_raster
+
+root = Path({str(tmp_path)!r})
+deployment = DeploymentConfig.model_validate({{
+    "storage": {{
+        "data_dir": str(root / "data"),
+        "global_db_path": str(root / "data" / "global.duckdb"),
+        "project_db_dir": str(root / "data" / "projects"),
+    }}
+}})
+backend = DuckdbBackend(deployment)
+project_id = ProjectId(uuid4())
+raster = write_population_raster(
+    root / "pop.tif",
+    base=1.0,
+    shape=(30, 30),
+    origin=(0.0, 3.0),
+    pixel=0.1,
+)
+bbox = (0.0, 0.0, 3.0, 3.0)
+try:
+    _snap1, first, _seeded1 = run_real_apply(
+        global_backend=backend,
+        project_id=project_id,
+        tmp_path=root,
+        bbox=bbox,
+        raster_path=raster,
+        scratch_name="scratch_a",
+    )
+    _snap2, second, _seeded2 = run_real_apply(
+        global_backend=backend,
+        project_id=project_id,
+        tmp_path=root,
+        bbox=bbox,
+        raster_path=raster,
+        scratch_name="scratch_b",
+    )
+    _snap3, third, _seeded3 = run_real_apply(
+        global_backend=backend,
+        project_id=project_id,
+        tmp_path=root,
+        bbox=bbox,
+        raster_path=raster,
+        scratch_name="scratch_c",
+    )
+    project_backend = backend.open_project_backend(project_id)
+    print(json.dumps({{
+        "statuses": [first.status, second.status, third.status],
+        "run_ids": [str(first.id), str(second.id), str(third.id)],
+        "grid_cells": len(project_backend.feature.list_current_features(
+            feature_type_slug="grid_cell"
+        )),
+    }}))
+finally:
+    backend.close()
+"""
+
+    with log_path.open("wb") as log_file:
+        proc = subprocess.run(
+            [sys.executable, "-c", child],
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            timeout=120,
+            check=False,
+        )
+
+    log_text = log_path.read_text()
+    assert proc.returncode == 0, log_text  # 0 ⇒ no SIGABRT (-6) and no error exit
+    assert "duckdb::FatalException" not in log_text
+    assert "apply worker exited (code=-6)" not in log_text
+
+    payload = json.loads(log_text.strip().splitlines()[-1])
+    assert payload["statuses"] == ["succeeded", "succeeded", "succeeded"]
+    assert payload["grid_cells"] == 900

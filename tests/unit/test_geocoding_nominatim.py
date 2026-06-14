@@ -86,6 +86,7 @@ def test_search_request_shape_and_areal_selection(
     params = calls[0]["params"]
     assert params["q"] == "Las Palmas de Gran Canaria"
     assert params["polygon_geojson"] == 1
+    assert params["addressdetails"] == 1
     assert params["format"] == "jsonv2"
     assert params["limit"] == 10
     assert params["accept-language"] == "en"
@@ -99,6 +100,56 @@ def test_search_request_shape_and_areal_selection(
     assert result.osm_id == 6543210
     assert result.display_name.startswith("Las Palmas de Gran Canaria")
     assert result.raw_bytes == _FIXTURE_BYTES
+
+
+@pytest.mark.unit
+def test_country_code_is_parsed_from_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = json.dumps(
+        [
+            {
+                "osm_type": "relation",
+                "osm_id": 123,
+                "display_name": "Torino, Piemonte, Italia",
+                "address": {"country_code": "it"},
+                "geojson": {
+                    "type": "Polygon",
+                    "coordinates": [
+                        [
+                            [
+                                [7.5, 45.0],
+                                [7.8, 45.0],
+                                [7.8, 45.2],
+                                [7.5, 45.2],
+                                [7.5, 45.0],
+                            ]
+                        ]
+                    ],
+                },
+            }
+        ]
+    ).encode()
+    _capture_get(monkeypatch, [_FakeResponse(content=body)])
+
+    result = _geocoder().geocode("Turin")
+
+    assert result.country_code == "IT"
+
+
+@pytest.mark.unit
+def test_reverse_country_code_uses_reverse_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = json.dumps({"address": {"country_code": "it"}}).encode()
+    calls = _capture_get(monkeypatch, [_FakeResponse(content=body)])
+
+    result = _geocoder().reverse_country_code(7.68, 45.07)
+
+    assert result == "IT"
+    assert calls[0]["url"] == "https://nominatim.example.org/reverse"
+    assert calls[0]["params"]["addressdetails"] == 1
+    assert calls[0]["params"]["zoom"] == 3
 
 
 @pytest.mark.unit

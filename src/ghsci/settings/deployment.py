@@ -231,6 +231,12 @@ class CacheSettings(BaseModel):
             "region_preview": self.region_preview,
         }.get(namespace, self.default)
 
+    def dir_for(self, namespace: str) -> Path:
+        """The on-disk cache subdirectory for a namespace (rooted at ``dir``).
+        Single source for file-cache paths — e.g. ``dir_for("population")`` is
+        where auto-fetched population rasters land. Mirrors ``policy_for``."""
+        return self.dir / namespace
+
 
 class DeploymentConfig(BaseSettings):
     """Top-level deployment configuration.

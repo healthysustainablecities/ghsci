@@ -50,8 +50,10 @@ def test_presets_endpoint_filterable_by_loader(client: TestClient) -> None:
         "/api/v1/catalog/presets", params={"loader": "raster_grid_loader"}
     )
     assert response.status_code == 200
-    ids = [item["id"] for item in response.json()["items"]]
-    assert ids == ["ghs_pop_2023a"]
+    ids = {item["id"] for item in response.json()["items"]}
+    # All three population presets ride RasterGridLoader (upload + the two
+    # auto-fetch providers); the filter must return exactly these.
+    assert ids == {"ghs_pop_2023a", "worldpop_r2025a", "ghsl_ghs_pop_r2023a"}
 
 
 @pytest.mark.e2e

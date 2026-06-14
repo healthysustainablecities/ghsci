@@ -13,7 +13,7 @@
 -- Geometries are EPSG:4326 unless explicitly otherwise (canonical
 -- CRS invariant; loaders reproject in the standardize step).
 CREATE TABLE IF NOT EXISTS curated.feature (
-    id                   UUID     PRIMARY KEY,
+    id                   UUID     NOT NULL,
     feature_type_id      UUID     NOT NULL REFERENCES curated.feature_type(id),
     type_slug            TEXT     NOT NULL,
     -- source_id references catalog.data_source(id); DuckDB does not
@@ -39,12 +39,15 @@ CREATE TABLE IF NOT EXISTS curated.feature (
 CREATE INDEX IF NOT EXISTS rt_feature_geometry
     ON curated.feature USING RTREE (geometry);
 
-CREATE INDEX IF NOT EXISTS ix_feature_type
-    ON curated.feature (feature_type_id);
-CREATE INDEX IF NOT EXISTS ix_feature_current
-    ON curated.feature (feature_type_id, source_id, source_record_ref, is_current);
-CREATE INDEX IF NOT EXISTS ix_feature_source_record
-    ON curated.feature (source_id, source_record_ref);
+-- NOTE: curated.feature deliberately has NO ART secondary indexes — only the
+-- RTREE above (for map bbox reads). DuckDB 1.5.2 fatal-aborts the process during
+-- ART index maintenance when a re-apply retires current rows (UPDATE
+-- valid_to/is_current) and inserts replacements ("Failed to delete all rows from
+-- index" / "Failed to append to PRIMARY_*"). A DuckDB upgrade is unavailable
+-- (pyproject pins !=1.5.3 for a spatial-checkpoint regression). Feature reads
+-- (list_current_features by type / source_record_ref) are filtered columnar
+-- scans, fast at single-city scale. Reintroducing an ART index here regresses
+-- re-apply — see tests/contract/duckdb/test_schema_invariants.py.
 
 -- ---- curated.observation ------------------------------------------
 -- Long-format measured/derived values. Exactly one of
@@ -62,7 +65,7 @@ CREATE INDEX IF NOT EXISTS ix_feature_source_record
 -- feature_id (migration 0003) and indicator_result.feature_id
 -- (migration 0006).
 CREATE TABLE IF NOT EXISTS curated.observation (
-    id                  UUID     PRIMARY KEY,
+    id                  UUID     NOT NULL,
     feature_id          UUID     NOT NULL,
     -- source_id references catalog.data_source(id) — application-level
     -- (DuckDB has no cross-schema FK support).
@@ -102,10 +105,18 @@ CREATE TABLE IF NOT EXISTS curated.observation (
     CHECK (confidence IS NULL OR (confidence >= 0.0 AND confidence <= 1.0))
 );
 
-CREATE INDEX IF NOT EXISTS ix_observation_feature
-    ON curated.observation (feature_id, attribute_key, is_current);
-CREATE INDEX IF NOT EXISTS ix_observation_attr
-    ON curated.observation (attribute_key, is_current);
+-- NOTE: curated.observation carries NO secondary indexes (and no PRIMARY KEY —
+-- see the id column). DuckDB 1.5.2's ART index maintenance FATAL-aborts the
+-- process during the retire-then-reinsert churn of a re-apply ("Failed to append
+-- to PRIMARY_observation_0" on insert; "Failed to delete all rows from index.
+-- Only deleted 0 out of 1 rows" on the retire-UPDATE — the latter fires even
+-- retiring a single row, so it's an index-maintenance bug, not scale). A DuckDB
+-- upgrade is not available (pyproject pins !=1.5.3; 1.5.2 is the ceiling). The
+-- observation read paths (list_current_observations / list_current_values, keyed
+-- by attribute_key (+ feature_type join)) are filtered columnar scans that are
+-- fast at single-city scale without these indexes; the safety is the price of a
+-- re-apply that doesn't crash. Reintroducing an index here regresses re-apply —
+-- see tests/contract/duckdb/test_schema_invariants.py.
 
 -- ---- catalog.file_asset -------------------------------------------
 -- Registers durable files (Raw, Standardized, materialization, report

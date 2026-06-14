@@ -13,12 +13,11 @@ can short-circuit when no registry state has changed.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from ghsci._hashing import canonical_digest
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import (
     AssetInput,
@@ -276,8 +275,7 @@ def _compute_manifest_hash(
         )
         payload.append({"def": d_dict, "inputs": slug_inputs, "deps": slug_deps})
 
-    serialized = json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
-    return hashlib.sha256(serialized).hexdigest()
+    return canonical_digest(payload)
 
 
 # Process-global registry. ``@indicator`` writes to this; the

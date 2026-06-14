@@ -1,29 +1,33 @@
 """Typed config sections for the OSM-derived accessibility pipeline.
 
-These four sections replace the former untyped ``ProjectSources.*_overrides``
+These sections replace the former untyped ``ProjectSources.*_overrides``
 pass-through dicts (`sample_points_overrides`, `accessibility_overrides`,
-`poi_overrides`, `open_space_overrides`) — they are real settings *in* the
-process, not "overrides" of anything, mirroring the ``street_network`` section.
+`poi_overrides`) — they are real settings *in* the process, not "overrides" of
+anything, mirroring the ``street_network`` section.
 
 They configure the accessibility computation end-to-end:
 
 - :class:`SamplePointsConfig` — where origins are sampled along the network
   (the ``origin_model`` *selector* lives on ``street_network``; these are the
   per-edge sampling knobs).
-- :class:`PoiConfig` / :class:`OpenSpaceConfig` — how OSM is interpreted into
-  destination categories (taxonomy overlays).
-- :class:`AccessibilityConfig` — routing radius, density buffer, and scoring
-  formula.
+- :class:`PoiConfig` — how OSM is interpreted into POI destination categories
+  (taxonomy overlays). (Open space has a fixed legacy definition and takes no
+  per-project taxonomy config — see ``loaders/builtins/open_space.py``.)
+
+The accessibility *indicator* knobs (routing radius, density buffer/formula,
+sample-point snap, access-score thresholds) are NOT here — they are per-indicator
+and live in ``ghsci.settings.indicators.IndicatorSettings`` (the
+``project_config.indicators`` surface), validated against each indicator's
+parameter schema. ``SamplePointsConfig`` stays here because it configures the
+sample-point *loader*, not an indicator.
 
 Each holds only *operator-facing* knobs. Resolver-owned plumbing
 (``feature_type_id``, ``region_record_ref``, CRS pins, ``pop_attribute_key``,
 ``target_year``, ``origin_model``) is wired by the resolver, never configured
-here. Defaults are byte-identical to the previous dict-default behaviour.
+here.
 """
 
 from __future__ import annotations
-
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, PositiveFloat
 
@@ -47,9 +51,15 @@ class SamplePointsConfig(BaseModel):
 
     clip_to_grid_cells: bool = False
     """When ``True``, drop sample points that fall outside every grid cell.
-    Required for legacy parity when paired with ``region_buffer_m``: the
+    Required for legacy parity when paired with ``region.buffer_m``: the
     buffered network extends outside the urban polygon, and unclipped suburban
     sample points corrupt within-city z-scores."""
+
+    dedup_coincident: bool = False
+    """When ``True``, drop geometrically-coincident sample points (the duplicate
+    points emitted where several edges share a start node). Legacy GHSCI v0
+    parity (``_07``'s ``DELETE … st_equals``); opt-in so the modern default
+    keeps every interpolated point."""
 
 
 class PoiConfig(BaseModel):
@@ -71,48 +81,3 @@ class PoiConfig(BaseModel):
     id_presets_dir: str | None = None
     """Directory of vendored ``openstreetmap/id-tagging-schema`` presets for
     ``select_preset`` rules. ``None`` if no preset rules are used."""
-
-
-class OpenSpaceConfig(BaseModel):
-    """Per-project redefinition of public open space, without editing packaged
-    cascades or code. The overlay is fingerprinted, so a re-apply re-derives
-    open space whenever the definition changes."""
-
-    model_config = _CONFIG
-
-    base_taxonomy: Literal["v2", "legacy_v0"] = "v2"
-    """Base open-space cascade: ``v2`` (modern, default) or ``legacy_v0``
-    (legacy GHSCI v0 parity)."""
-
-    overlay_path: str | None = None
-    """Path to a YAML overlay over the base cascade — per-kind, per-stage rules
-    (inclusion / hard-exclusion / public-access / water-subtraction /
-    linear-filter / attributes / clustering). ``None`` applies no overlay."""
-
-
-class AccessibilityConfig(BaseModel):
-    """Routing radius, density buffer, and scoring formula for the
-    accessibility loader (Layer-B intent)."""
-
-    model_config = _CONFIG
-
-    accessibility_distance_m: PositiveFloat = 1500.0
-    """Nearest-destination Dijkstra search radius, in metres (default 1500 m).
-    Family-1 access-score kernels apply their own binary threshold on top."""
-
-    density_buffer_m: PositiveFloat = 1000.0
-    """Family-2 network-density buffer radius, in metres (default 1000 m;
-    legacy default also 1000 m)."""
-
-    intersection_count_tolerance_m: PositiveFloat | None = None
-    """Node-merge tolerance for intersection-density counting, in metres.
-    ``None`` (default) counts raw graph nodes; set it (e.g. legacy 12 m) to
-    de-duplicate clustered intersection nodes before counting."""
-
-    density_formula: Literal["network_buffer_sum", "unique_cell_mean"] = (
-        "network_buffer_sum"
-    )
-    """Family-2 density formula. ``network_buffer_sum`` (v2 default, modern):
-    ``Σ(reachable_attribute) / (π · buffer_km²)``. ``unique_cell_mean`` (legacy
-    GHSCI v0 parity): ``mean`` of reached cells' pre-computed densities. The two
-    diverge by ~55% on Las Palmas — pick the one matching your target study."""

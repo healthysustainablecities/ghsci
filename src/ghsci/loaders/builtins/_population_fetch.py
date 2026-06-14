@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -165,21 +165,44 @@ def worldpop_url(variant: WorldPopVariant, iso3: str, year: int) -> str:
 
 
 def _download_to_cache(
-    url: str, dest: Path, *, timeout_s: float, allow_missing: bool = False
+    url: str,
+    dest: Path,
+    *,
+    timeout_s: float,
+    allow_missing: bool = False,
+    transport: Any = None,
 ) -> bool:
     """Stream ``url`` to ``dest``. Writes to a ``.part`` temp then atomically
     renames, so a concurrent apply never sees a truncated file. Returns ``True``
     on success. With ``allow_missing`` a 404 returns ``False`` (used for the
     sparse GHSL tile grid, where ocean tiles legitimately 404); otherwise a
-    non-200 raises ``RuntimeError`` with the URL."""
+    non-200 raises ``RuntimeError`` with the URL.
+
+    ``transport`` is an injection seam for tests (an ``httpx.MockTransport``);
+    production passes ``None`` and gets an ``httpx.HTTPTransport(retries=3)``."""
     import httpx
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_suffix(dest.suffix + f".part-{id(url):x}")
+    # Separate connect timeout: a dead/unreachable host should fail in
+    # seconds, while reads stay generous (``timeout_s``) for the large
+    # country/tile payloads (~90 MB for a WorldPop per-country file).
+    timeout = httpx.Timeout(timeout_s, connect=30.0)
+    # Retry only connection-establishment failures (transient DNS / TCP reset
+    # on a long ~90 MB transfer). HTTPTransport(retries=) does NOT retry
+    # mid-body read failures or 5xx — the ``.part`` temp + atomic rename
+    # already guard against partial bodies, and silently re-pulling on a 5xx
+    # could mask a real upstream outage. follow_redirects + timeout live on the
+    # Client (WorldPop / GHSL 30x to the actual file).
+    if transport is None:
+        transport = httpx.HTTPTransport(retries=3)
     try:
-        with httpx.stream(
-            "GET", url, follow_redirects=True, timeout=timeout_s
-        ) as response:
+        with (
+            httpx.Client(
+                transport=transport, follow_redirects=True, timeout=timeout
+            ) as client,
+            client.stream("GET", url) as response,
+        ):
             if response.status_code == 404 and allow_missing:
                 return False
             if response.status_code != 200:
@@ -201,8 +224,8 @@ def _window_clip_to_4326(
     """Window ``bbox`` (lon/lat) out of the local WGS84 raster ``src_path`` and
     write the clip to ``out_path`` as a GeoTIFF. Pads the window ~2 px and clamps
     it to the raster extent; raises ``ValueError`` if the AOI doesn't overlap."""
-    import rasterio  # type: ignore[import-untyped]
-    from rasterio.windows import Window, from_bounds  # type: ignore[import-untyped]
+    import rasterio
+    from rasterio.windows import Window, from_bounds
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     part = out_path.with_suffix(out_path.suffix + f".part-{id(out_path):x}")
@@ -292,18 +315,26 @@ def ghsl_tile_url(epoch: int, row: int, col: int) -> str:
 
 
 def _download_extract_ghsl_tile(
-    epoch: int, row: int, col: int, cache_dir: Path, timeout_s: float
+    epoch: int,
+    row: int,
+    col: int,
+    cache_dir: Path,
+    timeout_s: float,
+    *,
+    force_refetch: bool = False,
 ) -> Path | None:
     """Download + unzip one GHSL tile into the cache; return the local .tif path,
-    or ``None`` if the tile doesn't exist (ocean — sparse grid)."""
+    or ``None`` if the tile doesn't exist (ocean — sparse grid). With
+    ``force_refetch`` both the cached tif and the cached zip are bypassed and
+    re-downloaded (mirrors the WorldPop ``_src`` guard)."""
     import zipfile
 
     src_dir = cache_dir / "_src"
     tif = src_dir / f"ghsl_E{epoch}_R{row}_C{col}.tif"
-    if tif.exists():
+    if tif.exists() and not force_refetch:
         return tif
     zip_path = src_dir / f"ghsl_E{epoch}_R{row}_C{col}.zip"
-    if not zip_path.exists():
+    if not zip_path.exists() or force_refetch:
         ok = _download_to_cache(
             ghsl_tile_url(epoch, row, col),
             zip_path,
@@ -318,9 +349,12 @@ def _download_extract_ghsl_tile(
             raise RuntimeError(f"GHSL tile {zip_path.name} contains no GeoTIFF")
         with zf.open(members[0]) as member:
             part = tif.with_suffix(f".part-{id(member):x}")
-            with part.open("wb") as fh:
-                fh.write(member.read())
-            part.replace(tif)
+            try:
+                with part.open("wb") as fh:
+                    fh.write(member.read())
+                part.replace(tif)
+            finally:
+                part.unlink(missing_ok=True)
     return tif
 
 
@@ -330,7 +364,7 @@ def _mosaic_clip_to_4326(
     """Mosaic ``tif_paths`` (already EPSG:4326) and clip to ``bbox``, writing a
     GeoTIFF to ``out_path``. Handles the single-tile case too."""
     import rasterio
-    from rasterio.merge import merge  # type: ignore[import-untyped]
+    from rasterio.merge import merge
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     part = out_path.with_suffix(out_path.suffix + f".part-{id(out_path):x}")
@@ -373,7 +407,14 @@ def _fetch_ghsl(
 
     tifs: list[Path] = []
     for row, col in ghsl_tiles_for_bbox(bbox):
-        tif = _download_extract_ghsl_tile(epoch, row, col, cache_dir, spec.timeout_s)
+        tif = _download_extract_ghsl_tile(
+            epoch,
+            row,
+            col,
+            cache_dir,
+            spec.timeout_s,
+            force_refetch=spec.force_refetch,
+        )
         if tif is not None:
             tifs.append(tif)
     if not tifs:

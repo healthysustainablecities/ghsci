@@ -16,9 +16,9 @@ minimum-viable dispatch path:
    ``partial_success`` (some indicators failed but the loader chain
    completed), or ``failed`` (any loader failed/was skipped). Loader
    failures are dependency-aware: a failed loader only skips its
-   transitive dependents (by ``upstream_loaders`` /
-   ``optional_upstream_loaders``), so an independent loader failure no
-   longer skips unrelated ready siblings. Because every indicator still
+   transitive dependents (by ``upstream_loaders``), so an independent
+   loader failure no longer skips unrelated ready siblings. Because every
+   indicator still
    depends on the full loader chain (conservative v1 task edge), any
    loader failure skips the whole indicator phase.
 
@@ -36,7 +36,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.worker import IndicatorWorker
@@ -84,11 +84,13 @@ class Orchestrator:
         config_snapshot_id: ConfigSnapshotId,
         scratch_dir: Path,
         artifact_dir: Path | None = None,
+        cache_dir: Path | None = None,
         code_version: str,
         loader_classes: list[type],
         indicator_slugs: list[str],
         sources: dict[str, DataSourceId],
         params_by_role: dict[str, dict[str, Any]] | None = None,
+        params_by_slug: dict[str, dict[str, Any]] | None = None,
         scenario_id: ScenarioId | None = None,
         network_mode: str | None = None,
         created_by: str = "api",
@@ -96,6 +98,7 @@ class Orchestrator:
         event_bus: OrchestrationEventBus | None = None,
         lineage_emitter: LineageEmitter | None = None,
         cleanup_paths_on_terminal: list[Path] | None = None,
+        force_refresh: bool = False,
     ) -> None:
         self._global = global_backend
         self._project = project_backend
@@ -108,6 +111,11 @@ class Orchestrator:
         # planner that only wants the DAG — pay nothing.
         self._scratch_root = scratch_dir
         self._artifact_root = artifact_dir
+        self._cache_dir = cache_dir
+        """Cross-project durable cache root (``deployment.cache.dir``), threaded
+        to ``LoaderRunner.cache_dir`` for Tier-1 source downloads."""
+        self._force_refresh = force_refresh
+        """Per-apply 'refresh sources' intent — see ``LoaderRunner.force_refresh``."""
         """Durable per-project artifact root, threaded into
         ``LoaderRunner.artifact_dir`` so loaders that produce
         durable side-artifacts referenced from canonical rows
@@ -122,6 +130,12 @@ class Orchestrator:
         self._indicator_slugs = indicator_slugs
         self._sources = sources
         self._params_by_role = params_by_role or {}
+        # Per-indicator parameters (the indicator analogue of params_by_role).
+        # Threaded into ``worker.run_indicator(parameters_json=…)`` so an
+        # indicator's project-configured knobs (e.g. accessibility distance /
+        # density buffer / destination criteria) reach its kernel. Empty for
+        # indicators with no project overrides → spec-default params.
+        self._params_by_slug = params_by_slug or {}
         self._scenario_id = scenario_id
         self._network_mode = network_mode
         self._created_by = created_by
@@ -129,6 +143,12 @@ class Orchestrator:
         self._plan: ApplyDagPlan | None = None
         self._scratch_dir: Path | None = None
         self._run_id: RunId | None = None
+        # (node_ref, error) for each task that FAILED this dispatch — the root
+        # causes (cascade "skipped" tasks are excluded). Summarized into
+        # ``run.error`` at terminal completion so a failed run explains itself
+        # (the UI/runs-list shows WHY without a per-task drill-down). Reset per
+        # ``dispatch()``.
+        self._failures: list[tuple[str, str]] = []
         # ``None`` is allowed so unit/integration tests can run the
         # orchestrator without an SSE/cancellation surface; production
         # callers (FastAPI handler) always supply one.
@@ -165,10 +185,18 @@ class Orchestrator:
         return ``run_id`` to the client *before* dispatch begins;
         pair with ``dispatch()`` from a background thread."""
         if run_row is None:
+            # Self-opened rows (tests / run()) derive the kind from the
+            # phases: no loaders + indicators only = an indicator_only run.
+            # Production passes a pre-opened row with the kind already set.
+            self_kind: Any = (
+                "indicator_only"
+                if not self._loader_classes and self._indicator_slugs
+                else "apply"
+            )
             run_row = self._global.run.open_run(
                 project_id=self._project_id,
                 config_snapshot_id=self._config_snapshot_id,
-                kind="apply",
+                kind=self_kind,
                 intent_json={
                     "loader_node_refs": [
                         cls.__loader_spec__.integration_role  # type: ignore[attr-defined]
@@ -239,6 +267,7 @@ class Orchestrator:
             raise RuntimeError("dispatch() requires prepare() to have run first")
 
         run_id = self._run_id
+        self._failures = []  # fresh per dispatch — drives the terminal run.error
         # Terminal-state guard (Codex M6 review #10): the per-task
         # loops in ``_dispatch`` catch loader/indicator failures,
         # but a repository write failure during a task transition
@@ -298,6 +327,13 @@ class Orchestrator:
                 run_id,
                 status=terminal_status,
                 completed_at=datetime.now(UTC),
+                # Explain a failed/partial run from the tasks that actually
+                # failed; succeeded/cancelled carry no error.
+                error=(
+                    self._failure_summary()
+                    if terminal_status in ("failed", "partial_success")
+                    else None
+                ),
             )
         except Exception as exc:
             _log.exception(
@@ -334,7 +370,7 @@ class Orchestrator:
                 except Exception:
                     _log.debug("clear_cancellation failed", exc_info=True)
             self._cleanup_terminal_paths()
-            return self._global.run.get(run_id)
+            return cast(RunRow, self._global.run.get(run_id))
 
         try:
             self._publish_run_status(run_id, terminal_status)
@@ -396,8 +432,10 @@ class Orchestrator:
             orchestrator_run_id=run_id,
             scratch_dir=self._scratch_dir_or_raise(),
             artifact_dir=self._artifact_root,
+            cache_dir=self._cache_dir,
             code_version=self._code_version,
             registry=loader_registry,
+            force_refresh=self._force_refresh,
         )
 
         # Dependency-aware failure handling: a loader that fails (or is
@@ -408,9 +446,8 @@ class Orchestrator:
         # because loaders run in topological order and a skipped loader
         # adds its own role to the set, a single direct-upstream check
         # propagates the block transitively. This is what stops an
-        # unrelated optional loader (e.g. a malformed GTFS feed) from
-        # nuking ready siblings like RasterGrid — only AccessibilityLoader
-        # (which actually consumes GTFS) would skip.
+        # unrelated loader failure from nuking ready siblings like
+        # RasterGrid — only the failed loader's transitive dependents skip.
         failed_roles: set[str] = set()
         loader_results: dict[str, Any] = {}
         for idx, (cls, tid) in enumerate(
@@ -425,9 +462,7 @@ class Orchestrator:
 
             spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
 
-            blocking = (
-                set(spec.upstream_loaders) | set(spec.optional_upstream_loaders)
-            ) & failed_roles
+            blocking = set(spec.upstream_loaders) & failed_roles
             if blocking:
                 # An upstream this loader depends on already failed — it
                 # cannot run. Mark it skipped and propagate the block to
@@ -492,6 +527,7 @@ class Orchestrator:
             code_version=self._code_version,
         )
 
+        indicators_succeeded = 0
         for idx, (slug, tid) in enumerate(
             zip(plan.indicator_slugs, plan.indicator_task_ids, strict=True)
         ):
@@ -508,15 +544,24 @@ class Orchestrator:
                     task_id=tid,
                     scenario_id=self._scenario_id,
                     network_mode=self._network_mode,
+                    parameters_json=self._params_by_slug.get(slug),
                 )
                 self._complete(tid, "succeeded", indicator_result_set_id=rs.id)
+                indicators_succeeded += 1
             except Exception as exc:
                 any_failed = True
                 self._complete(tid, "failed", error=str(exc))
 
         if cancelled:
             return "cancelled"
-        return "partial_success" if any_failed else "succeeded"
+        if any_failed:
+            # ``partial_success`` means "the loader chain completed but some
+            # indicators failed". An indicator-only run has no loader phase:
+            # if EVERY indicator failed it produced nothing → ``failed``.
+            if not plan.loader_classes and indicators_succeeded == 0:
+                return "failed"
+            return "partial_success"
+        return "succeeded"
 
     # ---- helpers that emit SSE events on transitions ----------------
 
@@ -602,7 +647,26 @@ class Orchestrator:
             indicator_result_set_id=indicator_result_set_id,
             error=error,
         )
+        # Record only genuine failures (the exceptions), not cascade "skipped"
+        # tasks — those are effects, not the reason. Feeds ``_failure_summary``.
+        if status == "failed" and error:
+            self._failures.append((row.node_ref, error))
         self._publish_task(row)
+
+    def _failure_summary(self) -> str | None:
+        """A concise, human-readable reason a run ended failed/partial: the first
+        failed task's ``node_ref`` + message, plus a count of any others. Stored
+        as ``run.error`` (→ ``last_run.error`` → the Explore "Build failed" line)
+        so the failure is evident without drilling into per-task errors."""
+        if not self._failures:
+            return None
+        node_ref, raw = self._failures[0]
+        msg = (raw.strip().splitlines()[0] if raw and raw.strip() else "failed")[:300]
+        summary = f"{node_ref}: {msg}"
+        extra = len(self._failures) - 1
+        if extra > 0:
+            summary += f" (+{extra} more task{'s' if extra != 1 else ''} failed)"
+        return summary
 
     def _cancel_remaining(
         self,

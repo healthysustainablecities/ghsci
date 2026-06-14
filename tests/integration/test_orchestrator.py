@@ -191,6 +191,14 @@ def test_orchestrator_loader_failure_marks_run_failed_and_skips_descendants(
     assert by_role["population_per_sqkm"].status == "skipped"
     assert "upstream task" in (by_role["population_per_sqkm"].error or "")
 
+    # The run explains itself: ``run.error`` summarizes the task that actually
+    # failed (its node_ref) — not NULL and not the cascade "skipped" reason — so
+    # the Explore "Build failed" screen shows WHY. (Regression: previously the
+    # terminal completion passed no error, leaving run.error NULL.)
+    assert final.error, "failed run should carry a failure summary"
+    assert by_role["raster_grid"].node_ref in final.error
+    assert "upstream task" not in final.error
+
 
 @pytest.mark.integration
 def test_orchestrator_independent_loader_failure_does_not_skip_ready_sibling(
@@ -545,3 +553,138 @@ def test_orchestrator_plumbs_artifact_dir_to_loader_runner(
         f"captured artifact_dir {captured!s} is not under durable root "
         f"{artifact_root!s} — orchestrator dropped or rewrote the path."
     )
+
+
+# ---- indicator_only runs (the ingest/indicator pipeline split) -----------
+
+
+@pytest.mark.integration
+def test_indicator_only_run_computes_against_prior_ingest(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """An ``Orchestrator`` with ``loader_classes=[]`` +
+    ``indicator_slugs=[...]`` runs the indicator phase against the data a
+    prior ingest-only apply wrote: run kind ``indicator_only``, one
+    ``indicator_compute`` task with NO dependencies, result rows landed."""
+    global_backend, project_backend, project_id = backends
+
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+    seeded = seed_real_chain_backend(project_backend)
+    raster = write_population_raster(tmp_path / "pop.tif", **_RASTER_KWARGS)
+
+    # Phase 1: ingest-only apply (no indicator tasks).
+    ingest = build_real_orchestrator(
+        global_backend=global_backend,
+        project_backend=project_backend,
+        project_id=project_id,
+        config_snapshot_id=snap.id,
+        seeded=seeded,
+        raster_path=raster,
+        scratch_dir=tmp_path / "scratch-ingest",
+        bbox=_BBOX,
+        with_indicator=False,
+    ).run()
+    assert ingest.status == "succeeded"
+    assert ingest.kind == "apply"
+    ingest_tasks = global_backend.task.list_for_run(ingest.id)
+    assert all(t.kind == "loader_step" for t in ingest_tasks)
+
+    # Phase 2: indicator-only run over the ingested state.
+    orch = Orchestrator(
+        global_backend=global_backend,
+        project_backend=project_backend,
+        project_id=project_id,
+        config_snapshot_id=snap.id,
+        scratch_dir=tmp_path / "scratch-indicators",
+        code_version="test",
+        loader_classes=[],
+        indicator_slugs=["population_per_sqkm"],
+        sources={},
+        params_by_role={},
+    )
+    final = orch.run()
+
+    assert final.status == "succeeded"
+    assert final.kind == "indicator_only"
+    tasks = global_backend.task.list_for_run(final.id)
+    assert len(tasks) == 1
+    (task,) = tasks
+    assert task.kind == "indicator_compute"
+    assert task.status == "succeeded"
+    assert task.depends_on_task_ids == []
+    assert task.indicator_result_set_id is not None
+    rows = project_backend.indicator_result.list_results(task.indicator_result_set_id)
+    assert len(rows) >= 100, f"expected ~400 result rows; got {len(rows)}"
+
+
+@pytest.mark.integration
+def test_indicator_only_run_with_all_indicators_failed_is_failed(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """``partial_success`` means "the loader chain completed but some
+    indicators failed" — an indicator-only run where EVERY indicator failed
+    produced nothing and must aggregate to ``failed``."""
+    from collections.abc import Iterator as _Iterator
+
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.decorator import indicator
+    from ghsci.indicators.idl import (
+        FeatureInput,
+        IndicatorContext,
+        IndicatorResultRow,
+    )
+
+    global_backend, project_backend, project_id = backends
+
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+    project_backend.feature_type.upsert_feature_type(
+        type_slug="region", name="Region", geometry_family="polygon"
+    )
+
+    @indicator(
+        slug="orchtest_always_fails",
+        name="kernel that always raises",
+        computation_kind="direct",
+        result_grain="region",
+        value_type="numeric",
+        unit="x",
+        valid_min=0.0,
+        valid_max=1.0,
+        aggregation_method="mean",
+        inputs={"region": FeatureInput(feature_type_slug="region")},
+    )
+    def _failing_kernel(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> _Iterator[IndicatorResultRow]:
+        raise RuntimeError("forced indicator failure")
+
+    try:
+        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+        orch = Orchestrator(
+            global_backend=global_backend,
+            project_backend=project_backend,
+            project_id=project_id,
+            config_snapshot_id=snap.id,
+            scratch_dir=tmp_path / "scratch",
+            code_version="test",
+            loader_classes=[],
+            indicator_slugs=["orchtest_always_fails"],
+            sources={},
+            params_by_role={},
+        )
+        final = orch.run()
+    finally:
+        indicator_registry.unregister("orchtest_always_fails")
+
+    assert final.status == "failed", (
+        "an indicator-only run with zero successful indicators must be "
+        f"'failed', not {final.status!r}"
+    )
+    tasks = global_backend.task.list_for_run(final.id)
+    assert [t.status for t in tasks] == ["failed"]

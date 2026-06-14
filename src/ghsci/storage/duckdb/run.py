@@ -170,21 +170,29 @@ class DuckdbRunRepository:
         return _row_from_tuple(row) if row else None
 
     def list_for_project(
-        self, project_id: ProjectId, *, limit: int = 50
+        self, project_id: ProjectId, *, limit: int = 50, kind: RunKind | None = None
     ) -> list[RunRow]:
+        kind_clause = "AND kind = ? " if kind is not None else ""
+        params: list[Any] = [project_id, *([kind] if kind is not None else []), limit]
         rows = self._con.execute(
             f"SELECT {_COLUMNS} FROM runs WHERE project_id = ? "
+            f"{kind_clause}"
             "ORDER BY created_at DESC LIMIT ?",
-            [project_id, limit],
+            params,
         ).fetchall()
         return [_row_from_tuple(r) for r in rows]
 
-    def latest_succeeded(self, project_id: ProjectId) -> RunRow | None:
+    def latest_succeeded(
+        self, project_id: ProjectId, *, kind: RunKind | None = None
+    ) -> RunRow | None:
+        kind_clause = "AND kind = ? " if kind is not None else ""
+        params: list[Any] = [project_id, *([kind] if kind is not None else [])]
         row = self._con.execute(
             f"SELECT {_COLUMNS} FROM runs WHERE project_id = ? "
             "AND status IN ('succeeded', 'partial_success') "
+            f"{kind_clause}"
             "ORDER BY created_at DESC LIMIT 1",
-            [project_id],
+            params,
         ).fetchone()
         return _row_from_tuple(row) if row else None
 

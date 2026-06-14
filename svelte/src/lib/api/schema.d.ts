@@ -24,31 +24,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Save Intent */
-        post: operations["save_intent_api_v1_projects__project_id__post"];
-        /**
-         * Delete Project
-         * @description Delete a project and ALL its state — global rows (snapshots/runs/tasks),
-         *     the per-project spatial DB, and on-disk artifacts. **Irreversible.**
-         *
-         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
-         *     in flight. The backend orchestrates the cross-tier + filesystem cleanup.
-         */
-        delete: operations["delete_project_api_v1_projects__project_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/projects/{project_id}/draft": {
         parameters: {
             query?: never;
@@ -58,8 +33,9 @@ export interface paths {
         };
         /**
          * Get Draft
-         * @description The project's current draft config, or 404 when there is no
-         *     draft yet (the web store treats 404 as "hydrate from defaults").
+         * @description The project's current draft config. 404s distinguish an unknown
+         *     project (``not_found``) from a project that has no draft yet
+         *     (``no_draft``); the web store hydrates from defaults on either.
          *
          *     YAML rendering is served by the stateless ``POST /api/v1/config/annotate``
          *     (which renders the *current* client config, not the persisted draft).
@@ -69,15 +45,38 @@ export interface paths {
          * Save Draft
          * @description Persist the project's work-in-progress draft config.
          *
-         *     Unlike ``POST /{project_id}`` (save_intent — a complete, validated
-         *     ``ProjectConfig``), this accepts a **partial** config object and
-         *     stores it verbatim. Only ``name``/``codename`` are required (for
-         *     the ``projects`` identity row); every other section is optional.
-         *     Completeness is validated only at apply.
+         *     Unlike apply (a complete, validated ``ProjectConfig``), this accepts
+         *     a **partial** config object and stores it verbatim. Only ``name`` /
+         *     ``codename`` are required (for the ``projects`` identity row); every
+         *     other section is optional. Completeness is validated only at apply.
          */
         put: operations["save_draft_api_v1_projects__project_id__draft_put"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Project
+         * @description Delete a project and ALL its state — global rows (snapshots/runs/tasks),
+         *     the per-project spatial DB, and on-disk artifacts. **Irreversible.**
+         *
+         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
+         *     in flight. The backend orchestrates the cross-tier + filesystem cleanup.
+         */
+        delete: operations["delete_project_api_v1_projects__project_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -453,6 +452,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/config/example": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Example Config
+         * @description The canonical bundled Las Palmas example config — the single source of
+         *     truth the web "Open example" flow seeds its draft from. A real,
+         *     current-schema ``ProjectConfig`` by construction (``extra="forbid"``), so it
+         *     can never drift from the model the way the former duplicated TS factory did.
+         *     ETag-cached like ``/schema``.
+         */
+        get: operations["example_config_api_v1_config_example_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/uploads/profiles": {
         parameters: {
             query?: never;
@@ -485,6 +508,78 @@ export interface paths {
         put?: never;
         /** Upload */
         post: operations["upload_api_v1_uploads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/indicators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Indicators
+         * @description The project's indicator catalog joined with computed status.
+         *
+         *     ``computed`` reflects whether a current succeeded result_set exists for
+         *     the slug under the last successful ingest's travel mode. 409
+         *     ``pipeline_running`` while any run holds the project DB.
+         */
+        get: operations["list_indicators_api_v1_projects__project_id__indicators_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/indicators/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Indicators
+         * @description Launch an ``indicator_only`` run against the last successful ingest.
+         *
+         *     - 409 ``ingest_required`` when nothing has been ingested yet.
+         *     - 202 idempotent replay when the same indicator run is already in flight.
+         *     - 409 ``in_flight_config_conflict`` when any *other* run is in flight.
+         *     - 422 ``no_schedulable_indicators`` when the ingested state satisfies no
+         *       registered indicator's inputs (no run row is opened).
+         */
+        post: operations["run_indicators_api_v1_projects__project_id__indicators_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Assets
+         * @description The project's file-asset inventory, newest-first; ``zone`` filters to
+         *     one medallion zone. 409 ``pipeline_running`` while a run holds the
+         *     project DB.
+         */
+        get: operations["list_assets_api_v1_projects__project_id__assets_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -546,6 +641,61 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AssetItem
+         * @description One file asset + its source's citation block.
+         */
+        AssetItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Zone
+             * @enum {string}
+             */
+            zone: "raw" | "standardized" | "curated" | "serving" | "report";
+            /** File Name */
+            file_name: string;
+            /** Storage Uri */
+            storage_uri: string;
+            /** Format */
+            format: string;
+            /** Sha256 */
+            sha256?: string | null;
+            /** Size Bytes */
+            size_bytes?: number | null;
+            /**
+             * Retrieved At
+             * Format: date-time
+             */
+            retrieved_at: string;
+            /** Provider */
+            provider?: string | null;
+            /** Title */
+            title?: string | null;
+            /** License */
+            license?: string | null;
+            /** Attribution */
+            attribution?: string | null;
+            /** Source Slot */
+            source_slot?: string | null;
+            /** Ingestion Run Id */
+            ingestion_run_id?: string | null;
+            /**
+             * Metadata
+             * @default {}
+             */
+            metadata: {
+                [key: string]: unknown;
+            };
+        };
+        /** AssetListResponse */
+        AssetListResponse: {
+            /** Items */
+            items: components["schemas"]["AssetItem"][];
+        };
         /** Body_upload_api_v1_uploads_post */
         Body_upload_api_v1_uploads_post: {
             /** File */
@@ -566,6 +716,26 @@ export interface components {
              * @enum {string}
              */
             status: "cancellation_requested" | "already_terminal";
+        };
+        /**
+         * ChoroplethMeta
+         * @description Graduated-colour scale for a choropleth layer, computed server-side once so
+         *     every tile + the legend share the SAME class breaks (per-tile MVT can't derive
+         *     global quantiles). The frontend maps ``breaks`` → ramp colours.
+         *
+         *     ``breaks`` are the interior quantile boundaries (``len == classes - 1``,
+         *     strictly increasing); ``min``/``max`` bound the legend. Colours are a frontend
+         *     concern (the ramp lives there), so they're intentionally not carried here.
+         */
+        ChoroplethMeta: {
+            /** Attribute */
+            attribute: string;
+            /** Breaks */
+            breaks: number[];
+            /** Min */
+            min: number;
+            /** Max */
+            max: number;
         };
         /** CurrentRegionResponse */
         CurrentRegionResponse: {
@@ -598,6 +768,10 @@ export interface components {
             geometry_geojson?: {
                 [key: string]: unknown;
             } | null;
+            /** Buffer Geojson */
+            buffer_geojson?: {
+                [key: string]: unknown;
+            } | null;
             /** Preview Hash */
             preview_hash?: string | null;
             /** Feature Id */
@@ -613,10 +787,87 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * DraftBody
+         * @description Permissive validation for ``PUT …/draft``. The draft is a
+         *     work-in-progress, possibly-incomplete config (see
+         *     ``04_CONFIGURATION_MANAGEMENT.md`` "Draft vs snapshot"), so the
+         *     only hard requirement is the identity needed for the ``projects``
+         *     row; every other section is optional and passes through via
+         *     ``extra="allow"``. Full ``ProjectConfig`` validation is deferred
+         *     to apply.
+         */
+        DraftBody: {
+            /** Name */
+            name: string;
+            /** Codename */
+            codename: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * IndicatorListItem
+         * @description One catalog indicator + its computed status for this project.
+         *
+         *     Carries the indicator's ``parameters_schema`` (JSON Schema from its Pydantic
+         *     parameter model) and modern↔``__legacy`` pairing so the web UI can render a
+         *     per-indicator config form and a variant toggle. The current per-project
+         *     override/disabled *values* are NOT here — the UI reads those from its own
+         *     project draft (``config.indicators``).
+         */
+        IndicatorListItem: {
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description?: string | null;
+            /** Category */
+            category?: string | null;
+            /** Result Grain */
+            result_grain: string;
+            /** Computation Kind */
+            computation_kind: string;
+            /** Value Type */
+            value_type: string;
+            /** Unit */
+            unit?: string | null;
+            /**
+             * Parameters Schema
+             * @default {}
+             */
+            parameters_schema: {
+                [key: string]: unknown;
+            };
+            /**
+             * Is Legacy
+             * @default false
+             */
+            is_legacy: boolean;
+            /** Variant Slug */
+            variant_slug?: string | null;
+            /** Computed */
+            computed: boolean;
+            /** Result Set Id */
+            result_set_id?: string | null;
+            /** Completed At */
+            completed_at?: string | null;
+            /** Network Mode */
+            network_mode?: string | null;
+        };
+        /** IndicatorListResponse */
+        IndicatorListResponse: {
+            /** Items */
+            items: components["schemas"]["IndicatorListItem"][];
+            /** Ingested */
+            ingested: boolean;
+            /** Network Mode */
+            network_mode: string;
         };
         /** LastRun */
         LastRun: {
@@ -654,6 +905,7 @@ export interface components {
             default_visible: boolean;
             /** Scenario Aware */
             scenario_aware: boolean;
+            choropleth?: components["schemas"]["ChoroplethMeta"] | null;
             /** Geojson Url */
             geojson_url?: string | null;
             /** Tile Url Template */
@@ -751,6 +1003,10 @@ export interface components {
             geometry_geojson?: {
                 [key: string]: unknown;
             } | null;
+            /** Buffer Geojson */
+            buffer_geojson?: {
+                [key: string]: unknown;
+            } | null;
             /** Preview Hash */
             preview_hash?: string | null;
             /** Display Name */
@@ -767,8 +1023,8 @@ export interface components {
         /**
          * ProjectSummary
          * @description A project's identity row: both the ``GET /api/v1/projects`` list item
-         *     (web selector) and the ``save_intent`` / ``save_draft`` response — the same
-         *     four identity fields.
+         *     (web selector) and the ``save_draft`` response — the same four identity
+         *     fields.
          */
         ProjectSummary: {
             /**
@@ -815,6 +1071,10 @@ export interface components {
             };
             /** Geometry Geojson */
             geometry_geojson?: {
+                [key: string]: unknown;
+            } | null;
+            /** Buffer Geojson */
+            buffer_geojson?: {
                 [key: string]: unknown;
             } | null;
             /** Preview Hash */
@@ -1055,7 +1315,7 @@ export interface operations {
             };
         };
     };
-    save_intent_api_v1_projects__project_id__post: {
+    get_draft_api_v1_projects__project_id__draft_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -1065,6 +1325,43 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_draft_api_v1_projects__project_id__draft_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -1115,73 +1412,11 @@ export interface operations {
             };
         };
     };
-    get_draft_api_v1_projects__project_id__draft_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    save_draft_api_v1_projects__project_id__draft_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectSummary"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     apply_api_v1_projects__project_id__apply_post: {
         parameters: {
-            query?: never;
+            query?: {
+                refresh?: boolean;
+            };
             header?: never;
             path: {
                 project_id: string;
@@ -1671,6 +1906,26 @@ export interface operations {
             };
         };
     };
+    example_config_api_v1_config_example_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     list_profiles_api_v1_uploads_profiles_get: {
         parameters: {
             query?: never;
@@ -1716,6 +1971,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UploadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_indicators_api_v1_projects__project_id__indicators_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndicatorListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_indicators_api_v1_projects__project_id__indicators_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_assets_api_v1_projects__project_id__assets_get: {
+        parameters: {
+            query?: {
+                zone?: ("raw" | "standardized" | "curated" | "serving" | "report") | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetListResponse"];
                 };
             };
             /** @description Validation Error */

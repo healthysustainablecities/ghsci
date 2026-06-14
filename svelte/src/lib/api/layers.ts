@@ -8,6 +8,16 @@ import { problemMessage, unwrap } from '$lib/api/submit';
 
 export type LayerTransport = 'geojson' | 'mvt' | 'raster';
 
+/** Graduated-colour scale for a choropleth layer, computed server-side so every
+ *  tile + the legend share the same class breaks. `breaks` are interior quantile
+ *  boundaries (strictly increasing); the frontend maps them to ramp colours. */
+export type ChoroplethMeta = {
+	attribute: string;
+	breaks: number[];
+	min: number;
+	max: number;
+};
+
 export type LayerManifestEntry = {
 	type_slug: string;
 	name: string;
@@ -20,6 +30,10 @@ export type LayerManifestEntry = {
 	cluster: boolean;
 	default_visible: boolean;
 	scenario_aware: boolean;
+	/** When set, the layer is drawn as a graduated choropleth (its per-feature
+	 *  value rides in the geojson `properties` / MVT tile under `attribute`);
+	 *  otherwise a flat single-colour fill. */
+	choropleth: ChoroplethMeta | null;
 	geojson_url: string | null;
 	tile_url_template: string | null;
 };
@@ -112,17 +126,22 @@ export function layerGeojsonQuery(projectId: () => string, typeSlug: () => strin
 /** Terminal run statuses — once reached, polling stops. */
 export const RUN_TERMINAL = new Set(['succeeded', 'partial_success', 'failed', 'cancelled']);
 
-/** Humanize a task node_ref into a short step name. Loader steps are
- *  "{provider}.{role}.{keys}" → show the role (e.g. "network", "sample points");
- *  indicators are a bare slug → show it. */
-function runStepLabel(nodeRef: string): string {
-	const role = nodeRef.includes('.') ? nodeRef.split('.')[1] : nodeRef;
-	return (role ?? nodeRef).replace(/_/g, ' ');
-}
+import { roleFromNodeRef, stepLabel } from '$lib/components/explore/pipelineSteps';
 
-/** Poll one run until terminal, naming the active step from its task list. Drives
+/** One pipeline step in run order, for the Explore "building…" checklist. */
+export type RunStep = {
+	/** Loader role / indicator slug (the checklist key). */
+	key: string;
+	/** Friendly display name. */
+	label: string;
+	/** Task lifecycle status (pending / ready / running / succeeded / …). */
+	status: string;
+};
+
+/** Poll one run until terminal, exposing its task list as ordered steps. Drives
  *  the Explore "building…" progress. `enabled` only while `runId()` is set; stops
- *  polling once the run is terminal. Returns the run plus a `currentStep` string. */
+ *  polling once the run is terminal. Returns the run plus `currentStep` (the
+ *  active step's label) and `steps` (the full ordered checklist). */
 export function runProgressQuery(runId: () => string | null) {
 	return createQuery(() => ({
 		queryKey: ['run', runId()],
@@ -137,8 +156,10 @@ export function runProgressQuery(runId: () => string | null) {
 				params: { path: { run_id: id } }
 			});
 			if (error || !data) throw new Error(problemMessage(error));
-			// While running, peek at the task list to name the current step.
+			// While running, fetch the task list for the per-step checklist + the
+			// active step's name. Tasks come back in run (topological) order.
 			let currentStep: string | null = null;
+			let steps: RunStep[] = [];
 			if (!RUN_TERMINAL.has(data.status)) {
 				const tasks = await api.GET('/api/v1/runs/{run_id}/tasks', {
 					params: { path: { run_id: id } }
@@ -147,10 +168,41 @@ export function runProgressQuery(runId: () => string | null) {
 					node_ref: string;
 					status: string;
 				}>;
-				const active = items.find((t) => t.status === 'running');
-				if (active) currentStep = runStepLabel(active.node_ref);
+				steps = items.map((t) => {
+					const key = roleFromNodeRef(t.node_ref);
+					return { key, label: stepLabel(key), status: t.status };
+				});
+				const active = steps.find((s) => s.status === 'running');
+				if (active) currentStep = active.label;
 			}
-			return { ...data, currentStep };
+			return { ...data, currentStep, steps };
+		}
+	}));
+}
+
+/** A failed run's failing steps — powers the Explore "Build failed" detail. Fetches
+ *  the run's tasks and returns the genuinely failed ones (not cascade "skipped"),
+ *  each with a friendly step name + the exception message. Enabled only when a
+ *  `runId` is given (the failed run); not polled (the run is terminal). */
+export function runFailuresQuery(runId: () => string | null) {
+	return createQuery(() => ({
+		queryKey: ['run-failures', runId()],
+		enabled: browser && !!runId(),
+		staleTime: 60_000,
+		queryFn: async () => {
+			const id = runId() as string;
+			const { data, error } = await api.GET('/api/v1/runs/{run_id}/tasks', {
+				params: { path: { run_id: id } }
+			});
+			if (error || !data) throw new Error(problemMessage(error));
+			const items = (data.items ?? []) as Array<{
+				node_ref: string;
+				status: string;
+				error: string | null;
+			}>;
+			return items
+				.filter((t) => t.status === 'failed')
+				.map((t) => ({ step: stepLabel(roleFromNodeRef(t.node_ref)), error: t.error ?? 'failed' }));
 		}
 	}));
 }

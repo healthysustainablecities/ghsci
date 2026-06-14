@@ -637,6 +637,11 @@ def test_grouped_by_filters_relationships_to_requested_parent_type(
         name="Region",
         geometry_family="polygon",
     )
+    # The decoy region + sample_point are added as an incremental batch on
+    # the seed's source but under the SAME ingestion run (``run_id``). Orphan
+    # retirement keys on the ingestion run, so this pure ADD does not retire
+    # the legit ``sp-1..sp-4`` (a fresh run would have marked them prior-apply
+    # orphans). region.id must still never appear as a grid group key.
     region = backend.feature.bulk_insert_features(
         [
             FeatureWrite(

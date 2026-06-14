@@ -39,10 +39,11 @@ def test_population_loader_chain_schedules_only_population_per_sqkm(
 ) -> None:
     """The population vertical-slice apply (RegionLoader +
     RasterGridLoader configured for population) produces region +
-    grid_cell features and population_total observations. Of the 26 registered
-    builtins, only ``population_per_sqkm`` has all its inputs
-    covered. The other 25 require sample_point /
-    AccessibilityLoader / GTFS data the chain doesn't produce.
+    grid_cell features and population_total observations. Only
+    ``population_per_sqkm`` has all its inputs covered; every other indicator
+    requires network / sample_point / poi / open_space / pt_stop data (the
+    accessibility producers + their downstream scores) the population chain
+    doesn't produce.
     """
     # Force builtins to register.
     import ghsci.indicators.builtins  # noqa: F401
@@ -262,80 +263,182 @@ def test_filter_returns_topological_order(empty_backend: Any) -> None:
     assert slugs == ["population_per_sqkm"]
 
 
-# ---- F10: AccessibilityLoader buffer-derived density keys ----------------
+# ---- Optional inputs never block scheduling (IDL ``required`` flag) ---------
 
 
-def test_accessibility_dynamic_observation_keys_track_buffer() -> None:
-    """The density observation keys embed the configured buffer; the
-    classmethod the planner reads must reflect it (default 1000m, override
-    500m)."""
-    from ghsci.loaders.builtins.accessibility import AccessibilityLoader
-
-    assert AccessibilityLoader.dynamic_observation_keys({}) == [
-        "population_within_1000m_network_per_sqkm",
-        "intersection_density_within_1000m_network_per_sqkm",
-    ]
-    assert AccessibilityLoader.dynamic_observation_keys(
-        {"density_buffer_m": 500.0}
-    ) == [
-        "population_within_500m_network_per_sqkm",
-        "intersection_density_within_500m_network_per_sqkm",
-    ]
-
-
-def test_resolver_merges_buffer_derived_density_keys(empty_backend: Any) -> None:
-    """A non-default ``density_buffer_m`` makes AccessibilityLoader emit
-    ``population_within_<buffer>m_network_per_sqkm``. The planner must merge
-    that per-instance key (via ``dynamic_observation_keys``) so an indicator
-    consuming it is schedulable; with the default buffer the same indicator is
-    NOT schedulable (the loader emits the 1000m key instead). This guards the
-    plumbing that keeps Family-2/3 density indicators schedulable under an
-    overridden buffer."""
-    import ghsci.indicators.builtins  # noqa: F401  (register builtins)
+def test_optional_inputs_do_not_block_scheduling(empty_backend: Any) -> None:
+    """An indicator whose ``ObservationInput`` / ``IndicatorResultInput`` is
+    ``required=False`` stays schedulable even when that source is absent — the
+    planner must honor ``required`` for every input kind, not just
+    ``FeatureInput`` (the kernel handles the absent value). A required input on
+    the same missing source is correctly NOT schedulable (control)."""
     from ghsci.indicators import indicator_registry
     from ghsci.indicators.decorator import indicator
     from ghsci.indicators.idl import (
         IndicatorContext,
+        IndicatorResultInput,
         IndicatorResultRow,
         ObservationInput,
     )
-    from ghsci.loaders.builtins.accessibility import AccessibilityLoader
 
-    @indicator(
-        slug="f10test_density_500_consumer",
-        name="consumes the 500m density key",
-        computation_kind="direct",
-        result_grain="sample_point",
-        value_type="numeric",
-        unit="people_per_km2",
-        valid_min=0.0,
-        valid_max=1000000.0,
-        aggregation_method="mean",
-        inputs={
-            "obs": ObservationInput(
-                attribute_key="population_within_500m_network_per_sqkm",
-                feature_type_slug="sample_point",
-            ),
-        },
-    )
-    def _consumer(
-        ctx: IndicatorContext, inputs: dict, params: Any
-    ) -> Any:  # pragma: no cover - never executed in this planner test
-        yield IndicatorResultRow(feature_id=None, value=0.0)
+    def _fresh_kernel() -> Any:
+        # A distinct fn per slug — the registry stores the fn and derives the
+        # spec from ``fn.__indicator_spec__``, so reusing one fn would make
+        # every slug report the last-stamped spec.
+        def _k(ctx: IndicatorContext, inputs: dict, params: Any) -> Any:
+            yield IndicatorResultRow(feature_id=None, value=0.0)  # pragma: no cover
 
+        return _k
+
+    specs = {
+        "opt_obs": ObservationInput(
+            attribute_key="never_produced_key",
+            feature_type_slug="sample_point",
+            required=False,
+        ),
+        "req_obs": ObservationInput(
+            attribute_key="never_produced_key",
+            feature_type_slug="sample_point",
+            required=True,
+        ),
+        "opt_ir": IndicatorResultInput(
+            dependency_indicator_slug="never_scheduled_dep", required=False
+        ),
+        "req_ir": IndicatorResultInput(
+            dependency_indicator_slug="never_scheduled_dep", required=True
+        ),
+    }
+    registered: list[str] = []
     try:
-        with_override = _resolve_schedulable_indicator_slugs(
-            loader_classes=[AccessibilityLoader],
-            project_backend=empty_backend,
-            params_by_role={"accessibility": {"density_buffer_m": 500.0}},
-        )
-        without_override = _resolve_schedulable_indicator_slugs(
-            loader_classes=[AccessibilityLoader],
-            project_backend=empty_backend,
-            params_by_role={"accessibility": {}},
+        for slug, inp in specs.items():
+            kind = "composite" if "ir" in slug else "direct"
+            indicator(
+                slug=slug,
+                name=slug,
+                computation_kind=kind,
+                result_grain="sample_point",
+                value_type="numeric",
+                aggregation_method="mean",
+                inputs={"x": inp},
+            )(_fresh_kernel())
+            registered.append(slug)
+
+        schedulable = set(
+            _resolve_schedulable_indicator_slugs(
+                loader_classes=[],
+                project_backend=empty_backend,
+            )
         )
     finally:
-        indicator_registry.unregister("f10test_density_500_consumer")
+        for slug in registered:
+            indicator_registry.unregister(slug)
 
-    assert "f10test_density_500_consumer" in with_override
-    assert "f10test_density_500_consumer" not in without_override
+    # Optional inputs → schedulable despite the absent source.
+    assert "opt_obs" in schedulable
+    assert "opt_ir" in schedulable
+    # Required inputs on the same missing source → not schedulable.
+    assert "req_obs" not in schedulable
+    assert "req_ir" not in schedulable
+
+
+# ---- resolve_indicator_run_args (the indicator_only run's planner) --------
+
+
+def test_indicator_run_args_empty_project_schedules_nothing(
+    empty_backend: Any,
+) -> None:
+    """An indicator-only run against a never-ingested project resolves to
+    zero slugs (the API turns this into a 422 before opening a run)."""
+    import ghsci.indicators.builtins  # noqa: F401
+    from ghsci.orchestration.resolver import resolve_indicator_run_args
+    from ghsci.testing import make_project_config
+
+    args = resolve_indicator_run_args(make_project_config(), empty_backend)
+    assert args.indicator_slugs == []
+
+
+def test_indicator_run_args_schedules_from_prior_ingested_state(
+    empty_backend: Any,
+) -> None:
+    """Prior ingested state (grid_cell features + population_total
+    observations) makes ``population_per_sqkm`` schedulable in an
+    indicator-only run — clause (b) of the planner contract via the
+    ``resolve_indicator_run_args`` entry point the API actually calls."""
+    from datetime import UTC, datetime
+
+    import ghsci.indicators.builtins  # noqa: F401
+    from ghsci.orchestration.resolver import resolve_indicator_run_args
+    from ghsci.storage.ids import IngestionRunId
+    from ghsci.storage.interfaces.feature import FeatureWrite
+    from ghsci.storage.interfaces.observation import ObservationWrite
+    from ghsci.testing import make_project_config
+
+    grid_type = empty_backend.feature_type.upsert_feature_type(
+        type_slug="grid_cell",
+        name="Grid Cell",
+        geometry_family="polygon",
+    )
+    src = empty_backend.source_catalog.register_or_get_source(
+        slot_name="population",
+        provider="ghs",
+        storage_type="raster",
+        integration_role="population",
+        loader="raster_grid",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "GHS-POP",
+            "attribution": "JRC",
+            "license": "CC-BY-4.0",
+            "citations": ["GHS-POP"],
+        },
+    )
+    run_id = IngestionRunId(uuid4())
+    cells = empty_backend.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=grid_type.id,
+                type_slug="grid_cell",
+                source_id=src.id,
+                ingestion_run_id=run_id,
+                geometry_wkb_hex="0103000000010000000500000000000000000000000000000000000000"
+                "00000000000000000000000000000040"
+                "0000000000004000000000000000400000000000000040"
+                "00000000000000000000000000000000"
+                "00000000000000000000000000000000",
+                source_record_ref="cell-1",
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+    empty_backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=cells[0].id,
+                attribute_key="population_total",
+                value_type="numeric",
+                value_numeric=100.0,
+                source_id=src.id,
+                ingestion_run_id=run_id,
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+
+    args = resolve_indicator_run_args(make_project_config(), empty_backend)
+    assert "population_per_sqkm" in args.indicator_slugs
+
+
+def test_indicator_run_args_carries_network_mode_from_config(
+    empty_backend: Any,
+) -> None:
+    """The run dimension stamped on every result_set comes from the
+    config's ``street_network.profile``."""
+    import ghsci.indicators.builtins  # noqa: F401
+    from ghsci.orchestration.resolver import resolve_indicator_run_args
+    from ghsci.settings import StreetNetworkConfig
+    from ghsci.testing import make_project_config
+
+    cfg = make_project_config(street_network=StreetNetworkConfig(profile="cycling"))
+    args = resolve_indicator_run_args(cfg, empty_backend)
+    assert args.network_mode == "cycling"

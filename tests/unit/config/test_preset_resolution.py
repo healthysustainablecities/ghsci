@@ -110,6 +110,60 @@ def test_preset_loader_mismatch_rejected() -> None:
 
 
 @pytest.mark.unit
+def test_bundled_preset_default_params_use_declared_loader_fields() -> None:
+    """Every bundled preset's ``default_params`` must contain only keys the
+    target loader's params model declares. Every loader params model is
+    ``extra="forbid"``, so an invented key fails EVERY apply that selects the
+    preset — exactly the ``osm_geofabrik_planet_latest`` drift that shipped
+    ``{"source": ..., "extract": ...}`` (neither exists on OsmLoaderParams).
+    This test makes that class of preset/loader drift a CI failure."""
+    from ghsci.loaders.builtins.gtfs import GtfsLoaderParams
+    from ghsci.loaders.builtins.osm import OsmLoaderParams
+    from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
+
+    params_model_by_loader: dict[str, type] = {
+        "raster_grid_loader": RasterGridLoaderParams,
+        "osm_loader": OsmLoaderParams,
+        "gtfs_loader": GtfsLoaderParams,
+    }
+    # SourceSelection-level keys the resolver consumes/translates BEFORE the
+    # loader's params model sees them (e.g. each GTFS entry's ``source_path``
+    # becomes an element of GtfsLoaderParams.feed_paths).
+    resolver_level_keys: dict[str, set[str]] = {
+        "gtfs_loader": {"source_path"},
+    }
+    presets = preset_registry.list()
+    assert presets, "expected bundled presets in the registry"
+    for preset in presets:
+        model = params_model_by_loader.get(preset.loader)
+        assert model is not None, (
+            f"preset {preset.id!r}: loader {preset.loader!r} has no params-model "
+            "mapping in this test — add it so default_params drift stays covered"
+        )
+        allowed = set(model.model_fields) | resolver_level_keys.get(
+            preset.loader, set()
+        )
+        unknown = set(preset.default_params) - allowed
+        assert not unknown, (
+            f"preset {preset.id!r} default_params carry keys not declared on "
+            f"{model.__name__} (extra='forbid' — they would fail every apply "
+            f"selecting this preset): {sorted(unknown)}"
+        )
+
+
+@pytest.mark.unit
+def test_osm_geofabrik_preset_default_params_validate_against_osm_loader() -> None:
+    """The Geofabrik OSM preset pins the auto-fetch provider via the REAL
+    ``OsmLoaderParams`` field (regression for the broken
+    ``{"source": "geofabrik", "extract": "planet"}`` params)."""
+    from ghsci.loaders.builtins.osm import OsmLoaderParams
+
+    preset = preset_registry.get("osm_geofabrik_planet_latest")
+    params = OsmLoaderParams.model_validate(preset.default_params)
+    assert params.osm_extract_source == "Geofabrik"
+
+
+@pytest.mark.unit
 def test_preset_registry_filterable_by_loader() -> None:
     pop = preset_registry.list(loader="raster_grid_loader")
     # ``list`` sorts by id; all bundled population presets target raster_grid.

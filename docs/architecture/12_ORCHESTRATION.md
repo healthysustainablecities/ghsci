@@ -80,7 +80,7 @@ flowchart TD
 | `id` | uuid | run identifier |
 | `project_id` | uuid → `projects.id` | scope |
 | `config_snapshot_id` | uuid → `project_config_snapshots.id` | reproducibility anchor |
-| `kind` | enum | `apply` (full) \| `partial_apply` (subset of indicators) \| `indicator_only` (no loader work needed) |
+| `kind` | enum | `apply` (**ingest-only**: the loader chain, no indicator tasks — the pipeline the Explore map auto-triggers) \| `partial_apply` (reserved: subset re-ingest) \| `indicator_only` (indicator computation against already-ingested state; launched by `POST …/indicators/run`, referencing the last successful ingest's snapshot — no new snapshot) |
 | `intent_json` | json | the resolved selection of loaders + indicators for this run; audit-only, planner uses the snapshot |
 | `scenario_id` | uuid \| null | baseline = NULL; **active in v1**. References `catalog.scenario.id`. Flows from this column to every task's per-step record (`ingestion_run.scenario_id`, `indicator_result_set.scenario_id`) and into all repository reads dispatched by the run. |
 | `status` | enum | `pending`, `running`, `succeeded`, `partial_success`, `failed`, `cancelled` |

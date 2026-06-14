@@ -177,12 +177,20 @@ class IndicatorResultRepository(Protocol):
     def list_values_for_set(
         self,
         result_set_id: IndicatorResultSetId,
-    ) -> dict[FeatureId, float]:
+        *,
+        include_nulls: bool = False,
+    ) -> dict[FeatureId, float | None]:
         """Projection pushdown — return only ``(feature_id, value_numeric)``.
 
         Skips Pydantic row materialization for Family-3 composite
-        indicators that only need the per-feature scalar. Non-numeric
-        rows (``value_numeric IS NULL``) are omitted.
+        indicators that only need the per-feature scalar.
+
+        ``include_nulls=False`` (default): rows with
+        ``value_numeric IS NULL`` are omitted from the result.
+        ``include_nulls=True``: NULL rows included with value ``None`` —
+        Family 1 ``__legacy`` consumers need this to detect an all-null
+        upstream column (e.g. every ``sp_distance_pt_stop_m`` row null in a
+        no-GTFS project) and propagate it as missing data rather than 0.
 
         Mirrors ``ObservationRepository.list_current_values`` —
         cProfile evidence on ``sp_daily_living_score`` (medium scale,

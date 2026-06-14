@@ -616,3 +616,129 @@ def test_reprojected_grid_bounds_cells_across_crs(tmp_path: Path) -> None:
     geom = shapely.wkb.loads(bytes.fromhex(batch.features[0].geometry_wkb_hex))
     minx, miny, maxx, maxy = geom.bounds
     assert -180.0 <= minx <= 180.0 and -90.0 <= miny <= 90.0
+
+
+# ---- area_intersection_pct contract: every grid_method emits it ----------
+
+
+@pytest.mark.unit
+def test_metric_regular_cells_carry_area_intersection_pct(tmp_path: Path) -> None:
+    """``metric_regular`` cells carry ``area_intersection_pct`` (the
+    cell∩region fraction in ``grid_crs``), per the params contract that
+    EVERY emitted cell records it regardless of grid_method."""
+    src_tif = tmp_path / "ras.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.arange(1, 17, dtype="float32").reshape(4, 4),
+    )
+    region_polygon = box(0.5, 0.5, 3.5, 3.5)
+    p = RasterGridLoaderParams(
+        source_path=str(src_tif),
+        feature_type_id=str(uuid4()),
+        attribute_key="population_total",
+        unit="people",
+        grid_method="metric_regular",
+        grid_size_m=100_000.0,
+        grid_crs="EPSG:3857",
+    )
+    ctx = _make_ctx(p.model_dump(), tmp_path)
+    batch = RasterGridLoader().derive(
+        ctx, {"region": _make_region_upstream(region_polygon)}
+    )
+    assert batch.features
+    pcts = [f.attributes_json["area_intersection_pct"] for f in batch.features]
+    assert all(0.0 < pct <= 1.0 + 1e-9 for pct in pcts)
+    # The snapped fishnet has both fully-interior and boundary cells.
+    assert any(pct == pytest.approx(1.0) for pct in pcts)
+    assert any(pct < 0.999 for pct in pcts)
+    # Mode-specific attrs still present alongside the shared ones.
+    feat = batch.features[0]
+    assert feat.attributes_json["grid_method"] == "metric_regular"
+    assert "area_km2" in feat.attributes_json
+
+
+@pytest.mark.unit
+def test_reprojected_cells_carry_area_intersection_pct(tmp_path: Path) -> None:
+    """``raster_pixels_in_target_crs`` cells carry
+    ``area_intersection_pct`` (the pixel∩region fraction in
+    ``grid_crs``); centroid inclusion records 1.0 (binary in/out),
+    matching the default ``raster_pixels`` convention."""
+    src_tif = tmp_path / "ras.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.array([[1.0, 2.0], [3.0, 4.0]], dtype="float32"),
+    )
+    region_polygon = box(0.0, 2.0, 2.0, 4.0)
+    p = RasterGridLoaderParams(
+        source_path=str(src_tif),
+        feature_type_id=str(uuid4()),
+        attribute_key="population_total",
+        unit="people",
+        grid_method="raster_pixels_in_target_crs",
+        grid_crs="EPSG:3857",
+    )
+    ctx = _make_ctx(p.model_dump(), tmp_path)
+    batch = RasterGridLoader().derive(
+        ctx, {"region": _make_region_upstream(region_polygon)}
+    )
+    assert batch.features
+    for feat in batch.features:
+        pct = feat.attributes_json["area_intersection_pct"]
+        assert 0.0 < pct <= 1.0 + 1e-9
+        assert feat.attributes_json["grid_method"] == "raster_pixels_in_target_crs"
+
+    # Centroid inclusion: binary in/out — pct recorded as 1.0.
+    p_centroid = RasterGridLoaderParams(
+        source_path=str(src_tif),
+        feature_type_id=str(uuid4()),
+        attribute_key="population_total",
+        unit="people",
+        grid_method="raster_pixels_in_target_crs",
+        grid_crs="EPSG:3857",
+        pixel_inclusion="centroid",
+    )
+    ctx2 = _make_ctx(p_centroid.model_dump(), tmp_path)
+    batch2 = RasterGridLoader().derive(
+        ctx2, {"region": _make_region_upstream(region_polygon)}
+    )
+    assert batch2.features
+    assert all(
+        f.attributes_json["area_intersection_pct"] == 1.0 for f in batch2.features
+    )
+
+
+# ---- external_file_reports (raw-zone inventory hook) ----------------------
+
+
+def test_external_file_reports_mode_a_reports_the_source_raster() -> None:
+    """Mode A (upload): one report for source_path, no fetch metadata."""
+    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
+
+    reports = RasterGridLoader.external_file_reports({"source_path": "/data/pop.tif"})
+    assert len(reports) == 1
+    assert str(reports[0].path) == "/data/pop.tif"
+    assert reports[0].format == "geotiff"
+    assert reports[0].metadata_json == {}
+
+
+def test_external_file_reports_mode_b_carries_fetch_provenance() -> None:
+    """Mode B: the runner calls this with the post-resolve params (injected
+    source_path = the downloaded clip); the fetch intent rides in metadata."""
+    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
+
+    reports = RasterGridLoader.external_file_reports(
+        {
+            "source_path": "/cache/population/worldpop_es_2024_clip.tif",
+            "fetch": {"provider": "worldpop", "year": 2024},
+        }
+    )
+    assert len(reports) == 1
+    assert reports[0].metadata_json == {"fetch": {"provider": "worldpop", "year": 2024}}
+
+
+def test_external_file_reports_empty_without_source_path() -> None:
+    """No source_path (the hook ran before resolve injected it, or a stub) —
+    report nothing rather than a bogus path."""
+    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
+
+    assert RasterGridLoader.external_file_reports({}) == []

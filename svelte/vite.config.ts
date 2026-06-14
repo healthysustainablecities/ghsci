@@ -7,6 +7,13 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
 	plugins: [tailwindcss(), sveltekit(), devtoolsJson()],
 	server: {
+		// GHSCI gets its own fixed dev port so it never collides with another
+		// project's dev server (which defaults to Vite's 5173). `strictPort` makes
+		// a conflict fail loudly instead of silently drifting to the next free
+		// port — drifting is what left the browser pointed at a different app's
+		// 5173 while GHSCI was actually serving on 5174.
+		port: 5180,
+		strictPort: true,
 		proxy: {
 			'/api': {
 				target: 'http://localhost:8000',

@@ -29,6 +29,7 @@ Workflow (linear, no cascade):
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -53,6 +54,7 @@ from ghsci.loaders.taxonomies.gtfs_vocab import (
 from ghsci.loaders.types import (
     CuratedWriteBatch,
     ExpectationSet,
+    ExternalFileReport,
     LoaderContext,
 )
 from ghsci.storage.ids import FeatureTypeId
@@ -170,6 +172,37 @@ class _StopRecord(BaseModel):
     interpolated: bool
 
 
+def _stop_record_to_json(rec: _StopRecord) -> dict[str, Any]:
+    """JSON-serializable form of a ``_StopRecord`` for the Tier-2 stats cache —
+    geometry as WKB hex, the rest plain scalars/lists."""
+    return {
+        "namespaced_stop_id": rec.namespaced_stop_id,
+        "feed_id": rec.feed_id,
+        "raw_stop_id": rec.raw_stop_id,
+        "geometry_wkb_hex": shapely.wkb.dumps(rec.geometry).hex(),
+        "headway_min": rec.headway_min,
+        "num_trips": rec.num_trips,
+        "route_types": rec.route_types,
+        "agency_ids": rec.agency_ids,
+        "interpolated": rec.interpolated,
+    }
+
+
+def _stop_record_from_json(d: dict[str, Any]) -> _StopRecord:
+    """Inverse of ``_stop_record_to_json`` (cache read-back)."""
+    return _StopRecord(
+        namespaced_stop_id=d["namespaced_stop_id"],
+        feed_id=d["feed_id"],
+        raw_stop_id=d["raw_stop_id"],
+        geometry=shapely.wkb.loads(bytes.fromhex(d["geometry_wkb_hex"])),
+        headway_min=d["headway_min"],
+        num_trips=d["num_trips"],
+        route_types=d["route_types"],
+        agency_ids=d["agency_ids"],
+        interpolated=d["interpolated"],
+    )
+
+
 # ---------------------------------------------------------------------
 # Loader.
 # ---------------------------------------------------------------------
@@ -221,6 +254,14 @@ class GtfsLoader:
             error_prefix="GtfsLoader.source_fingerprint: feed",
         )
 
+    @classmethod
+    def external_file_reports(cls, params: dict[str, Any]) -> list[ExternalFileReport]:
+        """Raw-zone inventory entries — one per configured GTFS feed zip."""
+        return [
+            ExternalFileReport(path=Path(feed), format="gtfs.zip")
+            for feed in params.get("feed_paths") or []
+        ]
+
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
     ) -> CuratedWriteBatch:
@@ -232,10 +273,33 @@ class GtfsLoader:
             region_result, params.region_record_ref, loader_name="GtfsLoader"
         )
 
-        # Compute per-stop records across all feeds.
-        all_records: list[_StopRecord] = list(
-            self._load_and_compute(params, region_polygon)
+        # Tier-2 artifact cache for the expensive gtfs-kit parse + headway
+        # compute. The whole stop-record set is determined by the runner's input
+        # fingerprint (feed bytes via ``source_fingerprint`` + stats params +
+        # region identity), so one cache entry keyed by it skips re-parsing every
+        # feed on a rebuild; a changed feed / param / region → new fingerprint →
+        # recompute. ``force_refresh`` recomputes regardless.
+        from ghsci.loaders import _artifact_cache as ac
+
+        def _compute(staging: Path) -> None:
+            records = list(self._load_and_compute(params, region_polygon))
+            (staging / "stop_records.json").write_text(
+                json.dumps([_stop_record_to_json(r) for r in records])
+            )
+
+        key = ctx.input_fingerprint or ac.fingerprint(
+            ctx.params, shapely.wkb.dumps(region_polygon).hex()
         )
+        landing = ac.get_or_build(
+            ac.durable_base(ctx, "stats", tier=2) / key[:16],
+            ["stop_records.json"],
+            _compute,
+            force=ctx.force_refresh,
+        )
+        all_records: list[_StopRecord] = [
+            _stop_record_from_json(d)
+            for d in json.loads((landing / "stop_records.json").read_text())
+        ]
 
         # Emit one pt_stop feature per stop record.
         threshold_min = threshold_class_to_minutes(params.threshold_class)
@@ -651,8 +715,6 @@ def _per_stop_route_metadata(feed: Any) -> dict[str, dict[str, list[Any]]]:
     map by joining stop_times → trips → routes. Used to enrich
     each emitted stop's attributes_json with the modes / agencies
     visiting it."""
-    import pandas as pd
-
     if "stop_times" not in dir(feed) or feed.stop_times is None:
         return {}
     st_trips = feed.stop_times[["stop_id", "trip_id"]].drop_duplicates()
@@ -673,7 +735,6 @@ def _per_stop_route_metadata(feed: Any) -> dict[str, dict[str, list[Any]]]:
         if "agency_id" in group.columns:
             ag = sorted(set(str(x) for x in group["agency_id"].dropna().tolist()))
         out[str(stop_id)] = {"route_types": rt, "agency_ids": ag}
-    _ = pd  # silence unused-import lint when this branch is empty
     return out
 
 

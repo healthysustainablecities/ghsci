@@ -69,12 +69,6 @@ _TCQSM_HOURS: dict[TCQSMTimeWindow, tuple[str, str]] = {
 }
 
 
-def time_window_is_weekend(window: TCQSMTimeWindow) -> bool:
-    """``True`` if the window covers a weekend day; loader picks the
-    representative_date accordingly."""
-    return window in ("saturday_daytime", "sunday_daytime")
-
-
 # ---------------------------------------------------------------------
 # NACTO frequency-class thresholds.
 # ---------------------------------------------------------------------
@@ -131,6 +125,5 @@ __all__ = [
     "RouteType",
     "TCQSMTimeWindow",
     "threshold_class_to_minutes",
-    "time_window_is_weekend",
     "time_window_to_hhmm",
 ]

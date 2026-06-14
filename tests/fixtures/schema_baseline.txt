@@ -118,20 +118,6 @@
   valid_from	TIMESTAMP	NOT NULL
   valid_to	TIMESTAMP	NULL
 
-# TABLE curated.feature_relationship_closure
-  ancestor_feature_id	UUID	NOT NULL
-  created_at	TIMESTAMP	NOT NULL
-  depth	INTEGER	NOT NULL
-  descendant_feature_id	UUID	NOT NULL
-  id	UUID	NOT NULL
-  is_current	BOOLEAN	NOT NULL
-  is_removal	BOOLEAN	NOT NULL
-  path_json	JSON	NOT NULL
-  relationship_kind	VARCHAR	NOT NULL
-  scenario_id	UUID	NULL
-  valid_from	TIMESTAMP	NOT NULL
-  valid_to	TIMESTAMP	NULL
-
 # TABLE curated.feature_type
   description	VARCHAR	NULL
   geometry_family	VARCHAR	NOT NULL

@@ -54,7 +54,6 @@ class PresetEntry(BaseModel):
     preset_id: str  # e.g. "amenity/school"
     name: str  # human-readable label
     tags: dict[str, str]  # the OSM tag predicate
-    geometry: list[str]  # ["point", "area", "line"]
 
 
 class PresetRegistry(BaseModel):
@@ -174,12 +173,10 @@ def load_preset_registry(release_dir: Path) -> PresetRegistry:
                 # Skip presets without a tag predicate (some upstream
                 # categories are pure UI groupings).
                 continue
-            geometry = raw.get("geometry", ["point"])
             entry = PresetEntry(
                 preset_id=preset_id,
                 name=raw.get("name", preset_id),
                 tags={str(k): str(v) for k, v in tags.items()},
-                geometry=list(geometry),
             )
             presets[preset_id] = entry
 

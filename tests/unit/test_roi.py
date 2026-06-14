@@ -28,6 +28,7 @@ from ghsci.roi import (
 )
 from ghsci.roi._geometry import (
     _auto_utm_crs,
+    assert_crs_covers,
     buffer_polygon,
     coerce_to_polygonal,
     geometry_from_geojson,
@@ -56,6 +57,38 @@ def _write_gpkg(
     gpd.GeoDataFrame(rows, geometry=polygons, crs="EPSG:4326").to_file(
         path, driver="GPKG"
     )
+
+
+# ---- assert_crs_covers (metric_crs ↔ region coverage guard) ------
+
+_TURIN = box(7.60, 45.00, 7.75, 45.10)
+_LAS_PALMAS = box(-15.47, 28.06, -15.33, 28.18)
+
+
+@pytest.mark.unit
+def test_assert_crs_covers_rejects_far_utm_zone() -> None:
+    # Turin (7.7°E) in EPSG:32628 (UTM 28N, valid ~18°W..12°W) is THE bug behind the
+    # "disconnected network": projecting there yields infinite coordinates. The error
+    # must name the correct local zone (EPSG:32632).
+    with pytest.raises(ValueError, match="EPSG:32632"):
+        assert_crs_covers("EPSG:32628", _TURIN)
+
+
+@pytest.mark.unit
+def test_assert_crs_covers_passes_correct_utm_zone() -> None:
+    assert_crs_covers("EPSG:32632", _TURIN)  # Turin's real zone → no raise
+
+
+@pytest.mark.unit
+def test_assert_crs_covers_allows_global_crs() -> None:
+    # EPSG:3857 has a worldwide area-of-use → always allowed (matches the resolver's
+    # existing "UTM or EPSG:3857" policy).
+    assert_crs_covers("EPSG:3857", _TURIN)  # no raise
+
+
+@pytest.mark.unit
+def test_assert_crs_covers_passes_las_palmas_in_28n() -> None:
+    assert_crs_covers("EPSG:32628", _LAS_PALMAS)  # the correct zone for Las Palmas
 
 
 # ---- coerce_to_polygonal -----------------------------------------
@@ -470,11 +503,14 @@ def test_resolve_wkt_and_geojson() -> None:
 
 @pytest.mark.unit
 def test_resolve_place_with_fake_geocoder() -> None:
-    fake = FakeGeocodingService(make_geocode_result(display_name="Las Palmas"))
+    fake = FakeGeocodingService(
+        make_geocode_result(display_name="Las Palmas", country_code="ES")
+    )
     roi = resolve_roi(PlaceSpec(query="Las Palmas", country_code="ES"), geocoder=fake)
     assert roi.geometry.equals(box(0.0, 0.0, 1.0, 1.0))
     assert roi.provenance["source_kind"] == "place"
     assert roi.provenance["display_name"] == "Las Palmas"
+    assert roi.provenance["country_code"] == "ES"
     assert roi.provenance["licence"] == "ODbL"
     assert roi.raw_bytes is not None
     assert fake.calls[0]["query"] == "Las Palmas"
@@ -556,6 +592,14 @@ def test_buffer_polygon_explicit_crs_matches_auto_utm() -> None:
     auto = buffer_polygon(geom, 1000.0)
     explicit = buffer_polygon(geom, 1000.0, crs="EPSG:32628")
     assert auto.equals_exact(explicit, tolerance=1e-9)
+
+
+@pytest.mark.unit
+def test_buffer_polygon_rejects_non_covering_crs() -> None:
+    # Same guard as the network's target_crs: a buffer CRS that doesn't cover the
+    # region projects it to infinity. Turin + EPSG:32628 → reject, naming 32632.
+    with pytest.raises(ValueError, match="EPSG:32632"):
+        buffer_polygon(_TURIN, 1000.0, crs="EPSG:32628")
 
 
 @pytest.mark.unit

@@ -14,6 +14,7 @@ import pytest
 import ghsci.api.region_service as region_service
 from ghsci.api.region_service import RegionPreviewRequest, preview_region
 from ghsci.settings.deployment import DeploymentConfig
+from ghsci.testing import FakeGeocodingService
 
 
 def _request() -> RegionPreviewRequest:
@@ -63,3 +64,21 @@ def test_no_deployment_does_not_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     preview_region(_request(), geocoder=None, deployment=None)
     preview_region(_request(), geocoder=None, deployment=None)
     assert len(calls) == 2  # NullCache → every call recomputes
+
+
+@pytest.mark.unit
+def test_preview_derives_country_code_when_requested() -> None:
+    request = RegionPreviewRequest.model_validate(
+        {
+            "region": {"kind": "bounds", "bbox": [7.57, 45.0, 7.78, 45.15]},
+            "derive_country_code": True,
+        }
+    )
+    geocoder = FakeGeocodingService(reverse_country_code="IT")
+
+    result = preview_region(request, geocoder=geocoder, deployment=None)
+
+    assert result.provenance["country_code"] == "IT"
+    assert len(geocoder.calls) == 1
+    assert geocoder.calls[0]["reverse_lon"] == pytest.approx(7.675)
+    assert geocoder.calls[0]["reverse_lat"] == pytest.approx(45.075)

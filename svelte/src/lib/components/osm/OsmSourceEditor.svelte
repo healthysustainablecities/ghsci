@@ -27,8 +27,8 @@
 	const uploadedName = $derived(osm?.metadata?.short_name ?? null);
 
 	// OSM is mandatory: ensure a source exists (default = download/Geofabrik) the
-	// moment the section opens for a real project. Seeds legacy drafts that
-	// predate OSM and guarantees the project never goes without it.
+	// moment the section opens for a real project, including after the user clears
+	// the source while switching modes.
 	$effect(() => {
 		if (projectStore.id && !projectStore.config.sources.osm) {
 			setOsmParams({ osm_extract_source: DEFAULT_PROVIDER });
@@ -43,10 +43,14 @@
 	// download). A pending upload (empty params) never overrides the choice.
 	let mode = $state<'download' | 'upload'>('download');
 	$effect(() => {
+		// Read both reactive params before branching (Svelte 5 tracks only the
+		// reads that execute — see the same pattern in PopulationSourceEditor).
 		const o = projectStore.config.sources.osm;
 		if (!o) return;
-		if (o.params?.source_path) mode = 'upload';
-		else if (o.params?.osm_extract_source) mode = 'download';
+		const sourcePath = o.params?.source_path;
+		const provider = o.params?.osm_extract_source;
+		if (sourcePath) mode = 'upload';
+		else if (provider) mode = 'download';
 	});
 
 	// Single writer: always attaches loader + (no preset) + OSM provenance

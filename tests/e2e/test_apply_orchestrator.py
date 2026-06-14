@@ -91,6 +91,30 @@ def test_apply_creates_run_and_returns_run_id(
 
 
 @pytest.mark.e2e
+def test_apply_refresh_query_records_force_refresh_on_run(
+    client: TestClient, stub_apply_chain
+) -> None:
+    """``POST /apply?refresh=true`` is the 'refresh sources' cache bust: it runs
+    a normal apply (operational, not a config change) and records the intent on
+    the run for audit. The flag threads to the loader runtime (the artifact-cache
+    bypass is unit-tested in the loader suite)."""
+    pid = str(uuid4())
+    response = client.post(
+        f"/api/v1/projects/{pid}/apply",
+        params={"refresh": "true"},
+        json=_payload(),
+        headers={"Prefer": "wait=10"},
+    )
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["status"] == "succeeded"
+
+    backend = client.app.state.backend
+    run = backend.run.get(uuid4().__class__(body["run_id"]))
+    assert run.intent_json.get("force_refresh") is True
+
+
+@pytest.mark.e2e
 def test_get_run_returns_404_problem_for_unknown_id(client: TestClient) -> None:
     response = client.get(f"/api/v1/runs/{uuid4()}")
     assert response.status_code == 404
@@ -230,11 +254,6 @@ def test_apply_returns_409_when_in_flight_run_has_different_config_hash(
     with 409 ``in_flight_config_conflict`` so the client can wait
     or POST /cancel before retrying."""
     pid = str(uuid4())
-
-    # Save snapshot via a save-only POST so we have a project +
-    # snapshot to attach a manually-seeded in-flight run to.
-    seed_resp = client.post(f"/api/v1/projects/{pid}", json=_payload())
-    assert seed_resp.status_code == 200
 
     # Drive a real apply to produce a snapshot row, then seed a
     # fresh pending run referencing that snapshot — simulates a
@@ -781,14 +800,12 @@ def test_in_flight_config_conflict_does_not_save_intent_or_snapshot(
     pid = str(uuid4())
     config_a = _payload()
 
-    # Save A + create its snapshot via the normal apply path; let
-    # it run to terminal so we can re-open a pending run cleanly.
-    save_a = client.post(f"/api/v1/projects/{pid}", json=config_a)
-    assert save_a.status_code == 200
-    assert save_a.json()["codename"] == "mini"
-
+    # Seed A's project row + snapshot directly via the repository
+    # (the seam every backend test uses to set up prior state).
     backend = client.app.state.backend
     project_pid = ProjectId(uuid4().__class__(pid))
+    record_a = backend.project_config.save_intent(project_pid, _to_config(config_a))
+    assert record_a.codename == "mini"
     snap_a = backend.project_config.create_snapshot(
         project_pid, _to_config(config_a), source="api", code_version="t"
     )

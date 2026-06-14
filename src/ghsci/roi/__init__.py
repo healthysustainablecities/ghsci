@@ -68,9 +68,9 @@ class ROI(BaseModel):
 
     @property
     def geojson(self) -> dict[str, Any]:
-        import shapely.geometry  # type: ignore[import-untyped]
+        import shapely.geometry
 
-        return shapely.geometry.mapping(self.geometry)  # type: ignore[no-any-return]
+        return shapely.geometry.mapping(self.geometry)
 
 
 def resolve_roi(
@@ -144,7 +144,7 @@ def resolve_roi(
         provenance = {
             "source_kind": "place",
             "query": spec.query,
-            "country_code": spec.country_code,
+            "country_code": geo_result.country_code or spec.country_code,
             "display_name": geo_result.display_name,
             "osm_type": geo_result.osm_type,
             "osm_id": geo_result.osm_id,

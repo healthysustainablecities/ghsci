@@ -63,6 +63,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
+from ghsci.loaders.builtins._osm_parquet import iter_osm_rows
+from ghsci.loaders.builtins._yaml_merge import merge_by_id
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
 from ghsci.loaders.taxonomies.id_presets import PresetRegistry, load_preset_registry
@@ -206,17 +208,15 @@ def _load_destinations(
     base_text = base_path.read_text(encoding="utf-8")
     base = _DestinationsConfig.model_validate(yaml.safe_load(base_text))
 
-    by_id: dict[str, _CategorySpec] = {c.id: c for c in base.categories}
-
+    categories = list(base.categories)
     if overlay_path is not None:
         overlay_text = overlay_path.read_text(encoding="utf-8")
         overlay = _DestinationsConfig.model_validate(yaml.safe_load(overlay_text))
-        for cat in overlay.categories:
-            by_id[cat.id] = cat
+        categories = merge_by_id(base.categories, overlay.categories)
 
     # Resolve any ``select_preset`` nodes against the vendored Layer 1.
     resolved: list[_CategorySpec] = []
-    for cat in by_id.values():
+    for cat in categories:
         if _contains_select_preset(cat.rule):
             if preset_registry is None:
                 raise ValueError(
@@ -401,9 +401,7 @@ class PoiLoader:
         taxonomies (tracked by code_version); return a stable constant so
         the key is deterministic and never ``None``.
         """
-        import hashlib
-
-        from ghsci.loaders._fingerprint import sha256_files
+        from ghsci.loaders._fingerprint import sha256_files_or_constant
 
         paths: list[str] = []
         for key in ("who_destinations_path", "layer2_overlay_path"):
@@ -415,9 +413,11 @@ class PoiLoader:
             paths.extend(
                 str(f) for f in sorted(Path(presets_dir).rglob("*")) if f.is_file()
             )
-        if paths:
-            return sha256_files(paths, error_prefix="PoiLoader.source_fingerprint")
-        return hashlib.sha256(b"PoiLoader:packaged-defaults").hexdigest()
+        return sha256_files_or_constant(
+            paths,
+            fallback_material=b"PoiLoader:packaged-defaults",
+            error_prefix="PoiLoader.source_fingerprint",
+        )
 
     def derive(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
@@ -517,12 +517,10 @@ class PoiLoader:
 
         DuckDB-spatial reads QuackOSM's standardized parquet via the
         ``parquet`` reader; the ``geometry`` column is WKB-encoded.
-        Goes through ``ghsci.storage.duckdb.spatial_session`` rather
-        than importing ``duckdb`` directly per the
-        03_STORAGE_ABSTRACTION.md rule (single audit point for the
-        spatial bootstrap)."""
-        from ghsci.storage.duckdb.spatial_session import spatial_session
-
+        The shared ``iter_osm_rows`` scaffolding goes through
+        ``ghsci.storage.duckdb.spatial_session`` rather than importing
+        ``duckdb`` directly per the 03_STORAGE_ABSTRACTION.md rule
+        (single audit point for the spatial bootstrap)."""
         # Build a `tags` ANY-key filter so SQL prunes obviously-
         # irrelevant rows (e.g. a generic building polygon with no
         # shop/amenity tag). Conservative — relies on `element_at`
@@ -558,52 +556,33 @@ class PoiLoader:
         #   consistent.
         aoi_wkb_hex = aoi_polygon.wkb_hex.upper()
 
-        sql = f"""
-            SELECT
-                feature_id,
-                tags,
-                ST_AsHEXWKB(point_geom) AS point_hex,
-                ST_X(point_geom) AS lon,
-                ST_Y(point_geom) AS lat
-            FROM (
-                SELECT
-                    feature_id,
-                    tags,
-                    CASE
-                        WHEN ST_GeometryType(geometry) = 'POINT'
-                            THEN geometry
-                        ELSE ST_PointOnSurface(
-                            ST_Intersection(geometry, ST_GeomFromHEXWKB(?))
-                        )
-                    END AS point_geom
-                FROM read_parquet(?)
-                WHERE
-                    tags IS NOT NULL
-                    AND ({key_clause})
-                    AND ST_Intersects(geometry, ST_GeomFromHEXWKB(?))
-            ) sub
-        """
-        all_binds = [aoi_wkb_hex, str(parquet_path), *binds, aoi_wkb_hex]
-
-        with spatial_session() as con:
-            cursor = con.execute(sql, all_binds)
-            for row in cursor.fetchall():
-                feature_id, tags_map, point_hex, lon, lat = row
-                # QuackOSM's `feature_id` is composite like
-                # "node/12345" or "way/67890"; split on "/".
-                element_type, _, element_id = str(feature_id).partition("/")
-                if not element_type or not element_id:
-                    # Defensive: row without the canonical OSM id
-                    # shape — skip rather than emit a malformed POI.
-                    continue
-                yield OsmRecord(
-                    element_type=element_type,
-                    element_id=element_id,
-                    tags=dict(tags_map) if tags_map else {},
-                    geometry_wkb_hex=str(point_hex).upper(),
-                    centroid_lon=float(lon),
-                    centroid_lat=float(lat),
-                )
+        rows = iter_osm_rows(
+            parquet_path,
+            aoi_wkb_hex,
+            select_sql="""tags,
+            ST_AsHEXWKB(point_geom) AS point_hex,
+            ST_X(point_geom) AS lon,
+            ST_Y(point_geom) AS lat""",
+            derived_sql="""CASE
+                    WHEN ST_GeometryType(geometry) = 'POINT'
+                        THEN geometry
+                    ELSE ST_PointOnSurface(
+                        ST_Intersection(geometry, ST_GeomFromHEXWKB(?))
+                    )
+                END AS point_geom""",
+            derived_binds=(aoi_wkb_hex,),
+            extra_where=f"AND ({key_clause})",
+            where_binds=tuple(binds),
+        )
+        for element_type, element_id, tags_map, point_hex, lon, lat in rows:
+            yield OsmRecord(
+                element_type=element_type,
+                element_id=element_id,
+                tags=dict(tags_map) if tags_map else {},
+                geometry_wkb_hex=str(point_hex).upper(),
+                centroid_lon=float(lon),
+                centroid_lat=float(lat),
+            )
 
 
 def _collect_rule_keys(categories: list[_CategorySpec]) -> set[str]:

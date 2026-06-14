@@ -4,7 +4,7 @@
 that has a configurable knob in v2 is listed below. Entries marked
 **(not config)** require code changes; entries marked **(config)** flip via
 typed top-level ``ProjectConfig`` sections — `street_network`, `sample_points`,
-`accessibility`, `open_space` (and `region_buffer_m`). The former
+`accessibility`, `open_space` (and `region.buffer_m`). The former
 ``ProjectSources.*_overrides`` dicts were removed; the dotted paths below name
 the section + field.
 
@@ -133,31 +133,35 @@ exclude list to match legacy:
 | Excludes | `cycleway, motor, …` | `motor, motorway, motorway_link, proposed, construction, abandoned, platform, raceway` |
 | Keeps | — | `cycleway` (pedestrians walk on them) |
 
-### `region_buffer_m`
+### `region.buffer_m`
 
 | | Modern | Legacy |
 |---|---|---|
-| Value | `None` | `1600` |
+| Value | `0` | `1600` |
 | Effect | Use raw urban polygon | Buffer urban polygon by 1.6 km in `target_crs` before network extraction |
 | **Caveat** | none | Pair with `sample_points.clip_to_grid_cells=True` |
 
-### `street_network.intersection_tolerance_m`
+### `street_network.intersection_tolerance_m` — **removed**
 
-| | Modern | Legacy |
-|---|---|---|
-| Value | `10.0` | `None` (skip) |
-| Effect | Runs `osmnx.consolidate_intersections(tolerance=10, rebuild_graph=True)` | Keeps raw simplified graph |
-
-Legacy GHSCI v0 runs consolidate **with `rebuild_graph=False`** (for the
-intersection point count) but does NOT rebuild the routable graph. v2's
-default of `tolerance=10` rebuilds the graph (different shape).
+This knob (and the `osmnx.consolidate_intersections(rebuild_graph=True)` it
+drove) was **removed**. Rebuilding the routable graph by consolidation
+collapsed dense intersection clusters into a single super-node with straight
+radial connectors — the map "starburst" artifact and a corrupt routing
+topology — with no legacy basis: legacy GHSCI v0 runs consolidate **with
+`rebuild_graph=False`** (for the intersection point count only) and never
+rebuilds the routable graph. v2 now matches that: routing is on the simplified
+graph; the intersection-density count lives in AccessibilityLoader
+(`intersection_count_tolerance_m`, `rebuild_graph=False`).
 
 ### `street_network.simplify`
 
-| | Modern | Legacy |
+| | Modern (default) | Legacy |
 |---|---|---|
-| Value | `False` | `True` |
-| Effect | Keep all degree-2 shape vertices in graph | Collapse degree-2 chains into edge geometry |
+| Value | `True` | `True` |
+| Effect | Collapse degree-2 chains into edge geometry (standard routable graph) | same |
+
+`simplify=True` is now the default — the standard routable representation,
+which also matches legacy. Set `False` only for raw shape-vertex topology.
 
 ### `street_network.retain_all`
 
@@ -178,7 +182,7 @@ Legacy: **30.0** m. Same as v2 default.
 | Value | `False` | `True` |
 | Effect | Emit sample points along every network edge | Drop points outside the grid_cell set (urban polygon) |
 
-**Critical when paired with `region_buffer_m`**: the buffer extends the
+**Critical when paired with `region.buffer_m`**: the buffer extends the
 network into suburbs; without clipping, suburban sample points dilute the
 within-city z-score in `pop_walkability` (saw −58% wrong-direction error
 during this session before adding this knob).
@@ -293,11 +297,13 @@ The data sources and the typed parity sections are siblings on `ProjectConfig`
 
 ```python
 ProjectConfig(
-    # … name / region / metric_crs / target_year / country …
-    region_buffer_m=1600,                       # was network_overrides.region_buffer_m
+    # … name / metric_crs / target_year / country …
+    region=RegionFromFile(
+        # … path / source_crs …
+        buffer_m=1600,                          # was network_overrides.region_buffer_m
+    ),
     street_network=StreetNetworkConfig(
-        intersection_tolerance_m=None,          # skip consolidate_intersections
-        simplify=True,                          # was apply_osmnx_simplify
+        simplify=True,                          # default; standard routable graph
         edge_filter_overrides=[                 # was network_walk_excludes
             "motor", "motorway", "motorway_link",
             "proposed", "construction", "abandoned",

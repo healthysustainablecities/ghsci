@@ -21,6 +21,7 @@ from pathlib import Path
 import duckdb
 
 from ghsci.settings.deployment import DeploymentConfig
+from ghsci.storage.errors import DbLockedError
 
 __all__ = ["open_connection", "open_in_memory"]
 
@@ -57,7 +58,20 @@ def open_connection(
     """
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(str(path), read_only=read_only)
+    try:
+        con = duckdb.connect(str(path), read_only=read_only)
+    except duckdb.IOException as exc:
+        # A conflicting single-writer lock (another — or an orphaned — process
+        # holds the DB). Surface as a typed, retryable 409 instead of a raw 500;
+        # the startup reaper clears orphans, so this is normally a sub-second
+        # transient. Re-raise any other IOException unchanged.
+        if "lock" in str(exc).lower():
+            raise DbLockedError(
+                f"project database at {path} is locked by another process "
+                "(an apply is in progress or just finished); retry shortly.",
+                context={"path": str(path)},
+            ) from exc
+        raise
     _load_spatial(con)
     _apply_pragmas(con, deployment=deployment)
     return con

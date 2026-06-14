@@ -73,7 +73,7 @@ sequenceDiagram
     Pipeline->>Catalog: start ingestion_run (with idempotency_key)
     Pipeline->>Raw: land immutable raw file (sha256-addressed)
     Pipeline->>Standardized: normalize/convert + validate Standardized contract
-    Pipeline->>Catalog: register file_asset (target; not yet wired in v1)
+    Pipeline->>Catalog: register file_asset (raw zone wired; other zones target)
     Pipeline->>Curated: validate expectations + write feature/observation rows
     Pipeline->>Catalog: complete ingestion_run
     Curated->>Serving: expose stable read views
@@ -128,6 +128,35 @@ Re-fetching identical content is a no-op; a new hash means a new asset. There is
 - Never edit Raw files in place. Filesystems are configured read-only on Raw paths where the backend supports it; otherwise repository code enforces.
 - Preserve original filenames or source identifiers in metadata.
 - Associate every Raw write with an ingestion run.
+
+### Raw-zone inventory
+
+`catalog.file_asset` **raw-zone registration is wired**: at ingest time the
+loader runner (`LoaderRunner._record_file_assets`) registers one raw-zone row
+per external file the loader read or fetched — sha256, size, format,
+`source_id`, `ingestion_run_id`, and the original filename in
+`metadata_json.original_name`. Two recording paths, matching the loader
+taxonomy:
+
+- **External-fetch loaders** (OsmLoader): the `RawAsset` returned by
+  `fetch_raw` is registered directly, reusing the fetch's sha256.
+- **Derived loaders that read external files** (RasterGridLoader, GtfsLoader,
+  RegionLoader `kind="file"`): the optional classmethod
+  `external_file_reports(params) -> list[ExternalFileReport]` (same
+  optional-hook pattern as `resolve_runtime_params` / `source_fingerprint`)
+  declares the files; the runner streams a sha256 and stats each one. The
+  hook is called with the post-`resolve_runtime_params` params, so a Mode-B
+  population fetch reports the downloaded clip it actually vectorised.
+
+Registration happens only on a fresh ingestion run (`reused=False`) and is
+idempotent on `storage_uri`, so durable cache paths dedupe across applies.
+`GET /api/v1/projects/{id}/assets?zone=raw` serves the inventory (each row
+joined with its `catalog.data_source` citation block) and the web "Data"
+page renders it. The inventory is **provenance metadata**: rows may outlive
+their `storage_uri` (staged upload copies are TTL-cleaned), which is
+accepted — the name/sha256/size/license record is the deliverable, not the
+bytes. Standardized/serving/report-zone registration remains a target-design
+follow-up.
 
 ## Reprojection policy
 
@@ -214,10 +243,11 @@ Rules:
   reused (avoids the "PBF tax"), the same way `fetch_raw` reuses the downloaded
   PBF and `NetworkLoader` reuses its graph artifact. A scratch fallback applies
   when no durable root is plumbed.
-- `catalog.file_asset` registration of Standardized files is part of the target
-  design but **not yet wired** in v1 (see the `CuratedWriteBatch` status note
-  below) — nothing reads `catalog.file_asset` yet, so the durable on-disk
-  content-addressing above is what provides reuse and reproducibility today.
+- `catalog.file_asset` registration of **Standardized** files is part of the
+  target design but **not yet wired** in v1 (see the `CuratedWriteBatch` status
+  note below) — the durable on-disk content-addressing above is what provides
+  reuse and reproducibility today. (**Raw**-zone registration IS wired — see
+  "Raw-zone inventory" above.)
 - Contract violations are **not** allowed to be promoted; they go to quarantine (see below).
 
 ### COG production parameters (raster_v1)
@@ -353,7 +383,6 @@ Loaders are typed Pydantic-modelled units, analogous to indicator decorators (se
     transformation_steps=["raw_fetch", "standardize_to_geoparquet"],
     standardized_contract="vector_v1",
     expectation_set=OsmExpectations,                 # Pydantic model
-    expected_update_frequency="continuous",          # for freshness UI
 )
 class OsmLoader:
     def fetch_raw(self, ctx, source_decl) -> RawAsset: ...
@@ -447,7 +476,7 @@ class OpenSpaceLoader: ...
 
 The routable network is **not** stored as per-node/per-edge `feature` rows: `NetworkLoader` emits a single `network` sentinel feature whose `attributes_json` carries the nodes + edges GeoParquet paths (and `target_crs`). `SamplePointLoader` and `AccessibilityLoader` rebuild an in-memory graph from those parquet files at compute time.
 
-Tag-rule / overlay files (the packaged `who_destinations.yaml` + per-project POI `layer2_overlay_path`, and the open-space cascade base + `overlay_path`) are loader-config assets. They are **fingerprinted** by the loader's `source_fingerprint` (so a re-apply re-derives when a rule file changes) and snapshot-pinned through the project config. (`catalog.file_asset` registration with `role='loader_config'` is part of the target design but not yet wired — see the `FileAssetRegistration` status note.)
+Tag-rule / overlay files (the packaged `who_destinations.yaml` + per-project POI `layer2_overlay_path`) are loader-config assets. They are **fingerprinted** by the loader's `source_fingerprint` (so a re-apply re-derives when a rule file changes) and snapshot-pinned through the project config. (Open space's definition is fixed in code — `_open_space_def.py` — and likewise fingerprinted via `source_fingerprint`, not a file asset.) (`catalog.file_asset` registration with `role='loader_config'` is part of the target design but not yet wired — see the `FileAssetRegistration` status note.)
 
 #### `osm_destination_definitions.csv` format
 
@@ -558,14 +587,13 @@ This is the **ELT pattern**: precompute the fact table once, queries become simp
     integration_role="accessibility",
     upstream_loaders=["region", "network", "sample_points",
                       "poi", "open_space", "raster_grid"],
-    optional_upstream_loaders=["gtfs"],          # walkable destinations w/o transit
     transformation_steps=["derive"],             # single step; graph build is in-process
     parameters=AccessibilityLoaderParams,
     expectation_set=AccessibilityExpectations,
-    produces_observation_keys=[                   # the 1000 m defaults; the buffer-
-        "distance_to_nearest_fresh_food_market_m",         # specific density keys are
-        "distance_to_nearest_convenience_m",               # registered dynamically via
-        "distance_to_nearest_public_transport_osm_m",      # dynamic_observation_keys()
+    produces_observation_keys=[                   # the 1000 m default density keys
+        "distance_to_nearest_fresh_food_market_m",
+        "distance_to_nearest_convenience_m",
+        "distance_to_nearest_public_transport_osm_m",
         "distance_to_nearest_public_open_space_any_m",
         "distance_to_nearest_public_open_space_large_m",
         "distance_to_nearest_pt_stop_m",
@@ -694,12 +722,6 @@ LoaderSpec  (validated when `@source_loader(...)` is invoked)
                                                       # integration_role strings, e.g.
                                                       # ["region", "network",
                                                       #  "raster_grid"]
-  optional_upstream_loaders         list[str]         = []
-                                                      # honored only when the caller
-                                                      # includes the producer in the
-                                                      # apply's loader set; never auto-
-                                                      # pulled from the registry (e.g.
-                                                      # AccessibilityLoader's "gtfs")
   standardized_contract             Literal["raster_v1", "vector_v1",
                                             "network_v1", "tabular_v1",
                                             "gtfs_v1"]
@@ -715,18 +737,9 @@ LoaderSpec  (validated when `@source_loader(...)` is invoked)
                                                  "euclidean_proximity"]] = []
 
   # ---- Operational metadata ----
-  expected_update_frequency         Literal["continuous", "daily",
-                                            "weekly", "monthly",
-                                            "annual", "irregular",
-                                            "static"]         = "irregular"
-                                                      # DCAT accrualPeriodicity-aligned
-                                                      # (CONT/DAILY/WEEKLY/MONTHLY/
-                                                      #  ANNUAL/IRREG/NEVER)
   worker_profile                    Literal["io", "cpu"]      = "io"
                                                       # asyncio vs ProcessPool
                                                       # (see 12_ORCHESTRATION.md)
-  standardized_partitioning         dict[str, Any] | None     = None
-                                                      # e.g. {"by": "year"}
 
   # ---- Parameters ----
   parameters                        type[BaseModel] | None    = None
@@ -795,12 +808,12 @@ The pipeline applies the batch atomically: features, observations, and relations
 
 > **Status (v1).** The v1 `CuratedWriteBatch` carries only those three lists.
 > Two fields from the target design are **not** on the model yet:
-> - `asset_registrations` / `catalog.file_asset` registration — the
->   `FileAssetRepository` exists (`storage/.../file_asset.py`) but no loader or
->   the runner calls `register_file_asset`; nothing reads `catalog.file_asset`,
->   so wiring it would be unused infrastructure. Deferred until a consumer
->   exists. (Durable Standardized artifacts are still content-addressed and
->   reused on disk — see "Standardized zone" below — just not catalogued.)
+> - `asset_registrations` — **raw-zone** registration is wired outside the
+>   batch (the runner's `_record_file_assets`, see "Raw-zone inventory"); a
+>   batch-carried `asset_registrations` field for Standardized/serving files
+>   remains deferred until a consumer reads those zones. (Durable Standardized
+>   artifacts are still content-addressed and reused on disk — see
+>   "Standardized zone" below — just not catalogued.)
 > - `expectation_summary` — expectation results are raised inline by the runner
 >   (`_evaluate_expectations` → `ExpectationSuiteFailed`), not returned on the
 >   batch.
@@ -826,16 +839,17 @@ FeatureRelationshipRow
                                                       #       "ST_Within"}
 ```
 
-Closure rows are NOT written by loaders directly — the `FeatureRelationshipRepository` maintains `feature_relationship_closure` automatically inside the same transaction for transitive kinds (per `06_CANONICAL_DATA_MODEL.md`, "Closure maintenance under scenario overlay").
+Loaders write only base `feature_relationship` rows — transitive descendants/ancestors are recomputed on read by the `FeatureRelationshipRepository`, not materialized (per `06_CANONICAL_DATA_MODEL.md`, "Transitive containment reads").
 
 #### `FileAssetRegistration` — what loaders register for newly-produced files
 
-> **Status (v1): target design, not yet wired.** This is the intended shape of
-> a `catalog.file_asset` registration. The `FileAssetRepository` exists, but no
-> loader/runner calls `register_file_asset` and `CuratedWriteBatch` has no
-> `asset_registrations` field — deferred until a consumer reads
-> `catalog.file_asset`. Durable Standardized reuse is provided by on-disk
-> content-addressing today (see "Standardized zone").
+> **Status (v1): partially wired.** Raw-zone registration ships (the runner's
+> `_record_file_assets` + the `external_file_reports` loader hook — see
+> "Raw-zone inventory"; consumed by `GET …/assets` and the web Data page).
+> A batch-carried `asset_registrations` field for **Standardized/serving**
+> files is still target design — deferred until a consumer reads those zones.
+> Durable Standardized reuse is provided by on-disk content-addressing today
+> (see "Standardized zone").
 
 ```text
 FileAssetRegistration
