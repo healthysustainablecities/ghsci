@@ -205,7 +205,11 @@ def _build_apply_payload(
     ).model_dump(mode="json")
 
 
-@router.post("/{project_id}/apply", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/{project_id}/apply",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={202: {"model": ApplyResponse}},
+)
 async def apply(
     project_id: UUID,
     repo: ProjectConfigRepoDep,

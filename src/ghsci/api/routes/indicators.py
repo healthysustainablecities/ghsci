@@ -193,7 +193,11 @@ def list_indicators(
     )
 
 
-@router.post("/{project_id}/indicators/run", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/{project_id}/indicators/run",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={202: {"model": IndicatorRunResponse}},
+)
 async def run_indicators(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
