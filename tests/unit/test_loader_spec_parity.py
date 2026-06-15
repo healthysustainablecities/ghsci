@@ -29,7 +29,6 @@ from typing import Any
 import pytest
 import yaml
 
-from ghsci.loaders.builtins.grid import GridLoader
 from ghsci.loaders.builtins.gtfs import GtfsLoader
 from ghsci.loaders.builtins.network import NetworkLoader
 from ghsci.loaders.builtins.open_space import OpenSpaceLoader
@@ -45,7 +44,6 @@ from ghsci.loaders.builtins.sample_point import SamplePointLoader
 # (``indicators/builtins/accessibility.py``), so it has no loader spec.
 BUILTIN_LOADERS: list[type] = [
     RegionLoader,
-    GridLoader,
     RasterGridLoader,
     NetworkLoader,
     OsmLoader,
