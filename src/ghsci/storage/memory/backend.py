@@ -180,6 +180,7 @@ class MemoryBackend:
         # opt out at both tiers consistently.
         if self._reconcile_at_startup:
             backend.ingestion_run.reconcile_orphaned()
+            backend.indicator_result.reconcile_orphaned()
         self._project_backends[project_id] = backend
         return backend
 

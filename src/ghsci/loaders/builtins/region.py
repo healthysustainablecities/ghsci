@@ -63,10 +63,10 @@ A second ``project_region_buffered`` feature is also emitted when
 ``RegionLoaderParams.buffer_m > 0`` (edge-effect-mitigation buffer used
 for data acquisition); see ``REGION_BUFFERED_SOURCE_RECORD_REF``.
 
-Analysis loaders (RasterGrid → population grid, indicators, area) default their
-``region_record_ref`` to this analysis region; acquisition loaders (Network,
-Poi, OpenSpace, SamplePoint) are pointed at the buffered region by the resolver
-when a buffer is configured."""
+Reporting and aggregation scope defaults to this analysis region. Acquisition
+loaders, including RasterGrid population/grid coverage for Explore, are pointed
+at the buffered region by the resolver when a buffer is configured; loaders that
+produce reportable features keep separate analysis-region relationships."""
 
 REGION_BUFFERED_SOURCE_RECORD_REF = "project_region_buffered"
 """``source_record_ref`` of the buffered acquisition region (emitted only when

@@ -200,13 +200,20 @@ class InputResolver:
                             parent_type_slug=input_obj.grouped_by,
                             agg=input_obj.aggregation,
                         )
+                    relationships = self._relationships_for_grouping(
+                        child_type_slug=child_type_slug,
+                        parent_type_slug=input_obj.grouped_by,
+                        scenario_id=scenario_id,
+                    )
                     # The fingerprint contribution for the pushdown path is the
-                    # upstream result_set's identity (carried through
-                    # _ResolvedInput.upstream_result_set — same as the
-                    # materialisation path).
+                    # upstream result_set's identity plus the effective
+                    # child→parent relationship lineage. Without the
+                    # relationships, baseline grouped aggregations could reuse a
+                    # stale cached result after containment changed but upstream
+                    # values stayed unchanged.
                     out[alias] = _ResolvedInput(
                         data=agg_map,
-                        relationships=[],
+                        relationships=relationships,
                         upstream_result_set=upstream_rs,
                     )
                     continue
@@ -438,6 +445,33 @@ class InputResolver:
         Caller must already have validated the direct-parent contract via
         ``_validate_direct_grouping``.
         """
+        valid_relationships = self._relationships_for_grouping(
+            child_type_slug=child_type_slug,
+            parent_type_slug=parent_type_slug,
+            scenario_id=scenario_id,
+        )
+
+        parent_by_child: dict[Any, Any] = {
+            r.child_feature_id: r.parent_feature_id for r in valid_relationships
+        }
+        grouped: dict[Any, list[Any]] = {}
+        for row in rows:
+            child_id = self._row_feature_id(row)
+            if child_id is None:
+                continue
+            parent_id = parent_by_child.get(child_id)
+            if parent_id is None:
+                continue
+            grouped.setdefault(parent_id, []).append(row)
+        return grouped, valid_relationships
+
+    def _relationships_for_grouping(
+        self,
+        *,
+        child_type_slug: str,
+        parent_type_slug: str,
+        scenario_id: ScenarioId | None,
+    ) -> list[Any]:
         relationships = self._backend.feature_relationship.list_relationships_by_kind(
             relationship_kind="spatial_containment",
             child_type_slug=child_type_slug,
@@ -458,20 +492,7 @@ class InputResolver:
         valid_relationships = [
             r for r in relationships if r.parent_feature_id in valid_parent_ids
         ]
-
-        parent_by_child: dict[Any, Any] = {
-            r.child_feature_id: r.parent_feature_id for r in valid_relationships
-        }
-        grouped: dict[Any, list[Any]] = {}
-        for row in rows:
-            child_id = self._row_feature_id(row)
-            if child_id is None:
-                continue
-            parent_id = parent_by_child.get(child_id)
-            if parent_id is None:
-                continue
-            grouped.setdefault(parent_id, []).append(row)
-        return grouped, valid_relationships
+        return valid_relationships
 
     @staticmethod
     def _row_feature_id(row: Any) -> Any | None:

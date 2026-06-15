@@ -44,9 +44,8 @@ def region_aoi_bbox(
     - ``True`` (acquisition loaders — OSM/network): prefer the buffered
       acquisition region so the fetched/clipped data covers the buffered
       network and edges aren't truncated; fall back to the unbuffered region.
-    - ``False`` (analysis loaders — population raster): use the unbuffered
-      analysis region (``project_region``), matching the region the population
-      grid is vectorized against; fall back to the buffered region only if the
+    - ``False`` (analysis/reporting scope): use the unbuffered analysis region
+      (``project_region``); fall back to the buffered region only if the
       unbuffered one is somehow absent.
     """
     import shapely.wkb

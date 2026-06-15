@@ -256,6 +256,31 @@ def test_duplicate_result_set_rejected(project_backend: Any) -> None:
         )
 
 
+@pytest.mark.contract
+def test_reconcile_orphaned_indicator_result_sets(project_backend: Any) -> None:
+    _seed_indicator(project_backend)
+    repo = project_backend.indicator_result
+    stale = repo.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp-orphan",
+        code_version="test",
+    )
+
+    assert repo.reconcile_orphaned() == 1
+    reconciled = repo.get_result_set(stale.id)
+    assert reconciled.status == "failed"
+    assert reconciled.completed_at is not None
+    assert reconciled.lineage_json.get("reason") == "orphaned"
+
+    # Idempotent: no running rows remain.
+    assert repo.reconcile_orphaned() == 0
+
+
 def _open_set(backend: Any, *, mode: str, fp: str = "fp") -> Any:
     return backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",

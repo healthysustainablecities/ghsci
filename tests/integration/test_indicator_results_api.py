@@ -1,0 +1,538 @@
+"""Tier 4 — the indicator-results values HTTP surface.
+
+``GET /api/v1/projects/{id}/indicator-results/{result_set_id}/values`` is the one
+route that returns per-feature indicator numbers (the catalog listing is
+status-only). Exercised over BOTH backends so the thin route + the underlying
+``list_values_for_set`` agree on memory and DuckDB.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from ghsci.api import create_app
+from ghsci.loaders.builtins.region import (
+    REGION_BUFFERED_SOURCE_RECORD_REF,
+    REGION_SOURCE_RECORD_REF,
+)
+from ghsci.settings import CountryReference, CRSReference, RegionFromBounds
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    ProjectId,
+    RunId,
+    TaskId,
+)
+from ghsci.storage.interfaces.feature import FeatureWrite
+from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
+from ghsci.storage.interfaces.indicator_catalog import (
+    CatalogManifest,
+    IndicatorDefinitionRow,
+)
+from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
+from ghsci.testing import make_project_config
+
+_NOW = datetime.now(UTC)
+# WKB POLYGON((0 0,1 0,1 1,0 1,0 0)).
+_BOX_WKB = (
+    "01030000000100000005000000"
+    "00000000000000000000000000000000"
+    "000000000000F03F0000000000000000"
+    "000000000000F03F000000000000F03F"
+    "0000000000000000000000000000F03F"
+    "00000000000000000000000000000000"
+)
+_SLUG = "population_per_sqkm"
+
+
+@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
+def backend(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Any]:
+    if request.param == "memory":
+        from ghsci.storage.memory import MemoryBackend
+
+        yield MemoryBackend()
+    else:
+        from ghsci.settings import DeploymentConfig
+        from ghsci.storage.duckdb import DuckdbBackend
+
+        deployment = DeploymentConfig.model_validate(
+            {
+                "storage": {
+                    "data_dir": str(tmp_path),
+                    "global_db_path": str(tmp_path / "global.duckdb"),
+                    "project_db_dir": str(tmp_path / "projects"),
+                }
+            }
+        )
+        b = DuckdbBackend(deployment)
+        try:
+            yield b
+        finally:
+            b.close()
+
+
+def _config() -> Any:
+    return make_project_config(
+        name="Atlas",
+        codename="atlas",
+        region=RegionFromBounds(bbox=(0.0, 0.0, 1.0, 1.0)),
+        metric_crs=CRSReference(id="EPSG:32631"),
+        target_year=2024,
+        country=CountryReference(code="ES"),
+    )
+
+
+def _seed_result_set(backend: Any, pid: ProjectId) -> tuple[Any, list[Any]]:
+    """Register the project, seed 3 grid cells, and a succeeded result_set with
+    values [10, 20, None] over them. Returns (result_set_id, [feature_ids])."""
+    backend.project_config.save_intent(pid, _config())
+    pb = backend.open_project_backend(pid)
+    # DuckDB enforces result_set.indicator_slug → indicator definition FK.
+    pb.indicator_catalog.sync(
+        CatalogManifest(
+            definitions=[
+                IndicatorDefinitionRow(
+                    slug=_SLUG,
+                    name="Population per sqkm",
+                    version="v1",
+                    status="active",
+                    computation_kind="direct",
+                    implementation_ref="tests:fake",
+                    result_grain="grid_cell",
+                    value_type="numeric",
+                    synced_at=_NOW,
+                )
+            ],
+            inputs=[],
+            dependencies=[],
+            manifest_hash="results_api_contract",
+        )
+    )
+    grid_ft = pb.feature_type.upsert_feature_type(
+        type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
+    )
+    src = pb.source_catalog.register_or_get_source(
+        slot_name="population",
+        provider="synthetic",
+        storage_type="vector",
+        integration_role="population",
+        loader="region",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "T",
+            "attribution": "T",
+            "license": "CC0-1.0",
+            "citations": ["T"],
+        },
+    )
+    run = pb.ingestion_run.start_ingestion_run(
+        source_id=src.id,
+        orchestrator="test",
+        orchestrator_run_id=RunId(uuid4()),
+        transformation_step="derive",
+        code_version="v1",
+        idempotency_key=f"res_api_{uuid4()}",
+        source_content_sha256=None,
+        parameters_json={},
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+    )
+    feats = pb.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=grid_ft.id,
+                type_slug="grid_cell",
+                source_id=src.id,
+                ingestion_run_id=run.id,
+                geometry_wkb_hex=_BOX_WKB,
+                source_record_ref=f"cell_{i}",
+                valid_from=_NOW,
+            )
+            for i in range(3)
+        ]
+    )
+    fids = [f.id for f in feats]
+    rs = pb.indicator_result.open_result_set(
+        indicator_slug=_SLUG,
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp",
+        code_version="v1",
+    )
+    values: list[float | None] = [10.0, 20.0, None]
+    pb.indicator_result.write_indicator_results(
+        rs.id,
+        [
+            IndicatorResultRow(
+                result_set_id=rs.id,
+                feature_id=fid,
+                value_type="numeric",
+                value_numeric=v,
+                quality_flag="ok" if v is not None else "null",
+                computed_at=_NOW,
+            )
+            for fid, v in zip(fids, values, strict=True)
+        ],
+    )
+    pb.indicator_result.complete_result_set(
+        rs.id, status="succeeded", completed_at=_NOW
+    )
+    return rs.id, fids
+
+
+def _seed_scoped_sample_point_result_set(
+    backend: Any, pid: ProjectId
+) -> tuple[Any, list[Any]]:
+    """Seed a sample-point result with one analysis-region point and one
+    buffer-only point. Public result surfaces should expose only the former."""
+    backend.project_config.save_intent(pid, _config())
+    pb = backend.open_project_backend(pid)
+    slug = "sp_access_test_score"
+    pb.indicator_catalog.sync(
+        CatalogManifest(
+            definitions=[
+                IndicatorDefinitionRow(
+                    slug=slug,
+                    name="Sample-point access test score",
+                    version="v1",
+                    status="active",
+                    computation_kind="direct",
+                    implementation_ref="tests:fake",
+                    result_grain="sample_point",
+                    value_type="numeric",
+                    synced_at=_NOW,
+                )
+            ],
+            inputs=[],
+            dependencies=[],
+            manifest_hash=f"results_api_scope_{uuid4()}",
+        )
+    )
+    region_ft = pb.feature_type.upsert_feature_type(
+        type_slug="region", name="Region", geometry_family="polygon"
+    )
+    grid_ft = pb.feature_type.upsert_feature_type(
+        type_slug="grid_cell",
+        name="Grid Cell",
+        geometry_family="polygon",
+        parent_type_slug="region",
+    )
+    sample_ft = pb.feature_type.upsert_feature_type(
+        type_slug="sample_point",
+        name="Sample Point",
+        geometry_family="point",
+        parent_type_slug="grid_cell",
+    )
+    src = pb.source_catalog.register_or_get_source(
+        slot_name="accessibility",
+        provider="synthetic",
+        storage_type="vector",
+        integration_role="custom",
+        loader="sample_points",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "T",
+            "attribution": "T",
+            "license": "CC0-1.0",
+            "citations": ["T"],
+        },
+    )
+    run = pb.ingestion_run.start_ingestion_run(
+        source_id=src.id,
+        orchestrator="test",
+        orchestrator_run_id=RunId(uuid4()),
+        transformation_step="derive",
+        code_version="v1",
+        idempotency_key=f"res_api_scope_{uuid4()}",
+        source_content_sha256=None,
+        parameters_json={},
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+    )
+    feats = pb.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=region_ft.id,
+                type_slug="region",
+                source_id=src.id,
+                ingestion_run_id=run.id,
+                geometry_wkb_hex=_BOX_WKB,
+                source_record_ref=REGION_SOURCE_RECORD_REF,
+                valid_from=_NOW,
+            ),
+            FeatureWrite(
+                feature_type_id=region_ft.id,
+                type_slug="region",
+                source_id=src.id,
+                ingestion_run_id=run.id,
+                geometry_wkb_hex=_BOX_WKB,
+                source_record_ref=REGION_BUFFERED_SOURCE_RECORD_REF,
+                valid_from=_NOW,
+            ),
+            FeatureWrite(
+                feature_type_id=grid_ft.id,
+                type_slug="grid_cell",
+                source_id=src.id,
+                ingestion_run_id=run.id,
+                geometry_wkb_hex=_BOX_WKB,
+                source_record_ref="cell_inside",
+                valid_from=_NOW,
+            ),
+            FeatureWrite(
+                feature_type_id=sample_ft.id,
+                type_slug="sample_point",
+                source_id=src.id,
+                ingestion_run_id=run.id,
+                geometry_wkb_hex=_BOX_WKB,
+                source_record_ref="sp_inside",
+                valid_from=_NOW,
+            ),
+            FeatureWrite(
+                feature_type_id=sample_ft.id,
+                type_slug="sample_point",
+                source_id=src.id,
+                ingestion_run_id=run.id,
+                geometry_wkb_hex=_BOX_WKB,
+                source_record_ref="sp_buffer_only",
+                valid_from=_NOW,
+            ),
+        ]
+    )
+    by_ref = {f.source_record_ref: f for f in feats}
+    pb.feature_relationship.bulk_upsert_current_relationships(
+        [
+            RelationshipWrite(
+                parent_feature_id=by_ref[REGION_SOURCE_RECORD_REF].id,
+                child_feature_id=by_ref["cell_inside"].id,
+                relationship_kind="spatial_containment",
+                derived_from_ingestion_run_id=run.id,
+                valid_from=_NOW,
+            ),
+            RelationshipWrite(
+                parent_feature_id=by_ref["cell_inside"].id,
+                child_feature_id=by_ref["sp_inside"].id,
+                relationship_kind="spatial_containment",
+                derived_from_ingestion_run_id=run.id,
+                valid_from=_NOW,
+            ),
+        ]
+    )
+    rs = pb.indicator_result.open_result_set(
+        indicator_slug=slug,
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp",
+        code_version="v1",
+    )
+    sample_ids = [by_ref["sp_inside"].id, by_ref["sp_buffer_only"].id]
+    pb.indicator_result.write_indicator_results(
+        rs.id,
+        [
+            IndicatorResultRow(
+                result_set_id=rs.id,
+                feature_id=sample_ids[0],
+                value_type="numeric",
+                value_numeric=1.0,
+                computed_at=_NOW,
+            ),
+            IndicatorResultRow(
+                result_set_id=rs.id,
+                feature_id=sample_ids[1],
+                value_type="numeric",
+                value_numeric=0.0,
+                computed_at=_NOW,
+            ),
+        ],
+    )
+    pb.indicator_result.complete_result_set(
+        rs.id, status="succeeded", completed_at=_NOW
+    )
+    return rs.id, sample_ids
+
+
+@pytest.mark.integration
+def test_values_returns_numeric_map_and_etag(backend: Any) -> None:
+    app = create_app(backend)
+    pid = ProjectId(uuid4())
+    rsid, fids = _seed_result_set(backend, pid)
+    client = TestClient(app)
+
+    resp = client.get(f"/api/v1/projects/{pid}/indicator-results/{rsid}/values")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["indicator_slug"] == _SLUG
+    assert body["result_set_id"] == str(rsid)
+    # Nulls omitted by default → only the two numeric cells.
+    assert body["count"] == 2
+    assert body["values"] == {str(fids[0]): 10.0, str(fids[1]): 20.0}
+    assert str(fids[2]) not in body["values"]
+
+    etag = resp.headers["etag"]
+    cached = client.get(
+        f"/api/v1/projects/{pid}/indicator-results/{rsid}/values",
+        headers={"If-None-Match": etag},
+    )
+    assert cached.status_code == 304
+
+
+@pytest.mark.integration
+def test_values_include_nulls_keeps_null_rows(backend: Any) -> None:
+    app = create_app(backend)
+    pid = ProjectId(uuid4())
+    rsid, fids = _seed_result_set(backend, pid)
+    client = TestClient(app)
+
+    resp = client.get(
+        f"/api/v1/projects/{pid}/indicator-results/{rsid}/values",
+        params={"include_nulls": "true"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["count"] == 3
+    assert body["values"][str(fids[2])] is None
+
+
+@pytest.mark.integration
+def test_values_filter_buffer_only_results_to_analysis_region(backend: Any) -> None:
+    app = create_app(backend)
+    pid = ProjectId(uuid4())
+    rsid, sample_ids = _seed_scoped_sample_point_result_set(backend, pid)
+    client = TestClient(app)
+
+    resp = client.get(f"/api/v1/projects/{pid}/indicator-results/{rsid}/values")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["count"] == 1
+    assert body["values"] == {str(sample_ids[0]): 1.0}
+    assert str(sample_ids[1]) not in body["values"]
+
+
+@pytest.mark.integration
+def test_values_unknown_result_set_404(backend: Any) -> None:
+    app = create_app(backend)
+    pid = ProjectId(uuid4())
+    _seed_result_set(backend, pid)
+    client = TestClient(app)
+
+    resp = client.get(f"/api/v1/projects/{pid}/indicator-results/{uuid4()}/values")
+    assert resp.status_code == 404
+    assert resp.json()["code"] == "not_found"
+
+
+@pytest.mark.integration
+def test_values_unknown_project_404(backend: Any) -> None:
+    client = TestClient(create_app(backend))
+    resp = client.get(f"/api/v1/projects/{uuid4()}/indicator-results/{uuid4()}/values")
+    assert resp.status_code == 404
+    assert resp.json()["code"] == "not_found"
+
+
+@pytest.mark.integration
+def test_export_csv(backend: Any) -> None:
+    """CSV export is backend-agnostic (a plain values dump)."""
+    app = create_app(backend)
+    pid = ProjectId(uuid4())
+    rsid, fids = _seed_result_set(backend, pid)
+    client = TestClient(app)
+
+    resp = client.get(
+        f"/api/v1/projects/{pid}/indicator-results/{rsid}/export",
+        params={"format": "csv"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"].startswith("text/csv")
+    assert "attachment" in resp.headers["content-disposition"]
+    lines = resp.text.strip().splitlines()
+    assert lines[0] == "feature_id,value"
+    # All three features (export keeps NULLs); the null row has an empty value.
+    assert len(lines) == 4
+    assert f"{fids[0]},10.0" in resp.text
+    assert f"{fids[1]},20.0" in resp.text
+    assert f"{fids[2]}," in resp.text  # NULL → trailing empty value
+
+
+@pytest.mark.integration
+def test_export_csv_filters_buffer_only_results(backend: Any) -> None:
+    app = create_app(backend)
+    pid = ProjectId(uuid4())
+    rsid, sample_ids = _seed_scoped_sample_point_result_set(backend, pid)
+    client = TestClient(app)
+
+    resp = client.get(
+        f"/api/v1/projects/{pid}/indicator-results/{rsid}/export",
+        params={"format": "csv"},
+    )
+    assert resp.status_code == 200, resp.text
+    lines = resp.text.strip().splitlines()
+    assert lines == ["feature_id,value", f"{sample_ids[0]},1.0"]
+    assert str(sample_ids[1]) not in resp.text
+
+
+@pytest.mark.integration
+def test_export_bad_format_rejected(backend: Any) -> None:
+    """An unsupported format is a client error (the app maps request-validation
+    failures to a 400 RFC 9457 problem, not FastAPI's default 422)."""
+    app = create_app(backend)
+    pid = ProjectId(uuid4())
+    rsid, _ = _seed_result_set(backend, pid)
+    client = TestClient(app)
+    resp = client.get(
+        f"/api/v1/projects/{pid}/indicator-results/{rsid}/export",
+        params={"format": "xml"},
+    )
+    assert resp.status_code == 400, resp.text
+
+
+@pytest.mark.integration
+def test_export_geojson(tmp_path: Path) -> None:
+    """GeoJSON export joins values onto feature geometry — DuckDB only
+    (ST_AsGeoJSON is DuckDB-native; the memory double raises NotImplementedError)."""
+    from ghsci.settings import DeploymentConfig
+    from ghsci.storage.duckdb import DuckdbBackend
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "global.duckdb"),
+                "project_db_dir": str(tmp_path / "projects"),
+            }
+        }
+    )
+    backend = DuckdbBackend(deployment)
+    try:
+        app = create_app(backend)
+        pid = ProjectId(uuid4())
+        rsid, fids = _seed_result_set(backend, pid)
+        client = TestClient(app)
+
+        resp = client.get(
+            f"/api/v1/projects/{pid}/indicator-results/{rsid}/export",
+            params={"format": "geojson"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.headers["content-type"].startswith("application/geo+json")
+        assert "attachment" in resp.headers["content-disposition"]
+        fc = resp.json()
+        assert fc["type"] == "FeatureCollection"
+        assert len(fc["features"]) == 3
+        by_id = {f["properties"]["feature_id"]: f for f in fc["features"]}
+        assert by_id[str(fids[0])]["properties"]["value"] == 10.0
+        assert by_id[str(fids[1])]["properties"]["value"] == 20.0
+        # The NULL-valued feature is still exported, with a null value.
+        assert by_id[str(fids[2])]["properties"]["value"] is None
+        assert fc["features"][0]["geometry"]["type"] == "Polygon"
+    finally:
+        backend.close()

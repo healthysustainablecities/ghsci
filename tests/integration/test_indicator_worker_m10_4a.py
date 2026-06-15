@@ -37,6 +37,7 @@ from ghsci.storage.ids import (
     DataSourceId,
     IngestionRunId,
     ProjectId,
+    TaskId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
@@ -415,6 +416,60 @@ def test_composite_raises_when_upstream_missing(
         worker.run_indicator("m10test_composite")
 
 
+def test_worker_recomputes_stale_running_duplicate_result_set(
+    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+) -> None:
+    """A stale running result_set from an orphaned worker must not be returned as
+    task success; downstream indicators only consume succeeded upstreams."""
+    backend, project_id, snap_id = project_backend
+    _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=grids[0].id,
+                attribute_key="raw",
+                value_type="numeric",
+                value_numeric=10.0,
+                source_id=src_id,
+                ingestion_run_id=run_id,
+                valid_from=_now(),
+            )
+        ]
+    )
+
+    _register_test_indicators()
+    backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    worker = IndicatorWorker(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=snap_id,
+        registry=indicator_registry,
+        scratch_dir=Path("/tmp"),
+    )
+
+    first = worker.run_indicator("m10test_upstream")
+    backend.indicator_result.complete_result_set(
+        first.id, status="failed", completed_at=_now()
+    )
+    stale = backend.indicator_result.open_result_set(
+        indicator_slug="m10test_upstream",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        network_mode=None,
+        config_snapshot_id=snap_id,
+        parameters_hash=first.parameters_hash,
+        parameters_json=first.parameters_json,
+        input_fingerprint=first.input_fingerprint,
+        code_version=first.code_version,
+    )
+
+    recovered = worker.run_indicator("m10test_upstream", task_id=TaskId(uuid4()))
+
+    assert recovered.status == "succeeded"
+    assert recovered.id != stale.id
+    assert backend.indicator_result.get_result_set(stale.id).status == "failed"
+
+
 # ---- 4. grouped_by direct + 5. relationship lineage in fingerprint ------
 
 
@@ -484,6 +539,64 @@ def _register_grouped_indicator() -> Any:
                 )
 
     return sp_metric, grouped_mean
+
+
+def _register_grouped_aggregate_indicator() -> Any:
+    """Register the optimized Family-4 shape:
+    IndicatorResultInput(grouped_by=..., aggregation="mean")."""
+    indicator_registry.clear()
+
+    @indicator(
+        slug="m10test_sp_metric_fast",
+        name="sample point metric fast",
+        computation_kind="direct",
+        result_grain="sample_point",
+        value_type="numeric",
+        unit="x",
+        valid_min=0.0,
+        valid_max=10000.0,
+        aggregation_method="mean",
+        inputs={
+            "obs": ObservationInput(
+                attribute_key="metric",
+                feature_type_slug="sample_point",
+            ),
+        },
+    )
+    def sp_metric(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> Iterable[IndicatorResultRow]:
+        for obs in inputs["obs"]:
+            yield IndicatorResultRow(
+                feature_id=obs.feature_id,
+                value=float(obs.value_numeric or 0.0),
+            )
+
+    @indicator(
+        slug="m10test_grouped_mean_fast",
+        name="grouped mean fast",
+        computation_kind="composite",
+        result_grain="grid_cell",
+        value_type="numeric",
+        unit="mean",
+        valid_min=0.0,
+        valid_max=10000.0,
+        aggregation_method="mean",
+        inputs={
+            "vals": IndicatorResultInput(
+                dependency_indicator_slug="m10test_sp_metric_fast",
+                grouped_by="grid_cell",
+                aggregation="mean",
+            ),
+        },
+    )
+    def grouped_mean_fast(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> Iterable[IndicatorResultRow]:
+        for parent_id, value in inputs["vals"].items():
+            yield IndicatorResultRow(feature_id=parent_id, value=float(value))
+
+    return sp_metric, grouped_mean_fast
 
 
 def test_grouped_by_direct_aggregates_sample_points_to_grid_cells(
@@ -614,6 +727,59 @@ def test_grouped_by_fingerprint_changes_when_relationships_change(
         "containment topology change must invalidate the fingerprint"
     )
     assert rs2.input_fingerprint != fp1
+
+
+def test_grouped_aggregate_fast_path_fingerprint_changes_when_relationships_change(
+    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+) -> None:
+    """Regression for the SQL-pushdown path: it must fingerprint the effective
+    containment lineage, not just the upstream result_set identity."""
+    backend, project_id, snap_id = project_backend
+    _, _, grids, sps, src_id, run_id = _seed_minimal_project(backend)
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=sps[i].id,
+                attribute_key="metric",
+                value_type="numeric",
+                value_numeric=float(i + 1),
+                source_id=src_id,
+                ingestion_run_id=run_id,
+                valid_from=_now(),
+            )
+            for i in range(4)
+        ]
+    )
+    _register_grouped_aggregate_indicator()
+    backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    worker = IndicatorWorker(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=snap_id,
+        registry=indicator_registry,
+        scratch_dir=Path("/tmp"),
+    )
+
+    worker.run_indicator("m10test_sp_metric_fast")
+    rs1 = worker.run_indicator("m10test_grouped_mean_fast")
+    rs1_again = worker.run_indicator("m10test_grouped_mean_fast")
+    assert rs1_again.id == rs1.id
+
+    backend.feature_relationship.bulk_upsert_current_relationships(
+        [
+            RelationshipWrite(
+                parent_feature_id=grids[1].id,
+                child_feature_id=sps[1].id,
+                relationship_kind="spatial_containment",
+                derived_from_ingestion_run_id=IngestionRunId(uuid4()),
+                valid_from=_now(),
+            ),
+        ]
+    )
+
+    rs2 = worker.run_indicator("m10test_grouped_mean_fast")
+    assert rs2.id != rs1.id
+    assert rs2.input_fingerprint != rs1.input_fingerprint
 
 
 def test_grouped_by_filters_relationships_to_requested_parent_type(

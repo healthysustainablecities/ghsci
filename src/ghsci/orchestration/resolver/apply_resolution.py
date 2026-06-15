@@ -220,6 +220,14 @@ def _shape_apply_args(
     if project_config.region.buffer_m > 0 and project_config.metric_crs is not None:
         region_params["buffer_crs"] = project_config.metric_crs.id
 
+    acquisition_region_record_ref = (
+        REGION_BUFFERED_SOURCE_RECORD_REF
+        if project_config.region.buffer_m > 0
+        else REGION_SOURCE_RECORD_REF
+    )
+    raster_grid_params["region_record_ref"] = acquisition_region_record_ref
+    raster_grid_params["relationship_region_record_ref"] = REGION_SOURCE_RECORD_REF
+
     loader_classes: list[type] = [RegionLoader, RasterGridLoader]
     params_by_role: dict[str, dict[str, Any]] = {
         "region": region_params,
@@ -279,14 +287,15 @@ def _shape_osm_chain(
     from ghsci.loaders.builtins.sample_point import SamplePointLoader
 
     ft = provisioned.feature_type_ids
-    # Acquisition loaders read the buffered region when a buffer is configured;
-    # otherwise the unbuffered analysis region. RasterGridLoader always stays on
-    # the unbuffered ``project_region``.
     acquisition_region_record_ref = (
         REGION_BUFFERED_SOURCE_RECORD_REF
         if project_config.region.buffer_m > 0
         else REGION_SOURCE_RECORD_REF
     )
+    # Acquisition loaders read the buffered region when a buffer is configured;
+    # otherwise the unbuffered analysis region. RasterGridLoader follows the same
+    # acquisition extent, but writes analysis-region relationships separately so
+    # Results can report only the main region.
 
     # ---- OSM + Network --------------------------------------------
     loader_classes.extend([OsmLoader, NetworkLoader])

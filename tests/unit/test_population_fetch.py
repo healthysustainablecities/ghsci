@@ -523,6 +523,61 @@ def test_resolve_runtime_params_fetches_and_injects(
 
 
 @pytest.mark.unit
+def test_resolve_runtime_params_fetches_buffered_bbox_when_requested(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shapely.geometry
+    import shapely.wkb
+
+    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
+    from ghsci.loaders.builtins.region import (
+        REGION_BUFFERED_SOURCE_RECORD_REF,
+        REGION_SOURCE_RECORD_REF,
+    )
+
+    clip = tmp_path / "clip.tif"
+    clip.write_bytes(b"fake-geotiff")
+    buffered_bbox = (_AOI[0] - 1, _AOI[1] - 1, _AOI[2] + 1, _AOI[3] + 1)
+    seen: dict[str, object] = {}
+
+    def fake_fetch(
+        spec: PopulationFetchSpec,
+        bbox: tuple[float, float, float, float],
+        alpha2: str | None,
+        cache_dir: Path,
+    ) -> Path:
+        seen["bbox"] = bbox
+        return clip
+
+    monkeypatch.setattr(pf, "fetch_population_raster", fake_fetch)
+
+    features = [
+        SimpleNamespace(
+            source_record_ref=REGION_SOURCE_RECORD_REF,
+            geometry_wkb_hex=shapely.wkb.dumps(shapely.geometry.box(*_AOI)).hex(),
+            attributes_json={"country_code": "ES"},
+        ),
+        SimpleNamespace(
+            source_record_ref=REGION_BUFFERED_SOURCE_RECORD_REF,
+            geometry_wkb_hex=shapely.wkb.dumps(
+                shapely.geometry.box(*buffered_bbox)
+            ).hex(),
+            attributes_json={"buffered_from": REGION_SOURCE_RECORD_REF},
+        ),
+    ]
+    region_result = SimpleNamespace(batch=SimpleNamespace(features=features))
+
+    params = {
+        "feature_type_id": "x",
+        "region_record_ref": REGION_BUFFERED_SOURCE_RECORD_REF,
+        "fetch": {"provider": "worldpop", "year": 2024, "variant": "constrained"},
+        "fetch_cache_dir": str(tmp_path),
+    }
+    RasterGridLoader.resolve_runtime_params(params, {"region": region_result})
+    assert tuple(round(c, 2) for c in seen["bbox"]) == buffered_bbox  # type: ignore[union-attr]
+
+
+@pytest.mark.unit
 def test_resolve_runtime_params_prefers_explicit_worldpop_country(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

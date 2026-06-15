@@ -1058,6 +1058,136 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/indicator-results/{result_set_id}/values": {
+      "get": {
+        "tags": [
+          "indicator-results"
+        ],
+        "summary": "Get Indicator Result Values",
+        "description": "The per-feature numeric values of one computed indicator result_set.\n\n- 404 ``not_found`` when the project or the result_set doesn't exist (the\n  result_set is looked up inside *this* project's DB, so a foreign id 404s).\n- 409 ``pipeline_running`` while a run holds the project DB.\n\n``include_nulls=true`` keeps features whose value is NULL (value ``null`` in\nthe map) \u2014 e.g. a no-GTFS project's transit-distance rows; the default omits\nthem so the distribution + scale see only real numbers.",
+        "operationId": "get_indicator_result_values_api_v1_projects__project_id__indicator_results__result_set_id__values_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "result_set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Result Set Id"
+            }
+          },
+          {
+            "name": "include_nulls",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Nulls"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndicatorValuesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/indicator-results/{result_set_id}/export": {
+      "get": {
+        "tags": [
+          "indicator-results"
+        ],
+        "summary": "Export Indicator Result",
+        "description": "Download one computed result_set as CSV (``feature_id,value``) or GeoJSON\n(the values joined onto each feature's geometry).\n\n- 404 ``not_found`` when the project or the result_set doesn't exist.\n- 409 ``pipeline_running`` while a run holds the project DB.\n\nGeoJSON geometry comes from ``list_current_features_geojson`` for the\nindicator's result grain, which already reprojects ``sample_point`` from the\nnetwork metric CRS to EPSG:4326 \u2014 so the export is canonical lon/lat.",
+        "operationId": "export_indicator_result_api_v1_projects__project_id__indicator_results__result_set_id__export_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "result_set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Result Set Id"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "csv",
+                "geojson"
+              ],
+              "type": "string",
+              "default": "csv",
+              "title": "Format"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/assets": {
       "get": {
         "tags": [
@@ -1923,6 +2053,47 @@
           "network_mode"
         ],
         "title": "IndicatorListResponse"
+      },
+      "IndicatorValuesResponse": {
+        "properties": {
+          "result_set_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Result Set Id"
+          },
+          "indicator_slug": {
+            "type": "string",
+            "title": "Indicator Slug"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Values"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "result_set_id",
+          "indicator_slug",
+          "count",
+          "values"
+        ],
+        "title": "IndicatorValuesResponse",
+        "description": "Per-feature numeric values of one computed indicator result_set."
       },
       "LastRun": {
         "properties": {

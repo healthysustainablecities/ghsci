@@ -102,6 +102,86 @@ def test_reconciliation_clears_orphaned_runs_on_app_startup(
     assert after.error == "orphaned"
 
 
+@pytest.mark.e2e
+def test_project_backend_open_reconciles_orphaned_indicator_result_sets(
+    tmp_path: Path,
+) -> None:
+    """Per-project reconciliation must clear stale running result_sets left by a
+    killed indicator worker, not just global run/task rows."""
+    from datetime import UTC, datetime
+
+    from ghsci.settings import DeploymentConfig
+    from ghsci.storage.duckdb import DuckdbBackend
+    from ghsci.storage.ids import ConfigSnapshotId, ProjectId, TaskId
+    from ghsci.storage.interfaces.indicator_catalog import (
+        CatalogManifest,
+        IndicatorDefinitionRow,
+    )
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "global.duckdb"),
+                "project_db_dir": str(tmp_path / "projects"),
+            },
+            "executor": {"reconcile_orphaned_at_startup": False},
+        }
+    )
+    pid = ProjectId(uuid4())
+
+    backend = DuckdbBackend(deployment)
+    try:
+        pb = backend.open_project_backend(pid)
+        pb.indicator_catalog.sync(
+            CatalogManifest(
+                definitions=[
+                    IndicatorDefinitionRow(
+                        slug="pop_per_sqkm",
+                        name="Population density",
+                        version="v1",
+                        status="active",
+                        computation_kind="direct",
+                        implementation_ref="tests:pop",
+                        result_grain="grid_cell",
+                        value_type="numeric",
+                        synced_at=datetime.now(UTC),
+                    )
+                ],
+                inputs=[],
+                dependencies=[],
+                manifest_hash="h",
+            )
+        )
+        stale = pb.indicator_result.open_result_set(
+            indicator_slug="pop_per_sqkm",
+            task_id=TaskId(uuid4()),
+            scenario_id=None,
+            config_snapshot_id=ConfigSnapshotId(uuid4()),
+            parameters_hash="h",
+            parameters_json={},
+            input_fingerprint="fp",
+            code_version="test",
+        )
+        assert pb.indicator_result.get_result_set(stale.id).status == "running"
+    finally:
+        backend.close()
+
+    recovered_deployment = deployment.model_copy(
+        update={
+            "executor": deployment.executor.model_copy(
+                update={"reconcile_orphaned_at_startup": True}
+            )
+        }
+    )
+    recovered_backend = DuckdbBackend(recovered_deployment)
+    try:
+        reopened = recovered_backend.open_project_backend(pid)
+        assert reopened.indicator_result.get_result_set(stale.id).status == "failed"
+    finally:
+        recovered_backend.close()
+
+
 # NOTE (mandatory-OSM conversion): the real-loader idempotency / feature-id
 # drills that used to live here — re-apply end state, changed params / changed
 # bytes → distinct ingestion runs, feature-id stability — moved to

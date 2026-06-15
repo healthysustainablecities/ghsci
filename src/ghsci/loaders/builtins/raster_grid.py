@@ -103,6 +103,13 @@ class RasterGridLoaderParams(BaseModel):
     """``source_record_ref`` of the upstream region feature whose
     polygon clips the raster. Same convention as ``GridLoader``."""
 
+    relationship_region_record_ref: str | None = None
+    """Optional ``source_record_ref`` for the region relationship written for
+    emitted cells. When ``region_record_ref`` points at a buffered acquisition
+    polygon, this stays on ``project_region`` so downstream reporting can filter
+    results back to the unbuffered analysis region. ``None`` means "same as
+    ``region_record_ref``"."""
+
     band: int = 1
     """1-indexed raster band carrying the value to attribute. Most
     rasters are single-band; multi-band rasters (e.g. NDVI time
@@ -415,9 +422,16 @@ class RasterGridLoader:
                 "RasterGridLoader population fetch requires the region upstream "
                 "to resolve the AOI bbox; none provided."
             )
-        # Population uses the unbuffered analysis region (matching the region
-        # the grid is vectorized against), not the buffered acquisition region.
-        bbox = region_aoi_bbox(region, prefer_buffered=False)
+        # Population fetch uses the same region the grid will be vectorized
+        # against. With a project buffer, the resolver points ``region_record_ref``
+        # at ``project_region_buffered`` so Explore can show raw buffered
+        # population/grid coverage; result reporting is scoped separately via
+        # ``relationship_region_record_ref``.
+        bbox = region_aoi_bbox(
+            region,
+            prefer_buffered=params.get("region_record_ref")
+            == "project_region_buffered",
+        )
         if bbox is None:
             raise ValueError(
                 "RasterGridLoader population fetch could not derive an AOI bbox "
@@ -544,18 +558,56 @@ class RasterGridLoader:
             bytes.fromhex(region_feat.geometry_wkb_hex)
         )
         region_id: FeatureId = region_feat.id
+        relationship_region_record_ref = (
+            params.relationship_region_record_ref or params.region_record_ref
+        )
+        relationship_region_feat = (
+            region_feat
+            if relationship_region_record_ref == params.region_record_ref
+            else _upstreams.region_feature(
+                region_result,
+                relationship_region_record_ref,
+                loader_name="RasterGridLoader",
+            )
+        )
+        relationship_region_polygon_4326 = (
+            region_polygon_4326
+            if relationship_region_feat.id == region_feat.id
+            else shapely.wkb.loads(
+                bytes.fromhex(relationship_region_feat.geometry_wkb_hex)
+            )
+        )
+        relationship_region_id: FeatureId = relationship_region_feat.id
 
         if params.grid_method == "metric_regular":
             cells, observations, relationships = emit_metric_regular_grid(
-                ctx, params, region_polygon_4326, feature_type_id, region_id
+                ctx,
+                params,
+                region_polygon_4326,
+                feature_type_id,
+                region_id,
+                relationship_region_polygon_4326=relationship_region_polygon_4326,
+                relationship_region_id=relationship_region_id,
             )
         elif params.grid_method == "raster_pixels_in_target_crs":
             cells, observations, relationships = emit_reprojected_pixel_grid(
-                ctx, params, region_polygon_4326, feature_type_id, region_id
+                ctx,
+                params,
+                region_polygon_4326,
+                feature_type_id,
+                region_id,
+                relationship_region_polygon_4326=relationship_region_polygon_4326,
+                relationship_region_id=relationship_region_id,
             )
         else:
             cells, observations, relationships = iterate_pixels(
-                ctx, params, region_polygon_4326, feature_type_id, region_id
+                ctx,
+                params,
+                region_polygon_4326,
+                feature_type_id,
+                region_id,
+                relationship_region_polygon_4326=relationship_region_polygon_4326,
+                relationship_region_id=relationship_region_id,
             )
         return CuratedWriteBatch(
             features=cells,
