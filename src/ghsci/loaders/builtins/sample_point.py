@@ -337,7 +337,7 @@ class SamplePointLoader:
                         # EPSG:3857), NOT canonical 4326 — sample_point is the one
                         # curated layer stored in metric CRS (CLAUDE.md "sample_point
                         # CRS" gotcha). Do NOT reproject to 4326 here; map read paths
-                        # transform FROM this CRS via ``_layer_geometry_crs``.
+                        # transform FROM this CRS via ``_layer_crs.layer_geometry_crs``.
                         geometry_wkb_hex=shapely.wkb.dumps(sub_point).hex().upper(),
                         name=None,
                         source_record_ref=source_record_ref,

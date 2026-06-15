@@ -22,6 +22,7 @@ from ghsci.settings import (
     DeploymentConfig,
     RegionFromBounds,
 )
+from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
 from ghsci.storage.ids import DataSourceId, FeatureTypeId, IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.testing import make_project_config
@@ -310,11 +311,11 @@ def test_sample_point_tile_transforms_from_network_metric_crs(tmp_path: Path) ->
             ]
         )
 
-        # The reader resolves the metric CRS from the network sentinel for
-        # sample_point, and the canonical EPSG:4326 for every other layer (no
-        # sentinel lookup).
-        assert pb.feature._layer_geometry_crs("sample_point") == "EPSG:32631"
-        assert pb.feature._layer_geometry_crs("region") == "EPSG:4326"
+        # The shared resolver (used by both the geojson and MVT read paths)
+        # resolves the metric CRS from the network sentinel for sample_point, and
+        # the canonical EPSG:4326 for every other layer (no sentinel lookup).
+        assert layer_geometry_crs(pb.feature._con, "sample_point") == "EPSG:32631"
+        assert layer_geometry_crs(pb.feature._con, "region") == "EPSG:4326"
 
         client = TestClient(app)
 
@@ -352,7 +353,7 @@ def test_sample_point_tile_transforms_from_network_metric_crs(tmp_path: Path) ->
 def test_layer_geometry_crs_falls_back_to_4326_without_network_sentinel(
     tmp_path: Path,
 ) -> None:
-    """Defensive fallback: ``_layer_geometry_crs('sample_point')`` returns
+    """Defensive fallback: ``layer_geometry_crs(con, 'sample_point')`` returns
     EPSG:4326 when there is no network sentinel (an impossible production
     state — sample points require a network upstream — but the branch must not
     crash or pick a wrong CRS)."""
@@ -373,7 +374,7 @@ def test_layer_geometry_crs_falls_back_to_4326_without_network_sentinel(
         backend.project_config.save_intent(pid, _config())
         pb = backend.open_project_backend(pid)
         # No features at all → no network sentinel.
-        assert pb.feature._layer_geometry_crs("sample_point") == "EPSG:4326"
-        assert pb.feature._layer_geometry_crs("grid_cell") == "EPSG:4326"
+        assert layer_geometry_crs(pb.feature._con, "sample_point") == "EPSG:4326"
+        assert layer_geometry_crs(pb.feature._con, "grid_cell") == "EPSG:4326"
     finally:
         backend.close()
