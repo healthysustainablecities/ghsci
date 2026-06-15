@@ -624,13 +624,7 @@ async def apply(
                 args = resolve_apply_args(
                     config,
                     project_backend,
-                    uploads_dir=paths.uploads_dir,
-                    uploads_max_size_bytes=paths.uploads_max_size_bytes,
-                    staging_dir=paths.staging_dir,
-                    canonical_pop_params=canonical_pop_params,
-                    canonical_osm_params=canonical_osm_params,
-                    canonical_region_params=canonical_region_params,
-                    canonical_gtfs_params=canonical_gtfs_params,
+                    static_config=static_apply,
                     population_cache_dir=paths.population_cache_dir,
                 )
             except Exception as exc:

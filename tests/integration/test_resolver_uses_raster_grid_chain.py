@@ -609,11 +609,7 @@ def test_resolver_uses_canonical_staged_region_file_params(
     args = resolve_apply_args(
         cfg,
         pb,
-        uploads_dir=uploads,
-        staging_dir=staging,
-        canonical_pop_params=canonical.canonical_pop_params,
-        canonical_osm_params=canonical.canonical_osm_params,
-        canonical_region_params=canonical.canonical_region_params,
+        static_config=canonical,
     )
 
     rp = args.params_by_role["region"]

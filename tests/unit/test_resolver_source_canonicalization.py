@@ -1,16 +1,16 @@
 """Tier 2 — resolver source canonicalization (preset merge + provenance).
 
-Locks the review fixes for source handling in ``resolve_apply_args``:
+Locks the source-handling behaviour of ``resolve_apply_args``:
 
 - the population source-catalog citation comes from the RESOLVED
-  (preset-merged) metadata, not a hardcoded GHS-POP fallback — a
-  WorldPop preset must record WorldPop provenance;
-- the OSM params fallback (caller pre-validated but didn't carry
-  canonical OSM params) merges preset ``default_params`` instead of
-  reading the raw selection;
-- GTFS entries are canonicalized (preset merge + source_path check)
-  even when the caller pre-validated without carrying canonical GTFS
-  params.
+  (preset-merged) metadata, not a hardcoded GHS-POP fallback — a WorldPop
+  preset must record WorldPop provenance;
+- the OSM params + citation use the ``resolve_source_selection`` merge (preset
+  ``default_params`` + provenance), not the raw (empty) selection;
+- GTFS entries are canonicalized (preset merge + source_path check) and wired;
+- a pre-validated caller (the API route / apply worker) can pass the whole
+  ``StaticApplyConfigResult`` via ``static_config=`` and resolution uses it
+  verbatim — there is no partial-canonical path that could stage a feed twice.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.orchestration import resolve_apply_args
+from ghsci.orchestration import resolve_apply_args, validate_static_apply_config
 from ghsci.settings import DatasetMetadata, SourceSelection
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.memory import MemoryBackend
@@ -43,6 +43,14 @@ def _source_row(project_backend: Any, slot_name: str) -> Any:
     ]
     assert rows, f"no source-catalog row for slot {slot_name!r}"
     return rows[0]
+
+
+def _uploaded_pop() -> Any:
+    # A nonexistent path is fine: with uploads_dir=None nothing stages or opens
+    # the file; resolution only needs ``source_path`` present.
+    return make_population_source(
+        params={"source_path": "pop.tif", "validate_as_cog": False}
+    )
 
 
 @pytest.mark.unit
@@ -67,22 +75,17 @@ def test_population_citation_uses_resolved_preset_metadata(
 
 
 @pytest.mark.unit
-def test_osm_fallback_params_and_citation_use_resolved_preset(
+def test_osm_params_and_citation_use_resolved_preset(
     project_backend: Any,
 ) -> None:
-    """Pre-validated callers that don't carry canonical OSM params hit the
-    ``_wire_osm_chain`` fallback — it must use the resolve_source_selection
-    merge (preset ``default_params`` + provenance), not the raw (empty)
-    selection params."""
+    """Provisioning + resolution use the ``resolve_source_selection`` merge for
+    OSM (preset ``default_params`` + provenance), not the raw (empty)
+    selection."""
     cfg = make_project_config(
         osm=SourceSelection(loader="osm_loader", preset="osm_geofabrik_planet_latest"),
+        population=_uploaded_pop(),
     )
-    args = resolve_apply_args(
-        cfg,
-        project_backend,
-        canonical_pop_params={"source_path": "pop.tif", "validate_as_cog": False},
-        canonical_osm_params=None,  # worker-style caller without OSM canonical
-    )
+    args = resolve_apply_args(cfg, project_backend)
     assert args.params_by_role["osm"]["osm_extract_source"] == "Geofabrik"
     row = _source_row(project_backend, "osm")
     assert row.title == "OpenStreetMap planet extract (Geofabrik)"
@@ -90,16 +93,16 @@ def test_osm_fallback_params_and_citation_use_resolved_preset(
 
 
 @pytest.mark.unit
-def test_gtfs_params_rederived_when_caller_omits_canonical(
+def test_gtfs_params_canonicalized_and_wired(
     project_backend: Any, tmp_path: Path
 ) -> None:
-    """A pre-validated caller that doesn't carry canonical GTFS params still
-    gets canonicalized GTFS entries (merged params + source_path check) —
-    the chain wiring never reads raw entry params."""
+    """GTFS entries are canonicalized (merged params + source_path check) and
+    the loader is wired; the chain never reads raw entry params."""
     feed = tmp_path / "feed.zip"
     feed.write_bytes(b"fake-gtfs-zip")
     cfg = make_project_config(
         osm=make_osm_source(),
+        population=_uploaded_pop(),
         gtfs=[
             SourceSelection(
                 loader="gtfs_loader",
@@ -117,13 +120,7 @@ def test_gtfs_params_rederived_when_caller_omits_canonical(
             )
         ],
     )
-    args = resolve_apply_args(
-        cfg,
-        project_backend,
-        canonical_pop_params={"source_path": "pop.tif", "validate_as_cog": False},
-        canonical_osm_params={"osm_extract_source": "Geofabrik"},
-        # canonical_gtfs_params deliberately omitted.
-    )
+    args = resolve_apply_args(cfg, project_backend)
     gtfs_params = args.params_by_role["gtfs"]
     assert gtfs_params["feed_paths"] == [str(feed)]
     assert gtfs_params["representative_date"] == "20240515"
@@ -131,6 +128,18 @@ def test_gtfs_params_rederived_when_caller_omits_canonical(
     row = _source_row(project_backend, "gtfs")
     assert row.title == "Test GTFS feed"
     assert row.attribution == "Test agency"
+
+
+@pytest.mark.unit
+def test_explicit_static_config_is_used(project_backend: Any) -> None:
+    """A pre-validated caller (worker / API) passes the whole
+    ``StaticApplyConfigResult`` via ``static_config=``; resolution uses it
+    verbatim (no re-validation / re-staging)."""
+    cfg = make_project_config(osm=make_osm_source(), population=_uploaded_pop())
+    static = validate_static_apply_config(cfg)
+    args = resolve_apply_args(cfg, project_backend, static_config=static)
+    assert args.params_by_role["raster_grid"]["source_path"] == "pop.tif"
+    assert "OsmLoader" in [c.__name__ for c in args.loader_classes]
 
 
 @pytest.mark.unit
@@ -154,14 +163,10 @@ def test_buffered_region_does_not_leak_buffer_m_into_subspec(
     cfg = make_project_config(
         region=RegionFromGeoJSON(geojson=geojson),
         osm=make_osm_source(),
+        population=_uploaded_pop(),
         buffer_m=1600,
     )
-    args = resolve_apply_args(
-        cfg,
-        project_backend,
-        canonical_pop_params={"source_path": "pop.tif", "validate_as_cog": False},
-        canonical_osm_params={"osm_extract_source": "Geofabrik"},
-    )
+    args = resolve_apply_args(cfg, project_backend)
     region_params = args.params_by_role["region"]
     # Buffer forwarded at the top level, stripped from the sub-spec.
     assert region_params["buffer_m"] == 1600

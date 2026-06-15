@@ -111,18 +111,27 @@ def _resolve_worker_apply_args(
     Extracted so the wiring is unit-testable without the full stdin/subprocess
     harness (cf. ``_build_lineage``).
     """
-    from ghsci.orchestration.resolver import resolve_apply_args
+    from ghsci.orchestration.resolver import (
+        StaticApplyConfigResult,
+        resolve_apply_args,
+    )
 
-    return resolve_apply_args(
-        config,
-        project_backend,
-        uploads_dir=job.uploads_dir,
-        uploads_max_size_bytes=job.uploads_max_size_bytes,
-        staging_dir=job.staging_dir,
+    # Re-run resolution from the IPC job's pre-staged canonical params (the API
+    # staged the source files in its Phase-1). Reassemble the WHOLE
+    # StaticApplyConfigResult so resolution never re-stages anything (an apply
+    # job always carries the mandatory pop + osm canonical params).
+    assert job.canonical_pop_params is not None
+    assert job.canonical_osm_params is not None
+    static_config = StaticApplyConfigResult(
         canonical_pop_params=job.canonical_pop_params,
         canonical_osm_params=job.canonical_osm_params,
         canonical_region_params=job.canonical_region_params,
-        canonical_gtfs_params=job.canonical_gtfs_params,
+        canonical_gtfs_params=job.canonical_gtfs_params or [],
+    )
+    return resolve_apply_args(
+        config,
+        project_backend,
+        static_config=static_config,
         population_cache_dir=deployment.cache.dir_for("population"),
     )
 

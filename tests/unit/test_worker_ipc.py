@@ -205,6 +205,9 @@ def test_event_bus_cancellation_flag_and_noop_publish() -> None:
 def _job(tmp_path: Path) -> WorkerJob:
     # config_json/deployment_json are parsed in main() before the helper runs, so
     # the helper never reads them — dummy values are fine for the wiring test.
+    # An apply job always carries the mandatory canonical pop + osm params (the
+    # API's Phase-1 staging produced them); the worker reassembles the whole
+    # StaticApplyConfigResult from them.
     return WorkerJob(
         run_id=RunId(uuid4()),
         project_id=ProjectId(uuid4()),
@@ -214,6 +217,8 @@ def _job(tmp_path: Path) -> WorkerJob:
         scratch_dir=str(tmp_path / "scratch"),
         code_version="test",
         staging_dir=str(tmp_path / "staging"),
+        canonical_pop_params={"source_path": "pop.tif"},
+        canonical_osm_params={"osm_extract_source": "Geofabrik"},
     )
 
 
@@ -243,8 +248,12 @@ def test_worker_threads_population_cache_dir_into_resolve(
 
     assert captured["population_cache_dir"] == deployment.cache.dir_for("population")
     assert captured["population_cache_dir"] == tmp_path / "d" / "cache" / "population"
-    # job-sourced args are still passed through (helper didn't drop them).
-    assert captured["staging_dir"] == str(tmp_path / "staging")
+    # The job's pre-staged canonical params are handed over as the WHOLE
+    # StaticApplyConfigResult (the single-result signature that removed the
+    # per-source re-staging fallback) — not as separate kwargs.
+    static_config = captured["static_config"]
+    assert static_config.canonical_pop_params == {"source_path": "pop.tif"}
+    assert static_config.canonical_osm_params == {"osm_extract_source": "Geofabrik"}
 
 
 @pytest.mark.unit
@@ -262,12 +271,7 @@ def test_worker_threads_canonical_gtfs_params_into_resolve(
         {"source_path": str(tmp_path / "staging" / "feed_a.zip"), "agency": "a"},
         {"source_path": str(tmp_path / "staging" / "feed_b.zip")},
     ]
-    job = _job(tmp_path).model_copy(
-        update={
-            "canonical_osm_params": {"osm_extract_source": "Geofabrik"},
-            "canonical_gtfs_params": gtfs_params,
-        }
-    )
+    job = _job(tmp_path).model_copy(update={"canonical_gtfs_params": gtfs_params})
     # Round-trip through the wire format, as worker_runner → worker.main() does.
     job = WorkerJob.model_validate_json(job.model_dump_json())
     assert job.canonical_gtfs_params == gtfs_params
@@ -285,11 +289,13 @@ def test_worker_threads_canonical_gtfs_params_into_resolve(
     deployment = DeploymentConfig(storage={"data_dir": str(tmp_path / "d")})
     _resolve_worker_apply_args(deployment, object(), object(), job)
 
-    assert captured["canonical_gtfs_params"] == gtfs_params
-    # the sibling canonical kwargs ride along unchanged
-    assert captured["canonical_osm_params"] == {"osm_extract_source": "Geofabrik"}
-    assert captured["canonical_pop_params"] is None
-    assert captured["canonical_region_params"] is None
+    # The canonical GTFS params reach the resolver INSIDE the reassembled
+    # static_config (not a separate kwarg), so the resolver never re-stages.
+    static_config = captured["static_config"]
+    assert static_config.canonical_gtfs_params == gtfs_params
+    assert static_config.canonical_osm_params == {"osm_extract_source": "Geofabrik"}
+    assert static_config.canonical_pop_params == {"source_path": "pop.tif"}
+    assert static_config.canonical_region_params is None
 
 
 # --- run_kind (ingest vs indicator_only) -------------------------------------

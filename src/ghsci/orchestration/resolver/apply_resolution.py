@@ -1,0 +1,412 @@
+"""Pure param-shaping for an apply — the side-effect-free half of the resolver.
+
+``resolve_apply_args`` maps a ``ProjectConfig`` + the provisioned ids
+(``apply_provisioning.provision_apply``) + the canonical source params
+(``source_canonicalization.validate_static_apply_config``) into a
+``ResolvedApplyArgs`` (loader chain + ``params_by_role`` + travel mode). It
+performs **no** project-DB writes — provisioning already did those — so the
+``_shape_*`` helpers are unit-testable on plain inputs.
+
+Apply runs are **ingest-only**: they carry the loader chain and no indicator
+slugs. Indicator computation is a separate ``indicator_only`` run resolved via
+``ghsci.indicators.planner.resolve_indicator_run_args``.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict
+
+from ghsci.loaders.builtins.raster_grid import RasterGridLoader
+from ghsci.loaders.builtins.region import (
+    REGION_BUFFERED_SOURCE_RECORD_REF,
+    REGION_SOURCE_RECORD_REF,
+    RegionLoader,
+)
+from ghsci.orchestration.resolver.apply_provisioning import (
+    Provisioned,
+    provision_apply,
+)
+from ghsci.orchestration.resolver.source_canonicalization import (
+    StaticApplyConfigResult,
+    validate_static_apply_config,
+)
+from ghsci.settings.project_config import ProjectConfig
+from ghsci.settings.region import RegionFromBounds
+from ghsci.storage.errors import UnresolvableConfigError
+from ghsci.storage.ids import DataSourceId
+
+# Apply-window GTFS knobs taken from the FIRST entry's params (v1 uses one
+# GtfsLoader invocation across every feed); a divergent value on entries 2..N
+# is rejected so a multi-operator city can't silently drop one operator's
+# thresholds.
+_GTFS_APPLY_WINDOW_KNOBS = (
+    "time_window",
+    "threshold_class",
+    "route_types",
+    "agency_ids",
+    "interpolate_stop_times",
+    "legacy_no_direction_split",
+)
+
+
+class ResolvedApplyArgs(BaseModel):
+    """Output of ``resolve_apply_args``.
+
+    Apply runs are **ingest-only**: they carry the loader chain and no
+    indicator slugs. Indicator computation is a separate ``indicator_only``
+    run resolved via ``resolve_indicator_run_args``.
+    """
+
+    model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
+
+    loader_classes: list[type]
+    sources: dict[str, DataSourceId]
+    params_by_role: dict[str, dict[str, Any]]
+    network_mode: str
+    """Travel-mode run dimension for this apply (= ``street_network.profile``).
+    Stamped on every indicator result_set so walk/bike/car results coexist."""
+
+
+def resolve_apply_args(
+    project_config: ProjectConfig,
+    project_backend: Any,
+    *,
+    static_config: StaticApplyConfigResult | None = None,
+    uploads_dir: Any | None = None,
+    uploads_max_size_bytes: int | None = None,
+    staging_dir: Any | None = None,
+    population_cache_dir: Any | None = None,
+) -> ResolvedApplyArgs:
+    """Map a project config to orchestrator arguments.
+
+    Three steps, each in its own module: canonicalize the config
+    (``validate_static_apply_config`` — pure, staging), provision the project
+    DB (``provision_apply`` — idempotent feature-type/source writes), then
+    shape the loader ``params_by_role`` from the provisioned ids (pure, here).
+
+    ``static_config`` is the whole ``StaticApplyConfigResult`` (all canonical
+    source params at once). Callers that pre-validated (the API route, the
+    apply worker) pass it; otherwise it is computed here. Passing the *whole*
+    result — never a subset — is what removes the old per-source fallback that
+    could stage a GTFS feed a second time.
+
+    The ``uploads_dir`` / ``uploads_max_size_bytes`` / ``staging_dir`` kwargs
+    are only consulted when ``static_config`` is ``None`` (the internal
+    validation path); when a ``static_config`` is supplied its staged paths are
+    used as-is.
+    """
+    if static_config is None:
+        static_config = validate_static_apply_config(
+            project_config,
+            uploads_dir=uploads_dir,
+            uploads_max_size_bytes=uploads_max_size_bytes,
+            staging_dir=staging_dir,
+        )
+    provisioned = provision_apply(project_config, project_backend)
+    return _shape_apply_args(
+        project_config,
+        provisioned,
+        static_config,
+        population_cache_dir=population_cache_dir,
+    )
+
+
+def _shape_apply_args(
+    project_config: ProjectConfig,
+    provisioned: Provisioned,
+    static_config: StaticApplyConfigResult,
+    *,
+    population_cache_dir: Any | None,
+) -> ResolvedApplyArgs:
+    """Pure: ``(config, provisioned ids, canonical params) → ResolvedApplyArgs``."""
+    from ghsci.settings.region import RegionFromFile as _RegionFromFile
+    from ghsci.settings.region import RegionFromGeoJSON as _RegionFromGeoJSON
+    from ghsci.settings.region import RegionFromPlace as _RegionFromPlace
+    from ghsci.settings.region import RegionFromWKT as _RegionFromWKT
+
+    # ``validate_static_apply_config`` already enforced the region kind; the
+    # assert narrows the type for mypy without re-running the validation.
+    assert isinstance(
+        project_config.region,
+        RegionFromBounds
+        | _RegionFromFile
+        | _RegionFromPlace
+        | _RegionFromWKT
+        | _RegionFromGeoJSON,
+    )
+
+    ft = provisioned.feature_type_ids
+
+    # ---- RasterGrid (population) params ---------------------------
+    pop_params = dict(static_config.canonical_pop_params)
+    # Drop legacy GridLoader-only knobs (RasterGridLoader uses cells = pixels,
+    # has no cell_size_deg). Silently ignored so existing configs migrate.
+    pop_params.pop("cell_size_deg", None)
+    # POPULATION CONTRACT DEFAULTS (Codex M10.6.4 round-2 finding #2): the
+    # population slot must produce observations under ``population_total`` /
+    # ``people`` so downstream indicators can consume them; apply the defaults
+    # FIRST, then merge user pop_params so operator overrides still win.
+    # ``min_value_threshold=1.0`` is the legacy GHS-POP parity setting (drop
+    # cells with < 1 person) — without it a population grid emits a cell for
+    # every pixel in the bbox (open ocean / uninhabited land included).
+    raster_grid_params: dict[str, Any] = {
+        "feature_type_id": str(ft["grid_cell"]),
+        "attribute_key": "population_total",
+        "unit": "people",
+        "min_value_threshold": 1.0,
+        **pop_params,  # source_path OR fetch + any operator overrides
+    }
+
+    # Mode B (auto-fetch): resolve the fetch spec's runtime inputs so
+    # ``RasterGridLoader.resolve_runtime_params`` can download at loader time.
+    if isinstance(raster_grid_params.get("fetch"), dict):
+        if population_cache_dir is None:
+            raise UnresolvableConfigError(
+                "Population auto-fetch is configured "
+                "(sources.population.params.fetch) but no cache directory was "
+                "passed to resolve_apply_args. This is an internal wiring error: "
+                "callers derive it from DeploymentConfig.cache.dir_for"
+                "('population'). Pass population_cache_dir."
+            )
+        fetch_spec = dict(raster_grid_params["fetch"])
+        if fetch_spec.get("year") is None:
+            fetch_spec["year"] = project_config.target_year
+        raster_grid_params["fetch"] = fetch_spec
+        raster_grid_params["fetch_cache_dir"] = str(population_cache_dir)
+        if project_config.country is not None:
+            raster_grid_params["fetch_country_alpha2"] = project_config.country.code
+
+    # ---- Region params --------------------------------------------
+    region_params: dict[str, Any] = {"feature_type_id": str(ft["region"])}
+    if isinstance(project_config.region, RegionFromBounds):
+        region_params["kind"] = "bounds"
+        region_params["bounds"] = {"bbox": list(project_config.region.bbox)}
+    elif isinstance(project_config.region, _RegionFromFile):
+        region_params["kind"] = "file"
+        # The canonical dict from ``validate_static_apply_config`` already went
+        # through ``_region_file_spec`` (+ uploads staging); use it verbatim.
+        region_params["file"] = (
+            dict(static_config.canonical_region_params)
+            if static_config.canonical_region_params is not None
+            else _region_file_spec_from_config(project_config)
+        )
+    elif isinstance(project_config.region, _RegionFromPlace):
+        region_params["kind"] = "place"
+        region_params["place"] = project_config.region.model_dump(
+            mode="json", exclude={"kind", "buffer_m"}
+        )
+    elif isinstance(project_config.region, _RegionFromWKT):
+        region_params["kind"] = "wkt"
+        region_params["wkt"] = project_config.region.model_dump(
+            mode="json", exclude={"kind", "buffer_m"}
+        )
+    else:
+        assert isinstance(project_config.region, _RegionFromGeoJSON)
+        region_params["kind"] = "geojson"
+        region_params["geojson"] = project_config.region.model_dump(
+            mode="json", exclude={"kind", "buffer_m"}
+        )
+
+    # Edge-effect-mitigation buffer (legacy ``study_buffer``): always pass the
+    # configured buffer (the loader default is the legacy 1600, so omitting it
+    # would NOT mean "no buffer"). Only forward a buffer_crs when actually
+    # buffering and a metric CRS is set.
+    region_params["buffer_m"] = project_config.region.buffer_m
+    if project_config.region.buffer_m > 0 and project_config.metric_crs is not None:
+        region_params["buffer_crs"] = project_config.metric_crs.id
+
+    loader_classes: list[type] = [RegionLoader, RasterGridLoader]
+    params_by_role: dict[str, dict[str, Any]] = {
+        "region": region_params,
+        "raster_grid": raster_grid_params,
+    }
+
+    _shape_osm_chain(
+        project_config,
+        provisioned,
+        static_config,
+        loader_classes=loader_classes,
+        params_by_role=params_by_role,
+    )
+
+    return ResolvedApplyArgs(
+        loader_classes=loader_classes,
+        sources=dict(provisioned.sources),
+        params_by_role=params_by_role,
+        network_mode=project_config.street_network.profile,
+    )
+
+
+def _region_file_spec_from_config(project_config: ProjectConfig) -> dict[str, Any]:
+    # Thin indirection so the canonicalization helper stays the single
+    # derivation point even on the (test-only) path where no canonical region
+    # params were supplied.
+    from ghsci.orchestration.resolver.source_canonicalization import (
+        _region_file_spec,
+    )
+
+    return _region_file_spec(project_config)
+
+
+def _shape_osm_chain(
+    project_config: ProjectConfig,
+    provisioned: Provisioned,
+    static_config: StaticApplyConfigResult,
+    *,
+    loader_classes: list[type],
+    params_by_role: dict[str, dict[str, Any]],
+) -> None:
+    """Extend ``loader_classes`` + ``params_by_role`` with the OSM-dependent
+    chain (OsmLoader, NetworkLoader, accessibility chain, optional GtfsLoader).
+
+    Pure param-shaping: the feature types + sources are already provisioned;
+    this only reads ``provisioned.feature_type_ids`` and the canonical OSM/GTFS
+    params. Raises ``UnresolvableConfigError`` on GTFS apply-window disagreement.
+    OSM is mandatory, so this always runs; only the GTFS sub-block is
+    conditional (on ``static_config.canonical_gtfs_params``).
+    """
+    from ghsci.loaders.builtins.network import NetworkLoader
+    from ghsci.loaders.builtins.open_space import OpenSpaceLoader
+    from ghsci.loaders.builtins.osm import OsmLoader
+    from ghsci.loaders.builtins.poi import PoiLoader
+    from ghsci.loaders.builtins.sample_point import SamplePointLoader
+
+    ft = provisioned.feature_type_ids
+    # Acquisition loaders read the buffered region when a buffer is configured;
+    # otherwise the unbuffered analysis region. RasterGridLoader always stays on
+    # the unbuffered ``project_region``.
+    acquisition_region_record_ref = (
+        REGION_BUFFERED_SOURCE_RECORD_REF
+        if project_config.region.buffer_m > 0
+        else REGION_SOURCE_RECORD_REF
+    )
+
+    # ---- OSM + Network --------------------------------------------
+    loader_classes.extend([OsmLoader, NetworkLoader])
+    # ``canonical_osm_params`` always carries the resolved (preset-merged) OSM
+    # params, staged when uploads_dir was set. ``aoi_bbox`` is no longer wired
+    # here — OsmLoader.resolve_runtime_params derives it from the resolved
+    # region geometry for every region kind.
+    params_by_role["osm"] = dict(static_config.canonical_osm_params)
+
+    # Typed street-network config → NetworkLoaderParams (direct mapping). The
+    # resolver owns identity + the metric ``target_crs`` (from project
+    # ``metric_crs`` — no baked-in EPSG:3857).
+    sn = project_config.street_network
+    params_by_role["network"] = {
+        "feature_type_id": str(ft["network"]),
+        "region_record_ref": acquisition_region_record_ref,
+        "target_crs": (
+            project_config.metric_crs.id
+            if project_config.metric_crs is not None
+            else None
+        ),
+        "profile": sn.profile,
+        "apply_osmnx_simplify": sn.simplify,
+        "retain_all": sn.retain_all,
+        "connection_threshold": sn.connection_threshold,
+        "pbf_reader": sn.reader,
+        "overpass_date": sn.overpass_date,
+        "edge_filter_overrides": sn.edge_filter_overrides,
+        "overpass_filter_override": sn.overpass_filter_override,
+    }
+
+    # ---- Accessibility chain (SamplePoint/Poi/OpenSpace) ----------
+    # These produce the curated map-layer features the accessibility
+    # *indicators* consume; the multi-source Dijkstra is no longer a loader.
+    loader_classes.extend([SamplePointLoader, PoiLoader, OpenSpaceLoader])
+    # Typed sections flow via model_dump(); resolver-owned identity/CRS/origin
+    # keys are spread LAST so they always win (the typed sections are
+    # ``extra="forbid"`` and structurally cannot supply a resolver-owned key).
+    params_by_role["sample_points"] = {
+        **project_config.sample_points.model_dump(mode="json"),
+        "feature_type_id": str(ft["sample_point"]),
+        "grid_crs": "EPSG:4326",  # RasterGridLoader stores cells in 4326
+        "region_record_ref": acquisition_region_record_ref,
+        # Origin model is Layer-B intent on street_network, not sample_points.
+        "origin_model": project_config.street_network.origin_model,
+    }
+    params_by_role["poi"] = {
+        **project_config.poi.model_dump(mode="json"),
+        "feature_type_id": str(ft["poi"]),
+        "region_record_ref": acquisition_region_record_ref,
+    }
+    # Open space has a fixed legacy definition (no per-project taxonomy). It
+    # needs the projected metric CRS for the legacy geometry math; None lets the
+    # loader auto-pick the region's local UTM (mirrors NetworkLoader target_crs).
+    params_by_role["open_space"] = {
+        "feature_type_id": str(ft["open_space"]),
+        "region_record_ref": acquisition_region_record_ref,
+        "metric_crs": (
+            project_config.metric_crs.id
+            if project_config.metric_crs is not None
+            else None
+        ),
+    }
+
+    # ---- GTFS (only when configured) ------------------------------
+    gtfs_canonical = static_config.canonical_gtfs_params
+    if not gtfs_canonical:
+        return
+
+    from ghsci.loaders.builtins.gtfs import GtfsLoader
+
+    # ``gtfs_canonical`` is one merged-params dict per ``sources.gtfs`` entry
+    # (preset defaults merged; ``source_path`` presence already enforced and
+    # staged through the uploads sandbox by ``_canonical_gtfs_source_params``).
+    feed_paths: list[str] = [
+        str(entry_params["source_path"]) for entry_params in gtfs_canonical
+    ]
+
+    first = gtfs_canonical[0]
+    rep_date = first.get("representative_date")
+    if not rep_date:
+        raise UnresolvableConfigError(
+            "GTFS first source entry must declare "
+            "'representative_date' (YYYYMMDD) in params",
+        )
+    # v1 applies one apply-window per region across every feed. Require explicit
+    # agreement on entries 2..N (a missing key is treated as disagreement).
+    for idx, entry_params in enumerate(gtfs_canonical[1:], start=2):
+        entry_date = entry_params.get("representative_date")
+        if entry_date != rep_date:
+            raise UnresolvableConfigError(
+                f"GTFS source entry #{idx} must declare "
+                f"representative_date={rep_date!r} (matching entry "
+                "#1). Omitting the key or using a different date is "
+                "rejected — v1 enforces one apply window across all "
+                "feeds.",
+            )
+
+    gtfs_params: dict[str, Any] = {
+        "feature_type_id": str(ft["pt_stop"]),
+        "feed_paths": feed_paths,
+        "representative_date": rep_date,
+        # GtfsLoader clips transit stops to the region polygon, so (like the
+        # other acquisition loaders) it reads the buffered region when set.
+        "region_record_ref": acquisition_region_record_ref,
+    }
+    # Apply-window knobs from the FIRST entry; entries 2..N must agree.
+    for optional_key in _GTFS_APPLY_WINDOW_KNOBS:
+        first_value = first.get(optional_key)
+        if first_value is not None:
+            gtfs_params[optional_key] = first_value
+        for idx, entry_params in enumerate(gtfs_canonical[1:], start=2):
+            entry_value = entry_params.get(optional_key)
+            if entry_value is None and first_value is None:
+                continue  # both omit — uniform
+            if entry_value != first_value:
+                raise UnresolvableConfigError(
+                    f"GTFS source entry #{idx} declares "
+                    f"{optional_key}={entry_value!r} but entry #1 "
+                    f"declared {first_value!r}. v1 applies one window "
+                    "across every feed — repeat the value on each "
+                    "entry, or remove it from all entries.",
+                )
+    params_by_role["gtfs"] = gtfs_params
+    loader_classes.append(GtfsLoader)
+
+
+__all__ = ["ResolvedApplyArgs", "resolve_apply_args"]
