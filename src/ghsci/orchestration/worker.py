@@ -133,6 +133,7 @@ def _resolve_worker_apply_args(
         project_backend,
         static_config=static_config,
         population_cache_dir=deployment.cache.dir_for("population"),
+        gtfs_cache_dir=deployment.cache.dir_for("gtfs"),
     )
 
 

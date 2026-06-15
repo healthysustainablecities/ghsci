@@ -404,6 +404,7 @@ async def apply(
                     project_backend,
                     static_config=static_apply,
                     population_cache_dir=paths.population_cache_dir,
+                    gtfs_cache_dir=paths.gtfs_cache_dir,
                 )
             except Exception as exc:
                 _fail_run_and_cleanup("phase5_setup", exc)
