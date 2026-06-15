@@ -32,6 +32,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 from ghsci._hashing import canonical_json
+from ghsci._params import validate_params
 from ghsci.loaders.dag import topological_order
 from ghsci.loaders.decorator import LoaderDefinitionError, LoaderSpec
 from ghsci.loaders.registry import LoaderRegistry, LoaderRegistryError
@@ -723,22 +724,18 @@ class LoaderRunner:
     def _validate_params(
         self, spec: LoaderSpec, raw_params: dict[str, Any]
     ) -> dict[str, Any]:
-        """If the spec declares a parameters_model, validate against
-        it and return the model_dump; otherwise return the raw dict
-        unchanged (loaders without typed params still get whatever
-        the caller passed)."""
-        if spec.parameters_model is None:
-            return dict(raw_params)
-        from pydantic import ValidationError
-
-        try:
-            model = spec.parameters_model.model_validate(raw_params)
-        except ValidationError as exc:
-            raise LoaderRegistryError(
-                f"loader {spec.integration_role!r} params failed validation: "
-                f"{exc.errors()[0]['msg'] if exc.errors() else 'invalid'}"
-            ) from exc
-        return model.model_dump(mode="json")
+        """If the spec declares a parameters_model, validate against it and
+        return the model_dump; otherwise return the raw dict unchanged."""
+        validated = validate_params(
+            spec.parameters_model,
+            raw_params,
+            on_error=lambda msg: LoaderRegistryError(
+                f"loader {spec.integration_role!r} params failed validation: {msg}"
+            ),
+        )
+        if isinstance(validated, dict):
+            return validated
+        return validated.model_dump(mode="json")
 
     def _build_context(
         self,
