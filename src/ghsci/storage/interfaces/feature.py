@@ -55,7 +55,7 @@ class FeatureWrite(BaseModel):
     when caller-provided, the repository uses it verbatim. Pre-
     allocating ids client-side is the supported pattern when a
     loader needs to reference its own features in the same
-    ``CuratedWriteBatch`` (e.g. ``GridLoader`` emitting cells +
+    ``CuratedWriteBatch`` (e.g. ``RasterGridLoader`` emitting cells +
     spatial_containment relationships in one atomic apply).
     """
 

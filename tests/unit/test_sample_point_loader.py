@@ -362,7 +362,7 @@ def test_derive_emits_sample_points_at_30m_interval(
             # Synthetic test fixtures use metric (EPSG:3857) grid
             # cells; override the EPSG:4326 default so reprojection
             # is a no-op. The mixed-CRS regression below uses the
-            # default (real GridLoader v1 contract).
+            # default (real RasterGridLoader v1 contract).
             grid_crs="EPSG:3857",
         ).model_dump(),
         started_at=datetime.now(UTC),
@@ -415,7 +415,7 @@ def test_derive_distributes_points_across_grid_cells(
             # Synthetic test fixtures use metric (EPSG:3857) grid
             # cells; override the EPSG:4326 default so reprojection
             # is a no-op. The mixed-CRS regression below uses the
-            # default (real GridLoader v1 contract).
+            # default (real RasterGridLoader v1 contract).
             grid_crs="EPSG:3857",
         ).model_dump(),
         started_at=datetime.now(UTC),
@@ -651,7 +651,7 @@ def test_derive_handles_mixed_crs_metric_network_4326_grid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Codex slice-10.1 review #1 (HIGH): the network is in metric
-    CRS (EPSG:3857) but GridLoader writes EPSG:4326 (degrees).
+    CRS (EPSG:3857) but RasterGridLoader writes EPSG:4326 (degrees).
     Without explicit reprojection, containment would compare
     metres-vs-degrees and produce ZERO relationships, leaving
     every emitted sample_point orphaned and the indicator-Family-5
@@ -675,7 +675,7 @@ def test_derive_handles_mixed_crs_metric_network_4326_grid(
 
     # 4326 grid: a single cell covering 0..0.01 lon × 0..0.01 lat
     # (which in metric ≈ 0..1100m × 0..1100m, easily covering the
-    # 100m square network). GridLoader v0/v1 emits cells in 4326.
+    # 100m square network). RasterGridLoader v1 emits cells in 4326.
     from ghsci.loaders.decorator import LoaderSpec
     from ghsci.storage.interfaces.feature import FeatureRow
 

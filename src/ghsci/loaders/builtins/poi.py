@@ -136,7 +136,7 @@ class PoiLoaderParams(BaseModel):
 
     region_record_ref: str = "project_region"
     """Source-record-ref of the upstream region feature used as the AOI
-    clip. Same convention as ``GridLoader.region_record_ref``."""
+    clip. Same convention as ``RasterGridLoader.region_record_ref``."""
 
     who_destinations_path: str | None = None
     """Override the packaged Layer 2 YAML. Operators almost never set

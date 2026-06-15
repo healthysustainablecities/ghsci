@@ -222,7 +222,7 @@ def _make_grid_upstream(backend: Any) -> LoaderRunResult:
         provider="derived",
         storage_type="vector",
         integration_role="custom",
-        loader="GridLoader",
+        loader="RasterGridLoader",
         upstream_version="v1",
         preset_id=None,
         citation={

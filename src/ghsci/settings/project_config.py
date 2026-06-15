@@ -92,7 +92,7 @@ class ProjectConfig(BaseModel):
     areas via ``pyproj.Geod(ellps="WGS84").geometry_area_perimeter``
     on lat/lon polygons, which is latitude-independent — no projection
     to ``metric_crs`` is involved in area math. The field is retained
-    for: (1) legacy GridLoader vector mode (not wired in v2 default
+    for: (1) RasterGridLoader vector mode (not wired in v2 default
     chain); (2) catalog metadata + future report rendering; (3)
     operator-suggested CRSes per country (see ``catalog/enums.py``).
     A Reykjavik or Singapore project sets this for documentation,

@@ -161,7 +161,7 @@ Several feature types the indicators depend on are not directly fetched from ext
 | `network` (sentinel; nodes/edges GeoParquet) | `NetworkLoader` (`network`) | `region` + `osm` |
 | `poi` | `PoiLoader` (`poi`) | `region` + `osm` (with destination-taxonomy overlay) |
 | `open_space` | `OpenSpaceLoader` (`open_space`) | `region` + `osm` (fixed legacy open-space definition) |
-| `grid_cell` | `RasterGridLoader` (`raster_grid`); `GridLoader` (`grid_cells`) | `region` |
+| `grid_cell` | `RasterGridLoader` (`raster_grid`) | `region` |
 | `sample_point` | `SamplePointLoader` (`sample_points`) | `region` + `network` + `raster_grid` |
 | `pt_stop` (with headway observations) | `GtfsLoader` (`gtfs`) | `region` |
 | **Accessibility observations** on `sample_point` features (`distance_to_nearest_<category>_m`, `population_within_<buffer>m_network_per_sqkm`, `intersection_density_within_<buffer>m_network_per_sqkm`) | `AccessibilityLoader` (`accessibility`) | `upstream_loaders=[region, network, sample_points, poi, open_space, raster_grid]` (+ optional `gtfs`); the graph library lives inside this loader only |

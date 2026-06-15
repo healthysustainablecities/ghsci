@@ -247,7 +247,7 @@ The DAG planner ([`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md), "Plan
 | `population_total_<year>` per grid_cell | `RasterGridLoader` per-pixel observation step | [`19_POPULATION_VERTICAL_SLICE.md`](19_POPULATION_VERTICAL_SLICE.md) |
 | `pt_stop_median_headway_min_<period>` per pt_stop | `GtfsLoader.compute_headway` step | [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), `GtfsLoader` |
 | `walkability_z_reference` (benchmark mean/sd) | App-catalog reference benchmark dataset (Layer A) | [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md), "App catalog" |
-| `feature_relationship` rows (sample_point → grid_cell, grid_cell → region) | `SamplePointLoader` writes the first; `GridLoader` writes the second; transitive descendants/ancestors recomputed on read | [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), `CuratedWriteBatch` |
+| `feature_relationship` rows (sample_point → grid_cell, grid_cell → region) | `SamplePointLoader` writes the first; `RasterGridLoader` writes the second; transitive descendants/ancestors recomputed on read | [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), `CuratedWriteBatch` |
 
 Every input listed in this catalog has a documented producer. No orphaned dependencies.
 

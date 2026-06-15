@@ -1,7 +1,7 @@
 """Tier 3 — LoaderRunner end-to-end against project_backend.
 
 Runs a small derived-loader chain (a synthetic ``RegionLoader``-like
-+ ``GridLoader``-like) through the runner against both the in-memory
++ ``RasterGridLoader``-like) through the runner against both the in-memory
 and DuckDB backends. Verifies:
 
 - topo ordering invokes loaders in dependency order

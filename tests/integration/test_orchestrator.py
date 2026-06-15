@@ -119,7 +119,7 @@ def test_orchestrator_runs_apply_end_to_end(
     # Tasks: 2 loaders (region + raster_grid) + 1 indicator, all
     # succeeded with proper cross-DB ids recorded. Reduced from the
     # legacy 3-loader chain (Region + Grid + GhsPop) — the raster
-    # IS the grid, no separate GridLoader needed.
+    # IS the grid, so no separate synthetic grid loader was needed.
     tasks = global_backend.task.list_for_run(final.id)
     assert len(tasks) == 3
     statuses = [t.status for t in tasks]

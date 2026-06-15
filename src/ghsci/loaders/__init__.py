@@ -20,8 +20,8 @@ This module is the public surface; internal organization:
 - ``types`` — ``RawAsset``, ``StandardizedAsset``, ``CuratedWriteBatch``,
   ``LoaderContext``, ``ExpectationSet`` base.
 - ``runner`` / ``dag`` — the loader DAG runner + topological ordering.
-- ``builtins`` — the 9 concrete loaders (``RegionLoader``,
-  ``GridLoader``, ``RasterGridLoader``, ``NetworkLoader``, ``OsmLoader``,
+- ``builtins`` — the 8 concrete loaders (``RegionLoader``,
+  ``RasterGridLoader``, ``NetworkLoader``, ``OsmLoader``,
   ``GtfsLoader``, ``OpenSpaceLoader``, ``PoiLoader``, ``SamplePointLoader``),
   eagerly registered on import. (The accessibility Dijkstra is no longer a
   loader — it runs as scalar ``direct`` indicators.)
