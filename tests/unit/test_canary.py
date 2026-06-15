@@ -15,16 +15,6 @@ def test_unit_tier_harness_works() -> None:
 
 
 @pytest.mark.unit
-def test_factories_raise_not_implemented_in_m0() -> None:
-    """In M0 every factory raises NotImplementedError with a milestone
-    hint. M1+ replaces stubs with real implementations."""
-    from ghsci.testing import make_feature
-
-    with pytest.raises(NotImplementedError, match="ships in M3"):
-        make_feature(feature_type="region", n=1)
-
-
-@pytest.mark.unit
 def test_pydantic_strict_mode_available() -> None:
     """Pydantic v2 is the IDL per `08_INDICATOR_AUTHORING.md`. Sanity-
     check that strict-mode `extra="forbid"` actually rejects unknowns."""

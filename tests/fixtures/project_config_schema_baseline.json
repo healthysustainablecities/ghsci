@@ -924,7 +924,7 @@
         }
       ],
       "default": null,
-      "description": "Optional operator-declared operation CRS for workflows that need projected\ncoordinates. v2 raster-native\nindicators (population_per_sqkm, density observations) compute\nareas via ``pyproj.Geod(ellps=\"WGS84\").geometry_area_perimeter``\non lat/lon polygons, which is latitude-independent \u2014 no projection\nto ``metric_crs`` is involved in area math. The field is retained\nfor: (1) legacy GridLoader vector mode (not wired in v2 default\nchain); (2) catalog metadata + future report rendering; (3)\noperator-suggested CRSes per country (see ``catalog/enums.py``).\nA Reykjavik or Singapore project sets this for documentation,\nbut the indicator results are computed correctly regardless of\nthe chosen CRS in v1."
+      "description": "Optional operator-declared operation CRS for workflows that need projected\ncoordinates. v2 raster-native\nindicators (population_per_sqkm, density observations) compute\nareas via ``pyproj.Geod(ellps=\"WGS84\").geometry_area_perimeter``\non lat/lon polygons, which is latitude-independent \u2014 no projection\nto ``metric_crs`` is involved in area math. The field is retained\nfor: (1) RasterGridLoader vector mode (not wired in v2 default\nchain); (2) catalog metadata + future report rendering; (3)\noperator-suggested CRSes per country (see ``catalog/enums.py``).\nA Reykjavik or Singapore project sets this for documentation,\nbut the indicator results are computed correctly regardless of\nthe chosen CRS in v1."
     },
     "name": {
       "minLength": 1,
