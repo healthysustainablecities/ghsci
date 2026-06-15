@@ -238,6 +238,20 @@ class CacheSettings(BaseModel):
         return self.dir / namespace
 
 
+class GtfsSettings(BaseModel):
+    """Public-transport (GTFS) service-fetch settings.
+
+    The keyless Mobility Database provider needs nothing here; Transitland
+    discovery + download require a (free) API key. Set via
+    ``GHSCI_GTFS__TRANSITLAND_API_KEY``; absent ⇒ the Transitland provider is
+    unavailable and the discovery endpoint returns a clear "configure a key"
+    response (Mobility Database still works)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    transitland_api_key: str | None = None
+
+
 class DeploymentConfig(BaseSettings):
     """Top-level deployment configuration.
 
@@ -262,6 +276,7 @@ class DeploymentConfig(BaseSettings):
     lineage: LineageSettings = Field(default_factory=LineageSettings)
     geocoding: GeocodingSettings = Field(default_factory=GeocodingSettings)
     cache: CacheSettings = Field(default_factory=CacheSettings)
+    gtfs: GtfsSettings = Field(default_factory=GtfsSettings)
 
     @model_validator(mode="after")
     def _derive_cache_dir_from_data_dir(self) -> "DeploymentConfig":

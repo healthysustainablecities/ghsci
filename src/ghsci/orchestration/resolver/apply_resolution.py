@@ -78,6 +78,7 @@ def resolve_apply_args(
     uploads_max_size_bytes: int | None = None,
     staging_dir: Any | None = None,
     population_cache_dir: Any | None = None,
+    gtfs_cache_dir: Any | None = None,
 ) -> ResolvedApplyArgs:
     """Map a project config to orchestrator arguments.
 
@@ -110,6 +111,7 @@ def resolve_apply_args(
         provisioned,
         static_config,
         population_cache_dir=population_cache_dir,
+        gtfs_cache_dir=gtfs_cache_dir,
     )
 
 
@@ -119,6 +121,7 @@ def _shape_apply_args(
     static_config: StaticApplyConfigResult,
     *,
     population_cache_dir: Any | None,
+    gtfs_cache_dir: Any | None,
 ) -> ResolvedApplyArgs:
     """Pure: ``(config, provisioned ids, canonical params) → ResolvedApplyArgs``."""
     from ghsci.settings.region import RegionFromFile as _RegionFromFile
@@ -229,6 +232,7 @@ def _shape_apply_args(
         static_config,
         loader_classes=loader_classes,
         params_by_role=params_by_role,
+        gtfs_cache_dir=gtfs_cache_dir,
     )
 
     return ResolvedApplyArgs(
@@ -257,6 +261,7 @@ def _shape_osm_chain(
     *,
     loader_classes: list[type],
     params_by_role: dict[str, dict[str, Any]],
+    gtfs_cache_dir: Any | None = None,
 ) -> None:
     """Extend ``loader_classes`` + ``params_by_role`` with the OSM-dependent
     chain (OsmLoader, NetworkLoader, accessibility chain, optional GtfsLoader).
@@ -354,10 +359,15 @@ def _shape_osm_chain(
     from ghsci.loaders.builtins.gtfs import GtfsLoader
 
     # ``gtfs_canonical`` is one merged-params dict per ``sources.gtfs`` entry
-    # (preset defaults merged; ``source_path`` presence already enforced and
-    # staged through the uploads sandbox by ``_canonical_gtfs_source_params``).
+    # (preset defaults merged; each entry carries an uploaded ``source_path``
+    # (staged) OR a ``fetch`` spec — enforced by ``_canonical_gtfs_source_params``).
+    # Uploads become feed_paths directly; fetch specs become fetch_feeds, which
+    # GtfsLoader.resolve_runtime_params downloads + appends to feed_paths at apply.
     feed_paths: list[str] = [
-        str(entry_params["source_path"]) for entry_params in gtfs_canonical
+        str(e["source_path"]) for e in gtfs_canonical if e.get("source_path")
+    ]
+    fetch_feeds: list[dict[str, Any]] = [
+        dict(e["fetch"]) for e in gtfs_canonical if e.get("fetch")
     ]
 
     first = gtfs_canonical[0]
@@ -383,11 +393,24 @@ def _shape_osm_chain(
     gtfs_params: dict[str, Any] = {
         "feature_type_id": str(ft["pt_stop"]),
         "feed_paths": feed_paths,
+        "fetch_feeds": fetch_feeds,
         "representative_date": rep_date,
         # GtfsLoader clips transit stops to the region polygon, so (like the
         # other acquisition loaders) it reads the buffered region when set.
         "region_record_ref": acquisition_region_record_ref,
     }
+    # Service-fetch: inject the cross-project cache root so the loader's
+    # resolve_runtime_params can download the selected feeds at apply (mirrors
+    # the population fetch_cache_dir injection above).
+    if fetch_feeds:
+        if gtfs_cache_dir is None:
+            raise UnresolvableConfigError(
+                "GTFS service-fetch is configured (sources.gtfs[].params.fetch) "
+                "but no cache directory was passed to resolve_apply_args. This is "
+                "an internal wiring error: callers derive it from "
+                "DeploymentConfig.cache.dir_for('gtfs'). Pass gtfs_cache_dir."
+            )
+        gtfs_params["fetch_cache_dir"] = str(gtfs_cache_dir)
     # Apply-window knobs from the FIRST entry; entries 2..N must agree.
     for optional_key in _GTFS_APPLY_WINDOW_KNOBS:
         first_value = first.get(optional_key)

@@ -111,12 +111,15 @@ def _canonical_gtfs_source_params(
     for idx, entry in enumerate(project_config.sources.gtfs, start=1):
         entry_params = dict(resolve_source_selection(entry).params)
         path = entry_params.get("source_path")
-        if not path:
+        fetch = entry_params.get("fetch")
+        if not path and not fetch:
             raise UnresolvableConfigError(
-                "GTFS source entries must declare 'source_path' "
-                "(path to the GTFS .zip) in params",
+                "GTFS source entries must declare 'source_path' (an uploaded "
+                ".zip) or 'fetch' (a service-selected feed) in params",
             )
-        if uploads_dir is not None:
+        # A fetch entry carries no local path — GtfsLoader.resolve_runtime_params
+        # downloads it at apply. Only uploaded paths go through the sandbox.
+        if path and uploads_dir is not None:
             staged_gtfs, gtfs_sha = stage_source_file(
                 path,
                 uploads_dir=uploads_dir,

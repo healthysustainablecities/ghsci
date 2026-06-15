@@ -130,6 +130,60 @@ def test_gtfs_params_canonicalized_and_wired(
     assert row.attribution == "Test agency"
 
 
+def _fetch_gtfs_source() -> SourceSelection:
+    return SourceSelection(
+        loader="gtfs_loader",
+        preset=None,
+        metadata=DatasetMetadata(
+            title="TfL",
+            attribution="© TfL",
+            license="CC-BY-4.0",
+            citations=["TfL Open Data"],
+        ),
+        params={
+            "fetch": {
+                "provider": "mobilitydatabase",
+                "feed_id": "tfl",
+                "download_url": "https://x/tfl/latest.zip",
+            },
+            "representative_date": "20240515",
+        },
+    )
+
+
+def test_gtfs_fetch_entry_wires_fetch_feeds(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """A service-fetch GTFS entry (no source_path) is accepted and wired as
+    fetch_feeds + fetch_cache_dir; GtfsLoader.resolve_runtime_params downloads it."""
+    cfg = make_project_config(
+        osm=make_osm_source(), population=_uploaded_pop(), gtfs=[_fetch_gtfs_source()]
+    )
+    args = resolve_apply_args(cfg, project_backend, gtfs_cache_dir=tmp_path)
+    gtfs_params = args.params_by_role["gtfs"]
+    assert gtfs_params["feed_paths"] == []
+    assert gtfs_params["fetch_feeds"] == [
+        {
+            "provider": "mobilitydatabase",
+            "feed_id": "tfl",
+            "download_url": "https://x/tfl/latest.zip",
+        }
+    ]
+    assert gtfs_params["fetch_cache_dir"] == str(tmp_path)
+    assert "GtfsLoader" in [c.__name__ for c in args.loader_classes]
+
+
+def test_gtfs_fetch_entry_without_cache_dir_is_a_wiring_error(
+    project_backend: Any,
+) -> None:
+    """A fetch entry needs gtfs_cache_dir injected — its absence fails loud."""
+    cfg = make_project_config(
+        osm=make_osm_source(), population=_uploaded_pop(), gtfs=[_fetch_gtfs_source()]
+    )
+    with pytest.raises(Exception, match="cache directory"):
+        resolve_apply_args(cfg, project_backend)
+
+
 @pytest.mark.unit
 def test_explicit_static_config_is_used(project_backend: Any) -> None:
     """A pre-validated caller (worker / API) passes the whole
