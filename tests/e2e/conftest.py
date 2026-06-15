@@ -49,11 +49,17 @@ def _install_stub_resolver(
         )
         # The stub resolver runs in-process, so force the in-process dispatch
         # path even for DuckDB deployments — the monkeypatch can't cross into a
-        # worker subprocess. (Real subprocess behavior is covered by the
-        # dedicated worker tests.)
-        monkeypatch.setattr(
-            "ghsci.api.routes.projects._should_use_worker", lambda _deployment: False
-        )
+        # worker subprocess. The worker gate (``run_launcher.should_use_worker``)
+        # is from-imported into both run-launching routes; patch each bound name
+        # so the override reaches whichever route the test drives. (Real
+        # subprocess behavior is covered by the dedicated worker tests.)
+        for _route_mod in (
+            "ghsci.api.routes.projects",
+            "ghsci.api.routes.indicators",
+        ):
+            monkeypatch.setattr(
+                f"{_route_mod}.should_use_worker", lambda _deployment: False
+            )
         yield state
 
 

@@ -14,7 +14,6 @@ in-flight run for the project is a 409 conflict.
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import logging
 from datetime import UTC, datetime
@@ -33,12 +32,16 @@ from ghsci.api.errors import (
 )
 from ghsci.api.project_db import apply_in_flight_run, open_project_backend_or_404
 
-# Shared apply-path plumbing (deployment-derived paths, worker gate,
-# Prefer: wait parsing). Single-sourced in the projects module so the two
-# run-launching routes can never drift. Accessed via the module (not
-# from-imports) so tests that monkeypatch e.g.
-# ``ghsci.api.routes.projects._should_use_worker`` reach this route too.
-from ghsci.api.routes import projects as _apply_support
+# Shared run-launch plumbing (deployment-derived paths, worker gate,
+# Prefer: wait, dispatch) lives in api.run_launcher so the two run-launching
+# routes can never drift and neither imports the other.
+from ghsci.api.run_launcher import (
+    TERMINAL_STATUSES,
+    dispatch_and_wait,
+    parse_wait_seconds,
+    resolve_paths,
+    should_use_worker,
+)
 from ghsci.code_version import code_version
 from ghsci.indicators import indicator_registry
 from ghsci.orchestration import Orchestrator
@@ -245,7 +248,7 @@ async def run_indicators(
     # client-visible 422, not a failed run. The probes are short reads
     # against the project DB (safe — no run is in flight).
     deployment = getattr(request.app.state, "deployment", None)
-    paths = _apply_support._resolve_paths(request, pid)
+    paths = resolve_paths(request, pid)
     project_backend = backend.open_project_backend(pid)
     project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
     ind_args = resolve_indicator_run_args(config, project_backend)
@@ -286,7 +289,7 @@ async def run_indicators(
                 exc_info=True,
             )
 
-    use_worker = _apply_support._should_use_worker(deployment)
+    use_worker = should_use_worker(deployment)
     orch: Any = None
     handle: Any = None
     if use_worker:
@@ -351,29 +354,15 @@ async def run_indicators(
         run_row = final_row
 
     # ---- Dispatch + optional Prefer: wait (mirrors apply) ----
-    loop = asyncio.get_running_loop()
-    wait_s = _apply_support._parse_wait_seconds(request.headers.get("prefer"))
-    final_status = run_row.status
-    if use_worker:
-        if wait_s > 0 and handle is not None:
-            done = await loop.run_in_executor(None, handle.wait, wait_s)
-            if done and handle.terminal_status is not None:
-                final_status = handle.terminal_status
-            else:
-                try:
-                    final_status = backend.run.get(run_row.id).status
-                except Exception:
-                    pass
-    else:
-        dispatch_future = loop.run_in_executor(None, orch.dispatch)
-        if wait_s > 0:
-            try:
-                terminal = await asyncio.wait_for(
-                    asyncio.shield(dispatch_future), timeout=wait_s
-                )
-                final_status = terminal.status
-            except TimeoutError:
-                pass
+    wait_s = parse_wait_seconds(request.headers.get("prefer"))
+    final_status = await dispatch_and_wait(
+        run_row=run_row,
+        use_worker=use_worker,
+        handle=handle,
+        orch=orch,
+        backend=backend,
+        wait_s=wait_s,
+    )
 
     response = _run_response(
         request,
@@ -383,7 +372,7 @@ async def run_indicators(
         run_status=final_status,
         indicator_count=len(ind_args.indicator_slugs),
     )
-    if wait_s > 0 and final_status in _apply_support._TERMINAL_STATUSES:
+    if wait_s > 0 and final_status in TERMINAL_STATUSES:
         response.headers["Preference-Applied"] = f"wait={int(wait_s)}"
     return response
 

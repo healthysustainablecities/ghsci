@@ -16,11 +16,8 @@ existing run rather than starting a new one.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
-import tempfile
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
@@ -47,6 +44,13 @@ from ghsci.api.pagination import (
     PageEnvelope,
     decode_cursor,
     encode_cursor,
+)
+from ghsci.api.run_launcher import (
+    TERMINAL_STATUSES,
+    dispatch_and_wait,
+    parse_wait_seconds,
+    resolve_paths,
+    should_use_worker,
 )
 from ghsci.catalog.resolution import hash_project_config
 from ghsci.code_version import code_version
@@ -77,8 +81,6 @@ RunStatus = Literal[
     "failed",
     "cancelled",
 ]
-
-_TERMINAL_STATUSES = frozenset({"succeeded", "partial_success", "failed", "cancelled"})
 
 
 class ProjectSummary(BaseModel):
@@ -129,61 +131,6 @@ class ApplyResponse(BaseModel):
     run_id: UUID
     status: RunStatus
     idempotent_replayed: bool = False
-
-
-@dataclass(frozen=True)
-class _ApplyPaths:
-    """Every deployment-derived filesystem location the apply path needs,
-    resolved once per request. With no deployment bound (MemoryBackend /
-    tests that wire a backend directly via ``create_app(backend)``), the
-    OS tempdir stands in and uploads/staging are disabled.
-
-    - ``scratch_root``: parent under which the orchestrator materializes a
-      per-run scratch subdirectory inside ``prepare()``. No filesystem I/O
-      here — the orchestrator owns the ``mkdir`` once the run_id exists.
-    - ``artifact_root``: durable per-project root for loader-emitted files
-      referenced from canonical rows (e.g. NetworkLoader's pickled graph);
-      survives scratch TTL cleanup. Codex slice-4 review round 3 #1.
-    - ``population_cache_dir``: shared across projects so the (large)
-      per-country/tile population download happens once; the subprocess
-      worker derives the same via ``deployment.cache.dir_for``.
-    """
-
-    uploads_dir: Path | None
-    uploads_max_size_bytes: int | None
-    staging_dir: Path | None
-    population_cache_dir: Path
-    cache_root: Path
-    scratch_root: Path
-    artifact_root: Path
-
-
-def _resolve_paths(request: Request, project_id: ProjectId) -> _ApplyPaths:
-    deployment = getattr(request.app.state, "deployment", None)
-    if deployment is None:
-        tmp = Path(tempfile.gettempdir())
-        return _ApplyPaths(
-            uploads_dir=None,
-            uploads_max_size_bytes=None,
-            staging_dir=None,
-            population_cache_dir=Path("data") / "cache" / "population",
-            cache_root=Path("data") / "cache",
-            scratch_root=tmp / "ghsci-scratch",
-            artifact_root=tmp / "ghsci-artifacts" / str(project_id),
-        )
-    data_dir = Path(deployment.storage.data_dir)
-    return _ApplyPaths(
-        uploads_dir=deployment.storage.uploads_dir,
-        uploads_max_size_bytes=deployment.storage.uploads_max_size_bytes,
-        staging_dir=data_dir / "staging",
-        population_cache_dir=deployment.cache.dir_for("population"),
-        # Cross-project Tier-1 cache root (``cache.dir``); each loader namespaces
-        # under it (``cache.dir/osm`` etc.). ``cache.enabled=False`` disables
-        # caching globally; loaders fall back to recompute when this is unused.
-        cache_root=deployment.cache.dir,
-        scratch_root=data_dir / "scratch",
-        artifact_root=data_dir / "artifacts" / str(project_id),
-    )
 
 
 @router.get("", status_code=status.HTTP_200_OK)
@@ -258,32 +205,6 @@ def _build_apply_payload(
     ).model_dump(mode="json")
 
 
-def _parse_wait_seconds(prefer: str | None) -> float:
-    """Parse the RFC 7240 ``Prefer: wait=N`` token. Returns 0.0 when
-    absent or unparseable. Used by tests to block until the run
-    terminates so polling isn't required for deterministic
-    assertions."""
-    if not prefer:
-        return 0.0
-    for tok in (t.strip() for t in prefer.split(",")):
-        if tok.startswith("wait="):
-            try:
-                return max(0.0, min(300.0, float(tok.removeprefix("wait="))))
-            except ValueError:
-                return 0.0
-    return 0.0
-
-
-def _should_use_worker(deployment: Any) -> bool:
-    """True when the apply should run in a separate worker process.
-
-    A real DuckDB deployment with ``executor.apply_in_subprocess`` (default).
-    MemoryBackend apps have no deployment → in-process. Tests that stub the
-    loader chain in-process monkeypatch this to ``False`` (the stub can't cross
-    a process boundary)."""
-    return deployment is not None and deployment.executor.apply_in_subprocess
-
-
 @router.post("/{project_id}/apply", status_code=status.HTTP_202_ACCEPTED)
 async def apply(
     project_id: UUID,
@@ -337,7 +258,7 @@ async def apply(
 
     try:
         deployment = getattr(request.app.state, "deployment", None)
-        paths = _resolve_paths(request, project_pid)
+        paths = resolve_paths(request, project_pid)
 
         def _existing_run_response(
             existing_run: Any, existing_snap: ConfigSnapshot
@@ -422,7 +343,7 @@ async def apply(
         # in-process path (MemoryBackend has no deployment; or the
         # ``apply_in_subprocess=False`` opt-out used by in-process stub tests)
         # keeps the legacy ``run_in_executor(orch.dispatch)`` flow.
-        use_worker = _should_use_worker(deployment)
+        use_worker = should_use_worker(deployment)
         if use_worker:
             assert deployment is not None
             # Release any cached project-DB handle so the worker can open the
@@ -523,37 +444,15 @@ async def apply(
     # The run is always reachable via GET /runs/{id} regardless of when the HTTP
     # request returns; ``Prefer: wait=N`` only bounds how long we block for a
     # terminal status before returning the in-progress run.
-    loop = asyncio.get_running_loop()
-    wait_s = _parse_wait_seconds(request.headers.get("prefer"))
-    final_status = run_row.status
-    if use_worker:
-        # The worker reports progress via its reader thread (which writes the
-        # global DB). ``handle.wait`` is a blocking Event — await it OFF the
-        # event loop so we never stall the API. On timeout the worker keeps
-        # running and the caller polls.
-        if wait_s > 0 and handle is not None:
-            done = await loop.run_in_executor(None, handle.wait, wait_s)
-            if done and handle.terminal_status is not None:
-                final_status = handle.terminal_status
-            else:
-                try:
-                    final_status = backend.run.get(run_row.id).status
-                except Exception:
-                    pass
-    else:
-        # In-process: run the synchronous dispatch off the event loop. Shield the
-        # executor future from ``wait_for``'s on-timeout cancel so a short
-        # ``Prefer: wait`` can't strand the run by cancelling a not-yet-started
-        # future (Codex M6 review #6).
-        dispatch_future = loop.run_in_executor(None, orch.dispatch)
-        if wait_s > 0:
-            try:
-                terminal = await asyncio.wait_for(
-                    asyncio.shield(dispatch_future), timeout=wait_s
-                )
-                final_status = terminal.status
-            except TimeoutError:
-                pass
+    wait_s = parse_wait_seconds(request.headers.get("prefer"))
+    final_status = await dispatch_and_wait(
+        run_row=run_row,
+        use_worker=use_worker,
+        handle=handle,
+        orch=orch,
+        backend=backend,
+        wait_s=wait_s,
+    )
 
     payload = _build_apply_payload(snapshot, run_row.id, final_status)
     body = json.dumps(payload).encode("utf-8")
@@ -564,7 +463,7 @@ async def apply(
     # Only claim the preference was honored when the run actually reached a
     # terminal status within the window — a timed-out wait can leave the
     # status "pending" (worker path) as well as "running" (RFC 7240).
-    if wait_s > 0 and final_status in _TERMINAL_STATUSES:
+    if wait_s > 0 and final_status in TERMINAL_STATUSES:
         headers["Preference-Applied"] = f"wait={int(wait_s)}"
 
     response = Response(
