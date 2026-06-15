@@ -63,7 +63,7 @@ from ghsci.loaders.builtins._osm_parquet import iter_osm_rows
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, ExpectationSet, LoaderContext
-from ghsci.roi._geometry import _auto_utm_crs, assert_crs_covers
+from ghsci.roi._geometry import resolve_metric_crs
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 
@@ -540,9 +540,7 @@ class OpenSpaceLoader:
             region_result, params.region_record_ref, loader_name="OpenSpaceLoader"
         )
 
-        metric_crs = params.metric_crs or _auto_utm_crs(region_4326)
-        if params.metric_crs is not None:
-            assert_crs_covers(metric_crs, region_4326)
+        metric_crs = resolve_metric_crs(region_4326, params.metric_crs)
 
         # Read all AOI polygons (4326), reproject to the metric CRS.
         all_polys = [
