@@ -10,12 +10,8 @@ from fastapi import APIRouter, Query, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 
 from ghsci.api.body import JsonParseError
-from ghsci.api.errors import PipelineRunningError
+from ghsci.api.dependencies import ReadableProjectBackendDep
 from ghsci.api.etag import etagged_json
-from ghsci.api.project_db import (
-    apply_in_flight_run,
-    open_project_backend_or_404,
-)
 from ghsci.api.region_service import (
     CurrentRegionResponse,
     PlaceResolveRequest,
@@ -97,16 +93,10 @@ async def resolve_place_region(request: Request) -> dict[str, Any]:
 )
 def get_current_region(
     project_id: UUID,
+    project_backend: ReadableProjectBackendDep,
     request: Request,
     include_geometry: bool = Query(default=True),
 ) -> Response:
-    # Guard like the layers routes: while an apply is in flight the worker holds
-    # the project DB read-write exclusively, so opening it here collides with its
-    # lock — return "pipeline running" until the apply completes (the map refetches
-    # the region once the build finishes).
-    if apply_in_flight_run(request, project_id) is not None:
-        raise PipelineRunningError(str(project_id))
-    project_backend = open_project_backend_or_404(request, project_id)
     rows = project_backend.feature.list_current_features(
         feature_type_slug="region", limit=1
     )

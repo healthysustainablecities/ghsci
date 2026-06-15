@@ -17,11 +17,10 @@ from pathlib import PurePath
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request, status
+from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.api.errors import PipelineRunningError
-from ghsci.api.project_db import apply_in_flight_run, open_project_backend_or_404
+from ghsci.api.dependencies import ReadableProjectBackendDep
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.interfaces.file_asset import FileAssetZone
 
@@ -61,16 +60,12 @@ class AssetListResponse(BaseModel):
 @router.get("/{project_id}/assets", status_code=status.HTTP_200_OK)
 def list_assets(
     project_id: UUID,
-    request: Request,
+    project_backend: ReadableProjectBackendDep,
     zone: Annotated[FileAssetZone | None, Query()] = None,
 ) -> AssetListResponse:
     """The project's file-asset inventory, newest-first; ``zone`` filters to
     one medallion zone. 409 ``pipeline_running`` while a run holds the
     project DB."""
-    if apply_in_flight_run(request, project_id) is not None:
-        raise PipelineRunningError(str(project_id))
-
-    project_backend = open_project_backend_or_404(request, project_id)
     items: list[AssetItem] = []
     for row in project_backend.file_asset.list_assets(zone=zone):
         source: Any = None
