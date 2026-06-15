@@ -1224,7 +1224,6 @@ def test_gtfs_rejects_divergent_threshold_class_across_feeds(
 def _osm_buffer_config(
     raster: Path, pbf: Path, *, buffer_m: float, gtfs: Path | None = None
 ) -> Any:
-
     gtfs_sources = (
         [
             SourceSelection(
@@ -1262,9 +1261,9 @@ def test_buffer_points_acquisition_loaders_at_buffered_region(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
     """With ``region.buffer_m > 0``: the region params carry the buffer (in
-    ``metric_crs``), the acquisition loaders (network / sample_points / poi /
-    open_space) read ``project_region_buffered``, and the analysis grid
-    (raster_grid) stays on the unbuffered ``project_region``."""
+    ``metric_crs``), acquisition layers including population/grid read
+    ``project_region_buffered`` for Explore, and raster_grid keeps analysis
+    relationships on the unbuffered ``project_region`` for Results."""
     from ghsci.loaders.builtins.region import (
         REGION_BUFFERED_SOURCE_RECORD_REF,
         REGION_SOURCE_RECORD_REF,
@@ -1294,12 +1293,12 @@ def test_buffer_points_acquisition_loaders_at_buffered_region(
             == REGION_BUFFERED_SOURCE_RECORD_REF
         ), f"{slot} should read the buffered region"
 
-    # RasterGridLoader has no region_record_ref override → defaults to the
-    # unbuffered analysis region.
     assert (
-        args.params_by_role["raster_grid"].get(
-            "region_record_ref", REGION_SOURCE_RECORD_REF
-        )
+        args.params_by_role["raster_grid"]["region_record_ref"]
+        == REGION_BUFFERED_SOURCE_RECORD_REF
+    )
+    assert (
+        args.params_by_role["raster_grid"]["relationship_region_record_ref"]
         == REGION_SOURCE_RECORD_REF
     )
 
@@ -1337,6 +1336,14 @@ def test_no_buffer_keeps_acquisition_loaders_on_analysis_region(
         assert (
             args.params_by_role[slot]["region_record_ref"] == REGION_SOURCE_RECORD_REF
         )
+    assert (
+        args.params_by_role["raster_grid"]["region_record_ref"]
+        == REGION_SOURCE_RECORD_REF
+    )
+    assert (
+        args.params_by_role["raster_grid"]["relationship_region_record_ref"]
+        == REGION_SOURCE_RECORD_REF
+    )
     assert args.params_by_role["osm"].get("aoi_bbox") is None
 
 

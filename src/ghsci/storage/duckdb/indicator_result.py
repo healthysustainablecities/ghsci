@@ -249,6 +249,23 @@ class DuckdbIndicatorResultRepository:
                 self._con.unregister("_ires_bulk_insert")
         return len(materialized)
 
+    def write_results_and_complete(
+        self,
+        result_set_id: IndicatorResultSetId,
+        rows: Iterable[IndicatorResultRow],
+        *,
+        completed_at: datetime,
+        lineage_json: dict[str, Any] | None = None,
+    ) -> IndicatorResultSetRow:
+        with atomic(self._con):
+            self.write_indicator_results(result_set_id, rows)
+            return self.complete_result_set(
+                result_set_id,
+                status="succeeded",
+                completed_at=completed_at,
+                lineage_json=lineage_json,
+            )
+
     def complete_result_set(
         self,
         result_set_id: IndicatorResultSetId,
@@ -332,6 +349,20 @@ class DuckdbIndicatorResultRepository:
             [indicator_slug, *scen_params, network_mode],
         ).fetchone()
         return _set_from_row(row) if row is not None else None
+
+    def reconcile_orphaned(self) -> int:
+        count_row = self._con.execute(
+            "SELECT COUNT(*) FROM curated.indicator_result_set WHERE status = 'running'"
+        ).fetchone()
+        count = int(count_row[0]) if count_row is not None else 0
+        self._con.execute(
+            "UPDATE curated.indicator_result_set "
+            "SET status = 'failed', completed_at = ?, "
+            'lineage_json = \'{"reason":"orphaned"}\' '
+            "WHERE status = 'running'",
+            [datetime.now(UTC)],
+        )
+        return count
 
     def list_results(
         self,
@@ -446,6 +477,7 @@ class DuckdbIndicatorResultRepository:
             "  ON parent.id = fr.parent_feature_id "
             "WHERE ir.result_set_id = ? "
             "  AND ir.value_numeric IS NOT NULL "
+            "  AND isfinite(ir.value_numeric) "
             "  AND fr.is_current = TRUE "
             "  AND fr.scenario_id IS NULL "
             "  AND fr.relationship_kind = ? "
@@ -492,6 +524,46 @@ class DuckdbIndicatorResultRepository:
         if existing is None:
             raise NotFoundError(str(result_set_id))
 
+        invalid_weight = self._con.execute(
+            "SELECT obs.value_numeric "
+            "FROM curated.indicator_result ir "
+            "JOIN curated.observation obs "
+            "  ON obs.feature_id = ir.feature_id "
+            " AND obs.attribute_key = ? "
+            " AND obs.is_current = TRUE "
+            "JOIN curated.feature child "
+            "  ON child.id = ir.feature_id "
+            " AND child.type_slug = ? "
+            " AND child.is_current = TRUE "
+            "JOIN curated.feature_relationship fr "
+            "  ON fr.child_feature_id = ir.feature_id "
+            "JOIN curated.feature parent "
+            "  ON parent.id = fr.parent_feature_id "
+            "WHERE ir.result_set_id = ? "
+            "  AND ir.value_numeric IS NOT NULL "
+            "  AND isfinite(ir.value_numeric) "
+            "  AND obs.value_numeric IS NOT NULL "
+            "  AND (NOT isfinite(obs.value_numeric) OR obs.value_numeric < 0) "
+            "  AND fr.is_current = TRUE "
+            "  AND fr.scenario_id IS NULL "
+            "  AND fr.relationship_kind = ? "
+            "  AND parent.is_current = TRUE "
+            "  AND parent.type_slug = ? "
+            "LIMIT 1",
+            [
+                weight_attribute_key,
+                weight_feature_type_slug,
+                str(result_set_id),
+                relationship_kind,
+                parent_type_slug,
+            ],
+        ).fetchone()
+        if invalid_weight is not None:
+            raise PreconditionFailedError(
+                "aggregate_weighted_by_parent: population weights must be "
+                f"finite and non-negative, got {invalid_weight[0]!r}"
+            )
+
         sql = (
             "SELECT fr.parent_feature_id, "
             "       SUM(ir.value_numeric * obs.value_numeric) "
@@ -511,7 +583,10 @@ class DuckdbIndicatorResultRepository:
             "  ON parent.id = fr.parent_feature_id "
             "WHERE ir.result_set_id = ? "
             "  AND ir.value_numeric IS NOT NULL "
+            "  AND isfinite(ir.value_numeric) "
             "  AND obs.value_numeric IS NOT NULL "
+            "  AND isfinite(obs.value_numeric) "
+            "  AND obs.value_numeric >= 0 "
             "  AND fr.is_current = TRUE "
             "  AND fr.scenario_id IS NULL "
             "  AND fr.relationship_kind = ? "

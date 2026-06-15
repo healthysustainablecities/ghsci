@@ -23,6 +23,7 @@ import shapely.geometry
 
 from ghsci.loaders.builtins._raster_grid_core import (
     accept_value,
+    cell_intersects_region,
     emit_cell,
     open_region_window,
     pixel_box,
@@ -43,6 +44,9 @@ def emit_metric_regular_grid(
     region_polygon_4326: Any,
     feature_type_id: FeatureTypeId,
     region_id: FeatureId,
+    *,
+    relationship_region_polygon_4326: Any | None = None,
+    relationship_region_id: FeatureId | None = None,
 ) -> tuple[list[FeatureWrite], list[ObservationWrite], list[RelationshipWrite]]:
     """Legacy-parity grid construction (metric_regular method).
 
@@ -83,6 +87,8 @@ def emit_metric_regular_grid(
     cells: list[FeatureWrite] = []
     observations: list[ObservationWrite] = []
     relationships: list[RelationshipWrite] = []
+    rel_region_polygon = relationship_region_polygon_4326 or region_polygon_4326
+    rel_region_id = relationship_region_id or region_id
 
     # ---- Step 1: build the fishnet in params.grid_crs --------
     to_metric = pyproj.Transformer.from_crs(
@@ -210,7 +216,7 @@ def emit_metric_regular_grid(
                 ctx,
                 params,
                 feature_type_id=feature_type_id,
-                region_id=region_id,
+                region_id=rel_region_id,
                 record_ref=f"mr_{row}_{col}",
                 cell_geom_4326=cell_4326,
                 value=pop_sum,
@@ -229,7 +235,8 @@ def emit_metric_regular_grid(
             )
             cells.append(feature)
             observations.append(observation)
-            relationships.append(relationship)
+            if cell_intersects_region(cell_4326, rel_region_polygon):
+                relationships.append(relationship)
     return cells, observations, relationships
 
 
@@ -239,6 +246,9 @@ def emit_reprojected_pixel_grid(
     region_polygon_4326: Any,
     feature_type_id: FeatureTypeId,
     region_id: FeatureId,
+    *,
+    relationship_region_polygon_4326: Any | None = None,
+    relationship_region_id: FeatureId | None = None,
 ) -> tuple[list[FeatureWrite], list[ObservationWrite], list[RelationshipWrite]]:
     """True legacy GHSCI v0 grid construction (raster_pixels_in_target_crs).
 
@@ -271,6 +281,8 @@ def emit_reprojected_pixel_grid(
     cells: list[FeatureWrite] = []
     observations: list[ObservationWrite] = []
     relationships: list[RelationshipWrite] = []
+    rel_region_polygon = relationship_region_polygon_4326 or region_polygon_4326
+    rel_region_id = relationship_region_id or region_id
 
     target_crs = params.grid_crs
     with rasterio.open(params.source_path) as src:
@@ -361,7 +373,7 @@ def emit_reprojected_pixel_grid(
                     ctx,
                     params,
                     feature_type_id=feature_type_id,
-                    region_id=region_id,
+                    region_id=rel_region_id,
                     record_ref=f"rt_{r}_{c}",
                     cell_geom_4326=pixel_4326,
                     value=value,
@@ -379,7 +391,8 @@ def emit_reprojected_pixel_grid(
                 )
                 cells.append(feature)
                 observations.append(observation)
-                relationships.append(relationship)
+                if cell_intersects_region(pixel_4326, rel_region_polygon):
+                    relationships.append(relationship)
     return cells, observations, relationships
 
 

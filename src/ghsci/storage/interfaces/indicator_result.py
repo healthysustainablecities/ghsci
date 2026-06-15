@@ -123,6 +123,22 @@ class IndicatorResultRepository(Protocol):
         Returns the row count written.
         """
 
+    def write_results_and_complete(
+        self,
+        result_set_id: IndicatorResultSetId,
+        rows: Iterable[IndicatorResultRow],
+        *,
+        completed_at: datetime,
+        lineage_json: dict[str, Any] | None = None,
+    ) -> IndicatorResultSetRow:
+        """Atomically write result rows and transition the result_set to
+        ``succeeded``.
+
+        This is the worker's success path. Storage owns the transaction boundary
+        so a completion failure cannot leave partially written rows attached to a
+        failed result_set.
+        """
+
     def complete_result_set(
         self,
         result_set_id: IndicatorResultSetId,
@@ -163,6 +179,15 @@ class IndicatorResultRepository(Protocol):
         aggregation indicators read the *current* upstream output for the same
         scenario **and travel mode**. Returns ``None`` if no successful
         result_set exists yet — the caller then knows the upstream has not run.
+        """
+
+    def reconcile_orphaned(self) -> int:
+        """Flip every ``running`` indicator_result_set to ``failed``.
+
+        Called when a project backend is opened, paired with global run/task
+        reconciliation and ingestion_run reconciliation. This clears rows left
+        behind by a killed worker before they can block duplicate-run guards or
+        masquerade as reusable work.
         """
 
     def list_results(

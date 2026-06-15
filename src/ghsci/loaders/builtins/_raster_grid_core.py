@@ -193,12 +193,33 @@ def emit_cell(
     return feature, observation, relationship
 
 
+def cell_intersects_region(
+    cell_geom_4326: Any,
+    region_polygon_4326: Any,
+) -> bool:
+    """Whether an emitted grid cell should receive the analysis-region
+    containment relationship.
+
+    The raster may be vectorized against a buffered acquisition polygon, while
+    reporting still needs the unbuffered ``project_region`` descendant chain.
+    A positive intersection is the appropriate scope test for boundary cells:
+    it mirrors the default raster-pixel inclusion policy and keeps edge cells
+    reportable when they overlap the analysis region.
+    """
+
+    inter = cell_geom_4326.intersection(region_polygon_4326)
+    return not inter.is_empty and getattr(inter, "area", 0.0) > 0
+
+
 def iterate_pixels(
     ctx: LoaderContext,
     params: RasterGridLoaderParams,
     region_polygon_4326: Any,
     feature_type_id: FeatureTypeId,
     region_id: FeatureId,
+    *,
+    relationship_region_polygon_4326: Any | None = None,
+    relationship_region_id: FeatureId | None = None,
 ) -> tuple[list[FeatureWrite], list[ObservationWrite], list[RelationshipWrite]]:
     """The single raster-read pass (default ``grid_method="raster_pixels"``).
     Reproject region into raster CRS once, walk the raster's window, emit pixels
@@ -212,6 +233,8 @@ def iterate_pixels(
     cells: list[FeatureWrite] = []
     observations: list[ObservationWrite] = []
     relationships: list[RelationshipWrite] = []
+    rel_region_polygon = relationship_region_polygon_4326 or region_polygon_4326
+    rel_region_id = relationship_region_id or region_id
 
     with rasterio.open(params.source_path) as src:
         raster_crs = src.crs
@@ -277,7 +300,7 @@ def iterate_pixels(
                     ctx,
                     params,
                     feature_type_id=feature_type_id,
-                    region_id=region_id,
+                    region_id=rel_region_id,
                     record_ref=f"px_{row_global}_{col_global}",
                     cell_geom_4326=pixel_4326,
                     value=value,
@@ -293,7 +316,8 @@ def iterate_pixels(
                 )
                 cells.append(feature)
                 observations.append(observation)
-                relationships.append(relationship)
+                if cell_intersects_region(pixel_4326, rel_region_polygon):
+                    relationships.append(relationship)
 
     return cells, observations, relationships
 
@@ -301,6 +325,7 @@ def iterate_pixels(
 __all__ = [
     "accept_value",
     "emit_cell",
+    "cell_intersects_region",
     "iterate_pixels",
     "open_region_window",
     "pixel_box",

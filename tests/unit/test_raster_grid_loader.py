@@ -62,24 +62,33 @@ def _make_synthetic_raster(
 
 
 def _make_region_upstream(polygon: Any) -> LoaderRunResult:
+    return _make_region_upstream_with_refs({"project_region": polygon})[0]
+
+
+def _make_region_upstream_with_refs(
+    polygons_by_ref: dict[str, Any],
+) -> tuple[LoaderRunResult, dict[str, FeatureRow]]:
     from ghsci.loaders.decorator import LoaderSpec
 
-    feat = FeatureRow(
-        id=uuid4(),
-        feature_type_id=FeatureTypeId(uuid4()),
-        type_slug="region",
-        source_id=DataSourceId(uuid4()),
-        ingestion_run_id=IngestionRunId(uuid4()),
-        geometry_wkb_hex=shapely.wkb.dumps(polygon).hex().upper(),
-        name=None,
-        source_record_ref="project_region",
-        attributes_json={},
-        valid_from=datetime.now(UTC),
-        valid_to=None,
-        is_current=True,
-        created_at=datetime.now(UTC),
-    )
-    return LoaderRunResult(
+    features = {
+        ref: FeatureRow(
+            id=uuid4(),
+            feature_type_id=FeatureTypeId(uuid4()),
+            type_slug="region",
+            source_id=DataSourceId(uuid4()),
+            ingestion_run_id=IngestionRunId(uuid4()),
+            geometry_wkb_hex=shapely.wkb.dumps(polygon).hex().upper(),
+            name=None,
+            source_record_ref=ref,
+            attributes_json={},
+            valid_from=datetime.now(UTC),
+            valid_to=None,
+            is_current=True,
+            created_at=datetime.now(UTC),
+        )
+        for ref, polygon in polygons_by_ref.items()
+    }
+    result = LoaderRunResult(
         loader_cls=type("FakeRegion", (), {}),
         spec=LoaderSpec(
             provider="derived",
@@ -87,10 +96,11 @@ def _make_region_upstream(polygon: Any) -> LoaderRunResult:
             transformation_steps=["derive"],
             standardized_contract="vector_v1",
         ),
-        ingestion_run_id=feat.ingestion_run_id,
+        ingestion_run_id=next(iter(features.values())).ingestion_run_id,
         batch=CuratedWriteBatch(),
-        applied={"features": [feat]},
+        applied={"features": list(features.values())},
     )
+    return result, features
 
 
 def _make_ctx(params_dict: dict[str, Any], tmp_path: Path) -> LoaderContext:
@@ -258,6 +268,40 @@ def test_derive_clips_to_region_polygon(tmp_path: Path) -> None:
     )
     by_value = sorted(o.value_numeric for o in batch.observations)
     assert by_value == [1.0, 2.0, 5.0, 6.0]
+
+
+@pytest.mark.unit
+def test_buffered_grid_emits_all_cells_but_relationships_only_analysis_region(
+    tmp_path: Path,
+) -> None:
+    """Buffered population/grid cells are visible in Explore, while the
+    analysis-region relationship chain still scopes Results."""
+    src_tif = tmp_path / "ras.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.array([[1, 2, 3, 4]], dtype="float32"),
+    )
+    region_result, regions = _make_region_upstream_with_refs(
+        {
+            "project_region": box(0.0, 3.0, 2.0, 4.0),
+            "project_region_buffered": box(0.0, 3.0, 4.0, 4.0),
+        }
+    )
+    p = RasterGridLoaderParams(
+        source_path=str(src_tif),
+        feature_type_id=str(uuid4()),
+        region_record_ref="project_region_buffered",
+        relationship_region_record_ref="project_region",
+    )
+    ctx = _make_ctx(p.model_dump(), tmp_path)
+    batch = RasterGridLoader().derive(ctx, {"region": region_result})
+
+    assert sorted(o.value_numeric for o in batch.observations) == [1.0, 2.0, 3.0, 4.0]
+    assert len(batch.features) == 4
+    assert len(batch.relationships) == 2
+    assert {r.parent_feature_id for r in batch.relationships} == {
+        regions["project_region"].id
+    }
 
 
 # ---- min_intersection_pct ----------------------------------------

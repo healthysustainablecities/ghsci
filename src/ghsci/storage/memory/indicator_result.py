@@ -143,6 +143,37 @@ class InMemoryIndicatorResultRepository:
         self._rows[result_set_id].extend(materialized)
         return len(materialized)
 
+    def write_results_and_complete(
+        self,
+        result_set_id: IndicatorResultSetId,
+        rows: Iterable[IndicatorResultRow],
+        *,
+        completed_at: datetime,
+        lineage_json: dict[str, Any] | None = None,
+    ) -> IndicatorResultSetRow:
+        if result_set_id not in self._sets:
+            raise NotFoundError(str(result_set_id))
+        materialized = list(rows)
+
+        if materialized:
+            if self._features is None:
+                raise PreconditionFailedError(
+                    "indicator-result repository has no feature handle bound "
+                    "(features=); cannot validate feature_id references."
+                )
+            distinct_fids = {r.feature_id for r in materialized}
+            missing = distinct_fids - self._features.existing_ids(distinct_fids)
+            if missing:
+                raise unknown_feature_ids_error("indicator_result", missing)
+
+        self._rows[result_set_id].extend(materialized)
+        return self.complete_result_set(
+            result_set_id,
+            status="succeeded",
+            completed_at=completed_at,
+            lineage_json=lineage_json,
+        )
+
     def complete_result_set(
         self,
         result_set_id: IndicatorResultSetId,
@@ -216,6 +247,21 @@ class InMemoryIndicatorResultRepository:
             candidates,
             key=lambda r: r.completed_at or datetime.min.replace(tzinfo=UTC),
         )
+
+    def reconcile_orphaned(self) -> int:
+        now = datetime.now(UTC)
+        count = 0
+        for rsid, row in list(self._sets.items()):
+            if row.status == "running":
+                self._sets[rsid] = row.model_copy(
+                    update={
+                        "status": "failed",
+                        "completed_at": now,
+                        "lineage_json": {"reason": "orphaned"},
+                    }
+                )
+                count += 1
+        return count
 
     def list_results(
         self,
@@ -383,7 +429,7 @@ class InMemoryIndicatorResultRepository:
             feature_type_slug=weight_feature_type_slug,
         ):
             v = o.value_numeric
-            if v is None or not _math.isfinite(v):
+            if v is None:
                 continue
             weights[o.feature_id] = float(v)
 
@@ -394,11 +440,18 @@ class InMemoryIndicatorResultRepository:
             v = row.value_numeric
             if v is None or not _math.isfinite(v):
                 continue
-            w = weights.get(row.feature_id)
-            if w is None or w == 0.0:
-                continue
             parent = parent_by_child.get(row.feature_id)
             if parent is None:
+                continue
+            w = weights.get(row.feature_id)
+            if w is None:
+                continue
+            if not _math.isfinite(w) or w < 0:
+                raise PreconditionFailedError(
+                    "aggregate_weighted_by_parent: population weights must be "
+                    f"finite and non-negative, got {w!r}"
+                )
+            if w == 0.0:
                 continue
             wsum[parent] = wsum.get(parent, 0.0) + float(v) * w
             weight_total[parent] = weight_total.get(parent, 0.0) + w

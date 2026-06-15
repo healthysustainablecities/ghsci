@@ -4,7 +4,7 @@ During an apply the worker owns the project DB exclusively and must NOT open the
 global DB (the API process is its sole writer; DuckDB allows one read-write
 process per file). ``DuckdbBackend.__init__`` unconditionally opens the global
 file, so the worker uses this helper to open *only* the project connection —
-same migrations + ``ThreadSafeConnection`` wrapper + orphaned-ingestion
+same migrations + ``ThreadSafeConnection`` wrapper + project-scope orphan
 reconciliation as the cached path, but with no global handle and no cache.
 """
 
@@ -41,6 +41,7 @@ def open_project_backend_standalone(
     backend = DuckdbProjectBackend(project_id, con)
     if deployment.executor.reconcile_orphaned_at_startup:
         backend.ingestion_run.reconcile_orphaned()
+        backend.indicator_result.reconcile_orphaned()
     return backend
 
 

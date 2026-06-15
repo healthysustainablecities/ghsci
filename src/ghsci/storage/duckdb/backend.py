@@ -264,16 +264,17 @@ class DuckdbBackend:
         MigrationRunner(raw).apply_directory(_PROJECT_MIGRATIONS)
         con = cast("duckdb.DuckDBPyConnection", ThreadSafeConnection(raw))
         backend = DuckdbProjectBackend(project_id, con)
-        # Per-project ingestion_run reconciliation pairs with the
+        # Per-project ingestion_run / indicator_result_set reconciliation pairs with the
         # global-tier pass in ``api.app.create_app``. Gated on the
         # SAME deployment setting (Codex M6 review #10): in a
         # multi-worker deployment with the knob off, this would
         # otherwise still clobber another worker's active
-        # ``running`` ingestion rows the first time this worker
+        # ``running`` project-scope rows the first time this worker
         # opens the project. See ``02_DATABASE_ARCHITECTURE.md``
         # "Cross-DB references and transaction policy".
         if self._deployment.executor.reconcile_orphaned_at_startup:
             backend.ingestion_run.reconcile_orphaned()
+            backend.indicator_result.reconcile_orphaned()
         self._project_backends[project_id] = backend
         return backend
 

@@ -109,7 +109,20 @@ class IndicatorWorker:
             network_mode=network_mode,
         )
         if existing is not None:
-            return existing
+            if existing.status == "succeeded":
+                return existing
+            # A previous worker can die after opening a result_set but before
+            # completing it. Reusing that ``running`` row as task success makes
+            # downstream inputs fail because they correctly look for
+            # ``succeeded`` upstreams. Orchestration already allows one in-flight
+            # run per project, so a matching running row observed by a later task
+            # is stale; retire it and recompute.
+            self._backend.indicator_result.complete_result_set(
+                existing.id,
+                status="failed",
+                completed_at=datetime.now(UTC),
+                lineage_json={"reason": "stale_running_duplicate_recomputed"},
+            )
 
         rs = self._backend.indicator_result.open_result_set(
             indicator_slug=slug,
@@ -130,12 +143,9 @@ class IndicatorWorker:
             }
             kernel_rows = list(kernel(ctx, kernel_inputs, params))
             persisted_rows = to_persisted_rows(spec, rs.id, kernel_rows)
-            self._backend.indicator_result.write_indicator_results(
-                rs.id, persisted_rows
-            )
-            return self._backend.indicator_result.complete_result_set(
+            return self._backend.indicator_result.write_results_and_complete(
                 rs.id,
-                status="succeeded",
+                persisted_rows,
                 completed_at=datetime.now(UTC),
             )
         except Exception:

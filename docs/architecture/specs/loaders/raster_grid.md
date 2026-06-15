@@ -11,7 +11,7 @@ produces_relationship_kinds: [spatial_containment]
 produces_observation_keys: []
 parameters_model: RasterGridLoaderParams
 parameters_fields:
-  [attribute_key, band, feature_type_id, fetch, fetch_cache_dir, fetch_country_alpha2, grid_crs, grid_method, grid_size_m, min_intersection_pct, min_value_threshold, nodata, pixel_inclusion, region_record_ref, resampling_method, round_value, source_path, unit, validate_as_cog]
+  [attribute_key, band, feature_type_id, fetch, fetch_cache_dir, fetch_country_alpha2, grid_crs, grid_method, grid_size_m, min_intersection_pct, min_value_threshold, nodata, pixel_inclusion, region_record_ref, relationship_region_record_ref, resampling_method, round_value, source_path, unit, validate_as_cog]
 expectation_set: RasterGridExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships, suite_failure_threshold]
@@ -52,6 +52,7 @@ not build synthetic grids unrelated to a raster (that is `GridLoader`).
 | `fetch_country_alpha2` | `str \| None` | `None` | — | Resolver-injected project ISO 3166-1 alpha-2 country code; WorldPop selects its per-country raster by this. |
 | `feature_type_id` | `str` | — | always | The pre-registered `feature_type.id` for `grid_cell`. |
 | `region_record_ref` | `str` | `project_region` | — | `source_record_ref` of the upstream region feature whose polygon clips the raster. |
+| `relationship_region_record_ref` | `str \| None` | `None` | — | `source_record_ref` for the per-cell region containment relationship. When `region_record_ref` points at a buffered acquisition polygon, set this to the unbuffered analysis region so downstream reporting can filter results back to it. `None` means "same as `region_record_ref`". |
 | `band` | `int` | `1` | — | 1-indexed raster band carrying the value to attribute. |
 | `attribute_key` | `str` | `raster_value` | — | Observation `attribute_key` for each pixel value (e.g. `population_total`, `elevation_m`, `ndvi`). |
 | `unit` | `str` | `raster_unit` | — | Observation `unit` (e.g. `people`, `metres`, `index_-1_to_1`). |
