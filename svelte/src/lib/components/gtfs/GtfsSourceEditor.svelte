@@ -11,11 +11,12 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Select } from '$lib/components/ui/select';
 	import { Button } from '$lib/components/ui/button';
+	import { DatePicker } from '$lib/components/ui/date-picker';
 	import { FileDropzone } from '$lib/components/ui/file-dropzone';
 	import { uploadFile } from '$lib/api/uploads';
 	import { uploadProfilesQuery } from '$lib/api/queries';
 	import { problemMessage } from '$lib/api/submit';
-	import { regionBboxQuery } from '$lib/api/layers';
+	import { regionPreviewQuery, type RegionInput } from '$lib/api/queries';
 	import { gtfsFeedsQuery, type GtfsProvider, type GtfsFeedCandidate } from '$lib/api/gtfs';
 	import { projectStore, type GtfsSource, type GtfsMetadata } from '$lib/stores/project.svelte';
 
@@ -26,12 +27,27 @@
 
 	const feeds = $derived(projectStore.config.sources.gtfs ?? []);
 
+	function todayYyyymmdd(): string {
+		const d = new Date();
+		const y = d.getFullYear();
+		const m = String(d.getMonth() + 1).padStart(2, '0');
+		const day = String(d.getDate()).padStart(2, '0');
+		return `${y}${m}${day}`;
+	}
+
 	// The shared service date is per-entry in the backend but logically
 	// project-wide: read it from the first feed, write it to every feed (YYYYMMDD).
-	const repDate = $derived(feeds[0]?.params.representative_date ?? '');
-	const dateInput = $derived(
-		repDate ? `${repDate.slice(0, 4)}-${repDate.slice(4, 6)}-${repDate.slice(6, 8)}` : ''
-	);
+	let serviceDate = $state(todayYyyymmdd());
+	$effect(() => {
+		const configured = feeds[0]?.params.representative_date;
+		if (configured && configured !== serviceDate) serviceDate = configured;
+		if (feeds.length > 0 && !configured && serviceDate) {
+			writeFeeds(
+				feeds.map((f) => ({ ...f, params: { ...f.params, representative_date: serviceDate } }))
+			);
+		}
+	});
+	const hasServiceDate = $derived(/^\d{8}$/.test(serviceDate));
 
 	function writeFeeds(next: GtfsSource[]): void {
 		projectStore.config.sources.gtfs = next;
@@ -40,9 +56,9 @@
 		writeFeeds(feeds.filter((_, idx) => idx !== i));
 	}
 	function setRepDate(iso: string): void {
-		const yyyymmdd = iso.replace(/-/g, '') || undefined;
+		serviceDate = iso;
 		writeFeeds(
-			feeds.map((f) => ({ ...f, params: { ...f.params, representative_date: yyyymmdd } }))
+			feeds.map((f) => ({ ...f, params: { ...f.params, representative_date: iso || undefined } }))
 		);
 	}
 	function setMeta(i: number, meta: Partial<GtfsMetadata>): void {
@@ -60,8 +76,19 @@
 	);
 	let uploading = $state(false);
 	let uploadError = $state<string | null>(null);
+	let addError = $state<string | null>(null);
+
+	function requireServiceDate(): boolean {
+		if (hasServiceDate) {
+			addError = null;
+			return true;
+		}
+		addError = 'Choose a representative service date before adding a GTFS feed.';
+		return false;
+	}
 
 	async function onAddFile(file: File): Promise<void> {
+		if (!requireServiceDate()) return;
 		uploading = true;
 		uploadError = null;
 		try {
@@ -72,7 +99,7 @@
 				{
 					loader: LOADER,
 					preset: null,
-					params: { source_path: r.path, representative_date: repDate || undefined },
+					params: { source_path: r.path, representative_date: serviceDate },
 					metadata: {
 						title,
 						attribution: title,
@@ -90,9 +117,32 @@
 	}
 
 	// --- Fetch mode (region-based discovery) ------------------------------
-	const regionBbox = regionBboxQuery(() => projectStore.id ?? '');
-	const bbox = $derived(regionBbox.data as [number, number, number, number] | undefined);
-	// Only query in fetch mode (and once the region resolves to a bbox).
+	// Feeds are discovered by the DRAFT region's bbox — so the selector works as
+	// soon as a Region is configured, BEFORE the project is applied (the applied
+	// /region feature only exists post-ingest). A `bounds` region carries its bbox
+	// directly; other kinds (place/file/wkt/geojson) resolve via region-preview.
+	function previewable(r: RegionInput | null | undefined): boolean {
+		if (!r) return false;
+		if (r.kind === 'bounds') return Array.isArray(r.bbox) && r.bbox.length === 4;
+		if (r.kind === 'place') return !!r.query;
+		if (r.kind === 'wkt') return !!r.wkt;
+		if (r.kind === 'geojson') return !!r.geojson;
+		if (r.kind === 'file') return !!r.path;
+		return false;
+	}
+	const region = $derived(projectStore.config.region as RegionInput | null | undefined);
+	const directBbox = $derived(
+		region?.kind === 'bounds' && Array.isArray(region.bbox) && region.bbox.length === 4
+			? (region.bbox as [number, number, number, number])
+			: undefined
+	);
+	const regionPreview = regionPreviewQuery(() =>
+		mode === 'fetch' && !directBbox && previewable(region) ? (region as RegionInput) : null
+	);
+	const bbox = $derived(
+		directBbox ??
+			(regionPreview.data as { bbox?: [number, number, number, number] } | undefined)?.bbox
+	);
 	const feedsQuery = gtfsFeedsQuery(
 		() => (mode === 'fetch' ? bbox : undefined),
 		() => provider
@@ -101,6 +151,7 @@
 	const addedFeedIds = $derived(new Set(feeds.map((f) => f.params.fetch?.feed_id).filter(Boolean)));
 
 	function onAddCandidate(c: GtfsFeedCandidate): void {
+		if (!requireServiceDate()) return;
 		writeFeeds([
 			...feeds,
 			{
@@ -112,7 +163,7 @@
 						feed_id: c.id,
 						...(c.download_url ? { download_url: c.download_url } : {})
 					},
-					representative_date: repDate || undefined
+					representative_date: serviceDate
 				},
 				metadata: {
 					title: c.name,
@@ -126,6 +177,23 @@
 </script>
 
 <div class="space-y-6">
+	<div class="space-y-2">
+		<Label for="gtfs-date">Representative service date</Label>
+		<DatePicker
+			id="gtfs-date"
+			bind:value={serviceDate}
+			aria-invalid={!!addError && !hasServiceDate}
+			onValueChange={setRepDate}
+		/>
+		<p class="text-muted-foreground text-xs">
+			A typical service day (e.g. a midweek Wednesday) the feeds run — headways are computed for
+			this date, and it applies to every feed. Apply fails if a feed has no service then.
+		</p>
+		{#if addError}
+			<p class="text-destructive text-sm" role="alert">{addError}</p>
+		{/if}
+	</div>
+
 	<div class="space-y-2">
 		<Label for="gtfs-mode">Source</Label>
 		<Select id="gtfs-mode" value={mode} onchange={(e) => (mode = e.currentTarget.value as Mode)}>
@@ -141,7 +209,9 @@
 				accept={gtfsProfile?.accept ?? '.zip'}
 				maxSizeBytes={gtfsProfile?.max_size_bytes}
 				disabled={uploading}
-				hint="Drop a GTFS .zip feed (or click to choose)"
+				hint={hasServiceDate
+					? 'Drop a GTFS .zip feed (or click to choose)'
+					: 'Choose a representative date first, then add a GTFS .zip feed'}
 				onselect={onAddFile}
 				onreject={(reason) => (uploadError = reason)}
 			/>
@@ -171,10 +241,22 @@
 		</div>
 
 		<div class="space-y-2">
-			{#if !bbox}
+			{#if !previewable(region)}
 				<p class="text-muted-foreground text-sm">
 					Set your project <a href="/settings/region" class="underline">Region</a> first — feeds are discovered
 					by the region's bounding box.
+				</p>
+			{:else if !bbox && regionPreview.isPending}
+				<p class="text-muted-foreground flex items-center gap-2 text-sm">
+					<span
+						class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
+					></span>
+					Resolving your region…
+				</p>
+			{:else if !bbox}
+				<p class="text-muted-foreground text-sm">
+					Couldn't resolve your <a href="/settings/region" class="underline">Region</a>'s bounding
+					box — reopen Region settings and confirm it previews.
 				</p>
 			{:else if feedsQuery.isPending}
 				<p class="text-muted-foreground flex items-center gap-2 text-sm">
@@ -205,7 +287,10 @@
 								variant="outline"
 								size="sm"
 								class="gap-1"
-								disabled={addedFeedIds.has(c.id)}
+								disabled={addedFeedIds.has(c.id) || !hasServiceDate}
+								title={!hasServiceDate
+									? 'Choose a representative service date before adding a feed'
+									: undefined}
 								onclick={() => onAddCandidate(c)}
 							>
 								<Plus class="size-4" />
@@ -215,22 +300,6 @@
 					{/each}
 				</ul>
 			{/if}
-		</div>
-	{/if}
-
-	{#if feeds.length > 0}
-		<div class="space-y-2">
-			<Label for="gtfs-date">Representative service date</Label>
-			<Input
-				id="gtfs-date"
-				type="date"
-				value={dateInput}
-				oninput={(e) => setRepDate(e.currentTarget.value)}
-			/>
-			<p class="text-muted-foreground text-xs">
-				A typical service day (e.g. a midweek Wednesday) the feeds run — headways are computed for
-				this date, and it applies to every feed. Apply fails if a feed has no service then.
-			</p>
 		</div>
 	{/if}
 

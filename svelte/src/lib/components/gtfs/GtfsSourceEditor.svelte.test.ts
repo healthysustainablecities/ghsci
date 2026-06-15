@@ -14,6 +14,14 @@ import { projectStore, type GtfsSource } from '$lib/stores/project.svelte';
 
 const gtfs = () => projectStore.config.sources.gtfs;
 
+function todayYyyymmdd(): string {
+	const d = new Date();
+	const y = d.getFullYear();
+	const m = String(d.getMonth() + 1).padStart(2, '0');
+	const day = String(d.getDate()).padStart(2, '0');
+	return `${y}${m}${day}`;
+}
+
 function seededFeed(over: Partial<GtfsSource> = {}): GtfsSource {
 	return {
 		loader: 'gtfs_loader',
@@ -32,6 +40,8 @@ function seededFeed(over: Partial<GtfsSource> = {}): GtfsSource {
 
 beforeEach(() => {
 	localStorage.clear();
+	get.mockReset();
+	post.mockReset();
 	get.mockImplementation((path: string) => {
 		if (path.endsWith('/uploads/profiles'))
 			return Promise.resolve({
@@ -65,6 +75,8 @@ beforeEach(() => {
 		error: undefined
 	});
 	projectStore.id = 'p-test';
+	// A configured (draft) region so fetch mode can derive a bbox without an apply.
+	projectStore.config.region = { kind: 'bounds', bbox: [-0.5, 51.4, 0.1, 51.6] };
 	// GTFS is optional — a project starts with no feeds (and must stay valid).
 	projectStore.config.sources.gtfs = [];
 });
@@ -79,8 +91,9 @@ test('GTFS starts empty and valid (no feeds, no blank entry)', () => {
 });
 
 test('uploading a feed appends a COMPLETE entry — non-empty provenance, so the draft validates', async () => {
-	mount();
+	const screen = mount();
 	expect(gtfs()).toEqual([]);
+	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
 	// Drive the dropzone's hidden file input (the upload network call is mocked).
 	const input = document.querySelector('input[type="file"]') as HTMLInputElement;
 	const file = new File([new Uint8Array([80, 75, 3, 4])], 'tfl-gtfs.zip', {
@@ -92,12 +105,26 @@ test('uploading a feed appends a COMPLETE entry — non-empty provenance, so the
 	await expect.poll(() => gtfs()?.length).toBe(1);
 	const f = gtfs()![0];
 	expect(f.params.source_path).toBe('/uploads/x.zip');
+	expect(f.params.representative_date).toBe('20240515');
 	// The bug fix: every required metadata field is non-empty so SourceSelection
 	// validates and the Explore map is not blocked.
 	expect(f.metadata.title).toBeTruthy();
 	expect(f.metadata.attribution).toBeTruthy();
 	expect(f.metadata.license).toBeTruthy();
 	expect(f.metadata.citations.length).toBeGreaterThan(0);
+});
+
+test('uploading a feed without editing the date uses today as the default', async () => {
+	mount();
+	const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+	const file = new File([new Uint8Array([80, 75, 3, 4])], 'tfl-gtfs.zip', {
+		type: 'application/zip'
+	});
+	Object.defineProperty(input, 'files', { value: [file], configurable: true });
+	input.dispatchEvent(new Event('change', { bubbles: true }));
+
+	await expect.poll(() => gtfs()?.length).toBe(1);
+	expect(gtfs()![0].params.representative_date).toBe(todayYyyymmdd());
 });
 
 test('editing provenance updates the feed metadata', async () => {
@@ -127,6 +154,7 @@ test('Remove deletes the feed', async () => {
 
 test('Fetch mode lists region feeds; Add writes a complete fetch entry', async () => {
 	const screen = mount();
+	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
 	await screen.getByRole('combobox', { name: 'Source' }).selectOptions('fetch');
 	// The region bbox resolves and the discovery endpoint returns a candidate.
 	await expect.element(screen.getByText('TfL')).toBeInTheDocument();
@@ -138,6 +166,7 @@ test('Fetch mode lists region feeds; Add writes a complete fetch entry', async (
 		feed_id: 'tfl',
 		download_url: 'https://x/tfl/latest.zip'
 	});
+	expect(f.params.representative_date).toBe('20240515');
 	// Complete provenance from the candidate → the draft validates.
 	expect(f.metadata.title).toBe('TfL');
 	expect(f.metadata.attribution).toBeTruthy();
