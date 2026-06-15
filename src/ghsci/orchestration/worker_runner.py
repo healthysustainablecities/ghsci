@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from ghsci.orchestration.events import make_run_status_event, make_task_status_event
+from ghsci.orchestration.events import publish_run_status, publish_task_transition
 from ghsci.orchestration.worker_ipc import (
     LogEvent,
     RunComplete,
@@ -56,24 +56,20 @@ def apply_event(
     (so the caller knows a clean terminal was reached), else ``None``.
     """
 
-    def _publish(ev: Any) -> None:
-        if bus is not None:
-            bus.publish(ev)
-
     if isinstance(event, TasksPlanned):
         backend.task.bulk_insert_tasks(event.tasks)
         return None
     if isinstance(event, RunRunning):
         backend.run.mark_run_running(event.run_id, started_at=event.started_at)
-        _publish(make_run_status_event(event.run_id, "running"))
+        publish_run_status(bus, event.run_id, "running")
         return None
     if isinstance(event, TaskReady):
         backend.task.transition_ready([event.task_id])
-        _publish(make_task_status_event(backend.task.get(event.task_id)))
+        publish_task_transition(bus, backend.task.get(event.task_id))
         return None
     if isinstance(event, TaskRunning):
         row = backend.task.mark_task_running(event.task_id, started_at=event.started_at)
-        _publish(make_task_status_event(row))
+        publish_task_transition(bus, row)
         return None
     if isinstance(event, TaskComplete):
         row = backend.task.complete_task(
@@ -85,7 +81,7 @@ def apply_event(
             report_run_id=event.report_run_id,
             error=event.error,
         )
-        _publish(make_task_status_event(row))
+        publish_task_transition(bus, row)
         return None
     if isinstance(event, RunComplete):
         backend.run.complete_run(
@@ -94,7 +90,7 @@ def apply_event(
             completed_at=event.completed_at,
             error=event.error,
         )
-        _publish(make_run_status_event(event.run_id, event.status))
+        publish_run_status(bus, event.run_id, event.status)
         if bus is not None:
             bus.clear_cancellation(event.run_id)
         return event.status
@@ -236,7 +232,7 @@ class WorkerHandle:
             )
             self.terminal_status = "failed"
             if self._bus is not None:
-                self._bus.publish(make_run_status_event(self.run_id, "failed"))
+                publish_run_status(self._bus, self.run_id, "failed")
                 self._bus.clear_cancellation(self.run_id)
         except Exception:
             _log.exception("failed to finalize crashed worker run %s", self.run_id)

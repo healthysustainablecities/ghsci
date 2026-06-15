@@ -44,8 +44,8 @@ from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.orchestration.dag import ApplyDagPlan, build_apply_dag
 from ghsci.orchestration.events import (
     OrchestrationEventBus,
-    make_run_status_event,
-    make_task_status_event,
+    publish_run_status,
+    publish_task_transition,
 )
 from ghsci.orchestration.lineage import (
     LineageEmitter,
@@ -569,8 +569,7 @@ class Orchestrator:
         return self._bus is not None and self._bus.is_cancelled(run_id)
 
     def _publish_run_status(self, run_id: RunId, status: RunStatus) -> None:
-        if self._bus is not None:
-            self._bus.publish(make_run_status_event(run_id, status))
+        publish_run_status(self._bus, run_id, status)
 
     def _cleanup_terminal_paths(self) -> None:
         """Unlink every path in ``cleanup_paths_on_terminal`` once
@@ -613,8 +612,7 @@ class Orchestrator:
             )
 
     def _publish_task(self, task_row: Any) -> None:
-        if self._bus is not None:
-            self._bus.publish(make_task_status_event(task_row))
+        publish_task_transition(self._bus, task_row)
 
     def _transition_ready(self, tid: TaskId) -> None:
         # The extra ``get`` after ``transition_ready`` costs one round
