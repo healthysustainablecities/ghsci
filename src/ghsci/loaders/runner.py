@@ -31,7 +31,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-from ghsci._hashing import canonical_json
+from ghsci._hashing import tagged_digest
 from ghsci._params import validate_params
 from ghsci.loaders.dag import topological_order
 from ghsci.loaders.decorator import LoaderDefinitionError, LoaderSpec
@@ -589,24 +589,24 @@ class LoaderRunner:
         path is purely an execution/read detail. (Codex M6 review
         #18.)"""
         params_for_key = {k: v for k, v in params.items() if k != "source_path"}
-        params_canon = canonical_json(params_for_key)
-        material = "|".join(
-            [
-                str(self._project_id),
-                str(source_id),
-                spec.integration_role,
-                ",".join(spec.transformation_steps),
-                self._code_version,
-                params_canon,
-                ",".join(upstream_ingestion_run_ids),
-                source_content_sha256 or "",
-                # ``salt`` is empty for the normal stable key; a force-refresh
-                # apply passes the run id so the key is unique and a fresh
-                # ingestion_run always opens (never reuses a prior snapshot).
-                salt or "",
-            ]
+        # Hash the (tag, *fields) tuple via canonical JSON: embedding the params
+        # dict + id lists directly (rather than a "|"-joined string) keeps field
+        # boundaries unambiguous, so a params value containing the old "|"
+        # separator can't collide with a different field split. ``salt`` is empty
+        # for the normal stable key; a force-refresh apply passes the run id so
+        # the key is unique and a fresh ingestion_run always opens.
+        return tagged_digest(
+            "ingestion_run",
+            str(self._project_id),
+            str(source_id),
+            spec.integration_role,
+            list(spec.transformation_steps),
+            self._code_version,
+            params_for_key,
+            list(upstream_ingestion_run_ids),
+            source_content_sha256 or "",
+            salt or "",
         )
-        return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
     def _open_ingestion_run(
         self,

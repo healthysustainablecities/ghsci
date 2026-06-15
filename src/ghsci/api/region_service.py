@@ -22,6 +22,7 @@ from ghsci._hashing import canonical_digest
 from ghsci.api.errors import RegionResolutionError
 from ghsci.caching import get_cache
 from ghsci.geocoding import GeocodingError, GeocodingService
+from ghsci.loaders._fingerprint import stream_file_into
 from ghsci.roi import (
     ROI,
     BoundsSpec,
@@ -152,10 +153,10 @@ def _geometry_geojson(
 
 
 def _sha256_file(path: Path) -> str:
+    # Shared chunked-read loop (byte-identical to the prior inline loop — the
+    # read-buffer size doesn't affect the digest).
     digest = hashlib.sha256()
-    with path.open("rb") as fp:
-        for chunk in iter(lambda: fp.read(1024 * 1024), b""):
-            digest.update(chunk)
+    stream_file_into(digest, path)
     return digest.hexdigest()
 
 
