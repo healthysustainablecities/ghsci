@@ -5,13 +5,13 @@ Per Codex finding #1: the previous Las Palmas e2e parity probe
 called RasterGridLoader.derive() directly, bypassing the
 orchestration resolver. Without this test, the production apply
 path (which goes through ``resolve_apply_args``) could continue
-using the old [RegionLoader, GridLoader, GhsPopLoader] chain
+using a legacy population chain (not [RegionLoader, RasterGridLoader])
 silently and the parity probe would still pass.
 
 This test asserts:
 
 1. ``resolve_apply_args`` returns ``loader_classes == [RegionLoader,
-   RasterGridLoader]`` exactly. No GridLoader, no GhsPopLoader.
+   RasterGridLoader]`` exactly. No legacy loaders.
 2. ``sources`` keys are exactly ``{"region", "raster_grid"}`` —
    no ``"grid_cells"`` slot, no ``"population"`` slot in the new
    chain.
@@ -126,7 +126,7 @@ def test_resolved_chain_is_the_full_mandatory_chain(
     """OSM is mandatory, so a default project resolves to the full ingest chain
     [Region, RasterGrid, Osm, Network, SamplePoint, Poi, OpenSpace] — the
     accessibility Dijkstra is an indicator now, not a loader. Also preserves
-    Codex M10.6.4 finding #1: no legacy ``GridLoader``/``GhsPopLoader`` leak in.
+    Codex M10.6.4 finding #1: no legacy loaders leak in.
     """
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
@@ -137,7 +137,6 @@ def test_resolved_chain_is_the_full_mandatory_chain(
 
     names = [c.__name__ for c in args.loader_classes]
     assert names == FULL_CHAIN, f"resolver returned {names}; expected {FULL_CHAIN}"
-    assert "GridLoader" not in names and "GhsPopLoader" not in names
 
 
 @pytest.mark.integration
@@ -187,7 +186,7 @@ def test_resolved_raster_grid_params_carry_source_path(
 
     assert rg_params["source_path"] == str(raster)
     assert "feature_type_id" in rg_params
-    # Must NOT carry the legacy GridLoader knob.
+    # Must NOT carry the legacy synthetic-grid ``cell_size_deg`` knob.
     assert "cell_size_deg" not in rg_params
 
 

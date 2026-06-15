@@ -29,7 +29,8 @@ under a configurable `attribute_key`. Its single responsibility is
 turning raster pixels into spatially-aligned analytical cells — cells are
 pixels. It is the default population loader. It does not mosaic multiple
 tiles, does not do zonal aggregation into non-pixel polygons, and does
-not build synthetic grids unrelated to a raster (that is `GridLoader`).
+not build synthetic grids unrelated to a raster (out of scope — its cells
+ARE raster pixels).
 
 ## 2. Identity
 
