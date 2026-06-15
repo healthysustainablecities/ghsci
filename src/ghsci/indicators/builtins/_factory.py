@@ -83,4 +83,4 @@ def _named_kernel(body: KernelBody, *, slug: str, module: str) -> KernelBody:
     return _kernel
 
 
-__all__ = ["BuildRow", "KernelBody", "register_from_table"]
+__all__ = ["KernelBody", "register_from_table"]

@@ -600,10 +600,10 @@ class LoaderRunner:
             str(self._project_id),
             str(source_id),
             spec.integration_role,
-            list(spec.transformation_steps),
+            spec.transformation_steps,
             self._code_version,
             params_for_key,
-            list(upstream_ingestion_run_ids),
+            upstream_ingestion_run_ids,
             source_content_sha256 or "",
             salt or "",
         )
