@@ -17,7 +17,6 @@ existing run rather than starting a new one.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import logging
 import tempfile
@@ -30,9 +29,14 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from ghsci.api.apply_service import (
+    ExistingApply,
+    cleanup_staged,
+    prepare_apply,
+)
 from ghsci.api.body import parse_project_config
 from ghsci.api.dependencies import ProjectConfigRepoDep
-from ghsci.api.errors import DraftNotFoundError, InFlightConfigConflictError
+from ghsci.api.errors import DraftNotFoundError
 from ghsci.api.idempotency import (
     CachedResponse,
     IdempotencyStore,
@@ -49,9 +53,7 @@ from ghsci.code_version import code_version
 from ghsci.indicators import indicator_registry
 from ghsci.orchestration import (
     Orchestrator,
-    UnresolvableConfigError,
     resolve_apply_args,
-    validate_static_apply_config,
 )
 from ghsci.orchestration.worker_ipc import WorkerJob
 from ghsci.orchestration.worker_runner import spawn_worker
@@ -60,7 +62,6 @@ from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
     ProjectRecord,
-    UnknownProjectError,
     UnknownSnapshotError,
 )
 
@@ -257,23 +258,6 @@ def _build_apply_payload(
     ).model_dump(mode="json")
 
 
-def _apply_identity(config_hash: str, content_sha256: str | None) -> str:
-    """Compose a stable identity hash for an apply request from the
-    snapshot's ``config_hash`` AND the staged source-file's content
-    fingerprint. When the sandbox is off (no content_sha256), the
-    identity equals the config_hash so existing dev-mode semantics
-    are unchanged.
-
-    Stored on ``run.intent_json.identity_hash`` so ``find_in_flight``
-    can compare full apply identity (Codex M6 review #14: two
-    requests with the same source_path but different file bytes
-    used to collide on the pre-staging config_hash and replay the
-    old run)."""
-    if content_sha256 is None:
-        return config_hash
-    return hashlib.sha256(f"{config_hash}|{content_sha256}".encode()).hexdigest()
-
-
 def _parse_wait_seconds(prefer: str | None) -> float:
     """Parse the RFC 7240 ``Prefer: wait=N`` token. Returns 0.0 when
     absent or unparseable. Used by tests to block until the run
@@ -319,9 +303,12 @@ async def apply(
     cache_key: str | None = None
     if idempotency_key is not None:
         validate_key(idempotency_key)
-        body_hash = hashlib.sha256(
-            config.model_dump_json(by_alias=True).encode("utf-8")
-        ).hexdigest()
+        # The Idempotency-Key body fingerprint IS the ProjectConfig hash. Route
+        # it through hash_project_config — the single sanctioned ProjectConfig
+        # hashing entry (deliberately model_dump_json, NOT canonical_digest, so
+        # it matches the snapshot's stored config_json byte-for-byte) — rather
+        # than re-inlining the model_dump_json + sha256 here.
+        _, body_hash = hash_project_config(config)
         cache_key = IdempotencyStore.cache_key(
             request.method, request.url.path, idempotency_key
         )
@@ -349,59 +336,14 @@ async def apply(
     run_row: Any = None
 
     try:
-        # ---- Phase 1: backend-free static validation + staging ----
-        # Validate region kind / source_path / sandbox BEFORE any
-        # DB mutation. With ``uploads_dir`` set, staging the file
-        # here gives us a content fingerprint that the in-flight
-        # check below folds into the apply identity (Codex M6
-        # review #14: same path + different bytes used to collide
-        # on the pre-staging config_hash).
         deployment = getattr(request.app.state, "deployment", None)
         paths = _resolve_paths(request, project_pid)
-        static_apply = validate_static_apply_config(
-            config,
-            uploads_dir=paths.uploads_dir,
-            uploads_max_size_bytes=paths.uploads_max_size_bytes,
-            staging_dir=paths.staging_dir,
-        )
-        canonical_pop_params = static_apply.canonical_pop_params
-        canonical_osm_params = static_apply.canonical_osm_params
-        canonical_region_params = static_apply.canonical_region_params
-        canonical_gtfs_params = static_apply.canonical_gtfs_params
-        content_sha256 = static_apply.content_sha256
-
-        # Apply identity = config_hash + content_sha256. When the
-        # sandbox is off, content_sha256 is None and identity ==
-        # config_hash (existing v1 dev-mode behavior). Same hash that
-        # ``ProjectConfigRepository.create_snapshot`` computes, so the
-        # in-flight comparison needs no new snapshot row.
-        _canonical, config_hash = hash_project_config(config)
-        request_identity = _apply_identity(config_hash, content_sha256)
-
-        # The Phase-1 staging may have produced staged copies on
-        # disk for the population raster AND (when configured) the
-        # OSM PBF. Track both so non-owner exits below (in-flight
-        # replay or 409 conflict) unlink everything we created
-        # instead of leaving copies per retry. Codex M6 review #15
-        # caught the original pop-only leak; M10.7.1 review extended
-        # the staging to OSM, which extends the cleanup too.
-        staged_paths = list(static_apply.staged_paths)
-
-        def _cleanup_staged_copy() -> None:
-            for path_str in staged_paths:
-                try:
-                    Path(path_str).unlink(missing_ok=True)
-                except OSError:
-                    # Best-effort — operator visibility comes through
-                    # the staging dir's eventual TTL cleanup (v1.x).
-                    pass
 
         def _existing_run_response(
             existing_run: Any, existing_snap: ConfigSnapshot
         ) -> Response:
-            """Build the 202 response for "an apply is already in
-            flight for this config". Pulled out so the pre-flight and
-            post-open race paths share one response shape."""
+            """The 202 for "an apply with this identity is already in flight".
+            Caches itself under the Idempotency-Key (route-scoped store)."""
             payload = _build_apply_payload(
                 existing_snap, existing_run.id, existing_run.status
             )
@@ -424,24 +366,31 @@ async def apply(
                 media_type="application/json",
             )
 
-        def _conflict(in_flight_run_id: Any, in_flight_identity: Any) -> None:
-            """A same-project apply with a DIFFERENT identity is already in
-            flight → 409. Drop our staged copy + idempotency reservation first.
-            Shared by the Phase-2b pre-flight and Phase-3+4 race-loser paths."""
-            _cleanup_staged_copy()
-            if cache_key is not None:
-                get_store(request).discard(cache_key)
-            _log.info(
-                "apply rejected for project %s: in-flight run %s holds a "
-                "different config identity",
-                project_pid,
-                in_flight_run_id,
-            )
-            raise InFlightConfigConflictError(
-                in_flight_run_id=str(in_flight_run_id),
-                in_flight_config_hash=in_flight_identity,
-                request_config_hash=request_identity,
-            )
+        # Phases 1-4 (validate+stage -> identity -> immutability -> in-flight ->
+        # atomic open) live in apply_service.prepare_apply. It owns staged-copy
+        # cleanup on every non-owner exit; the route keeps idempotency (the store
+        # is request-scoped: a different-identity conflict or any error is
+        # discarded by the ``except`` below) and dispatch.
+        outcome = prepare_apply(
+            config=config,
+            paths=paths,
+            backend=backend,
+            repo=repo,
+            project_pid=project_pid,
+            force_refresh=force_refresh,
+            trace_context=request.headers.get("traceparent"),
+        )
+        if isinstance(outcome, ExistingApply):
+            return _existing_run_response(outcome.existing_run, outcome.existing_snap)
+        # ApplyPlan — this request owns the freshly-opened run.
+        run_row = outcome.run_row
+        snapshot = outcome.snapshot
+        static_apply = outcome.static_apply
+        staged_paths = outcome.staged_paths
+        canonical_pop_params = static_apply.canonical_pop_params
+        canonical_osm_params = static_apply.canonical_osm_params
+        canonical_region_params = static_apply.canonical_region_params
+        canonical_gtfs_params = static_apply.canonical_gtfs_params
 
         def _fail_run_and_cleanup(label: str, exc: Exception) -> None:
             """Mark the owned run failed (best-effort) + unlink staged copies when
@@ -463,99 +412,7 @@ async def apply(
                     label,
                     exc_info=True,
                 )
-            _cleanup_staged_copy()
-
-        # ---- Phase 2a: project identity immutability check -----
-        # Per architecture "project codename/name are immutable
-        # post-creation in v1" + DuckDB v1.x's UPDATE-on-FK-
-        # referenced-parent block, codename/name CANNOT be changed
-        # after a project has snapshots. Codex M6 review #27 caught
-        # the prior layout: the API silently accepted a rename
-        # request, opened a snapshot+run via open_apply_atomic, and
-        # only failed in Phase 5's save_intent — stranding a run
-        # that would never dispatch successfully on retry.
-        # Now we reject up-front with 400, before any DB mutation.
-        try:
-            existing_project = repo.get_project(project_pid)
-            if (
-                existing_project.codename != config.codename
-                or existing_project.name != config.name
-            ):
-                _cleanup_staged_copy()
-                if cache_key is not None:
-                    get_store(request).discard(cache_key)
-                _log.info(
-                    "apply rejected for project %s: codename/name are "
-                    "immutable post-creation",
-                    project_pid,
-                )
-                raise UnresolvableConfigError(
-                    f"project {project_pid} already exists with "
-                    f"codename={existing_project.codename!r} "
-                    f"name={existing_project.name!r}; v1 treats these as "
-                    "immutable post-creation. Reapply with the existing "
-                    "values or create a new project."
-                )
-        except UnknownProjectError:
-            # Brand-new project — open_apply_atomic will insert it.
-            pass
-
-        # ---- Phase 2b: in-flight check on the FULL identity ----
-        # Different identity (config OR content) → 409 conflict.
-        # Same identity → idempotent retry, return existing run.
-        # Codex M6 review #9 ensured this happens before any DB
-        # mutation; review #14 ensured the comparison includes the
-        # staged file's content fingerprint.
-        existing = backend.run.find_in_flight(project_pid, scenario_id=None)
-        if existing is not None:
-            existing_snap = repo.get_snapshot(existing.config_snapshot_id)
-            # Every API-opened run writes ``identity_hash`` into
-            # ``intent_json``; a missing field can only come from a
-            # non-API direct repository caller and we have no way to
-            # prove identity equivalence, so we deliberately let the
-            # comparison miss and surface a 409. The project's
-            # "no backwards compatibility / no version skew" posture
-            # (CLAUDE.md) means there is no legacy in-flight row
-            # shape we need to coddle. (Codex M6 review #19.)
-            existing_identity = existing.intent_json.get("identity_hash")
-            if existing_identity != request_identity:
-                _conflict(existing.id, existing_identity)
-            # Same identity → replay. Drop our staged copy; the
-            # in-flight run already has its own staged file.
-            _cleanup_staged_copy()
-            return _existing_run_response(existing, existing_snap)
-
-        # ---- Phase 3+4: atomic project + snapshot + ownership gate
-        # ``open_apply_atomic`` folds find_in_flight, create_snapshot,
-        # and the run INSERT into a single repository transaction.
-        # If a concurrent applier already owns this project,
-        # ``was_opened`` returns False AND no new snapshot is
-        # written — Codex M6 review #23 caught the prior layout
-        # where rejected race-losers persisted snapshot rows for
-        # configs they never owned, polluting history and
-        # consuming ``config_version`` unboundedly.
-        run_row, snapshot, was_opened = backend.open_apply_atomic(
-            project_pid,
-            config,
-            intent_json={
-                "source": "api",
-                "identity_hash": request_identity,
-                "force_refresh": force_refresh,
-            },
-            scenario_id=None,
-            created_by="api",
-            code_version=code_version(),
-            trace_context=request.headers.get("traceparent"),
-        )
-        if not was_opened:
-            existing_snap = snapshot
-            # See Phase-2 note: missing ``identity_hash`` never matches
-            # a request_identity, by design.
-            existing_identity = run_row.intent_json.get("identity_hash")
-            if existing_identity != request_identity:
-                _conflict(run_row.id, existing_identity)
-            _cleanup_staged_copy()
-            return _existing_run_response(run_row, existing_snap)
+            cleanup_staged(staged_paths)
 
         # ---- Phase 5: run the apply (subprocess worker, or in-process) ----
         # was_opened=True: this request owns the new run. Process isolation is
