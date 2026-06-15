@@ -144,8 +144,9 @@ def _shape_apply_args(
 
     # ---- RasterGrid (population) params ---------------------------
     pop_params = dict(static_config.canonical_pop_params)
-    # Drop legacy GridLoader-only knobs (RasterGridLoader uses cells = pixels,
-    # has no cell_size_deg). Silently ignored so existing configs migrate.
+    # Drop the legacy synthetic-grid ``cell_size_deg`` knob (RasterGridLoader
+    # uses cells = pixels, has no cell_size_deg). Silently ignored so existing
+    # configs migrate.
     pop_params.pop("cell_size_deg", None)
     # POPULATION CONTRACT DEFAULTS (Codex M10.6.4 round-2 finding #2): the
     # population slot must produce observations under ``population_total`` /

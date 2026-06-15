@@ -19,9 +19,9 @@ stacks (rasterstats, exactextract, rioxarray, gdal_polygonize).
   AREN'T raster pixels) → out of scope; use a future
   ``RasterZonalLoader`` (deferred) or call ``exactextract``
   directly.
-- Tessellate a region into synthetic cells → use ``GridLoader`` for
-  admin grids, sample-point bins, visualization grids unrelated to a
-  raster.
+- Tessellate a region into synthetic cells unrelated to a raster (admin
+  grids, sample-point bins, visualization grids) → out of scope; this
+  loader's cells ARE raster pixels.
 
 The loader emits ``grid_cell`` features keyed by the raster's
 ``(row, col)`` pixel coordinates, so re-applies retire-and-replace
@@ -101,7 +101,7 @@ class RasterGridLoaderParams(BaseModel):
 
     region_record_ref: str = "project_region"
     """``source_record_ref`` of the upstream region feature whose
-    polygon clips the raster. Same convention as ``GridLoader``."""
+    polygon clips the raster."""
 
     relationship_region_record_ref: str | None = None
     """Optional ``source_record_ref`` for the region relationship written for
