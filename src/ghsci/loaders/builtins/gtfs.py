@@ -37,7 +37,7 @@ from uuid import UUID
 
 import shapely.geometry
 import shapely.wkb
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from shapely.geometry.base import BaseGeometry
 
 from ghsci.loaders.builtins import _upstreams
@@ -74,10 +74,23 @@ class GtfsLoaderParams(BaseModel):
 
     region_record_ref: str = "project_region"
 
-    feed_paths: list[str]
-    """One or more GTFS .zip paths. Multi-feed regions (e.g. Hong
+    feed_paths: list[str] = []
+    """Local GTFS .zip paths (uploads). Multi-feed regions (e.g. Hong
     Kong = MTR + KMB + Citybus) merge here at the feature level
-    via stop_id namespacing — NOT spatial proximity matching."""
+    via stop_id namespacing — NOT spatial proximity matching. May be
+    empty when every feed is fetched (see ``fetch_feeds``);
+    ``resolve_runtime_params`` downloads those and appends their local
+    paths here before ``source_fingerprint`` runs."""
+
+    fetch_feeds: list[dict[str, Any]] = []
+    """Mode B: per-feed ``GtfsFetchSpec`` dicts (provider + feed_id +
+    download_url) selected from an aggregator. ``resolve_runtime_params``
+    downloads each into ``fetch_cache_dir`` and appends to ``feed_paths``."""
+
+    fetch_cache_dir: str | None = None
+    """Cross-project cache root for fetched feeds — injected by the
+    resolver from ``DeploymentConfig.cache.dir_for("gtfs")``. Required
+    when ``fetch_feeds`` is non-empty."""
 
     representative_date: str
     """``YYYYMMDD`` date used for the headway computation. Required
@@ -122,12 +135,16 @@ class GtfsLoaderParams(BaseModel):
 
     source_record_ref_prefix: str = "pt_stop"
 
-    @field_validator("feed_paths")
-    @classmethod
-    def _at_least_one_feed(cls, value: list[str]) -> list[str]:
-        if not value:
-            raise ValueError("feed_paths must list at least one GTFS .zip")
-        return value
+    @model_validator(mode="after")
+    def _at_least_one_feed(self) -> GtfsLoaderParams:
+        # A config is valid with uploaded feed_paths OR fetched feeds (the latter
+        # become feed_paths after resolve_runtime_params). Both empty is rejected.
+        if not self.feed_paths and not self.fetch_feeds:
+            raise ValueError(
+                "GtfsLoaderParams requires at least one feed "
+                "(feed_paths for uploads or fetch_feeds for a service-fetched feed)"
+            )
+        return self
 
     @field_validator("representative_date")
     @classmethod
@@ -219,9 +236,52 @@ def _stop_record_from_json(d: dict[str, Any]) -> _StopRecord:
     expectation_set=GtfsExpectations,
 )
 class GtfsLoader:
-    """Reads operator-supplied GTFS .zip feed(s), computes per-stop
-    headway via gtfs-kit, emits one ``pt_stop`` point feature per
-    GTFS stop with computed headway in ``attributes_json``."""
+    """Reads GTFS .zip feed(s) — operator-uploaded or service-fetched —
+    computes per-stop headway via gtfs-kit, emits one ``pt_stop`` point
+    feature per GTFS stop with computed headway in ``attributes_json``."""
+
+    @classmethod
+    def resolve_runtime_params(
+        cls,
+        params: dict[str, Any],
+        upstreams: dict[str, Any],
+        *,
+        force_refresh: bool = False,
+    ) -> dict[str, Any]:
+        """Mode B: download every ``fetch_feeds`` entry (a pre-selected aggregator
+        feed) into ``fetch_cache_dir`` and append its local path to ``feed_paths``,
+        so ``source_fingerprint`` + ``derive`` then run exactly as for uploads.
+
+        No-op when there are no ``fetch_feeds``. Runs after the region upstream
+        resolves and before ``source_fingerprint`` (mirroring RasterGridLoader).
+        The Transitland API key is read from the environment, never from params,
+        so it stays out of the idempotency key + lineage. ``force_refresh`` (the
+        'refresh sources' apply intent) re-downloads instead of reusing the cache.
+        """
+        fetch_feeds = params.get("fetch_feeds") or []
+        if not fetch_feeds:
+            return params
+        import os
+
+        from ghsci.loaders.builtins._gtfs_fetch import GtfsFetchSpec, fetch_feed
+
+        cache_dir = params.get("fetch_cache_dir")
+        if not cache_dir:
+            raise ValueError(
+                "GtfsLoader fetch requires 'fetch_cache_dir' (injected by the "
+                "resolver from DeploymentConfig.cache.dir_for('gtfs')); none provided."
+            )
+        api_key = os.environ.get("GHSCI_GTFS__TRANSITLAND_API_KEY")
+        downloaded: list[str] = []
+        for entry in fetch_feeds:
+            spec = GtfsFetchSpec.model_validate(entry)
+            if force_refresh:
+                spec = spec.model_copy(update={"force_refetch": True})
+            downloaded.append(str(fetch_feed(spec, Path(cache_dir), api_key=api_key)))
+        return {
+            **params,
+            "feed_paths": [*(params.get("feed_paths") or []), *downloaded],
+        }
 
     @classmethod
     def source_fingerprint(cls, params: dict[str, Any]) -> str:
