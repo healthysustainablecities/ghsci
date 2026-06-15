@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import duckdb
 
+from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import DuplicateIngestionError, NotFoundError
 from ghsci.storage.ids import (
     ConfigSnapshotId,
@@ -72,42 +73,47 @@ class DuckdbIngestionRunRepository:
         parameters_json: dict[str, Any],
         config_snapshot_id: ConfigSnapshotId,
     ) -> IngestionRunRow:
-        existing = self.find_by_idempotency_key(idempotency_key)
-        if existing is not None:
-            raise DuplicateIngestionError(
-                f"ingestion_run with idempotency_key {idempotency_key!r} "
-                f"already in status {existing.status!r}",
-                context={
-                    "idempotency_key": idempotency_key,
-                    "existing_run_id": str(existing.id),
-                    "existing_status": existing.status,
-                },
+        # Read-modify-write under the per-project single-writer transaction:
+        # the ``atomic()`` block holds the process-wide serialization lock
+        # across the find→insert gap, so two concurrent applies with the same
+        # idempotency_key can't both pass the find-check and double-insert
+        # (the table has no partial unique index to fall back on — DuckDB v1.5).
+        with atomic(self._con):
+            existing = self.find_by_idempotency_key(idempotency_key)
+            if existing is not None:
+                raise DuplicateIngestionError(
+                    f"ingestion_run with idempotency_key {idempotency_key!r} "
+                    f"already in status {existing.status!r}",
+                    context={
+                        "idempotency_key": idempotency_key,
+                        "existing_run_id": str(existing.id),
+                        "existing_status": existing.status,
+                    },
+                )
+
+            new_id = uuid4()
+            now = datetime.now(UTC)
+            self._con.execute(
+                f"INSERT INTO catalog.ingestion_run ({_COLUMNS}) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, NULL, ?, '{}', NULL, ?)",
+                [
+                    str(new_id),
+                    str(source_id),
+                    orchestrator,
+                    str(orchestrator_run_id),
+                    transformation_step,
+                    code_version,
+                    idempotency_key,
+                    source_content_sha256,
+                    now,
+                    json.dumps(parameters_json or {}),
+                    str(config_snapshot_id),
+                ],
             )
-
-        new_id = uuid4()
-        now = datetime.now(UTC)
-
-        self._con.execute(
-            f"INSERT INTO catalog.ingestion_run ({_COLUMNS}) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, NULL, ?, '{}', NULL, ?)",
-            [
-                str(new_id),
-                str(source_id),
-                orchestrator,
-                str(orchestrator_run_id),
-                transformation_step,
-                code_version,
-                idempotency_key,
-                source_content_sha256,
-                now,
-                json.dumps(parameters_json or {}),
-                str(config_snapshot_id),
-            ],
-        )
-        row = self._con.execute(
-            f"SELECT {_COLUMNS} FROM catalog.ingestion_run WHERE id = ?",
-            [str(new_id)],
-        ).fetchone()
+            row = self._con.execute(
+                f"SELECT {_COLUMNS} FROM catalog.ingestion_run WHERE id = ?",
+                [str(new_id)],
+            ).fetchone()
         assert row is not None
         return _row_from_tuple(row)
 

@@ -24,6 +24,7 @@ from ghsci.storage.errors import (
     NotFoundError,
     PreconditionFailedError,
     ScenarioImmutabilityError,
+    scenario_name_conflict,
 )
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, ScenarioId
 from ghsci.storage.interfaces.scenario import (
@@ -65,6 +66,15 @@ class InMemoryScenarioRepository:
                         "chain_len": len(chain),
                     },
                 )
+
+        # Front-load the (project_id, name) uniqueness the DuckDB adapter
+        # enforces via ux_scenario_project_name, so both backends raise the
+        # same typed 409 on a duplicate-name create (parity).
+        if any(
+            self._scenarios[i].name == name
+            for i in self._by_project.get(project_id, [])
+        ):
+            raise scenario_name_conflict(str(project_id), name)
 
         scenario_id = ScenarioId(uuid4())
         # Defensive: a fresh UUID can't collide, but the protocol calls

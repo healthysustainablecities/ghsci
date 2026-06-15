@@ -218,6 +218,18 @@ def codename_conflict(codename: str) -> PreconditionFailedError:
     )
 
 
+def scenario_name_conflict(project_id: str, name: str) -> PreconditionFailedError:
+    """A scenario with this name already exists in the project (the
+    ``ux_scenario_project_name`` UNIQUE index). Single source for the message,
+    shared by both repository backends so a duplicate-name create is a typed 409
+    rather than a raw UNIQUE 500 (mirrors ``codename_conflict``)."""
+    return PreconditionFailedError(
+        f"A scenario named {name!r} already exists in this project; "
+        "choose a different name.",
+        context={"project_id": project_id, "name": name},
+    )
+
+
 __all__ = [
     "CatalogSyncError",
     "CycleDetectedError",
