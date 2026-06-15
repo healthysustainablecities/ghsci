@@ -11,6 +11,7 @@ export const settingsSections: SettingsSection[] = [
 	{ slug: 'population', label: 'Population' },
 	{ slug: 'osm', label: 'OSM Data' },
 	{ slug: 'network', label: 'Street Network' },
+	{ slug: 'gtfs', label: 'Public transport' },
 	{ slug: 'indicators', label: 'Indicators' },
 	{ slug: 'config', label: 'Config (YAML)' }
 ];

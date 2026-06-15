@@ -73,6 +73,10 @@ export type ProjectDraftConfig = {
 		// loader is extra="forbid"). `aoi_bbox` is deliberately NOT set here —
 		// OsmLoader derives it from the region at apply.
 		osm?: OsmSource | null;
+		// Public transport (optional). Zero or more GTFS feeds; the backend merges
+		// them and applies one shared analysis window. Absent/empty = no transit
+		// layer or transit-access indicators. See GtfsSourceEditor.
+		gtfs?: GtfsSource[];
 	};
 	// How the routable street network is built from OSM (travel-mode profile +
 	// topology). Top-level, typed section — replaces the former
@@ -156,6 +160,36 @@ export interface OsmSource {
 		osm_extract_source?: OsmExtractSource;
 	};
 	metadata: OsmMetadata;
+}
+
+// One GTFS feed's provenance. Mirrors the `DatasetMetadata` subset apply accepts
+// for a preset-less (custom) source — `SourceSelection` requires title +
+// attribution + license + at least one citation. Unlike OSM there's no universal
+// constant: transit provenance is per-operator, supplied per feed by the user.
+export interface GtfsMetadata {
+	title: string;
+	attribution: string;
+	license: string;
+	citations: string[];
+	// The original uploaded filename — persisted so the upload field re-shows
+	// which file backs the feed after a reload (GtfsLoaderParams is extra="forbid",
+	// so this rides on the source metadata).
+	short_name?: string;
+}
+
+// One GTFS feed source selection. `representative_date` (YYYYMMDD) is per-entry
+// in the backend but logically project-wide — the editor writes the same value
+// into every feed so the resolver's "all feeds agree" check passes. `fetch` is
+// the reserved seam for the future Mobility Database service-fetch mode.
+export interface GtfsSource {
+	loader: string;
+	preset?: string | null;
+	params: {
+		source_path?: string;
+		representative_date?: string;
+		fetch?: Record<string, unknown>;
+	};
+	metadata: GtfsMetadata;
 }
 
 const ID_KEY = 'ghsci_current_project_id';
