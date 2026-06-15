@@ -28,9 +28,9 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from ghsci.indicators.builtins._factory import register_from_table
 from ghsci.indicators.builtins._kernels import soft_threshold_score
 from ghsci.indicators.builtins._params import AccessScoreParams
-from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     IndicatorContext,
     IndicatorResultInput,
@@ -112,33 +112,12 @@ _FAMILY_1: tuple[tuple[str, str, str], ...] = (
 )
 
 
-def _make(slug: str, name: str, dependency_slug: str) -> Any:
-    """Build one decorator-wrapped kernel for a Family-1 entry.
-
-    The kernel is bound at module scope (under its slug) BEFORE
-    being decorated, so the ``implementation_ref`` the decorator
-    derives from ``fn.__module__:fn.__qualname__`` resolves to a
-    real importable module attribute. Without this, every spec
-    would carry an unimportable closure ref like
-    ``..._make.<locals>._kernel`` and the catalog projection would
-    be unable to round-trip the implementation pointer.
-    """
-
-    def _kernel(
-        ctx: IndicatorContext,
-        inputs: dict[str, Any],
-        params: AccessScoreParams,
-    ) -> Iterable[IndicatorResultRow]:
-        return _score_kernel(ctx, inputs, params)
-
-    # Install at module scope BEFORE decoration so the decorator
-    # stamps the spec with an importable implementation_ref.
-    _kernel.__module__ = __name__
-    _kernel.__name__ = slug
-    _kernel.__qualname__ = slug
-    globals()[slug] = _kernel
-
-    return indicator(
+def _build_kwargs(row: tuple[str, str, str]) -> dict[str, Any]:
+    """The ``indicator(...)`` kwargs for one Family-1 entry. The shared
+    ``_score_kernel`` body + the per-slug importable-attribute install are
+    handled by ``register_from_table``."""
+    slug, name, dependency_slug = row
+    return dict(
         slug=slug,
         name=name,
         description=(
@@ -162,11 +141,13 @@ def _make(slug: str, name: str, dependency_slug: str) -> Any:
             ),
         },
         parameters=AccessScoreParams,
-    )(_kernel)
+    )
 
 
-# Materialize all 8 indicators at module import. The decorator
-# registers each into ``indicator_registry``.
-_REGISTERED = tuple(_make(slug, name, dep) for slug, name, dep in _FAMILY_1)
+# Materialize all 8 indicators at import; the decorator registers each into
+# ``indicator_registry``.
+_REGISTERED = register_from_table(
+    _FAMILY_1, _build_kwargs, _score_kernel, module=__name__
+)
 
 __all__ = ["_REGISTERED"]
