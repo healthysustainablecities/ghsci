@@ -332,16 +332,13 @@ class NetworkLoader:
         region_polygon = _upstreams.region_polygon(
             region_result, params.region_record_ref, loader_name="NetworkLoader"
         )
-        from ghsci.roi._geometry import _auto_utm_crs, assert_crs_covers
+        from ghsci.roi._geometry import resolve_metric_crs
 
-        if params.target_crs is None:
-            target_crs = _auto_utm_crs(region_polygon)
-        else:
-            # An explicitly-configured metric_crs that doesn't cover the AOI (e.g. a
-            # region-specific CRS carried over to a far-away region) projects the
-            # network to infinite coordinates — reject with the correct local UTM.
-            target_crs = params.target_crs
-            assert_crs_covers(target_crs, region_polygon)
+        # An explicitly-configured target_crs that doesn't cover the AOI (e.g. a
+        # region-specific CRS carried over to a far-away region) projects the
+        # network to infinite coordinates — resolve_metric_crs rejects it with the
+        # correct local UTM; None auto-picks the zone.
+        target_crs = resolve_metric_crs(region_polygon, params.target_crs)
 
         # Tier-2 **input-addressed** artifact cache. Key off the runner's
         # per-loader input fingerprint (params + upstream OSM/region identity),

@@ -203,6 +203,24 @@ def assert_crs_covers(crs_id: str, geom: Any) -> None:
     )
 
 
+def resolve_metric_crs(geom: Any, configured: str | None) -> str:
+    """The metric CRS to project ``geom`` into: ``configured`` when set, else an
+    auto-picked UTM zone from the geometry's centroid.
+
+    When ``configured`` is set, assert it actually covers ``geom`` first — a
+    far/wrong zone (e.g. a region-specific CRS carried over to a distant region)
+    projects coordinates to infinity, the failure mode ``assert_crs_covers``
+    guards. Fail loud with the correct local zone rather than emit garbage; an
+    auto-picked zone always fits. Folds the ``configured or _auto_utm_crs`` +
+    conditional-assert idiom shared by ``buffer_polygon``, ``NetworkLoader``'s
+    ``target_crs`` resolution, and ``OpenSpaceLoader``'s ``metric_crs``.
+    """
+    if configured is None:
+        return _auto_utm_crs(geom)
+    assert_crs_covers(configured, geom)
+    return configured
+
+
 def buffer_polygon(geom: Any, distance_m: float, *, crs: str | None = None) -> Any:
     """Buffer an EPSG:4326 polygon by ``distance_m`` metres; return EPSG:4326.
 
@@ -217,12 +235,7 @@ def buffer_polygon(geom: Any, distance_m: float, *, crs: str | None = None) -> A
         return geom
     import pyproj
 
-    metric_crs = crs or _auto_utm_crs(geom)
-    if crs is not None:
-        # An explicit buffer CRS that doesn't cover the geom projects it to infinity
-        # (the same failure mode as the network's target_crs) — fail loud with the
-        # correct zone rather than emit a garbage buffer. Auto-picked CRS always fit.
-        assert_crs_covers(crs, geom)
+    metric_crs = resolve_metric_crs(geom, crs)
     to_metric = pyproj.Transformer.from_crs("EPSG:4326", metric_crs, always_xy=True)
     buffered_metric = shapely.ops.transform(to_metric.transform, geom).buffer(
         distance_m
