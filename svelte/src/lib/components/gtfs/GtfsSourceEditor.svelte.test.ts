@@ -38,6 +38,26 @@ beforeEach(() => {
 				data: { gtfs_zip: { accept: '.zip', max_size_bytes: 1073741824 } },
 				error: undefined
 			});
+		if (path.endsWith('/region'))
+			return Promise.resolve({ data: { bbox: [-0.5, 51.4, 0.1, 51.6] }, error: undefined });
+		if (path.endsWith('/gtfs-feeds'))
+			return Promise.resolve({
+				data: {
+					provider: 'mobilitydatabase',
+					feeds: [
+						{
+							id: 'tfl',
+							provider: 'mobilitydatabase',
+							name: 'TfL',
+							operator: 'Transport for London',
+							location: 'London · GB',
+							license: 'CC-BY-4.0',
+							download_url: 'https://x/tfl/latest.zip'
+						}
+					]
+				},
+				error: undefined
+			});
 		return Promise.resolve({ data: undefined, error: undefined });
 	});
 	post.mockResolvedValue({
@@ -105,8 +125,22 @@ test('Remove deletes the feed', async () => {
 	await expect.poll(() => gtfs()?.length).toBe(0);
 });
 
-test('Fetch mode shows the coming-soon placeholder', async () => {
+test('Fetch mode lists region feeds; Add writes a complete fetch entry', async () => {
 	const screen = mount();
-	await screen.getByRole('combobox', { name: /source/i }).selectOptions('fetch');
-	await expect.element(screen.getByText(/Discovering feeds for your region/i)).toBeInTheDocument();
+	await screen.getByRole('combobox', { name: 'Source' }).selectOptions('fetch');
+	// The region bbox resolves and the discovery endpoint returns a candidate.
+	await expect.element(screen.getByText('TfL')).toBeInTheDocument();
+	await screen.getByRole('button', { name: /^add$/i }).click();
+	await expect.poll(() => gtfs()?.length).toBe(1);
+	const f = gtfs()![0];
+	expect(f.params.fetch).toMatchObject({
+		provider: 'mobilitydatabase',
+		feed_id: 'tfl',
+		download_url: 'https://x/tfl/latest.zip'
+	});
+	// Complete provenance from the candidate → the draft validates.
+	expect(f.metadata.title).toBe('TfL');
+	expect(f.metadata.attribution).toBeTruthy();
+	expect(f.metadata.license).toBeTruthy();
+	expect(f.metadata.citations.length).toBeGreaterThan(0);
 });

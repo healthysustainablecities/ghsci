@@ -187,7 +187,10 @@ export interface GtfsSource {
 	params: {
 		source_path?: string;
 		representative_date?: string;
-		fetch?: Record<string, unknown>;
+		// Service-fetch (Mode B): a feed selected from an aggregator; downloaded at
+		// apply. `provider` is a string here to avoid a store↔api import cycle
+		// (the typed `GtfsProvider` lives in `$lib/api/gtfs`).
+		fetch?: { provider: string; feed_id: string; download_url?: string };
 	};
 	metadata: GtfsMetadata;
 }
