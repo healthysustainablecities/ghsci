@@ -47,21 +47,16 @@
 	const progressStatus = $derived(
 		(progress.data as { status?: string } | undefined)?.status ?? null
 	);
+	const progressError = $derived(
+		(progress.data as { error?: string | null } | undefined)?.error ?? null
+	);
 	const progressTerminal = $derived(!!progressStatus && RUN_TERMINAL.has(progressStatus));
+	const runInterrupted = $derived(progressTerminal && progressStatus === 'failed' && progressError === 'orphaned');
 	const running = $derived(posting || (!!runId && !progressTerminal));
-	const counts = $derived(
-		(progress.data as { task_counts?: Record<string, number> } | undefined)?.task_counts ?? null
-	);
-	const currentStep = $derived(
-		(progress.data as { currentStep?: string | null } | undefined)?.currentStep ?? null
-	);
-	const doneCount = $derived(
-		counts ? counts.succeeded + counts.failed + counts.skipped + counts.cancelled : 0
-	);
 
 	// Failing steps of the finished run (terminal failed/partial only).
 	const failedRunId = $derived(
-		runId && progressTerminal && progressStatus !== 'succeeded' ? runId : null
+		runId && progressTerminal && progressStatus !== 'succeeded' && !runInterrupted ? runId : null
 	);
 	const failures = runFailuresQuery(() => failedRunId);
 	const failedSteps = $derived(
@@ -157,21 +152,19 @@
 		</Button>
 	</header>
 
-	{#if running}
-		<div class="bg-card text-card-foreground rounded-lg border px-4 py-3 text-sm">
-			<p class="text-muted-foreground">
-				Computing indicators{#if currentStep}&nbsp;— {currentStep}{/if}…
-				{#if counts && counts.total > 0}<span class="tabular-nums"
-						>· {doneCount}/{counts.total}</span
-					>{/if}
-			</p>
-		</div>
-	{:else if runError}
+	{#if runError}
 		<div
 			class="border-destructive/40 bg-destructive/10 text-destructive rounded-lg border px-4 py-3 text-sm"
 			role="alert"
 		>
 			{runError}
+		</div>
+	{:else if runInterrupted}
+		<div class="bg-card text-card-foreground rounded-lg border px-4 py-3 text-sm" role="status">
+			<p class="font-medium">Indicator computation was interrupted.</p>
+			<p class="text-muted-foreground mt-1">
+				Run it again to resume. Results that already finished will be reused.
+			</p>
 		</div>
 	{:else if failedSteps.length > 0}
 		<div

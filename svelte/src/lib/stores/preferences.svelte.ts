@@ -24,6 +24,7 @@ const PREFS_KEY = 'ghsci_map_prefs';
  *  are dropped (they become per-layer catalog defaults). */
 interface LegacyPrefs {
 	zoomScaling?: boolean;
+	palette?: string;
 	layerColors?: Record<string, string>;
 	layers?: Record<string, LayerStyleOverride>;
 }
@@ -39,7 +40,11 @@ function migrate(parsed: LegacyPrefs): MapPrefs {
 	for (const [slug, style] of Object.entries(parsed.layers ?? {})) {
 		layers[slug] = { ...layers[slug], ...style };
 	}
-	return { zoomScaling: parsed.zoomScaling ?? DEFAULT_PREFS.zoomScaling, layers };
+	return {
+		zoomScaling: parsed.zoomScaling ?? DEFAULT_PREFS.zoomScaling,
+		palette: parsed.palette ?? DEFAULT_PREFS.palette,
+		layers
+	};
 }
 
 export class PreferencesStore {
@@ -64,6 +69,12 @@ export class PreferencesStore {
 	/** Toggle zoom-scaling (geometry grows with zoom vs. a fixed pixel size). */
 	setZoomScaling(on: boolean): void {
 		this.prefs.zoomScaling = on;
+		this.persist();
+	}
+
+	/** Set the choropleth colour palette id (see `palettes.ts`). */
+	setPalette(id: string): void {
+		this.prefs.palette = id;
 		this.persist();
 	}
 

@@ -1,0 +1,31 @@
+import { render } from 'vitest-browser-svelte';
+import { beforeEach, expect, test } from 'vitest';
+import PaletteSelect from './PaletteSelect.svelte';
+import { prefsStore } from '$lib/stores/preferences.svelte';
+import { DEFAULT_PALETTE_ID } from '$lib/components/explore/palettes';
+
+// prefsStore is a module singleton — reset it (and localStorage) before each test.
+beforeEach(() => {
+	localStorage.clear();
+	prefsStore.setPalette(DEFAULT_PALETTE_ID);
+});
+
+test('marks the active palette and selecting another writes it to the store', async () => {
+	const screen = render(PaletteSelect);
+
+	// The default (viridis) starts checked; magma does not.
+	await expect
+		.element(screen.getByTestId(`palette-${DEFAULT_PALETTE_ID}`))
+		.toHaveAttribute('aria-checked', 'true');
+	await expect
+		.element(screen.getByTestId('palette-magma'))
+		.toHaveAttribute('aria-checked', 'false');
+
+	// Clicking a palette persists it to the store and flips the checked state.
+	await screen.getByTestId('palette-magma').click();
+	expect(prefsStore.prefs.palette).toBe('magma');
+	await expect.element(screen.getByTestId('palette-magma')).toHaveAttribute('aria-checked', 'true');
+	await expect
+		.element(screen.getByTestId(`palette-${DEFAULT_PALETTE_ID}`))
+		.toHaveAttribute('aria-checked', 'false');
+});

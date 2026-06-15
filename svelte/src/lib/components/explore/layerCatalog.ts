@@ -15,6 +15,7 @@ import {
 	fillPaint,
 	linePaint
 } from './paint';
+import { paletteRamp } from './palettes';
 import type { LayerStyleOverride, MapPrefs, RenderKind, ResolvedLayerStyle } from './paint';
 import type { LayerManifestEntry } from '$lib/api/layers';
 import { fmt, type TooltipDescriptor } from '$lib/components/map/tooltip';
@@ -206,7 +207,7 @@ export function layerPaint(layer: LayerManifestEntry, prefs: MapPrefs) {
 		choropleth: layer.choropleth
 			? choroplethFillPaint(
 					layer.choropleth.attribute,
-					choroplethScaleFromMeta(layer.choropleth),
+					choroplethScaleFromMeta(layer.choropleth, paletteRamp(prefs.palette)),
 					style.opacity,
 					prefs.zoomScaling
 				)

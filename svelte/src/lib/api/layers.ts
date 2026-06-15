@@ -108,11 +108,18 @@ export function regionBboxQuery(projectId: () => string) {
 
 /** One layer's features as a GeoJSON FeatureCollection. `staleTime: Infinity` —
  *  curated geometry is immutable until the next apply (which bumps the manifest
- *  query key). Mounted only while the layer is visible → lazy by construction. */
-export function layerGeojsonQuery(projectId: () => string, typeSlug: () => string) {
+ *  query key). Mounted only while the layer is visible → lazy by construction.
+ *  Optional `enabled` gates the fetch on a caller predicate (e.g. /results only
+ *  fetches grid_cell once the manifest confirms the layer exists, avoiding a
+ *  premature 404); it shares the cache key with the Explore map's fetch. */
+export function layerGeojsonQuery(
+	projectId: () => string,
+	typeSlug: () => string,
+	enabled: () => boolean = () => true
+) {
 	return createQuery(() => ({
 		queryKey: ['layer-geojson', projectId(), typeSlug()],
-		enabled: browser && !!projectId(),
+		enabled: browser && !!projectId() && enabled(),
 		staleTime: Infinity,
 		queryFn: async () =>
 			unwrap(

@@ -40,6 +40,21 @@ describe('PreferencesStore', () => {
 		expect(stored().zoomScaling).toBe(true);
 	});
 
+	it('setPalette persists the choropleth palette id', () => {
+		store = new PreferencesStore();
+		store.setPalette('magma');
+		expect(store.prefs.palette).toBe('magma');
+		expect(stored().palette).toBe('magma');
+	});
+
+	it('defaults palette to viridis for a stored blob without one, and carries an explicit one', () => {
+		localStorage.setItem(KEY, JSON.stringify({ zoomScaling: true, layers: {} }));
+		expect(new PreferencesStore().prefs.palette).toBe('viridis');
+
+		localStorage.setItem(KEY, JSON.stringify({ zoomScaling: true, palette: 'turbo', layers: {} }));
+		expect(new PreferencesStore().prefs.palette).toBe('turbo');
+	});
+
 	it('clearLayerStyle removes one key and drops the entry when empty', () => {
 		store = new PreferencesStore();
 		store.setLayerStyle('poi', { color: '#ff0000', size: 8 });

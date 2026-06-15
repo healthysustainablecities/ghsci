@@ -10,6 +10,7 @@
 	import { Switch } from '$lib/components/ui/switch';
 	import { Button } from '$lib/components/ui/button';
 	import { ColorInput } from '$lib/components/ui/color-input';
+	import PaletteSelect from '$lib/components/preferences/PaletteSelect.svelte';
 
 	const prefs = $derived(prefsStore.prefs);
 
@@ -33,6 +34,18 @@
 			</p>
 		</div>
 		<Switch checked={prefs.zoomScaling} onCheckedChange={(v) => prefsStore.setZoomScaling(v)} />
+	</div>
+
+	<!-- Choropleth palette -->
+	<div class="space-y-2">
+		<div class="space-y-0.5">
+			<span class="text-sm font-medium">Choropleth palette</span>
+			<p class="text-muted-foreground text-xs">
+				Colour ramp for value maps (population density, accessibility, scores) on Explore and
+				Results. Perceptually-uniform palettes (Viridis, Magma…) read best on the dark basemap.
+			</p>
+		</div>
+		<PaletteSelect />
 	</div>
 
 	<!-- One section per layer -->

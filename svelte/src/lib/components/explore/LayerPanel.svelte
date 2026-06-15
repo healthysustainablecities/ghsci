@@ -16,7 +16,7 @@
 	import type { LayerManifestEntry } from '$lib/api/layers';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import { resolveLayerStyle } from './layerCatalog';
-	import { CHOROPLETH_RAMP } from './paint';
+	import { paletteRamp } from './palettes';
 	import ChoroplethLegend from './ChoroplethLegend.svelte';
 
 	type VisibleLayer = LayerManifestEntry & { visible: boolean };
@@ -24,7 +24,8 @@
 	let { layers }: { layers: VisibleLayer[] } = $props();
 
 	const prefs = $derived(prefsStore.prefs);
-	const rampCss = `linear-gradient(to right, ${CHOROPLETH_RAMP.join(',')})`;
+	// Reflects the selected palette (updates live when it changes in Preferences).
+	const rampCss = $derived(`linear-gradient(to right, ${paletteRamp(prefs.palette).join(',')})`);
 </script>
 
 <div
