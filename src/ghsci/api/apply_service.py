@@ -18,12 +18,12 @@ only owns the DB + filesystem side, so it is testable without HTTP.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn
 
+from ghsci._hashing import tagged_digest
 from ghsci.api.errors import InFlightConfigConflictError
 from ghsci.catalog.resolution import hash_project_config
 from ghsci.code_version import code_version
@@ -47,7 +47,7 @@ def apply_identity(config_hash: str, content_sha256: str | None) -> str:
     pre-staging config_hash (Codex M6 review #14)."""
     if content_sha256 is None:
         return config_hash
-    return hashlib.sha256(f"{config_hash}|{content_sha256}".encode()).hexdigest()
+    return tagged_digest("apply", config_hash, content_sha256)
 
 
 def cleanup_staged(staged_paths: list[str]) -> None:

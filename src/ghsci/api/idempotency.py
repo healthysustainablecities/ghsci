@@ -16,7 +16,6 @@ Single-process in-memory store in v1; M6 may swap. Cache key is
 
 from __future__ import annotations
 
-import hashlib
 import re
 import threading
 import time
@@ -25,6 +24,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import Request
+
+from ghsci._hashing import tagged_digest
 
 DEFAULT_TTL_S = 24 * 60 * 60
 IN_FLIGHT_RETRY_AFTER_S = 5
@@ -101,10 +102,9 @@ class IdempotencyStore:
 
     @staticmethod
     def cache_key(method: str, path: str, idempotency_key: str) -> str:
-        digest = hashlib.sha256(
-            f"{method.upper()}|{path}|{idempotency_key}".encode()
-        ).hexdigest()
-        return digest
+        # Tuple-hash (not "|".join) so a client-supplied Idempotency-Key
+        # containing "|" can't collide with a different method/path split.
+        return tagged_digest("idempotency", method.upper(), path, idempotency_key)
 
     def _purge_expired_locked(self) -> None:
         now = self._now()

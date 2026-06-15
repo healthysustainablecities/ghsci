@@ -1388,10 +1388,10 @@ def test_uploads_dir_changed_content_does_not_replay_in_flight_run(
         # again now (test wrote it once and hasn't modified).
         import hashlib as _h
 
+        from ghsci.api.apply_service import apply_identity
+
         content_hash = _h.sha256(csv.read_bytes()).hexdigest()
-        original_identity = _h.sha256(
-            f"{snap.config_hash}|{content_hash}".encode()
-        ).hexdigest()
+        original_identity = apply_identity(snap.config_hash, content_hash)
         seeded = backend.run.open_run(
             project_id=project_pid,
             config_snapshot_id=snap.id,
@@ -1503,8 +1503,12 @@ def test_in_flight_replay_does_not_leak_staged_copies(
         snap = backend.project_config.list_snapshots(project_pid)[0]
         import hashlib as _h
 
+        from ghsci.api.apply_service import apply_identity
+
         content_hash = _h.sha256(csv.read_bytes()).hexdigest()
-        identity = _h.sha256(f"{snap.config_hash}|{content_hash}".encode()).hexdigest()
+        # Use the production identity function so the seed can't drift from the
+        # apply path's formula (the retries below compute it the same way).
+        identity = apply_identity(snap.config_hash, content_hash)
         seeded = backend.run.open_run(
             project_id=project_pid,
             config_snapshot_id=snap.id,

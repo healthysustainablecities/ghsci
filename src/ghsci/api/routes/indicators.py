@@ -14,7 +14,6 @@ in-flight run for the project is a 409 conflict.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -23,6 +22,7 @@ from uuid import UUID
 from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
+from ghsci._hashing import tagged_digest
 from ghsci.api.dependencies import ProjectConfigRepoDep
 from ghsci.api.errors import (
     InFlightConfigConflictError,
@@ -121,7 +121,7 @@ def _indicator_identity(config_hash: str) -> str:
     """Identity hash for an indicator-only run, derived from the ingest
     snapshot's ``config_hash`` under a distinct prefix so it can never
     collide with (or replay against) an apply identity."""
-    return hashlib.sha256(f"indicator|{config_hash}".encode()).hexdigest()
+    return tagged_digest("indicator", config_hash)
 
 
 @router.get("/{project_id}/indicators", status_code=status.HTTP_200_OK)

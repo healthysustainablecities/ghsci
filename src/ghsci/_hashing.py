@@ -36,4 +36,21 @@ def canonical_digest(obj: Any) -> str:
     return hashlib.sha256(canonical_blob(obj)).hexdigest()
 
 
-__all__ = ["canonical_blob", "canonical_digest", "canonical_json"]
+def tagged_digest(tag: str, *parts: Any) -> str:
+    """SHA-256 over a namespacing ``tag`` plus ordered ``parts``, via canonical
+    JSON — the single replacement for the ad-hoc
+    ``hashlib.sha256("tag|a|b".encode()).hexdigest()`` idiom.
+
+    JSON-encoding the ``(tag, *parts)`` tuple makes the field boundaries
+    unambiguous: a part that itself contains the old ``|`` separator can no
+    longer collide with a different split of the same concatenation (the latent
+    bug in the string-join form, dangerous wherever a part is user/params-derived
+    — e.g. a client ``Idempotency-Key`` or a params JSON blob). ``parts`` may be
+    any JSON-native or ``str()``-able value (dict, list, UUID, …); dicts get
+    sorted keys, so structure — not ordering — determines the digest. ``tag``
+    namespaces the result so two callers' keys never collide.
+    """
+    return canonical_digest((tag, *parts))
+
+
+__all__ = ["canonical_blob", "canonical_digest", "canonical_json", "tagged_digest"]

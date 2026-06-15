@@ -40,6 +40,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci._hashing import tagged_digest
 from ghsci.loaders._fingerprint import stream_file_into
 from ghsci.loaders.builtins._region_geometry import region_aoi_bbox
 from ghsci.loaders.crs import crs_equals
@@ -354,8 +355,7 @@ class OsmLoader:
             extract_source,
             sidecar_timeout_seconds=sidecar_timeout,
         )
-        material = f"{extract_id}|{upstream_md5}"
-        return hashlib.sha256(material.encode("utf-8")).hexdigest()
+        return tagged_digest("osm_extract", extract_id, upstream_md5)
 
     def fetch_raw(self, ctx: LoaderContext) -> RawAsset:
         """Stage the source PBF under the content-addressed Raw

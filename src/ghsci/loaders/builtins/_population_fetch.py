@@ -24,11 +24,12 @@ AOI clip the loader reads is keyed additionally by a bbox hash. Both use a
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
+
+from ghsci._hashing import tagged_digest
 
 # ---------------------------------------------------------------------------
 # Spec.
@@ -146,8 +147,7 @@ def nearest_ghsl_epoch(year: int) -> int:
 
 def bbox_key(bbox: tuple[float, float, float, float]) -> str:
     """Stable short cache key for an AOI bbox (6-decimal rounding -> sha256)."""
-    material = "|".join(f"{c:.6f}" for c in bbox)
-    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:12]
+    return tagged_digest("aoi_bbox", *(f"{c:.6f}" for c in bbox))[:12]
 
 
 def worldpop_url(variant: WorldPopVariant, iso3: str, year: int) -> str:
