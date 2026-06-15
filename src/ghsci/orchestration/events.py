@@ -234,3 +234,19 @@ def make_task_status_event(task_row: Any) -> TaskStatusEvent:
         indicator_result_set_id=task_row.indicator_result_set_id,
         emitted_at=_now(),
     )
+
+
+def publish_task_transition(bus: Any | None, task_row: Any) -> None:
+    """Publish a task's current state as a ``TaskStatusEvent`` (no-op if ``bus``
+    is ``None``). The single SSE-publish point for a task transition, shared by
+    the in-process orchestrator and the ``worker_runner`` IPC replay so the two
+    can never drift on the event shape."""
+    if bus is not None:
+        bus.publish(make_task_status_event(task_row))
+
+
+def publish_run_status(bus: Any | None, run_id: RunId, status: RunStatus) -> None:
+    """Publish a run's status as a ``RunStatusEvent`` (no-op if ``bus`` is
+    ``None``). Shared by the orchestrator + ``worker_runner``."""
+    if bus is not None:
+        bus.publish(make_run_status_event(run_id, status))
