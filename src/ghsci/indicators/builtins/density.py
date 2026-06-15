@@ -25,7 +25,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from ghsci.indicators.decorator import indicator
+from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.idl import (
     IndicatorContext,
     IndicatorResultInput,
@@ -66,20 +66,12 @@ _FAMILY_2_GC: tuple[tuple[str, str, str, str], ...] = (
 )
 
 
-def _make_grid_aggregation(slug: str, name: str, upstream_slug: str, unit: str) -> Any:
-    def _kernel(
-        ctx: IndicatorContext,
-        inputs: dict[str, Any],
-        params: Any,
-    ) -> Iterable[IndicatorResultRow]:
-        return _grid_aggregation_kernel(ctx, inputs, params)
-
-    _kernel.__module__ = __name__
-    _kernel.__name__ = slug
-    _kernel.__qualname__ = slug
-    globals()[slug] = _kernel
-
-    return indicator(
+def _build(row: tuple[str, str, str, str]) -> tuple[dict[str, Any], KernelBody]:
+    """The ``indicator(...)`` kwargs + shared kernel body for one Family-2-gc
+    entry. The per-slug importable-attribute install is handled by
+    ``register_from_table``."""
+    slug, name, upstream_slug, unit = row
+    kwargs = dict(
         slug=slug,
         name=name,
         description=(
@@ -102,9 +94,10 @@ def _make_grid_aggregation(slug: str, name: str, upstream_slug: str, unit: str) 
                 aggregation="mean",
             ),
         },
-    )(_kernel)
+    )
+    return kwargs, _grid_aggregation_kernel
 
 
-_REGISTERED = tuple(_make_grid_aggregation(*entry) for entry in _FAMILY_2_GC)
+_REGISTERED = register_from_table(_FAMILY_2_GC, _build, module=__name__)
 
 __all__ = ["_REGISTERED"]

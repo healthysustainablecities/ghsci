@@ -27,9 +27,9 @@ import math
 from collections.abc import Iterable
 from typing import Any
 
+from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.builtins._kernels import binary_access_score
 from ghsci.indicators.builtins._params_legacy import AccessScoreLegacyParams
-from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     IndicatorContext,
     IndicatorResultInput,
@@ -156,24 +156,13 @@ _FAMILY_1_LEGACY: tuple[tuple[str, str, str], ...] = (
 )
 
 
-def _make_legacy(slug: str, name: str, dependency_slug: str) -> Any:
-    """Per-indicator decorator factory; same module-scope binding
-    pattern as the modern variants for ``implementation_ref``
-    resolvability."""
-
-    def _kernel(
-        ctx: IndicatorContext,
-        inputs: dict[str, Any],
-        params: AccessScoreLegacyParams,
-    ) -> Iterable[IndicatorResultRow]:
-        return _binary_score_kernel(ctx, inputs, params)
-
-    _kernel.__module__ = __name__
-    _kernel.__name__ = slug
-    _kernel.__qualname__ = slug
-    globals()[slug] = _kernel
-
-    return indicator(
+def _build(row: tuple[str, str, str]) -> tuple[dict[str, Any], KernelBody]:
+    """The ``indicator(...)`` kwargs + shared kernel body for one Family-1
+    ``__legacy`` entry. The per-slug importable-attribute install (for
+    ``implementation_ref`` resolvability) is handled by
+    ``register_from_table``."""
+    slug, name, dependency_slug = row
+    kwargs = dict(
         slug=slug,
         name=name,
         description=(
@@ -198,9 +187,10 @@ def _make_legacy(slug: str, name: str, dependency_slug: str) -> Any:
             ),
         },
         parameters=AccessScoreLegacyParams,
-    )(_kernel)
+    )
+    return kwargs, _binary_score_kernel
 
 
-_REGISTERED = tuple(_make_legacy(*entry) for entry in _FAMILY_1_LEGACY)
+_REGISTERED = register_from_table(_FAMILY_1_LEGACY, _build, module=__name__)
 
 __all__ = ["_REGISTERED"]

@@ -28,7 +28,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from ghsci.indicators.builtins._factory import register_from_table
+from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.builtins._kernels import soft_threshold_score
 from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.idl import (
@@ -112,12 +112,12 @@ _FAMILY_1: tuple[tuple[str, str, str], ...] = (
 )
 
 
-def _build_kwargs(row: tuple[str, str, str]) -> dict[str, Any]:
-    """The ``indicator(...)`` kwargs for one Family-1 entry. The shared
-    ``_score_kernel`` body + the per-slug importable-attribute install are
-    handled by ``register_from_table``."""
+def _build(row: tuple[str, str, str]) -> tuple[dict[str, Any], KernelBody]:
+    """The ``indicator(...)`` kwargs + shared kernel body for one Family-1 entry.
+    The per-slug importable-attribute install is handled by
+    ``register_from_table``."""
     slug, name, dependency_slug = row
-    return dict(
+    kwargs = dict(
         slug=slug,
         name=name,
         description=(
@@ -142,12 +142,11 @@ def _build_kwargs(row: tuple[str, str, str]) -> dict[str, Any]:
         },
         parameters=AccessScoreParams,
     )
+    return kwargs, _score_kernel
 
 
 # Materialize all 8 indicators at import; the decorator registers each into
 # ``indicator_registry``.
-_REGISTERED = register_from_table(
-    _FAMILY_1, _build_kwargs, _score_kernel, module=__name__
-)
+_REGISTERED = register_from_table(_FAMILY_1, _build, module=__name__)
 
 __all__ = ["_REGISTERED"]

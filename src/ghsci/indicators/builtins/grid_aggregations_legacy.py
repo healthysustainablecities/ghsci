@@ -26,8 +26,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.builtins._kernels import grouped_mean
-from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     IndicatorContext,
     IndicatorResultInput,
@@ -102,31 +102,25 @@ _FAMILY_4_LEGACY: tuple[tuple[str, str, str, bool], ...] = (
 )
 
 
-def _make_legacy(slug: str, name: str, upstream_slug: str, scale_pct: bool) -> Any:
+def _build(row: tuple[str, str, str, bool]) -> tuple[dict[str, Any], KernelBody]:
+    """The ``indicator(...)`` kwargs + the per-row kernel body for one Family-4
+    ``__legacy`` entry. The body differs by ``scale_pct``: the ``pct_access_*``
+    slugs scale ×100, ``local_walkability__legacy`` does not — so unlike the
+    modern families this returns one of two kernels per row (the install +
+    decoration are still handled by ``register_from_table``)."""
+    slug, name, upstream_slug, scale_pct = row
     if scale_pct:
         unit = "percent_0_100"
         valid_max: float | None = 100.0
-        kernel_fn = _legacy_pct_aggregation_kernel
+        body: KernelBody = _legacy_pct_aggregation_kernel
         scale_note = " Scaled to percentage (× 100)."
     else:
         unit = "z_score_sum"
         valid_max = None
-        kernel_fn = _legacy_unscaled_aggregation_kernel
+        body = _legacy_unscaled_aggregation_kernel
         scale_note = " Unscaled (z-score sum, unbounded)."
 
-    def _kernel(
-        ctx: IndicatorContext,
-        inputs: dict[str, Any],
-        params: Any,
-    ) -> Iterable[IndicatorResultRow]:
-        return kernel_fn(ctx, inputs, params)
-
-    _kernel.__module__ = __name__
-    _kernel.__name__ = slug
-    _kernel.__qualname__ = slug
-    globals()[slug] = _kernel
-
-    return indicator(
+    kwargs = dict(
         slug=slug,
         name=name,
         description=(
@@ -148,9 +142,10 @@ def _make_legacy(slug: str, name: str, upstream_slug: str, scale_pct: bool) -> A
                 grouped_by="grid_cell",
             ),
         },
-    )(_kernel)
+    )
+    return kwargs, body
 
 
-_REGISTERED = tuple(_make_legacy(*entry) for entry in _FAMILY_4_LEGACY)
+_REGISTERED = register_from_table(_FAMILY_4_LEGACY, _build, module=__name__)
 
 __all__ = ["_REGISTERED"]
