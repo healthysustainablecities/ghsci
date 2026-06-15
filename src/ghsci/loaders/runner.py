@@ -5,18 +5,15 @@ runner instantiates a loader, invokes its declared transformation
 steps in order, and applies any ``CuratedWriteBatch`` atomically to
 the project's per-project DB via ``apply_curated_write_batch``.
 
-Slice 2 ships the **derived-loader** path end-to-end: a loader with
-``provider="derived"`` declares ``derive(ctx, upstreams)
--> CuratedWriteBatch`` and the runner invokes it with the upstream
-results dict. External-fetch loaders (``raw_fetch`` →
-``standardize_*`` → ``to_curated``) get a stubbed path here that
-slice 5 fills in when ``RasterGridLoader`` lands; until then the runner
-raises ``NotImplementedError`` if asked to run an external loader.
+The runner drives both loader providers. A ``provider="derived"`` loader
+declares ``derive(ctx, upstreams) -> CuratedWriteBatch`` and the runner invokes
+it with the upstream results dict. An external-fetch loader declares the
+``fetch_raw`` → ``standardize`` → ``to_curated`` chain, which the runner runs in
+order (``_invoke_external``), raising ``LoaderRegistryError`` if a declared
+step's method is missing.
 
-Per-step ingestion_run lifecycle (one ``catalog.ingestion_run`` row
-per ``transformation_step``, with idempotency-key idempotency) is
-also a slice-5 follow-up — slice 2 emits one ingestion_run per
-loader invocation as a working approximation.
+One ``catalog.ingestion_run`` row is emitted per loader invocation, keyed by the
+input fingerprint so a re-apply with unchanged inputs reuses the prior run.
 """
 
 from __future__ import annotations

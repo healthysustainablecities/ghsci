@@ -17,19 +17,12 @@ defaults.
 
 from __future__ import annotations
 
-from ghsci.settings.metadata import DatasetMetadata
+from ghsci.settings.metadata import OSM_DATASET_METADATA
 from ghsci.settings.project_config import CountryReference, ProjectConfig
 from ghsci.settings.region import RegionFromBounds
 from ghsci.settings.sources import ProjectSources, SourceSelection
 
 LAS_PALMAS_EXAMPLE_CODENAME = "las-palmas-example"
-
-_OSM_METADATA = DatasetMetadata(
-    title="OpenStreetMap",
-    attribution="© OpenStreetMap contributors",
-    license="ODbL",
-    citations=["OpenStreetMap"],
-)
 
 
 def las_palmas_example_config(
@@ -69,7 +62,7 @@ def las_palmas_example_config(
                 loader="osm_loader",
                 preset=None,
                 params={"osm_extract_source": "Geofabrik"},
-                metadata=_OSM_METADATA,
+                metadata=OSM_DATASET_METADATA,
             ),
         ),
     )
