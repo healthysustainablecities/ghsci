@@ -39,6 +39,14 @@ _OSM_PBF_MAX_BYTES = 1024 * 1024 * 1024  # 1 GiB
 POPULATION_RASTER_EXTENSIONS = frozenset({".tif", ".tiff"})
 _POPULATION_RASTER_MAX_BYTES = 1024 * 1024 * 1024  # 1 GiB
 
+# A GTFS feed is a `.zip` of CSVs. A single operator's feed is usually a few MB,
+# but large multi-agency feeds (e.g. NYC MTA) run into the hundreds of MB, so the
+# ceiling sits at the global cap (``storage.uploads_max_size_bytes``) — the same
+# place apply-time staging (``resolver`` → ``stage_source_file``) rejects, so the
+# two can't disagree.
+GTFS_ZIP_EXTENSIONS = frozenset({".zip"})
+_GTFS_ZIP_MAX_BYTES = 1024 * 1024 * 1024  # 1 GiB
+
 
 class UploadProfile(BaseModel):
     """A named upload constraint set (the server-authoritative limits)."""
@@ -82,6 +90,11 @@ UPLOAD_PROFILES: dict[str, UploadProfile] = {
         kind="population_raster",
         extensions=POPULATION_RASTER_EXTENSIONS,
         max_size_bytes=_POPULATION_RASTER_MAX_BYTES,
+    ),
+    "gtfs_zip": UploadProfile(
+        kind="gtfs_zip",
+        extensions=GTFS_ZIP_EXTENSIONS,
+        max_size_bytes=_GTFS_ZIP_MAX_BYTES,
     ),
 }
 

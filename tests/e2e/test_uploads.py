@@ -152,6 +152,10 @@ def test_profiles_endpoint(client: TestClient) -> None:
     osm = profiles["osm_pbf"]
     assert ".pbf" in osm["accept"]
     assert osm["max_size_bytes"] >= region["max_size_bytes"]
+    # GTFS feeds are uploaded as .zip under their own profile.
+    gtfs = profiles["gtfs_zip"]
+    assert ".zip" in gtfs["accept"]
+    assert gtfs["max_size_bytes"] > 0
 
 
 @pytest.mark.e2e
@@ -171,6 +175,24 @@ def test_osm_pbf_upload_accepts_pbf(client: TestClient, tmp_path: Path) -> None:
 @pytest.mark.e2e
 def test_osm_pbf_rejects_non_pbf(client: TestClient) -> None:
     resp = _upload(client, "boundary.geojson", _GEOJSON, kind="osm_pbf")
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["code"] == "upload_rejected"
+
+
+@pytest.mark.e2e
+def test_gtfs_zip_upload_accepts_zip(client: TestClient, tmp_path: Path) -> None:
+    resp = _upload(client, "tfl-gtfs.zip", b"PK\x03\x04zip-bytes", kind="gtfs_zip")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["kind"] == "gtfs_zip"
+    stored = Path(body["path"])
+    assert stored.exists()
+    assert stored.suffix == ".zip"
+
+
+@pytest.mark.e2e
+def test_gtfs_zip_rejects_non_zip(client: TestClient) -> None:
+    resp = _upload(client, "feed.geojson", _GEOJSON, kind="gtfs_zip")
     assert resp.status_code == 400, resp.text
     assert resp.json()["code"] == "upload_rejected"
 
