@@ -9,7 +9,7 @@ What the contract tier validates beyond the unit tier: the sentinel
 ``network`` feature flows through ``backend.apply_curated_write_batch``
 and lands in ``curated.feature`` for both backends, and a re-apply
 retires the prior sentinel cleanly (deterministic feature_id, the
-``ghsci.feature|...`` uuid5 pattern shared with GridLoader / PoiLoader)."""
+``ghsci.feature|...`` uuid5 pattern shared with RasterGridLoader / PoiLoader)."""
 
 from __future__ import annotations
 

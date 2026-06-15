@@ -187,20 +187,19 @@ def test_raster_grid_loader_aborts_when_all_pixels_nodata(
 def test_grid_loader_aborts_on_empty_tessellation(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
-    """If the cell_size_deg is so large that no cell intersects the
-    region (region smaller than one cell because we use < not <=),
-    the GridExpectations floor of 1 cell trips."""
+    """If the grid produces no cell intersecting the region, the
+    grid-cell expectations floor of 1 cell trips."""
     backend, project_id = project_backend
     _seed(backend)
 
-    # GridLoader's bbox-walk always produces at least one cell for
-    # non-empty bboxes; the suite-level abort is exercised by
-    # test_raster_grid_loader_aborts_when_all_pixels_nodata, which
+    # RasterGridLoader always emits at least one cell for any region
+    # overlapping a populated pixel; the suite-level abort is exercised
+    # by test_raster_grid_loader_aborts_when_all_pixels_nodata, which
     # forces RasterGridExpectations.expected_min_observations to
     # trip via an all-nodata raster.
     pytest.skip(
-        "GridLoader's bbox-walk always produces at least one cell "
-        "for non-empty bboxes; ExpectationSuiteFailed wiring is "
+        "RasterGridLoader emits at least one cell for any region over "
+        "a populated pixel; ExpectationSuiteFailed wiring is "
         "exercised by test_raster_grid_loader_aborts_when_all_pixels_nodata."
     )
 

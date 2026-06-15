@@ -42,14 +42,13 @@ Companion documents:
 5. [Loader parameter models](#5-loader-parameter-models)
    - 5.1 [`RegionLoaderParams`](#51-regionloaderparams)
    - 5.2 [`RasterGridLoaderParams`](#52-rastergridloaderparams)
-   - 5.3 [`GridLoaderParams`](#53-gridloaderparams)
-   - 5.4 [`NetworkLoaderParams`](#54-networkloaderparams)
-   - 5.5 [`OsmLoaderParams`](#55-osmloaderparams)
-   - 5.6 [`GtfsLoaderParams`](#56-gtfsloaderparams)
-   - 5.7 [`AccessibilityLoaderParams`](#57-accessibilityloaderparams)
-   - 5.8 [`PoiLoaderParams`](#58-poiloaderparams)
-   - 5.9 [`SamplePointLoaderParams`](#59-samplepointloaderparams)
-   - 5.10 [`OpenSpaceLoaderParams`](#510-openspaceloaderparams)
+   - 5.3 [`NetworkLoaderParams`](#53-networkloaderparams)
+   - 5.4 [`OsmLoaderParams`](#54-osmloaderparams)
+   - 5.5 [`GtfsLoaderParams`](#55-gtfsloaderparams)
+   - 5.6 [`AccessibilityLoaderParams`](#56-accessibilityloaderparams)
+   - 5.7 [`PoiLoaderParams`](#57-poiloaderparams)
+   - 5.8 [`SamplePointLoaderParams`](#58-samplepointloaderparams)
+   - 5.9 [`OpenSpaceLoaderParams`](#59-openspaceloaderparams)
 6. [Indicator parameters](#6-indicator-parameters)
 7. [API and pagination configuration](#7-api-and-pagination-configuration)
 8. [Environment-variable mapping](#8-environment-variable-mapping)
@@ -506,25 +505,7 @@ source modes".
 | `"metric_regular"` | Tessellate a fishnet in `grid_crs` at `grid_size_m`; area-weight pixels into cells | Legacy v0 parity; balanced parity profile across pop + intersection indicators |
 | `"raster_pixels_in_target_crs"` | Reproject raster to `grid_crs` with `resampling_method`, then vectorise pixels | True legacy mode. Best for intersection-density parity; degrades pop_walkability |
 
-### 5.3 `GridLoaderParams`
-
-`src/ghsci/loaders/builtins/grid.py:50-145`
-
-Synthetic tessellation for non-raster grid cases (testing, custom analysis).
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `cell_size_deg` | `float \| None` | `None` | Cell edge in degrees (degree mode). Mutually exclusive with `cell_size_m`. |
-| `cell_size_m` | `float \| None` | `None` | Cell edge in metres (metric mode). Requires `metric_crs`. Legacy default: `100.0`. |
-| `metric_crs` | `str \| None` | `None` | Metric CRS for tessellation. Cells built in this CRS, then reprojected to EPSG:4326. |
-| `feature_type_id` | `str` | required | `feature_type.id` for `grid_cell`. |
-| `region_record_ref` | `str` | `"project_region"` | Upstream region. |
-| `source_record_ref_prefix` | `str` | `"cell"` | Stable record-ref prefix; indices appended (`cell_0_0`, …). |
-| `min_intersection_pct` | `float \| None` | `None` | Drop cells with < this region-coverage fraction. Legacy v0 uses `0.1`. |
-
-**Validator:** exactly one of `cell_size_deg` / `cell_size_m` must be set.
-
-### 5.4 `NetworkLoaderParams`
+### 5.3 `NetworkLoaderParams`
 
 `src/ghsci/loaders/builtins/network.py:141-334`
 
@@ -547,7 +528,7 @@ configure `street_network`, not this model directly.
 | `target_crs` | `str` | required (resolver-set) | Metric CRS for `project_graph` — set by the resolver from the project `metric_crs` (no baked-in default). |
 | `apply_osmnx_simplify` | `bool` | `True` | Run `osmnx.simplify_graph` before projection, collapsing degree-2 chain nodes into edge geometry — the standard routable graph. |
 
-### 5.5 `OsmLoaderParams`
+### 5.4 `OsmLoaderParams`
 
 `src/ghsci/loaders/builtins/osm.py:173-232`
 
@@ -563,7 +544,7 @@ Ingests an OSM PBF (local file or auto-fetched from extract mirror).
 | `fetch_timeout_seconds` | `float` | `600.0` | HTTP timeout for auto-fetch PBF download. |
 | `sidecar_timeout_seconds` | `float` | `30.0` | HTTP timeout for `.md5` sidecar GET/HEAD. |
 
-### 5.6 `GtfsLoaderParams`
+### 5.5 `GtfsLoaderParams`
 
 `src/ghsci/loaders/builtins/gtfs.py:64-138`
 
@@ -583,7 +564,7 @@ Parses one or more GTFS feeds into `pt_stop` features with headway observations.
 | `legacy_no_direction_split` | `bool` | `False` | Skip per-direction split + min-across-directions aggregation. Restores bit-exact GHSCI v0 paper parity (which under-reported headway on bidirectional rail). |
 | `source_record_ref_prefix` | `str` | `"pt_stop"` | Record-ref prefix. |
 
-### 5.7 `AccessibilityLoaderParams`
+### 5.6 `AccessibilityLoaderParams`
 
 `src/ghsci/loaders/builtins/accessibility.py:177-326`
 
@@ -598,14 +579,14 @@ resolver-owned CRS/year/pop-key plumbing, into these params.
 | `poi_crs` | `str` | required | CRS of upstream `PoiLoader` features. v1: `"EPSG:4326"`. |
 | `open_space_crs` | `str` | required | CRS of upstream `OpenSpaceLoader` features. v1: `"EPSG:4326"`. |
 | `gtfs_crs` | `str` | required | CRS of upstream `GtfsLoader` features. v1: `"EPSG:4326"`. |
-| `grid_cells_crs` | `str \| None` | `None` | CRS of upstream `GridLoader`/`RasterGridLoader` cells. Required when density emission is active (`target_year` set). |
+| `grid_cells_crs` | `str \| None` | `None` | CRS of upstream `RasterGridLoader` cells. Required when density emission is active (`target_year` set). |
 | `density_buffer_m` | `float` | `1000.0` | Network-buffer radius for population + intersection density (validator `_density_buffer_positive` enforces finite > 0). Legacy / Higgs et al. 2019: 1000 m. |
 | `target_year` | `int \| None` | `None` | Year suffix to construct `population_total_<year>` attribute key. `None` skips density emission. |
 | `pop_attribute_key` | `str \| None` | `None` | Override for the population observation attribute_key the density path reads. `None` falls back to `f"population_total_{target_year}"`. Resolver passes `raster_grid_params["attribute_key"]` so density stays consistent with whatever `RasterGridLoader` wrote. |
 | `intersection_count_tolerance_m` | `float \| None` | `None` | `None` (modern v2): count `degree >= 3` in the post-projection graph. `<positive float>` (legacy v0): cluster via `osmnx.consolidate_intersections(tolerance=...)`. On Las Palmas these differ ~60% before any other knob. |
 | `density_formula` | `Literal["network_buffer_sum","unique_cell_mean"]` | `"network_buffer_sum"` | `"network_buffer_sum"` (modern): Σ(reachable_attribute) / (π · buffer_km²). `"unique_cell_mean"` (legacy v0): mean of unique reached cells' pre-computed densities. ~55% divergence on Las Palmas. |
 
-### 5.8 `PoiLoaderParams`
+### 5.7 `PoiLoaderParams`
 
 `src/ghsci/loaders/builtins/poi.py:127-160`
 
@@ -620,7 +601,7 @@ Extracts points-of-interest from OSM using the WHO destinations taxonomy.
 | `id_presets_dir` | `str \| None` | `None` | Path to vendored `openstreetmap/id-tagging-schema` release. Required only if any rule uses `select_preset`. |
 | `source_record_ref_prefix` | `str` | `"poi"` | Record-ref prefix. OSM element type+id appended (`poi_node_12345`). |
 
-### 5.9 `SamplePointLoaderParams`
+### 5.8 `SamplePointLoaderParams`
 
 `src/ghsci/loaders/builtins/sample_point.py:73-140`
 
@@ -635,7 +616,7 @@ Generates regularly-spaced sample points along the network edges.
 | `source_record_ref_prefix` | `str` | `"sp"` | Record-ref prefix. |
 | `clip_to_grid_cells` | `bool` | `False` | When `True`, drop sample points that don't fall inside any upstream `grid_cell`. **Required for legacy parity** when `region.buffer_m` is set — without clipping, suburban points along buffered edges corrupt within-city z-scores. |
 
-### 5.10 `OpenSpaceLoaderParams`
+### 5.9 `OpenSpaceLoaderParams`
 
 `src/ghsci/loaders/builtins/open_space.py`
 

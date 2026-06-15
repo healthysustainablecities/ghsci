@@ -160,7 +160,6 @@ For each pixel that survives the filters, the loader emits:
 |---|---|
 | "I have a raster, I want each pixel as a feature with its value" | **RasterGridLoader** (default population pipeline) |
 | "I have a raster, I want one region-level total (zonal stats into existing polygons)" | a future `RasterZonalLoader` (deferred — not currently needed) |
-| "I want a synthetic grid (admin grid, sample-point bins) NOT derived from a raster" | `GridLoader` |
 | "I want population auto-downloaded for my region (WorldPop / GHSL)" | **RasterGridLoader** with a `fetch` spec — see "Population source modes" (GHSL fetch mosaics multi-tile distributions automatically) |
 
 ### Las Palmas measured behaviour (M10.6.4)
@@ -175,46 +174,6 @@ Recipe: legacy GHS-POP (`pixel_inclusion="centroid"`, `round_value=True`, `min_v
 The +18.8% / +11.7% **isn't a RasterGridLoader bug**. v2 captures every populated raster pixel in the urban-centre region. Legacy applies an *additional* downstream filter — `urban_sample_point_count >= 1` — which drops cells that have population but no walkable-network coverage (gated communities, industrial zones, water-adjacent areas). Math check: legacy 315,122 + extras 36,757 = v2 351,879 exactly. The 719 extra cells are populated-but-unwalkable.
 
 For exact legacy parity at this layer, a downstream "filter cells by sample-point coverage" step needs the OSM/network pipeline loaded. Independent concern from rasterizing pixels.
-
----
-
-## GridLoader
-
-Tessellates a region into synthetic grid cells (NOT derived from a raster). Use for admin grids, sample-point bins, visualization grids.
-
-| Knob | Type | Default | Modern recipe | Legacy recipe |
-|---|---|---|---|---|
-| `cell_size_deg` | float \| None | `None` | `0.001` (≈100 m at equator) | `None` (use metric) |
-| **`cell_size_m`** | float \| None | `None` | `None` (use degrees) | `100.0` |
-| **`metric_crs`** | str \| None | `None` | `None` | local LAEA / UTM (e.g. `"EPSG:5635"`) |
-| `feature_type_id` | str | required | grid_cell type | same |
-| `region_record_ref` | str | `"project_region"` | `"project_region"` | `"project_region"` |
-| `source_record_ref_prefix` | str | `"cell"` | `"cell"` | `"cell"` |
-| **`min_intersection_pct`** | float \| None | `None` | `None` (keep every touching cell) | `0.1` (drop boundary-only) |
-
-### Mode selection
-
-- **Degree mode** (`cell_size_deg` set): tessellate the bbox in
-  WGS84 degrees. Cells are exactly square in degrees but distort
-  with latitude. Modern v2 default.
-- **Metric mode** (`cell_size_m` + `metric_crs` set): reproject
-  region to `metric_crs`, tessellate in metric squares, reproject
-  cells back to EPSG:4326 for storage. Each cell is exactly
-  `cell_size_m × cell_size_m` ground truth. Required for legacy
-  parity (legacy uses 100 m metric).
-
-Validator enforces exactly one of `cell_size_deg` / `cell_size_m`;
-metric mode requires `metric_crs`.
-
-### `min_intersection_pct`
-
-Drops cells whose intersection with the region covers less than
-the threshold of the cell's total area. Reproduces legacy SQL
-filter: `ST_Area(ST_Intersection(cell, region)) / ST_Area(cell) >= 0.1`.
-
-Every cell carries `attributes_json["area_intersection_pct"]`
-regardless of whether the filter is active — downstream consumers
-can do their own filtering.
 
 ---
 
@@ -388,8 +347,8 @@ pixel_inclusion = "intersect"
 Each indicator binds to whichever source matches its expectations.
 
 The same pattern applies to RegionLoader (bbox vs file region),
-GridLoader (legacy metric vs modern degree — for synthetic non-raster
-grids), and NetworkLoader (with vs without simplify).
+RasterGridLoader (legacy metric-regular vs modern raster-pixels grid
+methods), and NetworkLoader (with vs without simplify).
 
 ---
 

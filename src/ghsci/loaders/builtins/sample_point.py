@@ -51,7 +51,7 @@ already in the project's metric CRS (M8 NetworkLoader's
 inherit that CRS — the ``interval_m`` parameter is honest metres
 because the projection is metric. Containment polygon-in-polygon
 test against the grid_cell features (which live in EPSG:4326 per
-GridLoader) reprojects on the fly via shapely + pyproj.
+RasterGridLoader) reprojects on the fly via shapely + pyproj.
 """
 
 from __future__ import annotations
@@ -109,18 +109,18 @@ class SamplePointLoaderParams(BaseModel):
     resolution noise floor."""
 
     grid_crs: str
-    """Coordinate reference system the upstream GridLoader writes
+    """Coordinate reference system the upstream RasterGridLoader writes
     its grid_cell polygons in. **REQUIRED** — no default.
 
     Codex slice-10.1 round-3 review #1: a default is a silent
-    assumption that can drift if a future GridLoader variant (or
+    assumption that can drift if a future RasterGridLoader variant (or
     an operator's custom loader) ships polygons in a different
-    CRS. Even if that default is correct for v1 GridLoader today,
+    CRS. Even if that default is correct for v1 RasterGridLoader today,
     making it implicit hides the contract from the operator and
     makes drift undetectable.
 
-    For v1 ``GridLoader`` (per ``loaders/builtins/grid.py``):
-    operates in degree space → set ``grid_crs="EPSG:4326"``.
+    For v1 ``RasterGridLoader`` (per ``loaders/builtins/raster_grid.py``):
+    grid_cell polygons are canonical EPSG:4326 → set ``grid_crs="EPSG:4326"``.
 
     Containment runs in metric space: the loader reprojects each
     grid cell from ``grid_crs`` into the network's CRS (read from

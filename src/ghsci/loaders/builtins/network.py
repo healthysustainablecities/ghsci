@@ -166,7 +166,7 @@ class NetworkLoaderParams(BaseModel):
     region_record_ref: str = "project_region"
     """Source-record-ref of the upstream RegionLoader feature whose
     bbox bounds the pyrosm extraction. Same convention as
-    ``GridLoader.region_record_ref``."""
+    ``RasterGridLoader.region_record_ref``."""
 
     profile: NetworkProfile = "walking"
     """Travel-mode profile the network is built for — ``walking`` (default) /

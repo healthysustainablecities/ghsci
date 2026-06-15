@@ -18,7 +18,7 @@ The data pipeline converts validated project intent and raw sources into canonic
 - **Network-derived metrics live in observations**, not in indicator kernels. The `AccessibilityLoader` precomputes per-sample-point distance/count/density observations; indicators read them.
 - **OpenLineage events** at run-level by default; per-`ingestion_run` events are opt-in (`DeploymentConfig.lineage.emit_per_task=true`). When enabled, `run.runId = ingestion_run.id` and a `parentRun` facet points at the run-level event.
 
-**v1 builtin loader set:** `RegionLoader`, `RasterGridLoader` (general-purpose raster→cells; default population pipeline), `GridLoader` (synthetic non-raster grids), `OsmLoader`, `NetworkLoader`, `SamplePointLoader`, `GtfsLoader`, `AccessibilityLoader`, `OpenSpaceLoader`, `PoiLoader`.
+**v1 builtin loader set:** `RegionLoader`, `RasterGridLoader` (general-purpose raster→cells; default population pipeline), `OsmLoader`, `NetworkLoader`, `SamplePointLoader`, `GtfsLoader`, `OpenSpaceLoader`, `PoiLoader`.
 
 Each builtin loader has a per-component **specification document** under
 [`specs/loaders/`](specs/loaders/) (`<integration_role>.md`). This doc is
@@ -398,16 +398,16 @@ A loader with `upstream_loaders` declared and `provider="derived"` skips the `ra
 @source_loader(
     provider="derived",
     integration_role="grid_cells",
-    upstream_loaders=["region"],                   # consumes region features
-    transformation_steps=["generate_grid"],
+    upstream_loaders=["region"],                   # consumes region features (AOI clip)
+    transformation_steps=["rasterize_pixels"],
     standardized_contract="vector_v1",
     expectation_set=GridCellExpectations,
     produces_feature_types=["grid_cell"],          # advertised for the loader DAG
 )
-class GridLoader:
+class RasterGridLoader:
     def derive(self, ctx, upstreams) -> CuratedWriteBatch:
         region = upstreams["region"]
-        cells = tessellate(region.geometry, params=ctx.params)
+        cells = vectorise_pixels(region.geometry, params=ctx.params)
         return CuratedWriteBatch(features=cells)
 ```
 
@@ -913,7 +913,7 @@ The DAG is reusable across projects: each project apply triggers only the subset
 V1 builtin loaders (10; integration_role → produced feature type):
 
 - `region` (RegionLoader → `region`; bbox or boundary file).
-- `raster_grid` (RasterGridLoader → `grid_cell`; the default population pipeline) and `grid_cells` (GridLoader → `grid_cell`; synthetic non-raster grids).
+- `raster_grid` (RasterGridLoader → `grid_cell`; the default population pipeline).
 - `osm` (OsmLoader; fetches + standardizes the PBF, produces no curated features) feeding `network` (NetworkLoader → `network` sentinel), `poi` (PoiLoader → `poi`), and `open_space` (OpenSpaceLoader → `open_space`).
 - `sample_points` (SamplePointLoader → `sample_point`; upstream: region + network + raster_grid).
 - `accessibility` (AccessibilityLoader; upstream: region + network + sample_points + poi + open_space + raster_grid, optional gtfs; writes distance + density observations on `sample_point` features).

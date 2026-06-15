@@ -5,7 +5,7 @@ result": this is the first end-to-end indicator the architecture's
 data pipeline produces. It reads the per-grid_cell population
 observation (written by ``RasterGridLoader``) and divides by the cell's
 geodesic area (computed via ``pyproj.Geod`` against the
-``geometry_wkb_hex`` from ``GridLoader``).
+``geometry_wkb_hex`` from ``RasterGridLoader``).
 
 **Kernel-only contract**: this module imports nothing from the
 storage layer. The worker resolves all inputs and hands them to the

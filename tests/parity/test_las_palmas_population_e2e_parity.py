@@ -5,7 +5,7 @@ Drives the modern raster-native population stack:
     RegionLoader (kind='file' = the GHS-UCDB urban-centre polygon)
         → RasterGridLoader (vectorize raster pixels in region)
 
-The raster IS the grid — no separate GridLoader, no centroid
+The raster IS the grid — no separate synthetic grid loader, no centroid
 sampling of an artificial 100m grid against the raster, no
 alignment gap. Every emitted cell is one GHS-POP pixel reprojected
 from Mollweide to EPSG:4326; per-cell observation = pixel value.

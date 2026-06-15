@@ -16,8 +16,8 @@ flowchart TD
     stdz --> asset["catalog.file_asset (target; not wired in v1)"]
 
     regldr["RegionLoader"] --> rfeat["curated.feature (region)"]
-    rfeat --> gridldr["GridLoader<br/>(derivation, upstream=region)"]
-    gridldr --> gfeat["curated.feature (grid_cell)"]
+    rfeat --> popldr
+    popldr --> gfeat["curated.feature (grid_cell)<br/>(one cell per raster pixel)"]
 
     asset --> zones["population to_curated step<br/>(zonal stats)"]
     gfeat --> zones
@@ -135,8 +135,8 @@ The architecture is documentation-first; every commitment is a *claim* until exe
 ### Loader contract claims tested
 
 - **Raster-native cells loader** — `RasterGridLoader` exercises `derive` (one-shot: COG validation → region clip → per-pixel emit). Tests: content fingerprinting via `source_fingerprint`, optional COG validation gate, `ExpectationSet` gate on emitted observations.
-- **Pure derivation loader** — `GridLoader` (upstream `region`, no external fetch) and `RegionLoader` exercise the loader-chaining pattern. Tests: `upstream_loaders` resolution, derivation-step idempotency keyed on upstream `ingestion_run.id`.
-- **`CuratedWriteBatch` with relationships** — `GridLoader` writes `feature_relationship` rows (`grid_cell` → `region`, `spatial_containment`) atomically with the features. Tests: current-row uniqueness invariant on the relationship table; transitive descendants/ancestors recomputed on read.
+- **Pure derivation loader** — `RasterGridLoader` (upstream `region`, clips the raster to the AOI) and `RegionLoader` exercise the loader-chaining pattern. Tests: `upstream_loaders` resolution, derivation-step idempotency keyed on upstream `ingestion_run.id`.
+- **`CuratedWriteBatch` with relationships** — `RasterGridLoader` writes `feature_relationship` rows (`grid_cell` → `region`, `spatial_containment`) atomically with the features. Tests: current-row uniqueness invariant on the relationship table; transitive descendants/ancestors recomputed on read.
 - **Validation gate behavior** — deliberately corrupt a Standardized raster fixture; confirm records route to `catalog.ingestion_quarantine` rather than silently propagating.
 
 ### Canonical data model claims tested
