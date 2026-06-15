@@ -6,7 +6,14 @@
 	import { Button } from '$lib/components/ui/button';
 	import { settingsSections } from '$lib/settings/sections';
 	import { projectStore } from '$lib/stores/project.svelte';
-	import { Calculator, Database, Map, Settings, SlidersHorizontal } from '@lucide/svelte';
+	import {
+		BarChart3,
+		Calculator,
+		Database,
+		Map,
+		Settings,
+		SlidersHorizontal
+	} from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
 
 	// Show the picker when no project is open, or on an explicit "Switch".
@@ -78,7 +85,19 @@
 <!-- App-level entry: present in BOTH the selector and active-project states, so
 	application preferences (map appearance, saved per-browser) are reachable
 	without first opening a project. -->
-<header class="flex items-center justify-end px-6 py-3">
+<header class="flex items-center justify-end gap-3 px-6 py-3">
+	{#if projectStore.id && !browsing}
+		<span class="text-muted-foreground inline-flex items-center gap-2 text-xs">
+			<span
+				class={status === 'ok'
+					? 'h-2 w-2 rounded-full bg-emerald-500'
+					: status === 'loading'
+						? 'h-2 w-2 rounded-full bg-muted-foreground'
+						: 'h-2 w-2 rounded-full bg-destructive'}
+			></span>
+			{#if status === 'loading'}Checking API{:else if status === 'ok'}API connected{:else}API offline{/if}
+		</span>
+	{/if}
 	<Button href="/preferences" variant="ghost" size="sm" class="gap-2">
 		<SlidersHorizontal class="size-4" />
 		Preferences
@@ -95,7 +114,7 @@
 		onDeleteProject={deleteProject}
 	/>
 {:else}
-	<main class="mx-auto max-w-3xl px-6 py-20 space-y-10">
+	<main class="mx-auto max-w-4xl space-y-10 px-6 py-16">
 		<div class="space-y-2">
 			<h1
 				class="text-5xl font-black tracking-tight bg-gradient-to-r from-emerald-400 via-teal-500 to-indigo-500 bg-clip-text text-transparent"
@@ -106,8 +125,8 @@
 		</div>
 
 		<!-- Active Project Overview Card -->
-		<div class="bg-card text-card-foreground rounded-2xl border shadow-lg p-8 space-y-6">
-			<div class="flex items-start justify-between">
+		<div class="bg-card text-card-foreground space-y-8 rounded-2xl border p-8 shadow-lg">
+			<div class="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
 				<div class="space-y-1">
 					<span class="text-xs font-semibold tracking-wider text-emerald-500 uppercase"
 						>Active Workspace</span
@@ -122,26 +141,29 @@
 					{/if}
 				</div>
 
-				<div class="text-right">
-					<span
-						class="inline-flex items-center rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-400 border border-emerald-500/20"
+				<div class="flex shrink-0 items-center gap-3 sm:justify-end">
+					<Button
+						variant="outline"
+						size="sm"
+						onclick={() => {
+							selectorError = null;
+							browsing = true;
+						}}>Switch project</Button
 					>
-						{projectStore.config.target_year} Analysis
-					</span>
 				</div>
 			</div>
 
 			<!-- Quick Info Grid -->
-			<div class="grid grid-cols-2 gap-4 border-t border-b py-6 text-sm">
+			<div class="grid gap-4 border-y py-5 text-sm sm:grid-cols-2">
 				<div>
-					<span class="text-muted-foreground block text-xs uppercase font-medium">Codename</span>
-					<span class="font-mono text-foreground font-semibold"
+					<span class="text-muted-foreground block text-xs font-medium uppercase">Codename</span>
+					<span class="text-foreground font-mono font-semibold"
 						>{projectStore.config.codename || 'none'}</span
 					>
 				</div>
 				<div>
-					<span class="text-muted-foreground block text-xs uppercase font-medium">Country</span>
-					<span class="font-mono text-foreground font-semibold uppercase"
+					<span class="text-muted-foreground block text-xs font-medium uppercase">Country</span>
+					<span class="text-foreground font-mono font-semibold uppercase"
 						>{projectStore.config.region.country_code ||
 							projectStore.config.country?.code ||
 							'derived'}</span
@@ -149,49 +171,28 @@
 				</div>
 			</div>
 
-			<p class="text-muted-foreground pt-2 text-xs">
-				Opening the map ingests and builds its data layers on first view, then rebuilds
-				automatically whenever the configuration changes. Indicators are computed on demand from the
-				Indicators page once the data is built.
-			</p>
-
-			<div class="flex items-center justify-between pt-2">
-				<div class="flex items-center gap-4">
-					<Button href="/explore" variant="default" class="gap-2 shadow-sm">
-						<Map class="size-4" />
-						Explore
-					</Button>
-					<Button href="/indicators" variant="outline" class="gap-2">
-						<Calculator class="size-4" />
-						Indicators
-					</Button>
-					<Button href="/data" variant="outline" class="gap-2">
-						<Database class="size-4" />
-						Data
-					</Button>
-					<Button href={settingsHref} variant="outline" class="gap-2">
-						<Settings class="size-4" />
-						Settings
-					</Button>
-					<Button
-						variant="ghost"
-						onclick={() => {
-							selectorError = null;
-							browsing = true;
-						}}>Switch project</Button
-					>
-				</div>
-
-				<span class="text-muted-foreground text-xs flex items-center gap-2">
-					<span
-						class={status === 'ok'
-							? 'h-2 w-2 rounded-full bg-emerald-500'
-							: 'h-2 w-2 rounded-full bg-destructive'}
-					></span>
-					{#if status === 'loading'}Checking API…{:else if status === 'ok'}API connected{:else}API
-						offline{/if}
-				</span>
-			</div>
+			<nav aria-label="Workspace actions" class="flex flex-wrap items-center gap-4">
+				<Button href="/explore" variant="outline" class="gap-2">
+					<Map class="size-4" />
+					Map
+				</Button>
+				<Button href="/indicators" variant="outline" class="gap-2">
+					<Calculator class="size-4" />
+					Indicators
+				</Button>
+				<Button href="/results" variant="outline" class="gap-2">
+					<BarChart3 class="size-4" />
+					Results
+				</Button>
+				<Button href="/data" variant="outline" class="gap-2">
+					<Database class="size-4" />
+					Sources
+				</Button>
+				<Button href={settingsHref} variant="outline" class="gap-2">
+					<Settings class="size-4" />
+					Settings
+				</Button>
+			</nav>
 		</div>
 	</main>
 {/if}

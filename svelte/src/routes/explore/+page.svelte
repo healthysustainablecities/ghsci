@@ -90,6 +90,27 @@
 	const failedSteps = $derived(
 		(failures.data as Array<{ step: string; error: string }> | undefined) ?? []
 	);
+	const summaryFailure = $derived(applyError ?? m?.last_run?.error ?? 'The last build did not complete.');
+	const firstFailureError = $derived(failedSteps[0]?.error ?? summaryFailure);
+
+	function isMissingGtfsDate(error: string | null | undefined): boolean {
+		return !!error && /GTFS.+representative_date|representative service date/i.test(error);
+	}
+
+	function friendlyFailure(error: string): string {
+		if (isMissingGtfsDate(error)) {
+			return 'Public transport is missing a representative service date. Choose a typical service day in Public transport settings, then retry the build.';
+		}
+		return error;
+	}
+
+	function failureSettingsHref(error: string | null | undefined): string {
+		return isMissingGtfsDate(error) ? '/settings/gtfs' : '/settings/general';
+	}
+
+	function failureSettingsLabel(error: string | null | undefined): string {
+		return isMissingGtfsDate(error) ? 'Edit public transport' : 'Edit configuration';
+	}
 
 	// Actively building: posting the apply, our run is non-terminal, or the server
 	// says empty/stale/building (an auto-build is imminent or running). Suppressed
@@ -344,22 +365,25 @@
 							<li class="text-xs">
 								<span class="text-destructive font-medium capitalize">{f.step}</span>
 								<span class="text-muted-foreground block font-mono break-words whitespace-pre-wrap">
-									{f.error}
+									{friendlyFailure(f.error)}
 								</span>
 							</li>
 						{/each}
 					</ul>
 				{:else}
 					<p class="text-muted-foreground max-w-md text-xs">
-						{applyError ?? m?.last_run?.error ?? 'The last build did not complete.'}
+						{friendlyFailure(summaryFailure)}
 					</p>
 				{/if}
 				<div class="flex items-center gap-3">
 					<Button size="sm" onclick={() => triggerApply()} class="gap-1.5">
 						<RotateCw class="size-3.5" /> Retry
 					</Button>
-					<a href="/settings/general" class="text-muted-foreground text-xs underline">
-						Edit configuration
+					<a
+						href={failureSettingsHref(firstFailureError)}
+						class="text-muted-foreground text-xs underline"
+					>
+						{failureSettingsLabel(firstFailureError)}
 					</a>
 				</div>
 			</div>

@@ -11,7 +11,7 @@ import {
 import { fieldRow } from '$lib/components/map/tooltip';
 import type { LayerManifestEntry } from '$lib/api/layers';
 
-const prefs = (layers: MapPrefs['layers'] = {}): MapPrefs => ({ zoomScaling: true, layers });
+const prefs = (layers: MapPrefs['layers'] = {}): MapPrefs => ({ ...DEFAULT_PREFS, layers });
 
 /** Minimal manifest entry for tooltipFor tests (only slug + choropleth matter). */
 const manifestLayer = (

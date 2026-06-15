@@ -135,6 +135,38 @@ test('failed → no auto-apply; Retry triggers apply', async () => {
 	await expect.poll(() => post.mock.calls.length).toBe(1);
 });
 
+test('failed GTFS missing date points to public transport settings', async () => {
+	const error =
+		"worker crashed: UnresolvableConfigError: GTFS first source entry must declare 'representative_date' (YYYYMMDD) in params";
+	get.mockImplementation((path: string) => {
+		if (path.endsWith('/layers'))
+			return Promise.resolve({
+				data: manifest({
+					data_state: 'failed',
+					last_run: { run_id: 'r0', status: 'failed', error }
+				}),
+				error: undefined
+			});
+		if (path.includes('/region'))
+			return Promise.resolve({ data: { bbox: [0, 0, 1, 1] }, error: undefined });
+		if (path.includes('/tasks'))
+			return Promise.resolve({
+				data: {
+					items: [{ node_ref: 'derived.gtfs.derive', status: 'failed', error }]
+				},
+				error: undefined
+			});
+		return Promise.resolve({ data: undefined, error: undefined });
+	});
+
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect
+		.element(screen.getByText(/public transport is missing a representative service date/i))
+		.toBeInTheDocument();
+	const link = screen.getByRole('link', { name: /edit public transport/i });
+	await expect.element(link).toHaveAttribute('href', '/settings/gtfs');
+});
+
 test('incomplete → finish-configuring prompt; no apply', async () => {
 	wireGet(manifest({ data_state: 'incomplete' }));
 	const screen = render(Harness, { client: new QueryClient() });

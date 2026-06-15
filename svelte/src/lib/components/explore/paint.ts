@@ -50,6 +50,9 @@ export interface MapPrefs {
 	/** When true (default) sizes grow with zoom around the pixel value; when false
 	 *  they are exactly the pixel value at every zoom. */
 	zoomScaling: boolean;
+	/** The choropleth colour palette id (see `palettes.ts`). Applies to every
+	 *  choropleth — Explore map + legend, Results map + legend + histogram bars. */
+	palette: string;
 	/** Per-layer style overrides keyed by `type_slug`. A missing slug (or key) means
 	 *  "use the catalog default". */
 	layers: Record<string, LayerStyleOverride>;
@@ -57,6 +60,7 @@ export interface MapPrefs {
 
 export const DEFAULT_PREFS: MapPrefs = {
 	zoomScaling: true,
+	palette: 'viridis',
 	layers: {}
 };
 
@@ -226,6 +230,47 @@ export function choroplethScaleFromMeta(
 	};
 }
 
+/** Build a choropleth scale CLIENT-side from a raw value array (quantile breaks),
+ *  for indicator results that have no server-computed `choropleth` metadata (the
+ *  Results explorer joins per-feature values fetched from the values endpoint). The
+ *  twin of `choroplethScaleFromMeta` — same `{breaks, colors, min, max}` shape, so
+ *  the map step + legend + chart all consume it identically. Uses `classes-1`
+ *  interior quantile breaks; collapses to fewer classes when values repeat (a
+ *  near-constant metric) so breaks stay strictly increasing. */
+export function choroplethScaleFromValues(
+	values: number[],
+	classes = CHOROPLETH_RAMP.length,
+	ramp: readonly string[] = CHOROPLETH_RAMP
+): ChoroplethScale {
+	const sorted = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+	if (sorted.length === 0) return { breaks: [], colors: [ramp[ramp.length - 1]], min: 0, max: 0 };
+	const min = sorted[0];
+	const max = sorted[sorted.length - 1];
+	const q = (p: number): number => {
+		const i = p * (sorted.length - 1);
+		const lo = Math.floor(i);
+		const hi = Math.ceil(i);
+		return sorted[lo] + (sorted[hi] - sorted[lo]) * (i - lo);
+	};
+	const breaks: number[] = [];
+	for (let k = 1; k < classes; k++) breaks.push(q(k / classes));
+	// Strictly-increasing interior breaks only (drop dupes + the bounds).
+	const uniq = [...new Set(breaks)].filter((b) => b > min && b < max);
+	return { breaks: uniq, colors: sampleRamp(ramp, uniq.length + 1), min, max };
+}
+
+/** The class colour a single value maps to under a choropleth scale — the JS twin
+ *  of the MapLibre `step` expression in `choroplethFillPaint` (value < breaks[0] →
+ *  colors[0]; breaks[i-1] ≤ value < breaks[i] → colors[i]; ≥ last break → last
+ *  colour). Lets a chart colour by the SAME scale the
+ *  map paints, so map + legend + chart never drift. */
+export function colorForValue(scale: ChoroplethScale, value: number): string {
+	const { breaks, colors } = scale;
+	let i = 0;
+	while (i < breaks.length && value >= breaks[i]) i++;
+	return colors[Math.min(i, colors.length - 1)];
+}
+
 /** Paint for a choropleth fill layer: a `step` over the attribute value (with a
  *  no-data case for features lacking the observation), plus a SUBTLE hairline
  *  outline. The outline is a faint white seam — not the layer's solid colour —
@@ -261,6 +306,40 @@ export function choroplethFillPaint(
 			'line-color': hoverCase('rgba(255,255,255,0.35)', HOVER.color),
 			'line-width': zoomWidth(STROKE_SHAPE, 0.3, zoomScaling)
 		}
+	};
+}
+
+/** Choropleth paint for a POINT layer (sample_point indicator results): the same
+ *  classed `step` over the attribute as `choroplethFillPaint`, but on `circle-color`
+ *  with a zoom-scaled radius. Lets the Results map render a per-sample-point metric
+ *  as graduated dots sharing the SAME scale the grid choropleth + legend + chart use. */
+export function choroplethCirclePaint(
+	attribute: string,
+	scale: ChoroplethScale,
+	opacity: number,
+	radiusPx = 4,
+	zoomScaling = true
+): CircleLayerSpecification['paint'] {
+	let colorExpr: ExpressionSpecification | string;
+	if (scale.breaks.length === 0) {
+		colorExpr = scale.colors[0];
+	} else {
+		const step: unknown[] = ['step', ['to-number', ['get', attribute]], scale.colors[0]];
+		scale.breaks.forEach((b, i) => step.push(b, scale.colors[i + 1]));
+		colorExpr = step as ExpressionSpecification;
+	}
+	const withNoData = [
+		'case',
+		['has', attribute],
+		colorExpr,
+		NO_DATA_COLOR
+	] as unknown as ExpressionSpecification;
+	return {
+		'circle-color': withNoData,
+		'circle-radius': zoomWidth(CIRCLE_SHAPE, radiusPx, zoomScaling),
+		'circle-opacity': hoverCase(opacity, 1),
+		'circle-stroke-color': HOVER.haloColor,
+		'circle-stroke-width': hoverCase(0, HOVER.haloWidth)
 	};
 }
 

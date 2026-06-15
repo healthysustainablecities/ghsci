@@ -298,3 +298,40 @@ test('a failed trigger surfaces the problem message', async () => {
 	await screen.getByRole('button', { name: /compute indicators/i }).click();
 	await expect.element(screen.getByText(/no schedulable indicators/i)).toBeInTheDocument();
 });
+
+test('an orphaned indicator run is shown as interrupted, not failed indicators', async () => {
+	const body = listing();
+	get.mockImplementation((path: string) => {
+		if (path.endsWith('/indicators')) return Promise.resolve({ data: body, error: undefined });
+		if (path.includes('/tasks'))
+			return Promise.resolve({
+				data: {
+					items: [
+						{
+							node_ref: 'sp_distance_fresh_food_market_m',
+							status: 'failed',
+							error: 'orphaned'
+						}
+					]
+				},
+				error: undefined
+			});
+		if (path.includes('/runs/'))
+			return Promise.resolve({
+				data: {
+					status: 'failed',
+					error: 'orphaned',
+					task_counts: { total: 1, succeeded: 0, failed: 1, skipped: 0, cancelled: 0 }
+				},
+				error: undefined
+			});
+		return Promise.resolve({ data: undefined, error: undefined });
+	});
+
+	const screen = render(Harness, { client: new QueryClient() });
+	await screen.getByRole('button', { name: /compute indicators/i }).click();
+
+	await expect.element(screen.getByText(/indicator computation was interrupted/i)).toBeInTheDocument();
+	await expect.element(screen.getByText(/run it again to resume/i)).toBeInTheDocument();
+	expect(screen.getByText(/some indicators failed/i).query()).toBeNull();
+});

@@ -564,6 +564,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/indicator-results/{result_set_id}/values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Indicator Result Values
+         * @description The per-feature numeric values of one computed indicator result_set.
+         *
+         *     - 404 ``not_found`` when the project or the result_set doesn't exist (the
+         *       result_set is looked up inside *this* project's DB, so a foreign id 404s).
+         *     - 409 ``pipeline_running`` while a run holds the project DB.
+         *
+         *     ``include_nulls=true`` keeps features whose value is NULL (value ``null`` in
+         *     the map) — e.g. a no-GTFS project's transit-distance rows; the default omits
+         *     them so the distribution + scale see only real numbers.
+         */
+        get: operations["get_indicator_result_values_api_v1_projects__project_id__indicator_results__result_set_id__values_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/indicator-results/{result_set_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Indicator Result
+         * @description Download one computed result_set as CSV (``feature_id,value``) or GeoJSON
+         *     (the values joined onto each feature's geometry).
+         *
+         *     - 404 ``not_found`` when the project or the result_set doesn't exist.
+         *     - 409 ``pipeline_running`` while a run holds the project DB.
+         *
+         *     GeoJSON geometry comes from ``list_current_features_geojson`` for the
+         *     indicator's result grain, which already reprojects ``sample_point`` from the
+         *     network metric CRS to EPSG:4326 — so the export is canonical lon/lat.
+         */
+        get: operations["export_indicator_result_api_v1_projects__project_id__indicator_results__result_set_id__export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/assets": {
         parameters: {
             query?: never;
@@ -868,6 +924,25 @@ export interface components {
             ingested: boolean;
             /** Network Mode */
             network_mode: string;
+        };
+        /**
+         * IndicatorValuesResponse
+         * @description Per-feature numeric values of one computed indicator result_set.
+         */
+        IndicatorValuesResponse: {
+            /**
+             * Result Set Id
+             * Format: uuid
+             */
+            result_set_id: string;
+            /** Indicator Slug */
+            indicator_slug: string;
+            /** Count */
+            count: number;
+            /** Values */
+            values: {
+                [key: string]: number | null;
+            };
         };
         /** LastRun */
         LastRun: {
@@ -2028,6 +2103,74 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_indicator_result_values_api_v1_projects__project_id__indicator_results__result_set_id__values_get: {
+        parameters: {
+            query?: {
+                include_nulls?: boolean;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                result_set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndicatorValuesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_indicator_result_api_v1_projects__project_id__indicator_results__result_set_id__export_get: {
+        parameters: {
+            query?: {
+                format?: "csv" | "geojson";
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                result_set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

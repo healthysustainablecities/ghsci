@@ -24,13 +24,22 @@ export default defineConfig({
 	},
 	optimizeDeps: {
 		include: [
+			'@internationalized/date',
 			'@codemirror/state',
 			'@codemirror/view',
 			'@codemirror/lang-yaml',
 			'@codemirror/theme-one-dark',
 			'@codemirror/language',
 			'@codemirror/autocomplete',
-			'@codemirror/commands'
+			'@codemirror/commands',
+			// The d3 runtime family used by the Results charts + the choropleth palette
+			// registry. Pre-bundling them keeps Vitest from re-optimizing mid-run (which
+			// reloads a test → flaky/duplicated runs).
+			'd3-array',
+			'd3-brush',
+			'd3-scale',
+			'd3-scale-chromatic',
+			'd3-selection'
 		]
 	},
 	resolve: {

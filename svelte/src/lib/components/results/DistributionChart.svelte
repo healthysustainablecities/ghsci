@@ -1,0 +1,408 @@
+<script lang="ts">
+	// Distribution of a metric's per-feature values as a hand-rolled SVG histogram —
+	// no chart library, just d3-array (binning) + d3-scale (axes) per the project's
+	// "D3 for bespoke charts" decision. Bars are coloured by the SAME ChoroplethScale
+	// the map paints (via colorForValue), so chart and map share one palette.
+	//
+	// It is the brush/hover surface of the map↔chart link (shared `selection`):
+	//   • hover a bar → selection.hoverRange  → map dims cells outside that bin
+	//   • drag a range → selection.brushedRange → map dims cells outside the range
+	//   • selection.hoveredValue (from a map cell) → that value's bar gets an accent
+	// Range selection is handled by d3-brush, so users can drag, resize, and move
+	// the selected range with the standard D3 interaction model.
+	import { bin, max as d3max } from 'd3-array';
+	import { brushX, type D3BrushEvent, type BrushBehavior } from 'd3-brush';
+	import { scaleLinear, scaleLog } from 'd3-scale';
+	import { select } from 'd3-selection';
+	import { colorForValue, type ChoroplethScale } from '$lib/components/explore/paint';
+	import type { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
+
+	let {
+		values,
+		scale,
+		selection,
+		kind = 'hist',
+		compareValues = [],
+		height = 132,
+		bins: binCount = 28,
+		axisScale = 'linear'
+	}: {
+		values: number[];
+		scale: ChoroplethScale;
+		selection: ResultsSelection;
+		kind?: 'hist' | 'violin';
+		/** Optional second distribution (the legacy-v0 twin) overlaid as a step
+		 *  outline for parity comparison. Same bins + scale as the bars. */
+		compareValues?: number[];
+		height?: number;
+		bins?: number;
+		axisScale?: 'linear' | 'log';
+	} = $props();
+
+	const MARGIN = { top: 16, right: 6, bottom: 20, left: 6 };
+
+	let width = $state(0);
+	const innerW = $derived(Math.max(0, width - MARGIN.left - MARGIN.right));
+	const innerH = $derived(Math.max(0, height - MARGIN.top - MARGIN.bottom));
+
+	const finiteValues = $derived(values.filter((v) => Number.isFinite(v)));
+	const rawDomain = $derived.by<[number, number]>(() => {
+		if (finiteValues.length === 0) return [scale.min, scale.max];
+		const lo = Math.min(...finiteValues);
+		const hi = Math.max(...finiteValues);
+		if (lo === hi) return [lo - 1, hi + 1];
+		return [lo, hi];
+	});
+	const effectiveAxisScale = $derived(axisScale === 'log' && rawDomain[0] > 0 ? 'log' : 'linear');
+	const domain = $derived.by<[number, number]>(() => {
+		if (effectiveAxisScale === 'log') return [Math.max(Number.MIN_VALUE, rawDomain[0]), rawDomain[1]];
+		return rawDomain;
+	});
+	const x = $derived.by(() => {
+		if (effectiveAxisScale === 'log') return scaleLog().domain(domain).range([0, innerW]).clamp(true);
+		return scaleLinear().domain(domain).range([0, innerW]).clamp(true);
+	});
+	const brushTop = $derived(0.5);
+	const brushBottom = $derived(innerH - 0.5);
+	const brushHeight = $derived(Math.max(1, brushBottom - brushTop));
+
+	const bars = $derived.by(() => {
+		const finite = values.filter((v) => Number.isFinite(v));
+		if (innerW <= 0 || finite.length === 0) return [];
+		return bin().domain(domain).thresholds(x.ticks(binCount))(finite);
+	});
+	// Legacy-twin bins (same domain + threshold count) for the parity overlay.
+	const compareBars = $derived.by(() => {
+		const finite = compareValues.filter((v) => Number.isFinite(v));
+		if (innerW <= 0 || finite.length === 0) return [];
+		return bin().domain(domain).thresholds(x.ticks(binCount))(finite);
+	});
+	// Shared y so the two series are comparable on one axis.
+	const yMax = $derived(
+		Math.max(d3max(bars, (b) => b.length) ?? 0, d3max(compareBars, (b) => b.length) ?? 0)
+	);
+	const y = $derived(
+		scaleLinear()
+			.domain([0, yMax || 1])
+			.range([innerH, 0])
+	);
+	// Step-outline path tracing the legacy bins' tops (drawn over the modern bars).
+	const comparePath = $derived.by(() => {
+		if (compareBars.length === 0) return '';
+		let d = '';
+		for (const b of compareBars) {
+			const x0 = x(b.x0 ?? 0);
+			const x1 = x(b.x1 ?? 0);
+			const yy = y(b.length);
+			d += d === '' ? `M${x0},${yy}` : ` L${x0},${yy}`;
+			d += ` L${x1},${yy}`;
+		}
+		return d;
+	});
+
+	// Violin view: mirrored density from the same bins as the histogram. This keeps
+	// the distribution shape readable for dense sample-point metrics without
+	// inventing individual point positions.
+	function smoothCounts(counts: number[]): number[] {
+		if (counts.length <= 2) return counts;
+		return counts.map((v, i) => {
+			const a = counts[Math.max(0, i - 1)];
+			const b = counts[Math.min(counts.length - 1, i + 1)];
+			return (a + 2 * v + b) / 4;
+		});
+	}
+	const violin = $derived.by(() => {
+		if (kind !== 'violin' || bars.length === 0) return { area: '', lineTop: '', lineBottom: '' };
+		const counts = smoothCounts(bars.map((b) => b.length));
+		const maxCount = Math.max(...counts, 1);
+		const center = innerH / 2;
+		const maxHalf = Math.max(4, innerH / 2 - 6);
+		const body = bars.map((b, i) => {
+			const x0 = x(b.x0 ?? domain[0]);
+			const x1 = x(b.x1 ?? domain[1]);
+			const half = (counts[i] / maxCount) * maxHalf;
+			return { x: (x0 + x1) / 2, top: center - half, bottom: center + half };
+		});
+		const first = bars[0];
+		const last = bars[bars.length - 1];
+		const points = [
+			{ x: x(first.x0 ?? domain[0]), top: center, bottom: center },
+			...body,
+			{ x: x(last.x1 ?? domain[1]), top: center, bottom: center }
+		];
+		if (points.length === 0) return { area: '', lineTop: '', lineBottom: '' };
+		const top = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.top}`).join(' ');
+		const bottom = [...points]
+			.reverse()
+			.map((p, i) => `${i === 0 ? 'L' : 'L'}${p.x},${p.bottom}`)
+			.join(' ');
+		const lineBottom = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.bottom}`).join(' ');
+		return { area: `${top} ${bottom} Z`, lineTop: top, lineBottom };
+	});
+
+	// A bin overlaps the active range (sticky brush ⊕ hover preview)?
+	function inActive(x0: number, x1: number): boolean {
+		const r = selection.activeRange;
+		return !r || (x1 > r[0] && x0 < r[1]);
+	}
+	// The bar that holds the value the user is hovering on the MAP gets an accent.
+	function isHoveredValue(x0: number, x1: number): boolean {
+		const v = selection.hoveredValue;
+		return v != null && v >= x0 && v < x1;
+	}
+	const active = $derived(selection.activeRange);
+
+	// --- D3 brush: select, resize, and move a value range ----------------------
+	let brushEl = $state<SVGGElement>();
+	let brushBehavior = $state<BrushBehavior<unknown> | null>(null);
+	let syncingBrush = false;
+	let brushing = false;
+
+	function rangeFromBrush(selectionPx: D3BrushEvent<unknown>['selection']): [number, number] | null {
+		if (!selectionPx || !Array.isArray(selectionPx)) return null;
+		const [a, b] = selectionPx as [number, number];
+		if (Math.abs(b - a) < 4) return null;
+		return [x.invert(Math.min(a, b)), x.invert(Math.max(a, b))];
+	}
+	function binEdgesAt(px: number): [number, number] | null {
+		const v = x.invert(px);
+		const b = bars.find((d) => v >= (d.x0 ?? 0) && v <= (d.x1 ?? 0));
+		return b ? [b.x0 ?? 0, b.x1 ?? 0] : null;
+	}
+	function localBrushX(e: MouseEvent): number {
+		const rect = (e.currentTarget as SVGGElement).getBoundingClientRect();
+		return Math.max(0, Math.min(innerW, e.clientX - rect.left));
+	}
+	function onBrushHover(e: MouseEvent) {
+		if (e.buttons !== 0 || selection.brushedRange !== null) return;
+		selection.setHoverRange(binEdgesAt(localBrushX(e)));
+	}
+	function onBrushLeave(e: MouseEvent) {
+		if (e.buttons === 0 && selection.brushedRange === null) selection.setHoverRange(null);
+	}
+	function onBrush(event: D3BrushEvent<unknown>) {
+		if (syncingBrush) return;
+		selection.setBrush(rangeFromBrush(event.selection));
+		selection.setHoverRange(null);
+	}
+	function onBrushEnd(event: D3BrushEvent<unknown>) {
+		if (syncingBrush) return;
+		selection.setBrush(rangeFromBrush(event.selection));
+		selection.setHoverRange(null);
+		brushing = false;
+	}
+	$effect(() => {
+		if (!brushEl || innerW <= 0 || innerH <= 0) return;
+		const behavior = brushX<unknown>()
+			.extent([
+				[0.5, brushTop],
+				[Math.max(0.5, innerW - 0.5), brushBottom]
+			])
+			.on('start', () => {
+				brushing = true;
+			})
+			.on('brush', onBrush)
+			.on('end', onBrushEnd);
+		brushBehavior = behavior;
+		const g = select<SVGGElement, unknown>(brushEl);
+		g.call(behavior);
+		g.selectAll<SVGRectElement, unknown>('.selection')
+			.attr('rx', 3)
+			.attr('ry', 3);
+		g.selectAll<SVGRectElement, unknown>('.handle')
+			.attr('y', brushTop)
+			.attr('height', brushHeight)
+			.attr('width', 18);
+		return () => {
+			g.on('.brush', null);
+			brushBehavior = null;
+		};
+	});
+	$effect(() => {
+		if (!brushEl || !brushBehavior) return;
+		if (brushing) return;
+		const r = selection.brushedRange;
+		const px: [number, number] | null = r
+			? [Math.max(0, Math.min(innerW, x(r[0]))), Math.max(0, Math.min(innerW, x(r[1])))]
+			: null;
+		syncingBrush = true;
+		select<SVGGElement, unknown>(brushEl).call(brushBehavior.move, px);
+		queueMicrotask(() => {
+			syncingBrush = false;
+		});
+	});
+
+	function clearBrush() {
+		selection.setBrush(null);
+		selection.setHoverRange(null);
+		if (brushEl && brushBehavior) {
+			syncingBrush = true;
+			select<SVGGElement, unknown>(brushEl).call(brushBehavior.move, null);
+			queueMicrotask(() => {
+				syncingBrush = false;
+			});
+		}
+	}
+
+	function compact(n: number): string {
+		const abs = Math.abs(n);
+		if (abs >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+		if (abs >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
+		return Math.round(n).toLocaleString();
+	}
+
+	const brush = $derived(selection.brushedRange);
+	const activeLabel = $derived.by(() => {
+		const r = selection.activeRange;
+		if (!r || innerW <= 0) return null;
+		const lo = Math.max(domain[0], Math.min(r[0], r[1]));
+		const hi = Math.min(domain[1], Math.max(r[0], r[1]));
+		const x0 = Math.max(0, Math.min(innerW, x(lo)));
+		const x1 = Math.max(0, Math.min(innerW, x(hi)));
+		const label = `${compact(lo)} – ${compact(hi)}`;
+		const labelWidth = Math.min(innerW, Math.max(54, label.length * 5.5 + 12));
+		const mid = (x0 + x1) / 2;
+		const labelX = Math.max(0, Math.min(innerW - labelWidth, mid - labelWidth / 2));
+		return { label, labelX, labelWidth };
+	});
+</script>
+
+<div class="w-full" bind:clientWidth={width}>
+	{#if bars.length === 0}
+		<p class="text-muted-foreground py-6 text-center text-xs">No distribution to show.</p>
+	{:else}
+		<svg {width} {height} role="img" aria-label="Value distribution" class="block">
+			<g transform={`translate(${MARGIN.left},${MARGIN.top})`}>
+				{#if kind === 'violin'}
+					<line x1={0} y1={innerH / 2} x2={innerW} y2={innerH / 2} stroke="#94a3b8" opacity="0.18" />
+					<path d={violin.area} fill="#2563eb" opacity="0.36" />
+					<path d={violin.lineTop} fill="none" stroke="#60a5fa" stroke-width="1.6" />
+					<path d={violin.lineBottom} fill="none" stroke="#60a5fa" stroke-width="1.6" />
+				{:else}
+					{#each bars as b, i (i)}
+						{@const bx = x(b.x0 ?? 0)}
+						{@const bw = Math.max(0.5, x(b.x1 ?? 0) - x(b.x0 ?? 0) - 1)}
+						{@const by = y(b.length)}
+						<rect
+							x={bx}
+							y={by}
+							width={bw}
+							height={Math.max(0, innerH - by)}
+							fill={colorForValue(scale, ((b.x0 ?? 0) + (b.x1 ?? 0)) / 2)}
+							opacity={inActive(b.x0 ?? 0, b.x1 ?? 0) ? 1 : 0.22}
+							stroke={isHoveredValue(b.x0 ?? 0, b.x1 ?? 0) ? '#0f172a' : 'none'}
+							stroke-width="1.5"
+						/>
+					{/each}
+					<!-- Legacy-v0 twin distribution, as a step outline over the bars. -->
+					{#if comparePath}
+						<path d={comparePath} fill="none" stroke="#dc2626" stroke-width="1.5" opacity="0.9" />
+					{/if}
+				{/if}
+
+				<!-- Hover preview band (the sticky selection itself is rendered by d3-brush
+					 with move/resize handles). -->
+				{#if active && !brush}
+					{@const lo = Math.max(domain[0], active[0])}
+					{@const hi = Math.min(domain[1], active[1])}
+					{@const bx0 = Math.round(x(lo)) + 0.5}
+					{@const bx1 = Math.round(x(hi)) + 0.5}
+					{@const bw = Math.max(1, bx1 - bx0)}
+					<rect
+						x={bx0}
+						y={brushTop}
+						width={bw}
+						height={brushHeight}
+						fill="rgba(15,23,42,0.14)"
+						stroke="rgba(15,23,42,0.55)"
+						stroke-width="1.5"
+						stroke-dasharray="3 2"
+						vector-effect="non-scaling-stroke"
+					/>
+				{/if}
+
+				<g
+					bind:this={brushEl}
+					class="results-brush"
+					role="group"
+					aria-label="Selected value range"
+					onmousemove={onBrushHover}
+					onmouseleave={onBrushLeave}
+				></g>
+
+				{#if activeLabel}
+					<g class="pointer-events-none" transform={`translate(${activeLabel.labelX}, -13)`}>
+						<rect
+							width={activeLabel.labelWidth}
+							height="14"
+							rx="3"
+							fill="rgba(15, 23, 42, 0.54)"
+							stroke="rgba(148, 163, 184, 0.2)"
+						/>
+						<text
+							x={activeLabel.labelWidth / 2}
+							y="10"
+							text-anchor="middle"
+							class="fill-white text-[9px] tabular-nums"
+							opacity="0.9"
+						>
+							{activeLabel.label}
+						</text>
+					</g>
+				{/if}
+
+				<!-- Baseline -->
+				<line x1={0} y1={innerH} x2={innerW} y2={innerH} stroke="currentColor" opacity="0.15" />
+			</g>
+			<!-- Min / max bounds -->
+			<text x={MARGIN.left} y={height - 6} class="fill-muted-foreground text-[10px] tabular-nums">
+				{compact(domain[0])}
+			</text>
+			<text
+				x={width - MARGIN.right}
+				y={height - 6}
+				text-anchor="end"
+				class="fill-muted-foreground text-[10px] tabular-nums"
+			>
+				{compact(domain[1])}
+			</text>
+		</svg>
+
+		<div class="text-muted-foreground flex h-4 items-center justify-between text-[10px]">
+			{#if brush}
+				<span></span>
+				<button class="hover:text-foreground ml-auto underline" onclick={clearBrush}>
+					Clear
+				</button>
+			{:else}
+				<span>Drag to filter the map · hover a bar to preview</span>
+			{/if}
+		</div>
+	{/if}
+</div>
+
+<style>
+	:global(.results-brush .overlay) {
+		cursor: crosshair;
+		fill: transparent;
+		pointer-events: all;
+		touch-action: none;
+	}
+
+	:global(.results-brush .selection) {
+		fill: rgba(37, 99, 235, 0.16);
+		stroke: rgba(96, 165, 250, 0.9);
+		stroke-width: 1.5px;
+		vector-effect: non-scaling-stroke;
+	}
+
+	:global(.results-brush .handle) {
+		fill: transparent;
+		stroke: none;
+	}
+
+	:global(.results-brush .handle--w),
+	:global(.results-brush .handle--e) {
+		cursor: ew-resize;
+	}
+</style>
