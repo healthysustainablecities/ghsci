@@ -30,7 +30,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from ghsci.indicators.decorator import indicator
+from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.idl import (
     IndicatorContext,
     IndicatorResultInput,
@@ -97,24 +97,12 @@ _FAMILY_5: tuple[tuple[str, str, str, str], ...] = (
 )
 
 
-def _make(slug: str, name: str, upstream_slug: str, value_unit: str) -> Any:
-    """Bind a city-grain aggregator at module scope BEFORE
-    decoration so spec.implementation_ref resolves to an importable
-    callable (per the M10.4c round-1 codex finding)."""
-
-    def _kernel(
-        ctx: IndicatorContext,
-        inputs: dict[str, Any],
-        params: Any,
-    ) -> Iterable[IndicatorResultRow]:
-        return _city_weighted_mean_kernel(ctx, inputs, params)
-
-    _kernel.__module__ = __name__
-    _kernel.__name__ = slug
-    _kernel.__qualname__ = slug
-    globals()[slug] = _kernel
-
-    return indicator(
+def _build(row: tuple[str, str, str, str]) -> tuple[dict[str, Any], KernelBody]:
+    """The ``indicator(...)`` kwargs + shared kernel body for one Family-5 entry.
+    The per-slug importable-attribute install (so spec.implementation_ref
+    resolves to an importable callable) is handled by ``register_from_table``."""
+    slug, name, upstream_slug, value_unit = row
+    kwargs = dict(
         slug=slug,
         name=name,
         description=(
@@ -147,9 +135,10 @@ def _make(slug: str, name: str, upstream_slug: str, value_unit: str) -> Any:
                 grouped_by="region",
             ),
         },
-    )(_kernel)
+    )
+    return kwargs, _city_weighted_mean_kernel
 
 
-_REGISTERED = tuple(_make(*entry) for entry in _FAMILY_5)
+_REGISTERED = register_from_table(_FAMILY_5, _build, module=__name__)
 
 __all__ = ["_REGISTERED"]

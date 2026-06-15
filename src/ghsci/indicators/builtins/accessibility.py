@@ -82,7 +82,7 @@ from ghsci.indicators.builtins._accessibility_core import (
     _snap_points_to_nodes,
     _SPEndpoints,
 )
-from ghsci.indicators.decorator import indicator
+from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.idl import (
     FeatureInput,
     IndicatorContext,
@@ -327,25 +327,20 @@ def _null_row(sp_id: Any, *, reason: str) -> IndicatorResultRow:
     )
 
 
-def _make_distance_producer(dest: _DestSpec) -> Any:
-    """Build one decorator-wrapped distance-producer kernel. The kernel is bound
-    at module scope (under its slug) BEFORE decoration so the
-    ``implementation_ref`` resolves to a real importable attribute (same pattern
-    as ``access_scores._make``)."""
+def _build_distance(dest: _DestSpec) -> tuple[dict[str, Any], KernelBody]:
+    """The ``indicator(...)`` kwargs + the per-destination kernel body for one
+    distance producer. The body closes over ``dest`` (each row routes to a
+    different destination category); the per-slug importable-attribute install
+    is handled by ``register_from_table``."""
 
-    def _kernel(
+    def body(
         ctx: IndicatorContext,
         inputs: dict[str, Any],
-        params: DistanceProducerParams,
+        params: Any,
     ) -> Iterable[IndicatorResultRow]:
         return _distance_kernel(inputs, params, dest)
 
-    _kernel.__module__ = __name__
-    _kernel.__name__ = dest.producer_slug
-    _kernel.__qualname__ = dest.producer_slug
-    globals()[dest.producer_slug] = _kernel
-
-    return indicator(
+    kwargs = dict(
         slug=dest.producer_slug,
         name=dest.name,
         description=(
@@ -371,7 +366,8 @@ def _make_distance_producer(dest: _DestSpec) -> Any:
             ),
         },
         parameters=DistanceProducerParams,
-    )(_kernel)
+    )
+    return kwargs, body
 
 
 # ---------------------------------------------------------------------
@@ -673,23 +669,23 @@ def _density_kernel(
         )
 
 
-def _make_density_producer(slug: str, name: str, attribute_kind: str, unit: str) -> Any:
-    """Build one decorator-wrapped density-producer kernel (same module-scope
-    binding discipline as the distance producers)."""
+def _build_density(
+    row: tuple[str, str, str, str],
+) -> tuple[dict[str, Any], KernelBody]:
+    """The ``indicator(...)`` kwargs + the per-producer kernel body for one
+    density producer. The body closes over ``attribute_kind`` (population vs
+    intersection — both computed in one memoized pass); the per-slug
+    importable-attribute install is handled by ``register_from_table``."""
+    slug, name, attribute_kind, unit = row
 
-    def _kernel(
+    def body(
         ctx: IndicatorContext,
         inputs: dict[str, Any],
-        params: DensityProducerParams,
+        params: Any,
     ) -> Iterable[IndicatorResultRow]:
         return _density_kernel(inputs, params, attribute_kind)
 
-    _kernel.__module__ = __name__
-    _kernel.__name__ = slug
-    _kernel.__qualname__ = slug
-    globals()[slug] = _kernel
-
-    return indicator(
+    kwargs = dict(
         slug=slug,
         name=name,
         description=(
@@ -717,14 +713,15 @@ def _make_density_producer(slug: str, name: str, attribute_kind: str, unit: str)
             ),
         },
         parameters=DensityProducerParams,
-    )(_kernel)
+    )
+    return kwargs, body
 
 
 # Materialize every producer at import. The decorator registers each into
 # ``indicator_registry``.
 _REGISTERED = (
-    *(_make_distance_producer(dest) for dest in DESTINATION_CATEGORIES),
-    *(_make_density_producer(*entry) for entry in _DENSITY_PRODUCERS),
+    *register_from_table(DESTINATION_CATEGORIES, _build_distance, module=__name__),
+    *register_from_table(_DENSITY_PRODUCERS, _build_density, module=__name__),
 )
 
 
