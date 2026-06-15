@@ -18,11 +18,13 @@ from uuid import uuid4
 import duckdb
 
 from ghsci.storage.duckdb._shared import aware as _aware
+from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import (
     CycleDetectedError,
     NotFoundError,
     PreconditionFailedError,
     ScenarioImmutabilityError,
+    scenario_name_conflict,
 )
 from ghsci.storage.ids import (
     ConfigSnapshotId,
@@ -95,42 +97,58 @@ class DuckdbScenarioRepository:
         config_snapshot_id: ConfigSnapshotId,
         created_by: str | None = None,
     ) -> ScenarioId:
-        if parent_scenario_id is not None:
-            parent_row = self._con.execute(
-                "SELECT 1 FROM catalog.scenario WHERE id = ?",
-                [str(parent_scenario_id)],
-            ).fetchone()
-            if parent_row is None:
-                raise NotFoundError(str(parent_scenario_id))
-            chain = self.resolve_ancestor_chain(parent_scenario_id)
-            if len(chain) + 1 > SCENARIO_CHAIN_MAX_DEPTH:
-                raise PreconditionFailedError(
-                    f"scenario chain depth would exceed "
-                    f"SCENARIO_CHAIN_MAX_DEPTH={SCENARIO_CHAIN_MAX_DEPTH}",
-                    context={
-                        "parent_scenario_id": str(parent_scenario_id),
-                        "chain_len": len(chain),
-                    },
-                )
+        # All checks + the insert run inside one ``atomic()`` block so the
+        # name-uniqueness / parent / depth read-checks and the insert are a
+        # single critical section (no check-then-insert race across concurrent
+        # creates) under the process-wide serialization lock.
+        with atomic(self._con):
+            if parent_scenario_id is not None:
+                parent_row = self._con.execute(
+                    "SELECT 1 FROM catalog.scenario WHERE id = ?",
+                    [str(parent_scenario_id)],
+                ).fetchone()
+                if parent_row is None:
+                    raise NotFoundError(str(parent_scenario_id))
+                chain = self.resolve_ancestor_chain(parent_scenario_id)
+                if len(chain) + 1 > SCENARIO_CHAIN_MAX_DEPTH:
+                    raise PreconditionFailedError(
+                        f"scenario chain depth would exceed "
+                        f"SCENARIO_CHAIN_MAX_DEPTH={SCENARIO_CHAIN_MAX_DEPTH}",
+                        context={
+                            "parent_scenario_id": str(parent_scenario_id),
+                            "chain_len": len(chain),
+                        },
+                    )
 
-        scenario_id = ScenarioId(uuid4())
-        now = datetime.now(UTC)
-        self._con.execute(
-            "INSERT INTO catalog.scenario "
-            "(id, project_id, name, description, parent_scenario_id, "
-            " config_snapshot_id, created_by, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            [
-                str(scenario_id),
-                str(project_id),
-                name,
-                description,
-                str(parent_scenario_id) if parent_scenario_id is not None else None,
-                str(config_snapshot_id),
-                created_by,
-                now,
-            ],
-        )
+            # Front-load the ``ux_scenario_project_name`` UNIQUE so a
+            # duplicate name is a typed 409 rather than a raw ConstraintException
+            # 500 (mirrors ``codename_conflict``; parity with the memory adapter).
+            name_clash = self._con.execute(
+                "SELECT 1 FROM catalog.scenario "
+                "WHERE project_id = ? AND name = ? LIMIT 1",
+                [str(project_id), name],
+            ).fetchone()
+            if name_clash is not None:
+                raise scenario_name_conflict(str(project_id), name)
+
+            scenario_id = ScenarioId(uuid4())
+            now = datetime.now(UTC)
+            self._con.execute(
+                "INSERT INTO catalog.scenario "
+                "(id, project_id, name, description, parent_scenario_id, "
+                " config_snapshot_id, created_by, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    str(scenario_id),
+                    str(project_id),
+                    name,
+                    description,
+                    str(parent_scenario_id) if parent_scenario_id is not None else None,
+                    str(config_snapshot_id),
+                    created_by,
+                    now,
+                ],
+            )
         return scenario_id
 
     def get_scenario(self, scenario_id: ScenarioId) -> Scenario:
