@@ -961,10 +961,6 @@ def test_family_3_composites_scheduled_when_osm_chain_wired(
         "sp_daily_living_score",
         "sp_walkability_index",
         "local_walkability",
-        # Legacy variants ship alongside the modern slugs.
-        "sp_daily_living_score__legacy",
-        "sp_walkability_index__legacy",
-        "local_walkability__legacy",
     }
     missing = expected_family_3 - scheduled
     assert not missing, f"Family 3 composites missing from planner: {missing}"

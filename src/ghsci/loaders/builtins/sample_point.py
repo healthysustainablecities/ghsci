@@ -92,6 +92,20 @@ class SamplePointLoaderParams(BaseModel):
 
     region_record_ref: str = "project_region"
 
+    analysis_region_record_ref: str | None = None
+    """``source_record_ref`` of the **unbuffered analysis region** to clip origins
+    to (the resolver sets it to ``project_region``). When set, only sample points
+    whose geometry falls inside this polygon are emitted — legacy v0
+    ``urban_sample_points`` (``ST_Intersects(point, urban_study_region)``).
+
+    This is the correct edge-effect clip: the network / destinations / density
+    cells span the buffered acquisition region (so a border origin routes fairly
+    into the buffer), but the *origins* must lie in the analysis region or buffer
+    points pollute the reported grid/city indicators. Do NOT confuse with
+    ``clip_to_grid_cells`` — grid cells span the buffered region, so that knob does
+    NOT restrict origins to the analysis region. ``None`` = no analysis-region clip
+    (test/no-buffer paths)."""
+
     origin_model: Literal["street_sample_points", "grid"] = "street_sample_points"
     """Where origin points come from (set by the resolver from
     ``street_network.origin_model``). ``street_sample_points`` (default)
@@ -220,7 +234,12 @@ class SamplePointLoader:
             reprojected = self._reproject_cells(
                 grid_cells, params.grid_crs, network_crs
             )
-            return self._emit_grid_origins(ctx, feature_type_id, reprojected)
+            grid_region_prepared = self._analysis_region_prepared(
+                upstreams, params.analysis_region_record_ref, network_crs
+            )
+            return self._emit_grid_origins(
+                ctx, feature_type_id, reprojected, grid_region_prepared
+            )
 
         # ``street_sample_points`` walks every edge, so it needs the full graph.
         # Codex slice-10.1 review #1 (HIGH) + round-2 #1 (HIGH): the network is
@@ -233,6 +252,13 @@ class SamplePointLoader:
         graph = self._load_network_graph(upstreams["network"])
         network_crs = _net_crs(graph)
         reprojected = self._reproject_cells(grid_cells, params.grid_crs, network_crs)
+
+        # Analysis-region origin clip (legacy ``urban_sample_points``): the network
+        # spans the buffered acquisition region, so origins must be clipped to the
+        # unbuffered analysis region or buffer points pollute reported indicators.
+        analysis_region_prepared = self._analysis_region_prepared(
+            upstreams, params.analysis_region_record_ref, network_crs
+        )
 
         cell_polygons = [(cell_id, polygon) for cell_id, _ref, polygon in reprojected]
         # Build an STRtree over the reprojected cell polygons for
@@ -295,6 +321,15 @@ class SamplePointLoader:
                 # feature_id), breaking scenario replay across a flag change.
                 current_index = point_index
                 point_index += 1
+                # Clip origins to the unbuffered analysis region (legacy
+                # ``urban_sample_points``). After the index increment so a
+                # clipped point still advances the deterministic id counter
+                # (same rationale as the clip/dedup decisions below).
+                if (
+                    analysis_region_prepared is not None
+                    and not analysis_region_prepared.covers(sub_point)
+                ):
+                    continue
                 if params.dedup_coincident:
                     coord_key = (round(sub_point.x, 3), round(sub_point.y, 3))
                     if coord_key in seen_coords:
@@ -376,6 +411,7 @@ class SamplePointLoader:
         ctx: LoaderContext,
         feature_type_id: FeatureTypeId,
         reprojected_cells: list[tuple[Any, str, BaseGeometry]],
+        analysis_region_prepared: Any | None = None,
     ) -> CuratedWriteBatch:
         """``origin_model="grid"``: emit one origin per grid cell at its
         centroid (in the network's metric CRS, like every other sample
@@ -394,6 +430,13 @@ class SamplePointLoader:
             if polygon.is_empty:
                 continue
             centroid = polygon.centroid
+            # Clip origins to the unbuffered analysis region (legacy parity):
+            # a buffer-only cell's centroid falls outside it.
+            if (
+                analysis_region_prepared is not None
+                and not analysis_region_prepared.covers(centroid)
+            ):
+                continue
             source_record_ref = f"gc_{cell_ref}"
             feature_id = feature_id_for(
                 feature_type_id, ctx.source_id, source_record_ref
@@ -473,6 +516,38 @@ class SamplePointLoader:
                 continue
             polygon = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
             yield feat.id, feat.source_record_ref, polygon
+
+    def _load_region_polygon(
+        self, region_result: LoaderRunResult, record_ref: str
+    ) -> BaseGeometry | None:
+        """Polygon (canonical EPSG:4326) of the upstream region feature whose
+        ``source_record_ref == record_ref`` (e.g. ``project_region``), or ``None``
+        when absent. Used to clip origins to the unbuffered analysis region."""
+        for feat in region_result.applied.get("features", []):
+            if feat.type_slug == "region" and feat.source_record_ref == record_ref:
+                return shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
+        return None
+
+    def _analysis_region_prepared(
+        self,
+        upstreams: dict[str, Any],
+        record_ref: str | None,
+        network_crs: str,
+    ) -> Any | None:
+        """Prepared analysis-region polygon (in ``network_crs``) for fast
+        ``covers()`` origin clipping, or ``None`` when no clip is configured /
+        the region feature is absent. The region polygon is canonical EPSG:4326;
+        reproject into the network's metric CRS where sample points live."""
+        if record_ref is None:
+            return None
+        region_polygon_4326 = self._load_region_polygon(upstreams["region"], record_ref)
+        if region_polygon_4326 is None:
+            return None
+        from shapely.prepared import prep
+
+        return prep(
+            _reproject_to(region_polygon_4326, src_crs="EPSG:4326", dst_crs=network_crs)
+        )
 
     def _edge_geometry(
         self, graph: Any, u: Any, v: Any, edge_data: dict[str, Any]

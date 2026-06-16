@@ -815,6 +815,151 @@ def test_sample_point_ids_stable_across_clip_toggle(
 
 
 # ---------------------------------------------------------------------
+# Analysis-region origin clip (legacy ``urban_sample_points``): origins are
+# restricted to the unbuffered analysis region even though the network spans
+# the buffered acquisition region. Buffer origins must NOT be emitted.
+# ---------------------------------------------------------------------
+
+
+def _make_region_upstream_box(box: Any, ref: str = "project_region") -> LoaderRunResult:
+    from ghsci.loaders.decorator import LoaderSpec
+    from ghsci.storage.interfaces.feature import FeatureRow
+
+    feat = FeatureRow(
+        id=uuid4(),
+        feature_type_id=FeatureTypeId(uuid4()),
+        type_slug="region",
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        geometry_wkb_hex=shapely.wkb.dumps(box).hex().upper(),
+        name=None,
+        source_record_ref=ref,
+        attributes_json={},
+        valid_from=datetime.now(UTC),
+        valid_to=None,
+        is_current=True,
+        created_at=datetime.now(UTC),
+    )
+    return LoaderRunResult(
+        loader_cls=type("FakeRegion", (), {}),
+        spec=LoaderSpec(
+            provider="derived",
+            integration_role="region",
+            transformation_steps=["derive"],
+            standardized_contract="vector_v1",
+        ),
+        ingestion_run_id=feat.ingestion_run_id,
+        batch=CuratedWriteBatch(),
+        applied={"features": [feat]},
+    )
+
+
+@pytest.mark.unit
+def test_derive_clips_origins_to_analysis_region(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 1000 m network edge spans the buffered extent, but the unbuffered
+    analysis region only covers x∈[-10, 500]. With
+    ``analysis_region_record_ref="project_region"`` only the origins inside the
+    analysis region are emitted (legacy ``urban_sample_points``); without it,
+    every origin along the buffered network is kept.
+
+    CRS is EPSG:4326 throughout so the region reproject is an identity no-op and
+    the clip geometry is directly comparable to the (metric-numbered) points."""
+    g = nx.MultiDiGraph()
+    g.graph["crs"] = "EPSG:4326"
+    g.add_node(1, x=0, y=0)
+    g.add_node(2, x=1000, y=0)  # edge runs from x=0 to x=1000
+    g.add_edge(1, 2, key=0)
+    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: g)
+
+    # Unbuffered analysis region: x∈[-10, 500] only (the rest is "buffer").
+    region_upstream = _make_region_upstream_box(sg.box(-10, -50, 500, 50))
+    # Grid spans the full buffered extent so every point has a container.
+    grid_upstream = _make_grid_upstream(num_cells=4)  # covers [0,1000]×[0,1000]
+    network_upstream = _make_network_upstream(g, tmp_path)
+
+    def _ctx(analysis_ref: str | None) -> LoaderContext:
+        return LoaderContext(
+            project_id=ProjectId(uuid4()),
+            source_id=DataSourceId(uuid4()),
+            ingestion_run_id=IngestionRunId(uuid4()),
+            config_snapshot_id=ConfigSnapshotId(uuid4()),
+            scenario_id=None,
+            raw_dir=tmp_path / "raw",
+            standardized_dir=tmp_path / "std",
+            work_dir=tmp_path / "work",
+            params=SamplePointLoaderParams(
+                feature_type_id=str(uuid4()),
+                interval_m=30.0,
+                grid_crs="EPSG:4326",
+                analysis_region_record_ref=analysis_ref,
+            ).model_dump(),
+            started_at=datetime.now(UTC),
+        )
+
+    upstreams = {
+        "region": region_upstream,
+        "network": network_upstream,
+        "raster_grid": grid_upstream,
+    }
+
+    # No clip: every origin along the 1000 m edge (0,30,…,990 = 34).
+    no_clip = SamplePointLoader().derive(_ctx(None), upstreams)
+    assert len(no_clip.features) == 34
+
+    # Clipped: only x ≤ 500 (0,30,…,480 = 17). No buffer origin survives.
+    clipped = SamplePointLoader().derive(_ctx("project_region"), upstreams)
+    xs = [
+        shapely.wkb.loads(bytes.fromhex(f.geometry_wkb_hex)).x for f in clipped.features
+    ]
+    assert len(clipped.features) == 17
+    assert max(xs) == pytest.approx(480.0)
+    assert all(x <= 500 for x in xs)
+
+
+@pytest.mark.unit
+def test_derive_analysis_clip_absent_region_keeps_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If ``analysis_region_record_ref`` names a region that isn't present, the
+    clip is skipped (no silent total drop) — every origin is kept."""
+    g = nx.MultiDiGraph()
+    g.graph["crs"] = "EPSG:4326"
+    g.add_node(1, x=0, y=0)
+    g.add_node(2, x=1000, y=0)
+    g.add_edge(1, 2, key=0)
+    monkeypatch.setattr(SamplePointLoader, "_load_network_graph", lambda self, _: g)
+
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()),
+            interval_m=30.0,
+            grid_crs="EPSG:4326",
+            analysis_region_record_ref="does_not_exist",
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    batch = SamplePointLoader().derive(
+        ctx,
+        {
+            "region": _make_region_upstream_box(sg.box(-10, -50, 500, 50)),
+            "network": _make_network_upstream(g, tmp_path),
+            "raster_grid": _make_grid_upstream(num_cells=4),
+        },
+    )
+    assert len(batch.features) == 34
+
+
+# ---------------------------------------------------------------------
 # Two-node interpolation inputs: endpoint offsets + junction dedup
 # (legacy v0 parity).
 # ---------------------------------------------------------------------

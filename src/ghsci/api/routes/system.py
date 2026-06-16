@@ -1,0 +1,79 @@
+"""``/api/v1/system`` endpoints — storage overview + system-wide cleanup.
+
+Settings → Maintenance back-end. Routes stay thin: they resolve the backend +
+(optional) deployment off ``app.state`` and delegate to ``maintenance_service``.
+
+Every mutation refuses with **409** (``ProjectInUseError`` → ``project_in_use_handler``)
+while *any* run is in flight — clearing the shared download cache or scratch out from
+under a running apply, or factory-resetting mid-run, would corrupt state. The guard is
+``RunRepository.find_any_in_flight``; ``factory_reset`` re-checks it inside the backend
+for defence-in-depth.
+
+Per-project "reset data" is **not** here — it lives next to ``delete_project`` in
+``routes/projects.py`` (it is project-scoped, ``POST /projects/{id}/reset``).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Request, Response, status
+
+from ghsci.api import maintenance_service
+from ghsci.api.maintenance_service import StorageUsage
+from ghsci.storage.interfaces.project_config import ProjectInUseError
+
+router = APIRouter(prefix="/api/v1/system", tags=["system"])
+
+
+def _deployment(request: Request) -> Any:
+    # MemoryBackend / test apps have no deployment — the service treats None as
+    # "no filesystem roots" (zero usage / no-op clears).
+    return getattr(request.app.state, "deployment", None)
+
+
+def _guard_no_runs_in_flight(backend: Any) -> None:
+    """Raise ``ProjectInUseError`` (→ 409) if any run is in flight, so a
+    system-wide cleanup never runs concurrently with an apply/indicator run."""
+    inflight = backend.run.find_any_in_flight()
+    if inflight is not None:
+        raise ProjectInUseError(str(inflight.project_id))
+
+
+@router.get("/storage", status_code=status.HTTP_200_OK)
+def get_storage_usage(request: Request) -> StorageUsage:
+    """Disk footprint per category (downloads, artifacts, project DBs, global
+    DB, scratch, uploads). Read-only; powers the Maintenance overview."""
+    return maintenance_service.storage_usage(_deployment(request))
+
+
+@router.delete("/cache", status_code=status.HTTP_204_NO_CONTENT)
+def clear_download_cache(request: Request) -> Response:
+    """Clear the cross-project Tier-1 download cache (OSM extracts, population
+    rasters, GTFS, geocoding). Forces a fresh re-download on the next apply.
+    ``204`` on success, ``409`` if any run is in flight. Irreversible."""
+    backend = request.app.state.backend
+    _guard_no_runs_in_flight(backend)
+    maintenance_service.clear_downloads(_deployment(request))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete("/scratch", status_code=status.HTTP_204_NO_CONTENT)
+def clear_scratch(request: Request) -> Response:
+    """Clear temporary/scratch files (orphaned run staging + worker logs). No
+    canonical data lost. ``204`` on success, ``409`` if any run is in flight."""
+    backend = request.app.state.backend
+    _guard_no_runs_in_flight(backend)
+    maintenance_service.clear_scratch(_deployment(request))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/reset", status_code=status.HTTP_204_NO_CONTENT)
+def factory_reset(request: Request) -> Response:
+    """**Factory reset** — delete ALL projects, databases, caches and downloads,
+    returning the system to first-run state. ``204`` on success, ``409`` if any
+    run is in flight. Irreversible; the web UI gates this behind type-to-confirm."""
+    backend = request.app.state.backend
+    _guard_no_runs_in_flight(backend)
+    maintenance_service.factory_reset(backend, _deployment(request))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

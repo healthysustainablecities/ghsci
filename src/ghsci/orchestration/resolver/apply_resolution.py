@@ -340,6 +340,10 @@ def _shape_osm_chain(
         "feature_type_id": str(ft["sample_point"]),
         "grid_crs": "EPSG:4326",  # RasterGridLoader stores cells in 4326
         "region_record_ref": acquisition_region_record_ref,
+        # Clip ORIGINS to the unbuffered analysis region (legacy urban_sample_points):
+        # the network/destinations/density cells span the buffered acquisition region,
+        # but origins outside the analysis region would pollute reported indicators.
+        "analysis_region_record_ref": REGION_SOURCE_RECORD_REF,
         # Origin model is Layer-B intent on street_network, not sample_points.
         "origin_model": project_config.street_network.origin_model,
     }

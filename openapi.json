@@ -166,6 +166,43 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/reset": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Reset Project",
+        "description": "Reset a project's DATA but KEEP its config \u2014 wipes features/observations/\nindicator results + derived artifacts and the project's runs/tasks, leaving\nthe project identity, draft, and config snapshots so a re-apply rebuilds it\nfrom scratch. The data-only counterpart to ``DELETE /{id}``.\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a run is\nin flight. The backend orchestrates the cross-tier + filesystem wipe.",
+        "operationId": "reset_project_api_v1_projects__project_id__reset_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/apply": {
       "post": {
         "tags": [
@@ -593,7 +630,7 @@
           "runs"
         ],
         "summary": "Stream Events",
-        "description": "SSE event stream per ``12_ORCHESTRATION.md`` \"SSE event stream\".\n\nBehavior:\n- Snapshot the current run + task state immediately so a late\n  subscriber learns the latest status without waiting for the\n  next transition.\n- Subscribe to the in-process event bus and forward each event\n  verbatim until the run reaches a terminal status (then close\n  the stream cleanly).\n- Emit ``: heartbeat`` SSE comments when idle so the connection\n  stays alive across reverse proxies.\n\nReceiver-must-be-idempotent: ``subscribe()`` is called *before*\nthe snapshot read, so an event that fires between the two will\nbe both reflected in the snapshot AND replayed from the queue.\nEach task_status event carries the full row, so a duplicate\nupdate is a no-op for any reasonable consumer (UI rerender,\nlog line, etc.).\n\nClient-disconnect detection lags by up to ``_HEARTBEAT_S`` (one\nheartbeat-tick) because the queue read blocks in a thread\npool. Acceptable: the queue + subscriber dict are freed within\nthat window via the ``finally`` arm.\n\nSingle-process v1: the bus is in-memory. Multi-worker uvicorn\n(or v2 multi-process) would need Redis pub/sub or DB\nLISTEN/NOTIFY. Documented in ``orchestration/events.py``.",
+        "description": "SSE event stream per ``12_ORCHESTRATION.md`` \"SSE event stream\".\n\nBehavior:\n- Snapshot the current run + task state immediately so a late\n  subscriber learns the latest status without waiting for the\n  next transition.\n- Subscribe to the in-process event bus and forward each event\n  verbatim until the run reaches a terminal status (then close\n  the stream cleanly).\n- ``sse-starlette`` sends keep-alive ``: ping`` comments every\n  ``_HEARTBEAT_S`` seconds (``ping=``) so the connection stays alive\n  across reverse proxies, and cancels this generator on client\n  disconnect \u2014 the ``finally`` arm frees the subscriber queue.\n\nReceiver-must-be-idempotent: ``subscribe()`` is called *before*\nthe snapshot read, so an event that fires between the two will\nbe both reflected in the snapshot AND replayed from the queue.\nEach task_status event carries the full row, so a duplicate\nupdate is a no-op for any reasonable consumer (UI rerender,\nlog line, etc.).\n\nSingle-process v1: the bus is in-memory. Multi-worker uvicorn\n(or v2 multi-process) would need Redis pub/sub or DB\nLISTEN/NOTIFY. Documented in ``orchestration/events.py``.",
         "operationId": "stream_events_api_v1_runs__run_id__events_get",
         "parameters": [
           {
@@ -712,6 +749,58 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PageEnvelope_RunResponse_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/runs/in-flight": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Get In Flight Run",
+        "description": "The run (of ANY kind \u2014 apply / indicator_only / report_only) currently\npending or running for this project, or ``null`` when idle. The web app calls\nthis on load / project-open to **re-attach** its cross-route run tracker to a\njob already in flight (the durable run keeps executing in its worker\nregardless of the UI \u2014 this just lets the UI find it again). Runs are\nserialized per project, so there is at most one.",
+        "operationId": "get_in_flight_run_api_v1_projects__project_id__runs_in_flight_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RunResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get In Flight Run Api V1 Projects  Project Id  Runs In Flight Get"
                 }
               }
             }
@@ -1033,7 +1122,7 @@
           "indicators"
         ],
         "summary": "List Indicators",
-        "description": "The project's indicator catalog joined with computed status.\n\n``computed`` reflects whether a current succeeded result_set exists for\nthe slug under the last successful ingest's travel mode. 409\n``pipeline_running`` while any run holds the project DB.",
+        "description": "The project's indicator catalog joined with computed status.\n\nThe catalog is the in-process indicator registry, so the list is ALWAYS\nreadable \u2014 including while an indicator run holds the project DB. ``computed``\nreflects a current succeeded result_set under the last ingest's travel mode;\nthat status is read from the (per-project) DB only when no run is in flight.\nDuring a run the DB is locked, so ``computed`` reads ``false`` and the run's\nlive task progress conveys status instead \u2014 the listing never 409s (reading\nthe catalog must not depend on the compute being idle).",
         "operationId": "list_indicators_api_v1_projects__project_id__indicators_get",
         "parameters": [
           {
@@ -1546,6 +1635,73 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/system/storage": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get Storage Usage",
+        "description": "Disk footprint per category (downloads, artifacts, project DBs, global\nDB, scratch, uploads). Read-only; powers the Maintenance overview.",
+        "operationId": "get_storage_usage_api_v1_system_storage_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageUsage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/cache": {
+      "delete": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Clear Download Cache",
+        "description": "Clear the cross-project Tier-1 download cache (OSM extracts, population\nrasters, GTFS, geocoding). Forces a fresh re-download on the next apply.\n``204`` on success, ``409`` if any run is in flight. Irreversible.",
+        "operationId": "clear_download_cache_api_v1_system_cache_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        }
+      }
+    },
+    "/api/v1/system/scratch": {
+      "delete": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Clear Scratch",
+        "description": "Clear temporary/scratch files (orphaned run staging + worker logs). No\ncanonical data lost. ``204`` on success, ``409`` if any run is in flight.",
+        "operationId": "clear_scratch_api_v1_system_scratch_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        }
+      }
+    },
+    "/api/v1/system/reset": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Factory Reset",
+        "description": "**Factory reset** \u2014 delete ALL projects, databases, caches and downloads,\nreturning the system to first-run state. ``204`` on success, ``409`` if any\nrun is in flight. Irreversible; the web UI gates this behind type-to-confirm.",
+        "operationId": "factory_reset_api_v1_system_reset_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           }
         }
       }
@@ -2424,6 +2580,11 @@
             "title": "Pipeline Running",
             "default": false
           },
+          "compute_running": {
+            "type": "boolean",
+            "title": "Compute Running",
+            "default": false
+          },
           "data_state": {
             "type": "string",
             "enum": [
@@ -3050,6 +3211,66 @@
         ],
         "title": "SnapshotSummary",
         "description": "Trimmed snapshot row for list endpoints \u2014 omits ``config_json``."
+      },
+      "StorageCategory": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "path",
+          "bytes"
+        ],
+        "title": "StorageCategory",
+        "description": "One on-disk category in the storage-usage overview."
+      },
+      "StorageUsage": {
+        "properties": {
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/StorageCategory"
+            },
+            "type": "array",
+            "title": "Categories"
+          },
+          "total_bytes": {
+            "type": "integer",
+            "title": "Total Bytes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "categories",
+          "total_bytes"
+        ],
+        "title": "StorageUsage",
+        "description": "Disk footprint per category \u2014 powers Settings \u2192 Maintenance \"Storage\"."
       },
       "TaskCounts": {
         "properties": {

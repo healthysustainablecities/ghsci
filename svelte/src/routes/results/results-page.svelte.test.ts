@@ -23,6 +23,7 @@ type Manifest = {
 	version: string | null;
 	has_data: boolean;
 	pipeline_running: boolean;
+	compute_running: boolean;
 	data_state: string;
 	last_run: { run_id: string; status: string; error: string | null } | null;
 	layers: unknown[];
@@ -35,6 +36,7 @@ function manifest(partial: Partial<Manifest>): Manifest {
 		version: 'h1',
 		has_data: false,
 		pipeline_running: false,
+		compute_running: false,
 		data_state: 'fresh',
 		last_run: null,
 		layers: [],
@@ -301,6 +303,66 @@ test('picking an indicator shows a loading state while values are fetched', asyn
 	resolveValues({ c0: 1000, c1: 3000 });
 	await expect.element(screen.getByRole('link', { name: 'CSV' })).toBeInTheDocument();
 	await expect.element(screen.getByText('Loading indicator values')).not.toBeInTheDocument();
+});
+
+test('a recompute repoints the selected metric at the new result_set (no reload needed)', async () => {
+	// Regression: after an indicator recompute the SAME slug gets a NEW result_set
+	// id; the page must follow it (the values endpoint is keyed by id) instead of
+	// painting the stale result set until a manual reload.
+	const client = new QueryClient();
+	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+		indicators: [densityItem], // result_set_id 'rs-1'
+		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 }, 'rs-2': { c0: 5, c1: 7 } }
+	});
+	const screen = render(Harness, { client });
+	// Auto-selected at rs-1.
+	await expect
+		.element(screen.getByRole('link', { name: 'CSV' }))
+		.toHaveAttribute('href', '/api/v1/projects/p1/indicator-results/rs-1/export?format=csv');
+
+	// Recompute: same slug, NEW result_set id. Re-wire the listing + invalidate it
+	// (the app-shell completion bridge does this invalidation in production).
+	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+		indicators: [{ ...densityItem, result_set_id: 'rs-2' }],
+		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 }, 'rs-2': { c0: 5, c1: 7 } }
+	});
+	await client.invalidateQueries({ queryKey: ['project-indicators', 'p1'] });
+
+	// The page repoints to rs-2 automatically — no manual reload.
+	await expect
+		.element(screen.getByRole('link', { name: 'CSV' }))
+		.toHaveAttribute('href', '/api/v1/projects/p1/indicator-results/rs-2/export?format=csv');
+});
+
+test('a recompute over existing results keeps the results + flags them as recomputing', async () => {
+	// During a recompute the page must not present the stale values as current: it
+	// shows the existing results (no duplicate full-page spinner — the badge has that)
+	// with a "recomputing" banner; the values refresh on completion.
+	wireGet(
+		manifest({ has_data: true, data_state: 'fresh', compute_running: true, layers: [gridLayer] }),
+		{ indicators: [densityItem], valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } } }
+	);
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText(/recomputing indicators/i)).toBeInTheDocument();
+	// The selected metric still renders (results stay visible, not a blocking notice).
+	await expect
+		.element(screen.getByRole('heading', { name: 'Population density' }))
+		.toBeInTheDocument();
+});
+
+test('a first compute (nothing computed yet) shows a computing message, not the run prompt', async () => {
+	// During a compute the global top-bar badge shows progress; the page must NOT
+	// duplicate it with a full-page spinner, and must not mislead with "run compute".
+	wireGet(
+		manifest({ has_data: true, data_state: 'fresh', compute_running: true, layers: [gridLayer] }),
+		{
+			indicators: []
+		}
+	);
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText(/your indicators are computing/i)).toBeInTheDocument();
+	// No duplicate "Compute indicators" call-to-action while it's already running.
+	expect(screen.getByRole('link', { name: /compute indicators/i }).elements()).toHaveLength(0);
 });
 
 test('a sample_point metric defaults the distribution chart to violin', async () => {

@@ -4,27 +4,27 @@
 	// the map auto-builds INGESTED data (loaders only); indicator computation is
 	// a heavier, user-triggered `indicator_only` run launched from this page.
 	//
-	// Presentation: indicators are grouped into family cards (collapsed by default),
+	// Presentation: indicators are grouped into family cards (expanded by default),
 	// and modern↔legacy formula pairs are merged into one logical row (see
 	// $lib/components/indicators/logical.ts) — a legacy-v0 variant is flagged with a
 	// small badge but not compared here (parity comparison lives in Results).
-	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
-	import { SvelteSet } from 'svelte/reactivity';
-	import { Calculator } from '@lucide/svelte';
-	import { useQueryClient } from '@tanstack/svelte-query';
-	import { problemMessage } from '$lib/api/submit';
-	import { projectStore } from '$lib/stores/project.svelte';
-	import { topbar } from '$lib/stores/topbar.svelte';
-	import { Button } from '$lib/components/ui/button';
 	import { projectIndicatorsQuery, triggerIndicatorRun } from '$lib/api/indicators';
-	import { runProgressQuery, runFailuresQuery, RUN_TERMINAL } from '$lib/api/layers';
+	import { RUN_TERMINAL, runFailuresQuery, runProgressQuery } from '$lib/api/layers';
+	import { problemMessage } from '$lib/api/submit';
 	import IndicatorFamilySection from '$lib/components/indicators/IndicatorFamilySection.svelte';
 	import {
 		buildLogicalIndicators,
 		groupByFamily,
 		isComputed
 	} from '$lib/components/indicators/logical';
+	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
+	import { Button } from '$lib/components/ui/button';
+	import { activeRun } from '$lib/stores/activeRun.svelte';
+	import { projectStore } from '$lib/stores/project.svelte';
+	import { topbar } from '$lib/stores/topbar.svelte';
+	import { Calculator } from '@lucide/svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 
 	// Project-scoped: with no project open, bounce to the selector. Wait for the
 	// reload-resume to settle first (`resuming`) — otherwise a hard reload bounces
@@ -35,82 +35,88 @@
 
 	const projectId = () => projectStore.id;
 	const listing = projectIndicatorsQuery(projectId);
-	const qc = useQueryClient();
 
 	// --- run trigger + progress -------------------------------------------
-	let runId = $state<string | null>(null);
+	// The run is tracked GLOBALLY (activeRun store): the compute runs in a
+	// background worker, the top-bar badge follows it on every route, and
+	// returning here re-attaches to live progress (it never "stops" on
+	// navigation). We read the tracked run id from the store, falling back to the
+	// just-finished run so terminal failure detail still shows after the badge
+	// clears. Completion-driven query invalidation lives in the app shell.
 	let posting = $state(false);
 	let runError = $state<string | null>(null);
-	let notified: string | null = null;
+
+	// Attach this page's detailed progress/failure view ONLY to indicator_only runs:
+	// an apply (ingest) run is also tracked globally (badge/toast), but rendering its
+	// loader-step failures here as "indicators failed" would be wrong. Gate on kind.
+	const runId = $derived(
+		activeRun.kind === 'indicator_only'
+			? activeRun.runId
+			: activeRun.lastFinished?.kind === 'indicator_only' &&
+				  activeRun.lastFinished.projectId === projectStore.id
+				? activeRun.lastFinished.runId
+				: null
+	);
 
 	const progress = runProgressQuery(() => runId);
-	const progressStatus = $derived(
-		(progress.data as { status?: string } | undefined)?.status ?? null
-	);
-	const progressError = $derived(
-		(progress.data as { error?: string | null } | undefined)?.error ?? null
-	);
+	const progressStatus = $derived(progress.data?.status ?? null);
+	const progressError = $derived(progress.data?.error ?? null);
 	const progressTerminal = $derived(!!progressStatus && RUN_TERMINAL.has(progressStatus));
 	const runInterrupted = $derived(
 		progressTerminal && progressStatus === 'failed' && progressError === 'orphaned'
 	);
-	const running = $derived(posting || (!!runId && !progressTerminal));
+	// Any run in flight disables the Compute action (can't start a second run).
+	const running = $derived(posting || activeRun.running);
+	// THIS page's indicator compute is in flight (posting, or the tracked run is an
+	// indicator run) — drives the in-place "Computing…" button label + live count.
+	const indicatorComputing = $derived(
+		posting || (activeRun.kind === 'indicator_only' && activeRun.running)
+	);
 
 	// Failing steps of the finished run (terminal failed/partial only).
 	const failedRunId = $derived(
 		runId && progressTerminal && progressStatus !== 'succeeded' && !runInterrupted ? runId : null
 	);
 	const failures = runFailuresQuery(() => failedRunId);
-	const failedSteps = $derived(
-		(failures.data as Array<{ step: string; error: string }> | undefined) ?? []
-	);
+	const failedSteps = $derived(failures.data ?? []);
 
 	async function compute() {
 		runError = null;
-		notified = null;
-		runId = null;
+		// Flip to the running state SYNCHRONOUSLY, before awaiting the trigger POST —
+		// so the page + badge react on click (the POST is 3-4s on a cold worker spawn).
+		activeRun.begin('indicator_only', projectStore.id);
 		posting = true;
 		try {
 			const { data, error } = await triggerIndicatorRun(projectStore.id);
 			if (error || !data) {
+				activeRun.clear(); // roll back the optimistic state
 				runError = problemMessage(error);
 				return;
 			}
-			runId = (data as { run_id: string }).run_id;
+			// Swap the optimistic state for the real run (badge + toast + survives nav).
+			activeRun.track((data as { run_id: string }).run_id, 'indicator_only', projectStore.id);
 		} finally {
 			posting = false;
 		}
 	}
 
-	// On a terminal run, refresh the listing (computed badges) and the layers
-	// manifest (it reported pipeline_running while the run held the project DB).
-	$effect(() => {
-		if (!browser) return;
-		if (progressTerminal && notified !== runId) {
-			notified = runId;
-			qc.invalidateQueries({ queryKey: ['project-indicators', projectStore.id] });
-			qc.invalidateQueries({ queryKey: ['layers', projectStore.id] });
-		}
-	});
-
-	// Family cards default to COLLAPSED; this set tracks which the user has opened.
-	const expanded = new SvelteSet<string>();
+	// Family cards default to EXPANDED; this set tracks which the user has collapsed.
+	const collapsed = new SvelteSet<string>();
 	function toggle(key: string) {
-		if (expanded.has(key)) expanded.delete(key);
-		else expanded.add(key);
+		if (collapsed.has(key)) collapsed.delete(key);
+		else collapsed.add(key);
 	}
 
-	// Reset local state when the open project changes (all cards re-close).
+	// Reset local state when the open project changes (all cards re-expand). The
+	// tracked run id comes from the global store, which re-attaches per project.
 	let lastProjectId: string | null = null;
 	$effect(() => {
 		const id = projectStore.id;
 		if (id === lastProjectId) return;
 		lastProjectId = id;
-		runId = null;
 		posting = false;
 		runError = null;
-		notified = null;
-		expanded.clear();
+		collapsed.clear();
 	});
 
 	// Surface "Compute indicators" in the app top bar (the `pageActions` snippet
@@ -125,12 +131,15 @@
 	// Live per-slug task status from the in-flight run (slug → status). Lets the
 	// counts/rows advance as indicators finish, since the listing endpoint 409s
 	// while the run holds the project DB and can only be refetched once terminal.
-	const liveSteps = $derived(
-		(progress.data as { steps?: Array<{ key: string; status: string }> } | undefined)?.steps ?? []
-	);
+	const liveSteps = $derived(progress.data?.steps ?? []);
 	const live = $derived(
 		running && liveSteps.length ? new Map(liveSteps.map((s) => [s.key, s.status])) : null
 	);
+	// From the instant Compute is clicked until the first task status arrives, show a
+	// "Starting…" state. `indicatorComputing` is set synchronously by compute() and is
+	// read in THIS component, so this flips the render immediately on click — covering
+	// the cold-start gap where there's no live data to show yet.
+	const starting = $derived(indicatorComputing && !live);
 
 	const logical = $derived(buildLogicalIndicators(listing.data?.items ?? []));
 	const groups = $derived(groupByFamily(logical));
@@ -142,17 +151,17 @@
 <svelte:head><title>GHSCI — Indicators</title></svelte:head>
 
 {#snippet pageActions()}
-	<Button class="gap-2" onclick={compute} disabled={running || listing.isPending}>
-		{#if running}
-			<span
-				class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
-			></span>
-			Computing…
-		{:else}
+	{#if indicatorComputing}
+		<!-- The SAME pill the global badge uses (RunIndicator), in place — so the
+			 indicator looks identical here and on every other route. The badge is
+			 suppressed on this route, so there's no duplicate. -->
+		<RunIndicator label={activeRun.label} done={activeRun.done} total={activeRun.total} />
+	{:else}
+		<Button class="gap-2" onclick={compute} disabled={running || listing.isPending}>
 			<Calculator class="size-4" />
 			Compute indicators
-		{/if}
-	</Button>
+		</Button>
+	{/if}
 {/snippet}
 
 <div class="mx-auto flex max-w-5xl flex-col gap-6 px-6 py-8">
@@ -202,20 +211,33 @@
 			<div class="bg-card text-card-foreground rounded-xl border p-5 shadow-sm">
 				<div class="flex items-center justify-between gap-4">
 					<div>
-						<div class="flex items-baseline gap-2">
-							<span class="text-2xl font-bold tabular-nums">{computedCount}</span>
-							<span class="text-muted-foreground text-sm">/ {total} indicators computed</span>
-						</div>
-						<p class="text-muted-foreground mt-0.5 text-xs">
-							Travel mode: {listing.data.network_mode}
-						</p>
+						{#if starting}
+							<div class="flex items-center gap-2">
+								<span
+									class="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
+								></span>
+								<span class="text-lg font-semibold">Starting computation…</span>
+							</div>
+						{:else}
+							<div class="flex items-baseline gap-2">
+								<span class="text-2xl font-bold tabular-nums">{computedCount}</span>
+								<span class="text-muted-foreground text-sm">/ {total} indicators computed</span>
+							</div>
+							<p class="text-muted-foreground mt-0.5 text-xs">
+								Travel mode: {listing.data.network_mode}
+							</p>
+						{/if}
 					</div>
 				</div>
 				<div class="bg-muted mt-3 h-2 w-full overflow-hidden rounded-full">
-					<div
-						class="h-full rounded-full bg-emerald-500 transition-all"
-						style="width: {overallPct}%"
-					></div>
+					{#if starting}
+						<div class="h-full w-1/3 animate-pulse rounded-full bg-emerald-500"></div>
+					{:else}
+						<div
+							class="h-full rounded-full bg-emerald-500 transition-all"
+							style="width: {overallPct}%"
+						></div>
+					{/if}
 				</div>
 			</div>
 
@@ -224,7 +246,7 @@
 				{#each groups as g (g.key)}
 					<IndicatorFamilySection
 						group={g}
-						collapsed={!expanded.has(g.key)}
+						collapsed={collapsed.has(g.key)}
 						{running}
 						{live}
 						onToggle={() => toggle(g.key)}

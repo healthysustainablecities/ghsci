@@ -12,9 +12,17 @@ vi.mock('$lib/api/client', () => ({
 	}
 }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+// The page hands runs to the global tracker, which opens an SSE EventSource —
+// stub it so tests don't make real connections; progress detail still comes
+// from the mocked run/tasks polling.
+class NoopEventSource {
+	addEventListener() {}
+	close() {}
+}
 
 import Harness from './IndicatorsPageTestHarness.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
+import { activeRun } from '$lib/stores/activeRun.svelte';
 
 type Listing = {
 	items: Array<{
@@ -73,6 +81,9 @@ function wireGet(body: Listing) {
 }
 
 beforeEach(() => {
+	vi.stubGlobal('EventSource', NoopEventSource);
+	activeRun.clear();
+	activeRun.lastFinished = null; // clear() preserves it by design; reset for isolation
 	get.mockReset();
 	post.mockReset();
 	post.mockResolvedValue({
@@ -120,10 +131,8 @@ test('renders the catalog with computed badges and the summary count', async () 
 		})
 	);
 	const screen = render(Harness, { client: new QueryClient() });
-	// Overall summary is always visible; rows live in family cards that are
-	// collapsed by default — expand to assert row content.
+	// Family cards are EXPANDED by default, so rows render without expanding.
 	await expect.element(screen.getByText('/ 2 indicators computed')).toBeInTheDocument();
-	await screen.getByRole('button', { name: /other/i }).click();
 	await expect.element(screen.getByText('Population density')).toBeInTheDocument();
 	await expect.element(screen.getByText('Computed', { exact: true })).toBeInTheDocument();
 	await expect.element(screen.getByText('Not computed')).toBeInTheDocument();
@@ -166,28 +175,26 @@ test('a modern↔legacy pair renders as one logical row with a legacy badge', as
 	);
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText('/ 1 indicators computed')).toBeInTheDocument();
-	// Expand the family card (collapsed by default).
-	await screen.getByRole('button', { name: /accessibility/i }).click();
-	// The pair collapses to ONE row keyed by the modern slug — the legacy name
-	// never gets its own row, and the summary counts the pair once.
+	// Family cards are expanded by default — the pair collapses to ONE row keyed by
+	// the modern slug; the legacy name never gets its own row, counted once.
 	await expect.element(screen.getByText('Market access')).toBeInTheDocument();
 	expect(screen.getByText('Market access (legacy)').query()).toBeNull();
 	// A faint "legacy" badge signals the twin exists (parity comparison lives in Results).
 	await expect.element(screen.getByText('legacy', { exact: true })).toBeInTheDocument();
 });
 
-test('Compute button POSTs the indicator run and invalidates on terminal', async () => {
+test('Compute button POSTs the run and hands it to the global tracker', async () => {
 	wireGet(listing());
 	const screen = render(Harness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: /compute indicators/i }).click();
 	await expect.poll(() => post.mock.calls.length).toBe(1);
 	expect(post.mock.calls[0][0]).toBe('/api/v1/projects/{project_id}/indicators/run');
-	// The (instantly-succeeded) run is polled once, then the listing refetches.
-	await expect
-		.poll(() => get.mock.calls.filter((c) => c[0].endsWith('/indicators')).length, {
-			timeout: 4000
-		})
-		.toBeGreaterThan(1);
+	// The run is tracked globally (survives navigation); the returned run_id is now
+	// the activeRun's. Completion-driven invalidation lives in the app shell.
+	await expect.poll(() => activeRun.runId).toBe('r1');
+	// The SAME button stays in place and transitions to "Computing…" (no disappearing);
+	// the global badge is suppressed on this route, so there's no duplicate.
+	await expect.element(screen.getByRole('button', { name: /computing/i })).toBeInTheDocument();
 });
 
 test('live run progress flips a row to Computed before the listing refetches', async () => {
@@ -229,7 +236,7 @@ test('live run progress flips a row to Computed before the listing refetches', a
 		return Promise.resolve({ data: undefined, error: undefined });
 	});
 	const screen = render(Harness, { client: new QueryClient() });
-	await screen.getByRole('button', { name: /population/i }).click();
+	// Family cards are expanded by default — the row is visible without expanding.
 	// Before the run: the only status is the idle "Not computed" icon.
 	await expect.element(screen.getByText('Not computed')).toBeInTheDocument();
 	await screen.getByRole('button', { name: /compute indicators/i }).click();
@@ -275,7 +282,7 @@ test('a re-run resets a previously-computed row to pending until this run recomp
 		return Promise.resolve({ data: undefined, error: undefined });
 	});
 	const screen = render(Harness, { client: new QueryClient() });
-	await screen.getByRole('button', { name: /population/i }).click();
+	// Family cards are expanded by default — the row is visible without expanding.
 	// Before the re-run: the listing's persisted result shows Computed.
 	await expect.element(screen.getByText('Computed', { exact: true })).toBeInTheDocument();
 	await screen.getByRole('button', { name: /compute indicators/i }).click();
@@ -299,6 +306,24 @@ test('a failed trigger surfaces the problem message', async () => {
 	const screen = render(Harness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: /compute indicators/i }).click();
 	await expect.element(screen.getByText(/no schedulable indicators/i)).toBeInTheDocument();
+});
+
+test('a finished APPLY run is NOT rendered here as an indicator failure', async () => {
+	// Regression: lastFinished is global and set for every run kind. A failed apply
+	// (ingest) tracked from Explore must not surface on Indicators as "indicators
+	// failed" — the page attaches its detail view only to indicator_only runs.
+	wireGet(listing());
+	activeRun.lastFinished = {
+		runId: 'apply-1',
+		status: 'failed',
+		projectId: 'p1',
+		kind: 'apply'
+	};
+	const screen = render(Harness, { client: new QueryClient() });
+	// The catalog renders normally — no indicator failure/interrupted box.
+	await expect.element(screen.getByText(/indicators computed/i)).toBeInTheDocument();
+	expect(screen.getByText(/some indicators failed/i).query()).toBeNull();
+	expect(screen.getByText(/computation was interrupted/i).query()).toBeNull();
 });
 
 test('an orphaned indicator run is shown as interrupted, not failed indicators', async () => {

@@ -44,4 +44,27 @@ describe('ResultsSelection', () => {
 		expect(s.brushedRange).toBeNull();
 		expect(s.activeRange).toBeNull();
 	});
+
+	it('refreshResultSetId repoints the SAME metric at a recompute id, preserving view state', () => {
+		const s = new ResultsSelection();
+		s.selectMetric('population_per_sqkm', 'rs-old');
+		s.setCompareLegacy(true);
+		s.setBrush([10, 20]);
+		// A recompute mints a new result_set id for the unchanged slug.
+		s.refreshResultSetId('rs-new');
+		expect(s.selectedResultSetId).toBe('rs-new');
+		expect(s.selectedSlug).toBe('population_per_sqkm'); // slug unchanged
+		// View state is preserved (unlike selectMetric, which resets it).
+		expect(s.compareLegacy).toBe(true);
+		expect(s.brushedRange).toEqual([10, 20]);
+	});
+
+	it('refreshResultSetId is a no-op when the id is unchanged', () => {
+		const s = new ResultsSelection();
+		s.selectMetric('m', 'rs1');
+		s.setBrush([1, 2]);
+		s.refreshResultSetId('rs1');
+		expect(s.selectedResultSetId).toBe('rs1');
+		expect(s.brushedRange).toEqual([1, 2]);
+	});
 });

@@ -375,6 +375,57 @@ def _build_distance(dest: _DestSpec) -> tuple[dict[str, Any], KernelBody]:
 # ---------------------------------------------------------------------
 
 
+def _compute_intersection_flags(
+    *,
+    rx_graph: Any,
+    kdtree: Any,
+    intersection_count_tolerance_m: float | None,
+    graph: Any,
+) -> dict[int, int]:
+    """Per-node intersection flag (``1`` = intersection, ``0`` = not).
+
+    Default (``intersection_count_tolerance_m is None``): an intersection is any
+    graph node with degree ≥ 3. Published GHSCI v0 (``<float>``, default 12 m):
+    snap ``ox.consolidate_intersections(tolerance=..., rebuild_graph=False,
+    dead_ends=False)`` clusters to nodes and flag only those — a best-effort
+    legacy consolidation that falls back to the degree≥3 flag if the graph is
+    malformed (the realistic osmnx errors only, so KeyboardInterrupt /
+    SystemExit are not swallowed).
+
+    Pure function of ``(rx_graph, kdtree, tol, graph)``; shared by the density
+    producer (``_build_density_node_attrs``) and the ``intersection_count`` /
+    ``intersections_per_sqkm`` region covariates so all three match the
+    published reference."""
+    int_flag_per_node: dict[int, int] = {
+        int(idx): (1 if rx_graph.degree(idx) >= 3 else 0)
+        for idx in rx_graph.node_indices()
+    }
+    if intersection_count_tolerance_m is not None and graph is not None:
+        import osmnx as ox
+
+        clusters: Any = None
+        try:
+            clusters = ox.consolidate_intersections(
+                graph,
+                tolerance=float(intersection_count_tolerance_m),
+                rebuild_graph=False,
+                dead_ends=False,
+            )
+        except (ValueError, KeyError, AttributeError, RuntimeError, ImportError):
+            clusters = None
+        if clusters is not None and len(clusters) > 0:
+            int_flag_per_node = dict.fromkeys(int_flag_per_node, 0)
+            import numpy as np
+
+            coords = np.array(
+                [(pt.x, pt.y) for pt in clusters.geometry], dtype=np.float64
+            )
+            _, snap_idxs = kdtree.query(coords, k=1)
+            for ni in np.atleast_1d(snap_idxs):
+                int_flag_per_node[int(ni)] = 1
+    return int_flag_per_node
+
+
 def _build_density_node_attrs(
     *,
     rx_graph: Any,
@@ -398,39 +449,12 @@ def _build_density_node_attrs(
     ``cell_pop`` is the ``{cell_id: population}`` projection (instead of the
     loader's upstream ``applied`` dict)."""
     pop_per_node: dict[int, float] = {}
-    int_flag_per_node: dict[int, int] = {
-        int(idx): (1 if rx_graph.degree(idx) >= 3 else 0)
-        for idx in rx_graph.node_indices()
-    }
-    # Legacy v0 intersection-count override: snap consolidate_intersections
-    # clusters to nodes and flag only those.
-    if intersection_count_tolerance_m is not None and graph is not None:
-        import osmnx as ox
-
-        clusters: Any = None
-        try:
-            clusters = ox.consolidate_intersections(
-                graph,
-                tolerance=float(intersection_count_tolerance_m),
-                rebuild_graph=False,
-                dead_ends=False,
-            )
-        except (ValueError, KeyError, AttributeError, RuntimeError, ImportError):
-            # Best-effort legacy consolidation: a malformed graph / missing attr
-            # falls back to the degree≥3 intersection flag rather than failing
-            # the producer. Scoped to the realistic osmnx errors so
-            # KeyboardInterrupt / SystemExit are not swallowed.
-            clusters = None
-        if clusters is not None and len(clusters) > 0:
-            int_flag_per_node = dict.fromkeys(int_flag_per_node, 0)
-            import numpy as np
-
-            coords = np.array(
-                [(pt.x, pt.y) for pt in clusters.geometry], dtype=np.float64
-            )
-            _, snap_idxs = kdtree.query(coords, k=1)
-            for ni in np.atleast_1d(snap_idxs):
-                int_flag_per_node[int(ni)] = 1
+    int_flag_per_node = _compute_intersection_flags(
+        rx_graph=rx_graph,
+        kdtree=kdtree,
+        intersection_count_tolerance_m=intersection_count_tolerance_m,
+        graph=graph,
+    )
 
     node_to_cells: dict[int, list[Any]] = {}
     cell_pop_per_sqkm: dict[Any, float] = {}

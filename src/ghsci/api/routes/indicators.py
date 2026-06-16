@@ -28,9 +28,8 @@ from ghsci.api.errors import (
     InFlightConfigConflictError,
     IngestRequiredError,
     NoSchedulableIndicatorsError,
-    PipelineRunningError,
 )
-from ghsci.api.project_db import apply_in_flight_run, open_project_backend_or_404
+from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 
 # Shared run-launch plumbing (deployment-derived paths, worker gate,
 # Prefer: wait, dispatch) lives in api.run_launcher so the two run-launching
@@ -132,15 +131,16 @@ def list_indicators(
 ) -> IndicatorListResponse:
     """The project's indicator catalog joined with computed status.
 
-    ``computed`` reflects whether a current succeeded result_set exists for
-    the slug under the last successful ingest's travel mode. 409
-    ``pipeline_running`` while any run holds the project DB."""
+    The catalog is the in-process indicator registry, so the list is ALWAYS
+    readable — including while an indicator run holds the project DB. ``computed``
+    reflects a current succeeded result_set under the last ingest's travel mode;
+    that status is read from the (per-project) DB only when no run is in flight.
+    During a run the DB is locked, so ``computed`` reads ``false`` and the run's
+    live task progress conveys status instead — the listing never 409s (reading
+    the catalog must not depend on the compute being idle)."""
     backend = request.app.state.backend
     pid = ProjectId(project_id)
     repo.get_project(pid)  # → 404 not_found if absent
-
-    if apply_in_flight_run(request, project_id) is not None:
-        raise PipelineRunningError(str(project_id))
 
     ingest = backend.run.latest_succeeded(pid, kind="apply")
     network_mode = "walking"
@@ -149,35 +149,51 @@ def list_indicators(
         config = ProjectConfig.model_validate_json(snapshot.config_json)
         network_mode = config.street_network.profile
 
-    project_backend = open_project_backend_or_404(request, project_id)
-    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-    rows = project_backend.indicator_catalog.list_active()
-    all_slugs = {r.slug for r in rows}
+    # Catalog straight from the registry (no project-DB read) so the list never
+    # depends on the per-project lock.
+    defs = [
+        d for d in indicator_registry.to_manifest().definitions if d.status == "active"
+    ]
+    all_slugs = {d.slug for d in defs}
+
+    # Computed status needs the per-project DB. Read it whenever the DB is readable —
+    # i.e. unless a SUBPROCESS (ingest) holds it. An in-process compute shares the
+    # API connection (MVCC), so we read its committed result-sets as it progresses;
+    # only during an apply is status momentarily unknown (the catalog still lists).
+    result_sets: dict[str, Any] = {}
+    if not project_db_locked(request, project_id):
+        project_backend = open_project_backend_or_404(request, project_id)
+        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+        for slug in all_slugs:
+            rs = project_backend.indicator_result.find_current_succeeded_result_set(
+                indicator_slug=slug,
+                scenario_id=None,
+                network_mode=network_mode,
+            )
+            if rs is not None:
+                result_sets[slug] = rs
+
     items: list[IndicatorListItem] = []
-    for row in rows:
-        rs = project_backend.indicator_result.find_current_succeeded_result_set(
-            indicator_slug=row.slug,
-            scenario_id=None,
-            network_mode=network_mode,
-        )
-        is_legacy = row.slug.endswith(_LEGACY_SUFFIX)
+    for d in defs:
+        rs = result_sets.get(d.slug)
+        is_legacy = d.slug.endswith(_LEGACY_SUFFIX)
         # Pair a modern slug with its ``…__legacy`` twin (and vice versa) when the
         # counterpart exists — drives the UI's modern/legacy variant toggle.
         if is_legacy:
-            twin = row.slug[: -len(_LEGACY_SUFFIX)]
+            twin = d.slug[: -len(_LEGACY_SUFFIX)]
         else:
-            twin = f"{row.slug}{_LEGACY_SUFFIX}"
+            twin = f"{d.slug}{_LEGACY_SUFFIX}"
         items.append(
             IndicatorListItem(
-                slug=row.slug,
-                name=row.name,
-                description=row.description,
-                category=row.category,
-                result_grain=row.result_grain,
-                computation_kind=row.computation_kind,
-                value_type=row.value_type,
-                unit=row.unit,
-                parameters_schema=row.parameters_json,
+                slug=d.slug,
+                name=d.name,
+                description=d.description,
+                category=d.category,
+                result_grain=d.result_grain,
+                computation_kind=d.computation_kind,
+                value_type=d.value_type,
+                unit=d.unit,
+                parameters_schema=d.parameters_json,
                 is_legacy=is_legacy,
                 variant_slug=twin if twin in all_slugs else None,
                 computed=rs is not None,
@@ -293,7 +309,9 @@ async def run_indicators(
                 exc_info=True,
             )
 
-    use_worker = should_use_worker(deployment)
+    # In-process (run_kind=indicator_only) so the API can read the project DB
+    # concurrently (MVCC) — the Explore map stays readable while indicators compute.
+    use_worker = should_use_worker(deployment, run_kind="indicator_only")
     orch: Any = None
     handle: Any = None
     if use_worker:
