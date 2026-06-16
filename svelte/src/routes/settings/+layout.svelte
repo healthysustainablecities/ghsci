@@ -4,7 +4,7 @@
 	import { settingsSections } from '$lib/settings/sections';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { cn } from '$lib/utils';
-	import { StatusPill } from '$lib/components/ui/status-pill';
+	import { topbar } from '$lib/stores/topbar.svelte';
 	import type { Snippet } from 'svelte';
 
 	let { children }: { children: Snippet } = $props();
@@ -17,24 +17,15 @@
 	$effect(() => {
 		if (!projectStore.resuming && !projectStore.id) goto('/');
 	});
+
+	// Settings actions are inline in each section body — no top-bar action here.
+	$effect(() => {
+		topbar.clear();
+	});
 </script>
 
 <div class="mx-auto flex max-w-6xl gap-8 px-6 py-10">
-	<nav class="w-52 shrink-0 space-y-6" aria-label="Settings sections">
-		<div>
-			<a href="/" class="text-muted-foreground hover:text-foreground mb-4 inline-block text-sm"
-				>&larr; Dashboard</a
-			>
-			<div class="mt-2 space-y-1">
-				<h2 class="text-foreground text-lg font-bold tracking-tight truncate">
-					{projectStore.config.name || 'Unnamed Project'}
-				</h2>
-				<p class="text-muted-foreground text-xs font-mono truncate">
-					{projectStore.config.codename || 'no-codename'}
-				</p>
-			</div>
-		</div>
-
+	<nav class="w-52 shrink-0" aria-label="Settings sections">
 		<div>
 			<h3 class="text-muted-foreground mb-3 text-xs font-semibold tracking-wide uppercase">
 				Settings Sections
@@ -57,22 +48,6 @@
 					</li>
 				{/each}
 			</ul>
-		</div>
-
-		<!-- Sync Status Indicator -->
-		<div class="border-t pt-4">
-			<StatusPill
-				variant={projectStore.syncStatus === 'synced'
-					? 'saved'
-					: projectStore.syncStatus === 'saving'
-						? 'working'
-						: 'error'}
-				label={projectStore.syncStatus === 'synced'
-					? 'Changes saved'
-					: projectStore.syncStatus === 'saving'
-						? 'Autosaving…'
-						: 'Sync error'}
-			/>
 		</div>
 	</nav>
 

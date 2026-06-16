@@ -7,11 +7,12 @@
 	// renders it and fires the build. No manual "Apply" button.
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
-	import { Check, CircleDashed, RefreshCw, RotateCw, SlidersHorizontal, X } from '@lucide/svelte';
+	import { Check, CircleDashed, RefreshCw, RotateCw, X } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
 	import { projectStore } from '$lib/stores/project.svelte';
+	import { topbar } from '$lib/stores/topbar.svelte';
 	import { loadLayerVisibility, saveLayerVisibility } from '$lib/stores/exploreLayerVisibility';
 	import { Button } from '$lib/components/ui/button';
 	import {
@@ -37,6 +38,13 @@
 	// home while the store is still restoring the project's id from localStorage.
 	$effect(() => {
 		if (!projectStore.resuming && !projectStore.id) goto('/');
+	});
+
+	// Surface Rebuild / Fresh-data in the app top bar (the snippet closes over
+	// `m`/`building` so it shows only when there's data and no build running).
+	$effect(() => {
+		topbar.set(pageActions);
+		return () => topbar.clear();
 	});
 
 	const projectId = () => projectStore.id;
@@ -90,7 +98,9 @@
 	const failedSteps = $derived(
 		(failures.data as Array<{ step: string; error: string }> | undefined) ?? []
 	);
-	const summaryFailure = $derived(applyError ?? m?.last_run?.error ?? 'The last build did not complete.');
+	const summaryFailure = $derived(
+		applyError ?? m?.last_run?.error ?? 'The last build did not complete.'
+	);
 	const firstFailureError = $derived(failedSteps[0]?.error ?? summaryFailure);
 
 	function isMissingGtfsDate(error: string | null | undefined): boolean {
@@ -228,182 +238,166 @@
 
 <svelte:head><title>GHSCI — Explore</title></svelte:head>
 
-<div class="flex h-screen flex-col">
-	<header class="flex items-center justify-between border-b px-6 py-3">
-		<div class="flex items-center gap-4">
-			<a href="/" class="text-muted-foreground hover:text-foreground text-sm">&larr; Dashboard</a>
-			<h1 class="text-lg font-bold tracking-tight">
-				{projectStore.config.name || 'Explore'}
-			</h1>
+{#snippet pageActions()}
+	{#if m?.has_data && !building}
+		<Button
+			variant="outline"
+			size="sm"
+			class="gap-1.5"
+			onclick={() => triggerApply()}
+			title="Re-run the pipeline with the current configuration (reuses cached sources)"
+		>
+			<RotateCw class="size-3.5" /> Rebuild
+		</Button>
+		<Button
+			variant="ghost"
+			size="sm"
+			class="gap-1.5"
+			onclick={() => triggerApply(true)}
+			title="Rebuild and re-download/re-compute every source (pull the latest upstream snapshot)"
+		>
+			<RefreshCw class="size-3.5" /> Fresh data
+		</Button>
+	{/if}
+{/snippet}
+
+<div class="relative h-full">
+	{#if !projectStore.id}
+		<!-- redirecting to the selector -->
+	{:else if manifest.isPending}
+		<div class="text-muted-foreground flex h-full items-center justify-center text-sm">
+			Loading layers…
 		</div>
-		<div class="flex items-center gap-3">
-			{#if m?.has_data && !building}
-				<Button
-					variant="outline"
-					size="sm"
-					class="gap-1.5"
-					onclick={() => triggerApply()}
-					title="Re-run the pipeline with the current configuration (reuses cached sources)"
-				>
-					<RotateCw class="size-3.5" /> Rebuild
-				</Button>
-				<Button
-					variant="ghost"
-					size="sm"
-					class="gap-1.5"
-					onclick={() => triggerApply(true)}
-					title="Rebuild and re-download/re-compute every source (pull the latest upstream snapshot)"
-				>
-					<RefreshCw class="size-3.5" /> Fresh data
-				</Button>
+	{:else if manifest.isError}
+		<div class="text-destructive flex h-full items-center justify-center text-sm">
+			Could not load layers. Is the backend running?
+		</div>
+	{:else if incompleteMsg || dataState === 'incomplete'}
+		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+			<p class="text-muted-foreground max-w-md text-sm">
+				Finish configuring your project to build the map.
+			</p>
+			{#if incompleteMsg}
+				<p class="text-muted-foreground/80 max-w-md text-xs">{incompleteMsg}</p>
 			{/if}
-			<a
-				href="/preferences"
-				class="text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-xs"
-			>
-				<SlidersHorizontal class="size-3.5" /> Preferences
+			<a href="/settings/general" class="text-foreground text-xs font-medium underline">
+				Open Settings
 			</a>
 		</div>
-	</header>
-
-	<div class="relative flex-1">
-		{#if !projectStore.id}
-			<!-- redirecting to the selector -->
-		{:else if manifest.isPending}
-			<div class="text-muted-foreground flex h-full items-center justify-center text-sm">
-				Loading layers…
-			</div>
-		{:else if manifest.isError}
-			<div class="text-destructive flex h-full items-center justify-center text-sm">
-				Could not load layers. Is the backend running?
-			</div>
-		{:else if incompleteMsg || dataState === 'incomplete'}
-			<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-				<p class="text-muted-foreground max-w-md text-sm">
-					Finish configuring your project to build the map.
+	{:else if building}
+		<div class="flex h-full flex-col items-center justify-center gap-5 px-6">
+			<div class="flex flex-col items-center gap-2 text-center">
+				<span
+					class="text-muted-foreground h-6 w-6 animate-spin rounded-full border-2 border-current border-t-transparent"
+				></span>
+				<p class="text-foreground text-sm font-medium">
+					Building map data{#if currentStep}&nbsp;— {currentStep}{/if}
 				</p>
-				{#if incompleteMsg}
-					<p class="text-muted-foreground/80 max-w-md text-xs">{incompleteMsg}</p>
-				{/if}
-				<a href="/settings/general" class="text-foreground text-xs font-medium underline">
-					Open Settings
-				</a>
+				<p class="text-muted-foreground text-xs">
+					{#if totalSteps > 0}
+						<span class="tabular-nums">{doneCount} of {totalSteps} steps complete</span> ·
+					{/if}
+					updates automatically when it finishes
+				</p>
 			</div>
-		{:else if building}
-			<div class="flex h-full flex-col items-center justify-center gap-5 px-6">
-				<div class="flex flex-col items-center gap-2 text-center">
-					<span
-						class="text-muted-foreground h-6 w-6 animate-spin rounded-full border-2 border-current border-t-transparent"
-					></span>
-					<p class="text-foreground text-sm font-medium">
-						Building map data{#if currentStep}&nbsp;— {currentStep}{/if}
-					</p>
-					<p class="text-muted-foreground text-xs">
-						{#if totalSteps > 0}
-							<span class="tabular-nums">{doneCount} of {totalSteps} steps complete</span> ·
-						{/if}
-						updates automatically when it finishes
-					</p>
-				</div>
 
-				{#if steps.length > 0}
-					<!-- Per-step checklist: what each ingest stage does + its live status.
+			{#if steps.length > 0}
+				<!-- Per-step checklist: what each ingest stage does + its live status.
 						 Done → check, running → spinner (highlighted), pending → dashed
 						 circle, failed/cancelled → ✕. -->
-					<ol class="bg-card w-full max-w-md space-y-1 rounded-lg border p-2 text-left">
-						{#each steps as step (step.key)}
-							{@const done = STEP_DONE.has(step.status)}
-							{@const running = step.status === 'running'}
-							{@const failed = step.status === 'failed' || step.status === 'cancelled'}
-							<li
-								class="flex items-start gap-3 rounded-md px-2 py-1.5 {running ? 'bg-muted/60' : ''}"
-							>
-								<span class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
-									{#if running}
-										<span
-											class="text-foreground h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
-										></span>
-									{:else if failed}
-										<X class="text-destructive size-4" />
-									{:else if done}
-										<Check class="size-4 text-emerald-500" />
-									{:else}
-										<CircleDashed class="text-muted-foreground/50 size-4" />
-									{/if}
-								</span>
-								<span class="min-w-0 flex-1">
+				<ol class="bg-card w-full max-w-md space-y-1 rounded-lg border p-2 text-left">
+					{#each steps as step (step.key)}
+						{@const done = STEP_DONE.has(step.status)}
+						{@const running = step.status === 'running'}
+						{@const failed = step.status === 'failed' || step.status === 'cancelled'}
+						<li
+							class="flex items-start gap-3 rounded-md px-2 py-1.5 {running ? 'bg-muted/60' : ''}"
+						>
+							<span class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
+								{#if running}
 									<span
-										class="block text-xs font-medium {running
-											? 'text-foreground'
-											: done
-												? 'text-foreground/80'
-												: 'text-muted-foreground'}"
-									>
-										{step.label}
+										class="text-foreground h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
+									></span>
+								{:else if failed}
+									<X class="text-destructive size-4" />
+								{:else if done}
+									<Check class="size-4 text-emerald-500" />
+								{:else}
+									<CircleDashed class="text-muted-foreground/50 size-4" />
+								{/if}
+							</span>
+							<span class="min-w-0 flex-1">
+								<span
+									class="block text-xs font-medium {running
+										? 'text-foreground'
+										: done
+											? 'text-foreground/80'
+											: 'text-muted-foreground'}"
+								>
+									{step.label}
+								</span>
+								{#if stepDescription(step.key)}
+									<span class="text-muted-foreground/70 block text-xs">
+										{stepDescription(step.key)}
 									</span>
-									{#if stepDescription(step.key)}
-										<span class="text-muted-foreground/70 block text-xs">
-											{stepDescription(step.key)}
-										</span>
-									{/if}
-								</span>
-							</li>
-						{/each}
-					</ol>
-				{/if}
-			</div>
-		{:else if applyError || dataState === 'failed'}
-			<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-				<p class="text-destructive max-w-md text-sm font-medium">Build failed</p>
-				<!-- Show the per-step detail when we have it (friendly label + reason), else a
+								{/if}
+							</span>
+						</li>
+					{/each}
+				</ol>
+			{/if}
+		</div>
+	{:else if applyError || dataState === 'failed'}
+		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+			<p class="text-destructive max-w-md text-sm font-medium">Build failed</p>
+			<!-- Show the per-step detail when we have it (friendly label + reason), else a
 					single summary line — never both, so the message isn't duplicated. -->
-				{#if failedSteps.length > 0}
-					<ul
-						class="bg-muted/30 max-h-48 w-full max-w-md space-y-2 overflow-auto rounded-lg border p-3 text-left"
-					>
-						{#each failedSteps as f (f.step + f.error)}
-							<li class="text-xs">
-								<span class="text-destructive font-medium capitalize">{f.step}</span>
-								<span class="text-muted-foreground block font-mono break-words whitespace-pre-wrap">
-									{friendlyFailure(f.error)}
-								</span>
-							</li>
-						{/each}
-					</ul>
-				{:else}
-					<p class="text-muted-foreground max-w-md text-xs">
-						{friendlyFailure(summaryFailure)}
-					</p>
-				{/if}
-				<div class="flex items-center gap-3">
-					<Button size="sm" onclick={() => triggerApply()} class="gap-1.5">
-						<RotateCw class="size-3.5" /> Retry
-					</Button>
-					<a
-						href={failureSettingsHref(firstFailureError)}
-						class="text-muted-foreground text-xs underline"
-					>
-						{failureSettingsLabel(firstFailureError)}
-					</a>
-				</div>
-			</div>
-		{:else if m?.has_data}
-			<LayerMap
-				projectId={projectStore.id}
-				{layers}
-				bbox={region.data ?? null}
-				version={m?.version ?? null}
-			/>
-			<LayerPanel {layers} />
-		{:else}
-			<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-				<p class="text-muted-foreground max-w-md text-sm">
-					The pipeline produced no mappable layers for this configuration.
+			{#if failedSteps.length > 0}
+				<ul
+					class="bg-muted/30 max-h-48 w-full max-w-md space-y-2 overflow-auto rounded-lg border p-3 text-left"
+				>
+					{#each failedSteps as f (f.step + f.error)}
+						<li class="text-xs">
+							<span class="text-destructive font-medium capitalize">{f.step}</span>
+							<span class="text-muted-foreground block font-mono break-words whitespace-pre-wrap">
+								{friendlyFailure(f.error)}
+							</span>
+						</li>
+					{/each}
+				</ul>
+			{:else}
+				<p class="text-muted-foreground max-w-md text-xs">
+					{friendlyFailure(summaryFailure)}
 				</p>
-				<a href="/settings/general" class="text-muted-foreground text-xs underline">
-					Edit configuration in Settings
+			{/if}
+			<div class="flex items-center gap-3">
+				<Button size="sm" onclick={() => triggerApply()} class="gap-1.5">
+					<RotateCw class="size-3.5" /> Retry
+				</Button>
+				<a
+					href={failureSettingsHref(firstFailureError)}
+					class="text-muted-foreground text-xs underline"
+				>
+					{failureSettingsLabel(firstFailureError)}
 				</a>
 			</div>
-		{/if}
-	</div>
+		</div>
+	{:else if m?.has_data}
+		<LayerMap
+			projectId={projectStore.id}
+			{layers}
+			bbox={region.data ?? null}
+			version={m?.version ?? null}
+		/>
+		<LayerPanel {layers} />
+	{:else}
+		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+			<p class="text-muted-foreground max-w-md text-sm">
+				The pipeline produced no mappable layers for this configuration.
+			</p>
+			<a href="/settings/general" class="text-muted-foreground text-xs underline">
+				Edit configuration in Settings
+			</a>
+		</div>
+	{/if}
 </div>
