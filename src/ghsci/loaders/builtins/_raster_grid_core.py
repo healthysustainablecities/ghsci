@@ -196,19 +196,29 @@ def emit_cell(
 def cell_intersects_region(
     cell_geom_4326: Any,
     region_polygon_4326: Any,
+    *,
+    min_overlap_fraction: float = 0.1,
 ) -> bool:
     """Whether an emitted grid cell should receive the analysis-region
-    containment relationship.
+    containment relationship — i.e. is *reported*.
 
-    The raster may be vectorized against a buffered acquisition polygon, while
-    reporting still needs the unbuffered ``project_region`` descendant chain.
-    A positive intersection is the appropriate scope test for boundary cells:
-    it mirrors the default raster-pixel inclusion policy and keeps edge cells
-    reportable when they overlap the analysis region.
+    The raster is vectorized against the buffered acquisition polygon, but
+    reporting needs the unbuffered ``project_region`` descendant chain. Legacy v0
+    (``_12_aggregation``) keeps a cell only when at least ``min_overlap_fraction``
+    (default 0.1 = 10%) of its area falls inside the analysis region — so sliver
+    cells grazing the boundary don't dilute the population-weighted city
+    aggregates. Matches ``ST_Area(ST_Intersection(cell, region)) / ST_Area(cell)
+    >= 0.1``. (The area ratio is taken in 4326; for a single small cell the
+    projection distortion is ~constant, so the ratio matches a metric-CRS ratio.)
     """
 
+    cell_area = float(getattr(cell_geom_4326, "area", 0.0))
+    if cell_area <= 0.0:
+        return False
     inter = cell_geom_4326.intersection(region_polygon_4326)
-    return not inter.is_empty and getattr(inter, "area", 0.0) > 0
+    if inter.is_empty:
+        return False
+    return (float(getattr(inter, "area", 0.0)) / cell_area) >= min_overlap_fraction
 
 
 def iterate_pixels(
