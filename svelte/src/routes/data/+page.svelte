@@ -10,6 +10,7 @@
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { problemMessage } from '$lib/api/submit';
 	import { projectStore } from '$lib/stores/project.svelte';
+	import { topbar } from '$lib/stores/topbar.svelte';
 	import { projectAssetsQuery, triggerRefreshSources, formatBytes } from '$lib/api/assets';
 	import { runProgressQuery, RUN_TERMINAL } from '$lib/api/layers';
 	import { Button } from '$lib/components/ui/button';
@@ -19,6 +20,13 @@
 	// home while the store is still restoring the project's id from localStorage.
 	$effect(() => {
 		if (!projectStore.resuming && !projectStore.id) goto('/');
+	});
+
+	// Surface "Refresh sources" in the app top bar (the snippet closes over
+	// `refreshing` so its label/disabled stay live).
+	$effect(() => {
+		topbar.set(pageActions);
+		return () => topbar.clear();
 	});
 
 	const assets = projectAssetsQuery(() => projectStore.id);
@@ -81,27 +89,21 @@
 
 <svelte:head><title>GHSCI — Data</title></svelte:head>
 
-<div class="mx-auto flex max-w-6xl flex-col gap-6 px-6 py-8">
-	<header class="flex items-center justify-between gap-4">
-		<div class="flex items-center gap-4">
-			<a href="/" class="text-muted-foreground hover:text-foreground text-sm">&larr; Dashboard</a>
-			<h1 class="text-lg font-bold tracking-tight">
-				{projectStore.config.name || 'Data'} — raw sources
-			</h1>
-		</div>
-		<Button
-			variant="outline"
-			size="sm"
-			class="gap-2"
-			onclick={refreshSources}
-			disabled={refreshing}
-			title="Re-download & re-compute every source, pulling the latest upstream snapshot"
-		>
-			<RefreshCw class="size-3.5 {refreshing ? 'animate-spin' : ''}" />
-			{refreshing ? 'Refreshing…' : 'Refresh sources'}
-		</Button>
-	</header>
+{#snippet pageActions()}
+	<Button
+		variant="outline"
+		size="sm"
+		class="gap-2"
+		onclick={refreshSources}
+		disabled={refreshing}
+		title="Re-download & re-compute every source, pulling the latest upstream snapshot"
+	>
+		<RefreshCw class="size-3.5 {refreshing ? 'animate-spin' : ''}" />
+		{refreshing ? 'Refreshing…' : 'Refresh sources'}
+	</Button>
+{/snippet}
 
+<div class="mx-auto flex max-w-6xl flex-col gap-6 px-6 py-8">
 	{#if refreshError}
 		<div
 			class="border-destructive/40 bg-destructive/10 text-destructive rounded-lg border px-4 py-3 text-sm"

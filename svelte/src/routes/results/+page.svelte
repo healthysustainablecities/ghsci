@@ -18,6 +18,7 @@
 	import { choroplethScaleFromValues } from '$lib/components/explore/paint';
 	import { paletteRamp } from '$lib/components/explore/palettes';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
+	import { topbar } from '$lib/stores/topbar.svelte';
 	import { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Switch } from '$lib/components/ui/switch';
@@ -32,6 +33,11 @@
 
 	$effect(() => {
 		if (!projectStore.resuming && !projectStore.id) goto('/');
+	});
+
+	// No top-bar action on this page — clear any left by the previous route.
+	$effect(() => {
+		topbar.clear();
 	});
 
 	const projectId = () => projectStore.id;
@@ -176,267 +182,254 @@
 
 <svelte:head><title>GHSCI — Results</title></svelte:head>
 
-<div class="flex h-screen flex-col">
-	<header class="flex items-center justify-between border-b px-6 py-3">
-		<div class="flex items-center gap-4">
-			<a href="/" class="text-muted-foreground hover:text-foreground text-sm">&larr; Dashboard</a>
-			<h1 class="text-lg font-bold tracking-tight">
-				{projectStore.config.name || 'Results'}
-			</h1>
+<div class="relative h-full">
+	{#if !projectStore.id}
+		<!-- redirecting to the selector -->
+	{:else if manifest.isPending}
+		<div class="text-muted-foreground flex h-full items-center justify-center text-sm">
+			Loading results…
 		</div>
-	</header>
-
-	<div class="relative flex-1">
-		{#if !projectStore.id}
-			<!-- redirecting to the selector -->
-		{:else if manifest.isPending}
-			<div class="text-muted-foreground flex h-full items-center justify-center text-sm">
-				Loading results…
-			</div>
-		{:else if manifest.isError}
-			<div class="text-destructive flex h-full items-center justify-center text-sm">
-				Could not load results. Is the backend running?
-			</div>
-		{:else if building}
-			<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-				<span
-					class="text-muted-foreground h-6 w-6 animate-spin rounded-full border-2 border-current border-t-transparent"
-				></span>
-				<p class="text-foreground text-sm font-medium">Building the project data…</p>
-				<p class="text-muted-foreground text-xs">
-					This view updates automatically when it finishes.
-				</p>
-			</div>
-		{:else if !ready}
-			<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-				<p class="text-muted-foreground max-w-md text-sm">
-					{#if dataState === 'failed'}
-						The last data build failed. Open Explore to see why and rebuild.
-					{:else}
-						No data has been built for this project yet. Open Explore to build the map layers, then
-						come back to explore the results.
-					{/if}
-				</p>
-				<Button href="/explore" variant="default" class="gap-2">
-					<MapIcon class="size-4" /> Open Explore
-				</Button>
-			</div>
-		{:else if listing.isPending}
-			<div class="text-muted-foreground flex h-full items-center justify-center text-sm">
-				Loading indicators…
-			</div>
-		{:else if renderableItems.length === 0}
-			<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-				<p class="text-muted-foreground max-w-md text-sm">
-					No indicators have been computed yet. Run
-					<span class="text-foreground font-medium">Compute indicators</span> to explore density, accessibility
-					and walkability here.
-				</p>
-				<Button href="/indicators" variant="default" class="gap-2">
-					<Calculator class="size-4" /> Compute indicators
-				</Button>
-			</div>
-		{:else}
-			<!-- Hybrid layout: linked map on the left, results panel on the right. -->
-			<div class="flex h-full">
-				<div class="relative min-w-0 flex-1">
-					<ResultsMap
-						projectId={projectStore.id}
-						geojson={geomGeojson.data}
-						{valueById}
-						{scale}
-						{grain}
-						filterToValues={!!selectedItem && !metricLoading}
-						{metricLabel}
-						{metricUnit}
-						bbox={region.data ?? null}
-						{selection}
-					/>
-					{#if metricLoading}
-						<div
-							class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-background/10 backdrop-blur-[1px]"
-						>
-							<div
-								role="status"
-								aria-live="polite"
-								class="bg-background/90 text-foreground w-64 rounded-lg border p-3 shadow-lg backdrop-blur"
-							>
-								<div class="flex items-center gap-2">
-									<span
-										class="text-primary h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
-									></span>
-									<div>
-										<p class="text-xs font-medium">Loading indicator</p>
-										<p class="text-muted-foreground text-[10px]">
-											Joining values to the result layer…
-										</p>
-									</div>
-								</div>
-								<div class="bg-muted mt-3 h-1 overflow-hidden rounded-full">
-									<div class="bg-primary/70 h-full w-1/2 animate-pulse rounded-full"></div>
-								</div>
-							</div>
-						</div>
-					{/if}
-					<!-- Floating legend over the map (Felt/Kepler style); non-interactive
-						 so it never steals map drags. Frees the panel's vertical space. -->
+	{:else if manifest.isError}
+		<div class="text-destructive flex h-full items-center justify-center text-sm">
+			Could not load results. Is the backend running?
+		</div>
+	{:else if building}
+		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+			<span
+				class="text-muted-foreground h-6 w-6 animate-spin rounded-full border-2 border-current border-t-transparent"
+			></span>
+			<p class="text-foreground text-sm font-medium">Building the project data…</p>
+			<p class="text-muted-foreground text-xs">This view updates automatically when it finishes.</p>
+		</div>
+	{:else if !ready}
+		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+			<p class="text-muted-foreground max-w-md text-sm">
+				{#if dataState === 'failed'}
+					The last data build failed. Open Explore to see why and rebuild.
+				{:else}
+					No data has been built for this project yet. Open Explore to build the map layers, then
+					come back to explore the results.
+				{/if}
+			</p>
+			<Button href="/explore" variant="default" class="gap-2">
+				<MapIcon class="size-4" /> Open Explore
+			</Button>
+		</div>
+	{:else if listing.isPending}
+		<div class="text-muted-foreground flex h-full items-center justify-center text-sm">
+			Loading indicators…
+		</div>
+	{:else if renderableItems.length === 0}
+		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+			<p class="text-muted-foreground max-w-md text-sm">
+				No indicators have been computed yet. Run
+				<span class="text-foreground font-medium">Compute indicators</span> to explore density, accessibility
+				and walkability here.
+			</p>
+			<Button href="/indicators" variant="default" class="gap-2">
+				<Calculator class="size-4" /> Compute indicators
+			</Button>
+		</div>
+	{:else}
+		<!-- Hybrid layout: linked map on the left, results panel on the right. -->
+		<div class="flex h-full">
+			<div class="relative min-w-0 flex-1">
+				<ResultsMap
+					projectId={projectStore.id}
+					geojson={geomGeojson.data}
+					{valueById}
+					{scale}
+					{grain}
+					filterToValues={!!selectedItem && !metricLoading}
+					{metricLabel}
+					{metricUnit}
+					bbox={region.data ?? null}
+					{selection}
+				/>
+				{#if metricLoading}
 					<div
-						class="bg-background/85 pointer-events-none absolute bottom-4 left-4 z-10 w-56 rounded-lg border p-2.5 shadow-md backdrop-blur"
+						class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-background/10 backdrop-blur-[1px]"
 					>
-						<GraduatedLegend {scale} label={metricLabel} />
-					</div>
-				</div>
-
-				<aside class="bg-background w-[360px] shrink-0 space-y-4 overflow-y-auto border-l p-4">
-					<!-- Compact ⌘K metric selector (replaces the always-expanded list). -->
-					<MetricCombobox
-						items={renderableItems}
-						selectedSlug={selection.selectedSlug}
-						onSelect={(slug, rsid) => selection.selectMetric(slug, rsid)}
-					/>
-
-					<div class="flex items-start justify-between gap-2">
-						<div>
-							<h2 class="text-sm font-semibold">{metricLabel}</h2>
-							<p class="text-muted-foreground text-xs">{metricCaption}</p>
-						</div>
-						{#if canCompare}
-							<label class="flex shrink-0 items-center gap-1.5 text-[11px]">
-								<span class="text-muted-foreground">Legacy</span>
-								<Switch
-									checked={selection.compareLegacy}
-									onCheckedChange={(v) => selection.setCompareLegacy(v)}
-								/>
-							</label>
-						{/if}
-					</div>
-
-					{#if metricLoading}
 						<div
 							role="status"
 							aria-live="polite"
-							class="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
+							class="bg-background/90 text-foreground w-64 rounded-lg border p-3 shadow-lg backdrop-blur"
 						>
 							<div class="flex items-center gap-2">
 								<span
 									class="text-primary h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
 								></span>
 								<div>
-									<p class="text-sm font-medium">Loading indicator values</p>
-									<p class="text-muted-foreground text-xs">
-										Preparing the map, summary and distribution.
+									<p class="text-xs font-medium">Loading indicator</p>
+									<p class="text-muted-foreground text-[10px]">
+										Joining values to the result layer…
 									</p>
 								</div>
 							</div>
-							<div class="mt-4 space-y-2">
-								<div class="bg-muted h-7 w-28 animate-pulse rounded"></div>
-								<div class="grid grid-cols-4 gap-2">
-									<div class="bg-muted h-10 animate-pulse rounded"></div>
-									<div class="bg-muted h-10 animate-pulse rounded"></div>
-									<div class="bg-muted h-10 animate-pulse rounded"></div>
-									<div class="bg-muted h-10 animate-pulse rounded"></div>
-								</div>
+							<div class="bg-muted mt-3 h-1 overflow-hidden rounded-full">
+								<div class="bg-primary/70 h-full w-1/2 animate-pulse rounded-full"></div>
 							</div>
 						</div>
-						<section class="space-y-1.5">
-							<div class="flex items-center justify-between">
-								<h3 class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
-									Distribution
-								</h3>
-							</div>
-							<div class="rounded-lg border p-3">
-								<div class="flex h-32 items-end gap-1">
-									<div class="bg-muted h-16 flex-1 animate-pulse rounded-sm"></div>
-									<div class="bg-muted h-24 flex-1 animate-pulse rounded-sm"></div>
-									<div class="bg-muted h-20 flex-1 animate-pulse rounded-sm"></div>
-									<div class="bg-muted h-12 flex-1 animate-pulse rounded-sm"></div>
-									<div class="bg-muted h-8 flex-1 animate-pulse rounded-sm"></div>
-									<div class="bg-muted h-5 flex-1 animate-pulse rounded-sm"></div>
-								</div>
-							</div>
-						</section>
-					{:else if compareOn}
-						<ParityCompare modernValues={values} {legacyValues} unit={metricUnit} />
-					{:else}
-						<BenchmarkCard label={metricLabel} caption={metricCaption} unit={metricUnit} {values} />
-					{/if}
+					</div>
+				{/if}
+				<!-- Floating legend over the map (Felt/Kepler style); non-interactive
+						 so it never steals map drags. Frees the panel's vertical space. -->
+				<div
+					class="bg-background/85 pointer-events-none absolute bottom-4 left-4 z-10 w-56 rounded-lg border p-2.5 shadow-md backdrop-blur"
+				>
+					<GraduatedLegend {scale} label={metricLabel} />
+				</div>
+			</div>
 
-					{#if selectedItem && selection.selectedResultSetId && !metricLoading}
-						<ExportMenu projectId={projectStore.id} resultSetId={selection.selectedResultSetId} />
-					{/if}
+			<aside class="bg-background w-[360px] shrink-0 space-y-4 overflow-y-auto border-l p-4">
+				<!-- Compact ⌘K metric selector (replaces the always-expanded list). -->
+				<MetricCombobox
+					items={renderableItems}
+					selectedSlug={selection.selectedSlug}
+					onSelect={(slug, rsid) => selection.selectMetric(slug, rsid)}
+				/>
 
-					{#if !metricLoading}
-						<section class="space-y-1.5">
-							<div class="flex items-center justify-between gap-2">
-								<h3 class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
-									Distribution
-								</h3>
-								<div class="flex items-center gap-1">
-									{#if !compareOn}
-										<div class="flex gap-0.5 rounded-md border p-0.5">
-											{#each CHART_KINDS as opt (opt.k)}
-												<button
-													type="button"
-													aria-pressed={chartKind === opt.k}
-													class={`rounded px-1.5 py-0.5 text-[10px] ${
-														chartKind === opt.k
-															? 'bg-accent text-accent-foreground'
-															: 'text-muted-foreground hover:text-foreground'
-													}`}
-													onclick={() => selection.setChartKind(opt.k)}
-												>
-													{opt.label}
-												</button>
-											{/each}
-										</div>
-									{/if}
+				<div class="flex items-start justify-between gap-2">
+					<div>
+						<h2 class="text-sm font-semibold">{metricLabel}</h2>
+						<p class="text-muted-foreground text-xs">{metricCaption}</p>
+					</div>
+					{#if canCompare}
+						<label class="flex shrink-0 items-center gap-1.5 text-[11px]">
+							<span class="text-muted-foreground">Legacy</span>
+							<Switch
+								checked={selection.compareLegacy}
+								onCheckedChange={(v) => selection.setCompareLegacy(v)}
+							/>
+						</label>
+					{/if}
+				</div>
+
+				{#if metricLoading}
+					<div
+						role="status"
+						aria-live="polite"
+						class="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
+					>
+						<div class="flex items-center gap-2">
+							<span
+								class="text-primary h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
+							></span>
+							<div>
+								<p class="text-sm font-medium">Loading indicator values</p>
+								<p class="text-muted-foreground text-xs">
+									Preparing the map, summary and distribution.
+								</p>
+							</div>
+						</div>
+						<div class="mt-4 space-y-2">
+							<div class="bg-muted h-7 w-28 animate-pulse rounded"></div>
+							<div class="grid grid-cols-4 gap-2">
+								<div class="bg-muted h-10 animate-pulse rounded"></div>
+								<div class="bg-muted h-10 animate-pulse rounded"></div>
+								<div class="bg-muted h-10 animate-pulse rounded"></div>
+								<div class="bg-muted h-10 animate-pulse rounded"></div>
+							</div>
+						</div>
+					</div>
+					<section class="space-y-1.5">
+						<div class="flex items-center justify-between">
+							<h3 class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
+								Distribution
+							</h3>
+						</div>
+						<div class="rounded-lg border p-3">
+							<div class="flex h-32 items-end gap-1">
+								<div class="bg-muted h-16 flex-1 animate-pulse rounded-sm"></div>
+								<div class="bg-muted h-24 flex-1 animate-pulse rounded-sm"></div>
+								<div class="bg-muted h-20 flex-1 animate-pulse rounded-sm"></div>
+								<div class="bg-muted h-12 flex-1 animate-pulse rounded-sm"></div>
+								<div class="bg-muted h-8 flex-1 animate-pulse rounded-sm"></div>
+								<div class="bg-muted h-5 flex-1 animate-pulse rounded-sm"></div>
+							</div>
+						</div>
+					</section>
+				{:else if compareOn}
+					<ParityCompare modernValues={values} {legacyValues} unit={metricUnit} />
+				{:else}
+					<BenchmarkCard label={metricLabel} caption={metricCaption} unit={metricUnit} {values} />
+				{/if}
+
+				{#if selectedItem && selection.selectedResultSetId && !metricLoading}
+					<ExportMenu projectId={projectStore.id} resultSetId={selection.selectedResultSetId} />
+				{/if}
+
+				{#if !metricLoading}
+					<section class="space-y-1.5">
+						<div class="flex items-center justify-between gap-2">
+							<h3 class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
+								Distribution
+							</h3>
+							<div class="flex items-center gap-1">
+								{#if !compareOn}
 									<div class="flex gap-0.5 rounded-md border p-0.5">
-										{#each AXIS_SCALES as opt (opt.k)}
+										{#each CHART_KINDS as opt (opt.k)}
 											<button
 												type="button"
-												aria-pressed={axisScale === opt.k}
+												aria-pressed={chartKind === opt.k}
 												class={`rounded px-1.5 py-0.5 text-[10px] ${
-													axisScale === opt.k
+													chartKind === opt.k
 														? 'bg-accent text-accent-foreground'
 														: 'text-muted-foreground hover:text-foreground'
 												}`}
-												onclick={() => selection.setAxisScale(opt.k)}
+												onclick={() => selection.setChartKind(opt.k)}
 											>
 												{opt.label}
 											</button>
 										{/each}
 									</div>
-									<input
-										type="number"
-										min="8"
-										max="80"
-										step="1"
-										value={binCount}
-										aria-label="Distribution classes"
-										class="border-input bg-input/30 h-6 w-12 rounded border px-1 text-right text-[10px] tabular-nums"
-										onchange={(e) =>
-											selection.setBinCount(Number((e.currentTarget as HTMLInputElement).value))}
-									/>
+								{/if}
+								<div class="flex gap-0.5 rounded-md border p-0.5">
+									{#each AXIS_SCALES as opt (opt.k)}
+										<button
+											type="button"
+											aria-pressed={axisScale === opt.k}
+											class={`rounded px-1.5 py-0.5 text-[10px] ${
+												axisScale === opt.k
+													? 'bg-accent text-accent-foreground'
+													: 'text-muted-foreground hover:text-foreground'
+											}`}
+											onclick={() => selection.setAxisScale(opt.k)}
+										>
+											{opt.label}
+										</button>
+									{/each}
 								</div>
+								<input
+									type="number"
+									min="8"
+									max="80"
+									step="1"
+									value={binCount}
+									aria-label="Distribution classes"
+									class="border-input bg-input/30 h-6 w-12 rounded border px-1 text-right text-[10px] tabular-nums"
+									onchange={(e) =>
+										selection.setBinCount(Number((e.currentTarget as HTMLInputElement).value))}
+								/>
 							</div>
-							<DistributionChart
-								{values}
-								{scale}
-								{selection}
-								kind={compareOn ? 'hist' : chartKind}
-								compareValues={compareOn ? legacyValues : []}
-								bins={binCount}
-								{axisScale}
-							/>
-							{#if compareOn}
-								<p class="text-muted-foreground text-[10px]">
-									<span class="text-[#dc2626]">▬</span> legacy v0 distribution
-								</p>
-							{/if}
-						</section>
-					{/if}
-				</aside>
-			</div>
-		{/if}
-	</div>
+						</div>
+						<DistributionChart
+							{values}
+							{scale}
+							{selection}
+							kind={compareOn ? 'hist' : chartKind}
+							compareValues={compareOn ? legacyValues : []}
+							bins={binCount}
+							{axisScale}
+						/>
+						{#if compareOn}
+							<p class="text-muted-foreground text-[10px]">
+								<span class="text-[#dc2626]">▬</span> legacy v0 distribution
+							</p>
+						{/if}
+					</section>
+				{/if}
+			</aside>
+		</div>
+	{/if}
 </div>

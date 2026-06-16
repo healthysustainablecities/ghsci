@@ -15,6 +15,7 @@
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { problemMessage } from '$lib/api/submit';
 	import { projectStore } from '$lib/stores/project.svelte';
+	import { topbar } from '$lib/stores/topbar.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { projectIndicatorsQuery, triggerIndicatorRun } from '$lib/api/indicators';
 	import { runProgressQuery, runFailuresQuery, RUN_TERMINAL } from '$lib/api/layers';
@@ -112,6 +113,13 @@
 		expanded.clear();
 	});
 
+	// Surface "Compute indicators" in the app top bar (the `pageActions` snippet
+	// closes over `running`/`listing` so its disabled state stays live).
+	$effect(() => {
+		topbar.set(pageActions);
+		return () => topbar.clear();
+	});
+
 	// --- presentation: merge pairs → logical indicators → family groups ----
 
 	// Live per-slug task status from the in-flight run (slug → status). Lets the
@@ -133,27 +141,21 @@
 
 <svelte:head><title>GHSCI — Indicators</title></svelte:head>
 
-<div class="mx-auto flex max-w-5xl flex-col gap-6 px-6 py-8">
-	<header class="flex items-center justify-between">
-		<div class="flex items-center gap-4">
-			<a href="/" class="text-muted-foreground hover:text-foreground text-sm">&larr; Dashboard</a>
-			<h1 class="text-lg font-bold tracking-tight">
-				{projectStore.config.name || 'Indicators'}
-			</h1>
-		</div>
-		<Button class="gap-2" onclick={compute} disabled={running || listing.isPending}>
-			{#if running}
-				<span
-					class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
-				></span>
-				Computing…
-			{:else}
-				<Calculator class="size-4" />
-				Compute indicators
-			{/if}
-		</Button>
-	</header>
+{#snippet pageActions()}
+	<Button class="gap-2" onclick={compute} disabled={running || listing.isPending}>
+		{#if running}
+			<span
+				class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
+			></span>
+			Computing…
+		{:else}
+			<Calculator class="size-4" />
+			Compute indicators
+		{/if}
+	</Button>
+{/snippet}
 
+<div class="mx-auto flex max-w-5xl flex-col gap-6 px-6 py-8">
 	{#if runError}
 		<div
 			class="border-destructive/40 bg-destructive/10 text-destructive rounded-lg border px-4 py-3 text-sm"
