@@ -40,10 +40,7 @@ export class ResultsSelection {
 	}
 
 	private sameRange(a: [number, number] | null, b: [number, number] | null): boolean {
-		return (
-			(a === null && b === null) ||
-			(!!a && !!b && a[0] === b[0] && a[1] === b[1])
-		);
+		return (a === null && b === null) || (!!a && !!b && a[0] === b[0] && a[1] === b[1]);
 	}
 
 	/** Pick an indicator to explore (or pass `null` for the default population
