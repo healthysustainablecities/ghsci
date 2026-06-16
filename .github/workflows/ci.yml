@@ -26,7 +26,9 @@ jobs:
   fast:
     name: Tier 1+2+3 (every commit)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # ~2 min of that is installing the geo/data stack (osmnx/pyrosm/geopandas);
+    # the Tier 1+2+3 suite itself is fast, but install + tests exceeded 5 min.
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
 
