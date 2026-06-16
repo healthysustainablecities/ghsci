@@ -45,7 +45,7 @@ Companion documents:
    - 5.3 [`NetworkLoaderParams`](#53-networkloaderparams)
    - 5.4 [`OsmLoaderParams`](#54-osmloaderparams)
    - 5.5 [`GtfsLoaderParams`](#55-gtfsloaderparams)
-   - 5.6 [`AccessibilityLoaderParams`](#56-accessibilityloaderparams)
+   - 5.6 [Accessibility is now indicators, not a loader](#56-accessibilityloaderparams)
    - 5.7 [`PoiLoaderParams`](#57-poiloaderparams)
    - 5.8 [`SamplePointLoaderParams`](#58-samplepointloaderparams)
    - 5.9 [`OpenSpaceLoaderParams`](#59-openspaceloaderparams)
@@ -92,12 +92,12 @@ The user-facing project definition. Everything the analyst chooses lives here.
 | `region` | `RegionDefinition` | required | Discriminated union — see §2.2. Defines the analysis polygon. |
 | `metric_crs` | `CRSReference` | required | Operator-declared **projected (metric)** operation CRS (§2.3). Used as the street network's `target_crs` (graph projection + consolidation tolerances in metres) and the region-buffer CRS — so apply **rejects a geographic CRS** (e.g. EPSG:4326) via `pyproj.CRS(...).is_projected`. v2 raster-native indicators compute areas via `pyproj.Geod` directly on EPSG:4326, so `metric_crs` is **not** used in the indicator math and is **not** used to interpret source files. Use a local UTM zone or EPSG:3857. |
 | `default_source_crs` | `CRSReference \| None` | `None` | Optional fallback CRS for source files that carry no embedded CRS metadata. Explicit source-level CRS wins, and embedded file metadata wins over both. This is not a project CRS. |
-| `target_year` | `int` (1900–2100) | required | Temporal scope. Used to: (a) suffix population observation `attribute_key` (`population_total_<year>`), (b) tag indicator runs in lineage, (c) drive `AccessibilityLoader.target_year` for density emission. |
+| `target_year` | `int` (1900–2100) | required | Temporal scope. Used to: (a) tag indicator runs in lineage, (b) drive the population auto-fetch year (`RasterGridLoader` Mode B). Curated population is the fixed observation key `population_total` (no year suffix). |
 | `country` | `CountryReference` | required | ISO 3166-1 alpha-2 (§2.4). Reports use this to pull country-level baselines for relative scoring. |
 | `sources` | `ProjectSources` | required | Data source bindings — see §3.1. |
 | `street_network` | `StreetNetworkConfig` | `StreetNetworkConfig()` | How the routable street network is built from OSM (travel-mode profile, origin model, topology, reader) — see §2.6. Replaces the former `sources.network_overrides`. |
 | `sample_points` | `SamplePointsConfig` | `SamplePointsConfig()` | Origin sampling along the network (§2.7). Replaces `sources.sample_points_overrides`. |
-| `accessibility` | `AccessibilityConfig` | `AccessibilityConfig()` | Routing radius / density buffer / scoring formula (§2.7). Replaces `sources.accessibility_overrides`. |
+| `indicators` | `IndicatorSettings` | `IndicatorSettings()` | Per-indicator method/parameter configuration: `overrides` (per-slug param overrides — routing radius, density buffer/formula, sample-point snap, access-score thresholds) + `disabled` (variant selection) — see §6. |
 | `poi` | `PoiConfig` | `PoiConfig()` | Per-project POI (destination) taxonomy overlays (§2.7). Replaces `sources.poi_overrides`. |
 | `documentation` | `ProjectDocumentation` | `ProjectDocumentation()` | Author and contact info — see §2.5. |
 | `policy_review_path` | `Path \| None` | `None` | Optional path to a policy-review markdown/PDF; surfaces verbatim in the project report. |
@@ -215,12 +215,19 @@ driving) — adding a mode is a one-line registry entry, with no loader change.
 
 `src/ghsci/settings/accessibility.py`
 
-Four typed top-level sections configure the OSM-derived accessibility pipeline.
-They replace the former `ProjectSources.*_overrides` dicts (same defaults, now
-validated). Each holds **only operator-facing** knobs; resolver-owned identity
-(`feature_type_id`, `region_record_ref`, CRS pins, `pop_attribute_key`,
-`target_year`, `origin_model`) is wired by the resolver and structurally absent
-from these models (`extra="forbid"`).
+Three typed top-level sections configure the OSM-derived accessibility pipeline:
+`sample_points` and `poi` (below) plus `street_network` (§2.6). They replace the
+former `ProjectSources.*_overrides` dicts (same defaults, now validated). Each
+holds **only operator-facing** knobs; resolver-owned identity (`feature_type_id`,
+`region_record_ref`, CRS pins, `target_year`, `origin_model`) is wired by the
+resolver and structurally absent from these models (`extra="forbid"`).
+
+The accessibility *indicator* knobs (routing radius `accessibility_distance_m`,
+density buffer `density_buffer_m`, `density_formula`,
+`intersection_count_tolerance_m`, `sample_point_snap`, access-score thresholds)
+are **not** here — they are per-indicator and live under
+`project_config.indicators.overrides[<slug>]` (§6), validated against each
+indicator's parameter schema.
 
 **`sample_points: SamplePointsConfig`** — origin sampling (only when
 `street_network.origin_model="street_sample_points"`).
@@ -229,15 +236,6 @@ from these models (`extra="forbid"`).
 |---|---|---|---|
 | `interval_m` | `PositiveFloat` | `30.0` | Spacing between sample points along each edge (m). Legacy = 30. |
 | `clip_to_grid_cells` | `bool` | `False` | Drop sample points outside every grid cell — legacy parity when paired with `region.buffer_m`. |
-
-**`accessibility: AccessibilityConfig`** — routing radius, density buffer, scoring.
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `accessibility_distance_m` | `PositiveFloat` | `1500.0` | Nearest-destination Dijkstra search radius (m). |
-| `density_buffer_m` | `PositiveFloat` | `1000.0` | Family-2 network-density buffer radius (m). |
-| `intersection_count_tolerance_m` | `PositiveFloat \| None` | `None` | Node-merge tolerance for intersection counting (legacy 12 m). `None` = raw graph nodes. |
-| `density_formula` | `Literal["network_buffer_sum","unique_cell_mean"]` | `"network_buffer_sum"` | v2 modern (`Σ/πr²`) vs legacy v0 parity (`unique_cell_mean`). Diverge ~55% on Las Palmas. |
 
 **`poi: PoiConfig`** — per-project redefinition of which OSM features are
 destinations (overlay files fingerprinted → re-apply re-derives on change).
@@ -276,10 +274,12 @@ selections** — loader processing knobs live in typed top-level sections (§2.6
 
 > **Breaking change (fast-follow):** the former `sample_points_overrides` /
 > `accessibility_overrides` / `poi_overrides` / `open_space_overrides` dicts on
-> `ProjectSources` are **removed**. Their knobs are now typed top-level sections
-> — `sample_points`, `accessibility`, `poi` (§2.7) — exactly like
-> `street_network` (§2.6) replaced `network_overrides`. (Open space has no
-> config section — its definition is fixed in code.) A stale config carrying
+> `ProjectSources` are **removed**. Their knobs are now typed sections —
+> `sample_points`, `poi` (§2.7) — exactly like `street_network` (§2.6) replaced
+> `network_overrides`. (Open space has no config section — its definition is
+> fixed in code. The former `accessibility_overrides` knobs are now per-indicator
+> overrides under `project_config.indicators`, §6 — accessibility is an indicator,
+> not a loader.) A stale config carrying
 > the old keys is rejected by `extra="forbid"`. These loaders derive from
 > upstream loader output (not external data), so they were never full
 > `SourceSelection` rows; the typed sections give them validation,
@@ -355,6 +355,8 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | `cors` | `CorsSettings` | `CorsSettings()` | CORS allowed origins, credentials. §4.5 |
 | `lineage` | `LineageSettings` | `LineageSettings()` | OpenLineage emission. §4.6 |
 | `geocoding` | `GeocodingSettings` | `GeocodingSettings()` | Nominatim client for `region.kind="place"`. §4.7 |
+| `cache` | `CacheSettings` | `CacheSettings()` | Server-side caching (cachelib; `file`/`memory`) — global kill-switch + per-namespace policy. `dir` derives from `storage.data_dir` unless set. See `CACHING.md`. |
+| `gtfs` | `GtfsSettings` | `GtfsSettings()` | Public-transport (GTFS) service-fetch keys. `transitland_api_key: str \| None = None` (env `GHSCI_GTFS__TRANSITLAND_API_KEY`); absent ⇒ the Transitland provider is disabled (discovery returns "configure a key"), the Mobility Database provider is keyless. |
 
 ### 4.2 `StorageSettings`
 
@@ -432,8 +434,8 @@ All loader params share these conventions:
 - `extra="forbid"`, `frozen=True`.
 - Passed in via `SourceSelection.params` (for ingestion loaders) or mapped by
   the resolver from typed config sections — `street_network` (§2.6) and the
-  accessibility-pipeline sections `sample_points` / `accessibility` / `poi`
-  (§2.7) — for derive-only loaders. (`OpenSpaceLoader` has no config section;
+  accessibility-pipeline sections `sample_points` / `poi` (§2.7) — for
+  derive-only loaders. (`OpenSpaceLoader` has no config section;
   the resolver wires only its `feature_type_id` / `region_record_ref` /
   `metric_crs`.)
 - Validated at apply-time. Errors surface as RFC 9457 problem responses on the
@@ -564,27 +566,14 @@ Parses one or more GTFS feeds into `pt_stop` features with headway observations.
 | `legacy_no_direction_split` | `bool` | `False` | Skip per-direction split + min-across-directions aggregation. Restores bit-exact GHSCI v0 paper parity (which under-reported headway on bidirectional rail). |
 | `source_record_ref_prefix` | `str` | `"pt_stop"` | Record-ref prefix. |
 
-### 5.6 `AccessibilityLoaderParams`
-
-`src/ghsci/loaders/builtins/accessibility.py:177-326`
-
-Derive-only loader that computes nearest-POI distances and density observations
-per sample point. Operator-facing knobs are configured via the typed
-`ProjectConfig.accessibility` section (§2.7); the resolver maps them, plus
-resolver-owned CRS/year/pop-key plumbing, into these params.
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `accessibility_distance_m` | `float` | `1500.0` | Max search radius for nearest-POI queries (validator `_positive` enforces > 0). Default 1500 m gives headroom around the indicator-side 500 m threshold. **Note:** legacy v0 uses 500 m here (the same value as the indicator threshold), not 1500 m. |
-| `poi_crs` | `str` | required | CRS of upstream `PoiLoader` features. v1: `"EPSG:4326"`. |
-| `open_space_crs` | `str` | required | CRS of upstream `OpenSpaceLoader` features. v1: `"EPSG:4326"`. |
-| `gtfs_crs` | `str` | required | CRS of upstream `GtfsLoader` features. v1: `"EPSG:4326"`. |
-| `grid_cells_crs` | `str \| None` | `None` | CRS of upstream `RasterGridLoader` cells. Required when density emission is active (`target_year` set). |
-| `density_buffer_m` | `float` | `1000.0` | Network-buffer radius for population + intersection density (validator `_density_buffer_positive` enforces finite > 0). Legacy / Higgs et al. 2019: 1000 m. |
-| `target_year` | `int \| None` | `None` | Year suffix to construct `population_total_<year>` attribute key. `None` skips density emission. |
-| `pop_attribute_key` | `str \| None` | `None` | Override for the population observation attribute_key the density path reads. `None` falls back to `f"population_total_{target_year}"`. Resolver passes `raster_grid_params["attribute_key"]` so density stays consistent with whatever `RasterGridLoader` wrote. |
-| `intersection_count_tolerance_m` | `float \| None` | `None` | `None` (modern v2): count `degree >= 3` in the post-projection graph. `<positive float>` (legacy v0): cluster via `osmnx.consolidate_intersections(tolerance=...)`. On Las Palmas these differ ~60% before any other knob. |
-| `density_formula` | `Literal["network_buffer_sum","unique_cell_mean"]` | `"network_buffer_sum"` | `"network_buffer_sum"` (modern): Σ(reachable_attribute) / (π · buffer_km²). `"unique_cell_mean"` (legacy v0): mean of unique reached cells' pre-computed densities. ~55% divergence on Las Palmas. |
+> **Accessibility is no longer a loader.** The former `AccessibilityLoader`
+> (nearest-destination distances + neighbourhood densities) was reclassified as
+> scalar `direct` indicators in `src/ghsci/indicators/builtins/accessibility.py`.
+> Its knobs (`accessibility_distance_m`, `density_buffer_m`, `density_formula`,
+> `intersection_count_tolerance_m`, `sample_point_snap`) are now per-indicator
+> parameters set via `project_config.indicators.overrides[<slug>]` — see §6 and
+> the producer parameter models `DistanceProducerParams` /
+> `DensityProducerParams`.
 
 ### 5.7 `PoiLoaderParams`
 
@@ -763,11 +752,23 @@ sample_points:
   interval_m: 30.0
   clip_to_grid_cells: true
 
-accessibility:
-  accessibility_distance_m: 1500.0
-  density_buffer_m: 1000.0
-  density_formula: "unique_cell_mean"
-  intersection_count_tolerance_m: 10.0
+# Accessibility routing radius / density buffer / formula are per-INDICATOR
+# parameters now (accessibility is indicators, not a loader). Set them as
+# per-slug overrides keyed by the producer slug; unspecified params keep their
+# modern defaults.
+indicators:
+  overrides:
+    sp_distance_fresh_food_market_m:
+      accessibility_distance_m: 1500.0
+    sp_local_nh_avg_pop_density:
+      density_buffer_m: 1000.0
+      density_formula: "unique_cell_mean"
+      intersection_count_tolerance_m: 10.0
+    sp_local_nh_avg_intersection_density:
+      density_buffer_m: 1000.0
+      density_formula: "unique_cell_mean"
+      intersection_count_tolerance_m: 10.0
+  # disabled: []   # variant selection (e.g. drop a modern slug to keep its __legacy)
 
 # poi accepts taxonomy overlays; omitted = packaged defaults.
 # (open space has no config section — fixed legacy definition.)

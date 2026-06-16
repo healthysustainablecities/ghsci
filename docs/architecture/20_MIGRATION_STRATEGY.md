@@ -144,7 +144,7 @@ Recommended order:
 
 1. **Population vertical slice** (`RegionLoader`, `RasterGridLoader`, `population_per_sqkm` indicator). Phase 6.
 2. **OSM-derived features**: `OsmLoader` standardizes the PBF (no curated features), then `NetworkLoader` (→ `network` sentinel), `PoiLoader` (→ `poi`), and `OpenSpaceLoader` (→ `open_space`) each derive one feature type; the `SamplePointLoader` (region + network + raster_grid → sample points).
-3. **Accessibility loader** (produces the network-derived observations on sample points: distance-to-nearest + density (population, intersection)). The graph library lives inside this loader.
+3. **Accessibility producers** (the network-derived metrics on sample points: distance-to-nearest + density (population, intersection)). **Status:** these migrated from a planned `AccessibilityLoader` to `direct`/`composite` **indicators** (`indicators/builtins/accessibility.py`) — the graph Dijkstra now runs in the indicator compute run, not an ingest loader. Read "Accessibility loader" below as "accessibility producers".
 4. **Sample-point indicators** that read accessibility observations (e.g. `dist_to_nearest_fresh_food_market`, `pop_density_within_1000m`, `intersection_density_within_1000m`).
 5. **GTFS loader** (stops as features + per-stop headway observations) and the GTFS-aware accessibility indicators.
 6. **Composite indicators** (`sp_daily_living_score`, `sp_walkability_index`) that read other indicators' results via `IndicatorResultInput`.
@@ -164,7 +164,9 @@ Several feature types the indicators depend on are not directly fetched from ext
 | `grid_cell` | `RasterGridLoader` (`raster_grid`) | `region` |
 | `sample_point` | `SamplePointLoader` (`sample_points`) | `region` + `network` + `raster_grid` |
 | `pt_stop` (with headway observations) | `GtfsLoader` (`gtfs`) | `region` |
-| **Accessibility observations** on `sample_point` features (`distance_to_nearest_<category>_m`, `population_within_<buffer>m_network_per_sqkm`, `intersection_density_within_<buffer>m_network_per_sqkm`) | `AccessibilityLoader` (`accessibility`) | `upstream_loaders=[region, network, sample_points, poi, open_space, raster_grid]` (+ optional `gtfs`); the graph library lives inside this loader only |
+| **Accessibility metrics** on `sample_point` features (`distance_to_nearest_<category>_m`, `population_within_<buffer>m_network_per_sqkm`, `intersection_density_within_<buffer>m_network_per_sqkm`) | **migrated to indicators** (was `AccessibilityLoader`) | reads `FeatureInput(region/network/sample_point/poi/open_space)` + `ObservationInput(population_total)`; the graph Dijkstra lives in `indicators/builtins/accessibility.py` |
+
+> **Status caveat:** the accessibility row above no longer describes a loader. Accessibility migrated from a planned `AccessibilityLoader` to scalar `direct` distance/density indicators plus `composite` access-score indicators (`indicators/builtins/accessibility.py`); they run in the `kind="indicator_only"` compute run, not the ingest loader chain.
 
 This is the **normal loader pattern**, not a special case. The full contract is in `05_DATA_PIPELINE.md`, "Loader contract". Indicator migrations should assume their declared upstream feature types exist; adding a missing derivation is a loader change, not an indicator change.
 
@@ -186,7 +188,7 @@ Use this checklist for each indicator promoted from the legacy `@indicator(id=..
 
 ## Backend stability checkpoint
 
-After Phase 8, the backend is stable: the canonical schema, every loader, every indicator, the orchestrator, the API endpoints, and the per-step lineage / OpenLineage emission are all in place. The performance budgets from `06_CANONICAL_DATA_MODEL.md` have been exercised against city-scale workloads. The architecture's load-bearing claims (`19_POPULATION_VERTICAL_SLICE.md`'s 23 Verification by Phase 6 items) all hold.
+After Phase 8, the backend is stable: the canonical schema, every loader, every indicator, the orchestrator, the API endpoints, and the per-step lineage / OpenLineage emission are all in place. The performance budgets from `06_CANONICAL_DATA_MODEL.md` have been exercised against city-scale workloads. The architecture's load-bearing claims (`19_POPULATION_VERTICAL_SLICE.md`'s Verification by Phase 6 items) all hold.
 
 **Frontend and unified API design pass come *after* this checkpoint,** not before. The user-facing buildout sits on a stable backend foundation rather than chasing a moving target.
 
@@ -209,7 +211,7 @@ The endpoints have been shipped incrementally across Phases 2–8. This sub-phas
 
 Aligns the existing SvelteKit code in `svelte/` against [`18_FRONTEND_ARCHITECTURE.md`](18_FRONTEND_ARCHITECTURE.md):
 
-1. **Project-scope existing routes.** Migrate `/bulk-run`, `/map`, `/results`, `/settings` under `/projects/[project_id]/...`.
+1. **Flat routes, single current project.** The shipped model is a **single current project** resolved from `projectStore` + a `localStorage` id pointer, with **flat** routes (`/explore`, `/results`, `/indicators`, `/data`, `/settings/<section>`) — not a `/projects/[project_id]/…` tree. See `18_FRONTEND_ARCHITECTURE.md` "Route structure".
 2. **Generated SDK as the only API access path.** Refactor any hand-written `fetch` calls to use the typed client wrapper. Add the lint rule.
 3. **SSE consumption module** (`RunEventStream` in `src/lib/services/sse.ts`) per `18_FRONTEND_ARCHITECTURE.md` conventions, with reconnection and polling fallback.
 4. **State management alignment.** Convert any pre-runes patterns to Svelte 5 runes. Cross-route state in `lib/stores/` only when genuinely cross-route.

@@ -15,7 +15,7 @@ The data pipeline converts validated project intent and raw sources into canonic
 - **Apply is snapshot-pinned.** Re-applying a 6-month-old config snapshot uses the source versions recorded in that snapshot, not whatever is currently upstream.
 - **Idempotency at the run level.** Each `transformation_step` is its own `ingestion_run` with an `idempotency_key`; reruns reuse successful prior runs via partial unique constraint.
 - **Loader chaining for derivation.** `upstream_loaders=["..."]` + `provider="derived"` is the pattern for grid generation, sample point generation, OSM-derived features, accessibility observations.
-- **Network-derived metrics live in observations**, not in indicator kernels. The `AccessibilityLoader` precomputes per-sample-point distance/count/density observations; indicators read them.
+- **Network-derived metrics are computed by accessibility *indicators*, not a loader.** `direct` producer indicators (`sp_distance_<dest>_m`, `sp_local_nh_avg_pop_density`, `sp_local_nh_avg_intersection_density`) read `FeatureInput(network/sample_point/destination)` + `ObservationInput(population_total)` and run the Dijkstra in-kernel at compute time; the Family-1 `sp_access_<x>_score` slugs are `composite` consumers reading those producers.
 - **OpenLineage events** at run-level by default; per-`ingestion_run` events are opt-in (`DeploymentConfig.lineage.emit_per_task=true`). When enabled, `run.runId = ingestion_run.id` and a `parentRun` facet points at the run-level event.
 
 **v1 builtin loader set:** `RegionLoader`, `RasterGridLoader` (general-purpose raster→cells; default population pipeline), `OsmLoader`, `NetworkLoader`, `SamplePointLoader`, `GtfsLoader`, `OpenSpaceLoader`, `PoiLoader`.
@@ -474,7 +474,7 @@ class PoiLoader: ...
 class OpenSpaceLoader: ...
 ```
 
-The routable network is **not** stored as per-node/per-edge `feature` rows: `NetworkLoader` emits a single `network` sentinel feature whose `attributes_json` carries the nodes + edges GeoParquet paths (and `target_crs`). `SamplePointLoader` and `AccessibilityLoader` rebuild an in-memory graph from those parquet files at compute time.
+The routable network is **not** stored as per-node/per-edge `feature` rows: `NetworkLoader` emits a single `network` sentinel feature whose `attributes_json` carries the nodes + edges GeoParquet paths (and `target_crs`). `SamplePointLoader` rebuilds an in-memory graph from those parquet files at compute time, and the accessibility producer indicators do the same in their kernels (see `indicators/builtins/accessibility.py`).
 
 Tag-rule / overlay files (the packaged `who_destinations.yaml` + per-project POI `layer2_overlay_path`) are loader-config assets. They are **fingerprinted** by the loader's `source_fingerprint` (so a re-apply re-derives when a rule file changes) and snapshot-pinned through the project config. (Open space's definition is fixed in code — `_open_space_def.py` — and likewise fingerprinted via `source_fingerprint`, not a file asset.) (`catalog.file_asset` registration with `role='loader_config'` is part of the target design but not yet wired — see the `FileAssetRegistration` status note.)
 
@@ -505,7 +505,7 @@ public_open_space|leisure=park OR landuse=recreation_ground OR leisure=garden|po
 GTFS Schedule feeds (transit timetables) feed the GTFS-aware accessibility indicators. The architecture **adopts existing maintained libraries** rather than re-implementing GTFS parsing:
 
 - **gtfs-kit** ([github.com/mrcagney/gtfs_kit](https://github.com/mrcagney/gtfs_kit), MIT, actively maintained as of v14.x) — Python-native GTFS parsing, validation (structural + type + referential integrity), and schedule analysis. The pandas-friendly de facto standard.
-- **`GtfsExpectations`** Pydantic model — domain-specific consumer-side checks (calendar coverage within `analysis_period`; non-empty `stop_times`; headway distribution plausibility; `mode_filter` matches at least one route; stops within project region bounds). Implemented under the loader; runs as the validation gate per `05_DATA_PIPELINE.md` "Validation gate".
+- **`GtfsExpectations`** Pydantic model — domain-specific consumer-side checks (calendar coverage on `representative_date`; non-empty `stop_times`; headway distribution plausibility; `route_types` matches at least one route; stops within project region bounds). Implemented under the loader; runs as the validation gate per `05_DATA_PIPELINE.md` "Validation gate".
 
 **No JVM dependency.** GHSCI's deployment posture is Python-only (per `16_SECURITY_AND_DEPLOYMENT.md`) and the testing posture is Python-only (per `15_TESTING.md`). The official MobilityData/gtfs-validator (Java) is **not** used — we don't need full GTFS-publisher conformance certification for our consumer use case (computing stop locations and headways), and adding a JVM to CI or runtime contradicts the architecture. If a non-conformant feed slips past gtfs-kit + our `GtfsExpectations`, it's caught either at indicator-compute time (zero stops in the expected range fails the expectation suite) or by the per-record quarantine routing.
 
@@ -542,9 +542,9 @@ class GtfsLoader:
         ...
 
     def compute_headway(self, ctx, std, params) -> CuratedWriteBatch:
-        # For each stop, compute median inter-arrival time within
-        # ctx.params["analysis_period"] across trips matching
-        # ctx.params["mode_filter"] (route_types per mode). Use
+        # For each stop, compute median inter-arrival time on
+        # params.representative_date within params.time_window across
+        # trips matching params.route_types / params.agency_ids. Use
         # gtfs-kit's underlying stop_times table; we own the
         # ~30-line median-inter-arrival computation.
         ...
@@ -554,128 +554,72 @@ Loader parameters (Pydantic-modeled, declared on `@source_loader` via `parameter
 
 ```text
 class GtfsLoaderParams(BaseModel):
-    analysis_period: tuple[time, time] = (time(7, 0), time(19, 0))
-    headway_thresholds_min: list[int] = [20, 30]    # for downstream indicators
-    mode_filter: dict[str, list[int]] = {           # GTFS route_types per mode
-        "Tram": [0], "Metro": [1], "Rail": [2], "Bus": [3],
-        "Ferry": [4], "Trolleybus": [11],
-    }
-    agency_id_filter: list[str] | None = None
+    feed_paths: list[str] = []               # uploaded feed zips (Mode A)
+    fetch_feeds: list[dict] = []             # service-fetch specs (Mode B)
+    fetch_cache_dir: str | None = None       # where fetched feeds are cached
+    representative_date: str                 # "YYYYMMDD" service day
+    time_window: TCQSMTimeWindow = "weekday_am_peak"
+    threshold_class: NACTOFrequencyClass = "frequent_20"
+    route_types: list[RouteType] | None = None   # None = all modes
+    agency_ids: list[str] | None = None          # None = all agencies
+    interpolate_stop_times: bool = False
+    legacy_no_direction_split: bool = False  # bit-exact GHSCI v0 parity
 ```
 
-These parameters mirror the reference repo's `datasets.yml` GTFS section without inventing new vocabulary. They are snapshot-pinned through the project config snapshot, like every other loader parameter set.
+These parameters are snapshot-pinned through the project config snapshot, like every other loader parameter set. The `_at_least_one_feed` validator requires either uploaded `feed_paths` or `fetch_feeds` (both empty is rejected).
+
+**Mode A / Mode B (mirrors `RasterGridLoader`).** *Mode A* consumes uploaded feed zips (`feed_paths`). *Mode B* is service-fetch: `fetch_feeds` entries download feeds from the Mobility Database (keyless CSV catalog) or Transitland (REST API) via `loaders/builtins/_gtfs_fetch.py`, resolved by `GtfsLoader.resolve_runtime_params` (which runs before `source_fingerprint`) — each fetched feed is cached into `fetch_cache_dir` and appended to `feed_paths`, so the byte-hash fingerprint over the local feeds works unchanged.
 
 Observation key naming convention for GTFS:
 
 - `pt_stop_median_headway_min_07_19` — median headway in minutes for the 07:00–19:00 analysis period. The period slug encodes start/end hour to keep keys self-describing.
-- `pt_stop_service_modes` — JSON array of mode names (`["Bus","Tram"]`) the stop is served by, after `mode_filter` is applied.
+- `pt_stop_service_modes` — JSON array of mode names (`["Bus","Tram"]`) the stop is served by, after the `route_types` filter is applied.
 - Multiple analysis periods produce multiple keys (e.g. `…_07_09`, `…_17_19` for AM/PM peaks); each is a separate observation.
 
-Indicator side: `sp_access_pt_gtfs_freq_30_score` / `sp_access_pt_gtfs_freq_20_score` are computed by the `AccessibilityLoader` reading these `pt_stop_*` observations and producing per-sample-point distance-to-nearest-qualifying-stop observations. Indicator kernels then apply soft-threshold scoring (see `08_INDICATOR_AUTHORING.md`, "Example 1 — direct").
+Indicator side: `sp_access_pt_gtfs_freq_30_score` / `sp_access_pt_gtfs_freq_20_score` are computed by the accessibility producer indicators reading these `pt_stop_*` features and producing per-sample-point distance-to-nearest-qualifying-stop results, which the `composite` score indicators then read and apply soft-threshold scoring to (see `08_INDICATOR_AUTHORING.md`, "Example 1 — direct").
 
 GTFS-Realtime feeds (vehicle positions, real-time delays) are **out of v1 scope.** A `GtfsRealtimeLoader` could be added later behind the same loader contract using `MobilityData/gtfs-realtime-bindings` (Apache-2.0, actively maintained). Not addressed in v1 because the reference catalog's indicators all read from static schedules.
 
-### Network-derived metrics live in observations, not in indicator kernels
+### Network-derived metrics are computed by accessibility *indicators*, not a loader
 
-Several GHSCI indicators are network-derived: distance from each sample point to the nearest fresh-food market, count of POIs within a 500 m sausage buffer, population density within a 1000 m network neighbourhood, intersection density within a radius. These are **precomputed by an accessibility loader and persisted as `curated.observation` rows on `sample_point` features.** The graph library (rustworkx, igraph, etc.) is an internal implementation detail of that loader. Indicator kernels never see a graph — they read observations.
+Several GHSCI metrics are network-derived: distance from each sample point to the nearest fresh-food market, population density within a 1000 m network neighbourhood, intersection density within that neighbourhood. These are **not** produced by a loader — there is no `AccessibilityLoader`. They are computed by scalar accessibility *indicators* in [`indicators/builtins/accessibility.py`](../../src/ghsci/indicators/builtins/accessibility.py), and the full roster + execution contract live in `11_INDICATOR_CATALOG.md` and `10_INDICATOR_EXECUTION.md`. The pipeline's job is to ingest the *inputs* these indicators read: the `network` sentinel (NetworkLoader), `sample_point` origins (SamplePointLoader), the destination layers (`poi` / `open_space` / `pt_stop`), and the `population_total` observations on `grid_cell` (RasterGridLoader). The Dijkstra/zonal-stats run in the compute run, not in ingest.
 
-This is the **ELT pattern**: precompute the fact table once, queries become simple. It mirrors how dbt projects, data-warehouse cohort definitions, and similar analytical platforms structure precomputed network attributes.
+- **Distance producers** (8 `sp_distance_<destination>_m` slugs, `computation_kind="direct"`): read `FeatureInput("network")` (the sentinel carrying the nodes/edges GeoParquet paths), `FeatureInput("sample_point")` origins, and `FeatureInput(<destination>)`, rebuild the routable graph in-kernel, and emit one per-sample-point result per destination category.
+- **Density producers** (2: `sp_local_nh_avg_pop_density`, `sp_local_nh_avg_intersection_density`, `direct`): additionally read `FeatureInput("grid_cell")` + `ObservationInput("population_total")` for the neighbourhood population/intersection densities.
+- **Access scores** (the Family-1 `sp_access_<x>_score` slugs, `computation_kind="composite"`): read the matching distance producer via `IndicatorResultInput` and apply soft-threshold scoring (see `08_INDICATOR_AUTHORING.md`).
 
-```text
-@source_loader(
-    provider="derived",
-    integration_role="accessibility",
-    upstream_loaders=["region", "network", "sample_points",
-                      "poi", "open_space", "raster_grid"],
-    transformation_steps=["derive"],             # single step; graph build is in-process
-    parameters=AccessibilityLoaderParams,
-    expectation_set=AccessibilityExpectations,
-    produces_observation_keys=[                   # the 1000 m default density keys
-        "distance_to_nearest_fresh_food_market_m",
-        "distance_to_nearest_convenience_m",
-        "distance_to_nearest_public_transport_osm_m",
-        "distance_to_nearest_public_open_space_any_m",
-        "distance_to_nearest_public_open_space_large_m",
-        "distance_to_nearest_pt_stop_m",
-        "distance_to_nearest_pt_stop_with_headway_le_30min_m",
-        "distance_to_nearest_pt_stop_with_headway_le_20min_m",
-        "population_within_1000m_network_per_sqkm",
-        "intersection_density_within_1000m_network_per_sqkm",
-    ],
-)
-class AccessibilityLoader:
-    def derive(self, ctx, upstreams) -> CuratedWriteBatch:
-        graph = load_network_graph(upstreams["network"])   # rebuilt from GeoParquet
-        sps = load_sample_points(upstreams["sample_points"])
-        # snap each origin to its nearest graph NODE (scipy KDTree), then run
-        # bounded multi-source Dijkstra per destination category (poi / open_space
-        # / gtfs) and emit distance_to_nearest_* + density observations on the
-        # sample_point features.
-        ...
-        return CuratedWriteBatch(observations=observations)
-```
+Because the Dijkstra is an indicator, its reuse is governed by the indicator result-set fingerprint (a re-ingest → new `ingestion_run_id` → recompute), not by a loader's `source_fingerprint`. The ~10 sibling producers in one compute run share a memoized graph load so the osmnx graph is rebuilt once.
 
-Why this is the right shape:
-
-- **No new typed input kind** for indicators. Reuses `ObservationInput`.
-- **Graph library is contained.** Switching from rustworkx to r5py to igraph is a change inside one loader, not an architecture change. No kernel rewrites.
-- **Caching is automatic.** Observations are persisted; re-running an indicator against the same network state reads from the cache for free.
-- **Scenario interaction is automatic.** A scenario that adds parks invalidates the `open_space` (or `poi`) loader's fingerprint, which propagates to the accessibility loader (`upstream_loaders` chain). The loader reruns under the scenario's `scenario_id` and writes scenario observations. Indicators stay scenario-blind by contract.
-- **Adding a new destination category** is a config edit (`osm_destination_definitions.csv` + the loader's `destination_categories` parameter), not new kernel code.
-- **Observation keys are self-documenting** about the buffer distance, destination category, and metric kind. Catalog browsers ("what do we measure?") become trivial queries over the observation table.
-
-The graph-library choice is therefore a v1 implementation choice inside the accessibility loader, not an architectural commitment in the docs.
-
-#### Network-graph implementation specifics
+#### Network-graph implementation specifics (in the producer indicators)
 
 - Graph: **rustworkx** `PyGraph` (undirected for pedestrian network; switch to `PyDiGraph` for one-way bicycle/car networks if added later).
-- Edge weight: `length_m` (precomputed in the standardize step in `metric_crs`).
-- Shortest-path algorithm: rustworkx `dijkstra_shortest_path_lengths` with a per-source upper bound (`max_dist_m`) to short-circuit. Multi-source Dijkstra (`dijkstra_search` with seed set) used for population-density-within-radius computations.
+- Edge weight: `length_m` (precomputed when the network sentinel is built, in `metric_crs`).
+- Shortest-path algorithm: rustworkx `dijkstra_shortest_path_lengths` with a per-source upper bound to short-circuit. Multi-source Dijkstra (`dijkstra_search` with seed set) used for population-density-within-radius computations.
 - Sample-point snapping: each `sample_point` is snapped to its nearest graph **node** via a `scipy.spatial.KDTree` over node coordinates (a single batched query for all origins), then routing runs from the snapped node.
-- Index persistence: the in-memory graph is **not persisted** between runs in v1; it's rebuilt from the `network` sentinel's GeoParquet at the start of each `AccessibilityLoader` apply. Build cost is ~5–15 s for a city-scale pedestrian network and amortizes across the per-category passes.
+- Index persistence: the in-memory graph is **not persisted** between runs in v1; it's rebuilt from the `network` sentinel's GeoParquet at the start of the compute run. Build cost is ~5–15 s for a city-scale pedestrian network and amortizes across the per-category producers via the shared memoized load.
 
 #### Zonal statistics: `exactextract`
 
-`AccessibilityLoader` aggregates `population_total_<year>` raster values within sample-point network buffers using **exactextract** (Python bindings: `exactextract`, MIT license, ISciences-maintained). Why exactextract is the geospatial standard for this:
+The density producer indicators aggregate `population_total` raster values within sample-point network buffers using **exactextract** (Python bindings: `exactextract`, MIT license, ISciences-maintained). Why exactextract is the geospatial standard for this:
 
 - **Pixel-area-weighted**: when a buffer polygon partially overlaps a raster cell, the cell contributes proportionally to its area inside the polygon. Naïve approaches (centroid-only, all-cells-touching) systematically over- or under-count.
 - **Vectorized over all polygons in one pass**: scales linearly with raster size, not with `polygons × cells`.
 - **Used by**: WorldPop publications, UN OCHA HDX, USGS, the GHSL/GHS-POP team itself for validation reports.
 
-Inputs: a `rasterio` dataset and an iterable of `shapely` geometries. Outputs: per-polygon weighted-sum + count of contributing cells. The `AccessibilityLoader` calls it once per `(buffer_radius_m, attribute_key)` combination.
+Inputs: a `rasterio` dataset and an iterable of `shapely` geometries. Outputs: per-polygon weighted-sum + count of contributing cells.
 
-### Intersection feature derivation (no separate `feature_type`)
+#### Intersection density (no separate `feature_type`)
 
-Intersections are not a distinct `feature_type` in v1. The "intersection density" metric per sample point is computed *inside* `AccessibilityLoader` by counting in-memory graph **nodes** of degree ≥ 3 reachable within the network buffer (the graph is rebuilt from the `network` sentinel's GeoParquet; there are no per-node feature rows). The result is written as the observation `intersection_density_within_<buffer>m_network_per_sqkm` on `sample_point` features. Adding a typed `intersection` feature_type would be additive in v2 if a downstream consumer ever needs the per-intersection geometry as a first-class object.
+Intersections are not a distinct `feature_type` in v1. The "intersection density" metric per sample point is computed *inside* the `sp_local_nh_avg_intersection_density` producer by counting in-memory graph **nodes** of degree ≥ 3 reachable within the network neighbourhood (the graph is rebuilt from the `network` sentinel's GeoParquet; there are no per-node feature rows). Adding a typed `intersection` feature_type would be additive in v2 if a downstream consumer ever needs the per-intersection geometry as a first-class object.
 
-### `AccessibilityLoaderParams` schema
-
-```text
-AccessibilityLoaderParams  (Pydantic v2; extra="forbid")
-
-  destination_categories            list[str]    # subset of categories declared in
-                                                  # the loader-config asset
-                                                  # `osm_destination_definitions.csv`
-  accessibility_distance_m          int = 500    # soft-threshold reference distance;
-                                                  # default from app catalog
-  neighbourhood_distance_m          int = 1000   # neighbourhood-density buffer
-  max_dist_m                        int = 3000   # graph-search cutoff
-  count_within_radii_m              list[int] = [500, 1000]
-                                                  # buffers for count_<cat>_within_<r>_m
-  intersection_min_degree           int = 3      # for intersection_density observations
-  population_observation_attr_key   str = "population_total_2020"
-                                                  # which population observation to
-                                                  # aggregate inside neighbourhood buffers
-```
-
-All defaults are app-catalog values (Layer A); a project may override per-field via `ProjectConfig.overrides` (see `04_CONFIGURATION_MANAGEMENT.md`).
+Per-project accessibility tuning (reference distances, neighbourhood buffer, graph cutoff) flows through the config→indicator param channel (`accessibility_params_by_slug`), not loader params — see `11_INDICATOR_CATALOG.md` and `04_CONFIGURATION_MANAGEMENT.md`.
 
 ### Rules
 
 - Each loader handles exactly one `(provider, integration_role)` pair. Sync rejects collisions.
 - The loader's declared `standardized_contract` must be one of the registered contracts (`raster_v1`, `vector_v1`, `network_v1`, `tabular_v1`, `gtfs_v1`).
 - `produces_feature_types` advertises every `feature_type_slug` the loader writes across its steps. The orchestrator uses this for the loader DAG and to validate `upstream_loaders` references.
-- `produces_observation_keys` (optional) advertises every `attribute_key` an observation-producing loader writes — useful for the accessibility-loader pattern above and any loader whose primary output is observations rather than features.
+- `produces_observation_keys` (optional) advertises every `attribute_key` an observation-producing loader writes — useful for any loader whose primary output is observations rather than features (e.g. `RasterGridLoader`'s `population_total`).
 - `produces_relationship_kinds` (optional) advertises every `relationship_kind` a loader writes to `curated.feature_relationship`. When a loader produces features whose `feature_type.parent_type_slug` is set, sync warns at startup if the loader does not also declare the expected relationship kind — catching the common drift case ("you forgot to write the containment rows") at sync time instead of at indicator-run time. Relationship rows ride along with feature rows in the same `CuratedWriteBatch` so the pipeline writes them atomically.
 - `upstream_loaders` references must resolve to other registered loaders. Cycles are rejected at sync time, mirroring indicator dependency cycle rejection in `09_INDICATOR_LIFECYCLE.md`.
 - A derivation loader (`provider="derived"`) must declare at least one `upstream_loaders` entry and must not declare a `data_source` of external provenance.
@@ -910,14 +854,15 @@ The orchestrator (see `12_ORCHESTRATION.md`) computes a combined DAG over loader
 
 The DAG is reusable across projects: each project apply triggers only the subset of loaders relevant to its config (e.g. a project that does not use GTFS does not run the GTFS loader).
 
-V1 builtin loaders (10; integration_role → produced feature type):
+V1 builtin loaders (8; integration_role → produced feature type):
 
 - `region` (RegionLoader → `region`; bbox or boundary file).
 - `raster_grid` (RasterGridLoader → `grid_cell`; the default population pipeline).
 - `osm` (OsmLoader; fetches + standardizes the PBF, produces no curated features) feeding `network` (NetworkLoader → `network` sentinel), `poi` (PoiLoader → `poi`), and `open_space` (OpenSpaceLoader → `open_space`).
 - `sample_points` (SamplePointLoader → `sample_point`; upstream: region + network + raster_grid).
-- `accessibility` (AccessibilityLoader; upstream: region + network + sample_points + poi + open_space + raster_grid, optional gtfs; writes distance + density observations on `sample_point` features).
 - `gtfs` (GtfsLoader → `pt_stop`; derived headway observations).
+
+(The per-sample-point distance + neighbourhood-density metrics are **not** loaders — they are `direct`/`composite` accessibility *indicators* that run in the compute run; see `11_INDICATOR_CATALOG.md`.)
 
 Additional providers and derivations are added as new loader modules.
 

@@ -1,6 +1,6 @@
 # Orchestration
 
-**Status:** implemented. The orchestrator described here is built and shipped as fresh code in `src/ghsci/orchestration/` (`orchestrator.py`, `dag.py`, `events.py`, `lineage.py`, `resolver.py`) — the run model, task DAG, SSE event bus, cancellation, resume, and the `/api/v1/runs/*` surface all exist. The legacy `src/ghsci/api/services/` orchestration code (~4,700 LOC) referenced in the "Existing-code alignment" / "Legacy-code disposition" sections below **has been deleted** (no parallel run); those sections are retained as a historical record of the migration, not a pending plan.
+**Status:** implemented. The orchestrator described here is built and shipped as fresh code in `src/ghsci/orchestration/` (`orchestrator.py`, `dag.py`, `events.py`, `lineage.py`, and the `resolver/` package — `source_canonicalization.py`, `apply_provisioning.py`, `apply_resolution.py`; the indicator planner lives at `src/ghsci/indicators/planner.py`) — the run model, task DAG, SSE event bus, cancellation, resume, and the `/api/v1/runs/*` surface all exist. The legacy `src/ghsci/api/services/` orchestration code (~4,700 LOC) referenced in the "Existing-code alignment" / "Legacy-code disposition" sections below **has been deleted** (no parallel run); those sections are retained as a historical record of the migration, not a pending plan.
 
 This document defines how a GHSCI project apply executes end-to-end: the run model, the task DAG, dispatch semantics, failure handling, cancellation, resume, the API surface, and the v1 reference implementation. It is the layer that ties loaders (`05_DATA_PIPELINE.md`) and indicators (`10_INDICATOR_EXECUTION.md`) into one observable user-visible unit of work.
 
@@ -276,26 +276,22 @@ OrchestrationEvent  (tagged union; discriminator = "event")
 
 `ProblemDetails` is the RFC 9457 shape from `17_API_DESIGN.md`; reused so the SDK has one error type across the whole API.
 
-### `ApplyRequest` — request body for `POST /api/v1/projects/{id}/apply`
+### Request body for `POST /api/v1/projects/{id}/apply`
 
-```text
-ApplyRequest
+The apply handler takes **the full `ProjectConfig`** as its request body (parsed
+and completeness-validated at apply, then frozen as an immutable snapshot — see
+`04_CONFIGURATION_MANAGEMENT.md`, "Draft vs snapshot"). There is no `ApplyRequest`
+wrapper and **no `indicator_selection`** field: apply is **ingest-only** (the
+loader chain, zero indicator tasks). Indicator selection happens in the separate
+`POST …/indicators/run` path, where `resolve_indicator_run_args` probes prior
+project state (features / observations / result-sets) to pick schedulable slugs.
 
-  indicator_selection               list[str] | None   = None
-                                                       # null = use snapshot's
-                                                       # full selection;
-                                                       # non-null = subset
-  scenario_id                       UUID | None        = None
-                                                       # null = baseline apply
-  prefer                            Literal["respond-async",
-                                            "wait-up-to"] | None = None
-                                                       # per RFC 7240
-  prefer_wait_s                     int | None         = None
-                                                       # used when
-                                                       # prefer="wait-up-to"
-```
+The only query parameter is `refresh: bool` (default `false`) — the cache-bust
+that re-downloads / re-computes every cached artifact and opens fresh ingestion
+runs. It is operational, never part of the config snapshot or the apply identity.
 
-The Idempotency-Key header is required for retries (per `17_API_DESIGN.md`); not part of the body.
+The Idempotency-Key header is honored for retries (per `17_API_DESIGN.md`); its
+body fingerprint is the `ProjectConfig` hash, not a separate body field.
 
 ### Closed enums
 
@@ -317,35 +313,53 @@ WorkerProfile  = Literal["io", "cpu"]
 
 These enums are closed and defined in code. (The catalog API's `GET /api/v1/catalog/enums` exposes a curated set — `relationship_kinds`, `value_types`, `quality_flags`, `update_frequencies`, `languages`, `countries`, `crs` — for frontends/SDKs; the run-kind / task-kind / status enums are not currently surfaced through that endpoint.)
 
-## DAG construction (at apply time)
+## DAG construction (at run time)
+
+Since the **ingest/indicator split** (see "Quick reference" and the `runs.kind`
+table), the two run kinds build two different DAGs:
+
+- **`apply` runs are loader-only** — the resolved loader chain, **zero indicator
+  tasks** (the ingest pipeline the Explore map auto-triggers).
+- **`indicator_only` runs are indicator-only** — they reference the last
+  successful ingest's snapshot (no new ingest) and schedule indicators whose
+  inputs are satisfied by prior project state, resolved by
+  `resolve_indicator_run_args` (`src/ghsci/indicators/planner.py`) probing the
+  features / observations / result-sets a prior ingest wrote.
 
 ```mermaid
 flowchart TD
-    snap["config_snapshot"] --> sel["Resolve indicator selection<br/>(active indicators ∩ snapshot.intent)"]
-    sel --> rev1["Reverse-walk indicator dependencies<br/>(IndicatorResultInput chain)"]
-    rev1 --> rev2["Reverse-walk loader dependencies<br/>(upstream_loaders chain)"]
-    rev2 --> nodes["Set of required<br/>loaders + indicators"]
-    nodes --> steps["Expand loaders to transformation_steps<br/>= one task per step"]
-    steps --> ind_tasks["Add one task per indicator request"]
-    ind_tasks --> edges["Compute edges from input/output<br/>relationships"]
+    snap["config_snapshot"] --> kind{"run.kind"}
+    kind -->|apply| lchain["Resolve loader chain<br/>(ProjectConfig → loaders + sources)"]
+    lchain --> steps["Expand loaders to transformation_steps<br/>= one task per step (NO indicator tasks)"]
+    kind -->|indicator_only| probe["resolve_indicator_run_args<br/>(probe prior features / observations / result-sets)"]
+    probe --> rev1["Reverse-walk indicator dependencies<br/>(IndicatorResultInput chain)"]
+    rev1 --> ind_tasks["One task per schedulable indicator"]
+    steps --> edges["Compute edges from input/output<br/>relationships"]
+    ind_tasks --> edges
     edges --> cycle{"Cycle?"}
-    cycle -->|yes| fail["Fail apply<br/>(should be impossible — sync rejects)"]
+    cycle -->|yes| fail["Fail run<br/>(should be impossible — sync rejects)"]
     cycle -->|no| topo["Topological order<br/>+ persist tasks rows"]
     topo --> ready["Mark leaf tasks 'ready'"]
 ```
 
-Algorithm:
+Algorithm, **`apply` (loader-only)**:
 
-1. Read `config_snapshot.intent` to get the requested set of indicator slugs (and any per-indicator parameter overrides).
-2. Resolve the *transitive closure* of dependencies: - For each indicator: include all `IndicatorResultInput` upstream indicators recursively. - For each indicator's `FeatureInput` / `ObservationInput` / `AssetInput`: identify the loader(s) that produce that feature_type / attribute_key / asset_role, include them, and recurse on their `upstream_loaders`.
-3. Expand each included loader into one task per declared `transformation_step` (preserving step order within the loader).
-4. Add one task per included indicator request.
-5. Add tasks for any declared materializations that are configured to run eagerly (v1: none; lazy-on-request only).
-6. Compute edges: - A loader's later step depends on its earlier steps (intra-loader ordering). - A loader depends on the last step of each of its `upstream_loaders`. - An indicator depends on the loaders that produce its declared `FeatureInput` / `ObservationInput` feature_types and attribute_keys, and on the indicators referenced by its `IndicatorResultInput`s.
-7. Detect cycles defensively (sync should already reject; this is defense in depth).
-8. Persist all `tasks` rows under the new `run_id`. Mark tasks with no incomplete predecessors as `ready`.
+1. Resolve the loader chain for the snapshot (`ProjectConfig` → loaders + sources + params per integration_role).
+2. Expand each included loader into one task per declared `transformation_step` (preserving step order within the loader).
+3. Compute edges: a loader's later step depends on its earlier steps (intra-loader ordering); a loader depends on the last step of each of its `upstream_loaders`.
+4. Detect cycles defensively (sync should already reject; this is defense in depth).
+5. Persist all `tasks` rows under the new `run_id`. Mark tasks with no incomplete predecessors as `ready`.
 
-DAG construction is **read-only against the project spatial DB**: it inspects synced indicator metadata and loader registry but writes no canonical rows. All writes are to the orchestration DB.
+Algorithm, **`indicator_only` (indicator-only)**:
+
+1. `resolve_indicator_run_args` selects schedulable slugs by probing the **actual** features / observations / result-sets a prior ingest wrote — not a stored selection.
+2. Resolve the *transitive closure* of indicator dependencies: for each indicator, include all `IndicatorResultInput` upstream indicators recursively. (The loader inputs are already satisfied by the referenced ingest; this run adds no loader tasks.)
+3. Add one task per schedulable indicator.
+4. Add tasks for any declared materializations configured to run eagerly (v1: none; lazy-on-request only).
+5. Compute edges: an indicator depends on the indicators referenced by its `IndicatorResultInput`s.
+6. Detect cycles defensively, then persist all `tasks` rows under the new `run_id` and mark leaf tasks `ready`.
+
+DAG construction is **read-only against the project spatial DB**: it inspects synced indicator metadata, the loader registry, and (for `indicator_only`) prior canonical state, but writes no canonical rows. All writes are to the orchestration DB.
 
 ## Execution semantics
 
@@ -440,7 +454,7 @@ All endpoints under `/api/v1`. Pydantic-modelled request/response shapes; OpenAP
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/projects/{id}/apply` | Trigger a project apply. Body: optional `indicator_selection`, optional `scenario_id` for scenario-tagged applies. Returns `{run_id}`. Idempotent against an in-flight `running` run for the same `(project_id, scenario_id)` — returns the existing run rather than starting a new one. |
+| `POST` | `/projects/{id}/apply` | Trigger a project apply (ingest-only). Body: the full `ProjectConfig`. Query: `refresh: bool` (cache-bust). `scenario_id` is currently hardcoded `None` (scenarios parked — slice 2c). Returns `{run_id}`. Idempotent against an in-flight `running` run for the same `(project_id, scenario_id)` — returns the existing run rather than starting a new one. |
 | `GET` | `/runs/{run_id}` | Run state + task list. Pageable task list with status counts. |
 | `GET` | `/runs/{run_id}/events` | SSE stream of `task_started`, `task_completed`, `task_failed`, `task_skipped`, `run_completed` events. Used by the SvelteKit run-detail page. |
 | `POST` | `/runs/{run_id}/cancel` | Returns 202; cancellation is asynchronous (cooperative). |
@@ -512,9 +526,15 @@ The architectural commitment is the contract above. The v1 implementation is cus
     orchestrator.py     # the Orchestrator: run lifecycle, DAG execution,
                         # dispatch, cancellation/resume, run/task state
     dag.py              # DAG construction from typed loader/indicator metadata
-    resolver.py         # ProjectConfig → loader chain + schedulable indicators
+    resolver/           # ProjectConfig → loader chain + sources + params
+                        #   source_canonicalization.py, apply_provisioning.py,
+                        #   apply_resolution.py, __init__.py
     events.py           # SSE event bus (OrchestrationEventBus)
     lineage.py          # OpenLineage emission
+
+  src/ghsci/indicators/
+    planner.py          # schedulable-indicator resolution (probes prior
+                        # project state for indicator_only runs)
   ```
 
 - **Lines of code (target)**: ~600–900 LOC for the orchestrator core, not counting the DAG-construction logic which is bounded by indicator/ loader catalog size and is covered by the existing typed metadata.
@@ -533,7 +553,6 @@ class Orchestrator(Protocol):
         project_id: ProjectId,
         snapshot_id: ConfigSnapshotId,
         kind: Literal["apply", "partial_apply", "indicator_only", "report_only"],
-        indicator_selection: list[IndicatorSlug] | None = None,
         scenario_id: ScenarioId | None = None,
         created_by: str,
     ) -> RunId: ...

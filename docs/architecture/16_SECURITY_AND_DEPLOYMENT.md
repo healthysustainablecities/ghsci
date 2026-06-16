@@ -58,12 +58,14 @@ A future hosted deployment serving 1000 cities — the long-term mission — is 
 
 What a v1 GHSCI deployment looks like:
 
-- One Python process running `uvicorn ghsci.api:create_app --factory` (typically behind a reverse proxy + a systemd unit; no Docker).
+- **Two processes** (per `docs/DEPLOY.md`; no Docker):
+  - the **API** — `uvicorn ghsci.api:create_app_from_deployment --factory` (bound to localhost);
+  - the **web UI** — a Node SvelteKit server (`@sveltejs/adapter-node`) that is the **single public origin** and **proxies `/api` to the API** (`svelte/src/hooks.server.ts`), so there is no CORS and no separate reverse proxy needed locally.
+  Both typically run under systemd (or PM2 for the node process).
 - One DuckDB file for the global orchestration DB.
 - One DuckDB file per project for the project spatial DB.
 - A directory tree per project for Raw, Standardized, materializations, and reports.
-- Optional: one SvelteKit static build served by the same FastAPI process or a separate static-host (Nginx, Caddy).
-- Optional: a reverse proxy for TLS termination if exposed beyond localhost.
+- Optional: a TLS proxy (nginx / platform LB) in front of the node server if exposed beyond localhost. The frontend is **not** served as StaticFiles by FastAPI.
 - Optional: an OpenLineage HTTP collector if lineage events are shipped externally; v1 default is the file emitter.
 
 No Redis. No RabbitMQ. No Postgres. No scheduler daemon. No external identity provider. No Kubernetes. No object storage.

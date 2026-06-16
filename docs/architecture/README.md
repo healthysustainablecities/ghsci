@@ -14,7 +14,7 @@ This directory defines the target architecture for GHSCI's canonical spatial dat
 8. `08_INDICATOR_AUTHORING.md` - contributor surface: how to add or change an indicator.
 9. `09_INDICATOR_LIFECYCLE.md` - catalog sync, deprecation, validation surfaces.
 10. `10_INDICATOR_EXECUTION.md` - planner, worker, kernel, materialization, failure semantics.
-11. `11_INDICATOR_CATALOG.md` - canonical roster of v1 indicators (26 modern slugs across seven rosters (5 families + grid-cell composite + grid-cell direct), with 19 paired `__legacy` slugs = 45 registered); every input traces to a producing loader or upstream indicator.
+11. `11_INDICATOR_CATALOG.md` - canonical roster of v1 indicators (34 modern slugs across seven rosters (5 families + grid-cell composite + grid-cell direct), with 19 paired `__legacy` slugs = 53 registered); every input traces to a producing loader or upstream indicator.
 12. `12_ORCHESTRATION.md` - run model, task DAG, dispatch semantics, API surface; the layer that ties loaders and indicators into one project apply.
 13. `13_REPORTS.md` - reports as a third typed-transformation kind (alongside loaders and indicators); localization first-class.
 14. `14_SCENARIO_ARCHITECTURE.md` - cross-cutting scenario story; v1 implements core scenario behavior; UX polish in Phase 9.
@@ -70,7 +70,7 @@ flowchart TD
 | `08_INDICATOR_AUTHORING.md` | Contributor-facing decorator surface, typed-input DSL, examples, anti-patterns |
 | `09_INDICATOR_LIFECYCLE.md` | Catalog sync algorithm, deprecation flow, validation surfaces |
 | `10_INDICATOR_EXECUTION.md` | Planner / worker / kernel contracts, materialization, failure semantics |
-| `11_INDICATOR_CATALOG.md` | Canonical roster of v1 indicators (25) with per-indicator inputs, producers, and decorator skeletons; coverage check that every input traces to a documented producer |
+| `11_INDICATOR_CATALOG.md` | Canonical roster of v1 indicators (53) with per-indicator inputs, producers, and decorator skeletons; coverage check that every input traces to a documented producer |
 | `12_ORCHESTRATION.md` | Run + task DAG model, dispatch, status aggregation, API surface, OpenLineage at run level; v1 in-process reference implementation; refactoring plan for existing orchestrator code |
 | `13_REPORTS.md` | Reports as a typed transformation; `@report` decorator; multilingual rendering; reference benchmarks |
 | `15_TESTING.md` | Six-tier test architecture: decorator / kernel-unit / repository-contract / loader-integration / apply-smoke / data-quality |
@@ -93,5 +93,5 @@ flowchart TD
 - Indicator metadata and dependencies sync into project spatial catalogs.
 - Scenario / intervention behavior is implemented in v1: data model (`catalog.scenario`, `curated.scenario_delta`), repository overlay, worker propagation, fingerprint participation, and a per-indicator comparison endpoint all ship. Scenario UX polish (authoring forms, multi-scenario aggregate reports, materialization-on-apply) lands in Phase 9. Kernels are scenario-blind by contract.
 - Population raster is the first canonical vertical slice.
-- v1 indicator catalog: 26 modern slugs across seven rosters (5 families + grid-cell composite + grid-cell direct), 19 paired `__legacy` = 45 registered ([`11_INDICATOR_CATALOG.md`](11_INDICATOR_CATALOG.md)).
+- v1 indicator catalog: 34 modern slugs across seven rosters (5 families + grid-cell composite + grid-cell direct), 19 paired `__legacy` = 53 registered ([`11_INDICATOR_CATALOG.md`](11_INDICATOR_CATALOG.md)).
 - No backward compatibility with the legacy `/api/v1/jobs/*` API or the legacy schemas; the legacy paths and migrations are deleted in their owning milestones (no parallel-run window).

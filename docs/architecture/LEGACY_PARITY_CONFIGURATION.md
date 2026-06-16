@@ -4,9 +4,10 @@
 that has a configurable knob in v2 is listed below. Entries marked
 **(not config)** require code changes; entries marked **(config)** flip via
 typed top-level ``ProjectConfig`` sections — `street_network`, `sample_points`,
-`accessibility`, `open_space` (and `region.buffer_m`). The former
-``ProjectSources.*_overrides`` dicts were removed; the dotted paths below name
-the section + field.
+`poi` (and `region.buffer_m`) — or, for the accessibility distances/densities
+(now indicators, not a loader), per-slug entries under `indicators.overrides`.
+The former ``ProjectSources.*_overrides`` dicts were removed; the headings below
+name the section + field (or the producer slug → param).
 
 ## How to read this document
 
@@ -150,8 +151,8 @@ radial connectors — the map "starburst" artifact and a corrupt routing
 topology — with no legacy basis: legacy GHSCI v0 runs consolidate **with
 `rebuild_graph=False`** (for the intersection point count only) and never
 rebuilds the routable graph. v2 now matches that: routing is on the simplified
-graph; the intersection-density count lives in AccessibilityLoader
-(`intersection_count_tolerance_m`, `rebuild_graph=False`).
+graph; the intersection-density count lives in the density indicators'
+`intersection_count_tolerance_m` param (`rebuild_graph=False`).
 
 ### `street_network.simplify`
 
@@ -189,9 +190,23 @@ during this session before adding this knob).
 
 ---
 
-## Accessibility / Family-2 density (`AccessibilityLoader`)
+## Accessibility / Family-2 density (accessibility **indicators**)
 
-### `accessibility.density_formula`
+Accessibility is no longer a loader — the nearest-destination distances and
+neighbourhood densities are scalar `direct` indicators
+(`src/ghsci/indicators/builtins/accessibility.py`). Their knobs are
+**per-indicator parameters** set under `indicators.overrides[<slug>]`, not a
+shared config section. The relevant producer slugs:
+
+- **Distance producers** — `sp_distance_<destination>_m`
+  (params: `DistanceProducerParams` — `accessibility_distance_m`,
+  `sample_point_snap`).
+- **Density producers** — `sp_local_nh_avg_pop_density` /
+  `sp_local_nh_avg_intersection_density`
+  (params: `DensityProducerParams` — `density_buffer_m`, `density_formula`,
+  `intersection_count_tolerance_m`, `sample_point_snap`).
+
+### `sp_local_nh_avg_*_density` → `density_formula`
 
 | | Modern | Legacy |
 |---|---|---|
@@ -206,7 +221,7 @@ Reproduces legacy `_11_neighbourhood_analysis.py:109-130`:
 grid.loc[unique(reached_cells), nh_fields].mean()
 ```
 
-### `accessibility.intersection_count_tolerance_m`
+### `sp_local_nh_avg_*_density` → `intersection_count_tolerance_m`
 
 | | Modern | Legacy |
 |---|---|---|
@@ -218,13 +233,13 @@ calibrated empirically for Las Palmas. For other cities, sweep
 12 ≤ tol ≤ 25 and pick the value that lands closest to legacy's
 `Intersections` count.
 
-### `accessibility.accessibility_distance_m`
+### `sp_distance_<destination>_m` → `accessibility_distance_m`
 
 Legacy: **500.0** m for binary access scores; **1000.0** m for density
-indicators. v2 defaults to **1500.0** m search radius (kept higher to give
-soft-threshold scores room to decay).
+indicators. The distance producers default to **1500.0** m search radius
+(kept higher to give the soft-threshold scorers room to decay).
 
-### `accessibility.density_buffer_m`
+### `sp_local_nh_avg_*_density` → `density_buffer_m`
 
 Legacy: **1000.0** m. v2 default same. (Legacy `neighbourhood_distance`).
 
@@ -311,9 +326,18 @@ ProjectConfig(
         ],
     ),
     sample_points=SamplePointsConfig(clip_to_grid_cells=True),
-    accessibility=AccessibilityConfig(
-        density_formula="unique_cell_mean",
-        intersection_count_tolerance_m=17,      # calibrate per-city
+    indicators=IndicatorSettings(
+        # accessibility is indicators now — knobs are per-slug overrides
+        overrides={
+            "sp_local_nh_avg_pop_density": {
+                "density_formula": "unique_cell_mean",
+                "intersection_count_tolerance_m": 17,   # calibrate per-city
+            },
+            "sp_local_nh_avg_intersection_density": {
+                "density_formula": "unique_cell_mean",
+                "intersection_count_tolerance_m": 17,
+            },
+        },
     ),
     sources=ProjectSources(
         population=SourceSelection(
@@ -370,12 +394,16 @@ shrinks fresh_food_market reach), but matches legacy's reader exactly.
    - Validator if interaction constraints exist
 3. Branch in the loader's algorithm on the field.
 4. Expose it as an **operator-facing field on the matching typed config
-   section** (`street_network` / `sample_points` / `accessibility` / `poi` /
-   `open_space`, in `src/ghsci/settings/`). Resolver-owned plumbing (CRS pins,
-   ids) is *not* a config field — the resolver sets it directly.
-5. Map the section field into `params_by_role` in the resolver's
-   `_wire_osm_chain` (a one-line assignment; no protected-key filtering — typed
-   sections structurally cannot carry resolver-owned keys).
+   section** (`street_network` / `sample_points` / `poi`, in
+   `src/ghsci/settings/`) for a *loader* knob, **or** as a field on the
+   indicator's `parameters` model (set via `indicators.overrides[<slug>]`) for an
+   *accessibility-indicator* knob. Resolver-owned plumbing (CRS pins, ids) is
+   *not* a config field — the resolver sets it directly.
+5. Wire it through the matching channel: a loader knob maps into `params_by_role`
+   in the resolver's `_wire_osm_chain` (a one-line assignment; no protected-key
+   filtering — typed sections structurally cannot carry resolver-owned keys); an
+   indicator knob flows automatically via `indicator_params_by_slug`
+   (`indicators.overrides[slug]` overlaid on the producer's parameter defaults).
 6. Add a unit test that exercises both branches.
 7. Document the knob in this file with the same table format.
 

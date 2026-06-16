@@ -8,7 +8,7 @@ The catalog is the v1 reference set carried over from the legacy GHSCI methodolo
 
 ## Catalog at a glance
 
-36 modern indicators across eight rosters (roster 0 accessibility producers + 5 families + 2 grid-cell sub-rosters). The 8 distance producers are the M11 accessibility-as-indicators addition; with the 19 `__legacy` variants the registry totals 53 slugs:
+34 modern indicators across eight rosters (roster 0 accessibility producers + 5 families + 2 grid-cell sub-rosters). The 8 distance producers are the M11 accessibility-as-indicators addition; with the 19 `__legacy` variants the registry totals 53 slugs:
 
 > **Accessibility metrics are indicators, not a loader.** The per-sample-point
 > network distances and neighbourhood densities (the multi-source Dijkstra) are a
@@ -56,16 +56,15 @@ Soft-threshold scoring of the upstream **distance producer** result against a fi
 @indicator(
     slug="sp_access_fresh_food_market_score",
     name="Sample-point access to fresh food market (soft-threshold score)",
-    computation_kind="direct",
+    computation_kind="composite",
     result_grain="sample_point",
     value_type="numeric", unit="score_0_1",
     valid_min=0.0, valid_max=1.0,
     aggregation_method="mean",
     inputs={
-      "distance_m": ObservationInput(
-          attribute_key="distance_to_nearest_fresh_food_market_m",
-          feature_type_slug="sample_point",
-          cardinality="one",
+      "distance_m": IndicatorResultInput(
+          dependency_indicator_slug="sp_distance_fresh_food_market_m",
+          projection="values",
       ),
     },
     parameters=AccessScoreParams,   # threshold_m, slope (defaults from catalog)
@@ -179,11 +178,11 @@ Family 4 ships exactly 5 grouped-mean indicators. The two grid-cell direct densi
 
 `grouped_by="region"` on a grid-cell indicator-result input. Because `grid_cell.parent_type_slug='region'`, this is a **direct** parent relationship lookup (depth=1) — the worker reads current relationships from `curated.feature_relationship` for kind=`spatial_containment`, child_type_slug=`grid_cell`, and groups by `parent_feature_id`. No closure walk is required.
 
-All five are **population-weighted means** — the kernel weights each grid cell's value by its `population_total_<year>` observation. The population observation is read as a sibling `ObservationInput` keyed by the same grid_cell id.
+All five are **population-weighted means** — the kernel weights each grid cell's value by its `population_total` observation. The population observation is read as a sibling `ObservationInput` keyed by the same grid_cell id.
 
 | # | Slug | Aggregates | Weight |
 |---|---|---|---|
-| 5.1 | `pop_pct_access_500m_fresh_food_market_score` | `pct_access_500m_fresh_food_market_score` (grid_cell) | `population_total_<year>` per grid_cell |
+| 5.1 | `pop_pct_access_500m_fresh_food_market_score` | `pct_access_500m_fresh_food_market_score` (grid_cell) | `population_total` per grid_cell |
 | 5.2 | `pop_pct_access_500m_pt_any_score` | `pct_access_500m_pt_any_score` (grid_cell) | same |
 | 5.3 | `pop_nh_pop_density` | `local_nh_population_density` (grid_cell) | same |
 | 5.4 | `pop_nh_intersection_density` | `local_nh_intersection_density` (grid_cell) | same |
@@ -205,7 +204,7 @@ All five are **population-weighted means** — the kernel weights each grid cell
           grouped_by="region",            # direct parent relationship (grid_cell.parent_type_slug='region')
       ),
       "cell_population": ObservationInput(
-          attribute_key="population_total_2020",
+          attribute_key="population_total",
           feature_type_slug="grid_cell",
           grouped_by="region",
       ),
@@ -240,11 +239,11 @@ The DAG planner ([`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md), "Plan
 
 | Input named above | Producer (loader / indicator) | Producer doc'd |
 |---|---|---|
-| `distance_to_nearest_<category>_m` (5 categories) | `AccessibilityLoader` derive step over OSM destinations | [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), `AccessibilityLoader` |
-| `distance_to_nearest_pt_stop_m` + headway-filtered variants | `AccessibilityLoader` over `GtfsLoader` outputs | same |
-| `population_within_1000m_network_per_sqkm` | `AccessibilityLoader` zonal-network aggregation over `population_per_sqkm` observations | same |
-| `intersection_density_within_1000m_network_per_sqkm` | `AccessibilityLoader` (intersections derived inside the loader as in-memory graph nodes of degree ≥ 3) | [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), `AccessibilityLoader` |
-| `population_total_<year>` per grid_cell | `RasterGridLoader` per-pixel observation step | [`19_POPULATION_VERTICAL_SLICE.md`](19_POPULATION_VERTICAL_SLICE.md) |
+| `distance_to_nearest_<category>_m` (5 categories) | `sp_distance_<category>_m` producer indicators (in-kernel Dijkstra over OSM destinations) | this doc, roster 0 / `accessibility.py` |
+| `distance_to_nearest_pt_stop_m` + headway-filtered variants | `sp_distance_pt_stop_m`, `sp_distance_pt_stop_headway_le_30_m`, `sp_distance_pt_stop_headway_le_20_m` producer indicators (over `GtfsLoader` outputs) | this doc, roster 0 / `accessibility.py` |
+| `population_within_1000m_network_per_sqkm` | `sp_local_nh_avg_pop_density` producer indicator (zonal-network aggregation over `population_total` observations) | this doc, roster 0 / `accessibility.py` |
+| `intersection_density_within_1000m_network_per_sqkm` | `sp_local_nh_avg_intersection_density` producer indicator (intersections derived in-kernel as graph nodes of degree ≥ 3) | this doc, roster 0 / `accessibility.py` |
+| `population_total` per grid_cell | `RasterGridLoader` per-pixel observation step | [`19_POPULATION_VERTICAL_SLICE.md`](19_POPULATION_VERTICAL_SLICE.md) |
 | `pt_stop_median_headway_min_<period>` per pt_stop | `GtfsLoader.compute_headway` step | [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), `GtfsLoader` |
 | `walkability_z_reference` (benchmark mean/sd) | App-catalog reference benchmark dataset (Layer A) | [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md), "App catalog" |
 | `feature_relationship` rows (sample_point → grid_cell, grid_cell → region) | `SamplePointLoader` writes the first; `RasterGridLoader` writes the second; transitive descendants/ancestors recomputed on read | [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md), `CuratedWriteBatch` |
