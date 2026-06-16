@@ -28,17 +28,18 @@ export function layersManifestQuery(projectId: () => string) {
 		queryKey: ['layers', projectId()],
 		enabled: browser && !!projectId(),
 		staleTime: 30_000,
-		// While an apply runs the backend returns pipeline_running=true (and no
-		// layers); poll so the map appears automatically the moment it finishes.
-		// Stops polling (false) once the run is terminal.
+		// While any run holds the project DB the backend flags it — pipeline_running
+		// for an apply (rebuilding the map) or compute_running for an indicator/report
+		// run. Poll so the map / overlay refreshes automatically the moment it
+		// finishes; stop (false) once no run is in flight.
 		refetchInterval: (query) =>
-			(query.state.data as LayersManifest | undefined)?.pipeline_running ? 2500 : false,
+			query.state.data?.pipeline_running || query.state.data?.compute_running ? 2500 : false,
 		queryFn: async () =>
 			unwrap(
 				await api.GET('/api/v1/projects/{project_id}/layers', {
 					params: { path: { project_id: projectId() } }
 				})
-			) as LayersManifest
+			)
 	}));
 }
 

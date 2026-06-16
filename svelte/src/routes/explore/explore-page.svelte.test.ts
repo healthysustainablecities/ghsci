@@ -20,8 +20,16 @@ vi.mock('$lib/components/explore/LayerPanel.svelte', async () => ({
 	default: (await import('$lib/test/LayerPanelStub.svelte')).default
 }));
 
+// Triggering an apply now registers the run with the global tracker, which opens
+// an SSE EventSource — stub it so tests make no real connections.
+class NoopEventSource {
+	addEventListener() {}
+	close() {}
+}
+
 import Harness from './ExplorePageTestHarness.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
+import { activeRun } from '$lib/stores/activeRun.svelte';
 
 type Manifest = {
 	project_id: string;
@@ -29,6 +37,7 @@ type Manifest = {
 	version: string | null;
 	has_data: boolean;
 	pipeline_running: boolean;
+	compute_running: boolean;
 	data_state: string;
 	last_run: { run_id: string; status: string; error: string | null } | null;
 	layers: unknown[];
@@ -41,6 +50,7 @@ function manifest(partial: Partial<Manifest>): Manifest {
 		version: null,
 		has_data: false,
 		pipeline_running: false,
+		compute_running: false,
 		data_state: 'fresh',
 		last_run: null,
 		layers: [],
@@ -84,6 +94,8 @@ function wireGet(m: Manifest) {
 }
 
 beforeEach(() => {
+	vi.stubGlobal('EventSource', NoopEventSource);
+	activeRun.clear();
 	localStorage.clear();
 	get.mockReset();
 	post.mockReset();
@@ -224,4 +236,29 @@ test('building → renders the per-step checklist with labels + descriptions', a
 	await expect
 		.element(screen.getByText(/Computing walkable access from each sample point/i))
 		.toBeInTheDocument();
+});
+
+test('compute_running → Explore just shows the map (no overlay, no build steps)', async () => {
+	// An indicator run doesn't touch the map (it reads the same ingested layers), so
+	// Explore must render the MAP cleanly — no "building" step checklist (the demo
+	// bug) AND no "Computing indicators…" overlay (that belongs to the top-bar badge,
+	// which is suppressed on this route anyway).
+	wireGet(
+		manifest({
+			data_state: 'fresh',
+			has_data: true,
+			version: 'h1',
+			layers: [sampleLayer],
+			compute_running: true,
+			last_run: { run_id: 'apply1', status: 'succeeded', error: null }
+		})
+	);
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('layer-map')).toBeInTheDocument();
+	// No in-map compute overlay and no "building" path; no auto-apply either.
+	expect(screen.getByText(/computing indicators/i).query()).toBeNull();
+	expect(screen.getByText(/indicators are computing/i).query()).toBeNull();
+	expect(screen.getByText(/building map data/i).query()).toBeNull();
+	await new Promise((r) => setTimeout(r, 60));
+	expect(post).not.toHaveBeenCalled();
 });

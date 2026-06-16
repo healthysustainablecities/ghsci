@@ -36,10 +36,17 @@
 
 	let map = $state<MlMap>();
 
-	// Fit to the region bbox once the map and bbox are both available.
-	let fitted = false;
+	// Fit to the region bbox once per (project, region): re-fit when the project
+	// switches or its region changes, but not on incidental re-renders, so the
+	// user's pan/zoom within a project is preserved. A plain one-shot boolean would
+	// freeze the camera on the first project — a *warm* switch (the target's
+	// manifest is already cached, so the Explore page never unmounts this map)
+	// updates `bbox` but would never re-fit.
+	let fittedKey: string | null = null;
 	$effect(() => {
-		if (!map || !bbox || fitted) return;
+		if (!map || !bbox) return;
+		const key = `${projectId}:${bbox.join(',')}`;
+		if (fittedKey === key) return;
 		map.fitBounds(
 			[
 				[bbox[0], bbox[1]],
@@ -47,7 +54,7 @@
 			],
 			{ padding: 40, maxZoom: 14, animate: false }
 		);
-		fitted = true;
+		fittedKey = key;
 	});
 
 	// Back-to-front: lower z_index drawn first (polygons under points/lines).
