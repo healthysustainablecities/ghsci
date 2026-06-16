@@ -177,5 +177,8 @@ module = [
     "pyrosm.*",
     "gtfs_kit.*",
     "scipy.*",
+    # fiona is an optional geopandas engine extra — absent in CI (import-not-found)
+    # but present locally (import-untyped). Treat as Any either way.
+    "fiona.*",
 ]
 ignore_missing_imports = true
