@@ -197,21 +197,21 @@ def test_indicator_listing_reflects_computed_status(
     assert "population_per_sqkm" in by_slug
     assert not any(i["computed"] for i in before_body["items"])
 
-    # Per-indicator config surface for the web UI: parameter schema + variant
-    # pairing. A distance producer carries a non-empty JSON schema with its
-    # known knobs and has no legacy twin; an access score is paired modern↔legacy.
+    # Per-indicator config surface for the web UI: parameter schema. A distance
+    # producer carries a non-empty JSON schema with its known knobs. The
+    # indicator set is now unified — there are no ``__legacy`` twins, so every
+    # slug reports is_legacy=False / variant_slug=None (the pairing plumbing is
+    # removed entirely in a later phase).
     dist = by_slug["sp_distance_fresh_food_market_m"]
     assert dist["is_legacy"] is False
-    assert dist["variant_slug"] is None  # distance producers have no legacy twin
+    assert dist["variant_slug"] is None
     schema_props = dist["parameters_schema"].get("properties", {})
     assert "accessibility_distance_m" in schema_props
     assert "sample_point_snap" in schema_props
-    modern_score = by_slug["sp_access_fresh_food_market_score"]
-    assert modern_score["is_legacy"] is False
-    assert modern_score["variant_slug"] == "sp_access_fresh_food_market_score__legacy"
-    legacy_score = by_slug["sp_access_fresh_food_market_score__legacy"]
-    assert legacy_score["is_legacy"] is True
-    assert legacy_score["variant_slug"] == "sp_access_fresh_food_market_score"
+    score = by_slug["sp_access_fresh_food_market_score"]
+    assert score["is_legacy"] is False
+    assert score["variant_slug"] is None
+    assert "sp_access_fresh_food_market_score__legacy" not in by_slug
 
     run = client.post(
         f"/api/v1/projects/{pid}/indicators/run", headers={"Prefer": "wait=10"}

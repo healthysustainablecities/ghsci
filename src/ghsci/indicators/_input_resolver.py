@@ -44,6 +44,24 @@ class _ResolvedInput:
     upstream_result_set: Any | None = None
 
 
+def _empty_ir_container(input_obj: IndicatorResultInput) -> Any:
+    """Empty data in the shape the kernel expects for an ``IndicatorResultInput``
+    whose optional (``required=False``) dependency never ran.
+
+    Mirrors the populated shapes below: a ``dict`` for the per-feature values
+    projection and the grouped/aggregated paths, a ``list`` for the plain
+    materialised-row path. So a kernel that does ``inputs[alias].items()`` or
+    iterates rows sees an empty-but-correct container instead of ``KeyError``.
+    """
+    if (
+        input_obj.projection in ("values", "values_with_nulls")
+        or input_obj.aggregation is not None
+        or input_obj.grouped_by is not None
+    ):
+        return {}
+    return []
+
+
 class InputResolver:
     """Resolve declared inputs through repository ports. Stateless across calls;
     the worker owns one per run."""
@@ -136,6 +154,15 @@ class InputResolver:
                     )
                 )
                 if upstream_rs is None:
+                    if not input_obj.required:
+                        # Optional dependency that never ran (e.g. the GTFS access
+                        # score in a no-GTFS project). Deliver an empty container
+                        # in the shape the kernel expects so it can fall back
+                        # (e.g. sp_access_pt_any_score → OSM-only). The planner
+                        # already cleared this slug to schedule via the same
+                        # ``required`` flag.
+                        out[alias] = _ResolvedInput(data=_empty_ir_container(input_obj))
+                        continue
                     raise IndicatorWorkerError(
                         f"IndicatorResultInput {alias!r} on indicator "
                         f"{spec.slug!r}: no succeeded result_set found "

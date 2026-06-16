@@ -68,13 +68,13 @@ _FAMILY_5: tuple[tuple[str, str, str, str], ...] = (
         "pop_pct_access_500m_fresh_food_market_score",
         "Population-weighted regional access to fresh food market",
         "pct_access_500m_fresh_food_market_score",
-        "score_0_1",
+        "percent_0_100",
     ),
     (
         "pop_pct_access_500m_pt_any_score",
         "Population-weighted regional access to public transport",
         "pct_access_500m_pt_any_score",
-        "score_0_1",
+        "percent_0_100",
     ),
     (
         "pop_nh_pop_density",
@@ -116,8 +116,10 @@ def _build(row: tuple[str, str, str, str]) -> tuple[dict[str, Any], KernelBody]:
         result_grain="region",
         value_type="numeric",
         unit=value_unit,
+        # pct_access_* are population-weighted means of the already-percent
+        # Family-4 grid values (no re-scaling), so they inherit [0, 100].
         valid_min=0.0 if value_unit != "index" else None,
-        valid_max=1.0 if value_unit == "score_0_1" else None,
+        valid_max=100.0 if value_unit == "percent_0_100" else None,
         # Already aggregated to region; report the source method
         # ("weighted_mean") for consistency. The catalog enum doesn't
         # include a "none" sentinel.
