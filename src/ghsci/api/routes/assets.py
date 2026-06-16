@@ -66,8 +66,26 @@ def list_assets(
     """The project's file-asset inventory, newest-first; ``zone`` filters to
     one medallion zone. 409 ``pipeline_running`` while a run holds the
     project DB."""
+    # Show the CURRENT sources, not the full ingest history. ``list_assets`` is
+    # newest-first, and each apply / "Refresh sources" run records a fresh asset
+    # row per source whenever its content-addressed path changes (e.g. a new
+    # WorldPop raster or GTFS feed version). So keep only the latest ingestion
+    # run per source (its assets back the live data); drop superseded runs. Rows
+    # with no source/run identity fall back to de-duping by storage_uri.
+    latest_run_for_source: dict[Any, Any] = {}
+    seen_uris: set[str] = set()
     items: list[AssetItem] = []
     for row in project_backend.file_asset.list_assets(zone=zone):
+        if row.source_id is not None and row.ingestion_run_id is not None:
+            latest = latest_run_for_source.setdefault(
+                row.source_id, row.ingestion_run_id
+            )
+            if row.ingestion_run_id != latest:
+                continue  # an older ingestion of this source — superseded
+        else:
+            if row.storage_uri in seen_uris:
+                continue
+            seen_uris.add(row.storage_uri)
         source: Any = None
         if row.source_id is not None:
             try:

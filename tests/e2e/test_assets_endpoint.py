@@ -101,6 +101,53 @@ def test_assets_listing_joins_citation_and_filters_by_zone(
 
 
 @pytest.mark.e2e
+def test_assets_listing_dedupes_to_latest_run_per_source(client: TestClient) -> None:
+    """Re-applying / 'Refresh sources' records a fresh asset row per source when
+    its content-addressed path changes. The inventory must show only the CURRENT
+    (latest ingestion run) per source — not the accumulated history."""
+    import time
+
+    pid = str(uuid4())
+    backend = client.app.state.backend
+    _seed_project(backend, pid)
+    pb = backend.open_project_backend(ProjectId(UUID(pid)))
+    src = pb.source_catalog.register_or_get_source(
+        slot_name="population",
+        provider="worldpop",
+        storage_type="raster",
+        integration_role="population",
+        loader="raster_grid",
+        upstream_version="R2025A",
+        preset_id=None,
+        citation={
+            "title": "WorldPop",
+            "attribution": "WorldPop",
+            "license": "CC-BY-4.0",
+            "citations": ["WorldPop"],
+        },
+    )
+    pb.file_asset.register_file_asset(
+        source_id=src.id,
+        ingestion_run_id=IngestionRunId(uuid4()),
+        zone="raw",
+        storage_uri="/cache/population/v1.tif",
+        format="geotiff",
+    )
+    time.sleep(0.01)  # ensure the second run's created_at is strictly later
+    new = pb.file_asset.register_file_asset(
+        source_id=src.id,
+        ingestion_run_id=IngestionRunId(uuid4()),
+        zone="raw",
+        storage_uri="/cache/population/v2.tif",
+        format="geotiff",
+    )
+    items = client.get(f"/api/v1/projects/{pid}/assets", params={"zone": "raw"}).json()[
+        "items"
+    ]
+    assert [i["id"] for i in items] == [str(new.id)]
+
+
+@pytest.mark.e2e
 def test_assets_listing_empty_project(client: TestClient) -> None:
     pid = str(uuid4())
     _seed_project(client.app.state.backend, pid)
