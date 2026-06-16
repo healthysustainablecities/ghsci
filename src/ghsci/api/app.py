@@ -77,6 +77,7 @@ from ghsci.api.routes.projects import router as projects_router
 from ghsci.api.routes.regions import project_router as project_regions_router
 from ghsci.api.routes.regions import router as regions_router
 from ghsci.api.routes.runs import project_runs_router, runs_router
+from ghsci.api.routes.system import router as system_router
 from ghsci.api.routes.uploads import router as uploads_router
 from ghsci.orchestration import (
     FileLineageEmitter,
@@ -266,6 +267,7 @@ def create_app(
     app.include_router(indicator_results_router)
     app.include_router(assets_router)
     app.include_router(layers_router)
+    app.include_router(system_router)
     return app
 
 

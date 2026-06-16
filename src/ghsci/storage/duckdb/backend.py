@@ -397,6 +397,54 @@ class DuckdbBackend:
             ignore_errors=True,
         )
 
+    def reset_project(self, project_id: ProjectId) -> None:
+        """Wipe a project's DATA but KEEP its identity. Deletes the project's
+        runs+tasks (global tier) and its per-project spatial DB + durable
+        artifacts (filesystem), while leaving the ``projects`` row, draft, and
+        config snapshots intact — so a subsequent apply re-ingests from scratch
+        (``_open_project_backend_locked`` re-creates + re-migrates the dropped
+        DB file on the next open). The data-only counterpart to
+        ``delete_project``; used by Settings → Maintenance "Reset project data".
+
+        Raises ``UnknownProjectError`` (→ 404) if the project does not exist,
+        and ``ProjectInUseError`` (→ 409) if a run is in flight — wiping the
+        per-project DB out from under a running worker would corrupt state."""
+        self.project_config.get_project(project_id)  # → UnknownProjectError if absent
+        if self.run.find_in_flight(project_id, None) is not None:
+            raise ProjectInUseError(str(project_id))
+        from ghsci.storage.duckdb.transactions import atomic
+
+        # Runs+tasks only — snapshots and the project row are deliberately kept.
+        # tasks before runs (FK order, ``tasks.run_id``).
+        with atomic(self._global_con):
+            self.task.delete_for_project(project_id)
+            self.run.delete_for_project(project_id)
+        # Release the cached connection (frees the DuckDB file lock) before unlink.
+        self.close_project_backend(project_id)
+        shutil.rmtree(
+            _resolve_project_path(self._deployment, project_id).parent,
+            ignore_errors=True,
+        )
+        shutil.rmtree(
+            Path(self._deployment.storage.data_dir) / "artifacts" / str(project_id),
+            ignore_errors=True,
+        )
+
+    def factory_reset(self) -> None:
+        """Delete every project across both tiers + the filesystem (loops
+        ``delete_project``). Refuses with ``ProjectInUseError`` (→ 409) if ANY
+        run is in flight. Multi-step and **not** transactional — like
+        ``delete_project`` it is safe to re-run: a crash mid-loop leaves a
+        partially-cleaned system that a retry finishes. The cross-project
+        download cache + scratch are cleared by the caller
+        (``maintenance_service.factory_reset``), not here — this owns only the
+        DB tiers + per-project dirs."""
+        inflight = self.run.find_any_in_flight()
+        if inflight is not None:
+            raise ProjectInUseError(str(inflight.project_id))
+        for record in self.project_config.list_projects():
+            self.delete_project(record.id)
+
     def close(self) -> None:
         """Close the global connection + every cached per-project handle."""
 

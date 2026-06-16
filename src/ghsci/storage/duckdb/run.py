@@ -169,6 +169,13 @@ class DuckdbRunRepository:
             row = self._con.execute(sql, [project_id, scenario_id]).fetchone()
         return _row_from_tuple(row) if row else None
 
+    def find_any_in_flight(self) -> RunRow | None:
+        row = self._con.execute(
+            f"SELECT {_COLUMNS} FROM runs WHERE status IN ('pending', 'running') "
+            "ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+        return _row_from_tuple(row) if row else None
+
     def list_for_project(
         self, project_id: ProjectId, *, limit: int = 50, kind: RunKind | None = None
     ) -> list[RunRow]:
