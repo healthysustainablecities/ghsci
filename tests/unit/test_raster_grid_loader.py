@@ -304,6 +304,45 @@ def test_buffered_grid_emits_all_cells_but_relationships_only_analysis_region(
     }
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("region_right_x", "expected_reported_cells"),
+    [
+        (1.05, 1),  # pixel 1 only 5% inside → dropped (<10%)
+        (1.20, 2),  # pixel 1 20% inside → kept (≥10%)
+    ],
+)
+def test_relationship_requires_10pct_cell_overlap(
+    tmp_path: Path, region_right_x: float, expected_reported_cells: int
+) -> None:
+    """Legacy ``_12`` ≥10% rule: a grid cell is *reported* (gets the
+    analysis-region containment edge) only when ≥10% of its area falls inside the
+    analysis region — sliver border cells are dropped so they don't dilute the
+    population-weighted city aggregates. All cells stay emitted (buffered)."""
+    src_tif = tmp_path / "ras.tif"
+    _make_synthetic_raster(src_tif, pixels=np.array([[1, 2, 3, 4]], dtype="float32"))
+    # Pixels span x∈[0,4] (1 unit each), y∈[3,4]. The analysis region covers
+    # x∈[0, region_right_x]: pixel 0 is 100% inside; pixel 1's overlap fraction
+    # is (region_right_x - 1).
+    region_result, _regions = _make_region_upstream_with_refs(
+        {
+            "project_region": box(0.0, 3.0, region_right_x, 4.0),
+            "project_region_buffered": box(0.0, 3.0, 4.0, 4.0),
+        }
+    )
+    p = RasterGridLoaderParams(
+        source_path=str(src_tif),
+        feature_type_id=str(uuid4()),
+        region_record_ref="project_region_buffered",
+        relationship_region_record_ref="project_region",
+    )
+    ctx = _make_ctx(p.model_dump(), tmp_path)
+    batch = RasterGridLoader().derive(ctx, {"region": region_result})
+
+    assert len(batch.features) == 4  # all buffered cells emitted
+    assert len(batch.relationships) == expected_reported_cells
+
+
 # ---- min_intersection_pct ----------------------------------------
 
 
