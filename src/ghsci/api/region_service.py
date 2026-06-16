@@ -58,7 +58,7 @@ except Exception:  # pragma: no cover
     _PyogrioDataSourceError = None
 
 try:  # pragma: no cover - fiona is optional in this environment
-    from fiona.errors import (  # type: ignore[import-untyped]
+    from fiona.errors import (
         DriverError as _FionaDriverError,
     )
 except Exception:  # pragma: no cover
