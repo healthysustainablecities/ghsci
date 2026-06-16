@@ -794,3 +794,57 @@ def test_serving_results_dedup_to_latest_succeeded_set(
     assert rows[0].feature_id == feat_id
     assert rows[0].value_numeric == 2.0
     assert rows[0].result_set_id == rs2.id
+
+
+@pytest.mark.contract
+def test_delete_all_indicator_results(project_backend: Any) -> None:
+    """``delete_all`` removes every result set + its rows, returns the set count,
+    and leaves features intact. Parity across both adapters."""
+    _seed_indicator(project_backend)
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    repo = project_backend.indicator_result
+    for fp in ("fpA", "fpB"):
+        rs = repo.open_result_set(
+            indicator_slug="pop_per_sqkm",
+            task_id=TaskId(uuid4()),
+            scenario_id=None,
+            config_snapshot_id=ConfigSnapshotId(uuid4()),
+            parameters_hash="h",
+            parameters_json={},
+            input_fingerprint=fp,
+            code_version="test",
+        )
+        repo.write_indicator_results(
+            rs.id,
+            [
+                IndicatorResultRow(
+                    result_set_id=rs.id,
+                    feature_id=feat_id,
+                    value_type="numeric",
+                    value_numeric=1.0,
+                    computed_at=datetime.now(UTC),
+                )
+            ],
+        )
+        repo.complete_result_set(
+            rs.id, status="succeeded", completed_at=datetime.now(UTC)
+        )
+
+    deleted = repo.delete_all()
+    assert deleted == 2
+    # No current results remain, but the feature survives.
+    assert (
+        repo.find_current_succeeded_result_set(
+            indicator_slug="pop_per_sqkm", scenario_id=None, network_mode=None
+        )
+        is None
+    )
+    assert (
+        project_backend.serving.list_current_indicator_results(
+            indicator_slug="pop_per_sqkm"
+        )
+        == []
+    )
+    assert len(project_backend.feature.list_current_features()) == 1
+    # Idempotent: a second call is a no-op.
+    assert repo.delete_all() == 0

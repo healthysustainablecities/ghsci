@@ -45,3 +45,10 @@ class DuckdbProjectLayersManifestRepository:
         if isinstance(payload, str):
             return json.loads(payload)  # type: ignore[no-any-return]
         return payload  # type: ignore[no-any-return]
+
+    def delete(self, project_id: ProjectId) -> None:
+        # All build-version rows for the project (single statement → no atomic()).
+        self._con.execute(
+            "DELETE FROM project_layers_manifest WHERE project_id = ?",
+            [project_id],
+        )
