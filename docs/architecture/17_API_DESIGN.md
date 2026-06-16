@@ -66,28 +66,41 @@ Resource-style URLs, plural nouns, no verbs:
 
 ```text
 # Projects + config authoring
-GET  /api/v1/projects                                 # list
-POST /api/v1/projects/{project_id}                    # create / save intent
-GET  /api/v1/projects/{project_id}/draft              # permissive partial draft
-PUT  /api/v1/projects/{project_id}/draft
-GET  /api/v1/projects/{project_id}/region
-GET  /api/v1/projects/{project_id}/snapshots          # (+ /{snapshot_id})
-GET  /api/v1/projects/{project_id}/runs
-POST /api/v1/projects/{project_id}/apply              # → {run_id}
-GET  /api/v1/config/schema                            # ProjectConfig JSON Schema (drives SJSF forms)
-POST /api/v1/config/validate
-POST /api/v1/config/annotate
+GET    /api/v1/projects                               # list
+POST   /api/v1/projects/{project_id}                  # create / save intent
+DELETE /api/v1/projects/{project_id}                  # 204
+GET    /api/v1/projects/{project_id}/draft            # permissive partial draft
+PUT    /api/v1/projects/{project_id}/draft
+GET    /api/v1/projects/{project_id}/region
+GET    /api/v1/projects/{project_id}/snapshots        # (+ /{snapshot_id})
+GET    /api/v1/projects/{project_id}/runs
+GET    /api/v1/projects/{project_id}/assets           # raw-data inventory (Data page)
+POST   /api/v1/projects/{project_id}/apply            # ingest-only → {run_id}
+GET    /api/v1/config/schema                          # ProjectConfig JSON Schema (drives SJSF forms)
+GET    /api/v1/config/example                         # bundled Las Palmas example config
+POST   /api/v1/config/validate
+POST   /api/v1/config/annotate
+# Indicators (ingest/indicator split) + results
+GET    /api/v1/projects/{project_id}/indicators       # per-project indicator listing
+POST   /api/v1/projects/{project_id}/indicators/run   # indicator_only run → 202
+GET    /api/v1/projects/{project_id}/indicator-results/{result_set_id}/values
+GET    /api/v1/projects/{project_id}/indicator-results/{result_set_id}/export
+# Map layers + tiles (project-scoped)
+GET    /api/v1/projects/{project_id}/layers
+GET    /api/v1/projects/{project_id}/layers/{type_slug}/geojson
+GET    /api/v1/projects/{project_id}/tiles/{type_slug}/{z}/{x}/{y}.mvt
 # Runs / orchestration
-GET  /api/v1/runs/{run_id}                            # (+ /tasks, /tasks/{task_id})
-GET  /api/v1/runs/{run_id}/events                     # SSE
-POST /api/v1/runs/{run_id}/cancel
+GET    /api/v1/runs/{run_id}                          # (+ /tasks, /tasks/{task_id})
+GET    /api/v1/runs/{run_id}/events                   # SSE
+POST   /api/v1/runs/{run_id}/cancel
 # Region + uploads + app catalog
-POST /api/v1/regions/place/resolve
-POST /api/v1/regions/preview
-POST /api/v1/uploads                                  # (+ GET /uploads/profiles)
-GET  /api/v1/catalog/enums
-GET  /api/v1/catalog/loaders
-GET  /api/v1/catalog/presets
+POST   /api/v1/regions/place/resolve
+POST   /api/v1/regions/preview
+POST   /api/v1/uploads                                # (+ GET /uploads/profiles)
+GET    /api/v1/catalog/enums
+GET    /api/v1/catalog/loaders
+GET    /api/v1/catalog/presets
+GET    /api/v1/catalog/gtfs-feeds                     # GTFS feed discovery for the AOI
 ```
 
 **Planned (not yet routed)** — kept as the target-design inventory:
@@ -600,13 +613,16 @@ Single-source-of-truth list. Detail (request bodies, response shapes, example pa
 |---|---|---|
 | `GET` | `/api/v1/projects` | `04_CONFIGURATION_MANAGEMENT.md` (project list — id/codename/name/created_at; powers the web selector) |
 | `POST` | `/api/v1/projects/{id}` | `04_CONFIGURATION_MANAGEMENT.md` (create / save intent) |
+| `DELETE` | `/api/v1/projects/{id}` | `04_CONFIGURATION_MANAGEMENT.md` (delete project; `204 No Content`) |
 | `PUT` | `/api/v1/projects/{id}/draft` | `04_CONFIGURATION_MANAGEMENT.md` (**save draft** — permissive; a partial config object stored verbatim; only `name`/`codename` required) |
 | `GET` | `/api/v1/projects/{id}/draft` | `04_CONFIGURATION_MANAGEMENT.md` (current draft, or 404 when none) |
 | `GET` | `/api/v1/projects/{id}/region` | `04_CONFIGURATION_MANAGEMENT.md` (resolved region geometry for the map) |
+| `GET` | `/api/v1/projects/{id}/assets` | `05_DATA_PIPELINE.md` (raw-data inventory powering the Data page) |
 | `POST` | `/api/v1/config/validate` | `04_CONFIGURATION_MANAGEMENT.md` (stateless `ProjectConfig` validation; JSON or YAML, in and out) |
 | `POST` | `/api/v1/config/annotate` | `04_CONFIGURATION_MANAGEMENT.md` (YAML round-trip with inline guidance comments) |
 | `GET` | `/api/v1/config/schema` | `04_CONFIGURATION_MANAGEMENT.md` (live `ProjectConfig` JSON Schema; drives the SJSF forms) |
-| `POST` | `/api/v1/projects/{id}/apply` | `12_ORCHESTRATION.md` |
+| `GET` | `/api/v1/config/example` | `04_CONFIGURATION_MANAGEMENT.md` (bundled Las Palmas example config; seeds the web "Open example" draft) |
+| `POST` | `/api/v1/projects/{id}/apply` | `12_ORCHESTRATION.md` (ingest-only) |
 | `GET` | `/api/v1/projects/{id}/runs` | `12_ORCHESTRATION.md` |
 | `GET` | `/api/v1/projects/{id}/snapshots` | `04_CONFIGURATION_MANAGEMENT.md` |
 | `GET` | `/api/v1/projects/{id}/snapshots/{snapshot_id}` | `04_CONFIGURATION_MANAGEMENT.md` (full snapshot; honors `Accept: application/yaml` for download) |
@@ -639,17 +655,38 @@ unset.
 | `GET` | `/api/v1/runs/{run_id}/events` (SSE) | `12_ORCHESTRATION.md` |
 | `POST` | `/api/v1/runs/{run_id}/cancel` | `12_ORCHESTRATION.md` |
 
-### Indicators — **planned (not yet routed)**
+### Indicators — run + results (**live**)
 
-The indicator registry is fully built (45 slugs), but no indicator-catalog HTTP
-route is wired yet; these are the target surface (see the Catalog status note below).
+The ingest/indicator-split trigger and the per-feature result surface are routed
+(`routes/indicators.py`, `routes/indicator_results.py`).
+
+| Method | Path | Owner doc |
+|---|---|---|
+| `GET` | `/api/v1/projects/{id}/indicators` | `10_INDICATOR_EXECUTION.md` (per-project indicator listing + schedulability) |
+| `POST` | `/api/v1/projects/{id}/indicators/run` | `12_ORCHESTRATION.md` (launch an `indicator_only` run against the last successful ingest; `202 Accepted`) |
+| `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/values` | `10_INDICATOR_EXECUTION.md` (per-feature numeric values; powers the choropleth + distribution) |
+| `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/export` | `10_INDICATOR_EXECUTION.md` (download a result_set as CSV or GeoJSON; `?format=csv\|geojson`) |
+
+### Map layers + tiles (**live**)
+
+Project-scoped layer manifest, GeoJSON, and MVT tiles (`routes/layers.py`).
+
+| Method | Path | Owner doc |
+|---|---|---|
+| `GET` | `/api/v1/projects/{id}/layers` | `18_FRONTEND_ARCHITECTURE.md` (layer manifest + data-state/freshness) |
+| `GET` | `/api/v1/projects/{id}/layers/{type_slug}/geojson` | `18_FRONTEND_ARCHITECTURE.md` (one layer as GeoJSON; optional choropleth attribute) |
+| `GET` | `/api/v1/projects/{id}/tiles/{type_slug}/{z}/{x}/{y}.mvt` | `18_FRONTEND_ARCHITECTURE.md` (Mapbox Vector Tiles for the layer) |
+
+### Indicator catalog browse — **planned (not yet routed)**
+
+The indicator registry is fully built (45 slugs), but no indicator-catalog *browse*
+HTTP route is wired yet; these are the target surface (see the Catalog status note below).
 
 | Method | Path | Owner doc |
 |---|---|---|
 | `GET` | `/api/v1/indicators` | `07_INDICATOR_ARCHITECTURE.md` |
 | `GET` | `/api/v1/indicators/{slug}` | `07_INDICATOR_ARCHITECTURE.md` |
 | `GET` | `/api/v1/indicators/{slug}/dependencies` | `07_INDICATOR_ARCHITECTURE.md` |
-| `GET` | `/api/v1/indicators/{slug}/results?project_id=…&scenario_id=…` | `10_INDICATOR_EXECUTION.md` |
 
 ### Scenarios — **parked (slice 2c)**
 
@@ -668,7 +705,7 @@ the unpark target. See `14_SCENARIO_ARCHITECTURE.md` "Status".
 
 All read-only. ETag + `Cache-Control: public, max-age=300, must-revalidate` (catalog values change only at app release). Owner: [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md), "App catalog API endpoints (Layer A2)".
 
-> **Status (v1).** The catalog router (`src/ghsci/api/routes/catalog.py`) currently implements only **`/api/v1/catalog/loaders`, `/api/v1/catalog/presets`, and `/api/v1/catalog/enums`**. The `/catalog/indicators`, `/catalog/indicators/{slug}`, `/catalog/reports`, `/catalog/feature-types`, and `/catalog/data-sources` rows below (and their top-level `/api/v1/indicators*` etc. aliases) are the **target** surface — not yet implemented.
+> **Status (v1).** The catalog router (`src/ghsci/api/routes/catalog.py`) currently implements **`/api/v1/catalog/loaders`, `/api/v1/catalog/presets`, `/api/v1/catalog/enums`, and `/api/v1/catalog/gtfs-feeds`**. The `/catalog/indicators`, `/catalog/indicators/{slug}`, `/catalog/reports`, `/catalog/feature-types`, and `/catalog/data-sources` rows below (and their top-level `/api/v1/indicators*` etc. aliases) are the **target** surface — not yet implemented.
 
 | Method | Path | Returns | Notes |
 |---|---|---|---|
@@ -680,15 +717,24 @@ All read-only. ETag + `Cache-Control: public, max-age=300, must-revalidate` (cat
 | `GET` | `/api/v1/catalog/data-sources` | List of registered `data_source` providers (incl. bundled reference benchmarks) | Aliases `/api/v1/data-sources`. |
 | `GET` | `/api/v1/catalog/presets` | Catalog-shipped dataset presets (full schema in [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md)). | |
 | `GET` | `/api/v1/catalog/enums` | Single endpoint returning all static-lookup vocabularies: `relationship_kinds`, `value_types`, `quality_flags`, `update_frequencies`, `languages`, `countries`, `crs`. Replaces the per-vocabulary endpoints to keep the frontend's catalog-bootstrap to one round-trip. |
+| `GET` | `/api/v1/catalog/gtfs-feeds` | GTFS feeds whose coverage intersects the AOI (`?bbox=west,south,east,north&provider=…`), from an aggregator (`mobilitydatabase` keyless; `transitland` needs an API key). Read-only discovery for the settings feed selector. |
 
 ### Artifacts and downloads
 
-| Method | Path | Owner doc |
-|---|---|---|
-| `GET` | `/api/v1/file-assets/{asset_id}` | `06_CANONICAL_DATA_MODEL.md` |
-| `GET` | `/api/v1/tiles/{layer}/{z}/{x}/{y}.{format}` | (tile service — separate from this catalog) |
+The project-scoped vector tiles are **live** (see "Map layers + tiles" above):
+`GET /api/v1/projects/{id}/tiles/{type_slug}/{z}/{x}/{y}.mvt`. The generic
+file-asset download is **planned (not yet routed)** — there is no top-level
+`/api/v1/tiles/{layer}/…` service.
 
-### Health
+| Method | Path | Owner doc | Status |
+|---|---|---|---|
+| `GET` | `/api/v1/file-assets/{asset_id}` | `06_CANONICAL_DATA_MODEL.md` | planned (not yet routed) |
+
+### Health — **planned (not yet routed)**
+
+Not wired in v1 (no `/health` or `/ready` route is registered by `create_app`,
+and neither appears in `openapi.json`). Retained as the target probe surface for
+when a reverse-proxy / systemd deployment needs liveness + readiness checks.
 
 | Method | Path | Notes |
 |---|---|---|

@@ -143,7 +143,7 @@ The architecture is documentation-first; every commitment is a *claim* until exe
 
 - **Two-tier database boundary** — runs/tasks land in the global orchestration DB; canonical state in the project spatial DB; FK references work across the boundary.
 - **Current-row uniqueness** on `feature` and `observation` enforced via repository invariant under concurrent writes. Tests: stress test with two concurrent ingestion attempts of the same source.
-- **Reprojection policy** — GHS-POP arrives in Mollweide (ESRI:54009); Standardized COG records source CRS in `metadata_json.crs`; observations land in EPSG:4326 via the zonal-stats step. Tests: confirm no kernel reprojects.
+- **Reprojection policy** — the legacy `ghs_pop_2023a` **upload** preset arrives in Mollweide (ESRI:54009); Standardized COG records source CRS in `metadata_json.crs`; observations land in EPSG:4326 via the zonal-stats step. (The two **auto-fetch** providers — `worldpop_r2025a` and `ghsl_ghs_pop_r2023a` — are already WGS84, so no Mollweide reprojection applies to that path; see Inputs above.) Tests: confirm no kernel reprojects.
 - **JSON-column policy** — confirm planner / sync / worker code branches on no JSON columns; only on typed columns.
 
 ### Indicator runtime claims tested
@@ -156,7 +156,7 @@ The architecture is documentation-first; every commitment is a *claim* until exe
 ### Orchestration claims tested
 
 - **End-to-end apply** — `POST /api/v1/projects/{id}/apply` returns a run_id; SSE stream emits `task_status` and `run_status` events; run reaches `succeeded`.
-- **Task DAG construction** — verified via `GET /runs/{id}/tasks` showing `(RegionLoader → RasterGridLoader → population_per_sqkm)` (with `AccessibilityLoader`+others added when accessibility indicators are scheduled) with expected edges.
+- **Task DAG construction** — verified via `GET /runs/{id}/tasks`. Apply is **ingest-only** (the loader chain `RegionLoader → RasterGridLoader → …`, zero indicator tasks); `population_per_sqkm` runs in a separate `kind="indicator_only"` run (`POST /api/v1/projects/{id}/indicators/run`) over the last ingest's snapshot, with the accessibility distance/density producers scheduled there too (they are `direct`/`composite` indicators, not loaders).
 - **Resume after partial failure** — kill the process mid-apply; re-issue apply; verify `succeeded` tasks reuse and only `running` / `pending` tasks re-execute.
 - **Cancellation** — `POST /runs/{id}/cancel` during a long-running task transitions tasks to `cancelled` within one cooperative checkpoint.
 - **OpenLineage emission** — events emitted at run + task level with parent/child facets; `ghsci.scenarioId` facet present.

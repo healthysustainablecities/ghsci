@@ -88,6 +88,12 @@ DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
     geocoding                        {backend,ttl_s,threshold} = {file, 7d, 2048}  # Nominatim policy
     region_preview                   {backend,ttl_s,threshold} = {file, 30d, 2048}
     default                          {backend,ttl_s,threshold} = {memory, 1h, 2048}
+
+  gtfs: GtfsSettings                 # public-transport (GTFS) service-fetch keys
+    transitland_api_key              str | None          = None   # GHSCI_GTFS__TRANSITLAND_API_KEY;
+                                                                  # absent ⇒ Transitland provider disabled
+                                                                  # (discovery returns "configure a key");
+                                                                  # the Mobility Database provider is keyless.
 ```
 
 Loaded once at process start from environment variables (`pydantic-settings`).
@@ -163,8 +169,8 @@ When a project doesn't override a default, the catalog default is used. When a p
 |---|---|---|
 | `name`, `codename`, `description`, `region`, `metric_crs`, `default_source_crs`, `target_year`, `country`, `sources`, `documentation`, `policy_review_path`, `timezone` | **implemented** | The fields needed to validate, snapshot, and apply. `default_source_crs` is only a fallback for CRS-less source files; it is not a project CRS. The acquisition buffer lives on the region as `region.buffer_m` (the legacy `study_buffer`). |
 | `street_network: StreetNetworkConfig` | **implemented** (slice 1/2b) | Travel-mode `profile` + `origin_model` + topology + reader. Replaces the former `sources.network_overrides`. The profile is stamped as the per-run `network_mode` dimension. |
-| `sample_points`, `accessibility`, `poi`, `open_space` (typed sections) | **implemented** (fast-follow) | The OSM-derived accessibility-pipeline knobs. Replace the former `sources.{sample_points,accessibility,poi,open_space}_overrides` dicts (see `accessibility.py`). |
-| `indicators: IndicatorSelection` | planned | Not a field in v1 — the resolver auto-schedules the catalog (44/45 when `sources.osm` is set). |
+| `sample_points`, `poi` (typed sections) | **implemented** (fast-follow) | The OSM-derived accessibility-pipeline *loader* knobs. Replace the former `sources.{sample_points,poi}_overrides` dicts (see `accessibility.py`). Open space has a fixed legacy definition and takes no per-project config. |
+| `indicators: IndicatorSettings` | **implemented** | Per-indicator method/parameter configuration (`overrides` + `disabled`). Accessibility routing radius, density buffer/formula, sample-point snap, and access-score thresholds live here as per-slug overrides. Indicator *selection* is still resolver-driven (auto-schedules the catalog; 44/45 when `sources.osm` is set). |
 | `reports: ReportSelection` (and `LanguageContext`, `ProjectImage`) | planned (M12) | Lands with the `@report` decorator + multilingual rendering. |
 | `scenarios: list[ScenarioDeclaration]` | data model only | Scenario tables/overlays/worker plumbing ship; the config + API surface is parked (slice 2c). |
 | `custom_aggregations`, `custom_destinations`, `overrides: ProjectOverrides` | planned | Target-design sub-models; not yet fields on the model. |
@@ -191,7 +197,7 @@ ProjectConfig
   # ---- Processing config (typed top-level sections; IMPLEMENTED) ----
   street_network            StreetNetworkConfig = StreetNetworkConfig()  # travel-mode profile, origin model, topology, reader
   sample_points             SamplePointsConfig  = SamplePointsConfig()   # origin sampling (interval_m, clip_to_grid_cells)
-  accessibility             AccessibilityConfig = AccessibilityConfig()  # routing radius, density buffer, scoring formula
+  indicators                IndicatorSettings   = IndicatorSettings()    # per-indicator overrides + disabled (routing radius, density buffer/formula now live here as per-slug overrides)
   poi                       PoiConfig           = PoiConfig()            # POI destination taxonomy overlays
   # (open space has no config section — fixed legacy definition in code)
 

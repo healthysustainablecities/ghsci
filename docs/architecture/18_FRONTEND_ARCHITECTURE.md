@@ -20,46 +20,46 @@ The architecture set was backend-heavy until this addition. The frontend was men
 | Build | Vite | SvelteKit-native; already configured. |
 | Type system | TypeScript strict | Generated SDK requires it; no JS files in `lib/`. |
 | Styling | Tailwind CSS + scoped Svelte styles | Tailwind already a dep (autoprefixer/postcss configured); scoped styles for component-specific overrides. |
+| UI kit | **shadcn-svelte** (bits-ui + tailwind-variants + `@lucide/svelte`) | Native Svelte 5 primitives; copy-in components owned in-repo. Replaces the earlier Carbon experiment. |
 | Map | **MapLibre GL** | Already a dep. Open-source, no API key, vector tile native. |
-| Charts | **D3** for bespoke charts; **Chart.js** for off-the-shelf. v1 picks one based on first chart shipped — defer the broad commitment | Avoid over-committing before the first complex chart is built. |
-| State management | **Svelte 5 runes-first** (`$state`, `$derived`, `$effect`); per-route loaders for server-fetched data; cross-route stores in `lib/stores/` only when state genuinely spans routes | No external state library (Redux, Zustand). Svelte 5 is sufficient. |
+| Charts | **D3 primitives only** (no Chart.js) | Bespoke charts composed from D3 scales/shapes; no off-the-shelf chart library. |
+| State management | **Svelte 5 runes-first** (`$state`, `$derived`, `$effect`); per-route loaders for server-fetched data; cross-route stores in `lib/stores/` only when state genuinely spans routes; **`@tanstack/svelte-query` v6** (runes-native) for server-read caching/dedup | No external state library (Redux, Zustand). Svelte 5 is sufficient. |
 | API client | **Generated from backend OpenAPI** via `openapi-typescript` (already in deps) | Single-source-of-truth IDL pipeline per `17_API_DESIGN.md`. Hand-written client code forbidden. |
 | Form rendering | **JSON-Schema-driven** for project config + scenario authoring; **bespoke** for fixed UI (apply button, run viewer) | The Pydantic v2 → JSON Schema pipeline (per `04_CONFIGURATION_MANAGEMENT.md`) makes generated forms cheap. |
 | Testing | Vitest unit + Playwright e2e (already in deps); component tests via Vitest browser playwright | `15_TESTING.md` Tier 1–6 are backend; this doc owns frontend tests. |
 | i18n | **Svelte-i18n** or **Inlang/Paraglide** (decision deferred to first multilingual deliverable; see "i18n" below) | Coordinates with the report-rendering localization catalogs from `13_REPORTS.md`. |
-| Build target | **Static build by default** (Vite static), served alongside the FastAPI process | Aligns with single-machine deployment per `16_SECURITY_AND_DEPLOYMENT.md`; SSR is a v2 option. |
+| Build target | **`@sveltejs/adapter-node`** (primary, in `svelte.config.js`); client-only SPA (`ssr=false` in `+layout.ts`). The node server is the public origin and **proxies `/api` to uvicorn** (`hooks.server.ts`) | Single-machine deployment per `16_SECURITY_AND_DEPLOYMENT.md` / `docs/DEPLOY.md`; one origin ⇒ no CORS. Not FastAPI-served static. |
 
 Anti-stack: no Next.js, no React, no Vue, no jQuery, no Bootstrap, no hand-written API client, no Redux-style stores when runes suffice, no WebSockets when SSE works.
 
 ## Route structure
 
-Project-scoped routes mirror the API resource model:
+The app authors **one current project at a time** (see `projectStore` below), so routes are **flat** — there is no `/projects/[project_id]/…` URL segment. The current project is resolved from `projectStore` + a `localStorage` id pointer, not from the URL.
 
 ```text
-/                                       # landing / project list
-/projects                               # all projects
-/projects/[project_id]                  # project home
-/projects/[project_id]/settings         # project config (web form)
-/projects/[project_id]/runs             # run history
-/projects/[project_id]/runs/[run_id]    # single run detail (with SSE)
-/projects/[project_id]/scenarios        # scenarios list
-/projects/[project_id]/scenarios/[scenario_id]  # scenario authoring + comparison
-/projects/[project_id]/results          # indicator result browser
-/projects/[project_id]/map              # map view (per-grid-cell layers)
-/projects/[project_id]/reports          # generated reports list
-/projects/[project_id]/reports/[run_id] # rendered report
-
-/indicators                             # global indicator catalog (read-only)
-/indicators/[slug]                      # indicator definition detail
+/                                       # landing
+/explore                                # the map view (per-grid-cell layers, raw-data overlay)
+/results                                # choropleth indicator-results map + side panel
+/indicators                            # indicator catalog + "Compute indicators" trigger
+/data                                   # raw-source inventory (ingested assets)
+/preferences                            # user preferences (theme, etc.)
+/settings/general                       # project config — identity/metadata
+/settings/region                        # project config — region (with map preview)
+/settings/population                    # project config — population source
+/settings/osm                           # project config — OSM Data
+/settings/network                       # project config — Street Network
+/settings/gtfs                          # project config — Public transport (GTFS)
+/settings/indicators                    # project config — per-indicator overrides/disable
+/settings/config                        # project config — Config (YAML import/export)
 ```
 
-Existing top-level routes (`/bulk-run`, `/map`, `/results`, `/settings`) are pre-project-scoping artifacts; the buildout milestone migrates them under `/projects/[project_id]/...`.
+There is **no** `/map` (it is `/explore`), and **no** `/runs`, `/reports`, or `/scenarios` routes.
 
 **Layout strategy:**
-- `+layout.svelte` (root) — global chrome (header, project switcher, toast region).
-- `+layout.svelte` (`/projects/[project_id]`) — per-project chrome (project name, current scenario indicator).
-- `+layout.server.ts` (root) — provides current user attribution (free-text in v1; identity provider in v2 via `16_SECURITY_AND_DEPLOYMENT.md`).
-- Page-level `+page.svelte` + `+page.ts` (server load functions) per route.
+- `+layout.svelte` (root) — global chrome (top nav, current-project selector, toast region).
+- `+layout.ts` (root) — sets `ssr = false` (client-only SPA).
+- `settings/+layout.svelte` — the Settings shell; its section nav is rendered from the registry (`src/lib/settings/sections.ts`).
+- Page-level `+page.svelte` per route; server-fetched data flows through `@tanstack/svelte-query` rather than `+page.ts` loaders (no SSR).
 
 ## State management
 
@@ -160,7 +160,7 @@ it unchanged.
 
 ## Settings sections + schema-driven forms
 
-Config authoring is **modular**: the project config is edited through a registry of **settings sections** (`src/lib/settings/sections.ts`), each `{ slug, label }` mapped to a route under `settings/<slug>/` and a `ConfigSection` editor. **Adding a section = one registry entry + one editor**. The shipped sections are **General**, **Region**, **Population**, **OSM Data**, **Street Network** (travel-mode profile + origin model + topology), and **Config (YAML)** (annotated import/export). The accessibility-pipeline sections (`sample_points`/`accessibility`/`poi`/`open_space`) round-trip through the store and the YAML editor but have no dedicated editor page yet. The settings shell renders the nav from the registry; each editor binds its slice of `projectStore.config` and rides the store's autosave. No monolithic config form.
+Config authoring is **modular**: the project config is edited through a registry of **settings sections** (`src/lib/settings/sections.ts`), each `{ slug, label }` mapped to a route under `settings/<slug>/` and a `ConfigSection` editor. **Adding a section = one registry entry + one editor**. The shipped sections are **General**, **Region**, **Population**, **OSM Data**, **Street Network** (travel-mode profile + origin model + topology), **Public transport** (GTFS), **Indicators** (per-indicator overrides + disable), and **Config (YAML)** (annotated import/export). The remaining accessibility-pipeline knobs (`sample_points`/`poi`/`open_space`) round-trip through the store and the YAML editor but have no dedicated editor page yet. The settings shell renders the nav from the registry; each editor binds its slice of `projectStore.config` and rides the store's autosave. No monolithic config form.
 
 The dashboard exposes a **single Settings entry point** (one button, the standard `Settings` gear icon from shadcn-svelte's bundled `@lucide/svelte` set) that routes into the settings shell — the registry-driven **section nav inside the shell** is how sections are reached. So adding a section never adds buttons or chrome anywhere else.
 
@@ -181,7 +181,7 @@ Section editors come in two flavours:
 
 **Charts**:
 - v1: histograms (per-indicator distribution), comparison bars (baseline vs scenario), spatial-distribution figures (per `13_REPORTS.md`).
-- Library decision deferred to first chart shipped (D3 for bespoke; Chart.js for standard).
+- **D3 primitives only** — bespoke charts composed from D3 scales/shapes; no off-the-shelf chart library (no Chart.js).
 
 ## Internationalization (i18n)
 
@@ -215,11 +215,11 @@ Architectural rule (committed): **the frontend never hardcodes user-visible stri
 
 ## Build and deployment
 
-- **Vite static build** by default. Output in `svelte/build/`.
-- **Served by the FastAPI process** at the root path `/` (mounted as StaticFiles), with `/api/v1/...` routes taking precedence. This is the single-machine deployment model from `16_SECURITY_AND_DEPLOYMENT.md`.
-- **Alternative deployments** (Caddy + FastAPI separately, CDN + FastAPI): supported by SvelteKit's adapter system; the `@sveltejs/adapter-node` is also in dependencies for SSR-style deployments where needed.
-- **Asset paths** are relative; the frontend has no hardcoded hostnames. Base URL configured via Vite env var at build time (`VITE_API_BASE_URL`, default `/api/v1`).
-- **Build artifacts** are checked into a release branch, not the main branch (frontend builds reproducibly from source).
+- **`@sveltejs/adapter-node` build** (`svelte.config.js`), output in `svelte/build/`. Client-only SPA (`ssr=false`); the node server still ships the static client.
+- **Two processes** (per `16_SECURITY_AND_DEPLOYMENT.md` / `docs/DEPLOY.md`): the node SvelteKit server is the **single public origin**, and it **proxies `/api` to the uvicorn API** (`svelte/src/hooks.server.ts`). The frontend is **not** served by FastAPI as StaticFiles.
+- **One origin ⇒ no CORS.** The browser only talks to the node server; client code uses relative `/api/...`, so nothing changes moving local → remote.
+- **Asset paths** are relative; the frontend has no hardcoded hostnames.
+- **Build artifacts** build reproducibly from source (`npm run build`); a separate TLS proxy (nginx / platform LB) terminates HTTPS in front of the node server when exposed.
 
 ## Frontend testing strategy
 
@@ -245,25 +245,25 @@ svelte/
   src/
     app.html
     app.css                       # Tailwind base + theme tokens
-    routes/                       # SvelteKit routes
+    routes/                       # SvelteKit routes (flat; single current project)
       +layout.svelte
+      +layout.ts                  # ssr = false
       +page.svelte                # landing
-      projects/
-        +page.svelte
-        [project_id]/
-          +layout.svelte
-          +page.svelte
-          settings/+page.svelte
-          runs/+page.svelte
-          runs/[run_id]/+page.svelte
-          scenarios/+page.svelte
-          scenarios/[scenario_id]/+page.svelte
-          map/+page.svelte
-          results/+page.svelte
-          reports/+page.svelte
-          reports/[run_id]/+page.svelte
+      explore/+page.svelte        # the map view
+      results/+page.svelte        # choropleth indicator-results map + panel
       indicators/+page.svelte
-      indicators/[slug]/+page.svelte
+      data/+page.svelte           # raw-source inventory
+      preferences/+page.svelte
+      settings/
+        +layout.svelte            # Settings shell (registry-driven nav)
+        general/+page.svelte
+        region/+page.svelte
+        population/+page.svelte
+        osm/+page.svelte
+        network/+page.svelte
+        gtfs/+page.svelte
+        indicators/+page.svelte
+        config/+page.svelte
     lib/
       api/                        # generated SDK + thin wrapper
         client.ts
@@ -297,9 +297,9 @@ The current `svelte/src/lib/` already contains `api/`, `components/`, `services/
 | API client | Generated TypeScript SDK | Same |
 | SSE | EventSource with reconnection + polling fallback | Same |
 | Maps | MapLibre GL | Same |
-| Charts library | Decision per first chart shipped | Standardize on one |
+| Charts library | D3 primitives only (no Chart.js) | Same |
 | i18n | Library decision per first multilingual deliverable | Same |
-| SSR | Static SPA, served by FastAPI | Optional SSR via `@sveltejs/adapter-node` if multi-tenant deployment demands it |
+| SSR | Client-only SPA (`ssr=false`) on `@sveltejs/adapter-node`; node server proxies `/api` to uvicorn | Optional SSR if a multi-tenant deployment demands it |
 | Authentication UI | None (single-tenant) | Login flow + project ACL UI per `16_SECURITY_AND_DEPLOYMENT.md` |
 | Storybook | None | Add when component library grows past ~30 |
 | Web Components export | None | Reserve if reusable components ever need to embed in third-party UIs |

@@ -7,7 +7,7 @@ the M10.6.4 parity work; if a loader gains a new knob, document it
 here.
 
 > **Per-loader normative specs.** This page focuses on the parity-sensitive
-> ingestion loaders (Region, RasterGrid, Grid, Network) and their modern-vs-legacy
+> ingestion loaders (Region, RasterGrid, Network) and their modern-vs-legacy
 > recipes. The **complete, normative parameter contract for every builtin loader**
 > — including OSM, POI, OpenSpace, SamplePoint, and GTFS — lives in
 > [`specs/loaders/<integration_role>.md`](specs/loaders/) (kept in sync with code by
