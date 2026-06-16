@@ -13,7 +13,7 @@
 	import { goto } from '$app/navigation';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { layersManifestQuery, regionBboxQuery, layerGeojsonQuery } from '$lib/api/layers';
-	import { projectIndicatorsQuery } from '$lib/api/indicators';
+	import { projectIndicatorsQuery, isRenderableResultItem } from '$lib/api/indicators';
 	import { resultValuesQuery } from '$lib/api/results';
 	import { choroplethScaleFromValues } from '$lib/components/explore/paint';
 	import { paletteRamp } from '$lib/components/explore/palettes';
@@ -52,6 +52,9 @@
 	);
 	const ready = $derived(!!m?.has_data && !!gridLayer);
 	const building = $derived(!!m?.pipeline_running);
+	// An indicator/report run holds the project DB: result values 409 until it
+	// finishes, so show a "computing" notice rather than a half-loaded view.
+	const computeRunning = $derived(!!m?.compute_running);
 
 	// The map↔chart link + metric selection. Reset when the open project changes.
 	const selection = new ResultsSelection();
@@ -66,14 +69,7 @@
 
 	// Renderable in the picker: computed, numeric, per-feature (map-able) indicators.
 	// Region-grain (city means) are scorecards, handled in a later slice.
-	const renderableItems = $derived(
-		(listing.data?.items ?? []).filter(
-			(it) =>
-				it.computed &&
-				it.value_type === 'numeric' &&
-				(it.result_grain === 'grid_cell' || it.result_grain === 'sample_point')
-		)
-	);
+	const renderableItems = $derived((listing.data?.items ?? []).filter(isRenderableResultItem));
 	const selectedItem = $derived(
 		selection.selectedSlug
 			? (renderableItems.find((it) => it.slug === selection.selectedSlug) ?? null)
@@ -81,8 +77,19 @@
 	);
 	// No raw-count default: auto-select the first computed indicator when nothing
 	// valid is selected (also re-selects if the chosen slug vanishes from the list).
+	// AND: when a recompute mints a new result_set id for the SAME selected slug,
+	// point the selection at it — the values endpoint is keyed by id, so otherwise
+	// the page would keep painting the stale result set until a manual reload.
 	$effect(() => {
-		if (selectedItem) return;
+		if (selectedItem) {
+			if (
+				selectedItem.result_set_id &&
+				selectedItem.result_set_id !== selection.selectedResultSetId
+			) {
+				selection.refreshResultSetId(selectedItem.result_set_id);
+			}
+			return;
+		}
 		const first = renderableItems[0];
 		if (first && first.slug !== selection.selectedSlug) {
 			selection.selectMetric(first.slug, first.result_set_id ?? null);
@@ -221,14 +228,22 @@
 		</div>
 	{:else if renderableItems.length === 0}
 		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-			<p class="text-muted-foreground max-w-md text-sm">
-				No indicators have been computed yet. Run
-				<span class="text-foreground font-medium">Compute indicators</span> to explore density, accessibility
-				and walkability here.
-			</p>
-			<Button href="/indicators" variant="default" class="gap-2">
-				<Calculator class="size-4" /> Compute indicators
-			</Button>
+			{#if computeRunning}
+				<!-- A compute is in flight (the top-bar badge shows live progress); the
+					 first results will land here automatically — no duplicate spinner. -->
+				<p class="text-muted-foreground max-w-md text-sm">
+					Your indicators are computing — results will appear here automatically when they finish.
+				</p>
+			{:else}
+				<p class="text-muted-foreground max-w-md text-sm">
+					No indicators have been computed yet. Run
+					<span class="text-foreground font-medium">Compute indicators</span> to explore density, accessibility
+					and walkability here.
+				</p>
+				<Button href="/indicators" variant="default" class="gap-2">
+					<Calculator class="size-4" /> Compute indicators
+				</Button>
+			{/if}
 		</div>
 	{:else}
 		<!-- Hybrid layout: linked map on the left, results panel on the right. -->
@@ -282,6 +297,20 @@
 			</div>
 
 			<aside class="bg-background w-[360px] shrink-0 space-y-4 overflow-y-auto border-l p-4">
+				{#if computeRunning}
+					<!-- A recompute is in flight: the values below are the LAST results until
+						 it finishes (the top-bar badge shows live progress). Flag it so the
+						 numbers aren't read as already-current. -->
+					<div
+						role="status"
+						class="border-primary/30 bg-primary/5 text-muted-foreground flex items-center gap-2 rounded-md border px-3 py-2 text-xs"
+					>
+						<span
+							class="text-primary h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
+						></span>
+						Recomputing indicators — values update automatically when it finishes.
+					</div>
+				{/if}
 				<!-- Compact ⌘K metric selector (replaces the always-expanded list). -->
 				<MetricCombobox
 					items={renderableItems}

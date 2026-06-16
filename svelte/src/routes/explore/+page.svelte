@@ -13,6 +13,7 @@
 	import { problemMessage } from '$lib/api/submit';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { topbar } from '$lib/stores/topbar.svelte';
+	import { activeRun } from '$lib/stores/activeRun.svelte';
 	import { loadLayerVisibility, saveLayerVisibility } from '$lib/stores/exploreLayerVisibility';
 	import { Button } from '$lib/components/ui/button';
 	import {
@@ -124,6 +125,11 @@
 				['building', 'empty', 'stale'].includes(dataState ?? ''))
 	);
 
+	// A non-ingest run (indicators/report) holds the project DB. It doesn't touch the
+	// map, so Explore keeps showing the map; this flag only drives the geometry
+	// refetch once the lock clears (a fresh-nav read during the compute may 409).
+	const computeRunning = $derived(!!m?.compute_running);
+
 	// ``refresh`` = the 'fresh data' bust: re-download / re-compute every cached
 	// source (pull the latest upstream snapshot) instead of reusing the cache.
 	async function triggerApply(refresh = false) {
@@ -144,6 +150,9 @@
 				return;
 			}
 			runId = (data as { run_id: string }).run_id;
+			// Register with the global tracker so the top-bar badge + completion
+			// toast cover applies too (Explore's own building UI is unchanged).
+			activeRun.track(runId, 'apply', projectStore.id);
 		} finally {
 			posting = false;
 		}
@@ -191,6 +200,19 @@
 			qc.invalidateQueries({ queryKey: ['layers', projectStore.id] });
 			qc.invalidateQueries({ queryKey: ['region-bbox', projectStore.id] });
 		}
+	});
+
+	// When a compute finishes (compute_running true→false), any geometry that 409'd
+	// while the DB was locked (a fresh navigation mid-compute) is now readable —
+	// refetch it so the overlay fills in without a manual reload.
+	let prevComputeRunning = false;
+	$effect(() => {
+		const running = computeRunning;
+		if (prevComputeRunning && !running) {
+			qc.invalidateQueries({ queryKey: ['layer-geojson', projectStore.id] });
+			qc.invalidateQueries({ queryKey: ['region-bbox', projectStore.id] });
+		}
+		prevComputeRunning = running;
 	});
 
 	// Working layer list = manifest + a `visible` flag the panel toggles. Re-seeded
@@ -374,6 +396,9 @@
 			</div>
 		</div>
 	{:else if m?.has_data}
+		<!-- Indicator computation does NOT touch the map (it reads the same ingested
+			 layers), so Explore just shows the map during a compute. The top-bar badge
+			 is the sole indicator that indicators are running in the background. -->
 		<LayerMap
 			projectId={projectStore.id}
 			{layers}
