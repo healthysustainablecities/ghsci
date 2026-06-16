@@ -29,7 +29,10 @@ from collections.abc import Iterable
 from typing import Any
 
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
-from ghsci.indicators.builtins._kernels import soft_threshold_score
+from ghsci.indicators.builtins._kernels import (
+    binary_access_score,
+    soft_threshold_score,
+)
 from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.idl import (
     IndicatorContext,
@@ -46,21 +49,25 @@ def _score_kernel(
     """Shared kernel body for every Family-1 indicator.
 
     Reads ``inputs['distance_m']`` (the upstream distance producer's
-    per-feature values), applies ``soft_threshold_score`` per row, yields one
-    result row per sample point.
+    per-feature values) and applies the scoring method selected by
+    ``params.scoring`` per row: ``soft_threshold`` (sigmoid) or ``binary``
+    (1 if d ≤ threshold_m else 0). Yields one result row per sample point.
     """
     # IndicatorResultInput(projection="values") delivers inputs["distance_m"]
-    # as dict[FeatureId, float] — same shape the former
-    # ObservationInput(projection="values") gave, so the kernel is unchanged.
-    # NULL distances (no reachable destination) are filtered at the SQL level,
-    # so an unreachable sample point gets no score row (soft-threshold "no
-    # access"), matching the legacy loader's null-observation behaviour.
+    # as dict[FeatureId, float] — NULL distances (no reachable destination) are
+    # filtered at the SQL level, so an unreachable sample point gets no row.
+    # (Phase 1 switches Family 1 to "values_with_nulls" + None→0 so unreachable
+    # origins score 0 and are counted in the grid mean — legacy parity.)
+    binary = params.scoring == "binary"
     for feature_id, distance_m in inputs["distance_m"].items():
-        score = soft_threshold_score(
-            distance_m,
-            threshold_m=params.threshold_m,
-            slope=params.slope,
-        )
+        if binary:
+            score = binary_access_score(distance_m, threshold_m=params.threshold_m)
+        else:
+            score = soft_threshold_score(
+                distance_m,
+                threshold_m=params.threshold_m,
+                slope=params.slope,
+            )
         yield IndicatorResultRow(feature_id=feature_id, value=score)
 
 
