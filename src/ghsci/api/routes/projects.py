@@ -189,6 +189,19 @@ def delete_project(project_id: UUID, request: Request) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.post("/{project_id}/reset", status_code=status.HTTP_204_NO_CONTENT)
+def reset_project(project_id: UUID, request: Request) -> Response:
+    """Reset a project's DATA but KEEP its config — wipes features/observations/
+    indicator results + derived artifacts and the project's runs/tasks, leaving
+    the project identity, draft, and config snapshots so a re-apply rebuilds it
+    from scratch. The data-only counterpart to ``DELETE /{id}``.
+
+    ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
+    in flight. The backend orchestrates the cross-tier + filesystem wipe."""
+    request.app.state.backend.reset_project(ProjectId(project_id))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 def _build_apply_payload(
     snapshot: ConfigSnapshot, run_id: UUID, run_status: str
 ) -> dict[str, object]:

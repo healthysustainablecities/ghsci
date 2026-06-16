@@ -139,6 +139,12 @@ class InMemoryRunRepository:
                 return row
         return None
 
+    def find_any_in_flight(self) -> RunRow | None:
+        for row in self._rows.values():
+            if row.status in ("pending", "running"):
+                return row
+        return None
+
     def list_for_project(
         self, project_id: ProjectId, *, limit: int = 50, kind: RunKind | None = None
     ) -> list[RunRow]:

@@ -206,6 +206,30 @@ class MemoryBackend:
         self.project_config.delete_project(project_id)
         self._project_backends.pop(project_id, None)
 
+    def reset_project(self, project_id: ProjectId) -> None:
+        """Wipe a project's DATA but KEEP its identity (projects row + draft +
+        snapshots). Deletes the project's runs+tasks and drops the cached
+        per-project backend — a fresh empty one is created on next open
+        (clears features/observations/results/relationships). Mirrors the
+        DuckDB adapter minus the filesystem. Raises ``UnknownProjectError``
+        (404) if absent, ``ProjectInUseError`` (409) if a run is in flight."""
+        self.project_config.get_project(project_id)  # → UnknownProjectError if absent
+        if self.run.find_in_flight(project_id, None) is not None:
+            raise ProjectInUseError(str(project_id))
+        self.task.delete_for_project(project_id)
+        self.run.delete_for_project(project_id)
+        self._project_backends.pop(project_id, None)
+
+    def factory_reset(self) -> None:
+        """Delete every project (loops ``delete_project``). Refuses with
+        ``ProjectInUseError`` (409) if ANY run is in flight. Idempotent —
+        safe to re-run. Mirrors the DuckDB adapter minus the filesystem."""
+        inflight = self.run.find_any_in_flight()
+        if inflight is not None:
+            raise ProjectInUseError(str(inflight.project_id))
+        for record in self.project_config.list_projects():
+            self.delete_project(record.id)
+
     def open_apply_atomic(
         self,
         project_id: ProjectId,

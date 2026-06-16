@@ -194,10 +194,10 @@ async def project_in_use_handler(request: Request, exc: Exception) -> JSONRespon
         request,
         status=409,
         code="conflict",
-        title="Project in use",
+        title="Run in progress",
         detail=(
-            "The project has a run in progress and cannot be deleted; "
-            "wait for it to finish or cancel it first."
+            "A run is in progress, so this operation (delete, reset, or "
+            "cleanup) cannot proceed; wait for it to finish or cancel it first."
         ),
         context={"project_id": str(exc)},
     )

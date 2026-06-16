@@ -124,6 +124,15 @@ class RunRepository(Protocol):
         per ``12_ORCHESTRATION.md`` "API surface"."""
         ...
 
+    def find_any_in_flight(self) -> RunRow | None:
+        """Return any ``pending``/``running`` run across ALL projects, or
+        ``None``. The system-wide analogue of ``find_in_flight``: the
+        maintenance guards that wipe cross-project state (clear download
+        cache / scratch / factory reset) must refuse while *any* run is in
+        flight, not just one project's — clearing the shared cache out from
+        under a running apply would corrupt its inputs mid-build."""
+        ...
+
     def list_for_project(
         self, project_id: ProjectId, *, limit: int = 50, kind: RunKind | None = None
     ) -> list[RunRow]:
