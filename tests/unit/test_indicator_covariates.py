@@ -1,0 +1,326 @@
+"""Tier 2 — region-grain reporting covariates (indicator-unification Phase 3).
+
+Covers the four ``covariates.py`` indicators (``pop_per_sqkm``,
+``intersection_count``, ``intersections_per_sqkm``, ``urban_sample_point_count``)
+and pins the **final unified catalog count = 52**. The covariates clip to the
+unbuffered analysis region; these tests exercise that clip directly.
+"""
+
+from __future__ import annotations
+
+import importlib
+import math
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+import shapely.geometry as sg
+import shapely.wkb
+
+from ghsci.indicators import indicator_registry
+from ghsci.indicators.builtins.covariates import (
+    IntersectionCountParams,
+    compute_intersection_count,
+    compute_intersections_per_sqkm,
+    compute_pop_per_sqkm,
+    compute_urban_sample_point_count,
+)
+from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+from ghsci.storage.ids import (
+    DataSourceId,
+    FeatureTypeId,
+    IngestionRunId,
+)
+from ghsci.storage.interfaces.feature import FeatureRow
+
+pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def _restore_indicator_registry() -> Iterator[None]:
+    snapshot = dict(indicator_registry._kernels)  # noqa: SLF001
+    try:
+        yield
+    finally:
+        indicator_registry._kernels.clear()  # noqa: SLF001
+        indicator_registry._kernels.update(snapshot)  # noqa: SLF001
+
+
+# ---- test fixtures (duck-typed feature rows) ------------------------
+
+
+def _feat(
+    type_slug: str,
+    geom: Any,
+    *,
+    attrs: dict[str, Any] | None = None,
+    fid: Any = None,
+    source_record_ref: str | None = None,
+) -> FeatureRow:
+    return FeatureRow(
+        id=fid or uuid4(),
+        feature_type_id=FeatureTypeId(uuid4()),
+        type_slug=type_slug,
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        geometry_wkb_hex=shapely.wkb.dumps(geom).hex().upper(),
+        name=None,
+        source_record_ref=source_record_ref or f"{type_slug}_{uuid4()}",
+        attributes_json=attrs or {},
+        valid_from=datetime.now(UTC),
+        valid_to=None,
+        is_current=True,
+        created_at=datetime.now(UTC),
+    )
+
+
+class _Obs:
+    """Minimal observation row — the kernel reads ``.value_numeric`` only."""
+
+    def __init__(self, value_numeric: float | None) -> None:
+        self.feature_id = uuid4()
+        self.value_numeric = value_numeric
+
+
+def _network_sentinel(graph: Any, tmp_path: Path) -> FeatureRow:
+    from ghsci.loaders.builtins._network_io import write_network_parquet
+
+    nodes_path = tmp_path / "nodes.parquet"
+    edges_path = tmp_path / "edges.parquet"
+    write_network_parquet(graph, nodes_path, edges_path)
+    return _feat(
+        "network",
+        sg.box(-1, -1, 1, 1),
+        attrs={
+            "nodes_path": str(nodes_path),
+            "edges_path": str(edges_path),
+            "target_crs": graph.graph["crs"],
+            "artifact_sha256": uuid4().hex,
+        },
+    )
+
+
+# ---- catalog count + registration -----------------------------------
+
+
+def _all_specs() -> list[Any]:
+    indicator_registry._kernels.clear()  # noqa: SLF001
+    import ghsci.indicators.builtins.access_scores as access_scores
+    import ghsci.indicators.builtins.accessibility as accessibility
+    import ghsci.indicators.builtins.city_aggregations as city_aggs
+    import ghsci.indicators.builtins.composites as composites
+    import ghsci.indicators.builtins.covariates as covariates
+    import ghsci.indicators.builtins.density as density
+    import ghsci.indicators.builtins.grid_aggregations as grid_aggs
+    import ghsci.indicators.builtins.population_per_sqkm as population
+
+    for module in (
+        accessibility,
+        access_scores,
+        density,
+        composites,
+        grid_aggs,
+        city_aggs,
+        covariates,
+        population,
+    ):
+        importlib.reload(module)
+    return indicator_registry.all_specs()
+
+
+def test_final_unified_catalog_count_is_52() -> None:
+    """The unified catalog: 34 (post-Phase-1) + 14 grid/city promotions
+    (Phase 2) + 4 region covariates (Phase 3) = 52, with zero ``__legacy``."""
+    specs = _all_specs()
+    assert len(specs) == 52
+    assert not [s for s in specs if "__legacy" in s.slug]
+
+
+def test_covariates_register_region_grain() -> None:
+    _all_specs()
+    expected = {
+        "pop_per_sqkm": "people_per_km2",
+        "intersection_count": "count",
+        "intersections_per_sqkm": "intersections_per_km2",
+        "urban_sample_point_count": "count",
+    }
+    for slug, unit in expected.items():
+        spec = indicator_registry.get_spec(slug)
+        assert spec.result_grain == "region"
+        assert spec.computation_kind == "direct"
+        assert spec.unit == unit
+        # Every covariate reads the region feature so it can clip to the
+        # unbuffered analysis region.
+        assert "region" in spec.inputs
+
+
+def test_intersection_covariates_default_to_legacy_tolerance() -> None:
+    assert IntersectionCountParams().intersection_count_tolerance_m == 12.0
+
+
+# ---- pop_per_sqkm ----------------------------------------------------
+
+
+def test_pop_per_sqkm_sums_grouped_population_over_region_area() -> None:
+    # A ~1.23 km² box near the equator (0.01° ≈ 1.11 km in lat).
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 0.01, 0.01),
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+    from pyproj import Geod
+
+    area_km2 = (
+        abs(
+            Geod(ellps="WGS84").geometry_area_perimeter(
+                shapely.wkb.loads(bytes.fromhex(region.geometry_wkb_hex))
+            )[0]
+        )
+        / 1_000_000.0
+    )
+    inputs = {
+        "region": [region],
+        # grouped_by="region" → dict[region_id, list[obs]].
+        "pop": {region.id: [_Obs(600.0), _Obs(400.0), _Obs(None)]},
+    }
+    rows = list(compute_pop_per_sqkm(None, inputs, None))
+    assert len(rows) == 1
+    assert rows[0].feature_id == region.id
+    assert rows[0].value == pytest.approx(1000.0 / area_km2)
+
+
+def test_pop_per_sqkm_picks_unbuffered_region_only() -> None:
+    unbuffered = _feat(
+        "region", sg.box(0, 0, 0.01, 0.01), source_record_ref=REGION_SOURCE_RECORD_REF
+    )
+    buffered = _feat(
+        "region", sg.box(-1, -1, 1, 1), source_record_ref="project_region_buffered"
+    )
+    inputs = {
+        "region": [buffered, unbuffered],
+        "pop": {unbuffered.id: [_Obs(500.0)], buffered.id: [_Obs(9999.0)]},
+    }
+    rows = list(compute_pop_per_sqkm(None, inputs, None))
+    assert len(rows) == 1
+    assert rows[0].feature_id == unbuffered.id  # buffered region ignored
+
+
+def test_pop_per_sqkm_emits_nothing_when_no_population() -> None:
+    region = _feat(
+        "region", sg.box(0, 0, 0.01, 0.01), source_record_ref=REGION_SOURCE_RECORD_REF
+    )
+    inputs: dict[str, Any] = {"region": [region], "pop": {}}
+    assert list(compute_pop_per_sqkm(None, inputs, None)) == []
+
+
+# ---- urban_sample_point_count ---------------------------------------
+
+
+def test_urban_sample_point_count_clips_to_analysis_region() -> None:
+    # Region + sample points share a metric CRS here for a deterministic clip:
+    # the network sentinel declares target_crs == the region's storage CRS, so
+    # the reproject is identity and the box bounds are the metric bounds.
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 100.0, 100.0),
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+    sentinel = _feat("network", sg.box(-1, -1, 1, 1), attrs={"target_crs": "EPSG:4326"})
+    inside = [_feat("sample_point", sg.Point(10, 10)) for _ in range(3)]
+    outside = [_feat("sample_point", sg.Point(500, 500))]
+    inputs = {
+        "region": [region],
+        "network": [sentinel],
+        "sample_points": inside + outside,
+    }
+    rows = list(compute_urban_sample_point_count(None, inputs, None))
+    assert len(rows) == 1
+    assert rows[0].feature_id == region.id
+    assert rows[0].value == 3  # the 3 inside; the buffer-side point excluded
+
+
+def test_urban_sample_point_count_needs_network_sentinel() -> None:
+    region = _feat(
+        "region", sg.box(0, 0, 100, 100), source_record_ref=REGION_SOURCE_RECORD_REF
+    )
+    inputs: dict[str, Any] = {
+        "region": [region],
+        "network": [],
+        "sample_points": [_feat("sample_point", sg.Point(10, 10))],
+    }
+    assert list(compute_urban_sample_point_count(None, inputs, None)) == []
+
+
+# ---- intersection_count / intersections_per_sqkm --------------------
+
+
+def _intersection_graph() -> Any:
+    """A 4326 graph with one degree-4 node inside the test region (origin) and
+    one degree-3 node far outside it."""
+    import networkx as nx
+
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:4326"
+    # Inside cluster: centre (0) degree 4.
+    inside = {
+        0: (0.001, 0.001),
+        1: (0.0015, 0.001),
+        2: (0.0005, 0.001),
+        3: (0.001, 0.0015),
+        4: (0.001, 0.0005),
+    }
+    # Outside cluster: centre (10) degree 3, far away.
+    outside = {10: (5.0, 5.0), 11: (5.001, 5.0), 12: (4.999, 5.0), 13: (5.0, 5.001)}
+    for nid, (x, y) in {**inside, **outside}.items():
+        graph.add_node(nid, x=x, y=y)
+    for v in (1, 2, 3, 4):
+        graph.add_edge(0, v, length=50.0)
+    for v in (11, 12, 13):
+        graph.add_edge(10, v, length=50.0)
+    return graph
+
+
+def test_intersection_count_clips_to_region(tmp_path: Path) -> None:
+    graph = _intersection_graph()
+    sentinel = _network_sentinel(graph, tmp_path)
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 0.002, 0.002),  # covers only the inside cluster
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+    inputs = {"region": [region], "network": [sentinel]}
+    # tolerance=None → degree≥3 flag (deterministic on a synthetic graph).
+    params = IntersectionCountParams(intersection_count_tolerance_m=None)
+    rows = list(compute_intersection_count(None, inputs, params))
+    assert len(rows) == 1
+    assert rows[0].feature_id == region.id
+    assert rows[0].value == 1  # only the inside degree-4 node; outside excluded
+
+
+def test_intersections_per_sqkm_divides_by_region_area(tmp_path: Path) -> None:
+    graph = _intersection_graph()
+    sentinel = _network_sentinel(graph, tmp_path)
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 0.002, 0.002),
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+    from pyproj import Geod
+
+    area_km2 = (
+        abs(
+            Geod(ellps="WGS84").geometry_area_perimeter(
+                shapely.wkb.loads(bytes.fromhex(region.geometry_wkb_hex))
+            )[0]
+        )
+        / 1_000_000.0
+    )
+    inputs = {"region": [region], "network": [sentinel]}
+    params = IntersectionCountParams(intersection_count_tolerance_m=None)
+    rows = list(compute_intersections_per_sqkm(None, inputs, params))
+    assert len(rows) == 1
+    assert rows[0].value == pytest.approx(1 / area_km2)
+    assert math.isfinite(rows[0].value)
