@@ -120,16 +120,18 @@ test('renders the catalog with computed badges and the summary count', async () 
 		})
 	);
 	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText('Population density')).toBeInTheDocument();
-	// Overall summary: "1" computed of "/ 2 indicators computed".
+	// Overall summary is always visible; rows live in family cards that are
+	// collapsed by default — expand to assert row content.
 	await expect.element(screen.getByText('/ 2 indicators computed')).toBeInTheDocument();
+	await screen.getByRole('button', { name: /other/i }).click();
+	await expect.element(screen.getByText('Population density')).toBeInTheDocument();
 	await expect.element(screen.getByText('Computed', { exact: true })).toBeInTheDocument();
 	await expect.element(screen.getByText('Not computed')).toBeInTheDocument();
 	// Listing alone never launches a run.
 	expect(post).not.toHaveBeenCalled();
 });
 
-test('a modern↔legacy pair renders as one logical row; parity toggle reveals the legacy status', async () => {
+test('a modern↔legacy pair renders as one logical row with a legacy badge', async () => {
 	wireGet(
 		listing({
 			items: [
@@ -163,17 +165,15 @@ test('a modern↔legacy pair renders as one logical row; parity toggle reveals t
 		})
 	);
 	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByText('/ 1 indicators computed')).toBeInTheDocument();
+	// Expand the family card (collapsed by default).
+	await screen.getByRole('button', { name: /accessibility/i }).click();
 	// The pair collapses to ONE row keyed by the modern slug — the legacy name
 	// never gets its own row, and the summary counts the pair once.
 	await expect.element(screen.getByText('Market access')).toBeInTheDocument();
-	await expect.element(screen.getByText('/ 1 indicators computed')).toBeInTheDocument();
 	expect(screen.getByText('Market access (legacy)').query()).toBeNull();
-	// Default view: a faint "legacy" marker signals the twin exists.
+	// A faint "legacy" badge signals the twin exists (parity comparison lives in Results).
 	await expect.element(screen.getByText('legacy', { exact: true })).toBeInTheDocument();
-	// Turn on Compare legacy (parity) → the row shows Modern / Legacy status.
-	await screen.getByRole('switch').click();
-	await expect.element(screen.getByText('Modern', { exact: true })).toBeInTheDocument();
-	await expect.element(screen.getByText('Legacy', { exact: true })).toBeInTheDocument();
 });
 
 test('Compute button POSTs the indicator run and invalidates on terminal', async () => {
@@ -229,6 +229,7 @@ test('live run progress flips a row to Computed before the listing refetches', a
 		return Promise.resolve({ data: undefined, error: undefined });
 	});
 	const screen = render(Harness, { client: new QueryClient() });
+	await screen.getByRole('button', { name: /population/i }).click();
 	// Before the run: the only status is the idle "Not computed" icon.
 	await expect.element(screen.getByText('Not computed')).toBeInTheDocument();
 	await screen.getByRole('button', { name: /compute indicators/i }).click();
@@ -274,6 +275,7 @@ test('a re-run resets a previously-computed row to pending until this run recomp
 		return Promise.resolve({ data: undefined, error: undefined });
 	});
 	const screen = render(Harness, { client: new QueryClient() });
+	await screen.getByRole('button', { name: /population/i }).click();
 	// Before the re-run: the listing's persisted result shows Computed.
 	await expect.element(screen.getByText('Computed', { exact: true })).toBeInTheDocument();
 	await screen.getByRole('button', { name: /compute indicators/i }).click();
@@ -331,7 +333,9 @@ test('an orphaned indicator run is shown as interrupted, not failed indicators',
 	const screen = render(Harness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: /compute indicators/i }).click();
 
-	await expect.element(screen.getByText(/indicator computation was interrupted/i)).toBeInTheDocument();
+	await expect
+		.element(screen.getByText(/indicator computation was interrupted/i))
+		.toBeInTheDocument();
 	await expect.element(screen.getByText(/run it again to resume/i)).toBeInTheDocument();
 	expect(screen.getByText(/some indicators failed/i).query()).toBeNull();
 });
