@@ -9,26 +9,31 @@ across families. Each model is Pydantic v2 strict
 from __future__ import annotations
 
 import math
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class AccessScoreParams(BaseModel):
-    """Soft-threshold accessibility score parameters.
+    """Accessibility score parameters (all 8 Family 1 indicators).
 
-    Used by all 8 Family 1 indicators (sample-point access scores).
-    Defaults match Higgs et al. 2019 + GHSCI v0:
+    ``scoring`` selects the method: ``"soft_threshold"`` (Higgs et al. 2019
+    sigmoid, the current v2 default) or ``"binary"`` (1 if d ≤ threshold_m else
+    0 — the published GHSCI 25-city / legacy v0 method). ``slope`` applies only
+    to soft-threshold. Defaults match Higgs et al. 2019 + GHSCI v0:
     ``threshold_m=500`` (m), ``slope=5.0``.
 
     Operators may override per-project via the standard parameter
-    override surface (``ProjectConfig.indicators.<slug>.parameters``);
-    the catalog defaults still apply if no override is set.
+    override surface (``ProjectConfig.indicators.overrides``); the catalog
+    defaults still apply if no override is set.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    scoring: Literal["soft_threshold", "binary"] = "soft_threshold"
     threshold_m: int = 500
     slope: float = 5.0
+    """Sigmoid steepness — used only when ``scoring="soft_threshold"``."""
 
     @field_validator("threshold_m")
     @classmethod
@@ -46,19 +51,22 @@ class AccessScoreParams(BaseModel):
 
 
 class DailyLivingParams(BaseModel):
-    """Weights for the daily-living composite (Family 3.2).
+    """Daily-living composite parameters (Family 3.2).
 
-    Default = equal weights across the four components
-    (fresh_food_market, convenience, pt_any, public_open_space_any).
+    ``formula`` selects the method: ``"weighted_mean"`` (the current v2 default
+    — weighted mean of the four components in ``weights``, range [0, 1]) or
+    ``"sum"`` (the published GHSCI / legacy v0 method — unweighted sum of three
+    binary components: fresh_food_market + convenience + pt_any, range 0–3;
+    ``weights`` + ``public_open_space_any`` are ignored under ``sum``).
 
-    Operators rebalance per-project for studies that emphasize one
-    component (e.g. weighting public transport higher in dense
-    cities). All weights must be non-negative; the kernel rejects
-    sum<=0.
+    Under ``weighted_mean``, ``weights`` defaults to equal weights across the
+    four components; operators rebalance per-project. All weights must be
+    non-negative; the kernel rejects sum<=0.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    formula: Literal["weighted_mean", "sum"] = "weighted_mean"
     weights: dict[str, float] = Field(
         default_factory=lambda: {
             "fresh_food_market": 0.25,
@@ -99,10 +107,17 @@ class WalkabilityParams(BaseModel):
     Defaults match the legacy GHSCI v0 walkability index components:
     ``pop_density``, ``intersection_density``, ``daily_living``;
     each maps to its same-named decorator alias.
+
+    ``reference`` selects the z-score reference: ``"benchmark"`` (the current v2
+    default — z vs the bundled 25-city Liu et al. benchmark observation, enabling
+    cross-city comparison) or ``"within_city"`` (the published GHSCI / legacy v0
+    method — z vs THIS city's own sample-point mean/sd; no benchmark observation
+    read).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    reference: Literal["benchmark", "within_city"] = "benchmark"
     component_aliases: dict[str, str] = Field(
         default_factory=lambda: {
             "pop_density": "pop_density",
@@ -135,8 +150,25 @@ class WalkabilityParams(BaseModel):
         return v
 
 
+class AggregationOutputParams(BaseModel):
+    """Output scaling for the grid + city accessibility aggregations
+    (``pct_access_*`` / ``pop_pct_access_*``).
+
+    ``output`` selects the units: ``"fraction"`` (the current v2 default — the
+    grouped mean in [0, 1]) or ``"percent"`` (the published GHSCI / legacy v0
+    convention — the grouped mean × 100, in [0, 100]). Density and walkability
+    aggregations do NOT carry this param (they are unbounded indices, never
+    scaled).
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    output: Literal["fraction", "percent"] = "fraction"
+
+
 __all__ = [
     "AccessScoreParams",
+    "AggregationOutputParams",
     "DailyLivingParams",
     "WalkabilityParams",
 ]

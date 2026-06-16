@@ -21,6 +21,8 @@ from typing import Any
 from ghsci.indicators.builtins._kernels import (
     element_wise_max,
     element_wise_weighted_mean,
+    sum_components,
+    within_city_z_sum,
     z_score_sum_against_benchmark,
 )
 from ghsci.indicators.builtins._params import (
@@ -121,6 +123,17 @@ def sp_daily_living_score(
     inputs: dict[str, Any],
     params: DailyLivingParams,
 ) -> Iterable[IndicatorResultRow]:
+    if params.formula == "sum":
+        # Legacy / published: unweighted sum of three binary components
+        # (range 0–3). public_open_space_any + weights are ignored.
+        yield from sum_components(
+            {
+                "fresh_food_market": inputs["fresh_food_market"],
+                "convenience": inputs["convenience"],
+                "pt_any": inputs["pt_any"],
+            }
+        )
+        return
     yield from element_wise_weighted_mean(
         {
             "fresh_food_market": inputs["fresh_food_market"],
@@ -176,12 +189,20 @@ def sp_walkability_index(
     inputs: dict[str, Any],
     params: WalkabilityParams,
 ) -> Iterable[IndicatorResultRow]:
+    component_rows = {
+        "pop_density": inputs["pop_density"],
+        "intersection_density": inputs["intersection_density"],
+        "daily_living": inputs["daily_living"],
+    }
+    if params.reference == "within_city":
+        # Legacy / published: z vs this city's own mean/sd; no benchmark read.
+        yield from within_city_z_sum(
+            component_rows,
+            component_aliases=dict(params.component_aliases),
+        )
+        return
     yield from z_score_sum_against_benchmark(
-        {
-            "pop_density": inputs["pop_density"],
-            "intersection_density": inputs["intersection_density"],
-            "daily_living": inputs["daily_living"],
-        },
+        component_rows,
         benchmark_obs=inputs["benchmark"],
         component_aliases=dict(params.component_aliases),
     )

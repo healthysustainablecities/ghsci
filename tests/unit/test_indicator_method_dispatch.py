@@ -1,0 +1,123 @@
+"""Tier 2 — the param-dispatched method branches added in the indicator
+unification (Phase 0b). Each Family-1/3/4 kernel now selects its method from a
+parameter (scoring / formula / reference / output); the defaults preserve the
+current v2 (modern) behavior, and the opt-in branch reproduces the published /
+legacy method. These tests exercise the OPT-IN branch directly so it's locked in
+before Phase 1 flips the defaults.
+
+``ctx`` is unused by these kernels, so ``None`` is passed.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from ghsci.indicators.builtins._params import (
+    AccessScoreParams,
+    AggregationOutputParams,
+    DailyLivingParams,
+    WalkabilityParams,
+)
+from ghsci.indicators.builtins.access_scores import _score_kernel
+from ghsci.indicators.builtins.composites import (
+    sp_daily_living_score,
+    sp_walkability_index,
+)
+from ghsci.indicators.builtins.grid_aggregations import _grid_mean_kernel
+
+A, B, C = uuid4(), uuid4(), uuid4()
+
+
+def _values(rows: Any) -> dict[Any, float]:
+    return {r.feature_id: r.value for r in rows}
+
+
+@pytest.mark.unit
+def test_access_score_dispatches_binary_vs_soft() -> None:
+    distances = {A: 100.0, B: 600.0, C: None}
+    inputs = {"distance_m": distances}
+
+    binary = _values(_score_kernel(None, inputs, AccessScoreParams(scoring="binary")))
+    # Binary: 1 within 500 m, 0 beyond / unreachable.
+    assert binary == {A: 1.0, B: 0.0, C: 0.0}
+
+    soft = _values(
+        _score_kernel(None, inputs, AccessScoreParams(scoring="soft_threshold"))
+    )
+    # Soft default (current): continuous; A above 0.5, B near 0.
+    assert soft[A] > 0.5
+    assert 0.0 <= soft[B] < 0.5
+    assert soft != binary  # the dispatch actually changed the method
+
+
+@pytest.mark.unit
+def test_daily_living_dispatches_sum_vs_weighted_mean() -> None:
+    inputs = {
+        "fresh_food_market": {A: 1.0},
+        "convenience": {A: 1.0},
+        "pt_any": {A: 1.0},
+        "public_open_space_any": {A: 1.0},
+    }
+    # sum: 3 binary components → 3.0 (public_open_space_any ignored).
+    s = _values(sp_daily_living_score(None, inputs, DailyLivingParams(formula="sum")))
+    assert s == {A: 3.0}
+
+    # weighted_mean default (current): equal weights over 4 → 1.0.
+    wm = _values(
+        sp_daily_living_score(None, inputs, DailyLivingParams(formula="weighted_mean"))
+    )
+    assert wm == {A: 1.0}
+
+
+@pytest.mark.unit
+def test_daily_living_sum_ignores_open_space_input() -> None:
+    # The sum branch must not read public_open_space_any (legacy = 3 components).
+    inputs = {
+        "fresh_food_market": {A: 1.0},
+        "convenience": {A: 0.0},
+        "pt_any": {A: 1.0},
+        # public_open_space_any deliberately ABSENT — sum must still work.
+    }
+    s = _values(sp_daily_living_score(None, inputs, DailyLivingParams(formula="sum")))
+    assert s == {A: 2.0}
+
+
+@pytest.mark.unit
+def test_walkability_within_city_needs_no_benchmark() -> None:
+    # within_city path must NOT read inputs["benchmark"] — omit it entirely; a
+    # KeyError would prove the dispatch wrongly took the benchmark branch.
+    inputs = {
+        "pop_density": {A: 1.0, B: 2.0, C: 3.0},
+        "intersection_density": {A: 1.0, B: 2.0, C: 3.0},
+        "daily_living": {A: 1.0, B: 2.0, C: 3.0},
+    }
+    rows = _values(
+        sp_walkability_index(None, inputs, WalkabilityParams(reference="within_city"))
+    )
+    assert set(rows) == {A, B, C}
+    # Symmetric inputs → the middle feature sits at the mean → z-sum ~ 0.
+    assert math.isclose(rows[B], 0.0, abs_tol=1e-9)
+    assert rows[A] < 0.0 < rows[C]
+
+
+@pytest.mark.unit
+def test_grid_aggregation_dispatches_percent_vs_fraction() -> None:
+    cell = uuid4()
+    inputs = {"sp_scores": {cell: 0.5}}
+    pct = _values(
+        _grid_mean_kernel(None, inputs, AggregationOutputParams(output="percent"))
+    )
+    assert pct == {cell: 50.0}
+
+    frac = _values(
+        _grid_mean_kernel(None, inputs, AggregationOutputParams(output="fraction"))
+    )
+    assert frac == {cell: 0.5}
+
+    # No params (density/walkability slugs) → fraction, no scaling.
+    none_params = _values(_grid_mean_kernel(None, inputs, None))
+    assert none_params == {cell: 0.5}
