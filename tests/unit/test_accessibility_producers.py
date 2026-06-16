@@ -61,6 +61,8 @@ def test_distance_params_reject_zero_or_negative() -> None:
 @pytest.mark.unit
 def test_distance_params_default_is_1500m() -> None:
     assert DistanceProducerParams().accessibility_distance_m == 1500.0
+    # Published GHSCI v0 default (flipped in the indicator-unification work).
+    assert DistanceProducerParams().sample_point_snap == "two_node_interpolation"
 
 
 @pytest.mark.unit
@@ -75,8 +77,10 @@ def test_density_params_reject_zero_or_negative_buffer() -> None:
 def test_density_params_defaults() -> None:
     p = DensityProducerParams()
     assert p.density_buffer_m == 1000.0
-    assert p.density_formula == "network_buffer_sum"
-    assert p.intersection_count_tolerance_m is None
+    # Published GHSCI v0 defaults (flipped in the indicator-unification work).
+    assert p.density_formula == "unique_cell_mean"
+    assert p.intersection_count_tolerance_m == 12.0
+    assert p.sample_point_snap == "two_node_interpolation"
 
 
 # ---------------------------------------------------------------------
@@ -100,14 +104,14 @@ def test_destination_categories_cover_all_8_distance_producers() -> None:
 
 
 @pytest.mark.unit
-def test_pt_stop_producers_mark_destination_optional() -> None:
-    """The GTFS distance producers must leave the destination FeatureInput
-    optional so a no-GTFS project (no ``pt_stop`` features) stays schedulable."""
+def test_all_distance_producers_require_their_destination() -> None:
+    """Every distance producer (incl. the GTFS ``pt_stop`` ones) marks its
+    destination FeatureInput **required**. For GTFS that means a no-GTFS project
+    (no ``pt_stop`` features) leaves the ``pt_gtfs_*`` chain *not scheduled*
+    (no null rows); ``sp_access_pt_any_score`` keeps its GTFS input optional and
+    falls back to OSM-only."""
     for d in DESTINATION_CATEGORIES:
-        if d.type_slug == "pt_stop":
-            assert d.dest_required is False
-        else:
-            assert d.dest_required is True
+        assert d.dest_required is True
 
 
 # ---------------------------------------------------------------------
@@ -465,7 +469,8 @@ def test_indicator_params_by_slug_overlays_overrides() -> None:
     assert dens["density_formula"] == "unique_cell_mean"
     assert dens["intersection_count_tolerance_m"] == 12.0
     assert dens["density_buffer_m"] == 1000.0  # model default filled in
-    assert dens["sample_point_snap"] == "nearest_node"  # not overridden → default
+    # not overridden → published default (flipped in indicator-unification)
+    assert dens["sample_point_snap"] == "two_node_interpolation"
     # Slug with no override → no entry (runs on spec defaults in the worker).
     assert "population_per_sqkm" not in by_slug
 
@@ -707,7 +712,13 @@ def test_distance_kernel_two_node_adds_along_edge_offset(tmp_path: Path) -> None
     assert two_node[0].value == pytest.approx(150.0)
     # nearest_node snaps to a single node and uses its distance (no offset),
     # so the value differs from the interpolated one.
-    nearest = list(_distance_kernel(inputs, DistanceProducerParams(), dest))
+    nearest = list(
+        _distance_kernel(
+            inputs,
+            DistanceProducerParams(sample_point_snap="nearest_node"),
+            dest,
+        )
+    )
     assert nearest[0].value != pytest.approx(150.0)
 
 
@@ -788,7 +799,11 @@ def test_density_kernel_computes_population_density(tmp_path: Path) -> None:
                 "grid_cells": [cell],
                 "pop": {cell_id: 1000.0},
             },
-            DensityProducerParams(density_buffer_m=200.0),
+            DensityProducerParams(
+                density_buffer_m=200.0,
+                density_formula="network_buffer_sum",
+                intersection_count_tolerance_m=None,
+            ),
             "population",
         )
     )
@@ -821,7 +836,11 @@ def test_density_kernel_computes_intersection_density(tmp_path: Path) -> None:
                 "grid_cells": [cell],
                 "pop": {cell_id: 1000.0},
             },
-            DensityProducerParams(density_buffer_m=200.0),
+            DensityProducerParams(
+                density_buffer_m=200.0,
+                density_formula="network_buffer_sum",
+                intersection_count_tolerance_m=None,
+            ),
             "intersection",
         )
     )
@@ -864,7 +883,14 @@ def test_density_producers_share_one_single_pass(
         "grid_cells": [cell],
         "pop": {cell_id: 1000.0},
     }
-    params = DensityProducerParams(density_buffer_m=200.0)
+    # Formula-agnostic test (it counts the shared buffer-Dijkstra passes), so
+    # pin to the simplest path to keep the synthetic graph out of the legacy
+    # consolidate branch.
+    params = DensityProducerParams(
+        density_buffer_m=200.0,
+        density_formula="network_buffer_sum",
+        intersection_count_tolerance_m=None,
+    )
 
     # Fresh memo + a spy on the bounded Dijkstra.
     acc._DENSITY_PER_SAMPLE_CACHE.clear()

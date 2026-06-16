@@ -93,12 +93,15 @@ def _build(row: tuple[str, str, str]) -> tuple[dict[str, Any], KernelBody]:
         computation_kind="composite",
         result_grain="grid_cell",
         value_type="numeric",
-        unit="score_0_1" if "score" in slug else "index",
+        # The pct_access_* score aggregations are reported as a percentage
+        # (published default AggregationOutputParams.output="percent" → ×100,
+        # [0, 100]); local_walkability is an unbounded index.
+        unit="percent_0_100" if "score" in slug else "index",
         valid_min=0.0,
-        # Family 4 indicators that aggregate scores stay in [0,1];
-        # local_walkability inherits its range from the upstream
-        # z-sum (unbounded), so leave valid_max unset.
-        valid_max=1.0 if "score" in slug else None,
+        # Family 4 score aggregations land in [0, 100] (percent); local_walkability
+        # inherits its range from the upstream z-sum (unbounded), so leave
+        # valid_max unset.
+        valid_max=100.0 if "score" in slug else None,
         aggregation_method="weighted_mean",
         inputs={
             "sp_scores": IndicatorResultInput(
