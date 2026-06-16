@@ -1204,6 +1204,43 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/indicator-results": {
+      "delete": {
+        "tags": [
+          "indicator-results"
+        ],
+        "summary": "Delete Indicator Results",
+        "description": "Delete ALL computed indicator results for one project, keeping its\ningested features/observations and config. Lets you recompute indicators\nwithout a full re-ingest (Settings \u2192 Maintenance).\n\n``204`` on success, ``404`` if the project is unknown, ``409`` if a run is in\nflight. No-op (still ``204``) when the project has no results.",
+        "operationId": "delete_indicator_results_api_v1_projects__project_id__indicator_results_delete",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/indicator-results/{result_set_id}/values": {
       "get": {
         "tags": [
@@ -1684,6 +1721,21 @@
         "summary": "Clear Scratch",
         "description": "Clear temporary/scratch files (orphaned run staging + worker logs). No\ncanonical data lost. ``204`` on success, ``409`` if any run is in flight.",
         "operationId": "clear_scratch_api_v1_system_scratch_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        }
+      }
+    },
+    "/api/v1/system/indicator-results": {
+      "delete": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Clear All Indicator Results",
+        "description": "Delete ALL indicator results across every project (features + config kept).\nLets you recompute indicators system-wide without re-ingesting. ``204`` on\nsuccess, ``409`` if any run is in flight.",
+        "operationId": "clear_all_indicator_results_api_v1_system_indicator_results_delete",
         "responses": {
           "204": {
             "description": "Successful Response"
@@ -3222,17 +3274,6 @@
             "type": "string",
             "title": "Label"
           },
-          "path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Path"
-          },
           "bytes": {
             "type": "integer",
             "title": "Bytes"
@@ -3243,7 +3284,6 @@
         "required": [
           "key",
           "label",
-          "path",
           "bytes"
         ],
         "title": "StorageCategory",

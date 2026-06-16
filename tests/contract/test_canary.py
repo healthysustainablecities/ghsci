@@ -73,7 +73,9 @@ def test_global_backend_exposes_global_ports() -> None:
         "open_apply_atomic",
         "delete_project",
         "reset_project",
-        "factory_reset",
+        "delete_all_projects",
+        "delete_indicator_results",
+        "delete_all_indicator_results",
     }
     assert actual == expected, (
         f"global port surface drift; "

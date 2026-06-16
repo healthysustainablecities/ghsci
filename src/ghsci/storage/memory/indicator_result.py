@@ -263,6 +263,12 @@ class InMemoryIndicatorResultRepository:
                 count += 1
         return count
 
+    def delete_all(self) -> int:
+        count = len(self._sets)
+        self._sets.clear()
+        self._rows.clear()
+        return count
+
     def list_results(
         self,
         result_set_id: IndicatorResultSetId,

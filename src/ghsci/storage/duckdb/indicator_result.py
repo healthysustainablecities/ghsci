@@ -364,6 +364,18 @@ class DuckdbIndicatorResultRepository:
         )
         return count
 
+    def delete_all(self) -> int:
+        count_row = self._con.execute(
+            "SELECT COUNT(*) FROM curated.indicator_result_set"
+        ).fetchone()
+        count = int(count_row[0]) if count_row is not None else 0
+        # Child rows first (FKs were dropped in migration 0006, but keep the
+        # delete order semantically correct). Both statements in one transaction.
+        with atomic(self._con):
+            self._con.execute("DELETE FROM curated.indicator_result")
+            self._con.execute("DELETE FROM curated.indicator_result_set")
+        return count
+
     def list_results(
         self,
         result_set_id: IndicatorResultSetId,

@@ -4,10 +4,10 @@ Module-level functions in the established service-layer style (mirrors
 ``apply_service`` / ``region_service`` / ``layers_service``): the route stays thin and
 delegates here. This module owns the **filesystem** cleanups — the cross-project
 download cache (``cache.dir``) and the scratch dir — plus the storage-usage walk. The
-**DB-bearing** teardowns (``reset_project`` / ``factory_reset``) live on the backend,
-which already owns per-project DB + artifact filesystem cleanup (see
-``DuckdbBackend.delete_project``); ``factory_reset`` here composes the backend DB wipe
-with the cross-project fs clears.
+**DB-bearing** teardowns (``reset_project`` / ``delete_all_projects``) live on the
+backend, which already owns per-project DB + artifact filesystem cleanup (see
+``DuckdbBackend.delete_project``); ``factory_reset`` here composes the backend
+``delete_all_projects`` with the cross-project fs clears (the full "factory reset").
 
 Filesystem ops are meaningful only on a real (DuckDB) deployment. MemoryBackend / test
 apps have no ``deployment`` (the apply route reads ``getattr(app.state, "deployment",
@@ -33,7 +33,6 @@ class StorageCategory(BaseModel):
 
     key: str
     label: str
-    path: str | None
     bytes: int
 
 
@@ -88,9 +87,7 @@ def storage_usage(deployment: DeploymentConfig | None) -> StorageUsage:
     for key, label, path in specs:
         size = _dir_size(path)
         total += size
-        categories.append(
-            StorageCategory(key=key, label=label, path=str(path), bytes=size)
-        )
+        categories.append(StorageCategory(key=key, label=label, bytes=size))
     return StorageUsage(categories=categories, total_bytes=total)
 
 
@@ -131,10 +128,10 @@ def clear_scratch(deployment: DeploymentConfig | None) -> None:
 
 def factory_reset(backend: Any, deployment: DeploymentConfig | None) -> None:
     """Return the system to first-run state: delete every project (DB tiers +
-    per-project dirs, via ``backend.factory_reset``) THEN clear the
-    cross-project download cache + scratch. ``backend.factory_reset`` raises
+    per-project dirs, via ``backend.delete_all_projects``) THEN clear the
+    cross-project download cache + scratch. ``delete_all_projects`` raises
     ``ProjectInUseError`` (→ 409) if any run is in flight, so the fs clears only
     run once the DB wipe is known safe. Idempotent — safe to re-run."""
-    backend.factory_reset()
+    backend.delete_all_projects()
     clear_downloads(deployment)
     clear_scratch(deployment)

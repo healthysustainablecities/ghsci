@@ -384,6 +384,9 @@ class DuckdbBackend:
         with atomic(self._global_con):
             self.task.delete_for_project(project_id)
             self.run.delete_for_project(project_id)
+            # Drop the materialized Explore manifest (all build versions) so the
+            # global DB keeps no orphaned serving rows for the deleted project.
+            self.project_layers_manifest.delete(project_id)
         self.project_config.delete_project(project_id)  # internally atomic
         # Release the cached connection (frees the DuckDB file lock) before unlink.
         self.close_project_backend(project_id)
@@ -419,6 +422,9 @@ class DuckdbBackend:
         with atomic(self._global_con):
             self.task.delete_for_project(project_id)
             self.run.delete_for_project(project_id)
+            # Drop the materialized Explore manifest so a wiped-then-not-yet-
+            # re-applied project carries no stale serving rows in the global DB.
+            self.project_layers_manifest.delete(project_id)
         # Release the cached connection (frees the DuckDB file lock) before unlink.
         self.close_project_backend(project_id)
         shutil.rmtree(
@@ -430,20 +436,50 @@ class DuckdbBackend:
             ignore_errors=True,
         )
 
-    def factory_reset(self) -> None:
+    def delete_all_projects(self) -> None:
         """Delete every project across both tiers + the filesystem (loops
         ``delete_project``). Refuses with ``ProjectInUseError`` (→ 409) if ANY
         run is in flight. Multi-step and **not** transactional — like
         ``delete_project`` it is safe to re-run: a crash mid-loop leaves a
-        partially-cleaned system that a retry finishes. The cross-project
-        download cache + scratch are cleared by the caller
-        (``maintenance_service.factory_reset``), not here — this owns only the
-        DB tiers + per-project dirs."""
+        partially-cleaned system that a retry finishes. This owns only the DB
+        tiers + per-project dirs; the cross-project download cache + scratch are
+        cleared by the caller (``maintenance_service.factory_reset``) — which is
+        the full "factory reset" concept (DB + filesystem)."""
         inflight = self.run.find_any_in_flight()
         if inflight is not None:
             raise ProjectInUseError(str(inflight.project_id))
         for record in self.project_config.list_projects():
             self.delete_project(record.id)
+
+    def delete_indicator_results(self, project_id: ProjectId) -> int:
+        """Delete every indicator result for one project (features, observations,
+        and config are kept) — the data-only "recompute from scratch" cleanup.
+        Raises ``UnknownProjectError`` (→404); ``ProjectInUseError`` (→409) if a
+        run is in flight. Returns the result-set count removed; 0 (no-op) when the
+        project's DB was never materialized (so we never create an empty DB)."""
+        self.project_config.get_project(project_id)  # → UnknownProjectError (404)
+        if self.run.find_in_flight(project_id, None) is not None:
+            raise ProjectInUseError(str(project_id))
+        if not _resolve_project_path(self._deployment, project_id).exists():
+            return 0
+        return int(self.open_project_backend(project_id).indicator_result.delete_all())
+
+    def delete_all_indicator_results(self) -> int:
+        """Delete indicator results across ALL projects (features + config kept).
+        Refuses with ``ProjectInUseError`` (→409) if ANY run is in flight. Skips
+        never-materialized projects (no results, and must not get an empty DB).
+        Returns the total result-set count removed. Idempotent."""
+        inflight = self.run.find_any_in_flight()
+        if inflight is not None:
+            raise ProjectInUseError(str(inflight.project_id))
+        total = 0
+        for record in self.project_config.list_projects():
+            if not _resolve_project_path(self._deployment, record.id).exists():
+                continue
+            total += int(
+                self.open_project_backend(record.id).indicator_result.delete_all()
+            )
+        return total
 
     def close(self) -> None:
         """Close the global connection + every cached per-project handle."""

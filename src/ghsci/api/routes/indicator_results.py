@@ -26,11 +26,25 @@ from ghsci.api.errors import PipelineRunningError
 from ghsci.api.etag import etagged_json
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
-from ghsci.storage.ids import FeatureId, IndicatorResultSetId
+from ghsci.storage.ids import FeatureId, IndicatorResultSetId, ProjectId
 
 router = APIRouter(prefix="/api/v1/projects", tags=["indicator-results"])
 
 _CACHE_CONTROL = "private, max-age=0, must-revalidate"
+
+
+@router.delete(
+    "/{project_id}/indicator-results", status_code=status.HTTP_204_NO_CONTENT
+)
+def delete_indicator_results(project_id: UUID, request: Request) -> Response:
+    """Delete ALL computed indicator results for one project, keeping its
+    ingested features/observations and config. Lets you recompute indicators
+    without a full re-ingest (Settings → Maintenance).
+
+    ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is in
+    flight. No-op (still ``204``) when the project has no results."""
+    request.app.state.backend.delete_indicator_results(ProjectId(project_id))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 def _reporting_scope_feature_ids(
