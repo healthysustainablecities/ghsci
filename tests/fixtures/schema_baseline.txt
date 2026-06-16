@@ -273,6 +273,12 @@
   resolved_sources_json	JSON	NOT NULL
   source	VARCHAR	NOT NULL
 
+# TABLE main.project_layers_manifest
+  built_at	TIMESTAMP	NOT NULL
+  manifest_json	JSON	NOT NULL
+  project_id	UUID	NOT NULL
+  version	VARCHAR	NOT NULL
+
 # TABLE main.projects
   codename	VARCHAR	NOT NULL
   created_at	TIMESTAMP	NOT NULL

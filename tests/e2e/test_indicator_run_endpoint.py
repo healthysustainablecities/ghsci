@@ -9,6 +9,7 @@ real against the MemoryBackend.
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -157,6 +158,78 @@ def test_indicator_run_end_to_end(client: TestClient, stub_apply_chain) -> None:
 
 
 @pytest.mark.e2e
+def test_indicator_run_completes_in_background_without_held_connection(
+    client: TestClient, stub_apply_chain
+) -> None:
+    """The user's exact scenario: trigger the compute, then *hold nothing* — no
+    ``Prefer: wait``, no polling connection (= navigating away / closing the tab)
+    — and the run still reaches a terminal status on its own. Proves the
+    computation is backgrounded and decoupled from the request that started it
+    (the durable run lives in the global DB, dispatched off the request)."""
+    pid = str(uuid4())
+    _ingest(client, pid)
+    backend = client.app.state.backend
+    _seed_population_observations(backend, pid, stub_apply_chain)
+
+    # POST WITHOUT Prefer: wait → returns immediately; the request is done.
+    resp = client.post(f"/api/v1/projects/{pid}/indicators/run")
+    assert resp.status_code == 202, resp.text
+    run_id = resp.json()["run_id"]
+
+    # Nothing is holding the run open now. It must still complete on its own.
+    deadline = time.monotonic() + 15.0
+    final = None
+    while time.monotonic() < deadline:
+        final = client.get(f"/api/v1/runs/{run_id}").json()["status"]
+        if final in ("succeeded", "partial_success", "failed", "cancelled"):
+            break
+        time.sleep(0.05)
+    assert final == "succeeded", f"backgrounded run did not complete: {final!r}"
+
+
+@pytest.mark.e2e
+def test_in_flight_endpoint_tracks_run_lifecycle(
+    client: TestClient, stub_apply_chain
+) -> None:
+    """``GET …/runs/in-flight`` powers the web app's cross-route reconnect: it
+    reports the pending/running run (any kind) and ``null`` once idle/terminal."""
+    pid = str(uuid4())
+    apply_body = _ingest(client, pid)
+    backend = client.app.state.backend
+    project_pid = ProjectId(uuid4().__class__(pid))
+
+    # Idle after the apply settled → null.
+    idle = client.get(f"/api/v1/projects/{pid}/runs/in-flight")
+    assert idle.status_code == 200, idle.text
+    assert idle.json() is None
+
+    run = backend.run.open_run(
+        project_id=project_pid,
+        config_snapshot_id=uuid4().__class__(apply_body["snapshot_id"]),
+        kind="indicator_only",
+        intent_json={},
+        scenario_id=None,
+        created_by="t",
+        code_version="t",
+    )
+    body = client.get(f"/api/v1/projects/{pid}/runs/in-flight").json()
+    assert body is not None
+    assert body["id"] == str(run.id)
+    assert body["kind"] == "indicator_only"
+    assert body["status"] in ("pending", "running")
+
+    # Terminal → in-flight is null again (a finished run won't be re-attached).
+    backend.run.complete_run(run.id, status="succeeded", completed_at=datetime.now(UTC))
+    assert client.get(f"/api/v1/projects/{pid}/runs/in-flight").json() is None
+
+
+@pytest.mark.e2e
+def test_in_flight_endpoint_unknown_project_is_404(client: TestClient) -> None:
+    resp = client.get(f"/api/v1/projects/{uuid4()}/runs/in-flight")
+    assert resp.status_code == 404, resp.text
+
+
+@pytest.mark.e2e
 def test_indicator_run_without_schedulable_indicators_is_422(
     client: TestClient, stub_apply_chain
 ) -> None:
@@ -227,11 +300,14 @@ def test_indicator_listing_reflects_computed_status(
 
 
 @pytest.mark.e2e
-def test_indicator_listing_pipeline_running_409(
+def test_indicator_listing_readable_during_run(
     client: TestClient, stub_apply_chain
 ) -> None:
-    """An in-flight run holds the project DB — the listing must 409 with
-    ``pipeline_running`` instead of colliding with the worker's lock."""
+    """The catalog is the in-process registry, so the listing stays READABLE while
+    an indicator run holds the project DB — it returns 200 with the full catalog,
+    NOT a 409. (Regression: a 409 here made the Indicators page show "Could not
+    load indicators" mid-run.) Computed status is omitted (``false``) during the
+    run since the per-project DB is locked; the run's live progress conveys it."""
     pid = str(uuid4())
     apply_body = _ingest(client, pid)
     backend = client.app.state.backend
@@ -245,8 +321,11 @@ def test_indicator_listing_pipeline_running_409(
         code_version="t",
     )
     response = client.get(f"/api/v1/projects/{pid}/indicators")
-    assert response.status_code == 409, response.text
-    assert response.json()["code"] == "pipeline_running"
+    assert response.status_code == 200, response.text
+    body = response.json()
+    # The full catalog is returned (readable mid-run), with status unknown.
+    assert any(i["slug"] == "population_per_sqkm" for i in body["items"])
+    assert all(i["computed"] is False for i in body["items"])
 
 
 @pytest.mark.e2e

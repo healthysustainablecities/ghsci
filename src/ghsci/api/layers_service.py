@@ -88,9 +88,18 @@ class LayersManifestResponse(BaseModel):
     has_data: bool
     layers: list[LayerManifestEntry]
     pipeline_running: bool = False
-    """True while an apply is in flight for this project: the worker owns the
-    project DB exclusively, so the API can't read layers. The Explore UI shows a
-    "pipeline running" state and polls until it clears (then layers appear)."""
+    """True while an **apply** (ingest) is in flight for this project: the worker
+    owns the project DB exclusively AND the map is being rebuilt, so the API
+    can't read layers. The Explore UI shows a "building" state with per-step
+    progress and polls until it clears (then layers appear)."""
+    compute_running: bool = False
+    """True while a NON-ingest run (indicator_only / report_only) holds the
+    project DB. The map data is fresh — only the per-project DB is momentarily
+    locked — so ``data_state`` stays at its real verdict (typically ``fresh``)
+    and the materialized layer list is still served. The Explore UI keeps the
+    map and shows a subtle "indicators computing" hint; it must NOT follow this
+    run's steps (that's the apply-only ``building`` path). Orthogonal to
+    ``pipeline_running`` (mutually exclusive: runs are serialized per project)."""
     data_state: DataState = "fresh"
     """Map-freshness verdict, computed server-side; the client renders it and
     auto-builds only on ``empty``/``stale``:

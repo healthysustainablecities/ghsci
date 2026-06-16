@@ -184,6 +184,73 @@ def test_succeeded_indicator_run_does_not_mask_stale_ingest() -> None:
 
 
 @pytest.mark.e2e
+@pytest.mark.parametrize("kind", ["indicator_only", "report_only"])
+def test_compute_run_in_flight_is_not_building(kind: str) -> None:
+    """A non-ingest run (indicator/report) holds the project DB but does NOT
+    rebuild the map. The manifest must report ``compute_running`` — NOT
+    ``building`` — keep ``data_state`` fresh, and carry the **apply** run as
+    ``last_run`` (never the in-flight compute run). This is the regression for
+    the demo bug where Explore followed an indicator run's per-slug steps."""
+    client, backend = _client_backend()
+    pid = ProjectId(uuid4())
+    cfg = make_project_config()
+    _save_full_draft(backend, pid, cfg)
+    snap = _snapshot(backend, pid, cfg)
+    apply_run = _run(backend, pid, snap.id, "succeeded")
+    # A compute run is now in flight (running) on top of the fresh ingest.
+    _run(backend, pid, snap.id, "running", kind=kind)
+    body = _manifest(client, pid)
+    assert body["data_state"] == "fresh"
+    assert body["pipeline_running"] is False
+    assert body["compute_running"] is True
+    # last_run is the APPLY run, not the in-flight compute run.
+    assert body["last_run"]["run_id"] == str(apply_run.id)
+    assert body["last_run"]["status"] == "succeeded"
+    assert body["version"] == snap.config_hash
+
+
+@pytest.mark.e2e
+def test_materialized_manifest_served_during_compute() -> None:
+    """The materialized layer list is served from the global DB during a compute
+    — without opening the (locked) per-project DB — so the map stays up. We seed
+    the cache directly (keyed by the build's config_hash) to prove the read path
+    serves it, not a live project-DB build, and that it survives an in-flight
+    compute run flagged ``compute_running``."""
+    client, backend = _client_backend()
+    pid = ProjectId(uuid4())
+    cfg = make_project_config()
+    _save_full_draft(backend, pid, cfg)
+    snap = _snapshot(backend, pid, cfg)
+    _run(backend, pid, snap.id, "succeeded")  # → _built_hash = snap.config_hash
+    cached = {
+        "project_id": str(pid),
+        "scenario_id": None,
+        "version": snap.config_hash,
+        "has_data": True,
+        "layers": [{"type_slug": "grid_cell", "name": "Population", "count": 42}],
+        "pipeline_running": False,
+        "compute_running": False,
+        "data_state": "fresh",
+        "last_run": None,
+    }
+    backend.project_layers_manifest.put(
+        project_id=pid, version=snap.config_hash, manifest_json=cached
+    )
+    # Served from the cache when idle: layers present, not compute_running.
+    body = _manifest(client, pid)
+    assert body["has_data"] is True
+    assert [layer["type_slug"] for layer in body["layers"]] == ["grid_cell"]
+    assert body["compute_running"] is False
+    # Still served (map stays up) while a compute holds the project DB.
+    _run(backend, pid, snap.id, "running", kind="indicator_only")
+    body = _manifest(client, pid)
+    assert [layer["type_slug"] for layer in body["layers"]] == ["grid_cell"]
+    assert body["compute_running"] is True
+    assert body["pipeline_running"] is False
+    assert body["data_state"] == "fresh"
+
+
+@pytest.mark.e2e
 def test_failed_when_current_config_apply_failed() -> None:
     client, backend = _client_backend()
     pid = ProjectId(uuid4())

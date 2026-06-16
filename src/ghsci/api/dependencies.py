@@ -15,7 +15,7 @@ from uuid import UUID
 from fastapi import Depends, Request
 
 from ghsci.api.errors import PipelineRunningError
-from ghsci.api.project_db import apply_in_flight_run, open_project_backend_or_404
+from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import ProjectConfigRepository
 
@@ -66,16 +66,17 @@ ProjectDep = Annotated[Any, Depends(load_project_or_404)]
 
 
 def open_readable_project_backend(project_id: UUID, request: Request) -> Any:
-    """Guard against an in-flight apply (→ ``pipeline_running``), then open the
+    """Guard against an in-flight INGEST (→ ``pipeline_running``), then open the
     per-project backend (→ 404 if the project is absent).
 
-    The single dependency every project-DB **reader** route should inject. While
-    an apply is in flight the worker holds the DB read-write exclusively, so the
-    API must not open it (that would raise ``DbLockedError``). Routes that need
-    to RENDER the in-flight state instead of erroring (e.g. the layers manifest's
-    "building" response) keep calling ``apply_in_flight_run`` directly.
+    The single dependency every project-DB **reader** route should inject. Reads
+    are blocked only while a SUBPROCESS (an apply ingest) holds the file read-write
+    cross-process — DuckDB then can't be opened by the API. An in-process compute
+    (indicator/report) shares the API connection (MVCC), so reads are served
+    normally. Routes that need the run's KIND to render in-flight state (e.g. the
+    layers manifest's "building" response) call ``in_flight_run`` directly.
     """
-    if apply_in_flight_run(request, project_id) is not None:
+    if project_db_locked(request, project_id):
         raise PipelineRunningError(str(project_id))
     return open_project_backend_or_404(request, project_id)
 

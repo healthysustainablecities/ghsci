@@ -80,17 +80,31 @@ def resolve_paths(request: Request, project_id: ProjectId) -> ApplyPaths:
     )
 
 
-def should_use_worker(deployment: Any) -> bool:
+def should_use_worker(deployment: Any, *, run_kind: str = "apply") -> bool:
     """Whether the run dispatches in a separate worker process.
 
-    Production — a real DuckDB deployment with ``executor.apply_in_subprocess``
-    (the default) — ALWAYS uses the subprocess worker: the apply's heavy native
-    stack (DuckDB-spatial/GDAL/GEOS/PROJ/pyrosm/rasterio/Arrow) runs in its own
-    process so a crash only fails that run, not the API. The in-process path is a
-    TEST/DEV seam only — MemoryBackend apps have no deployment, and
-    loader-chain-stub tests set ``apply_in_subprocess=False`` (the stub can't
-    cross a process boundary)."""
-    return deployment is not None and deployment.executor.apply_in_subprocess
+    Kind-aware by design:
+
+    - **apply / partial_apply** → subprocess (when ``executor.apply_in_subprocess``,
+      the production default): the INGEST stack is heavy + crash-prone
+      (DuckDB-spatial/GDAL/GEOS/PROJ/pyrosm/rasterio/Arrow), so it runs in its own
+      process — a crash fails only that run, not the API. An apply rebuilds the map
+      anyway, so the Explore "building" state (not live layers) is what's wanted.
+
+    - **indicator_only / report_only** → ALWAYS in-process. A subprocess would open
+      the per-project DuckDB read-write and hold an EXCLUSIVE cross-process lock;
+      DuckDB then blocks the API from even READing the file (verified: a read-only
+      open fails while another process holds read-write), so the Explore map goes
+      blank for the whole (~minutes-long) compute. In-process, the compute shares
+      the API's connection and DuckDB MVCC serves the API's concurrent reads — the
+      map stays fully readable while indicators compute (they don't touch geometry).
+      The compute (rustworkx/numpy) is far less crash-prone than ingest.
+
+    The in-process path is also the TEST/DEV seam — MemoryBackend apps have no
+    deployment, and loader-chain-stub tests set ``apply_in_subprocess=False``."""
+    if deployment is None or not deployment.executor.apply_in_subprocess:
+        return False
+    return run_kind in ("apply", "partial_apply")
 
 
 def parse_wait_seconds(prefer: str | None) -> float:

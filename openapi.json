@@ -593,7 +593,7 @@
           "runs"
         ],
         "summary": "Stream Events",
-        "description": "SSE event stream per ``12_ORCHESTRATION.md`` \"SSE event stream\".\n\nBehavior:\n- Snapshot the current run + task state immediately so a late\n  subscriber learns the latest status without waiting for the\n  next transition.\n- Subscribe to the in-process event bus and forward each event\n  verbatim until the run reaches a terminal status (then close\n  the stream cleanly).\n- Emit ``: heartbeat`` SSE comments when idle so the connection\n  stays alive across reverse proxies.\n\nReceiver-must-be-idempotent: ``subscribe()`` is called *before*\nthe snapshot read, so an event that fires between the two will\nbe both reflected in the snapshot AND replayed from the queue.\nEach task_status event carries the full row, so a duplicate\nupdate is a no-op for any reasonable consumer (UI rerender,\nlog line, etc.).\n\nClient-disconnect detection lags by up to ``_HEARTBEAT_S`` (one\nheartbeat-tick) because the queue read blocks in a thread\npool. Acceptable: the queue + subscriber dict are freed within\nthat window via the ``finally`` arm.\n\nSingle-process v1: the bus is in-memory. Multi-worker uvicorn\n(or v2 multi-process) would need Redis pub/sub or DB\nLISTEN/NOTIFY. Documented in ``orchestration/events.py``.",
+        "description": "SSE event stream per ``12_ORCHESTRATION.md`` \"SSE event stream\".\n\nBehavior:\n- Snapshot the current run + task state immediately so a late\n  subscriber learns the latest status without waiting for the\n  next transition.\n- Subscribe to the in-process event bus and forward each event\n  verbatim until the run reaches a terminal status (then close\n  the stream cleanly).\n- ``sse-starlette`` sends keep-alive ``: ping`` comments every\n  ``_HEARTBEAT_S`` seconds (``ping=``) so the connection stays alive\n  across reverse proxies, and cancels this generator on client\n  disconnect \u2014 the ``finally`` arm frees the subscriber queue.\n\nReceiver-must-be-idempotent: ``subscribe()`` is called *before*\nthe snapshot read, so an event that fires between the two will\nbe both reflected in the snapshot AND replayed from the queue.\nEach task_status event carries the full row, so a duplicate\nupdate is a no-op for any reasonable consumer (UI rerender,\nlog line, etc.).\n\nSingle-process v1: the bus is in-memory. Multi-worker uvicorn\n(or v2 multi-process) would need Redis pub/sub or DB\nLISTEN/NOTIFY. Documented in ``orchestration/events.py``.",
         "operationId": "stream_events_api_v1_runs__run_id__events_get",
         "parameters": [
           {
@@ -712,6 +712,58 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PageEnvelope_RunResponse_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/runs/in-flight": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Get In Flight Run",
+        "description": "The run (of ANY kind \u2014 apply / indicator_only / report_only) currently\npending or running for this project, or ``null`` when idle. The web app calls\nthis on load / project-open to **re-attach** its cross-route run tracker to a\njob already in flight (the durable run keeps executing in its worker\nregardless of the UI \u2014 this just lets the UI find it again). Runs are\nserialized per project, so there is at most one.",
+        "operationId": "get_in_flight_run_api_v1_projects__project_id__runs_in_flight_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RunResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get In Flight Run Api V1 Projects  Project Id  Runs In Flight Get"
                 }
               }
             }
@@ -2422,6 +2474,11 @@
           "pipeline_running": {
             "type": "boolean",
             "title": "Pipeline Running",
+            "default": false
+          },
+          "compute_running": {
+            "type": "boolean",
+            "title": "Compute Running",
             "default": false
           },
           "data_state": {

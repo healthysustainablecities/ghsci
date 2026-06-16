@@ -355,3 +355,20 @@ def list_project_runs(
     runs = backend.run.list_for_project(pid, limit=limit)
     items = [_to_run_response(r, backend.task.list_for_run(r.id)) for r in runs]
     return PageEnvelope[RunResponse](items=items, next_page_token=None)
+
+
+@project_runs_router.get("/{project_id}/runs/in-flight", status_code=status.HTTP_200_OK)
+def get_in_flight_run(project_id: UUID, request: Request) -> RunResponse | None:
+    """The run (of ANY kind — apply / indicator_only / report_only) currently
+    pending or running for this project, or ``null`` when idle. The web app calls
+    this on load / project-open to **re-attach** its cross-route run tracker to a
+    job already in flight (the durable run keeps executing in its worker
+    regardless of the UI — this just lets the UI find it again). Runs are
+    serialized per project, so there is at most one."""
+    backend = _backend(request)
+    pid = ProjectId(project_id)
+    backend.project_config.get_project(pid)  # 404 for unknown project
+    run = backend.run.find_in_flight(pid, None)
+    if run is None:
+        return None
+    return _to_run_response(run, backend.task.list_for_run(run.id))
