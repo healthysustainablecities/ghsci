@@ -47,10 +47,12 @@ class _DestSpec(BaseModel):
 
     dest_required: bool
     """Whether the destination feature type is guaranteed present after an
-    ingest. ``poi`` / ``open_space`` always are (their loaders always run);
-    ``pt_stop`` exists only when GTFS was ingested, so the GTFS distance
-    producers mark it optional (``required=False``) to stay schedulable in a
-    no-GTFS project (the kernel emits null rows for every sample point)."""
+    ingest. ``poi`` / ``open_space`` always are (their loaders always run), and
+    so is ``pt_stop`` for the GTFS distance producers: marking it **required**
+    means a no-GTFS project (no ``pt_stop`` features) leaves the ``pt_gtfs_*``
+    chain *not scheduled at all* — no null rows. The composite
+    ``sp_access_pt_any_score`` keeps its ``pt_gtfs_any`` input optional, so it
+    falls back to OSM-only when GTFS is absent (see ``composites.py``)."""
 
 
 # Maps 1:1 onto the 8 Family-1 access scores (see ``access_scores.py``). The
@@ -103,7 +105,7 @@ DESTINATION_CATEGORIES: list[_DestSpec] = [
         type_slug="pt_stop",
         predicate_kind="all",
         criterion="",
-        dest_required=False,
+        dest_required=True,
     ),
     _DestSpec(
         producer_slug="sp_distance_pt_stop_headway_le_30_m",
@@ -111,7 +113,7 @@ DESTINATION_CATEGORIES: list[_DestSpec] = [
         type_slug="pt_stop",
         predicate_kind="headway_le",
         criterion="30",
-        dest_required=False,
+        dest_required=True,
     ),
     _DestSpec(
         producer_slug="sp_distance_pt_stop_headway_le_20_m",
@@ -119,7 +121,7 @@ DESTINATION_CATEGORIES: list[_DestSpec] = [
         type_slug="pt_stop",
         predicate_kind="headway_le",
         criterion="20",
-        dest_required=False,
+        dest_required=True,
     ),
 ]
 
@@ -136,15 +138,16 @@ class DistanceProducerParams(BaseModel):
     threshold on top; this only bounds Dijkstra expansion."""
 
     sample_point_snap: Literal["nearest_node", "two_node_interpolation"] = (
-        "nearest_node"
+        "two_node_interpolation"
     )
     """How each sample point's distance is derived from the per-node Dijkstra
-    result. ``nearest_node`` (v2 modern): snap the sample point to its single
-    nearest network node and use that node's distance. ``two_node_interpolation``
-    (legacy GHSCI v0 parity, ``setup_sp.create_full_nodes``): use the sample
-    point's two edge-endpoint nodes (``n1``/``n2``, stored by SamplePointLoader)
-    and take ``min(dist(n1)+n1_distance, dist(n2)+n2_distance)`` — adding the
-    along-edge offset the single-node snap drops."""
+    result. ``two_node_interpolation`` (**published GHSCI v0 parity**, the
+    default, ``setup_sp.create_full_nodes``): use the sample point's two
+    edge-endpoint nodes (``n1``/``n2``, stored by SamplePointLoader) and take
+    ``min(dist(n1)+n1_distance, dist(n2)+n2_distance)`` — adding the along-edge
+    offset the single-node snap drops. ``nearest_node`` (opt-in): snap the
+    sample point to its single nearest network node and use that node's
+    distance."""
 
 
 class DensityProducerParams(BaseModel):
@@ -158,25 +161,29 @@ class DensityProducerParams(BaseModel):
     legacy + Higgs et al. 2019 default 1000 m)."""
 
     density_formula: Literal["network_buffer_sum", "unique_cell_mean"] = (
-        "network_buffer_sum"
+        "unique_cell_mean"
     )
-    """``network_buffer_sum`` (v2 modern): ``Σ(reachable_attr) / (π·buffer_km²)``.
-    ``unique_cell_mean`` (legacy v0 parity): mean of reached cells' pre-computed
-    densities. The two diverge ~55% on Las Palmas."""
+    """``unique_cell_mean`` (**published GHSCI v0 parity**, the default): mean of
+    reached cells' pre-computed densities. ``network_buffer_sum`` (opt-in):
+    ``Σ(reachable_attr) / (π·buffer_km²)``. The two diverge ~55% on Las
+    Palmas."""
 
-    intersection_count_tolerance_m: PositiveFloat | None = None
-    """``None`` (modern): an intersection is any graph node with degree ≥ 3.
-    ``<float>`` (legacy v0): clusters from ``ox.consolidate_intersections(...,
-    tolerance=..., rebuild_graph=False, dead_ends=False)`` snapped to nodes."""
+    intersection_count_tolerance_m: PositiveFloat | None = 12.0
+    """``12.0`` m (**published GHSCI v0**, the default — matches every legacy
+    config template's ``network.intersection_tolerance``): clusters from
+    ``ox.consolidate_intersections(..., tolerance=..., rebuild_graph=False,
+    dead_ends=False)`` snapped to nodes. ``None`` (opt-in): an intersection is
+    any graph node with degree ≥ 3."""
 
     sample_point_snap: Literal["nearest_node", "two_node_interpolation"] = (
-        "nearest_node"
+        "two_node_interpolation"
     )
     """How each sample point's density is derived from the per-node values.
-    ``nearest_node`` (v2 modern): use the single nearest node's density.
-    ``two_node_interpolation`` (legacy GHSCI v0 parity,
+    ``two_node_interpolation`` (**published GHSCI v0 parity**, the default,
     ``setup_sp.process_distant_nodes``): proximity-weighted mean of the sample
-    point's two edge-endpoint nodes, weight ``wᵢ = 1 − offsetᵢ/(offset1+offset2)``."""
+    point's two edge-endpoint nodes, weight ``wᵢ = 1 −
+    offsetᵢ/(offset1+offset2)``. ``nearest_node`` (opt-in): use the single
+    nearest node's density."""
 
 
 # (slug, name, attribute_kind, unit) for the 2 density producers.

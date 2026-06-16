@@ -12,14 +12,26 @@
 	import { cn } from '$lib/utils';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { projectsQuery } from '$lib/api/queries';
-	import { navSections, isActive } from '$lib/nav/sections';
+	import { projectIndicatorsQuery, hasViewableResults } from '$lib/api/indicators';
+	import { navSections, isActive, type NavSection } from '$lib/nav/sections';
 	import { topbar } from '$lib/stores/topbar.svelte';
+	import { activeRun } from '$lib/stores/activeRun.svelte';
+	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
 	import { StatusPill } from '$lib/components/ui/status-pill';
 
 	type ProjectRow = { project_id: string; codename: string; name: string; created_at: string };
 
 	const projects = projectsQuery();
 	const rows = $derived((projects.data ?? []) as ProjectRow[]);
+
+	// Gate the Results section: it's only useful once at least one renderable
+	// indicator result exists (otherwise it just opens an empty page). Reuses the
+	// SAME cached query (key ['project-indicators', id]) the Dashboard / Results /
+	// Indicators pages already populate — TanStack dedups by key, so the bar is
+	// another reader, not a new fetch. It re-keys on project switch, and the
+	// +layout completion bridge invalidates it when a compute finishes (auto-unlock).
+	const indicators = projectIndicatorsQuery(() => projectStore.id);
+	const resultsReady = $derived(hasViewableResults(indicators.data?.items ?? []));
 
 	// Mirror the settings layout's sync mapping (one sync indicator app-wide).
 	const syncVariant = $derived(
@@ -44,6 +56,19 @@
 		// project stays intact, so the result is ignored.
 		await projectStore.open(p.project_id, { name: p.name, codename: p.codename });
 	}
+
+	// The page that OWNS the running run shows its own inline progress (the Compute /
+	// Refresh button, or Explore's building view), so the global badge would be a
+	// duplicate there — show it only on OTHER routes (cross-route tracking).
+	const RUN_OWNER_ROUTES: Record<string, string[]> = {
+		indicator_only: ['/indicators'],
+		report_only: ['/indicators'],
+		apply: ['/explore', '/data'],
+		partial_apply: ['/explore', '/data']
+	};
+	const showRunBadge = $derived(
+		activeRun.running && !(RUN_OWNER_ROUTES[activeRun.kind ?? ''] ?? []).includes(page.url.pathname)
+	);
 </script>
 
 <header class="bg-background flex h-12 shrink-0 items-center gap-4 border-b px-4">
@@ -87,30 +112,59 @@
 			</DropdownMenu.Portal>
 		</DropdownMenu.Root>
 
-		<!-- Section nav -->
+		<!-- Section nav. Results is gated: disabled until the project has a renderable
+			 indicator result, since it would otherwise open an empty page. -->
 		<nav class="flex items-center gap-1" aria-label="Sections">
 			{#each navSections as s (s.href)}
 				{@const active = isActive(page.url.pathname, s)}
 				{@const Icon = s.icon as Component}
-				<a
-					href={s.href}
-					aria-label={s.label}
-					aria-current={active ? 'page' : undefined}
-					class={cn(
-						'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm transition-colors',
-						active
-							? 'bg-primary text-primary-foreground font-medium'
-							: 'text-muted-foreground hover:bg-muted hover:text-foreground'
-					)}
-				>
-					<Icon class="size-3.5" />
-					<span class="hidden sm:inline">{s.label}</span>
-				</a>
+				{@const locked = s.href === '/results' && !resultsReady}
+				{#if locked}
+					<span
+						aria-disabled="true"
+						title="Compute indicators to view results"
+						class="text-muted-foreground/40 inline-flex cursor-not-allowed items-center gap-1.5 rounded-md px-2.5 py-1 text-sm"
+					>
+						{@render sectionBody(s, Icon)}
+					</span>
+				{:else}
+					<a
+						href={s.href}
+						aria-label={s.label}
+						aria-current={active ? 'page' : undefined}
+						class={cn(
+							'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm transition-colors',
+							active
+								? 'bg-primary text-primary-foreground font-medium'
+								: 'text-muted-foreground hover:bg-muted hover:text-foreground'
+						)}
+					>
+						{@render sectionBody(s, Icon)}
+					</a>
+				{/if}
 			{/each}
 		</nav>
 
-		<!-- Right cluster: per-page action slot + global controls -->
+		<!-- Right cluster: in-flight run badge + per-page action slot + global controls -->
 		<div class="ml-auto flex items-center gap-3">
+			{#if showRunBadge}
+				<!-- Same pill the owning page shows inline (RunIndicator), so navigating
+					 mid-run never changes the indicator's appearance. Shown on routes that
+					 DON'T own the run so the background job is followable from anywhere. -->
+				<RunIndicator
+					label={activeRun.label}
+					done={activeRun.done}
+					total={activeRun.total}
+					data-testid="run-badge"
+					title="A computation is running in the background — click to view progress"
+					onclick={() =>
+						goto(
+							activeRun.kind === 'apply' || activeRun.kind === 'partial_apply'
+								? '/explore'
+								: '/indicators'
+						)}
+				/>
+			{/if}
 			{@render topbar.current?.()}
 			<a
 				href="/preferences"
@@ -124,3 +178,10 @@
 		</div>
 	{/if}
 </header>
+
+<!-- Shared inner content for a section item — same markup whether it renders as a
+	 link (enabled) or a disabled span (Results, gated). -->
+{#snippet sectionBody(s: NavSection, Icon: Component)}
+	<Icon class="size-3.5" />
+	<span class="hidden sm:inline">{s.label}</span>
+{/snippet}

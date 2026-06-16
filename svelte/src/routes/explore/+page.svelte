@@ -13,6 +13,7 @@
 	import { problemMessage } from '$lib/api/submit';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { topbar } from '$lib/stores/topbar.svelte';
+	import { activeRun } from '$lib/stores/activeRun.svelte';
 	import { loadLayerVisibility, saveLayerVisibility } from '$lib/stores/exploreLayerVisibility';
 	import { Button } from '$lib/components/ui/button';
 	import {
@@ -21,8 +22,7 @@
 		runProgressQuery,
 		runFailuresQuery,
 		RUN_TERMINAL,
-		type LayerManifestEntry,
-		type RunStep
+		type LayerManifestEntry
 	} from '$lib/api/layers';
 	import { stepDescription } from '$lib/components/explore/pipelineSteps';
 	import LayerMap from '$lib/components/explore/LayerMap.svelte';
@@ -72,18 +72,12 @@
 		runId ?? (dataState === 'building' ? (m?.last_run?.run_id ?? null) : null)
 	);
 	const progress = runProgressQuery(() => activeRunId);
-	const progressStatus = $derived(
-		(progress.data as { status?: string } | undefined)?.status ?? null
-	);
+	const progressStatus = $derived(progress.data?.status ?? null);
 	const progressTerminal = $derived(!!progressStatus && RUN_TERMINAL.has(progressStatus));
-	const counts = $derived(
-		(progress.data as { task_counts?: Record<string, number> } | undefined)?.task_counts ?? null
-	);
-	const currentStep = $derived(
-		(progress.data as { currentStep?: string | null } | undefined)?.currentStep ?? null
-	);
+	const counts = $derived(progress.data?.task_counts ?? null);
+	const currentStep = $derived(progress.data?.currentStep ?? null);
 	// Ordered per-step checklist (region → … → accessibility) for the build view.
-	const steps = $derived((progress.data as { steps?: RunStep[] } | undefined)?.steps ?? []);
+	const steps = $derived(progress.data?.steps ?? []);
 	const doneCount = $derived(
 		counts ? counts.succeeded + counts.failed + counts.skipped + counts.cancelled : 0
 	);
@@ -95,9 +89,7 @@
 	// failed and why (only the last run, only in the failed state — not polled).
 	const failedRunId = $derived(dataState === 'failed' ? (m?.last_run?.run_id ?? null) : null);
 	const failures = runFailuresQuery(() => failedRunId);
-	const failedSteps = $derived(
-		(failures.data as Array<{ step: string; error: string }> | undefined) ?? []
-	);
+	const failedSteps = $derived(failures.data ?? []);
 	const summaryFailure = $derived(
 		applyError ?? m?.last_run?.error ?? 'The last build did not complete.'
 	);
@@ -133,6 +125,11 @@
 				['building', 'empty', 'stale'].includes(dataState ?? ''))
 	);
 
+	// A non-ingest run (indicators/report) holds the project DB. It doesn't touch the
+	// map, so Explore keeps showing the map; this flag only drives the geometry
+	// refetch once the lock clears (a fresh-nav read during the compute may 409).
+	const computeRunning = $derived(!!m?.compute_running);
+
 	// ``refresh`` = the 'fresh data' bust: re-download / re-compute every cached
 	// source (pull the latest upstream snapshot) instead of reusing the cache.
 	async function triggerApply(refresh = false) {
@@ -153,6 +150,9 @@
 				return;
 			}
 			runId = (data as { run_id: string }).run_id;
+			// Register with the global tracker so the top-bar badge + completion
+			// toast cover applies too (Explore's own building UI is unchanged).
+			activeRun.track(runId, 'apply', projectStore.id);
 		} finally {
 			posting = false;
 		}
@@ -200,6 +200,19 @@
 			qc.invalidateQueries({ queryKey: ['layers', projectStore.id] });
 			qc.invalidateQueries({ queryKey: ['region-bbox', projectStore.id] });
 		}
+	});
+
+	// When a compute finishes (compute_running true→false), any geometry that 409'd
+	// while the DB was locked (a fresh navigation mid-compute) is now readable —
+	// refetch it so the overlay fills in without a manual reload.
+	let prevComputeRunning = false;
+	$effect(() => {
+		const running = computeRunning;
+		if (prevComputeRunning && !running) {
+			qc.invalidateQueries({ queryKey: ['layer-geojson', projectStore.id] });
+			qc.invalidateQueries({ queryKey: ['region-bbox', projectStore.id] });
+		}
+		prevComputeRunning = running;
 	});
 
 	// Working layer list = manifest + a `visible` flag the panel toggles. Re-seeded
@@ -383,6 +396,9 @@
 			</div>
 		</div>
 	{:else if m?.has_data}
+		<!-- Indicator computation does NOT touch the map (it reads the same ingested
+			 layers), so Explore just shows the map during a compute. The top-bar badge
+			 is the sole indicator that indicators are running in the background. -->
 		<LayerMap
 			projectId={projectStore.id}
 			{layers}

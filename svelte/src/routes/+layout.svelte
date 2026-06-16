@@ -2,7 +2,10 @@
 	import '../app.css';
 	import type { Snippet } from 'svelte';
 	import { QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
+	import { Toaster } from '$lib/components/ui/sonner';
 	import AppTopBar from '$lib/components/nav/AppTopBar.svelte';
+	import { projectStore } from '$lib/stores/project.svelte';
+	import { activeRun } from '$lib/stores/activeRun.svelte';
 
 	let { children }: { children: Snippet } = $props();
 
@@ -21,6 +24,35 @@
 			}
 		}
 	});
+
+	// Cross-route run tracking lives in the app shell so it survives navigation.
+	// Re-attach to any run already in flight for the open project (covers a fresh
+	// page / hard refresh while a compute is running in the background).
+	$effect(() => {
+		void activeRun.attachForProject(projectStore.id || null);
+	});
+
+	// When a tracked run finishes, refresh the data the result affects so whatever
+	// route is open updates (Results gets new values; the map/manifest re-reads).
+	let handledFinish: string | null = null;
+	$effect(() => {
+		const finished = activeRun.lastFinished;
+		if (!finished || finished.runId === handledFinish) return;
+		handledFinish = finished.runId;
+		const pid = finished.projectId;
+		for (const key of [
+			['layers', pid],
+			['layer-geojson', pid],
+			['project-indicators', pid],
+			['result-values', pid],
+			['region-bbox', pid],
+			['project-assets', pid]
+		]) {
+			// Prefix-match (e.g. ['layer-geojson', pid] covers every grain's 3-element key)
+			// so a finished apply refreshes geometry too, not just the manifest/values.
+			void queryClient.invalidateQueries({ queryKey: key });
+		}
+	});
 </script>
 
 <QueryClientProvider client={queryClient}>
@@ -34,4 +66,5 @@
 			{@render children()}
 		</div>
 	</div>
+	<Toaster position="bottom-right" closeButton />
 </QueryClientProvider>

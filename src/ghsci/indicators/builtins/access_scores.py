@@ -29,7 +29,10 @@ from collections.abc import Iterable
 from typing import Any
 
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
-from ghsci.indicators.builtins._kernels import soft_threshold_score
+from ghsci.indicators.builtins._kernels import (
+    binary_access_score,
+    soft_threshold_score,
+)
 from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.idl import (
     IndicatorContext,
@@ -46,21 +49,28 @@ def _score_kernel(
     """Shared kernel body for every Family-1 indicator.
 
     Reads ``inputs['distance_m']`` (the upstream distance producer's
-    per-feature values), applies ``soft_threshold_score`` per row, yields one
-    result row per sample point.
+    per-feature values) and applies the scoring method selected by
+    ``params.scoring`` per row: ``binary`` (1 if d ≤ threshold_m else 0,
+    published default) or ``soft_threshold`` (sigmoid). Yields one result row
+    per sample point.
     """
-    # IndicatorResultInput(projection="values") delivers inputs["distance_m"]
-    # as dict[FeatureId, float] — same shape the former
-    # ObservationInput(projection="values") gave, so the kernel is unchanged.
-    # NULL distances (no reachable destination) are filtered at the SQL level,
-    # so an unreachable sample point gets no score row (soft-threshold "no
-    # access"), matching the legacy loader's null-observation behaviour.
+    # IndicatorResultInput(projection="values_with_nulls") delivers
+    # inputs["distance_m"] as dict[FeatureId, float | None]: an origin that
+    # exists but can't reach the destination appears with a None distance. Both
+    # kernels map None → 0 (binary_access_score(None) == soft_threshold_score(
+    # None) == 0.0), so the unreachable origin scores 0 and is counted in the
+    # grid mean — the "unify on 0" rule, matching legacy parity. (GTFS-absent is
+    # handled by *not scheduling* the pt_gtfs_* chain, not by null rows.)
+    binary = params.scoring == "binary"
     for feature_id, distance_m in inputs["distance_m"].items():
-        score = soft_threshold_score(
-            distance_m,
-            threshold_m=params.threshold_m,
-            slope=params.slope,
-        )
+        if binary:
+            score = binary_access_score(distance_m, threshold_m=params.threshold_m)
+        else:
+            score = soft_threshold_score(
+                distance_m,
+                threshold_m=params.threshold_m,
+                slope=params.slope,
+            )
         yield IndicatorResultRow(feature_id=feature_id, value=score)
 
 
@@ -121,9 +131,11 @@ def _build(row: tuple[str, str, str]) -> tuple[dict[str, Any], KernelBody]:
         slug=slug,
         name=name,
         description=(
-            "Soft-threshold accessibility score (Higgs et al. 2019) "
-            f"computed from the upstream distance producer {dependency_slug!r}. "
-            "Score in [0, 1]; 1.0 is full access at d=0, 0.5 at d=threshold."
+            "Accessibility score computed from the upstream distance producer "
+            f"{dependency_slug!r}. Default ``binary`` scoring (published GHSCI "
+            "v0): 1 if the nearest destination is within the threshold, else 0. "
+            "``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in "
+            "[0, 1]."
         ),
         category="accessibility",
         version="1",
@@ -137,7 +149,7 @@ def _build(row: tuple[str, str, str]) -> tuple[dict[str, Any], KernelBody]:
         inputs={
             "distance_m": IndicatorResultInput(
                 dependency_indicator_slug=dependency_slug,
-                projection="values",
+                projection="values_with_nulls",
             ),
         },
         parameters=AccessScoreParams,

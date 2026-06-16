@@ -163,7 +163,11 @@ def test_assets_listing_unknown_project_404(client: TestClient) -> None:
 
 
 @pytest.mark.e2e
-def test_assets_listing_pipeline_running_409(client: TestClient) -> None:
+def test_assets_listing_readable_unless_subprocess_holds_db(client: TestClient) -> None:
+    """A project-DB reader is blocked only while a SUBPROCESS holds the file
+    (an ingest), not for any in-flight run: an in-process run shares the API's
+    connection (DuckDB MVCC), so reads are served. We model the subprocess via the
+    `app.state.workers` registry (keyed by run id) that `project_db_locked` checks."""
     pid = str(uuid4())
     backend = client.app.state.backend
     _seed_project(backend, pid)
@@ -173,7 +177,7 @@ def test_assets_listing_pipeline_running_409(client: TestClient) -> None:
     snap = backend.project_config.create_snapshot(
         cfg_pid, make_project_config(), source="api", code_version="t"
     )
-    backend.run.open_run(
+    run = backend.run.open_run(
         project_id=cfg_pid,
         config_snapshot_id=snap.id,
         kind="apply",
@@ -182,6 +186,10 @@ def test_assets_listing_pipeline_running_409(client: TestClient) -> None:
         created_by="t",
         code_version="t",
     )
-    response = client.get(f"/api/v1/projects/{pid}/assets")
-    assert response.status_code == 409
-    assert response.json()["code"] == "pipeline_running"
+    # No subprocess holds the DB → readable (200), even with a run in flight.
+    assert client.get(f"/api/v1/projects/{pid}/assets").status_code == 200
+    # A subprocess ingest holds the file cross-process → 409 until it exits.
+    client.app.state.workers[run.id] = object()
+    blocked = client.get(f"/api/v1/projects/{pid}/assets")
+    assert blocked.status_code == 409
+    assert blocked.json()["code"] == "pipeline_running"

@@ -5,65 +5,21 @@ import { browser } from '$app/environment';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
 import { problemMessage, unwrap } from '$lib/api/submit';
+import type { components } from '$lib/api/schema';
 
-export type LayerTransport = 'geojson' | 'mvt' | 'raster';
-
-/** Graduated-colour scale for a choropleth layer, computed server-side so every
- *  tile + the legend share the same class breaks. `breaks` are interior quantile
- *  boundaries (strictly increasing); the frontend maps them to ramp colours. */
-export type ChoroplethMeta = {
-	attribute: string;
-	breaks: number[];
-	min: number;
-	max: number;
-};
-
-export type LayerManifestEntry = {
-	type_slug: string;
-	name: string;
-	transport: LayerTransport;
-	count: number;
-	render_as: string;
-	color: string;
-	z_index: number;
-	minzoom: number;
-	cluster: boolean;
-	default_visible: boolean;
-	scenario_aware: boolean;
-	/** When set, the layer is drawn as a graduated choropleth (its per-feature
-	 *  value rides in the geojson `properties` / MVT tile under `attribute`);
-	 *  otherwise a flat single-colour fill. */
-	choropleth: ChoroplethMeta | null;
-	geojson_url: string | null;
-	tile_url_template: string | null;
-};
-
-/** Server-computed map-freshness verdict (see the backend `data_state` field).
- *  The client renders it and auto-builds only on `empty`/`stale`. */
-export type DataState = 'building' | 'empty' | 'incomplete' | 'stale' | 'fresh' | 'failed';
-
-export type LastRun = {
-	run_id: string;
-	status: string;
-	error: string | null;
-};
-
-export type LayersManifest = {
-	project_id: string;
-	scenario_id: string | null;
-	/** config_hash of the config that built the live data; also the map cache key. */
-	version: string | null;
-	has_data: boolean;
-	/** True while an apply is in flight for this project: the worker owns the
-	 *  project DB exclusively, so the API can't read layers (geojson/tiles 409).
-	 *  The Explore view shows a "building…" state and polls until it clears. */
-	pipeline_running: boolean;
-	/** Freshness verdict — the Explore state machine renders off this. */
-	data_state: DataState;
-	/** The in-flight run while building; otherwise the most recent run. */
-	last_run: LastRun | null;
-	layers: LayerManifestEntry[];
-};
+// These mirror the backend response models 1:1, so source them from the generated
+// OpenAPI client (`components['schemas']`) rather than re-declaring them — that way
+// they can't silently drift from the API. Field-level semantics live on the Pydantic
+// models in `api/layers_service.py`; the choropleth scale is computed server-side so
+// every tile + the legend share the same class breaks.
+export type ChoroplethMeta = components['schemas']['ChoroplethMeta'];
+export type LayerManifestEntry = components['schemas']['LayerManifestEntry'];
+export type LayerTransport = LayerManifestEntry['transport'];
+export type LastRun = components['schemas']['LastRun'];
+export type LayersManifest = components['schemas']['LayersManifestResponse'];
+/** Server-computed map-freshness verdict; the Explore state machine renders off
+ *  this and auto-builds only on `empty`/`stale`. */
+export type DataState = LayersManifest['data_state'];
 
 /** The Explore layer manifest: which layers exist, how to fetch + style each.
  *  Short stale time; invalidate `['layers', projectId]` after an apply. */
@@ -72,17 +28,18 @@ export function layersManifestQuery(projectId: () => string) {
 		queryKey: ['layers', projectId()],
 		enabled: browser && !!projectId(),
 		staleTime: 30_000,
-		// While an apply runs the backend returns pipeline_running=true (and no
-		// layers); poll so the map appears automatically the moment it finishes.
-		// Stops polling (false) once the run is terminal.
+		// While any run holds the project DB the backend flags it — pipeline_running
+		// for an apply (rebuilding the map) or compute_running for an indicator/report
+		// run. Poll so the map / overlay refreshes automatically the moment it
+		// finishes; stop (false) once no run is in flight.
 		refetchInterval: (query) =>
-			(query.state.data as LayersManifest | undefined)?.pipeline_running ? 2500 : false,
+			query.state.data?.pipeline_running || query.state.data?.compute_running ? 2500 : false,
 		queryFn: async () =>
 			unwrap(
 				await api.GET('/api/v1/projects/{project_id}/layers', {
 					params: { path: { project_id: projectId() } }
 				})
-			) as LayersManifest
+			)
 	}));
 }
 
@@ -145,6 +102,16 @@ export type RunStep = {
 	status: string;
 };
 
+/** What `runProgressQuery` resolves to: the run row (`RunResponse`) plus the
+ *  client-derived active-step label + ordered step checklist. */
+export type RunProgress = components['schemas']['RunResponse'] & {
+	currentStep: string | null;
+	steps: RunStep[];
+};
+
+/** One failed step of a run — `runFailuresQuery`'s element type. */
+export type RunFailure = { step: string; error: string };
+
 /** Poll one run until terminal, exposing its task list as ordered steps. Drives
  *  the Explore "building…" progress. `enabled` only while `runId()` is set; stops
  *  polling once the run is terminal. Returns the run plus `currentStep` (the
@@ -154,10 +121,10 @@ export function runProgressQuery(runId: () => string | null) {
 		queryKey: ['run', runId()],
 		enabled: browser && !!runId(),
 		refetchInterval: (query) => {
-			const status = (query.state.data as { status?: string } | undefined)?.status;
+			const status = query.state.data?.status;
 			return status && RUN_TERMINAL.has(status) ? false : 1500;
 		},
-		queryFn: async () => {
+		queryFn: async (): Promise<RunProgress> => {
 			const id = runId() as string;
 			const { data, error } = await api.GET('/api/v1/runs/{run_id}', {
 				params: { path: { run_id: id } }
@@ -196,7 +163,7 @@ export function runFailuresQuery(runId: () => string | null) {
 		queryKey: ['run-failures', runId()],
 		enabled: browser && !!runId(),
 		staleTime: 60_000,
-		queryFn: async () => {
+		queryFn: async (): Promise<RunFailure[]> => {
 			const id = runId() as string;
 			const { data, error } = await api.GET('/api/v1/runs/{run_id}/tasks', {
 				params: { path: { run_id: id } }

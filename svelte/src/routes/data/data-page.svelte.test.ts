@@ -9,7 +9,7 @@ vi.mock('$lib/api/client', () => ({
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
 import Harness from './DataPageTestHarness.svelte';
-import { formatBytes } from '$lib/api/assets';
+import { formatBytes } from '$lib/utils';
 import { projectStore } from '$lib/stores/project.svelte';
 
 const sampleItem = {

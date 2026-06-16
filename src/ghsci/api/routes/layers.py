@@ -29,8 +29,9 @@ from ghsci.api.layers_service import (
     feature_collection,
 )
 from ghsci.api.project_db import (
-    apply_in_flight_run,
+    in_flight_run,
     open_project_backend_or_404,
+    project_db_locked,
 )
 from ghsci.catalog.resolution import hash_project_config
 from ghsci.settings import ProjectConfig
@@ -127,11 +128,13 @@ def get_layers_manifest(
 ) -> Response:
     backend = request.app.state.backend
     pid = ProjectId(project_id)
-    in_flight = apply_in_flight_run(request, project_id)
-    if in_flight is not None:
-        # Worker owns the project DB — don't open it. Report "building" and carry
-        # the in-flight run (for live progress) + the prior build's hash as the
-        # version. The UI polls this until it clears, then layers appear.
+    in_flight = in_flight_run(request, project_id)
+
+    # An APPLY (ingest) in flight = the map is being rebuilt: don't open the
+    # locked project DB; report "building" + the in-flight run for live progress.
+    # A non-ingest run (indicator_only/report_only) also locks the DB but does
+    # NOT rebuild the map — it's handled below as compute_running, NOT building.
+    if in_flight is not None and in_flight.kind in ("apply", "partial_apply"):
         manifest = LayersManifestResponse(
             project_id=str(project_id),
             scenario_id=str(scenario_id) if scenario_id is not None else None,
@@ -147,8 +150,56 @@ def get_layers_manifest(
             request,
             cache_control=_LAYERS_CACHE_CONTROL,
         )
-    project_backend = open_project_backend_or_404(request, project_id)
+
+    # No apply rebuilding the map. A non-ingest run may still hold the project DB
+    # (compute_running). Freshness is decided from the global DB alone (lock-free).
+    compute_running = in_flight is not None
     data_state, version, last_run = _freshness(backend, pid)
+    last_run_json = last_run.model_dump(mode="json") if last_run is not None else None
+
+    # Fast path — serve the MATERIALIZED manifest from the global DB without
+    # opening the (possibly locked) per-project DB. Only for the baseline
+    # scenario (the cache is keyed by build version, not scenario) and only when
+    # the cached build matches the current one. The run-state fields are recomputed
+    # fresh and overwrite whatever was stored at build time.
+    if scenario_id is None and version is not None:
+        cached = backend.project_layers_manifest.get(pid)
+        if cached is not None and cached.get("version") == version:
+            payload = {
+                **cached,
+                "data_state": data_state,
+                "last_run": last_run_json,
+                "pipeline_running": False,
+                "compute_running": compute_running,
+            }
+            return etagged_json(payload, request, cache_control=_LAYERS_CACHE_CONTROL)
+
+    # Cache miss/stale AND a SUBPROCESS holds the project DB — we can't open it to
+    # rebuild now. Serve a minimal manifest flagged compute_running so the UI waits.
+    # (An in-process compute does NOT lock the file, so it falls through and builds.)
+    if project_db_locked(request, project_id):
+        manifest = LayersManifestResponse(
+            project_id=str(project_id),
+            scenario_id=str(scenario_id) if scenario_id is not None else None,
+            version=version,
+            has_data=version is not None,
+            layers=[],
+            pipeline_running=False,
+            compute_running=True,
+            data_state=data_state,
+            last_run=last_run,
+        )
+        return etagged_json(
+            manifest.model_dump(mode="json"),
+            request,
+            cache_control=_LAYERS_CACHE_CONTROL,
+        )
+
+    # DB is readable (idle, or an in-process compute that shares the API connection
+    # via MVCC) and the cache is stale/missing → build on demand, then backfill the
+    # materialized cache for this build version (baseline scenario only) so later
+    # reads serve from the global DB without a per-project open.
+    project_backend = open_project_backend_or_404(request, project_id)
     manifest = build_layers_manifest(
         project_backend,
         project_id=pid,
@@ -157,8 +208,20 @@ def get_layers_manifest(
         data_state=data_state,
         last_run=last_run,
     )
+    if scenario_id is None and version is not None:
+        # Cache the run-state-NEUTRAL manifest (compute_running stays its default
+        # False); the live run-state flag is overlaid per-response below.
+        backend.project_layers_manifest.put(
+            project_id=pid,
+            version=version,
+            manifest_json=manifest.model_dump(mode="json"),
+        )
+    payload = manifest.model_dump(mode="json")
+    # An in-process compute is readable (so we built here) but still in flight —
+    # surface it so the UI's badge/notice match the cache-hit path.
+    payload["compute_running"] = compute_running
     return etagged_json(
-        manifest.model_dump(mode="json"),
+        payload,
         request,
         cache_control=_LAYERS_CACHE_CONTROL,
     )
@@ -177,7 +240,7 @@ def get_layer_geojson(
             f"unknown layer {type_slug!r}",
             context={"type_slug": type_slug, "project_id": str(project_id)},
         )
-    if apply_in_flight_run(request, project_id) is not None:
+    if project_db_locked(request, project_id):
         raise PipelineRunningError(str(project_id))
     project_backend = open_project_backend_or_404(request, project_id)
     cap = int(limit) if limit is not None else DEFAULT_FEATURE_CAP
@@ -218,7 +281,7 @@ def get_layer_tile(
             f"unknown layer {type_slug!r}",
             context={"type_slug": type_slug, "project_id": str(project_id)},
         )
-    if apply_in_flight_run(request, project_id) is not None:
+    if project_db_locked(request, project_id):
         raise PipelineRunningError(str(project_id))
     project_backend = open_project_backend_or_404(request, project_id)
     # A choropleth layer (e.g. grid_cell by population_total) bakes its observation

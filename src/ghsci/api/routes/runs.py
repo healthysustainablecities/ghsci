@@ -22,8 +22,8 @@ from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, status
-from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
+from sse_starlette import EventSourceResponse, ServerSentEvent
 
 from ghsci.api.pagination import PageEnvelope
 from ghsci.orchestration.events import (
@@ -207,14 +207,16 @@ def get_task(run_id: UUID, task_id: UUID, request: Request) -> TaskResponse:
     return _to_task_response(task)
 
 
-def _sse_format(event_name: str, payload: dict[str, Any]) -> str:
-    """Format one SSE record per the wire spec: ``event:`` line +
-    ``data:`` line + blank line. ``payload`` is JSON-encoded inline."""
-    return f"event: {event_name}\ndata: {json.dumps(payload)}\n\n"
+def _event(event_name: str, payload: dict[str, Any]) -> ServerSentEvent:
+    """One SSE record. ``sep="\n"`` preserves the LF wire format the prior
+    hand-rolled stream emitted (sse-starlette's ``ServerSentEvent`` defaults to
+    CRLF); the SSE spec accepts both, but the raw-stream test parser expects LF.
+    """
+    return ServerSentEvent(event=event_name, data=json.dumps(payload), sep="\n")
 
 
 @runs_router.get("/{run_id}/events")
-async def stream_events(run_id: UUID, request: Request) -> StreamingResponse:
+async def stream_events(run_id: UUID, request: Request) -> EventSourceResponse:
     """SSE event stream per ``12_ORCHESTRATION.md`` "SSE event stream".
 
     Behavior:
@@ -224,8 +226,10 @@ async def stream_events(run_id: UUID, request: Request) -> StreamingResponse:
     - Subscribe to the in-process event bus and forward each event
       verbatim until the run reaches a terminal status (then close
       the stream cleanly).
-    - Emit ``: heartbeat`` SSE comments when idle so the connection
-      stays alive across reverse proxies.
+    - ``sse-starlette`` sends keep-alive ``: ping`` comments every
+      ``_HEARTBEAT_S`` seconds (``ping=``) so the connection stays alive
+      across reverse proxies, and cancels this generator on client
+      disconnect — the ``finally`` arm frees the subscriber queue.
 
     Receiver-must-be-idempotent: ``subscribe()`` is called *before*
     the snapshot read, so an event that fires between the two will
@@ -233,11 +237,6 @@ async def stream_events(run_id: UUID, request: Request) -> StreamingResponse:
     Each task_status event carries the full row, so a duplicate
     update is a no-op for any reasonable consumer (UI rerender,
     log line, etc.).
-
-    Client-disconnect detection lags by up to ``_HEARTBEAT_S`` (one
-    heartbeat-tick) because the queue read blocks in a thread
-    pool. Acceptable: the queue + subscriber dict are freed within
-    that window via the ``finally`` arm.
 
     Single-process v1: the bus is in-memory. Multi-worker uvicorn
     (or v2 multi-process) would need Redis pub/sub or DB
@@ -253,37 +252,28 @@ async def stream_events(run_id: UUID, request: Request) -> StreamingResponse:
     loop = asyncio.get_running_loop()
     sq = bus.subscribe(rid, loop)
 
-    async def gen() -> AsyncIterator[bytes]:
+    async def gen() -> AsyncIterator[ServerSentEvent]:
         try:
             run = backend.run.get(rid)
             tasks = backend.task.list_for_run(rid)
-            yield _sse_format(
+            yield _event(
                 "run_status",
                 make_run_status_event(rid, run.status).model_dump(mode="json"),
-            ).encode("utf-8")
+            )
             for t in tasks:
-                yield _sse_format(
-                    "task_status",
-                    make_task_status_event(t).model_dump(mode="json"),
-                ).encode("utf-8")
+                yield _event(
+                    "task_status", make_task_status_event(t).model_dump(mode="json")
+                )
             if run.status in _TERMINAL_RUN_STATUSES:
                 return
 
             while True:
-                if await request.is_disconnected():
-                    return
-                # Native asyncio await — does NOT block an executor
-                # thread. Codex M6 review #4 caught the prior impl
-                # parking on ``run_in_executor(sq.get, ...)`` which
-                # competed with orchestrator dispatch for the
-                # default thread pool.
-                try:
-                    payload = await asyncio.wait_for(sq.get(), timeout=_HEARTBEAT_S)
-                except TimeoutError:
-                    yield b": heartbeat\n\n"
-                    continue
+                # Block until the next event. sse-starlette's ``ping`` keeps the
+                # connection alive while idle and cancels this coroutine on
+                # client disconnect (CancelledError → the ``finally`` unsubscribe).
+                payload = await sq.get()
                 event_name = payload.get("event", "task_status")
-                yield _sse_format(event_name, payload).encode("utf-8")
+                yield _event(event_name, payload)
                 if (
                     event_name == "run_status"
                     and payload.get("status") in _TERMINAL_RUN_STATUSES
@@ -292,9 +282,13 @@ async def stream_events(run_id: UUID, request: Request) -> StreamingResponse:
         finally:
             bus.unsubscribe(rid, sq)
 
-    return StreamingResponse(
+    return EventSourceResponse(
         gen(),
-        media_type="text/event-stream",
+        ping=int(_HEARTBEAT_S),
+        # LF separators (``\n``) — preserve the exact wire format the prior
+        # hand-rolled stream emitted (sse-starlette defaults to CRLF). The SSE
+        # spec accepts both, but the test parser + any raw consumer expect LF.
+        sep="\n",
         headers={
             "Cache-Control": "no-store",
             "X-Accel-Buffering": "no",  # nginx hint
@@ -361,3 +355,20 @@ def list_project_runs(
     runs = backend.run.list_for_project(pid, limit=limit)
     items = [_to_run_response(r, backend.task.list_for_run(r.id)) for r in runs]
     return PageEnvelope[RunResponse](items=items, next_page_token=None)
+
+
+@project_runs_router.get("/{project_id}/runs/in-flight", status_code=status.HTTP_200_OK)
+def get_in_flight_run(project_id: UUID, request: Request) -> RunResponse | None:
+    """The run (of ANY kind — apply / indicator_only / report_only) currently
+    pending or running for this project, or ``null`` when idle. The web app calls
+    this on load / project-open to **re-attach** its cross-route run tracker to a
+    job already in flight (the durable run keeps executing in its worker
+    regardless of the UI — this just lets the UI find it again). Runs are
+    serialized per project, so there is at most one."""
+    backend = _backend(request)
+    pid = ProjectId(project_id)
+    backend.project_config.get_project(pid)  # 404 for unknown project
+    run = backend.run.find_in_flight(pid, None)
+    if run is None:
+        return None
+    return _to_run_response(run, backend.task.list_for_run(run.id))

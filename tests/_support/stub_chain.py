@@ -69,7 +69,14 @@ def seed_backend_for_stub_chain(backend: Any) -> dict[str, Any]:
         type_slug="region", name="Region", geometry_family="polygon"
     )
     grid_ft = backend.feature_type.upsert_feature_type(
-        type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
+        type_slug="grid_cell",
+        name="Grid Cell",
+        geometry_family="polygon",
+        # grid_cell's direct parent is the region — matches the real loader chain
+        # so region-grain indicators that group grid_cell→region (e.g.
+        # ``pop_per_sqkm``, Family 5) validate + resolve (empty without
+        # containment edges, which the stub doesn't write).
+        parent_type_slug="region",
     )
     citation = {
         "title": "stub",

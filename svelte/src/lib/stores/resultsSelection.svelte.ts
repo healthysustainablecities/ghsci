@@ -54,6 +54,16 @@ export class ResultsSelection {
 		this.brushedRange = null;
 	}
 
+	/** Point the SAME selected metric at a new result_set id — a recompute mints a
+	 *  new id for an unchanged slug, and the values endpoint is keyed by id, so
+	 *  without this the page would keep showing the stale (old) result set. The
+	 *  value space is the same metric, so chart/compare/brush state is preserved
+	 *  (unlike {@link selectMetric}, which is a deliberate metric switch). */
+	refreshResultSetId(resultSetId: string): void {
+		if (this.selectedResultSetId === resultSetId) return;
+		this.selectedResultSetId = resultSetId;
+	}
+
 	setCompareLegacy(on: boolean): void {
 		this.compareLegacy = on;
 	}

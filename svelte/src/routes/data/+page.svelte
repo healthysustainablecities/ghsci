@@ -11,9 +11,12 @@
 	import { problemMessage } from '$lib/api/submit';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { topbar } from '$lib/stores/topbar.svelte';
-	import { projectAssetsQuery, triggerRefreshSources, formatBytes } from '$lib/api/assets';
+	import { activeRun } from '$lib/stores/activeRun.svelte';
+	import { projectAssetsQuery, triggerRefreshSources } from '$lib/api/assets';
 	import { runProgressQuery, RUN_TERMINAL } from '$lib/api/layers';
+	import { formatBytes } from '$lib/utils';
 	import { Button } from '$lib/components/ui/button';
+	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
 
 	// Project-scoped: with no project open, bounce to the selector. Wait for the
 	// reload-resume to settle first (`resuming`) — otherwise a hard reload bounces
@@ -40,9 +43,7 @@
 	let notified: string | null = null;
 
 	const progress = runProgressQuery(() => refreshRunId);
-	const progressStatus = $derived(
-		(progress.data as { status?: string } | undefined)?.status ?? null
-	);
+	const progressStatus = $derived(progress.data?.status ?? null);
 	const refreshing = $derived(
 		posting || (!!refreshRunId && !(progressStatus && RUN_TERMINAL.has(progressStatus)))
 	);
@@ -59,6 +60,9 @@
 				return;
 			}
 			refreshRunId = (data as { run_id: string }).run_id;
+			// Register with the global tracker so the top-bar badge + completion toast
+			// follow this apply across routes (consistent with Explore + Indicators).
+			activeRun.track(refreshRunId, 'apply', projectStore.id);
 		} finally {
 			posting = false;
 		}
@@ -90,17 +94,22 @@
 <svelte:head><title>GHSCI — Data</title></svelte:head>
 
 {#snippet pageActions()}
-	<Button
-		variant="outline"
-		size="sm"
-		class="gap-2"
-		onclick={refreshSources}
-		disabled={refreshing}
-		title="Re-download & re-compute every source, pulling the latest upstream snapshot"
-	>
-		<RefreshCw class="size-3.5 {refreshing ? 'animate-spin' : ''}" />
-		{refreshing ? 'Refreshing…' : 'Refresh sources'}
-	</Button>
+	{#if refreshing}
+		<!-- Same pill as the global badge (RunIndicator) so the indicator looks
+			 identical here and on every other route; the badge is suppressed here. -->
+		<RunIndicator label={activeRun.label} done={activeRun.done} total={activeRun.total} />
+	{:else}
+		<Button
+			variant="outline"
+			size="sm"
+			class="gap-2"
+			onclick={refreshSources}
+			title="Re-download & re-compute every source, pulling the latest upstream snapshot"
+		>
+			<RefreshCw class="size-3.5" />
+			Refresh sources
+		</Button>
+	{/if}
 {/snippet}
 
 <div class="mx-auto flex max-w-6xl flex-col gap-6 px-6 py-8">

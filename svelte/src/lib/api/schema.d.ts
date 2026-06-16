@@ -82,6 +82,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Project
+         * @description Reset a project's DATA but KEEP its config — wipes features/observations/
+         *     indicator results + derived artifacts and the project's runs/tasks, leaving
+         *     the project identity, draft, and config snapshots so a re-apply rebuilds it
+         *     from scratch. The data-only counterpart to ``DELETE /{id}``.
+         *
+         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is
+         *     in flight. The backend orchestrates the cross-tier + filesystem wipe.
+         */
+        post: operations["reset_project_api_v1_projects__project_id__reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/apply": {
         parameters: {
             query?: never;
@@ -253,8 +279,10 @@ export interface paths {
          *     - Subscribe to the in-process event bus and forward each event
          *       verbatim until the run reaches a terminal status (then close
          *       the stream cleanly).
-         *     - Emit ``: heartbeat`` SSE comments when idle so the connection
-         *       stays alive across reverse proxies.
+         *     - ``sse-starlette`` sends keep-alive ``: ping`` comments every
+         *       ``_HEARTBEAT_S`` seconds (``ping=``) so the connection stays alive
+         *       across reverse proxies, and cancels this generator on client
+         *       disconnect — the ``finally`` arm frees the subscriber queue.
          *
          *     Receiver-must-be-idempotent: ``subscribe()`` is called *before*
          *     the snapshot read, so an event that fires between the two will
@@ -262,11 +290,6 @@ export interface paths {
          *     Each task_status event carries the full row, so a duplicate
          *     update is a no-op for any reasonable consumer (UI rerender,
          *     log line, etc.).
-         *
-         *     Client-disconnect detection lags by up to ``_HEARTBEAT_S`` (one
-         *     heartbeat-tick) because the queue read blocks in a thread
-         *     pool. Acceptable: the queue + subscriber dict are freed within
-         *     that window via the ``finally`` arm.
          *
          *     Single-process v1: the bus is in-memory. Multi-worker uvicorn
          *     (or v2 multi-process) would need Redis pub/sub or DB
@@ -327,6 +350,31 @@ export interface paths {
          *     aggregator that uses GROUP BY on the DB side.
          */
         get: operations["list_project_runs_api_v1_projects__project_id__runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/runs/in-flight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get In Flight Run
+         * @description The run (of ANY kind — apply / indicator_only / report_only) currently
+         *     pending or running for this project, or ``null`` when idle. The web app calls
+         *     this on load / project-open to **re-attach** its cross-route run tracker to a
+         *     job already in flight (the durable run keeps executing in its worker
+         *     regardless of the UI — this just lets the UI find it again). Runs are
+         *     serialized per project, so there is at most one.
+         */
+        get: operations["get_in_flight_run_api_v1_projects__project_id__runs_in_flight_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -549,9 +597,13 @@ export interface paths {
          * List Indicators
          * @description The project's indicator catalog joined with computed status.
          *
-         *     ``computed`` reflects whether a current succeeded result_set exists for
-         *     the slug under the last successful ingest's travel mode. 409
-         *     ``pipeline_running`` while any run holds the project DB.
+         *     The catalog is the in-process indicator registry, so the list is ALWAYS
+         *     readable — including while an indicator run holds the project DB. ``computed``
+         *     reflects a current succeeded result_set under the last ingest's travel mode;
+         *     that status is read from the (per-project) DB only when no run is in flight.
+         *     During a run the DB is locked, so ``computed`` reads ``false`` and the run's
+         *     live task progress conveys status instead — the listing never 409s (reading
+         *     the catalog must not depend on the compute being idle).
          */
         get: operations["list_indicators_api_v1_projects__project_id__indicators_get"];
         put?: never;
@@ -711,6 +763,92 @@ export interface paths {
         get: operations["get_layer_tile_api_v1_projects__project_id__tiles__type_slug___z___x___y__mvt_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Storage Usage
+         * @description Disk footprint per category (downloads, artifacts, project DBs, global
+         *     DB, scratch, uploads). Read-only; powers the Maintenance overview.
+         */
+        get: operations["get_storage_usage_api_v1_system_storage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/cache": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Clear Download Cache
+         * @description Clear the cross-project Tier-1 download cache (OSM extracts, population
+         *     rasters, GTFS, geocoding). Forces a fresh re-download on the next apply.
+         *     ``204`` on success, ``409`` if any run is in flight. Irreversible.
+         */
+        delete: operations["clear_download_cache_api_v1_system_cache_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/scratch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Clear Scratch
+         * @description Clear temporary/scratch files (orphaned run staging + worker logs). No
+         *     canonical data lost. ``204`` on success, ``409`` if any run is in flight.
+         */
+        delete: operations["clear_scratch_api_v1_system_scratch_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Factory Reset
+         * @description **Factory reset** — delete ALL projects, databases, caches and downloads,
+         *     returning the system to first-run state. ``204`` on success, ``409`` if any
+         *     run is in flight. Irreversible; the web UI gates this behind type-to-confirm.
+         */
+        post: operations["factory_reset_api_v1_system_reset_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1084,6 +1222,11 @@ export interface components {
              */
             pipeline_running: boolean;
             /**
+             * Compute Running
+             * @default false
+             */
+            compute_running: boolean;
+            /**
              * Data State
              * @default fresh
              * @enum {string}
@@ -1321,6 +1464,30 @@ export interface components {
             created_at: string;
         };
         /**
+         * StorageCategory
+         * @description One on-disk category in the storage-usage overview.
+         */
+        StorageCategory: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Path */
+            path: string | null;
+            /** Bytes */
+            bytes: number;
+        };
+        /**
+         * StorageUsage
+         * @description Disk footprint per category — powers Settings → Maintenance "Storage".
+         */
+        StorageUsage: {
+            /** Categories */
+            categories: components["schemas"]["StorageCategory"][];
+            /** Total Bytes */
+            total_bytes: number;
+        };
+        /**
          * TaskCounts
          * @description Per ``12_ORCHESTRATION.md`` Run schema — aggregated for fast UI.
          */
@@ -1539,6 +1706,35 @@ export interface operations {
         };
     };
     delete_project_api_v1_projects__project_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_project_api_v1_projects__project_id__reset_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -1917,6 +2113,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageEnvelope_RunResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_in_flight_run_api_v1_projects__project_id__runs_in_flight_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunResponse"] | null;
                 };
             };
             /** @description Validation Error */
@@ -2437,6 +2664,80 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    get_storage_usage_api_v1_system_storage_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageUsage"];
+                };
+            };
+        };
+    };
+    clear_download_cache_api_v1_system_cache_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    clear_scratch_api_v1_system_scratch_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    factory_reset_api_v1_system_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

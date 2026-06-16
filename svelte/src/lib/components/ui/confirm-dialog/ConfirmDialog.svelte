@@ -1,17 +1,23 @@
 <script lang="ts">
 	import { AlertDialog } from 'bits-ui';
 	import { buttonVariants } from '$lib/components/ui/button';
+	import { Input } from '$lib/components/ui/input';
 	import { cn } from '$lib/utils';
 
 	// A single reusable confirmation dialog (shadcn-style over bits-ui's
 	// AlertDialog). `open` is two-way bound (the bits-ui-idiomatic controlled
 	// pattern) so the parent toggles it and Cancel/Escape/overlay close it back.
+	//
+	// `requireText` opts into a type-to-confirm guard for high-stakes actions
+	// (e.g. factory reset): the confirm button stays disabled until the user
+	// types the exact phrase. Omit it for ordinary confirmations.
 	let {
 		open = $bindable(false),
 		title,
 		description,
 		confirmLabel = 'Delete',
 		destructive = true,
+		requireText,
 		onconfirm
 	}: {
 		open?: boolean;
@@ -19,8 +25,17 @@
 		description?: string;
 		confirmLabel?: string;
 		destructive?: boolean;
+		requireText?: string;
 		onconfirm: () => void;
 	} = $props();
+
+	let typed = $state('');
+	// Reset the typed phrase whenever the dialog (re)opens so a prior attempt
+	// never leaves the confirm button pre-enabled.
+	$effect(() => {
+		if (open) typed = '';
+	});
+	const confirmDisabled = $derived(requireText != null && typed !== requireText);
 </script>
 
 <AlertDialog.Root bind:open>
@@ -37,6 +52,14 @@
 					{description}
 				</AlertDialog.Description>
 			{/if}
+			{#if requireText != null}
+				<div class="space-y-2">
+					<p class="text-muted-foreground text-sm">
+						Type <span class="text-foreground font-mono font-semibold">{requireText}</span> to confirm.
+					</p>
+					<Input bind:value={typed} placeholder={requireText} autocomplete="off" />
+				</div>
+			{/if}
 			<div class="flex justify-end gap-3 pt-2">
 				<AlertDialog.Cancel class={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}>
 					Cancel
@@ -45,6 +68,7 @@
 					class={cn(
 						buttonVariants({ variant: destructive ? 'destructive' : 'default', size: 'sm' })
 					)}
+					disabled={confirmDisabled}
 					onclick={onconfirm}
 				>
 					{confirmLabel}

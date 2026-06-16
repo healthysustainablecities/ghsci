@@ -1,0 +1,352 @@
+"""Region-grain covariates — the city-level reporting fields that accompany the
+headline indicators in the published GHSCI 1000-city outputs.
+
+Four scalar ``direct`` indicators at ``result_grain="region"``:
+
+- ``pop_per_sqkm`` — analysis-region population / region area (people/km²).
+- ``intersection_count`` — street intersections within the analysis region.
+- ``intersections_per_sqkm`` — that count / region area.
+- ``urban_sample_point_count`` — sample-point origins within the analysis region.
+
+**Clip to the unbuffered analysis region.** The underlying features (network,
+sample points, grid cells) are computed over the *buffered* acquisition region
+for edge-effect fairness, but a covariate is a property of the **analysis**
+region (legacy ``urban_study_region``). A flat count of all features would
+wrongly include buffer-only ones, so each kernel resolves the unbuffered region
+feature (``source_record_ref == REGION_SOURCE_RECORD_REF``) and clips:
+
+- ``pop_per_sqkm`` inherits the grid-cell clip — its ``population_total``
+  observation is grouped to the region via the unbuffered grid_cell→region
+  containment edge (same edge Family 5 uses), so summing the group already
+  excludes buffer-only cells. No geometric clip needed.
+- ``intersection_count`` / ``intersections_per_sqkm`` / ``urban_sample_point_count``
+  reproject the unbuffered region polygon (EPSG:4326) into the network's metric
+  CRS and count only nodes / sample points geometrically inside it
+  (``FeatureInput`` grouping is unsupported — ``idl.py`` — so the clip is a
+  kernel-side containment test, matching legacy ``ST_Intersects(urban_study_region)``).
+
+Region area is geodesic (``pyproj.Geod`` over the WGS84 polygon), reusing the
+``population_per_sqkm`` convention.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable
+from typing import Any, cast
+
+import shapely.geometry
+import shapely.prepared
+import shapely.wkb
+from pydantic import BaseModel, ConfigDict, PositiveFloat
+from pyproj import Geod
+
+from ghsci.indicators.builtins._accessibility_core import _reproject
+from ghsci.indicators.builtins.accessibility import (
+    _compute_intersection_flags,
+    _load_sample_points,
+    _routing_structures,
+)
+from ghsci.indicators.decorator import indicator
+from ghsci.indicators.idl import (
+    FeatureInput,
+    IndicatorContext,
+    IndicatorResultRow,
+    ObservationInput,
+)
+from ghsci.loaders.builtins._network_io import _require_target_crs
+from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+
+_GEOD = Geod(ellps="WGS84")
+"""Shared WGS84 Geod for geodesic region area — same convention as
+``population_per_sqkm`` (the canonical v1 CRS is EPSG:4326)."""
+
+_CURATED_CRS = "EPSG:4326"
+"""Region features are canonical EPSG:4326 (per 06_CANONICAL_DATA_MODEL.md);
+reprojected into the network metric CRS for the node/sample-point clip."""
+
+
+class IntersectionCountParams(BaseModel):
+    """Tolerance for the region intersection covariates.
+
+    ``intersection_count_tolerance_m`` matches the density producer's default
+    (legacy ``network.intersection_tolerance`` = 12 m → ``ox.consolidate_
+    intersections`` clusters), so the covariate count matches the published
+    reference. ``None`` (opt-in) counts every degree≥3 node."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    intersection_count_tolerance_m: PositiveFloat | None = 12.0
+
+
+def _unbuffered_region(region_rows: list[Any]) -> Any | None:
+    """The analysis-region feature (``source_record_ref == project_region``).
+    A buffered ``project_region_buffered`` feature of the same type coexists when
+    a buffer is configured; covariates always report against the unbuffered one."""
+    return next(
+        (f for f in region_rows if f.source_record_ref == REGION_SOURCE_RECORD_REF),
+        None,
+    )
+
+
+def _region_polygon_and_area_km2(region_feat: Any) -> tuple[Any, float]:
+    """``(EPSG:4326 polygon, geodesic area in km²)`` for a region feature."""
+    polygon = shapely.wkb.loads(bytes.fromhex(region_feat.geometry_wkb_hex))
+    area_km2 = abs(float(_GEOD.geometry_area_perimeter(polygon)[0])) / 1_000_000.0
+    return polygon, area_km2
+
+
+# ---- pop_per_sqkm ---------------------------------------------------
+
+
+@indicator(
+    slug="pop_per_sqkm",
+    name="Regional population density",
+    description=(
+        "Analysis-region population density in people/km²: the sum of grid-cell "
+        "population_total observations (grouped to the region via the unbuffered "
+        "grid_cell→region containment edge) divided by the region's geodesic area."
+    ),
+    category="population",
+    version="1",
+    computation_kind="direct",
+    result_grain="region",
+    value_type="numeric",
+    unit="people_per_km2",
+    valid_min=0.0,
+    aggregation_method="weighted_mean",
+    inputs={
+        "region": FeatureInput(feature_type_slug="region"),
+        "pop": ObservationInput(
+            attribute_key="population_total",
+            feature_type_slug="grid_cell",
+            grouped_by="region",
+        ),
+    },
+)
+def compute_pop_per_sqkm(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: Any,
+) -> Iterable[IndicatorResultRow]:
+    region_feat = _unbuffered_region(inputs["region"])
+    if region_feat is None:
+        return
+    _polygon, area_km2 = _region_polygon_and_area_km2(region_feat)
+    if area_km2 <= 0:
+        return
+    # ``pop`` is grouped_by="region" → dict[region_id, list[obs]] keyed by the
+    # unbuffered region id (the grid_cell→region containment edge), so the sum
+    # already excludes buffer-only cells.
+    obs_rows = inputs["pop"].get(region_feat.id, [])
+    total = 0.0
+    seen = False
+    for obs in obs_rows:
+        v = obs.value_numeric
+        if v is None:
+            continue
+        fv = float(v)
+        if not math.isfinite(fv):
+            continue
+        total += fv
+        seen = True
+    if not seen:
+        return
+    yield IndicatorResultRow(
+        feature_id=region_feat.id,
+        value=total / area_km2,
+        quality_flag="ok",
+        lineage_json={"method": "geodesic_area_via_pyproj_Geod_WGS84"},
+    )
+
+
+# ---- intersection_count / intersections_per_sqkm --------------------
+
+
+def _count_region_intersections(
+    inputs: dict[str, Any], tolerance_m: float | None
+) -> tuple[Any, int, float] | None:
+    """``(region_feature, intersection_count_inside_region, area_km2)`` or None.
+
+    Loads the (buffered) routing graph from the network sentinel, computes the
+    per-node intersection flags via the shared ``_compute_intersection_flags``
+    (same tolerance the density producer uses), then geometrically clips to the
+    unbuffered analysis region: reproject the region polygon into the network
+    metric CRS and count only flagged nodes inside it."""
+    from ghsci.loaders.builtins._network_io import network_crs as _net_crs
+
+    region_feat = _unbuffered_region(inputs["region"])
+    if region_feat is None:
+        return None
+    polygon4326, area_km2 = _region_polygon_and_area_km2(region_feat)
+    sentinel = next((f for f in inputs["network"] if f.type_slug == "network"), None)
+    if sentinel is None:
+        return None
+    graph, rx_graph, _coords, kdtree, _nid_to_idx = _routing_structures(sentinel)
+    if kdtree is None:
+        return None
+    flags = _compute_intersection_flags(
+        rx_graph=rx_graph,
+        kdtree=kdtree,
+        intersection_count_tolerance_m=tolerance_m,
+        graph=graph,
+    )
+    region_metric = _reproject(
+        polygon4326, src_crs=_CURATED_CRS, dst_crs=_net_crs(graph)
+    )
+    prepared = shapely.prepared.prep(region_metric)
+    count = 0
+    for idx, flag in flags.items():
+        if flag != 1:
+            continue
+        x, y = kdtree.data[idx]
+        if prepared.covers(shapely.geometry.Point(float(x), float(y))):
+            count += 1
+    return region_feat, count, area_km2
+
+
+@indicator(
+    slug="intersection_count",
+    name="Regional intersection count",
+    description=(
+        "Count of street intersections (consolidated at the legacy 12 m "
+        "tolerance by default) within the unbuffered analysis region."
+    ),
+    category="urban_form",
+    version="1",
+    computation_kind="direct",
+    result_grain="region",
+    value_type="numeric",
+    unit="count",
+    valid_min=0.0,
+    aggregation_method="sum",
+    inputs={
+        "region": FeatureInput(feature_type_slug="region"),
+        "network": FeatureInput(feature_type_slug="network"),
+    },
+    parameters=IntersectionCountParams,
+)
+def compute_intersection_count(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: IntersectionCountParams,
+) -> Iterable[IndicatorResultRow]:
+    result = _count_region_intersections(inputs, params.intersection_count_tolerance_m)
+    if result is None:
+        return
+    region_feat, count, _area_km2 = result
+    yield IndicatorResultRow(
+        feature_id=region_feat.id,
+        value=count,
+        quality_flag="ok",
+        lineage_json={
+            "intersection_count_tolerance_m": params.intersection_count_tolerance_m
+        },
+    )
+
+
+@indicator(
+    slug="intersections_per_sqkm",
+    name="Regional intersection density",
+    description=(
+        "Street-intersection density per km² within the unbuffered analysis "
+        "region: intersection count / region geodesic area."
+    ),
+    category="urban_form",
+    version="1",
+    computation_kind="direct",
+    result_grain="region",
+    value_type="numeric",
+    unit="intersections_per_km2",
+    valid_min=0.0,
+    aggregation_method="weighted_mean",
+    inputs={
+        "region": FeatureInput(feature_type_slug="region"),
+        "network": FeatureInput(feature_type_slug="network"),
+    },
+    parameters=IntersectionCountParams,
+)
+def compute_intersections_per_sqkm(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: IntersectionCountParams,
+) -> Iterable[IndicatorResultRow]:
+    result = _count_region_intersections(inputs, params.intersection_count_tolerance_m)
+    if result is None:
+        return
+    region_feat, count, area_km2 = result
+    if area_km2 <= 0:
+        return
+    yield IndicatorResultRow(
+        feature_id=region_feat.id,
+        value=count / area_km2,
+        quality_flag="ok",
+        lineage_json={
+            "intersection_count_tolerance_m": params.intersection_count_tolerance_m,
+            "method": "geodesic_area_via_pyproj_Geod_WGS84",
+        },
+    )
+
+
+# ---- urban_sample_point_count ---------------------------------------
+
+
+@indicator(
+    slug="urban_sample_point_count",
+    name="Urban sample point count",
+    description=(
+        "Number of sample-point origins inside the unbuffered analysis region "
+        "(legacy ``urban_sample_points``). Sample points generated across the "
+        "buffered extent are clipped to the analysis region here."
+    ),
+    category="urban_form",
+    version="1",
+    computation_kind="direct",
+    result_grain="region",
+    value_type="numeric",
+    unit="count",
+    valid_min=0.0,
+    aggregation_method="sum",
+    inputs={
+        "region": FeatureInput(feature_type_slug="region"),
+        "sample_points": FeatureInput(feature_type_slug="sample_point"),
+        "network": FeatureInput(feature_type_slug="network"),
+    },
+)
+def compute_urban_sample_point_count(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: Any,
+) -> Iterable[IndicatorResultRow]:
+    region_feat = _unbuffered_region(inputs["region"])
+    if region_feat is None:
+        return
+    sentinel = next((f for f in inputs["network"] if f.type_slug == "network"), None)
+    if sentinel is None:
+        return
+    # Sample points are stored in the network's metric CRS (the sample_point CRS
+    # gotcha); read that CRS straight off the sentinel (no graph load needed) and
+    # reproject the region polygon to match.
+    net_crs = _require_target_crs(sentinel.attributes_json)
+    sample_points = _load_sample_points(inputs["sample_points"])
+    if not sample_points:
+        return
+    polygon4326, _area_km2 = _region_polygon_and_area_km2(region_feat)
+    region_metric = _reproject(polygon4326, src_crs=_CURATED_CRS, dst_crs=net_crs)
+    prepared = shapely.prepared.prep(region_metric)
+    count = sum(1 for _id, pt in sample_points if prepared.covers(cast(Any, pt)))
+    yield IndicatorResultRow(
+        feature_id=region_feat.id,
+        value=count,
+        quality_flag="ok",
+        lineage_json={"clip": "unbuffered_analysis_region"},
+    )
+
+
+__all__ = [
+    "IntersectionCountParams",
+    "compute_intersection_count",
+    "compute_intersections_per_sqkm",
+    "compute_pop_per_sqkm",
+    "compute_urban_sample_point_count",
+]

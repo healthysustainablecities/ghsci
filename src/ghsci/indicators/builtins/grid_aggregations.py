@@ -19,6 +19,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
+from ghsci.indicators.builtins._params import AggregationOutputParams
 from ghsci.indicators.idl import (
     IndicatorContext,
     IndicatorResultInput,
@@ -36,10 +37,13 @@ def _grid_mean_kernel(
 
     The worker delivers ``inputs['sp_scores']`` already aggregated as
     ``dict[parent_feature_id, mean_value]`` via the SQL-pushdown path
-    declared by ``IndicatorResultInput(aggregation='mean')`` below.
-    The kernel just emits one row per (parent, value)."""
+    declared by ``IndicatorResultInput(aggregation='mean')`` below. The
+    ``pct_access_*`` slugs carry ``AggregationOutputParams`` and scale the mean
+    ×100 when ``output="percent"`` (legacy %); the density/walkability slugs have
+    no params (``params is None`` → ``fraction``, no scaling)."""
+    scale = 100.0 if getattr(params, "output", "fraction") == "percent" else 1.0
     for parent_id, mean_value in inputs["sp_scores"].items():
-        yield IndicatorResultRow(feature_id=parent_id, value=float(mean_value))
+        yield IndicatorResultRow(feature_id=parent_id, value=float(mean_value) * scale)
 
 
 # (slug, name, upstream_indicator_slug)
@@ -65,6 +69,36 @@ _FAMILY_4: tuple[tuple[str, str, str], ...] = (
         "sp_access_public_open_space_any_score",
     ),
     (
+        "pct_access_500m_pt_osm_any_score",
+        "Population-share with sample-point access to public transport (OSM)",
+        "sp_access_pt_osm_any_score",
+    ),
+    (
+        "pct_access_500m_public_open_space_large_score",
+        "Population-share with sample-point access to large public open space",
+        "sp_access_public_open_space_large_score",
+    ),
+    (
+        "pct_access_500m_pt_gtfs_any_score",
+        "Population-share with sample-point access to public transport (GTFS)",
+        "sp_access_pt_gtfs_any_score",
+    ),
+    (
+        "pct_access_500m_pt_gtfs_freq_30_score",
+        "Population-share with sample-point access to PT (GTFS, headway <=30min)",
+        "sp_access_pt_gtfs_freq_30_score",
+    ),
+    (
+        "pct_access_500m_pt_gtfs_freq_20_score",
+        "Population-share with sample-point access to PT (GTFS, headway <=20min)",
+        "sp_access_pt_gtfs_freq_20_score",
+    ),
+    (
+        "local_daily_living",
+        "Grid-cell mean daily living score",
+        "sp_daily_living_score",
+    ),
+    (
         "local_walkability",
         "Grid-cell mean walkability index",
         "sp_walkability_index",
@@ -77,7 +111,7 @@ def _build(row: tuple[str, str, str]) -> tuple[dict[str, Any], KernelBody]:
     The per-slug importable-attribute install (so spec.implementation_ref
     resolves to an importable callable) is handled by ``register_from_table``."""
     slug, name, upstream_slug = row
-    kwargs = dict(
+    kwargs: dict[str, Any] = dict(
         slug=slug,
         name=name,
         description=(
@@ -89,12 +123,15 @@ def _build(row: tuple[str, str, str]) -> tuple[dict[str, Any], KernelBody]:
         computation_kind="composite",
         result_grain="grid_cell",
         value_type="numeric",
-        unit="score_0_1" if "score" in slug else "index",
+        # The pct_access_* score aggregations are reported as a percentage
+        # (published default AggregationOutputParams.output="percent" → ×100,
+        # [0, 100]); local_walkability is an unbounded index.
+        unit="percent_0_100" if "score" in slug else "index",
         valid_min=0.0,
-        # Family 4 indicators that aggregate scores stay in [0,1];
-        # local_walkability inherits its range from the upstream
-        # z-sum (unbounded), so leave valid_max unset.
-        valid_max=1.0 if "score" in slug else None,
+        # Family 4 score aggregations land in [0, 100] (percent); local_walkability
+        # inherits its range from the upstream z-sum (unbounded), so leave
+        # valid_max unset.
+        valid_max=100.0 if "score" in slug else None,
         aggregation_method="weighted_mean",
         inputs={
             "sp_scores": IndicatorResultInput(
@@ -104,6 +141,11 @@ def _build(row: tuple[str, str, str]) -> tuple[dict[str, Any], KernelBody]:
             ),
         },
     )
+    # Only the pct_access_* score aggregations carry the output-scaling param
+    # (fraction vs percent). Density/walkability aggregations are unbounded
+    # indices — never scaled — so they get no params model.
+    if "score" in slug:
+        kwargs["parameters"] = AggregationOutputParams
     return kwargs, _grid_mean_kernel
 
 

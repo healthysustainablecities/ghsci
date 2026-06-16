@@ -39,6 +39,9 @@ from ghsci.storage.memory.ingestion_quarantine import (
 from ghsci.storage.memory.ingestion_run import InMemoryIngestionRunRepository
 from ghsci.storage.memory.observation import InMemoryObservationRepository
 from ghsci.storage.memory.project_config import InMemoryProjectConfigRepository
+from ghsci.storage.memory.project_layers_manifest import (
+    InMemoryProjectLayersManifestRepository,
+)
 from ghsci.storage.memory.report import (
     InMemoryReportCatalogRepository,
     InMemoryReportRunRepository,
@@ -69,7 +72,12 @@ _PROJECT_PORT_NAMES: tuple[str, ...] = (
     "scenario",
 )
 
-_GLOBAL_PORT_NAMES: tuple[str, ...] = ("project_config", "run", "task")
+_GLOBAL_PORT_NAMES: tuple[str, ...] = (
+    "project_config",
+    "run",
+    "task",
+    "project_layers_manifest",
+)
 
 
 class MemoryProjectBackend:
@@ -154,6 +162,7 @@ class MemoryBackend:
         self.project_config: Any = InMemoryProjectConfigRepository()
         self.run: Any = InMemoryRunRepository()
         self.task: Any = InMemoryTaskRepository()
+        self.project_layers_manifest: Any = InMemoryProjectLayersManifestRepository()
         # App-layer FK: tasks.run_id → runs.id (FK was dropped in
         # migration 0002 for DuckDB; mirror the validation here).
         self.task._bind_runs(self.run)  # noqa: SLF001
@@ -196,6 +205,30 @@ class MemoryBackend:
         self.run.delete_for_project(project_id)
         self.project_config.delete_project(project_id)
         self._project_backends.pop(project_id, None)
+
+    def reset_project(self, project_id: ProjectId) -> None:
+        """Wipe a project's DATA but KEEP its identity (projects row + draft +
+        snapshots). Deletes the project's runs+tasks and drops the cached
+        per-project backend — a fresh empty one is created on next open
+        (clears features/observations/results/relationships). Mirrors the
+        DuckDB adapter minus the filesystem. Raises ``UnknownProjectError``
+        (404) if absent, ``ProjectInUseError`` (409) if a run is in flight."""
+        self.project_config.get_project(project_id)  # → UnknownProjectError if absent
+        if self.run.find_in_flight(project_id, None) is not None:
+            raise ProjectInUseError(str(project_id))
+        self.task.delete_for_project(project_id)
+        self.run.delete_for_project(project_id)
+        self._project_backends.pop(project_id, None)
+
+    def factory_reset(self) -> None:
+        """Delete every project (loops ``delete_project``). Refuses with
+        ``ProjectInUseError`` (409) if ANY run is in flight. Idempotent —
+        safe to re-run. Mirrors the DuckDB adapter minus the filesystem."""
+        inflight = self.run.find_any_in_flight()
+        if inflight is not None:
+            raise ProjectInUseError(str(inflight.project_id))
+        for record in self.project_config.list_projects():
+            self.delete_project(record.id)
 
     def open_apply_atomic(
         self,
