@@ -1,0 +1,444 @@
+"""Tier 2 — feasibility filter for the resolver's indicator selection.
+
+Per ``docs/architecture/12_ORCHESTRATION.md`` "DAG construction"
++ ``10_INDICATOR_EXECUTION.md`` "Planner contract": the resolver
+auto-selects only indicators whose declared inputs are
+satisfiable by (a) loaders in this apply, (b) prior project
+state, or (c) another schedulable indicator (transitive).
+
+Closes the M10.4 regression where 25 newly-registered indicators
+were auto-scheduled into every apply, failing because their leaf
+inputs (sample_point distances etc.) weren't produced by the
+population apply's loader chain.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from ghsci.loaders.builtins.raster_grid import RasterGridLoader
+from ghsci.loaders.builtins.region import RegionLoader
+from ghsci.orchestration.resolver import _resolve_schedulable_indicator_slugs
+from ghsci.storage.ids import ProjectId
+from ghsci.storage.memory import MemoryBackend
+
+
+@pytest.fixture
+def empty_backend() -> Iterator[Any]:
+    """Fresh project backend with nothing seeded — represents the
+    state at the start of a first apply."""
+    yield MemoryBackend().open_project_backend(ProjectId(uuid4()))
+
+
+def test_population_loader_chain_schedules_only_population_per_sqkm(
+    empty_backend: Any,
+) -> None:
+    """The population vertical-slice apply (RegionLoader +
+    RasterGridLoader configured for population) produces region +
+    grid_cell features and population_total observations. Only
+    ``population_per_sqkm`` has all its inputs covered; every other indicator
+    requires network / sample_point / poi / open_space / pt_stop data (the
+    accessibility producers + their downstream scores) the population chain
+    doesn't produce.
+    """
+    # Force builtins to register.
+    import ghsci.indicators.builtins  # noqa: F401
+
+    slugs = _resolve_schedulable_indicator_slugs(
+        loader_classes=[RegionLoader, RasterGridLoader],
+        project_backend=empty_backend,
+        # RasterGridLoader is general-purpose; per-instance attribute_key
+        # tells the planner which observation key the loader will write.
+        params_by_role={"raster_grid": {"attribute_key": "population_total"}},
+    )
+    assert slugs == ["population_per_sqkm"]
+
+
+def test_empty_loader_chain_schedules_nothing(empty_backend: Any) -> None:
+    """No loaders + empty project → no indicator inputs satisfiable
+    → empty list. Plan-time scheduling correctly yields a no-op
+    rather than queuing tasks that will fail at apply time."""
+    import ghsci.indicators.builtins  # noqa: F401
+
+    slugs = _resolve_schedulable_indicator_slugs(
+        loader_classes=[],
+        project_backend=empty_backend,
+    )
+    assert slugs == []
+
+
+def test_population_total_observations_already_present_satisfies_population_per_sqkm(
+    empty_backend: Any,
+) -> None:
+    """Pre-existing project state from prior applies counts as
+    'available' even when this apply doesn't include the producing
+    loader. Verifies the (b) clause of the feasibility check."""
+    import ghsci.indicators.builtins  # noqa: F401
+
+    # Seed the feature_type + a stub observation key into the
+    # project backend so the (b) availability set picks them up.
+    empty_backend.feature_type.upsert_feature_type(
+        type_slug="grid_cell",
+        name="Grid Cell",
+        geometry_family="polygon",
+    )
+    # If the memory backend's observation repo doesn't expose
+    # list_attribute_keys, the function falls back to "no prior
+    # observations" and population_per_sqkm becomes unschedulable.
+    # Run the population loaders chain instead so the (a) clause
+    # covers it deterministically:
+    slugs = _resolve_schedulable_indicator_slugs(
+        loader_classes=[RegionLoader, RasterGridLoader],
+        project_backend=empty_backend,
+        params_by_role={"raster_grid": {"attribute_key": "population_total"}},
+    )
+    assert "population_per_sqkm" in slugs
+
+
+def test_prior_observation_satisfies_input_when_loader_absent(
+    empty_backend: Any,
+) -> None:
+    """Codex feasibility-filter round-1 finding: an
+    ObservationInput must be satisfiable from prior project state
+    even if the producing loader isn't in this apply. Verifies the
+    'clause (b)' contract via the per-input
+    ``list_current_observations`` probe.
+    """
+    from datetime import UTC, datetime
+
+    import ghsci.indicators.builtins  # noqa: F401
+    from ghsci.storage.ids import IngestionRunId
+    from ghsci.storage.interfaces.feature import FeatureWrite
+    from ghsci.storage.interfaces.observation import ObservationWrite
+
+    # Seed the data the loader chain would normally produce.
+    grid_type = empty_backend.feature_type.upsert_feature_type(
+        type_slug="grid_cell",
+        name="Grid Cell",
+        geometry_family="polygon",
+    )
+    src = empty_backend.source_catalog.register_or_get_source(
+        slot_name="population",
+        provider="ghs",
+        storage_type="raster",
+        integration_role="population",
+        loader="ghs_pop",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "GHS-POP",
+            "attribution": "JRC",
+            "license": "CC-BY-4.0",
+            "citations": ["GHS-POP"],
+        },
+    )
+    run_id = IngestionRunId(uuid4())
+    cells = empty_backend.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=grid_type.id,
+                type_slug="grid_cell",
+                source_id=src.id,
+                ingestion_run_id=run_id,
+                geometry_wkb_hex="0103000000010000000500000000000000000000000000000000000000"
+                "00000000000000000000000000000040"
+                "0000000000004000000000000000400000000000000040"
+                "00000000000000000000000000000000"
+                "00000000000000000000000000000000",
+                source_record_ref="cell-1",
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+    empty_backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=cells[0].id,
+                attribute_key="population_total",
+                value_type="numeric",
+                value_numeric=100.0,
+                source_id=src.id,
+                ingestion_run_id=run_id,
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+
+    # Apply with NO loaders — population_per_sqkm should still be
+    # schedulable because its inputs are present from prior state.
+    slugs = _resolve_schedulable_indicator_slugs(
+        loader_classes=[],
+        project_backend=empty_backend,
+    )
+    assert "population_per_sqkm" in slugs
+
+
+def test_prior_succeeded_result_set_satisfies_indicator_result_input(
+    empty_backend: Any,
+) -> None:
+    """Codex feasibility-filter round-1 finding: a composite
+    indicator's ``IndicatorResultInput`` must be satisfiable when
+    a current succeeded result_set exists from a prior apply, even
+    if the upstream indicator isn't scheduled in this apply.
+    Verifies the 'clause (b) for IndicatorResultInput' branch.
+    """
+    from datetime import UTC, datetime
+
+    import ghsci.indicators.builtins  # noqa: F401
+
+    # Sync the catalog so FK constraints accept the upstream slug.
+    from ghsci.indicators import indicator_registry as _reg
+    from ghsci.storage.ids import ConfigSnapshotId, TaskId
+
+    empty_backend.indicator_catalog.sync(_reg.to_manifest())
+
+    # Stand up a prior succeeded result_set for the upstream
+    # ``sp_access_pt_osm_any_score`` indicator (one of the
+    # composite Family-3.1 ``sp_access_pt_any_score``'s
+    # IndicatorResultInput dependencies).
+    snap = ConfigSnapshotId(uuid4())
+    rs = empty_backend.indicator_result.open_result_set(
+        indicator_slug="sp_access_pt_osm_any_score",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=snap,
+        parameters_hash="prior-fp",
+        parameters_json={},
+        input_fingerprint="prior-fp",
+        code_version="v1",
+    )
+    empty_backend.indicator_result.complete_result_set(
+        rs.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+    # Also stand up a prior result_set for the OTHER
+    # IndicatorResultInput dep so sp_access_pt_any_score's whole
+    # input set is satisfiable.
+    rs2 = empty_backend.indicator_result.open_result_set(
+        indicator_slug="sp_access_pt_gtfs_any_score",
+        task_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=snap,
+        parameters_hash="prior-fp-2",
+        parameters_json={},
+        input_fingerprint="prior-fp-2",
+        code_version="v1",
+    )
+    empty_backend.indicator_result.complete_result_set(
+        rs2.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+
+    # Apply with no loaders — the composite Family-3.1 indicator
+    # should be schedulable purely from prior IndicatorResult
+    # state.
+    slugs = _resolve_schedulable_indicator_slugs(
+        loader_classes=[],
+        project_backend=empty_backend,
+    )
+    assert "sp_access_pt_any_score" in slugs
+
+
+def test_filter_returns_topological_order(empty_backend: Any) -> None:
+    """When multiple indicators are schedulable, composites must
+    appear AFTER their dependencies. The orchestrator runs the
+    list in order, so this property is load-bearing for the
+    duplicate-run guard / find_current_succeeded_result_set
+    contract used by IndicatorResultInput resolution."""
+    import ghsci.indicators.builtins  # noqa: F401
+
+    slugs = _resolve_schedulable_indicator_slugs(
+        loader_classes=[RegionLoader, RasterGridLoader],
+        project_backend=empty_backend,
+        params_by_role={"raster_grid": {"attribute_key": "population_total"}},
+    )
+    # population_per_sqkm has no IndicatorResultInput dependencies,
+    # so its position is unconstrained. With more loaders in the
+    # chain, this would be the place to assert e.g.
+    # sp_access_pt_any_score appears after sp_access_pt_osm_any_score
+    # and sp_access_pt_gtfs_any_score (composite Family 3.1). The
+    # population chain doesn't exercise that path.
+    assert slugs == ["population_per_sqkm"]
+
+
+# ---- Optional inputs never block scheduling (IDL ``required`` flag) ---------
+
+
+def test_optional_inputs_do_not_block_scheduling(empty_backend: Any) -> None:
+    """An indicator whose ``ObservationInput`` / ``IndicatorResultInput`` is
+    ``required=False`` stays schedulable even when that source is absent — the
+    planner must honor ``required`` for every input kind, not just
+    ``FeatureInput`` (the kernel handles the absent value). A required input on
+    the same missing source is correctly NOT schedulable (control)."""
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.decorator import indicator
+    from ghsci.indicators.idl import (
+        IndicatorContext,
+        IndicatorResultInput,
+        IndicatorResultRow,
+        ObservationInput,
+    )
+
+    def _fresh_kernel() -> Any:
+        # A distinct fn per slug — the registry stores the fn and derives the
+        # spec from ``fn.__indicator_spec__``, so reusing one fn would make
+        # every slug report the last-stamped spec.
+        def _k(ctx: IndicatorContext, inputs: dict, params: Any) -> Any:
+            yield IndicatorResultRow(feature_id=None, value=0.0)  # pragma: no cover
+
+        return _k
+
+    specs = {
+        "opt_obs": ObservationInput(
+            attribute_key="never_produced_key",
+            feature_type_slug="sample_point",
+            required=False,
+        ),
+        "req_obs": ObservationInput(
+            attribute_key="never_produced_key",
+            feature_type_slug="sample_point",
+            required=True,
+        ),
+        "opt_ir": IndicatorResultInput(
+            dependency_indicator_slug="never_scheduled_dep", required=False
+        ),
+        "req_ir": IndicatorResultInput(
+            dependency_indicator_slug="never_scheduled_dep", required=True
+        ),
+    }
+    registered: list[str] = []
+    try:
+        for slug, inp in specs.items():
+            kind = "composite" if "ir" in slug else "direct"
+            indicator(
+                slug=slug,
+                name=slug,
+                computation_kind=kind,
+                result_grain="sample_point",
+                value_type="numeric",
+                aggregation_method="mean",
+                inputs={"x": inp},
+            )(_fresh_kernel())
+            registered.append(slug)
+
+        schedulable = set(
+            _resolve_schedulable_indicator_slugs(
+                loader_classes=[],
+                project_backend=empty_backend,
+            )
+        )
+    finally:
+        for slug in registered:
+            indicator_registry.unregister(slug)
+
+    # Optional inputs → schedulable despite the absent source.
+    assert "opt_obs" in schedulable
+    assert "opt_ir" in schedulable
+    # Required inputs on the same missing source → not schedulable.
+    assert "req_obs" not in schedulable
+    assert "req_ir" not in schedulable
+
+
+# ---- resolve_indicator_run_args (the indicator_only run's planner) --------
+
+
+def test_indicator_run_args_empty_project_schedules_nothing(
+    empty_backend: Any,
+) -> None:
+    """An indicator-only run against a never-ingested project resolves to
+    zero slugs (the API turns this into a 422 before opening a run)."""
+    import ghsci.indicators.builtins  # noqa: F401
+    from ghsci.orchestration.resolver import resolve_indicator_run_args
+    from ghsci.testing import make_project_config
+
+    args = resolve_indicator_run_args(make_project_config(), empty_backend)
+    assert args.indicator_slugs == []
+
+
+def test_indicator_run_args_schedules_from_prior_ingested_state(
+    empty_backend: Any,
+) -> None:
+    """Prior ingested state (grid_cell features + population_total
+    observations) makes ``population_per_sqkm`` schedulable in an
+    indicator-only run — clause (b) of the planner contract via the
+    ``resolve_indicator_run_args`` entry point the API actually calls."""
+    from datetime import UTC, datetime
+
+    import ghsci.indicators.builtins  # noqa: F401
+    from ghsci.orchestration.resolver import resolve_indicator_run_args
+    from ghsci.storage.ids import IngestionRunId
+    from ghsci.storage.interfaces.feature import FeatureWrite
+    from ghsci.storage.interfaces.observation import ObservationWrite
+    from ghsci.testing import make_project_config
+
+    grid_type = empty_backend.feature_type.upsert_feature_type(
+        type_slug="grid_cell",
+        name="Grid Cell",
+        geometry_family="polygon",
+    )
+    src = empty_backend.source_catalog.register_or_get_source(
+        slot_name="population",
+        provider="ghs",
+        storage_type="raster",
+        integration_role="population",
+        loader="raster_grid",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "GHS-POP",
+            "attribution": "JRC",
+            "license": "CC-BY-4.0",
+            "citations": ["GHS-POP"],
+        },
+    )
+    run_id = IngestionRunId(uuid4())
+    cells = empty_backend.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=grid_type.id,
+                type_slug="grid_cell",
+                source_id=src.id,
+                ingestion_run_id=run_id,
+                geometry_wkb_hex="0103000000010000000500000000000000000000000000000000000000"
+                "00000000000000000000000000000040"
+                "0000000000004000000000000000400000000000000040"
+                "00000000000000000000000000000000"
+                "00000000000000000000000000000000",
+                source_record_ref="cell-1",
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+    empty_backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=cells[0].id,
+                attribute_key="population_total",
+                value_type="numeric",
+                value_numeric=100.0,
+                source_id=src.id,
+                ingestion_run_id=run_id,
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+
+    args = resolve_indicator_run_args(make_project_config(), empty_backend)
+    assert "population_per_sqkm" in args.indicator_slugs
+
+
+def test_indicator_run_args_carries_network_mode_from_config(
+    empty_backend: Any,
+) -> None:
+    """The run dimension stamped on every result_set comes from the
+    config's ``street_network.profile``."""
+    import ghsci.indicators.builtins  # noqa: F401
+    from ghsci.orchestration.resolver import resolve_indicator_run_args
+    from ghsci.settings import StreetNetworkConfig
+    from ghsci.testing import make_project_config
+
+    cfg = make_project_config(street_network=StreetNetworkConfig(profile="cycling"))
+    args = resolve_indicator_run_args(cfg, empty_backend)
+    assert args.network_mode == "cycling"

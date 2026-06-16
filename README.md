@@ -1,98 +1,118 @@
 # Global Healthy and Sustainable City Indicators (GHSCI)
 
-An open-source tool for measuring, monitoring and reporting on policy and spatial urban indicators for healthy, sustainable cities worldwide using open or custom data.  Designed to support participation in the [Global Observatory of Healthy and Sustainable Cities](https://healthysustainablecities.org)' [1000 city challenge](https://www.healthysustainablecities.org/1000cities).
+An open-source tool for measuring, monitoring, and reporting on policy and spatial urban indicators for healthy, sustainable cities worldwide using open or custom data. Designed to support participation in the [Global Observatory of Healthy and Sustainable Cities](https://healthysustainablecities.org)' [1000 city challenge](https://www.healthysustainablecities.org/1000cities).
 
-This software can be configured to support comparisons within- and between-cities and across time, benchmarking, analysis and monitoring of local policies, tracking progress, and inform interventions towards achieving healthy, equitable and sustainable cities.  It also support generating resources including maps, figures and reports in multiple languages, so these can be made accessible for use by local communities and stakeholders as a source of evidence to advocate for change.
+The software supports comparisons within- and between-cities and across time, benchmarking, analysis and monitoring of local policies, tracking progress, and informing interventions toward healthy, equitable and sustainable cities. It generates resources including maps, figures, and reports in multiple languages so they can be made accessible to local communities and stakeholders as evidence to advocate for change.
 
-This repository is for a rebuild of the software commencing in 2025, according to plans outlined here:
-https://github.com/healthysustainablecities/ghsci-software-planning
+## Status: v2 rebuild
 
-Miro board sketch pad is here: https://miro.com/app/board/uXjVIkLYfCg=/?share_link_id=42390876726
+This is the **2025+ v2 rebuild** of the GHSCI tool. The legacy v0 codebase has been deleted (find it in the git history of the [legacy repo](https://github.com/healthysustainablecities/global-indicators), or via `git log --before=2026-01-01`).
 
+The v2 implementation is a **working full-stack application**: a FastAPI service with a durable orchestrator (SSE progress streams, lineage emission, cancellation/resume), a complete indicator catalog, and a SvelteKit frontend. The population, OpenStreetMap network, grid, and accessibility pipelines run end-to-end — from a place-name search to ingested map layers and computed indicators.
 
-## Getting started
+## Architecture (read first)
 
-This is an in-development version of the GHSCI software.  It is not yet ready for use, but you can follow the steps below to get started with the codebase.
+The full target architecture is in [`docs/architecture/`](docs/architecture/) — 20 numbered documents read in order. Start with [`docs/architecture/README.md`](docs/architecture/README.md). [`CLAUDE.md`](CLAUDE.md) is a quick orientation to the codebase.
 
-### Prerequisites
-- Python 3.12 or higher
-- Node.js 18 or higher (for frontend)
-- npm or yarn package manager
-- pip (Python package manager)
+## Prerequisites
 
-### Installation
+- **Python 3.12+**
+- **DuckDB ≥ 1.1** with the spatial extension (auto-installed at runtime)
+- **Node.js 20+** (for the SvelteKit frontend)
 
-1. **Clone the repository**
-   ```bash
-   git clone https://github.com/healthysustainablecities/ghsci.git
-   cd ghsci
-   ```
+## Quick start
 
-2. **Create and activate a virtual environment**
-   ```bash
-   python -m venv venv
-   source venv/bin/activate  # On Windows: .venv\Scripts\activate
-   ```
+GHSCI runs as **two processes**: the FastAPI **API** (uvicorn) and the SvelteKit **web** UI. The web server is the single public origin and proxies `/api` to the API, so there is no CORS to configure and no Docker.
 
-3. **Install the package in development mode**
-   ```bash
-   pip install -e .
-   ```
+```bash
+# Clone
+git clone https://github.com/healthysustainablecities/ghsci.git
+cd ghsci
 
-### Running the FastAPI Application
+# Python venv (the Makefile expects it at .venv)
+python -m venv .venv
+source .venv/bin/activate
+make install-dev          # = pip install -e .[test]
 
-1. **Start the FastAPI server**
+# Frontend deps
+npm --prefix svelte install
 
-   ```bash
-   python -m uvicorn src.ghsci.api.server:app --host 0.0.0.0 --port 8000 --reload --lifespan on --timeout-keep-alive 2 --timeout-graceful-shutdown 10
-   ```
+# Run the dev stack: API (auto-reload) + Vite dev server (proxies /api).
+# First run creates .env from .env.example; edit it if you need to.
+make dev
+```
 
-   - Press CTRL+C once to begin graceful shutdown (up to ~10s); press CTRL+C again to force quit.
-   - Uvicorn uses `--timeout-graceful-shutdown` to cap the wait for open connections; combined with our lifespan cleanup and a short `--timeout-keep-alive`, shutdown should complete quickly even with SSE.
+Open the Vite URL it prints (**http://localhost:5173**). If the landing page renders, search for a city and you have a working install. `Ctrl-C` stops both processes; `make stop` clears any orphaned apply workers.
 
-2. **Access the API**
-   - API Documentation: http://localhost:8000/docs
-   - Root endpoint: http://localhost:8000/
-   - Health check: http://localhost:8000/api/v1/health
+For a built single-origin run and remote/HTTPS deployment (systemd, TLS), see **[`docs/DEPLOY.md`](docs/DEPLOY.md)**.
 
-### Frontend Setup and Development
+## Configuration
 
-The GHSCI frontend is a React application built with TypeScript, Vite, and Material-UI. It provides an interactive web interface for the GHSCI API.
+Copy and edit the environment template (`make dev`/`make run` create it for you on first run):
 
-#### Frontend Prerequisites
-- **Node.js 18+**: Download from [nodejs.org](https://nodejs.org/)
-- **npm**: Usually comes with Node.js, or install yarn: `npm install -g yarn`
+```bash
+cp .env.example .env
+```
 
-#### Frontend Installation
+Everything has a working local default — `.env` is optional for a local run. The two namespaces:
 
-1. **Navigate to the frontend directory**
-   ```bash
-   cd frontend
-   ```
+- `GHSCI_*` → the backend/API (`DeploymentConfig`; `GHSCI_<section>__<field>`). `GHSCI_STORAGE__DATA_DIR` (default `./data`) is the single storage location — DuckDB paths and the upload sandbox derive from it.
+- bare vars (`PORT`, `ORIGIN`, …) → the web server.
 
-2. **Install dependencies**
-   ```bash
-   npm install
-   # or with yarn:
-   # yarn install
-   ```
+For heavier geocoding set your own Nominatim `User-Agent` with a real contact — see the comments in `.env.example`.
 
-3. **Generate API client code** (this connects to your FastAPI backend)
-   ```bash
-   npm run generate:api
-   # or with yarn:
-   # yarn generate:api
-   ```
+## Common commands
 
-#### Running the Frontend
+```bash
+make help             # list every target
+make dev              # API + Vite dev server (fast inner loop)
+make run              # built single-origin run (cd svelte && npm run build first)
+make stop             # stop the dev/run stack + orphaned apply workers
+```
 
-1. **Start the development server**
-   ```bash
-   npm run dev
-   # or with yarn:
-   # yarn dev
-   ```
+### Tests (see [`docs/architecture/15_TESTING.md`](docs/architecture/15_TESTING.md))
 
-2. **Access the frontend**
-   - Frontend: http://localhost:3000
-   - The app will automatically open in your browser
+```bash
+make test-fast        # Tier 1+2+3 (~60 s)   — every-commit cadence
+make test-pre-merge   # + Tier 4             — pre-merge cadence
+make test-all         # + Tier 5             — nightly / release cadence
+make test-parity      # Las Palmas legacy-v0 parity (needs the global-indicators checkout)
+
+# Per-tier: make test-decorator | test-unit | test-contract | test-integration | test-e2e
+```
+
+### Quality gates
+
+```bash
+make lint             # ruff check + ruff format --check
+make type-check       # mypy --strict
+make generate-api     # regenerate openapi.json + the typed frontend client after API changes
+```
+
+### Frontend (SvelteKit, in `svelte/`)
+
+```bash
+cd svelte
+npm install
+npm run dev           # vite dev server
+npm run check         # svelte-check (typecheck)
+npm run lint          # prettier --check + eslint
+npm run build
+```
+
+## Implementation posture
+
+1. **Greenfield structure, ported algorithms.** Modules and contracts are written fresh; algorithm content (OSM tag rules, accessibility math, indicator formulas) is ported from the legacy reference and validated against it (see `tests/parity/`).
+2. **No parallel-run / no backward compatibility.** The legacy v0 code has been deleted; there is no fallback path. Where a modern and a legacy formula must coexist, they are different indicator slugs.
+3. **Tests with the code, not after.** Tier 1+2+3 are mandatory in the same PR as features; Tier 4+5 gate releases.
+4. **DuckDB-first, storage-abstracted.** Application code depends on repository interfaces, never on DuckDB SQL directly, keeping PostgreSQL/PostGIS as a forward constraint.
+
+## Reference
+
+- Legacy v0 reference: <https://github.com/healthysustainablecities/global-indicators>
+- Architecture: [`docs/architecture/`](docs/architecture/)
+- Deployment: [`docs/DEPLOY.md`](docs/DEPLOY.md)
+
+## License
+
+See [LICENSE](LICENSE).

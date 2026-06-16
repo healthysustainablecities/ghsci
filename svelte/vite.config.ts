@@ -1,11 +1,19 @@
 import { sveltekit } from '@sveltejs/kit/vite';
+import tailwindcss from '@tailwindcss/vite';
 import { playwright } from '@vitest/browser-playwright';
 import devtoolsJson from 'vite-plugin-devtools-json';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
-	plugins: [sveltekit(), devtoolsJson()],
+	plugins: [tailwindcss(), sveltekit(), devtoolsJson()],
 	server: {
+		// GHSCI gets its own fixed dev port so it never collides with another
+		// project's dev server (which defaults to Vite's 5173). `strictPort` makes
+		// a conflict fail loudly instead of silently drifting to the next free
+		// port — drifting is what left the browser pointed at a different app's
+		// 5173 while GHSCI was actually serving on 5174.
+		port: 5180,
+		strictPort: true,
 		proxy: {
 			'/api': {
 				target: 'http://localhost:8000',
@@ -14,22 +22,34 @@ export default defineConfig({
 			}
 		}
 	},
-	ssr: {
-		noExternal: ['carbon-components-svelte', 'carbon-icons-svelte']
-	},
 	optimizeDeps: {
 		include: [
+			'@internationalized/date',
 			'@codemirror/state',
 			'@codemirror/view',
 			'@codemirror/lang-yaml',
 			'@codemirror/theme-one-dark',
 			'@codemirror/language',
 			'@codemirror/autocomplete',
-			'@codemirror/commands'
+			'@codemirror/commands',
+			// The d3 runtime family used by the Results charts + the choropleth palette
+			// registry. Pre-bundling them keeps Vitest from re-optimizing mid-run (which
+			// reloads a test → flaky/duplicated runs).
+			'd3-array',
+			'd3-brush',
+			'd3-scale',
+			'd3-scale-chromatic',
+			'd3-selection'
 		]
 	},
 	resolve: {
 		dedupe: ['@codemirror/state', '@codemirror/view']
+	},
+	ssr: {
+		// @tanstack/svelte-query ships .svelte components; Vite must compile them
+		// during SSR rather than leave the package external for Node to load raw
+		// (which throws "Unknown file extension .svelte").
+		noExternal: ['@tanstack/svelte-query']
 	},
 	test: {
 		expect: { requireAssertions: true },

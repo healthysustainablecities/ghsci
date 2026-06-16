@@ -1,86 +1,118 @@
-# Python-generated files
-__pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
-*.duckdb
 
-# Keep required directories but ignore their contents
-# Database files (but keep the db directory)
-db/*.duckdb
-db/*.sqlite
-db/*.db
-
-# Output files (but keep the output directory)
-output/*
-!output/.gitkeep
-
-# Data files (but keep the data directory)
-data/*.pbf
-data/*.osm
-data/*.tif
-data/*.tiff
-data/*.geojson
-data/*.shp
-data/*.csv
-data/*.zip
-data/*.tar.gz
-
-
-# Working directory contents (but keep the working directory)
-working/*
-!working/.gitkeep
-
-# Cache contents (but keep the cache directory)
-cache/*
 !cache/.gitkeep
-
-# Log files (but keep the logs directory)
-logs/*
 !logs/.gitkeep
-
+!output/.gitkeep
+!working/.gitkeep
+# Cache contents (but keep the cache directory)
+# Data files (but keep the data directory)
+# Database files (but keep the db directory)
+# Documentation build artifacts
+# IDE and system files
+# Keep required directories but ignore their contents
+# Lock files (optional - some teams prefer to commit these)
+# Log files (but keep the logs directory)
+# Output files (but keep the output directory)
+# Python-generated files
+# Test and demo outputs
 # Virtual environments
-.venv
-venv
-.claude
+# Working directory contents (but keep the working directory)
+# uv.lock
+*.duckdb
+*.egg-info
+*.plan.md
+*.py[oc]
+*.wal
+.DS_Store
 .cache
-.vscode
+.claude
+.coverage
+/data/
 .env
 .env.*
-
-# Test and demo outputs
-test_output/*
-demo/*
-examples/*
-notebooks/*
-/test_*
-
-# IDE and system files
-.DS_Store
-.pytest_cache
+!.env.example
+.meta.json
 .mypy_cache
-
-# Lock files (optional - some teams prefer to commit these)
-# uv.lock
-
-# Documentation build artifacts
+.pytest_cache
+.ruff_cache/
+.tmp/
+.venv
+.vscode
+/test_*
+__pycache__/
+api/cache/*
+build/
+cache/*
+data/
+data/*.csv
+data/*.geojson
+data/*.osm
+data/*.pbf
+data/*.shp
+data/*.tar.gz
+data/*.tif
+data/*.tiff
+data/*.zip
+# Packaged loader-side data assets (vendored taxonomies, default
+# YAML configs) ARE source code — un-ignore the in-package data
+# directory so they ship with the wheel and stay version-tracked.
+!src/ghsci/loaders/data/
+!src/ghsci/loaders/data/**
+# The frontend /data route ("raw sources" inventory) IS source code — the
+# unanchored `data/` rule above wrongly caught it (the backend data dir is
+# already covered by the anchored `/data/`). Un-ignore so it's version-tracked.
+!svelte/src/routes/data/
+!svelte/src/routes/data/**
+db/
+db/*.db
+db/*.duckdb
+db/*.sqlite
+demo/*
+dist/
 docs/_build/
 docs/build/
-
-api/cache/*
+examples/*
+frontend/REVIEW.md
+frontend/coverage/*
 legacy
-
+logs/
+logs/*
 node_modules/*
-
+notebooks/*
+output/*
+profiling/
+projects/
+projects/*
 src/cache/*
 src/ghsci/api/cache/*
-projects/*
-frontend/coverage/*
+test_output/*
+venv
+venv/
+wheels/
+working/
+working/*
 
-.meta.json
-frontend/REVIEW.md
+# Las Palmas script runtime artifacts (kept locally for inspection,
+# not committed). Only summary.json + population_observations.csv land
+# in git as the script's audit trail.
+reports/las_palmas/_scratch/
+reports/las_palmas/_artifacts/
+reports/las_palmas/_indicator_scratch/
+# Large generated per-run artifacts (only summary.json + population_observations.csv
+# are tracked as the audit trail — see note above).
+reports/las_palmas/sample_point_metrics.csv
+reports/las_palmas/urban_study_region.geojson
+reports/*.log
 
-*.plan.md
-*.wal
+# Throwaway local debug scripts (e.g. ad-hoc Playwright repros).
+svelte/_repro.mjs
+
+# Per-indicator benchmark suite outputs
+reports/las_palmas/_db/
+reports/las_palmas/_run_log.txt
+reports/benchmarks/*.json
+reports/benchmarks/summary.md
+.benchmarks/
+
+# Per-indicator cProfile output
+reports/profiles/*.prof
+reports/profiles/*.md

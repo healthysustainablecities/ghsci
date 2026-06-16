@@ -1,0 +1,165 @@
+"""Tier 2 — the shared durable artifact cache (``loaders/_artifact_cache.py``).
+
+Covers the primitive every loader's caching now routes through: stable
+fingerprints, the build-once ``get_or_build`` hit/miss/force semantics, atomic
+promotion, multi-member artifacts, and the scratch fallback when a durable root
+is absent.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from ghsci.loaders import _artifact_cache as ac
+from ghsci.loaders.types import LoaderContext
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    DataSourceId,
+    IngestionRunId,
+    ProjectId,
+)
+
+
+@pytest.mark.unit
+def test_fingerprint_is_stable_and_order_insensitive_for_dicts() -> None:
+    a = ac.fingerprint("osm", {"x": 1, "y": 2})
+    b = ac.fingerprint("osm", {"y": 2, "x": 1})  # dict key order flipped
+    assert a == b
+    assert len(a) == 64
+    # A changed input changes the fingerprint.
+    assert ac.fingerprint("osm", {"x": 1, "y": 3}) != a
+    # Non-JSON types (Path, tuple) round-trip via default=str.
+    assert ac.fingerprint(Path("/a"), (1, 2)) == ac.fingerprint(Path("/a"), (1, 2))
+
+
+@pytest.mark.unit
+def test_get_or_build_miss_then_hit(tmp_path: Path) -> None:
+    landing = tmp_path / "ns" / "key"
+    calls: list[Path] = []
+
+    def _build(staging: Path) -> None:
+        calls.append(staging)
+        (staging / "a.txt").write_text("hello")
+
+    # MISS — build runs once and the member lands.
+    out1 = ac.get_or_build(landing, ["a.txt"], _build)
+    assert out1 == landing
+    assert (landing / "a.txt").read_text() == "hello"
+    assert len(calls) == 1
+
+    # HIT — build is NOT called again.
+    out2 = ac.get_or_build(landing, ["a.txt"], _build)
+    assert out2 == landing
+    assert len(calls) == 1
+
+
+@pytest.mark.unit
+def test_get_or_build_force_rebuilds(tmp_path: Path) -> None:
+    landing = tmp_path / "ns" / "key"
+    n = {"i": 0}
+
+    def _build(staging: Path) -> None:
+        n["i"] += 1
+        (staging / "a.txt").write_text(str(n["i"]))
+
+    ac.get_or_build(landing, ["a.txt"], _build)
+    assert (landing / "a.txt").read_text() == "1"
+    # force=True rebuilds even though the member exists.
+    ac.get_or_build(landing, ["a.txt"], _build, force=True)
+    assert n["i"] == 2
+    assert (landing / "a.txt").read_text() == "2"
+
+
+@pytest.mark.unit
+def test_get_or_build_multi_member_all_required(tmp_path: Path) -> None:
+    landing = tmp_path / "ns" / "key"
+    calls = {"n": 0}
+
+    def _build(staging: Path) -> None:
+        calls["n"] += 1
+        (staging / "nodes.parquet").write_text("n")
+        (staging / "edges.parquet").write_text("e")
+
+    ac.get_or_build(landing, ["nodes.parquet", "edges.parquet"], _build)
+    assert calls["n"] == 1
+    # Both members present → hit.
+    ac.get_or_build(landing, ["nodes.parquet", "edges.parquet"], _build)
+    assert calls["n"] == 1
+    # If one member is missing, it's a miss (rebuild).
+    (landing / "edges.parquet").unlink()
+    ac.get_or_build(landing, ["nodes.parquet", "edges.parquet"], _build)
+    assert calls["n"] == 2
+
+
+@pytest.mark.unit
+def test_get_or_build_failed_build_promotes_nothing(tmp_path: Path) -> None:
+    landing = tmp_path / "ns" / "key"
+
+    def _bad(staging: Path) -> None:
+        (staging / "partial.txt").write_text("x")
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        ac.get_or_build(landing, ["partial.txt"], _bad)
+    # No landing promoted, no staging left behind.
+    assert not landing.exists()
+    assert list((tmp_path / "ns").glob(".staging_*")) == []
+
+
+@pytest.mark.unit
+def test_get_or_build_missing_member_after_build_raises(tmp_path: Path) -> None:
+    landing = tmp_path / "ns" / "key"
+
+    def _build(staging: Path) -> None:
+        (staging / "other.txt").write_text("x")  # not the declared member
+
+    with pytest.raises(FileNotFoundError, match="expected member"):
+        ac.get_or_build(landing, ["a.txt"], _build)
+    assert not landing.exists()
+
+
+def _ctx(
+    tmp_path: Path, *, artifact_dir: Path | None, cache_dir: Path | None
+) -> LoaderContext:
+    role = tmp_path / "scratch" / "role"
+    return LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        raw_dir=role / "raw",
+        standardized_dir=role / "standardized",
+        work_dir=role / "work",
+        artifact_dir=artifact_dir,
+        cache_dir=cache_dir,
+        params={},
+        started_at=datetime.now(UTC),
+    )
+
+
+@pytest.mark.unit
+def test_durable_base_tier1_uses_cache_dir_else_scratch(tmp_path: Path) -> None:
+    cache = tmp_path / "cache"
+    ctx = _ctx(tmp_path, artifact_dir=None, cache_dir=cache)
+    assert ac.durable_base(ctx, "osm", tier=1) == cache / "osm"
+
+    # No cache_dir → Tier-1 falls back to the per-run scratch raw_dir.
+    ctx_no_cache = _ctx(tmp_path, artifact_dir=None, cache_dir=None)
+    assert ac.durable_base(ctx_no_cache, "osm", tier=1) == ctx_no_cache.raw_dir / "osm"
+
+
+@pytest.mark.unit
+def test_durable_base_tier2_uses_artifact_dir_else_scratch(tmp_path: Path) -> None:
+    artifacts = tmp_path / "artifacts"
+    ctx = _ctx(tmp_path, artifact_dir=artifacts, cache_dir=None)
+    assert ac.durable_base(ctx, "graph", tier=2) == artifacts / "graph"
+
+    ctx_no_art = _ctx(tmp_path, artifact_dir=None, cache_dir=None)
+    assert (
+        ac.durable_base(ctx_no_art, "graph", tier=2)
+        == ctx_no_art.standardized_dir / "graph"
+    )

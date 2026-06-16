@@ -1,0 +1,288 @@
+"""Client-supplied upload files: accepted formats + safe staging.
+
+The single authoritative home for the logic shared by the apply path
+(``orchestration.resolver``) and the API (``api.region_service``,
+``api.upload_profiles``): the vector-format allowlist, the single-file
+validation, and the TOCTOU-safe staging of an uploaded file into the API
+process's trust boundary.
+
+This is the domain layer — distinct from ``api/uploads.py`` (the HTTP route).
+It imports only ``ghsci.storage.errors`` + stdlib, so any layer can depend on
+it without an import cycle.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ghsci.storage.errors import UnresolvableConfigError
+
+# Production uploads mode accepts single-file vector datasets only (no
+# Shapefile/sidecar sets). The allowlist the upload gate and apply staging
+# both read, so accepted formats can never disagree.
+SINGLE_FILE_VECTOR_EXTENSIONS = frozenset({".fgb", ".geojson", ".gpkg", ".json"})
+
+
+def ensure_single_file_vector_upload(path: Any, *, field_label: str) -> None:
+    """Production uploads mode supports single-file vector datasets only."""
+    from pathlib import Path as _Path
+
+    suffix = _Path(path).suffix.lower()
+    if suffix not in SINGLE_FILE_VECTOR_EXTENSIONS:
+        allowed = ", ".join(sorted(SINGLE_FILE_VECTOR_EXTENSIONS))
+        raise UnresolvableConfigError(
+            f"{field_label} uses {suffix or 'no'} extension; production uploads "
+            f"mode accepts single-file vector formats only ({allowed}). Convert "
+            "Shapefile/sidecar datasets to GeoPackage before upload."
+        )
+
+
+def stage_source_file(
+    source_path: Any,
+    *,
+    uploads_dir: Any,
+    staging_dir: Any,
+    max_size_bytes: int | None,
+    field_label: str = "sources.population.params.source_path",
+) -> tuple[str, str]:
+    """Validate ``source_path`` AND stage a copy into the API-
+    controlled ``staging_dir``. Returns the staged copy's path so
+    every downstream read (loader fingerprint + fetch_raw) operates
+    on bytes that are already inside the API process's trust
+    boundary. This closes the validate-vs-read TOCTOU window
+    that pure path validation could not (Codex M6 reviews #11/12/13).
+
+    Steps:
+    1. ``os.open(O_RDONLY | O_NOFOLLOW)`` — refuses to open a
+       symlink at the leaf. If the original path was replaced with
+       a symlink between the request arriving and now, the open
+       fails cleanly.
+    2. ``fstat`` the open fd to enforce ``max_size_bytes`` against
+       the actual inode (not a separately-statted path that
+       could lie).
+    3. ``relative_to(uploads_dir)`` against the resolved-via-
+       ``/proc/self/fd``-style canonicalization (we use
+       ``os.path.realpath`` on a fresh ``/dev/fd/<fd>``
+       equivalent: ``os.readlink('/proc/self/fd/<fd>')`` on
+       Linux; on macOS ``F_GETPATH`` via fcntl. Cross-platform
+       fallback: resolve the original path AFTER opening but
+       trust the open's NOFOLLOW + fstat checks).
+    4. Stream-copy the open fd into a fresh file under
+       ``staging_dir``. Return that path.
+
+    Subsequent reads use the staged copy — an attacker mutating
+    ``uploads_dir`` after this returns can't redirect them. The
+    staged copy is left for the run's lifetime (cleanup is a
+    follow-up alongside scratch_dir TTL).
+
+    Returns ``(staged_path, content_sha256)``. The content hash is
+    computed in-stream during the copy so the API handler can
+    fold it into the apply identity (Codex M6 review #14: same
+    path + different file bytes used to collide on the
+    pre-staging config_hash)."""
+    import hashlib
+    import os
+    import tempfile
+    from pathlib import Path as _Path
+
+    root = _Path(uploads_dir).resolve(strict=False)
+    candidate = _Path(source_path)
+
+    # Compute the relative path of ``candidate`` under ``root`` WITHOUT
+    # resolving the candidate's leaf — otherwise a leaf symlink would
+    # be silently followed and we'd walk the symlink TARGET's name
+    # instead of the original. Try lexical first; if that fails (e.g.
+    # macOS ``/var`` vs ``/private/var`` aliasing), fall back to a
+    # parent-only resolve so we keep the leaf name as-typed.
+    try:
+        relative = candidate.relative_to(root)
+    except ValueError:
+        try:
+            parent_canonical = candidate.parent.resolve(strict=False)
+            relative = (parent_canonical / candidate.name).relative_to(root)
+        except ValueError as exc:
+            raise UnresolvableConfigError(
+                f"{field_label} resolves outside "
+                f"the configured uploads directory ({root!s})."
+            ) from exc
+
+    parts = relative.parts
+    if not parts:
+        raise UnresolvableConfigError(
+            f"{field_label} resolves to the "
+            "uploads directory itself; expected a file under it."
+        )
+
+    # Codex M6 review #26: ``Path.relative_to`` is purely lexical;
+    # ``/uploads/../outside.csv`` resolves to relative parts
+    # ``('..', 'outside.csv')`` and the openat walk below would then
+    # open ``..`` with ``dir_fd=uploads_fd``, escaping the sandbox.
+    # Refuse any traversal component outright. The candidate must
+    # name a file *inside* uploads_dir directly; clients that need
+    # legitimate `..` semantics should normalize before sending.
+    for part in parts:
+        if part in ("..", "."):
+            raise UnresolvableConfigError(
+                f"{field_label} "
+                f"{source_path!r} contains a {part!r} traversal "
+                "component; the uploads sandbox refuses traversal."
+            )
+
+    # Pre-walk lstat: refuse if any component on the candidate's
+    # path is a symlink. ``is_symlink`` uses lstat (does not
+    # follow), so this catches inside-symlinks (link → another
+    # in-sandbox file) that the openat NOFOLLOW walk below also
+    # catches but with a less actionable error. Operators who
+    # need linked-in uploads should resolve them at upload time.
+    walk_path = root
+    for part in parts:
+        walk_path = walk_path / part
+        try:
+            if walk_path.is_symlink():
+                raise UnresolvableConfigError(
+                    f"{field_label} "
+                    f"{source_path!r} traverses a symlink at "
+                    f"{walk_path!s}; the uploads sandbox refuses "
+                    "symlinks anywhere on the path to close the "
+                    "validate-vs-read TOCTOU window."
+                )
+        except OSError as exc:
+            raise UnresolvableConfigError(
+                f"could not stat {walk_path!s}: {exc}"
+            ) from exc
+
+    # Walk the path one component at a time using ``dir_fd``-relative
+    # opens, each with ``O_NOFOLLOW``. This makes EVERY component
+    # symlink-safe — even a parent-dir swap between validation and
+    # open can't redirect the read, because we navigate through
+    # already-opened directory file descriptors rather than
+    # re-walking the path string. Codex M6 review #17 caught the
+    # parent-swap TOCTOU that the prior leaf-only NOFOLLOW left
+    # exposed.
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    try:
+        # NOFOLLOW the root too — it is the last link in the walk that would
+        # otherwise be unguarded. ``root`` is already ``resolve()``-canonicalised,
+        # so a legitimately symlinked ``uploads_dir`` is unaffected; NOFOLLOW only
+        # rejects a post-resolve swap of the root to a symlink (the TOCTOU the
+        # per-component NOFOLLOW closes for every child). O_DIRECTORY already
+        # enforces that the root is a directory.
+        cur_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | nofollow)
+    except OSError as exc:
+        raise UnresolvableConfigError(
+            f"could not open uploads_dir {root!s}: {exc}"
+        ) from exc
+
+    src_fd: int | None = None
+    try:
+        for idx, part in enumerate(parts):
+            is_leaf = idx == len(parts) - 1
+            flags = os.O_RDONLY | nofollow
+            if not is_leaf:
+                flags |= os.O_DIRECTORY
+            try:
+                next_fd = os.open(part, flags, dir_fd=cur_fd)
+            except FileNotFoundError as exc:
+                raise UnresolvableConfigError(
+                    f"{field_label} {source_path!r} does not exist"
+                ) from exc
+            except OSError as exc:
+                if exc.errno in (40, 62):
+                    raise UnresolvableConfigError(
+                        f"{field_label} "
+                        f"{source_path!r} traverses a symlink at "
+                        f"{part!r}; the uploads sandbox refuses "
+                        "symlinks anywhere on the path to close the "
+                        "validate-vs-read TOCTOU window."
+                    ) from exc
+                raise UnresolvableConfigError(
+                    f"could not open path component {part!r} under {root!s}: {exc}"
+                ) from exc
+            os.close(cur_fd)
+            cur_fd = next_fd
+        # ``cur_fd`` now points at the leaf file via the
+        # symlink-free chain.
+        src_fd = cur_fd
+        cur_fd = -1
+    finally:
+        if cur_fd >= 0:
+            try:
+                os.close(cur_fd)
+            except OSError:
+                pass
+
+    if src_fd is None:
+        # Defensive — control flow above always assigns or raises.
+        raise UnresolvableConfigError(
+            f"could not open {source_path!r}: walk completed without leaf fd"
+        )
+
+    import stat as _stat
+
+    try:
+        stat_result = os.fstat(src_fd)
+        # Codex M6 review #23: refuse non-regular files BEFORE creating
+        # the staged tempfile. A directory under uploads_dir would
+        # otherwise pass fstat sizing, get a NamedTemporaryFile created
+        # for it, and only fail on the read loop — surfacing as a
+        # generic 500 AND leaving the empty staged file behind. Same
+        # surface for FIFOs/sockets/devices: not legitimate sources.
+        if not _stat.S_ISREG(stat_result.st_mode):
+            raise UnresolvableConfigError(
+                f"{field_label} is not a regular "
+                f"file (mode {oct(stat_result.st_mode)}); the uploads "
+                f"sandbox accepts regular files only."
+            )
+        if max_size_bytes is not None and stat_result.st_size > max_size_bytes:
+            raise UnresolvableConfigError(
+                f"{field_label} is "
+                f"{stat_result.st_size:_} bytes; max permitted is "
+                f"{max_size_bytes:_}."
+            )
+
+        staging_root = _Path(staging_dir)
+        staging_root.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256()
+        # Track the staged path so we can unlink it on read errors —
+        # Codex M6 review #23 caught a leak path where a copy/read
+        # exception after NamedTemporaryFile(delete=False) left the
+        # empty/partial staged file behind.
+        staged_path: _Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=staging_root,
+                prefix="staged_",
+                suffix=candidate.suffix or "",
+                delete=False,
+            ) as out:
+                staged_path = _Path(out.name)
+                with os.fdopen(src_fd, "rb", closefd=False) as fp:
+                    while True:
+                        buf = fp.read(64 * 1024)
+                        if not buf:
+                            break
+                        digest.update(buf)
+                        out.write(buf)
+        except Exception:
+            if staged_path is not None:
+                try:
+                    staged_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
+    finally:
+        try:
+            os.close(src_fd)
+        except OSError:
+            pass
+
+    assert staged_path is not None  # noqa: S101  control flow above always sets
+
+    return str(staged_path), digest.hexdigest()
+
+
+__all__ = [
+    "SINGLE_FILE_VECTOR_EXTENSIONS",
+    "ensure_single_file_vector_upload",
+    "stage_source_file",
+]

@@ -1,0 +1,54 @@
+"""Small helpers shared across the DuckDB repository adapters.
+
+Consolidates two things every adapter previously hand-copied:
+
+* ``aware`` — re-attach UTC to a naive ``datetime`` returned by DuckDB
+  (was an identical ``_aware`` in 8 adapter modules).
+* ``validate_feature_ids_exist`` — the in-transaction application-layer FK
+  check against ``curated.feature`` (was duplicated in the observation,
+  indicator_result and feature_relationship adapters). The shared error
+  message lives in :mod:`ghsci.storage._fk` so both backends agree.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC
+from typing import Any
+
+import duckdb
+
+from ghsci.storage._fk import unknown_feature_ids_error
+
+
+def aware(dt: Any) -> Any:
+    """Attach UTC tz to a DuckDB-returned naive datetime."""
+    if dt is None or dt.tzinfo is not None:
+        return dt
+    return dt.replace(tzinfo=UTC)
+
+
+def validate_feature_ids_exist(
+    con: duckdb.DuckDBPyConnection,
+    ids: set[str],
+    *,
+    entity: str,
+) -> None:
+    """Raise ``NotFoundError`` if any id in ``ids`` is absent from
+    ``curated.feature``.
+
+    ``ids`` is the set of distinct feature_id strings to check; an empty set
+    is a no-op. Runs a single ``SELECT ... WHERE id IN (...)`` so the cost is
+    O(unique features) regardless of batch size. Call inside the same
+    ``atomic()`` block as the write it guards.
+    """
+    if not ids:
+        return
+    placeholders = ",".join(["?"] * len(ids))
+    found_rows = con.execute(
+        f"SELECT id FROM curated.feature WHERE id IN ({placeholders})",
+        list(ids),
+    ).fetchall()
+    found = {str(r[0]) for r in found_rows}
+    missing = ids - found
+    if missing:
+        raise unknown_feature_ids_error(entity, missing)

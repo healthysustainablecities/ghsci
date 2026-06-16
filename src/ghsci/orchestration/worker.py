@@ -1,0 +1,321 @@
+"""Apply worker subprocess entrypoint: ``python -m ghsci.orchestration.worker``.
+
+Reads a :class:`~ghsci.orchestration.worker_ipc.WorkerJob` (JSON) from **stdin**,
+runs the apply pipeline against the project DB it owns exclusively, and reports
+run/task progress as ``worker_ipc`` events on **fd 3** (a dedicated pipe — NOT
+stdout, which the native GDAL/pyrosm/rasterio stack writes to freely).
+
+Process isolation is the whole point: the apply's heavy native stack runs here,
+so a crash (even a SIGSEGV) only fails this run — the API process is untouched.
+Exit code 0 means a clean run (success OR a reported failed/cancelled run, whose
+terminal status went out via fd 3 ``run_complete``). A nonzero exit / crash
+*without* a terminal ``run_complete`` tells the API the worker died and the run
+must be marked failed.
+
+SIGTERM → cooperative cancel: the handler flips the ``WorkerEventBus`` flag the
+orchestrator polls between tasks (``POST /runs/{id}/cancel`` sends it).
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import sys
+import threading
+from datetime import UTC, datetime
+from pathlib import Path
+from types import FrameType
+from typing import Any
+
+# Exit code when the worker self-terminates after being orphaned (the API parent
+# died). Distinct from 0 (clean run) and 1 (crash) so the worker log is unambiguous.
+_EXIT_ORPHANED = 3
+
+# The spawner (worker_runner.spawn_worker) passes the READ end of a liveness pipe
+# whose WRITE end the API holds open for this worker's lifetime; its fd number
+# arrives via this env var.
+_LIVENESS_FD_ENV = "GHSCI_PARENT_LIVENESS_FD"
+
+
+def _watch_liveness_and_exit(liveness_fd: int) -> None:
+    """Self-terminate the instant this worker is orphaned by the API.
+
+    The apply worker holds the per-project DuckDB **write lock** — a POSIX ``fcntl``
+    lock the kernel releases the moment the holding process dies — for the whole
+    run. It is a subprocess of the API, and POSIX does NOT kill a child when its
+    parent dies, so if the API exits in a way that skips the lifespan cleanup
+    (``kill -9``, a ``uvicorn --reload`` hard restart of the server child, a crash),
+    this process would be reparented to init and keep the lock, blocking the next
+    start (``IO Error: Could not set lock ... Conflicting lock is held ... by PID``).
+
+    The guard is a **pipe-EOF watchdog** — the canonical, race-free way to couple a
+    child's death to its parent's (recommended by the CPython maintainers for this
+    exact problem, cpython#111873). The API holds the WRITE end of this pipe; we
+    block reading the READ end. The parent dying for ANY reason closes its write end
+    → ``os.read`` returns EOF instantly (no polling, no PID-reuse race) → we exit
+    hard. ``os._exit`` (not ``sys.exit``) skips atexit/finally that could block on
+    the now-broken IPC pipe; the OS releases the DuckDB lock on exit and the API's
+    startup reconcile marks the orphaned run failed.
+    """
+    try:
+        # The parent never writes — it holds the fd open purely as a liveness token.
+        # A returned byte (reserved for a future explicit "stop") is a no-op; EOF
+        # (b"") means the write end — and thus the parent — is gone.
+        while os.read(liveness_fd, 1):
+            pass
+    except OSError:
+        pass  # pipe broken ⇒ parent gone, treated like EOF
+    os._exit(_EXIT_ORPHANED)
+
+
+def _install_parent_death_watch() -> None:
+    """Start the orphan self-terminate watchdog as a daemon thread, reading the
+    liveness pipe the spawner passed via ``GHSCI_PARENT_LIVENESS_FD``. A no-op when
+    that env var is absent (direct invocation / tests not spawned through the API)."""
+    fd_str = os.environ.get(_LIVENESS_FD_ENV)
+    if fd_str is None:
+        return
+    threading.Thread(
+        target=_watch_liveness_and_exit,
+        args=(int(fd_str),),
+        name="parent-death-watch",
+        daemon=True,
+    ).start()
+
+
+def _build_lineage(deployment: Any) -> Any:
+    """File lineage emitter from the deployment, falling back to a no-op.
+
+    Lineage is best-effort observability — a misconfig must not stop the apply.
+    """
+    from ghsci.orchestration.lineage import FileLineageEmitter, NullLineageEmitter
+
+    try:
+        if deployment.lineage.transport == "file" and deployment.lineage.file_path:
+            return FileLineageEmitter(deployment.lineage.file_path)
+    except Exception:  # noqa: BLE001 - never block the apply on lineage setup
+        pass
+    return NullLineageEmitter()
+
+
+def _resolve_worker_apply_args(
+    deployment: Any, config: Any, project_backend: Any, job: Any
+) -> Any:
+    """Resolve the loader chain + params for the worker, mirroring the in-process
+    apply path (``projects.py``).
+
+    Population Mode-B fetch (WorldPop/GHSL presets) needs ``fetch_cache_dir``,
+    which the resolver injects only when ``population_cache_dir`` is passed. The
+    worker derives it from its own ``deployment`` (a plain ``cache.dir`` subdir —
+    no job-schema change), keeping it single-sourced with ``CacheSettings.dir_for``.
+    Extracted so the wiring is unit-testable without the full stdin/subprocess
+    harness (cf. ``_build_lineage``).
+    """
+    from ghsci.orchestration.resolver import (
+        StaticApplyConfigResult,
+        resolve_apply_args,
+    )
+
+    # Re-run resolution from the IPC job's pre-staged canonical params (the API
+    # staged the source files in its Phase-1). Reassemble the WHOLE
+    # StaticApplyConfigResult so resolution never re-stages anything (an apply
+    # job always carries the mandatory pop + osm canonical params).
+    assert job.canonical_pop_params is not None
+    assert job.canonical_osm_params is not None
+    static_config = StaticApplyConfigResult(
+        canonical_pop_params=job.canonical_pop_params,
+        canonical_osm_params=job.canonical_osm_params,
+        canonical_region_params=job.canonical_region_params,
+        canonical_gtfs_params=job.canonical_gtfs_params or [],
+    )
+    return resolve_apply_args(
+        config,
+        project_backend,
+        static_config=static_config,
+        population_cache_dir=deployment.cache.dir_for("population"),
+        gtfs_cache_dir=deployment.cache.dir_for("gtfs"),
+    )
+
+
+def _resolve_run_phases(
+    deployment: Any, config: Any, project_backend: Any, job: Any
+) -> dict[str, Any]:
+    """Orchestrator phase arguments for this job's ``run_kind``.
+
+    ``apply`` = the ingest loader chain, no indicators (resolved via
+    ``resolve_apply_args``); ``indicator_only`` = the schedulable indicator
+    set against prior ingested state, no loaders (resolved via
+    ``resolve_indicator_run_args``). Extracted so the branch is
+    unit-testable without the stdin/subprocess harness (cf.
+    ``_resolve_worker_apply_args``)."""
+    if job.run_kind == "indicator_only":
+        from ghsci.orchestration.resolver import resolve_indicator_run_args
+
+        ind_args = resolve_indicator_run_args(config, project_backend)
+        return {
+            "loader_classes": [],
+            "indicator_slugs": ind_args.indicator_slugs,
+            "sources": {},
+            "params_by_role": {},
+            "params_by_slug": ind_args.params_by_slug,
+            "network_mode": ind_args.network_mode,
+        }
+    args = _resolve_worker_apply_args(deployment, config, project_backend, job)
+    return {
+        "loader_classes": args.loader_classes,
+        "indicator_slugs": [],
+        "sources": args.sources,
+        "params_by_role": args.params_by_role,
+        "params_by_slug": {},
+        "network_mode": args.network_mode,
+    }
+
+
+def main() -> int:
+    # Die with the API. A subprocess child outlives a parent killed without running
+    # our lifespan cleanup (kill -9, a --reload restart, a crash), keeping the
+    # project-DB write lock. Watch the parent-liveness pipe and exit on EOF the
+    # moment we're orphaned. Installed first, before reading stdin, so even a hang
+    # here can't strand the lock.
+    _install_parent_death_watch()
+
+    import traceback
+
+    from ghsci.orchestration.worker_ipc import (
+        LogEvent,
+        RunComplete,
+        WorkerJob,
+        emit,
+    )
+
+    job = WorkerJob.model_validate_json(sys.stdin.read())
+
+    # The protocol channel is a dedicated inherited pipe whose fd number the
+    # parent passes via env (default 3) — kept off stdout/stderr so the native
+    # stack's noise can't corrupt the JSON stream. Line-buffered.
+    ipc_fd = int(os.environ.get("GHSCI_WORKER_IPC_FD", "3"))
+    fd3 = os.fdopen(ipc_fd, "w", buffering=1)
+
+    def _emit(event: Any) -> None:
+        emit(fd3, event)
+
+    _emit(
+        LogEvent(
+            message=f"{job.run_kind} worker started for run {job.run_id}",
+            pid=os.getpid(),
+        )
+    )
+
+    from ghsci.orchestration.worker_adapters import (
+        WorkerEventBus,
+        WorkerGlobalBackend,
+        stream_emitter,
+    )
+
+    bus = WorkerEventBus()
+
+    def _on_term(signum: int, frame: FrameType | None) -> None:
+        bus.request_cancel(job.run_id)
+
+    signal.signal(signal.SIGTERM, _on_term)
+
+    # Everything from config-load through dispatch runs under a final crash guard:
+    # if a catchable error escapes (e.g. a DuckDB FATAL surfacing as a Python
+    # _duckdb.FatalException rather than SIGABRT), emit a terminal run_complete
+    # (failed) so the run reaches a terminal state instead of the parent reporting
+    # "exited without a terminal run state". A true SIGABRT can't be caught here —
+    # PYTHONFAULTHANDLER (set by the parent) dumps the native stack to this log,
+    # and the parent's reaper still marks the run failed on the abnormal exit.
+    try:
+        from ghsci.settings import DeploymentConfig, ProjectConfig
+
+        deployment = DeploymentConfig.model_validate_json(job.deployment_json)
+        config = ProjectConfig.model_validate_json(job.config_json)
+
+        from ghsci.storage.duckdb.worker_storage import (
+            open_project_backend_standalone,
+        )
+
+        project_backend = open_project_backend_standalone(deployment, job.project_id)
+
+        from ghsci.indicators import indicator_registry
+
+        project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+
+        # Apply jobs run the ingest loader chain (no indicators); indicator_only
+        # jobs run the schedulable-indicator set against prior ingested state
+        # (no loaders). Same Orchestrator either way — one phase is just empty.
+        phases = _resolve_run_phases(deployment, config, project_backend, job)
+
+        from ghsci.storage.interfaces.run import RunRow
+
+        # The orchestrator's prepare()/dispatch() only read ``.id`` off this row;
+        # the API already persisted the canonical run row.
+        run_row = RunRow(
+            id=job.run_id,
+            project_id=job.project_id,
+            config_snapshot_id=job.config_snapshot_id,
+            kind=job.run_kind,
+            status="pending",
+            created_by=job.created_by,
+            code_version=job.code_version,
+            trace_context=job.trace_context,
+            created_at=datetime.now(UTC),
+        )
+        global_backend = WorkerGlobalBackend(run_row=run_row, emit=stream_emitter(fd3))
+
+        from ghsci.orchestration import Orchestrator
+
+        orch = Orchestrator(
+            global_backend=global_backend,
+            project_backend=project_backend,
+            project_id=job.project_id,
+            config_snapshot_id=job.config_snapshot_id,
+            scratch_dir=Path(job.scratch_dir),
+            artifact_dir=Path(job.artifact_dir) if job.artifact_dir else None,
+            cache_dir=Path(job.cache_dir) if job.cache_dir else None,
+            code_version=job.code_version,
+            loader_classes=phases["loader_classes"],
+            indicator_slugs=phases["indicator_slugs"],
+            sources=phases["sources"],
+            params_by_role=phases["params_by_role"],
+            params_by_slug=phases["params_by_slug"],
+            network_mode=phases["network_mode"],
+            force_refresh=job.run_kind == "apply" and job.force_refresh,
+            created_by=job.created_by,
+            trace_context=job.trace_context,
+            # WorkerEventBus is a duck-typed stand-in (publish no-op; is_cancelled
+            # reads the SIGTERM flag) — see worker_adapters.
+            event_bus=bus,  # type: ignore[arg-type]
+            lineage_emitter=_build_lineage(deployment),
+            cleanup_paths_on_terminal=[Path(p) for p in job.staged_paths],
+        )
+        # prepare() emits tasks_planned + run_running; dispatch() emits per-task +
+        # run_complete. The orchestrator never raises out of dispatch() (it marks
+        # the run failed best-effort and returns), so a clean exit 0 means a
+        # terminal status WAS reported.
+        orch.prepare(run_row=run_row)
+        orch.dispatch()
+    except Exception as exc:  # noqa: BLE001 - final worker crash guard
+        error = f"worker crashed: {type(exc).__name__}: {exc}"
+        traceback.print_exc()
+        try:
+            _emit(LogEvent(level="error", message=error, pid=os.getpid()))
+            _emit(
+                RunComplete(
+                    run_id=job.run_id,
+                    status="failed",
+                    completed_at=datetime.now(UTC),
+                    error=error,
+                )
+            )
+        except Exception:  # noqa: BLE001 - parent still has the EOF fallback
+            pass
+        fd3.flush()
+        return 1
+    fd3.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

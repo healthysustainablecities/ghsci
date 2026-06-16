@@ -1,0 +1,1016 @@
+{
+  "$defs": {
+    "CRSReference": {
+      "additionalProperties": false,
+      "description": "Reference into the app catalog's CRS lookup.",
+      "properties": {
+        "id": {
+          "description": "Authority code, e.g. 'EPSG:5635'.",
+          "title": "Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "CRSReference",
+      "type": "object"
+    },
+    "CountryReference": {
+      "additionalProperties": false,
+      "description": "ISO 3166-1 alpha-2 reference into the app catalog's country lookup.",
+      "properties": {
+        "code": {
+          "maxLength": 2,
+          "minLength": 2,
+          "title": "Code",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "title": "CountryReference",
+      "type": "object"
+    },
+    "DatasetMetadata": {
+      "additionalProperties": false,
+      "description": "Citation, attribution, coverage, and provenance for a dataset.\n\nIndividual fields are optional, but resolution-time validation\n(see ``ghsci.settings.sources.SourceSelection``) requires that, after\nmerging preset defaults with user overrides, ``title``,\n``attribution``, ``license``, and ``citations`` are all populated for\ncustom uploads.",
+      "properties": {
+        "attribution": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Attribution"
+        },
+        "citations": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Citations",
+          "type": "array"
+        },
+        "coverage_spatial": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Coverage Spatial"
+        },
+        "coverage_temporal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DateRange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "license": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "License"
+        },
+        "methodology_url": {
+          "anyOf": [
+            {
+              "format": "uri",
+              "maxLength": 2083,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Methodology Url"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        },
+        "retrieved_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Retrieved At"
+        },
+        "short_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Short Name"
+        },
+        "source_url": {
+          "anyOf": [
+            {
+              "format": "uri",
+              "maxLength": 2083,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Url"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "update_frequency": {
+          "anyOf": [
+            {
+              "enum": [
+                "continuous",
+                "daily",
+                "weekly",
+                "monthly",
+                "annual",
+                "irregular",
+                "static"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Update Frequency"
+        },
+        "upstream_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Upstream Version"
+        }
+      },
+      "title": "DatasetMetadata",
+      "type": "object"
+    },
+    "DateRange": {
+      "additionalProperties": false,
+      "description": "Closed date range; ``to`` may equal ``from`` for single-day data.",
+      "properties": {
+        "from": {
+          "format": "date",
+          "title": "From",
+          "type": "string"
+        },
+        "to": {
+          "format": "date",
+          "title": "To",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "title": "DateRange",
+      "type": "object"
+    },
+    "IndicatorSettings": {
+      "additionalProperties": false,
+      "description": "Per-indicator method/parameter configuration.",
+      "properties": {
+        "disabled": {
+          "description": "Indicator slugs to NOT compute (variant selection). Use to choose between\na modern indicator and its ``__legacy`` counterpart \u2014 e.g. disable\n``sp_access_fresh_food_market_score`` to keep only the binary\n``sp_access_fresh_food_market_score__legacy``. A disabled slug (and anything\nthat depends only on it) is dropped from the schedulable set.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Disabled",
+          "type": "array"
+        },
+        "overrides": {
+          "additionalProperties": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "description": "Per-indicator parameter overrides, keyed by indicator slug:\n``{slug: {param: value}}``. Each value overrides that indicator's parameter\ndefaults; unspecified params keep their (modern) defaults. Validated against\nthe indicator's parameter schema at apply (an unknown slug, unknown param, or\nbad value fails there). Example \u2014 match legacy for a distance producer:\n``{\"sp_distance_fresh_food_market_m\": {\"accessibility_distance_m\": 500,\n\"sample_point_snap\": \"two_node_interpolation\"}}``. See the indicator catalog\n(``GET /catalog/indicators``) for each slug's schema + options.",
+          "title": "Overrides",
+          "type": "object"
+        }
+      },
+      "title": "IndicatorSettings",
+      "type": "object"
+    },
+    "PoiConfig": {
+      "additionalProperties": false,
+      "description": "Per-project redefinition of which OSM features count as destinations,\nwithout editing packaged taxonomies or code. Overlay files are\nfingerprinted, so a re-apply re-derives POIs whenever they change.",
+      "properties": {
+        "id_presets_dir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Directory of vendored ``openstreetmap/id-tagging-schema`` presets for\n``select_preset`` rules. ``None`` if no preset rules are used.",
+          "title": "Id Presets Dir"
+        },
+        "layer2_overlay_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML overlay that adds/replaces destination categories\n(id-keyed merge over the base, via the ``MatchExpression`` rule grammar).\n``None`` applies no overlay.",
+          "title": "Layer2 Overlay Path"
+        },
+        "who_destinations_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file replacing the packaged WHO base destination\ntaxonomy outright. ``None`` uses the packaged base.",
+          "title": "Who Destinations Path"
+        }
+      },
+      "title": "PoiConfig",
+      "type": "object"
+    },
+    "ProjectDocumentation": {
+      "additionalProperties": false,
+      "properties": {
+        "authors": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Authors",
+          "type": "array"
+        },
+        "contact_email": {
+          "anyOf": [
+            {
+              "format": "email",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Contact Email"
+        },
+        "contact_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Contact Name"
+        },
+        "contact_position": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Contact Position"
+        },
+        "project_url": {
+          "anyOf": [
+            {
+              "format": "uri",
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Url"
+        }
+      },
+      "title": "ProjectDocumentation",
+      "type": "object"
+    },
+    "ProjectSources": {
+      "additionalProperties": false,
+      "properties": {
+        "custom_data": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SourceSelection"
+          },
+          "title": "Custom Data",
+          "type": "array"
+        },
+        "gtfs": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SourceSelection"
+          },
+          "title": "Gtfs",
+          "type": "array"
+        },
+        "osm": {
+          "$ref": "#/$defs/SourceSelection",
+          "description": "Mandatory. OSM powers the network \u2192 POI / open-space \u2192 accessibility chain\n(44 of 45 indicators need it), so a project cannot be applied without it. There\nis no population-only mode. Required exactly like ``population``; enforced\nstructurally at ``ProjectConfig`` construction (apply-time validation)."
+        },
+        "population": {
+          "$ref": "#/$defs/SourceSelection"
+        }
+      },
+      "required": [
+        "population",
+        "osm"
+      ],
+      "title": "ProjectSources",
+      "type": "object"
+    },
+    "RegionFromBounds": {
+      "additionalProperties": false,
+      "properties": {
+        "bbox": {
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Bbox",
+          "type": "array"
+        },
+        "buffer_m": {
+          "default": 1600.0,
+          "description": "Edge-effect-mitigation buffer for **data acquisition**, in metres\n(default ``1600`` \u2014 the legacy GHSCI ``study_buffer``; ``0`` disables). When\n``> 0``, network / POIs / open-space / sample-points are acquired against the\nregion buffered by this distance so boundary-adjacent data isn't truncated,\nwhile the population grid, indicators, area and reporting stay on the\nunbuffered analysis region. Common to every region ``kind``.",
+          "minimum": 0.0,
+          "title": "Buffer M",
+          "type": "number"
+        },
+        "kind": {
+          "const": "bounds",
+          "default": "bounds",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bbox"
+      ],
+      "title": "RegionFromBounds",
+      "type": "object"
+    },
+    "RegionFromFile": {
+      "additionalProperties": false,
+      "properties": {
+        "buffer_m": {
+          "default": 1600.0,
+          "description": "Edge-effect-mitigation buffer for **data acquisition**, in metres\n(default ``1600`` \u2014 the legacy GHSCI ``study_buffer``; ``0`` disables). When\n``> 0``, network / POIs / open-space / sample-points are acquired against the\nregion buffered by this distance so boundary-adjacent data isn't truncated,\nwhile the population grid, indicators, area and reporting stay on the\nunbuffered analysis region. Common to every region ``kind``.",
+          "minimum": 0.0,
+          "title": "Buffer M",
+          "type": "number"
+        },
+        "kind": {
+          "const": "file",
+          "default": "file",
+          "title": "Kind",
+          "type": "string"
+        },
+        "layer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Layer"
+        },
+        "original_filename": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Provenance/UI only: the human filename the user uploaded (``path`` is an\nopaque server path). Recorded in the snapshot so lineage shows which file\nbacks the region, and re-shown by the web editor after a tab switch. The\nresolver excludes it from the RegionLoader file spec \u2014 it never influences\ngeometry resolution.",
+          "title": "Original Filename"
+        },
+        "path": {
+          "format": "path",
+          "title": "Path",
+          "type": "string"
+        },
+        "size_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Provenance/UI only: the uploaded file's size in bytes. Same exclusion\nas ``original_filename`` \u2014 display/lineage, not a loader input.",
+          "title": "Size Bytes"
+        },
+        "source_crs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "CRS used only when the file carries no embedded CRS metadata. Embedded\nfile metadata wins; the project-level default_source_crs fills this when\nomitted.",
+          "title": "Source Crs"
+        },
+        "where": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Where"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "RegionFromFile",
+      "type": "object"
+    },
+    "RegionFromGeoJSON": {
+      "additionalProperties": false,
+      "properties": {
+        "buffer_m": {
+          "default": 1600.0,
+          "description": "Edge-effect-mitigation buffer for **data acquisition**, in metres\n(default ``1600`` \u2014 the legacy GHSCI ``study_buffer``; ``0`` disables). When\n``> 0``, network / POIs / open-space / sample-points are acquired against the\nregion buffered by this distance so boundary-adjacent data isn't truncated,\nwhile the population grid, indicators, area and reporting stay on the\nunbuffered analysis region. Common to every region ``kind``.",
+          "minimum": 0.0,
+          "title": "Buffer M",
+          "type": "number"
+        },
+        "geojson": {
+          "additionalProperties": true,
+          "title": "Geojson",
+          "type": "object"
+        },
+        "kind": {
+          "const": "geojson",
+          "default": "geojson",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "geojson"
+      ],
+      "title": "RegionFromGeoJSON",
+      "type": "object"
+    },
+    "RegionFromPlace": {
+      "additionalProperties": false,
+      "properties": {
+        "buffer_m": {
+          "default": 1600.0,
+          "description": "Edge-effect-mitigation buffer for **data acquisition**, in metres\n(default ``1600`` \u2014 the legacy GHSCI ``study_buffer``; ``0`` disables). When\n``> 0``, network / POIs / open-space / sample-points are acquired against the\nregion buffered by this distance so boundary-adjacent data isn't truncated,\nwhile the population grid, indicators, area and reporting stay on the\nunbuffered analysis region. Common to every region ``kind``.",
+          "minimum": 0.0,
+          "title": "Buffer M",
+          "type": "number"
+        },
+        "country_code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Country Code"
+        },
+        "kind": {
+          "const": "place",
+          "default": "place",
+          "title": "Kind",
+          "type": "string"
+        },
+        "osm_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Osm Id"
+        },
+        "osm_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "node",
+                "way",
+                "relation"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Osm Type"
+        },
+        "query": {
+          "title": "Query",
+          "type": "string"
+        },
+        "which_result": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Which Result"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "title": "RegionFromPlace",
+      "type": "object"
+    },
+    "RegionFromWKT": {
+      "additionalProperties": false,
+      "properties": {
+        "buffer_m": {
+          "default": 1600.0,
+          "description": "Edge-effect-mitigation buffer for **data acquisition**, in metres\n(default ``1600`` \u2014 the legacy GHSCI ``study_buffer``; ``0`` disables). When\n``> 0``, network / POIs / open-space / sample-points are acquired against the\nregion buffered by this distance so boundary-adjacent data isn't truncated,\nwhile the population grid, indicators, area and reporting stay on the\nunbuffered analysis region. Common to every region ``kind``.",
+          "minimum": 0.0,
+          "title": "Buffer M",
+          "type": "number"
+        },
+        "crs": {
+          "default": "EPSG:4326",
+          "title": "Crs",
+          "type": "string"
+        },
+        "kind": {
+          "const": "wkt",
+          "default": "wkt",
+          "title": "Kind",
+          "type": "string"
+        },
+        "wkt": {
+          "title": "Wkt",
+          "type": "string"
+        }
+      },
+      "required": [
+        "wkt"
+      ],
+      "title": "RegionFromWKT",
+      "type": "object"
+    },
+    "SamplePointsConfig": {
+      "additionalProperties": false,
+      "description": "Origin sampling along the street network (Layer-B intent).\n\nOnly applies under ``street_network.origin_model=\"street_sample_points\"``;\nthe ``grid`` origin model places one origin per grid-cell centroid and\nignores these knobs.",
+      "properties": {
+        "clip_to_grid_cells": {
+          "default": false,
+          "description": "When ``True``, drop sample points that fall outside every grid cell.\nRequired for legacy parity when paired with ``region.buffer_m``: the\nbuffered network extends outside the urban polygon, and unclipped suburban\nsample points corrupt within-city z-scores.",
+          "title": "Clip To Grid Cells",
+          "type": "boolean"
+        },
+        "dedup_coincident": {
+          "default": false,
+          "description": "When ``True``, drop geometrically-coincident sample points (the duplicate\npoints emitted where several edges share a start node). Legacy GHSCI v0\nparity (``_07``'s ``DELETE \u2026 st_equals``); opt-in so the modern default\nkeeps every interpolated point.",
+          "title": "Dedup Coincident",
+          "type": "boolean"
+        },
+        "interval_m": {
+          "default": 30.0,
+          "description": "Spacing between consecutive sample points along each network edge, in\nmetres. Default 30 m matches GHSCI v0 + Higgs et al. 2019; values `<10`\nstart producing coincident points within OSMnx's edge-resolution noise\nfloor.",
+          "exclusiveMinimum": 0,
+          "title": "Interval M",
+          "type": "number"
+        }
+      },
+      "title": "SamplePointsConfig",
+      "type": "object"
+    },
+    "SourceSelection": {
+      "additionalProperties": false,
+      "properties": {
+        "loader": {
+          "title": "Loader",
+          "type": "string"
+        },
+        "metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DatasetMetadata"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "preset": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Preset"
+        }
+      },
+      "required": [
+        "loader"
+      ],
+      "title": "SourceSelection",
+      "type": "object"
+    },
+    "StreetNetworkConfig": {
+      "additionalProperties": false,
+      "description": "How the routable street network is built from OSM (Layer B intent).",
+      "properties": {
+        "connection_threshold": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Drop weakly-connected components below this node count. ``None``\n(default) keeps whatever the largest-component / ``retain_all`` logic\nproduced.",
+          "title": "Connection Threshold"
+        },
+        "edge_filter_overrides": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Advanced: override the profile's pyrosm highway-exclude list. ``None``\nuses the profile default. (Legacy-parity example: the walk filter that\nkeeps ``cycleway``.)",
+          "title": "Edge Filter Overrides"
+        },
+        "origin_model": {
+          "default": "street_sample_points",
+          "description": "Where accessibility origins come from. ``street_sample_points``\n(default) is the GHSCI method \u2014 points interpolated every ``interval_m``\nalong the network (Liu et al. 2022). ``grid`` is the industry-standard\nmethod \u2014 one origin per population grid-cell centroid (r5py / Conveyal /\nIPEA). Both emit ``sample_point`` features into the *same* indicator graph,\nso the choice never changes an indicator's definition; with ``grid`` each\ncell carries exactly one origin (its centroid), so per-cell aggregation is\nan identity rather than a mean over many points.",
+          "enum": [
+            "street_sample_points",
+            "grid"
+          ],
+          "title": "Origin Model",
+          "type": "string"
+        },
+        "overpass_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO-8601 timestamp/date to pin the Overpass snapshot. Only meaningful\nwhen ``reader=\"overpass\"``.",
+          "title": "Overpass Date"
+        },
+        "overpass_filter_override": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Advanced: override the profile's Overpass-QL filter (overpass reader\nonly). ``None`` uses the profile default.",
+          "title": "Overpass Filter Override"
+        },
+        "profile": {
+          "default": "walking",
+          "description": "Travel mode the network is built for. Selects the OSM edge filter\n(which ways are traversable): ``walking`` (default; v1 indicators are\npedestrian) / ``cycling`` / ``driving``.",
+          "enum": [
+            "walking",
+            "cycling",
+            "driving"
+          ],
+          "title": "Profile",
+          "type": "string"
+        },
+        "reader": {
+          "default": "overpass",
+          "description": "Network reader. ``overpass`` (default) queries the Overpass API via\nosmnx, matching the direct OSMnx network path. ``pyrosm`` reads\nOsmLoader's offline PBF \u2014 reproducible and airgap-friendly, but not\ngraph-identical to OSMnx/Overpass.",
+          "enum": [
+            "overpass",
+            "pyrosm"
+          ],
+          "title": "Reader",
+          "type": "string"
+        },
+        "retain_all": {
+          "default": false,
+          "description": "``False`` (default) keeps only the largest weakly-connected component\n(legacy v0). ``True`` keeps every island.",
+          "title": "Retain All",
+          "type": "boolean"
+        },
+        "simplify": {
+          "default": true,
+          "description": "Run ``osmnx.simplify_graph`` (collapse degree-2 chain nodes into edge\ngeometry, leaving intersection nodes joined by polyline edges) before\nprojection. ``True`` (default) is the standard routable representation \u2014\nrouting happens between intersections, and \"intersections per km\" /\nedge-length metrics behave correctly. Set ``False`` only for the rare\nindicator that needs raw shape-vertex topology.",
+          "title": "Simplify",
+          "type": "boolean"
+        }
+      },
+      "title": "StreetNetworkConfig",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "User intent for one project \u2014 Layer B per 04_CONFIGURATION_MANAGEMENT.\n\nValidation posture (deliberate): ``extra=\"forbid\"`` everywhere, but NOT\nPydantic ``strict=True`` \u2014 strict mode rejects list\u2192tuple coercion, which\nbreaks every YAML-imported config (YAML parses ``bbox`` as a list) and\npython-dict construction in tests. Type discipline comes from\n``extra=\"forbid\"`` + field validators instead.",
+  "properties": {
+    "codename": {
+      "title": "Codename",
+      "type": "string"
+    },
+    "country": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CountryReference"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "default_source_crs": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CRSReference"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Fallback CRS for source files that carry no embedded CRS metadata.\nThis is not a project CRS and never overrides file metadata or explicit\nsource-level CRS settings."
+    },
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "documentation": {
+      "$ref": "#/$defs/ProjectDocumentation",
+      "default": {
+        "authors": [],
+        "contact_email": null,
+        "contact_name": null,
+        "contact_position": null,
+        "project_url": null
+      }
+    },
+    "indicators": {
+      "$ref": "#/$defs/IndicatorSettings",
+      "default": {
+        "disabled": [],
+        "overrides": {}
+      },
+      "description": "Per-indicator method/parameter configuration (``overrides`` + ``disabled``)\n\u2014 a separate surface from the loader sections above because these knobs are\nper *indicator*. Accessibility routing radius, density buffer/formula,\nsample-point snap, access-score thresholds, etc. live here as per-slug\noverrides; modern defaults apply when omitted. See\n``ghsci.settings.indicators.IndicatorSettings``."
+    },
+    "metric_crs": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CRSReference"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Optional operator-declared operation CRS for workflows that need projected\ncoordinates. v2 raster-native\nindicators (population_per_sqkm, density observations) compute\nareas via ``pyproj.Geod(ellps=\"WGS84\").geometry_area_perimeter``\non lat/lon polygons, which is latitude-independent \u2014 no projection\nto ``metric_crs`` is involved in area math. The field is retained\nfor: (1) RasterGridLoader vector mode (not wired in v2 default\nchain); (2) catalog metadata + future report rendering; (3)\noperator-suggested CRSes per country (see ``catalog/enums.py``).\nA Reykjavik or Singapore project sets this for documentation,\nbut the indicator results are computed correctly regardless of\nthe chosen CRS in v1."
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "poi": {
+      "$ref": "#/$defs/PoiConfig",
+      "default": {
+        "id_presets_dir": null,
+        "layer2_overlay_path": null,
+        "who_destinations_path": null
+      },
+      "description": "Per-project POI (destination) taxonomy overlays. Replaces\n``sources.poi_overrides``."
+    },
+    "region": {
+      "discriminator": {
+        "mapping": {
+          "bounds": "#/$defs/RegionFromBounds",
+          "file": "#/$defs/RegionFromFile",
+          "geojson": "#/$defs/RegionFromGeoJSON",
+          "place": "#/$defs/RegionFromPlace",
+          "wkt": "#/$defs/RegionFromWKT"
+        },
+        "propertyName": "kind"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/RegionFromFile"
+        },
+        {
+          "$ref": "#/$defs/RegionFromPlace"
+        },
+        {
+          "$ref": "#/$defs/RegionFromWKT"
+        },
+        {
+          "$ref": "#/$defs/RegionFromGeoJSON"
+        },
+        {
+          "$ref": "#/$defs/RegionFromBounds"
+        }
+      ],
+      "title": "Region"
+    },
+    "sample_points": {
+      "$ref": "#/$defs/SamplePointsConfig",
+      "default": {
+        "clip_to_grid_cells": false,
+        "dedup_coincident": false,
+        "interval_m": 30.0
+      },
+      "description": "Origin sampling along the network (``interval_m``, ``clip_to_grid_cells``).\nReplaces ``sources.sample_points_overrides``."
+    },
+    "sources": {
+      "$ref": "#/$defs/ProjectSources"
+    },
+    "street_network": {
+      "$ref": "#/$defs/StreetNetworkConfig",
+      "default": {
+        "connection_threshold": null,
+        "edge_filter_overrides": null,
+        "origin_model": "street_sample_points",
+        "overpass_date": null,
+        "overpass_filter_override": null,
+        "profile": "walking",
+        "reader": "overpass",
+        "retain_all": false,
+        "simplify": true
+      },
+      "description": "How the routable street network is built from OSM (travel-mode profile,\norigin model, topology tuning, reader). Replaces the former\n``sources.network_overrides``. Omitted = walking defaults (identical to\nprior behaviour)."
+    },
+    "target_year": {
+      "maximum": 2100,
+      "minimum": 1900,
+      "title": "Target Year",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "name",
+    "codename",
+    "region",
+    "target_year",
+    "sources"
+  ],
+  "title": "ProjectConfig",
+  "type": "object"
+}

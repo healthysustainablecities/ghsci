@@ -1,0 +1,133 @@
+"""Tier 2 — WorkerHandle process-group teardown + spawn_worker liveness wiring.
+
+Covers the subprocess-lifecycle parts not exercised by the in-process path:
+``terminate()``/``kill()`` signal the worker's PROCESS GROUP (so native children
+are reaped too), and ``spawn_worker`` wires the parent-liveness pipe + its own
+session. The full spawn/reader path is in ``tests/integration/test_worker_subprocess``;
+the real orphan self-exit is in ``tests/e2e/test_worker_orphan_self_exit``.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+import ghsci.orchestration.worker_runner as worker_runner
+from ghsci.orchestration.worker_ipc import WorkerJob
+from ghsci.orchestration.worker_runner import WorkerHandle, spawn_worker
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
+
+
+class _FakeProc:
+    def __init__(self, pid: int = 4242, *, alive: bool = True) -> None:
+        self.pid = pid
+        self._alive = alive
+        self.stdin: Any = None
+
+    def poll(self) -> int | None:
+        return None if self._alive else 0
+
+
+def _handle(proc: Any) -> WorkerHandle:
+    # read_fd=-1 + start() never called ⇒ no reader thread touches the dummy fd.
+    return WorkerHandle(
+        run_id=RunId(uuid4()), proc=proc, read_fd=-1, backend=None, bus=None
+    )
+
+
+@pytest.mark.unit
+def test_terminate_then_kill_signal_the_process_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[int, int]] = []
+    monkeypatch.setattr(worker_runner.os, "getpgid", lambda pid: pid)  # group == pid
+    monkeypatch.setattr(
+        worker_runner.os, "killpg", lambda pgid, sig: calls.append((pgid, sig))
+    )
+    handle = _handle(_FakeProc(pid=9999))
+
+    handle.terminate()
+    handle.kill()
+
+    assert calls == [(9999, signal.SIGTERM), (9999, signal.SIGKILL)]
+
+
+@pytest.mark.unit
+def test_no_signal_when_worker_already_exited(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[Any] = []
+    monkeypatch.setattr(worker_runner.os, "killpg", lambda *a: calls.append(a))
+    handle = _handle(_FakeProc(alive=False))  # poll() ⇒ exited
+
+    handle.terminate()
+    handle.kill()
+
+    assert calls == []  # never signal a dead process
+
+
+@pytest.mark.unit
+def test_signal_swallows_process_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(worker_runner.os, "getpgid", lambda pid: pid)
+
+    def boom(_pgid: int, _sig: int) -> None:
+        raise ProcessLookupError
+
+    monkeypatch.setattr(worker_runner.os, "killpg", boom)
+    handle = _handle(_FakeProc())
+
+    handle.terminate()  # the group raced to exit — must not raise
+    handle.kill()
+
+
+@pytest.mark.unit
+def test_spawn_worker_wires_liveness_pipe_and_own_session(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    captured: dict[str, Any] = {}
+
+    class _StdIn:
+        def write(self, _b: bytes) -> None: ...
+        def close(self) -> None: ...
+
+    class _PopenStub:
+        def __init__(self) -> None:
+            self.pid = 1234
+            self.stdin = _StdIn()
+
+    def fake_popen(argv: Any, **kwargs: Any) -> _PopenStub:
+        captured["argv"] = argv
+        captured["kwargs"] = kwargs
+        return _PopenStub()
+
+    monkeypatch.setattr(worker_runner.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(WorkerHandle, "start", lambda self: None)  # no reader thread
+
+    job = WorkerJob(
+        run_id=RunId(uuid4()),
+        project_id=ProjectId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        config_json="{}",
+        deployment_json="{}",
+        scratch_dir=str(tmp_path / "scratch"),
+        code_version="test",
+    )
+    handle = spawn_worker(job, backend=None, bus=None)
+    try:
+        kw = captured["kwargs"]
+        assert kw["start_new_session"] is True
+        assert "GHSCI_PARENT_LIVENESS_FD" in kw["env"]
+        assert "GHSCI_WORKER_IPC_FD" in kw["env"]
+        # both inherited fds (IPC write end + liveness read end) are passed
+        assert len(kw["pass_fds"]) == 2
+        # the parent kept the liveness WRITE end on the handle
+        assert handle._liveness_write_fd is not None
+    finally:
+        handle._close_liveness()
+        try:
+            os.close(handle._read_fd)
+        except OSError:
+            pass

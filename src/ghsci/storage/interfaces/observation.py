@@ -1,0 +1,157 @@
+"""``curated.observation`` — long-format measured/derived values per feature."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import datetime
+from typing import Any, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, model_validator
+
+from ghsci.storage.ids import (
+    DataSourceId,
+    FeatureId,
+    IngestionRunId,
+    ObservationId,
+    ScenarioId,
+)
+
+# Closed v1 vocabulary, mirrored across the codebase from
+# ghsci.catalog.enums.VALUE_TYPES (kept in sync via test).
+ValueType = Literal[
+    "numeric", "integer", "boolean", "text", "categorical", "object", "array"
+]
+
+QualityFlag = Literal[
+    "null", "ok", "low_coverage", "imputed", "interpolated", "suspect"
+]
+
+
+class ObservationRow(BaseModel):
+    """One row from ``curated.observation``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: ObservationId
+    feature_id: FeatureId
+    source_id: DataSourceId
+    ingestion_run_id: IngestionRunId
+    attribute_key: str
+    value_type: ValueType
+    value_numeric: float | None = None
+    value_text: str | None = None
+    value_json: dict[str, Any] | list[Any] | None = None
+    unit: str | None = None
+    quality_flag: QualityFlag = "ok"
+    confidence: float | None = None
+    lineage_json: dict[str, Any] = {}
+    valid_from: datetime
+    valid_to: datetime | None = None
+    is_current: bool
+    created_at: datetime
+
+    @model_validator(mode="after")
+    def _exactly_one_value(self) -> ObservationRow:
+        populated = [
+            v
+            for v in (self.value_numeric, self.value_text, self.value_json)
+            if v is not None
+        ]
+        # quality_flag='null' encodes "no value" so empty is allowed only
+        # when the row is explicitly flagged.
+        if self.quality_flag == "null":
+            return self
+        if len(populated) != 1:
+            raise ValueError(
+                "exactly one of value_numeric / value_text / value_json must "
+                "be populated (quality_flag='null' encodes the no-value case)"
+            )
+        return self
+
+
+class ObservationWrite(BaseModel):
+    """Input shape for ``bulk_upsert_current_observations``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    feature_id: FeatureId
+    source_id: DataSourceId
+    ingestion_run_id: IngestionRunId
+    attribute_key: str
+    value_type: ValueType
+    value_numeric: float | None = None
+    value_text: str | None = None
+    value_json: dict[str, Any] | list[Any] | None = None
+    unit: str | None = None
+    quality_flag: QualityFlag = "ok"
+    confidence: float | None = None
+    lineage_json: dict[str, Any] = {}
+    valid_from: datetime
+
+
+class ObservationRepository(Protocol):
+    """Long-format repository for ``curated.observation``."""
+
+    def bulk_upsert_current_observations(
+        self,
+        observations: Iterable[ObservationWrite],
+    ) -> list[ObservationRow]:
+        """Retire-old + insert-new atomically per ``(feature_id, attribute_key)``.
+
+        The only legal path to flip ``is_current``. Direct UPDATEs are
+        forbidden; tests parameterized over [memory, duckdb] enforce
+        the invariant.
+        """
+
+    def list_current_observations(
+        self,
+        *,
+        attribute_key: str,
+        feature_type_slug: str,
+        scenario_id: ScenarioId | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> list[ObservationRow]:
+        """Paginated, scenario-aware read of current observations.
+
+        ``feature_type_slug`` is required (per
+        ``03_STORAGE_ABSTRACTION.md``) so the partial-unique current-row
+        index can be used for fast lookup.
+        """
+
+    def list_current_values(
+        self,
+        *,
+        attribute_key: str,
+        feature_type_slug: str,
+        scenario_id: ScenarioId | None = None,
+        include_nulls: bool = False,
+    ) -> dict[FeatureId, float | None]:
+        """Projection pushdown — return only ``(feature_id, value_numeric)``.
+
+        Skips Pydantic row materialization for indicators that only
+        need scalar values (e.g. Family 1 soft-threshold access scores).
+
+        ``include_nulls=False`` (default): observations with
+        ``value_numeric IS NULL`` are omitted from the result.
+        ``include_nulls=True``: NULL observations included with value
+        ``None`` — Family 1 ``__legacy`` variants need this to detect
+        all-null columns.
+        """
+
+    def list_for_feature(
+        self,
+        feature_id: FeatureId,
+        *,
+        scenario_id: ScenarioId | None = None,
+    ) -> list[ObservationRow]:
+        """All current observations attached to one feature."""
+
+
+__all__ = [
+    "ObservationRepository",
+    "ObservationRow",
+    "ObservationWrite",
+    "QualityFlag",
+    "ValueType",
+]

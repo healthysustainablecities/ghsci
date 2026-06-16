@@ -1,0 +1,308 @@
+"""Tier 1 / 2 — verify M10.4c decorators register correctly and
+their kernels delegate to the shared helpers in ``_kernels.py``.
+
+These tests don't exercise the worker (that's covered by
+``test_indicator_worker_m10_4a.py``) — they verify each decorator
+declaration is well-formed and the per-decorator kernel returns
+the helper's output unchanged for representative inputs.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from ghsci.indicators import indicator_registry
+
+
+@pytest.fixture(autouse=True)
+def _restore_indicator_registry() -> Iterator[None]:
+    snapshot = dict(indicator_registry._kernels)  # noqa: SLF001
+    try:
+        yield
+    finally:
+        indicator_registry._kernels.clear()  # noqa: SLF001
+        indicator_registry._kernels.update(snapshot)  # noqa: SLF001
+
+
+@dataclass
+class _Row:
+    feature_id: Any
+    value_numeric: float | None
+    attribute_key: str = ""
+    value_json: Any | None = None
+    value_type: str = "numeric"
+
+
+def _fid(label: str) -> UUID:
+    return UUID(int=hash(label) & ((1 << 128) - 1))
+
+
+def _all_slugs() -> set[str]:
+    # Force a fresh import that re-registers the builtins (the
+    # autouse fixture wipes them between tests).
+    indicator_registry._kernels.clear()  # noqa: SLF001
+    import importlib
+
+    import ghsci.indicators.builtins.access_scores as access_scores
+    import ghsci.indicators.builtins.accessibility as accessibility
+    import ghsci.indicators.builtins.composites as composites
+    import ghsci.indicators.builtins.density as density
+    import ghsci.indicators.builtins.population_per_sqkm as population
+
+    for module in (accessibility, access_scores, density, composites, population):
+        importlib.reload(module)
+    return {s.slug for s in indicator_registry.all_specs()}
+
+
+# The 8 Family-1 access scores (sp_access_*_score) excluding the Family-3
+# sp_access_pt_any_score composite that shares the prefix. They are now
+# ``composite`` (they read the upstream distance producer via
+# IndicatorResultInput), so they can't be filtered by computation_kind.
+_FAMILY_1_SLUGS = frozenset(
+    {
+        "sp_access_fresh_food_market_score",
+        "sp_access_convenience_score",
+        "sp_access_pt_osm_any_score",
+        "sp_access_public_open_space_any_score",
+        "sp_access_public_open_space_large_score",
+        "sp_access_pt_gtfs_any_score",
+        "sp_access_pt_gtfs_freq_30_score",
+        "sp_access_pt_gtfs_freq_20_score",
+    }
+)
+
+
+# ---- registration coverage -----------------------------------------
+
+
+def test_family_1_registers_eight_access_scores() -> None:
+    _all_slugs()
+    slugs = {s.slug for s in indicator_registry.all_specs()}
+    assert _FAMILY_1_SLUGS <= slugs, sorted(_FAMILY_1_SLUGS - slugs)
+    assert "sp_access_fresh_food_market_score" in slugs
+    assert "sp_access_pt_gtfs_freq_20_score" in slugs
+
+
+def test_family_2_and_2gc_register_four_density_indicators() -> None:
+    slugs = _all_slugs()
+    assert "sp_local_nh_avg_pop_density" in slugs
+    assert "sp_local_nh_avg_intersection_density" in slugs
+    assert "local_nh_population_density" in slugs
+    assert "local_nh_intersection_density" in slugs
+
+
+def test_family_3_registers_three_composites() -> None:
+    slugs = _all_slugs()
+    assert "sp_access_pt_any_score" in slugs
+    assert "sp_daily_living_score" in slugs
+    assert "sp_walkability_index" in slugs
+
+
+def test_total_v1_indicator_count_after_accessibility_producers() -> None:
+    """24 = population_per_sqkm (1) + accessibility producers (8 distance +
+    2 sample-point density = 10) + Family 1 access scores (8) + Family 2-gc
+    grid roll-ups (2) + Family 3 composites (3). Family 4/5 + legacy land via
+    the other modules (not reloaded here)."""
+    slugs = _all_slugs()
+    assert len(slugs) == 24
+
+
+# ---- kernel-shape sanity (no worker plumbing) -----------------------
+
+
+def test_family_1_kernel_yields_score_per_observation() -> None:
+    _all_slugs()  # ensure registry populated
+    kernel = indicator_registry.get("sp_access_fresh_food_market_score")
+    spec = kernel.__indicator_spec__  # type: ignore[attr-defined]
+    # Build the params Pydantic model the worker would have built.
+    params = spec.parameters_model() if spec.parameters_model else None
+    # Slice 9: Family 1 kernels consume ObservationInput(projection="values")
+    # — the worker delivers inputs["distance_m"] as dict[FeatureId, float].
+    inputs = {
+        "distance_m": {
+            _fid("sp1"): 0.0,
+            _fid("sp2"): 500.0,
+            _fid("sp3"): 1000.0,
+        }
+    }
+    rows = list(kernel(None, inputs, params))
+    assert len(rows) == 3
+    # d=0 → ~1.0; d=500 (threshold) → 0.5; d=1000 → ~0.007.
+    assert rows[0].value > 0.99
+    assert rows[1].value == pytest.approx(0.5)
+    assert rows[2].value < 0.01
+
+
+def test_family_3_pt_any_takes_max_of_osm_and_gtfs() -> None:
+    _all_slugs()
+    kernel = indicator_registry.get("sp_access_pt_any_score")
+    inputs = {
+        "osm": [_Row(_fid("sp1"), 0.3)],
+        "gtfs": [_Row(_fid("sp1"), 0.8)],
+    }
+    rows = list(kernel(None, inputs, None))
+    assert rows[0].value == 0.8
+
+
+def test_family_3_daily_living_uses_default_equal_weights() -> None:
+    _all_slugs()
+    kernel = indicator_registry.get("sp_daily_living_score")
+    spec = kernel.__indicator_spec__  # type: ignore[attr-defined]
+    params = spec.parameters_model()
+    inputs = {
+        "fresh_food_market": [_Row(_fid("sp"), 1.0)],
+        "convenience": [_Row(_fid("sp"), 0.0)],
+        "pt_any": [_Row(_fid("sp"), 1.0)],
+        "public_open_space_any": [_Row(_fid("sp"), 0.0)],
+    }
+    rows = list(kernel(None, inputs, params))
+    # weighted mean = (0.25 * 1 + 0.25 * 0 + 0.25 * 1 + 0.25 * 0) / 1.0 = 0.5
+    assert rows[0].value == pytest.approx(0.5)
+
+
+def test_family_3_walkability_uses_component_aliases_default() -> None:
+    """End-to-end at the kernel level — verify the decorator wires
+    component_aliases through correctly. Uses the default
+    same-named mapping."""
+    _all_slugs()
+    kernel = indicator_registry.get("sp_walkability_index")
+    spec = kernel.__indicator_spec__  # type: ignore[attr-defined]
+    params = spec.parameters_model()
+    inputs = {
+        "pop_density": [_Row(_fid("sp"), 12.0)],
+        "intersection_density": [_Row(_fid("sp"), 140.0)],
+        "daily_living": [_Row(_fid("sp"), 0.7)],
+        "benchmark": [
+            _Row(
+                feature_id=_fid("b"),
+                value_numeric=None,
+                value_type="object",
+                value_json={
+                    "pop_density": {"mean": 10.0, "sd": 2.0},
+                    "intersection_density": {"mean": 100.0, "sd": 20.0},
+                    "daily_living": {"mean": 0.5, "sd": 0.1},
+                },
+            ),
+        ],
+    }
+    rows = list(kernel(None, inputs, params))
+    # z = (12-10)/2 + (140-100)/20 + (0.7-0.5)/0.1 = 1+2+2 = 5
+    assert rows[0].value == pytest.approx(5.0)
+
+
+# ---- decorator metadata correctness ---------------------------------
+
+
+def test_family_1_specs_use_access_score_params() -> None:
+    """Every Family-1 indicator should carry AccessScoreParams as
+    its parameters model — that's the contract the worker uses to
+    materialize per-call params."""
+    from ghsci.indicators.builtins._params import AccessScoreParams
+
+    _all_slugs()
+    family_1_specs = [
+        s for s in indicator_registry.all_specs() if s.slug in _FAMILY_1_SLUGS
+    ]
+    assert len(family_1_specs) == 8
+    for spec in family_1_specs:
+        assert spec.parameters_model is AccessScoreParams, spec.slug
+
+
+def test_family_3_3_walkability_uses_walkability_params() -> None:
+    from ghsci.indicators.builtins._params import WalkabilityParams
+
+    _all_slugs()
+    spec = indicator_registry.get_spec("sp_walkability_index")
+    assert spec.parameters_model is WalkabilityParams
+
+
+def test_family_3_2_daily_living_uses_daily_living_params() -> None:
+    from ghsci.indicators.builtins._params import DailyLivingParams
+
+    _all_slugs()
+    spec = indicator_registry.get_spec("sp_daily_living_score")
+    assert spec.parameters_model is DailyLivingParams
+
+
+def test_all_family_3_indicators_are_composite_kind() -> None:
+    _all_slugs()
+    for slug in (
+        "sp_access_pt_any_score",
+        "sp_daily_living_score",
+        "sp_walkability_index",
+    ):
+        assert indicator_registry.get_spec(slug).computation_kind == "composite"
+
+
+def test_family_2gc_indicators_aggregate_sample_point_counterparts() -> None:
+    """Family 2-gc was realigned (M10 follow-up #1) from broken
+    pass-through-of-non-existent-grid-cell-observation to
+    Family-4-style aggregation: per-grid-cell mean of the
+    sample-point counterpart, via
+    ``IndicatorResultInput(grouped_by='grid_cell')``.
+
+    This matches v0's actual behavior + closes the silent
+    schedulability gap where neither
+    ``population_per_sqkm`` nor
+    ``intersection_density_per_sqkm`` was produced by any loader.
+    """
+    _all_slugs()
+    expected_upstream = {
+        "local_nh_population_density": "sp_local_nh_avg_pop_density",
+        "local_nh_intersection_density": "sp_local_nh_avg_intersection_density",
+    }
+    for slug, upstream in expected_upstream.items():
+        spec = indicator_registry.get_spec(slug)
+        assert spec.result_grain == "grid_cell"
+        assert spec.computation_kind == "composite"
+        sp_density = spec.inputs["sp_density"]
+        assert sp_density.input_kind == "indicator_result"
+        assert sp_density.dependency_indicator_slug == upstream
+        assert sp_density.grouped_by == "grid_cell"
+
+
+# ---- implementation_ref resolvability (round-1 codex finding) -------
+
+
+def test_every_spec_implementation_ref_resolves_to_a_callable() -> None:
+    """Every registered indicator's ``implementation_ref`` (the
+    dotted ``module:qualname`` the decorator stamps on the spec)
+    must point at an importable callable. Without this, the catalog
+    projection cannot round-trip — a downstream consumer that reads
+    ``indicator_definition.implementation_ref`` from the synced
+    table and tries to resolve the kernel will fail.
+
+    This catches the manifest-factory closure trap: a kernel
+    defined inside a factory function ends up with a qualname like
+    ``_make.<locals>._kernel`` that ``getattr`` cannot resolve from
+    the module.
+    """
+    import importlib
+
+    _all_slugs()
+    for spec in indicator_registry.all_specs():
+        ref = spec.implementation_ref
+        module_path, _, qualname = ref.partition(":")
+        assert module_path and qualname, (
+            f"indicator {spec.slug!r}: malformed implementation_ref={ref!r}"
+        )
+        module = importlib.import_module(module_path)
+        # Walk the qualname dotted path (single-level for the v1
+        # catalog; nested would still resolve via getattr chain).
+        obj: Any = module
+        for part in qualname.split("."):
+            assert hasattr(obj, part), (
+                f"indicator {spec.slug!r}: implementation_ref={ref!r} "
+                f"is not importable — {part!r} not found on "
+                f"{getattr(obj, '__name__', obj)!r}"
+            )
+            obj = getattr(obj, part)
+        assert callable(obj), (
+            f"indicator {spec.slug!r}: implementation_ref={ref!r} "
+            f"resolved to non-callable {obj!r}"
+        )

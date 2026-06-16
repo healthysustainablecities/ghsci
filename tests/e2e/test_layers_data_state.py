@@ -1,0 +1,199 @@
+"""Tier 5 — layers-manifest ``data_state`` freshness verdict.
+
+The manifest computes freshness server-side from run history + config hashes
+(no project-DB build needed), so these drive run states directly through the
+backend and read the verdict via ``GET …/layers``. Covers the full state
+machine the Explore UI renders: empty / incomplete / fresh / stale / building /
+failed.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from ghsci.api import create_app
+from ghsci.storage.ids import ProjectId
+from ghsci.storage.memory import MemoryBackend
+from ghsci.testing import make_project_config
+
+
+def _client_backend() -> tuple[TestClient, MemoryBackend]:
+    backend = MemoryBackend()
+    return TestClient(create_app(backend)), backend
+
+
+def _save_full_draft(backend: MemoryBackend, pid: ProjectId, cfg: Any) -> None:
+    """Persist a draft equal to a full, apply-ready ``ProjectConfig``."""
+    body = cfg.model_dump(mode="json", by_alias=True)
+    backend.project_config.save_draft(
+        pid, name=cfg.name, codename=cfg.codename, config=body
+    )
+
+
+def _snapshot(backend: MemoryBackend, pid: ProjectId, cfg: Any) -> Any:
+    return backend.project_config.create_snapshot(
+        pid, cfg, source="api", code_version="t"
+    )
+
+
+def _run(
+    backend: MemoryBackend,
+    pid: ProjectId,
+    snap_id: Any,
+    status: str,
+    *,
+    kind: str = "apply",
+) -> Any:
+    row = backend.run.open_run(
+        project_id=pid,
+        config_snapshot_id=snap_id,
+        kind=kind,
+        intent_json={},
+        scenario_id=None,
+        created_by="t",
+        code_version="t",
+    )
+    if status in ("pending",):
+        return row
+    backend.run.mark_run_running(row.id, started_at=datetime.now(UTC))
+    if status == "running":
+        return row
+    return backend.run.complete_run(
+        row.id,
+        status=status,
+        completed_at=datetime.now(UTC),
+        error="boom" if status in ("failed", "cancelled") else None,
+    )
+
+
+def _manifest(client: TestClient, pid: ProjectId) -> dict[str, Any]:
+    resp = client.get(f"/api/v1/projects/{pid}/layers")
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+@pytest.mark.e2e
+def test_empty_when_apply_ready_draft_and_no_runs() -> None:
+    client, backend = _client_backend()
+    pid = ProjectId(uuid4())
+    _save_full_draft(backend, pid, make_project_config())
+    body = _manifest(client, pid)
+    assert body["data_state"] == "empty"
+    assert body["version"] is None
+    assert body["last_run"] is None
+
+
+@pytest.mark.e2e
+def test_incomplete_when_draft_not_apply_ready() -> None:
+    client, backend = _client_backend()
+    pid = ProjectId(uuid4())
+    # Name + codename only — not a full ProjectConfig.
+    backend.project_config.save_draft(
+        pid,
+        name="Atlas",
+        codename="atlas",
+        config={"name": "Atlas", "codename": "atlas"},
+    )
+    body = _manifest(client, pid)
+    assert body["data_state"] == "incomplete"
+
+
+@pytest.mark.e2e
+def test_fresh_when_built_config_matches_draft() -> None:
+    client, backend = _client_backend()
+    pid = ProjectId(uuid4())
+    cfg = make_project_config()
+    _save_full_draft(backend, pid, cfg)
+    snap = _snapshot(backend, pid, cfg)
+    _run(backend, pid, snap.id, "succeeded")
+    body = _manifest(client, pid)
+    assert body["data_state"] == "fresh"
+    # version traces the served data to the config that built it.
+    assert body["version"] == snap.config_hash
+    assert body["last_run"]["status"] == "succeeded"
+
+
+@pytest.mark.e2e
+def test_stale_when_draft_diverges_from_built() -> None:
+    client, backend = _client_backend()
+    pid = ProjectId(uuid4())
+    cfg = make_project_config()
+    _save_full_draft(backend, pid, cfg)
+    _run(backend, pid, _snapshot(backend, pid, cfg).id, "succeeded")
+    # Edit the draft → a different config hash.
+    _save_full_draft(backend, pid, cfg.model_copy(update={"name": f"{cfg.name} v2"}))
+    body = _manifest(client, pid)
+    assert body["data_state"] == "stale"
+
+
+@pytest.mark.e2e
+def test_building_while_apply_in_flight() -> None:
+    client, backend = _client_backend()
+    pid = ProjectId(uuid4())
+    cfg = make_project_config()
+    _save_full_draft(backend, pid, cfg)
+    _run(backend, pid, _snapshot(backend, pid, cfg).id, "pending")
+    body = _manifest(client, pid)
+    assert body["data_state"] == "building"
+    assert body["pipeline_running"] is True
+    assert body["last_run"]["status"] in ("pending", "running")
+
+
+@pytest.mark.e2e
+def test_failed_indicator_run_leaves_data_state_fresh() -> None:
+    """``data_state`` reflects INGEST freshness only: a newer FAILED
+    ``indicator_only`` run must not flip the Explore map to "failed" (the
+    ingested layers are intact) nor shadow the build's config hash."""
+    client, backend = _client_backend()
+    pid = ProjectId(uuid4())
+    cfg = make_project_config()
+    _save_full_draft(backend, pid, cfg)
+    snap = _snapshot(backend, pid, cfg)
+    _run(backend, pid, snap.id, "succeeded")
+    _run(backend, pid, snap.id, "failed", kind="indicator_only")
+    body = _manifest(client, pid)
+    assert body["data_state"] == "fresh"
+    assert body["version"] == snap.config_hash
+    assert body["last_run"]["status"] == "succeeded"
+
+
+@pytest.mark.e2e
+def test_succeeded_indicator_run_does_not_mask_stale_ingest() -> None:
+    """A succeeded ``indicator_only`` run after a draft edit must not make a
+    stale build look fresh — only an apply (ingest) run rebuilds layers."""
+    client, backend = _client_backend()
+    pid = ProjectId(uuid4())
+    cfg = make_project_config()
+    _save_full_draft(backend, pid, cfg)
+    snap = _snapshot(backend, pid, cfg)
+    _run(backend, pid, snap.id, "succeeded")
+    # Edit the draft → stale; a fresh snapshot of the NEW config used only
+    # by an indicator run must not count as "built".
+    cfg2 = cfg.model_copy(update={"name": f"{cfg.name} v2"})
+    _save_full_draft(backend, pid, cfg2)
+    snap2 = _snapshot(backend, pid, cfg2)
+    _run(backend, pid, snap2.id, "succeeded", kind="indicator_only")
+    body = _manifest(client, pid)
+    assert body["data_state"] == "stale"
+    assert body["version"] == snap.config_hash
+
+
+@pytest.mark.e2e
+def test_failed_when_current_config_apply_failed() -> None:
+    client, backend = _client_backend()
+    pid = ProjectId(uuid4())
+    cfg = make_project_config()
+    # A prior good build of cfg, then edit + a failed apply of the new config.
+    _save_full_draft(backend, pid, cfg)
+    _run(backend, pid, _snapshot(backend, pid, cfg).id, "succeeded")
+    cfg2 = cfg.model_copy(update={"name": f"{cfg.name} v2"})
+    _save_full_draft(backend, pid, cfg2)
+    _run(backend, pid, _snapshot(backend, pid, cfg2).id, "failed")
+    body = _manifest(client, pid)
+    assert body["data_state"] == "failed"
+    assert body["last_run"]["error"] == "boom"

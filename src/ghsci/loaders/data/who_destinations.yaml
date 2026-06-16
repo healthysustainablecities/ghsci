@@ -1,0 +1,135 @@
+# WHO Healthy Cities destination categories — Layer 2 of the
+# PoiLoader two-layer taxonomy (M8 slice 3).
+#
+# Ported from the legacy v0
+# `process/configuration/templates/osm_destination_definitions.csv`
+# (https://github.com/healthysustainablecities/global-indicators).
+#
+# Layer 1 (vendored openstreetmap/id-tagging-schema, see
+# `data/taxonomies/id_presets/<release>/`) provides the OSM-native
+# preset library; Layer 2 (this file) provides the WHO-aligned
+# overlay used by the indicator pipeline. Operators extending this
+# file must NOT mutate the vendored Layer 1 — add to
+# `<project>/destinations_overlay.yaml` instead.
+#
+# Rule grammar: declarative MatchExpression
+# (`src/ghsci/loaders/taxonomies/match_expression.py`). NO Lua /
+# Python — every rule is a Pydantic-validated tree of and/or/not
+# leaves so two cities computed under the same YAML produce
+# byte-identical category assignments.
+#
+# `prefer` and `dedup_distance_m` drive per-category dedup in
+# PoiLoader: when a node + a containing way both match the same
+# category, the loader keeps `polygon`, `node`, or `either` per
+# this config (industry pattern from OpenPOIService /
+# OpenMapTiles).
+#
+# Schema version is locked into PoiLoader's
+# upstream_version metadata so re-rolling this file forces a
+# clean re-derivation in subsequent runs.
+
+schema_version: "1.0"
+
+categories:
+  - id: fresh_food_market
+    label: Fresh Food / Market
+    dedup_distance_m: 25.0
+    prefer: polygon  # supermarkets often mapped as building polygons
+    rule:
+      type: or
+      clauses:
+        - {type: tag_eq, key: shop, value: supermarket}
+        - {type: tag_present, key: supermarket}
+        - {type: tag_eq, key: amenity, value: supermarket}
+        - {type: tag_eq, key: building, value: supermarket}
+        - {type: tag_eq, key: shop, value: grocery}
+        - {type: tag_eq, key: shop, value: bakery}
+        - {type: tag_eq, key: shop, value: pastry}
+        - {type: tag_eq, key: name, value: "Tortillería"}
+        - {type: tag_eq, key: shop, value: butcher}
+        - {type: tag_eq, key: shop, value: seafood}
+        - {type: tag_eq, key: shop, value: fishmonger}
+        - {type: tag_eq, key: shop, value: greengrocer}
+        - {type: tag_in, key: shop, values: [fruit, fruits, vegetables]}
+        - {type: tag_eq, key: shop, value: deli}
+        - {type: tag_eq, key: shop, value: cheese}
+        - {type: tag_in, key: amenity, values: [marketplace, market, market_place, public_market]}
+        - {type: tag_in, key: shop, values: [marketplace, market]}
+
+  - id: convenience
+    label: Convenience
+    dedup_distance_m: 25.0
+    prefer: either
+    rule:
+      type: or
+      clauses:
+        - {type: tag_eq, key: shop, value: convenience}
+        - {type: tag_eq, key: amenity, value: fuel}  # legacy: petrol stations as convenience (debated)
+        - {type: tag_in, key: shop, values: [kiosk, newsagent, newsagency]}
+        - {type: tag_eq, key: amenity, value: newsagency}
+
+  - id: pt_any
+    label: Public transport stop (any)
+    dedup_distance_m: 30.0
+    prefer: node  # PT stops are conventionally points
+    rule:
+      type: or
+      clauses:
+        - {type: tag_in, key: public_transport, values: [platform, stop_position, station]}
+        - {type: tag_in, key: highway, values: [bus_stop, platform]}
+        - {type: tag_in, key: railway, values: [platform, tram_stop, stop]}
+        - {type: tag_eq, key: amenity, value: ferry_terminal}
+
+  - id: restaurant
+    label: Restaurant
+    dedup_distance_m: 25.0
+    prefer: either
+    rule:
+      type: tag_eq
+      key: amenity
+      value: restaurant
+
+  - id: cafe
+    label: Cafe
+    dedup_distance_m: 25.0
+    prefer: either
+    rule:
+      type: tag_eq
+      key: amenity
+      value: cafe
+
+  - id: food_court
+    label: Food court
+    dedup_distance_m: 25.0
+    prefer: either
+    rule:
+      type: tag_eq
+      key: amenity
+      value: food_court
+
+  - id: fast_food
+    label: Fast food
+    dedup_distance_m: 25.0
+    prefer: either
+    rule:
+      type: tag_eq
+      key: amenity
+      value: fast_food
+
+  - id: pub
+    label: Pub
+    dedup_distance_m: 25.0
+    prefer: either
+    rule:
+      type: tag_eq
+      key: amenity
+      value: pub
+
+  - id: bar
+    label: Bar
+    dedup_distance_m: 25.0
+    prefer: either
+    rule:
+      type: tag_eq
+      key: amenity
+      value: bar

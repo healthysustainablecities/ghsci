@@ -1,32 +1,83 @@
-from typing import Optional
+"""FastAPI dependency wiring for backend handles + shared route guards.
 
-from fastapi import Depends
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+The project-DB reader guard (in-flight apply → ``pipeline_running``, then open
+or 404) was copy-pasted across ~6 routes; ``ReadableProjectBackendDep`` is the
+single injectable form. ``ProjectDep`` is the load-or-404 existence check. The
+``app.state`` handles (backend / event bus / deployment) get typed accessors too
+so handlers stop reaching into ``request.app.state`` directly.
+"""
 
-security = HTTPBearer(auto_error=False)
+from __future__ import annotations
+
+from typing import Annotated, Any
+from uuid import UUID
+
+from fastapi import Depends, Request
+
+from ghsci.api.errors import PipelineRunningError
+from ghsci.api.project_db import apply_in_flight_run, open_project_backend_or_404
+from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.project_config import ProjectConfigRepository
 
 
-async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
-) -> Optional[str]:
+def get_project_config_repo(request: Request) -> ProjectConfigRepository:
+    """Pull the ``ProjectConfigRepository`` off ``app.state.backend``."""
+    return request.app.state.backend.project_config  # type: ignore[no-any-return]
+
+
+ProjectConfigRepoDep = Annotated[
+    ProjectConfigRepository, Depends(get_project_config_repo)
+]
+
+
+def get_backend(request: Request) -> Any:
+    """The global ``StorageBackend`` off ``app.state``."""
+    return request.app.state.backend
+
+
+BackendDep = Annotated[Any, Depends(get_backend)]
+
+
+def get_event_bus(request: Request) -> Any:
+    """The orchestration ``OrchestrationEventBus`` off ``app.state``."""
+    return request.app.state.event_bus
+
+
+EventBusDep = Annotated[Any, Depends(get_event_bus)]
+
+
+def get_deployment(request: Request) -> Any:
+    """The ``DeploymentConfig`` off ``app.state`` (``None`` in minimal apps)."""
+    return getattr(request.app.state, "deployment", None)
+
+
+DeploymentDep = Annotated[Any, Depends(get_deployment)]
+
+
+def load_project_or_404(project_id: UUID, request: Request) -> Any:
+    """The project record for ``project_id``, or RFC-9457 404 if absent.
+
+    Use for existence checks that do NOT open the per-project DB.
     """
-    Placeholder for user authentication.
+    return request.app.state.backend.project_config.get_project(ProjectId(project_id))
 
-    TODO: Implement JWT validation here. Currently returns None (no auth enforced).
-    In future, decode token and return user_id or raise HTTPException(401, "Invalid credentials").
 
-    Args:
-        credentials: HTTP Bearer token from header.
+ProjectDep = Annotated[Any, Depends(load_project_or_404)]
 
-    Returns:
-        str: User ID if valid, None for placeholder.
 
-    Raises:
-        HTTPException: 401 if token invalid (future).
+def open_readable_project_backend(project_id: UUID, request: Request) -> Any:
+    """Guard against an in-flight apply (→ ``pipeline_running``), then open the
+    per-project backend (→ 404 if the project is absent).
+
+    The single dependency every project-DB **reader** route should inject. While
+    an apply is in flight the worker holds the DB read-write exclusively, so the
+    API must not open it (that would raise ``DbLockedError``). Routes that need
+    to RENDER the in-flight state instead of erroring (e.g. the layers manifest's
+    "building" response) keep calling ``apply_in_flight_run`` directly.
     """
-    # Placeholder - no actual validation
-    # TODO: Validate JWT token and return user_id
-    # if credentials is None or not verify_token(credentials.credentials):
-    #     raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication credentials")
-    # return user_id
-    return None  # Placeholder for future implementation
+    if apply_in_flight_run(request, project_id) is not None:
+        raise PipelineRunningError(str(project_id))
+    return open_project_backend_or_404(request, project_id)
+
+
+ReadableProjectBackendDep = Annotated[Any, Depends(open_readable_project_backend)]

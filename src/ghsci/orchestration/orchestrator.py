@@ -1,0 +1,684 @@
+"""Sequential in-process orchestrator.
+
+Per ``12_ORCHESTRATION.md`` "Execution semantics". Slice 1 ships the
+minimum-viable dispatch path:
+
+1. ``open_run`` writes a ``pending`` row, builds the DAG, persists
+   the ``tasks`` rows, marks the run ``running``.
+2. ``dispatch`` walks loaders in topological order via the existing
+   ``LoaderRunner`` (preserving its upstream-result sharing), then
+   computes each indicator via ``IndicatorWorker``.
+3. Each task row is transitioned through ``ready → running →
+   succeeded|failed``. The cross-DB ``ingestion_run_id`` /
+   ``indicator_result_set_id`` is recorded on the matching task row
+   so ``GET /runs/{id}/tasks`` can link to the per-project rows.
+4. The run row aggregates to ``succeeded`` (all tasks succeeded),
+   ``partial_success`` (some indicators failed but the loader chain
+   completed), or ``failed`` (any loader failed/was skipped). Loader
+   failures are dependency-aware: a failed loader only skips its
+   transitive dependents (by ``upstream_loaders``), so an independent
+   loader failure no longer skips unrelated ready siblings. Because every
+   indicator still
+   depends on the full loader chain (conservative v1 task edge), any
+   loader failure skips the whole indicator phase.
+
+Deferred (per ``12_ORCHESTRATION.md`` and the M6 slice plan):
+- asyncio + ProcessPoolExecutor worker pools (slice 5+)
+- SSE event emission (slice 3)
+- Cooperative cancellation token (slice 3)
+- Duplicate-run guard at task dispatch / resume-after-failure (slice 4)
+- OpenLineage emission (slice 5)
+- Per-task ``is_critical`` (slice 4 alongside resume drills)
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, cast
+
+from ghsci.indicators import indicator_registry
+from ghsci.indicators.worker import IndicatorWorker
+from ghsci.loaders import LoaderRunner, loader_registry
+from ghsci.orchestration.dag import ApplyDagPlan, build_apply_dag
+from ghsci.orchestration.events import (
+    OrchestrationEventBus,
+    publish_run_status,
+    publish_task_transition,
+)
+from ghsci.orchestration.lineage import (
+    LineageEmitter,
+    NullLineageEmitter,
+    event_type_for_status,
+    make_run_event,
+)
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    DataSourceId,
+    ProjectId,
+    RunId,
+    ScenarioId,
+    TaskId,
+)
+from ghsci.storage.interfaces.run import RunRow, RunStatus
+
+_log = logging.getLogger("ghsci.orchestration")
+
+
+class Orchestrator:
+    """End-to-end apply driver.
+
+    Holds references to a global backend (for run/task rows) and the
+    matching project backend (for the loader + indicator runtime).
+    Single-use per apply: the caller constructs one, runs it, then
+    discards.
+    """
+
+    def __init__(
+        self,
+        *,
+        global_backend: Any,
+        project_backend: Any,
+        project_id: ProjectId,
+        config_snapshot_id: ConfigSnapshotId,
+        scratch_dir: Path,
+        artifact_dir: Path | None = None,
+        cache_dir: Path | None = None,
+        code_version: str,
+        loader_classes: list[type],
+        indicator_slugs: list[str],
+        sources: dict[str, DataSourceId],
+        params_by_role: dict[str, dict[str, Any]] | None = None,
+        params_by_slug: dict[str, dict[str, Any]] | None = None,
+        scenario_id: ScenarioId | None = None,
+        network_mode: str | None = None,
+        created_by: str = "api",
+        trace_context: str | None = None,
+        event_bus: OrchestrationEventBus | None = None,
+        lineage_emitter: LineageEmitter | None = None,
+        cleanup_paths_on_terminal: list[Path] | None = None,
+        force_refresh: bool = False,
+    ) -> None:
+        self._global = global_backend
+        self._project = project_backend
+        self._project_id = project_id
+        self._config_snapshot_id = config_snapshot_id
+        # ``scratch_dir`` is the *parent* under which a per-run
+        # subdirectory is materialized lazily inside ``prepare()``
+        # (once the real run_id is known). The constructor does no
+        # filesystem I/O so callers who never dispatch — e.g., a
+        # planner that only wants the DAG — pay nothing.
+        self._scratch_root = scratch_dir
+        self._artifact_root = artifact_dir
+        self._cache_dir = cache_dir
+        """Cross-project durable cache root (``deployment.cache.dir``), threaded
+        to ``LoaderRunner.cache_dir`` for Tier-1 source downloads."""
+        self._force_refresh = force_refresh
+        """Per-apply 'refresh sources' intent — see ``LoaderRunner.force_refresh``."""
+        """Durable per-project artifact root, threaded into
+        ``LoaderRunner.artifact_dir`` so loaders that produce
+        durable side-artifacts referenced from canonical rows
+        (NetworkLoader's pickled graph; future analogues) write
+        outside the per-run scratch tree. Production callers
+        derive this from ``deployment.storage.data_dir / 'artifacts'
+        / <project_id>``; ``None`` is allowed (e.g. legacy tests
+        without NetworkLoader in the plan), and the loader itself
+        raises loud if it needs the root but doesn't have one."""
+        self._code_version = code_version
+        self._loader_classes = loader_classes
+        self._indicator_slugs = indicator_slugs
+        self._sources = sources
+        self._params_by_role = params_by_role or {}
+        # Per-indicator parameters (the indicator analogue of params_by_role).
+        # Threaded into ``worker.run_indicator(parameters_json=…)`` so an
+        # indicator's project-configured knobs (e.g. accessibility distance /
+        # density buffer / destination criteria) reach its kernel. Empty for
+        # indicators with no project overrides → spec-default params.
+        self._params_by_slug = params_by_slug or {}
+        self._scenario_id = scenario_id
+        self._network_mode = network_mode
+        self._created_by = created_by
+        self._trace_context = trace_context
+        self._plan: ApplyDagPlan | None = None
+        self._scratch_dir: Path | None = None
+        self._run_id: RunId | None = None
+        # (node_ref, error) for each task that FAILED this dispatch — the root
+        # causes (cascade "skipped" tasks are excluded). Summarized into
+        # ``run.error`` at terminal completion so a failed run explains itself
+        # (the UI/runs-list shows WHY without a per-task drill-down). Reset per
+        # ``dispatch()``.
+        self._failures: list[tuple[str, str]] = []
+        # ``None`` is allowed so unit/integration tests can run the
+        # orchestrator without an SSE/cancellation surface; production
+        # callers (FastAPI handler) always supply one.
+        self._bus = event_bus
+        # ``None`` falls through to a no-op emitter so the dispatch
+        # path is branch-free; production wires File/HTTP emitter via
+        # ``app.state.lineage_emitter``.
+        self._lineage: LineageEmitter = lineage_emitter or NullLineageEmitter()
+        # Files to unlink in the terminal handler regardless of run
+        # outcome. Codex M6 review #16: the API's staged source
+        # copies were leaking on the OWNER path (successful applies)
+        # because cleanup only fired on replay / 409 exits. Now the
+        # orchestrator owns the file's lifetime: stage handed in
+        # here, unlinked when the run reaches terminal.
+        self._cleanup_paths_on_terminal: list[Path] = list(
+            cleanup_paths_on_terminal or []
+        )
+
+    def prepare(self, run_row: RunRow | None = None) -> RunRow:
+        """Build + persist the DAG, transition the run row to
+        ``running``. Returns the (now-running) run row.
+
+        ``run_row`` (default ``None``) lets the caller open the run
+        atomically (via
+        ``RunRepository.open_run_if_none_in_flight``) BEFORE
+        invoking the orchestrator. Production HTTP path passes a
+        pre-opened row so the find-vs-open race documented in
+        ``open_run_if_none_in_flight`` is closed end-to-end. Tests
+        and the synchronous ``run()`` helper let the orchestrator
+        open its own run for ergonomics — those callers don't have
+        a concurrent-apply concern.
+
+        Splits cleanly from ``dispatch`` so HTTP handlers can
+        return ``run_id`` to the client *before* dispatch begins;
+        pair with ``dispatch()`` from a background thread."""
+        if run_row is None:
+            # Self-opened rows (tests / run()) derive the kind from the
+            # phases: no loaders + indicators only = an indicator_only run.
+            # Production passes a pre-opened row with the kind already set.
+            self_kind: Any = (
+                "indicator_only"
+                if not self._loader_classes and self._indicator_slugs
+                else "apply"
+            )
+            run_row = self._global.run.open_run(
+                project_id=self._project_id,
+                config_snapshot_id=self._config_snapshot_id,
+                kind=self_kind,
+                intent_json={
+                    "loader_node_refs": [
+                        cls.__loader_spec__.integration_role  # type: ignore[attr-defined]
+                        for cls in self._loader_classes
+                    ],
+                    "indicator_slugs": list(self._indicator_slugs),
+                },
+                scenario_id=self._scenario_id,
+                created_by=self._created_by,
+                code_version=self._code_version,
+                trace_context=self._trace_context,
+            )
+
+        # All preparation steps after ``open_run`` are guarded — any
+        # exception (DAG cycle, FK validation failure, scratch mkdir
+        # error, ANY unanticipated error) must mark the durable run
+        # ``failed`` before propagating. Otherwise the row sits
+        # ``pending``, ``find_in_flight`` keeps treating it as
+        # active, and subsequent applies are blocked until process
+        # restart reconciliation. Codex M6 reviews #6 (mkdir) and #7
+        # (DAG/task persistence) flagged narrower variants of this
+        # invariant; the unified guard closes both.
+        try:
+            plan = build_apply_dag(
+                run_id=run_row.id,
+                loader_classes=self._loader_classes,
+                indicator_slugs=self._indicator_slugs,
+            )
+            self._global.task.bulk_insert_tasks(plan.tasks)
+
+            scratch_dir = self._scratch_root / str(run_row.id)
+            scratch_dir.mkdir(parents=True, exist_ok=True)
+            self._scratch_dir = scratch_dir
+
+            # Codex M6 review #21: ``mark_run_running`` was outside
+            # the guard, so a transient repo write failure between
+            # tasks-inserted and run-marked-running stranded the run
+            # in ``pending`` and blocked the project until startup
+            # reconciliation. Folded into the same critical section.
+            running_row: RunRow = self._global.run.mark_run_running(
+                run_row.id, started_at=datetime.now(UTC)
+            )
+        except Exception as exc:
+            self._global.run.complete_run(
+                run_row.id,
+                status="failed",
+                completed_at=datetime.now(UTC),
+                error=f"prepare failed: {type(exc).__name__}: {exc}",
+            )
+            raise
+        self._plan = plan
+        self._run_id = run_row.id
+        self._publish_run_status(running_row.id, "running")
+        self._emit_lineage("START", running_row.id)
+        return running_row
+
+    def dispatch(self) -> RunRow:
+        """Execute the loader + indicator phases for the run prepared
+        by ``prepare()``. Idempotent assertion: ``prepare`` must have
+        been called first; otherwise raises ``RuntimeError``.
+
+        Exceptions during loader/indicator execution are caught,
+        attributed to the responsible task, and aggregated into a
+        ``failed`` / ``partial_success`` run. The method itself does
+        not raise on dispatch failures — the caller polls ``GET
+        /runs/{id}`` to learn the outcome."""
+        if self._plan is None or self._run_id is None:
+            raise RuntimeError("dispatch() requires prepare() to have run first")
+
+        run_id = self._run_id
+        self._failures = []  # fresh per dispatch — drives the terminal run.error
+        # Terminal-state guard (Codex M6 review #10): the per-task
+        # loops in ``_dispatch`` catch loader/indicator failures,
+        # but a repository write failure during a task transition
+        # (or any other unexpected exception in the dispatch
+        # surface) could escape. Without this guard, the run row
+        # would stay ``running`` and ``find_in_flight`` would block
+        # subsequent applies until startup reconciliation cleaned
+        # it up. We catch any unexpected exception, mark the run
+        # ``failed`` best-effort, and never let dispatch crash
+        # without leaving the run terminal.
+        try:
+            terminal_status: RunStatus = self._dispatch(run_id, self._plan)
+        except Exception as exc:
+            _log.exception(
+                "orchestrator dispatch crashed unexpectedly for run %s; "
+                "marking failed best-effort",
+                run_id,
+            )
+            error_str = f"dispatch crashed: {type(exc).__name__}: {exc}"
+            try:
+                self._global.run.complete_run(
+                    run_id,
+                    status="failed",
+                    completed_at=datetime.now(UTC),
+                    error=error_str,
+                )
+            except Exception:
+                _log.exception(
+                    "complete_run also failed for run %s after dispatch "
+                    "crash; the row may stay non-terminal until startup "
+                    "reconciliation",
+                    run_id,
+                )
+            try:
+                self._publish_run_status(run_id, "failed")
+            except Exception:
+                _log.debug("publish_run_status post-crash failed", exc_info=True)
+            self._emit_lineage("FAIL", run_id)
+            if self._bus is not None:
+                self._bus.clear_cancellation(run_id)
+            # Return the (presumably failed) row instead of re-raising
+            # so the executor future doesn't store an unhandled
+            # exception that nobody observes. The run row is the
+            # durable record of what happened.
+            crashed_row: RunRow = self._global.run.get(run_id)
+            self._cleanup_terminal_paths()
+            return crashed_row
+
+        # Codex M6 review #22: the terminal complete_run + cleanup
+        # block sat outside the dispatch crash guard. A failure on
+        # the final repo write left the run ``running``, lineage
+        # silent, and staged paths leaked. Wrap the same way the
+        # crash branch does so any failure here still leaves the
+        # run terminal and cleans up best-effort.
+        try:
+            result: RunRow = self._global.run.complete_run(
+                run_id,
+                status=terminal_status,
+                completed_at=datetime.now(UTC),
+                # Explain a failed/partial run from the tasks that actually
+                # failed; succeeded/cancelled carry no error.
+                error=(
+                    self._failure_summary()
+                    if terminal_status in ("failed", "partial_success")
+                    else None
+                ),
+            )
+        except Exception as exc:
+            _log.exception(
+                "complete_run failed for run %s after terminal dispatch; "
+                "marking failed best-effort",
+                run_id,
+            )
+            try:
+                self._global.run.complete_run(
+                    run_id,
+                    status="failed",
+                    completed_at=datetime.now(UTC),
+                    error=f"complete_run failed: {type(exc).__name__}: {exc}",
+                )
+            except Exception:
+                _log.exception(
+                    "second complete_run also failed for run %s; the row "
+                    "may stay non-terminal until startup reconciliation",
+                    run_id,
+                )
+            try:
+                self._publish_run_status(run_id, "failed")
+            except Exception:
+                _log.debug(
+                    "publish_run_status post complete_run failure", exc_info=True
+                )
+            try:
+                self._emit_lineage("FAIL", run_id)
+            except Exception:
+                _log.debug("lineage emission post complete_run failure", exc_info=True)
+            if self._bus is not None:
+                try:
+                    self._bus.clear_cancellation(run_id)
+                except Exception:
+                    _log.debug("clear_cancellation failed", exc_info=True)
+            self._cleanup_terminal_paths()
+            return cast(RunRow, self._global.run.get(run_id))
+
+        try:
+            self._publish_run_status(run_id, terminal_status)
+        except Exception:
+            _log.debug("publish_run_status failed", exc_info=True)
+        try:
+            self._emit_lineage(event_type_for_status(terminal_status), run_id)
+        except Exception:
+            _log.debug("lineage emission failed", exc_info=True)
+        if self._bus is not None:
+            try:
+                self._bus.clear_cancellation(run_id)
+            except Exception:
+                _log.debug("clear_cancellation failed", exc_info=True)
+        self._cleanup_terminal_paths()
+        return result
+
+    def run(self) -> RunRow:
+        """Synchronous shorthand: ``prepare`` then ``dispatch``. Used
+        by integration tests; production callers go through the API
+        which splits the two so the response can return early."""
+        self.prepare()
+        return self.dispatch()
+
+    def _scratch_dir_or_raise(self) -> Path:
+        """``self._scratch_dir`` is materialized in ``prepare()``;
+        accessing it before ``prepare()`` would return ``None`` and
+        silently create a subprocess-readable junk path inside the
+        loader runtime. Fail loud instead."""
+        if self._scratch_dir is None:
+            raise RuntimeError(
+                "scratch_dir is materialized inside prepare(); "
+                "call prepare() before dispatch()"
+            )
+        return self._scratch_dir
+
+    # ---- dispatch internals -----------------------------------------
+
+    def _dispatch(self, run_id: RunId, plan: ApplyDagPlan) -> RunStatus:
+        """Run loaders then indicators sequentially. Returns the
+        terminal run status.
+
+        Cancellation: between phases (and before each task within a
+        phase) the orchestrator polls ``self._bus.is_cancelled``. On
+        cancellation the remaining tasks transition to ``cancelled``
+        and the run aggregates to ``cancelled``. The architecture's
+        "≤10s budget" is satisfied at v1's per-task latency: each
+        loader / indicator on the population vertical slice is well
+        under 1s, so cancellation is surfaced within a single
+        task-completion boundary."""
+        loader_failed = False
+        any_failed = False
+        cancelled = False
+
+        runner = LoaderRunner(
+            project_backend=self._project,
+            project_id=self._project_id,
+            config_snapshot_id=self._config_snapshot_id,
+            orchestrator_run_id=run_id,
+            scratch_dir=self._scratch_dir_or_raise(),
+            artifact_dir=self._artifact_root,
+            cache_dir=self._cache_dir,
+            code_version=self._code_version,
+            registry=loader_registry,
+            force_refresh=self._force_refresh,
+        )
+
+        # Dependency-aware failure handling: a loader that fails (or is
+        # skipped because one of ITS upstreams failed) only blocks its
+        # transitive dependents — independent loaders ready on the same
+        # graph keep running. ``failed_roles`` accumulates the
+        # integration_role of every loader that failed/was-skipped;
+        # because loaders run in topological order and a skipped loader
+        # adds its own role to the set, a single direct-upstream check
+        # propagates the block transitively. This is what stops an
+        # unrelated loader failure from nuking ready siblings like
+        # RasterGrid — only the failed loader's transitive dependents skip.
+        failed_roles: set[str] = set()
+        loader_results: dict[str, Any] = {}
+        for idx, (cls, tid) in enumerate(
+            zip(plan.loader_classes, plan.loader_task_ids, strict=True)
+        ):
+            if self._is_cancelled(run_id):
+                cancelled = True
+                self._cancel_remaining(
+                    plan.loader_task_ids[idx:] + plan.indicator_task_ids
+                )
+                break
+
+            spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
+
+            blocking = set(spec.upstream_loaders) & failed_roles
+            if blocking:
+                # An upstream this loader depends on already failed — it
+                # cannot run. Mark it skipped and propagate the block to
+                # its own downstreams.
+                loader_failed = True
+                any_failed = True
+                failed_roles.add(spec.integration_role)
+                self._complete(
+                    tid,
+                    "skipped",
+                    error=f"upstream task failed: {sorted(blocking)}",
+                )
+                continue
+
+            self._transition_ready(tid)
+            self._mark_running(tid)
+            try:
+                loader_results = runner.run_one(
+                    cls,
+                    results=loader_results,
+                    sources=self._sources,
+                    params_by_role=self._params_by_role,
+                )
+                result = loader_results[spec.integration_role]
+                self._complete(
+                    tid, "succeeded", ingestion_run_id=result.ingestion_run_id
+                )
+            except Exception as exc:
+                loader_failed = True
+                any_failed = True
+                failed_roles.add(spec.integration_role)
+                self._complete(tid, "failed", error=str(exc))
+                # Do NOT break — independent loaders downstream in the
+                # iteration may still be runnable. Their own ``blocking``
+                # check decides whether they skip.
+                continue
+
+        if cancelled:
+            return "cancelled"
+        if loader_failed:
+            # Some loader failed/was skipped. Independent loaders that ran
+            # still committed their canonical rows, but every indicator
+            # depends on the full loader chain (the conservative v1 task
+            # edge — ``build_apply_dag`` makes each indicator depend on
+            # every loader), so the indicator phase is skipped wholesale
+            # and the run aggregates to ``failed``. Precise per-indicator
+            # loader dependencies (so survivors compute) land with the
+            # is_critical slice.
+            self._cancel_remaining(
+                plan.indicator_task_ids,
+                error="upstream task failed; loader chain incomplete",
+                terminal_status="skipped",
+            )
+            return "failed"
+
+        worker = IndicatorWorker(
+            project_backend=self._project,
+            project_id=self._project_id,
+            config_snapshot_id=self._config_snapshot_id,
+            registry=indicator_registry,
+            scratch_dir=self._scratch_dir_or_raise(),
+            code_version=self._code_version,
+        )
+
+        indicators_succeeded = 0
+        for idx, (slug, tid) in enumerate(
+            zip(plan.indicator_slugs, plan.indicator_task_ids, strict=True)
+        ):
+            if self._is_cancelled(run_id):
+                cancelled = True
+                self._cancel_remaining(plan.indicator_task_ids[idx:])
+                break
+
+            self._transition_ready(tid)
+            self._mark_running(tid)
+            try:
+                rs = worker.run_indicator(
+                    slug,
+                    task_id=tid,
+                    scenario_id=self._scenario_id,
+                    network_mode=self._network_mode,
+                    parameters_json=self._params_by_slug.get(slug),
+                )
+                self._complete(tid, "succeeded", indicator_result_set_id=rs.id)
+                indicators_succeeded += 1
+            except Exception as exc:
+                any_failed = True
+                self._complete(tid, "failed", error=str(exc))
+
+        if cancelled:
+            return "cancelled"
+        if any_failed:
+            # ``partial_success`` means "the loader chain completed but some
+            # indicators failed". An indicator-only run has no loader phase:
+            # if EVERY indicator failed it produced nothing → ``failed``.
+            if not plan.loader_classes and indicators_succeeded == 0:
+                return "failed"
+            return "partial_success"
+        return "succeeded"
+
+    # ---- helpers that emit SSE events on transitions ----------------
+
+    def _is_cancelled(self, run_id: RunId) -> bool:
+        return self._bus is not None and self._bus.is_cancelled(run_id)
+
+    def _publish_run_status(self, run_id: RunId, status: RunStatus) -> None:
+        publish_run_status(self._bus, run_id, status)
+
+    def _cleanup_terminal_paths(self) -> None:
+        """Unlink every path in ``cleanup_paths_on_terminal`` once
+        the run reaches a terminal status (succeeded, failed,
+        cancelled, partial_success). Best-effort: failures are
+        logged but don't propagate (the run row is already
+        durable). Codex M6 review #16 caught the staged-source
+        leak that this closes."""
+        for path in self._cleanup_paths_on_terminal:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                _log.debug("post-terminal cleanup of %s failed", path, exc_info=True)
+
+    def _emit_lineage(self, event_type: Any, run_id: RunId) -> None:
+        """Emit a run-level OpenLineage event. Lineage is
+        observability — emit failures (slow disk, transient network
+        error from a future HTTP transport) must NOT propagate up
+        and crash the orchestrator. The run row's terminal status is
+        already persisted by the time we reach the terminal emit; a
+        START emit failure is recoverable via reconciliation."""
+        try:
+            self._lineage.emit(
+                make_run_event(
+                    event_type=event_type,
+                    run_id=run_id,
+                    project_id=self._project_id,
+                    config_snapshot_id=self._config_snapshot_id,
+                    scenario_id=self._scenario_id,
+                    code_version=self._code_version,
+                    trace_context=self._trace_context,
+                )
+            )
+        except Exception:
+            _log.exception(
+                "lineage emit failed (event_type=%s, run_id=%s); "
+                "continuing — orchestrator state is unaffected",
+                event_type,
+                run_id,
+            )
+
+    def _publish_task(self, task_row: Any) -> None:
+        publish_task_transition(self._bus, task_row)
+
+    def _transition_ready(self, tid: TaskId) -> None:
+        # The extra ``get`` after ``transition_ready`` costs one round
+        # trip per task (≤30 per run). Acceptable at v1 scale; when
+        # the parallel-pool dispatcher in slice 5 fans tasks out
+        # in batches, we'll swap ``transition_ready`` for a variant
+        # that returns the updated rows so SSE events fire from the
+        # write itself.
+        self._global.task.transition_ready([tid])
+        self._publish_task(self._global.task.get(tid))
+
+    def _mark_running(self, tid: TaskId) -> None:
+        row = self._global.task.mark_task_running(tid, started_at=datetime.now(UTC))
+        self._publish_task(row)
+
+    def _complete(
+        self,
+        tid: TaskId,
+        status: Any,
+        *,
+        ingestion_run_id: Any = None,
+        indicator_result_set_id: Any = None,
+        error: str | None = None,
+    ) -> None:
+        row = self._global.task.complete_task(
+            tid,
+            status=status,
+            completed_at=datetime.now(UTC),
+            ingestion_run_id=ingestion_run_id,
+            indicator_result_set_id=indicator_result_set_id,
+            error=error,
+        )
+        # Record only genuine failures (the exceptions), not cascade "skipped"
+        # tasks — those are effects, not the reason. Feeds ``_failure_summary``.
+        if status == "failed" and error:
+            self._failures.append((row.node_ref, error))
+        self._publish_task(row)
+
+    def _failure_summary(self) -> str | None:
+        """A concise, human-readable reason a run ended failed/partial: the first
+        failed task's ``node_ref`` + message, plus a count of any others. Stored
+        as ``run.error`` (→ ``last_run.error`` → the Explore "Build failed" line)
+        so the failure is evident without drilling into per-task errors."""
+        if not self._failures:
+            return None
+        node_ref, raw = self._failures[0]
+        msg = (raw.strip().splitlines()[0] if raw and raw.strip() else "failed")[:300]
+        summary = f"{node_ref}: {msg}"
+        extra = len(self._failures) - 1
+        if extra > 0:
+            summary += f" (+{extra} more task{'s' if extra != 1 else ''} failed)"
+        return summary
+
+    def _cancel_remaining(
+        self,
+        task_ids: list[TaskId],
+        *,
+        error: str | None = None,
+        terminal_status: str = "cancelled",
+    ) -> None:
+        """Mark ``task_ids`` cancelled (default) or skipped (used
+        when an upstream failure cascades). Each transition emits
+        a task_status event so SSE consumers see the cascade."""
+        for tid in task_ids:
+            self._complete(
+                tid,
+                terminal_status,
+                error=error or f"run {terminal_status}",
+            )

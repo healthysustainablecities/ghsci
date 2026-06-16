@@ -1,0 +1,131 @@
+"""Shared durable artifact cache for loaders (per ``docs/architecture/CACHING.md``).
+
+Loaders produce two kinds of expensive artifact:
+
+- **Tier 1 — source downloads** (OSM region extract, population country raster):
+  identified by their *source* (extract id, country+year), so the same bytes serve
+  every project in that region. They live in the cross-project cache root
+  (``ctx.cache_dir/<namespace>``).
+- **Tier 2 — derived computations** (parsed GeoParquet, the routable network graph,
+  GTFS stop stats): identified by their *inputs* (the loader's
+  ``input_fingerprint`` — params + upstream identity + source content), so any
+  config/param change re-derives. They live in the per-project artifact root
+  (``ctx.artifact_dir/<namespace>``).
+
+Before this module each loader hand-rolled the same stage→hash→atomic-promote dance
+(``OsmLoader._standardized_landing``, ``NetworkLoader`` persist, ``_population_fetch``).
+The single primitive here is ``get_or_build``: it checks the durable landing **before**
+the expensive op (the property the old network cache lacked — it content-addressed the
+*output*, so it could only skip the parquet *write*, never the graph *build*).
+
+Invalidation is by construction: the cache key is an input fingerprint, so a changed
+input → a different key → a miss → a rebuild. ``force_refresh`` (the per-apply operational
+bust) turns every hit into a miss.
+
+Fail-soft like the rest of the cache layer: when a durable root is ``None`` (legacy
+callers / tests that plumb no ``artifact_dir``/``cache_dir``) the artifact lands in the
+per-run scratch dir instead — the loader recomputes each run rather than failing.
+"""
+
+from __future__ import annotations
+
+import shutil
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
+
+from ghsci._hashing import canonical_digest
+
+if TYPE_CHECKING:
+    from ghsci.loaders.types import LoaderContext
+
+CacheTier = Literal[1, 2]
+
+
+def fingerprint(*parts: Any) -> str:
+    """Stable hex digest over ``parts`` as the cache key.
+
+    Canonical JSON (``sort_keys`` + ``default=str``) so dict ordering doesn't perturb
+    the hash and non-JSON types (Path, UUID, tuple) round-trip stably — the same
+    serialization discipline the runner's idempotency key uses.
+    """
+    return canonical_digest(parts)
+
+
+def durable_base(ctx: LoaderContext, namespace: str, *, tier: CacheTier) -> Path:
+    """The durable root for ``namespace`` at ``tier``.
+
+    - Tier 1 → ``ctx.cache_dir/<namespace>`` — ``cache_dir`` is the SHARED
+      cross-project root, so ``namespace`` is the source/role name (``"osm"``,
+      ``"population"``).
+    - Tier 2 → ``ctx.artifact_dir/<namespace>`` — ``artifact_dir`` is ALREADY the
+      per-role durable dir (``…/artifacts/<project>/<role>``), so ``namespace`` is
+      the artifact *kind* within the role (``"standardized"``, ``"graph"``,
+      ``"stats"``), not the role name.
+
+    Falls back to a per-run scratch subdir when the tier's durable root is ``None``
+    (no cross-project cache / no artifact root plumbed) so the loader degrades to
+    recompute-each-run rather than raising.
+    """
+    if tier == 1:
+        root = ctx.cache_dir
+        scratch_fallback = ctx.raw_dir
+    else:
+        root = ctx.artifact_dir
+        scratch_fallback = ctx.standardized_dir
+    base = root if root is not None else scratch_fallback
+    return base / namespace
+
+
+def get_or_build(
+    landing_dir: Path,
+    members: Sequence[str],
+    build: Callable[[Path], None],
+    *,
+    force: bool = False,
+) -> Path:
+    """Return ``landing_dir``, building its ``members`` exactly once.
+
+    **HIT** — every file in ``members`` already exists under ``landing_dir`` (and
+    ``force`` is false): return immediately; ``build`` is **never called** (this is what
+    skips the expensive download/compute on a rebuild).
+
+    **MISS** (or ``force``) — run ``build(staging)`` to write every ``members`` file into
+    a fresh staging dir, then atomically promote staging → ``landing_dir``. ``build`` owns
+    writing exactly the declared member filenames into the dir it is handed.
+
+    ``force`` (the per-apply ``ctx.force_refresh``) forces a rebuild even on a warm cache:
+    the stale landing is removed first so the fresh artifact replaces it.
+
+    Concurrency note: v1 is single-writer per project DB, so no inter-process lock is
+    needed; the staging-then-rename keeps a crash mid-build from leaving a half-written
+    landing that a later run would treat as a hit.
+    """
+    landing_dir = Path(landing_dir)
+    if not force and all((landing_dir / m).exists() for m in members):
+        return landing_dir
+
+    staging = landing_dir.parent / f".staging_{landing_dir.name}"
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True, exist_ok=True)
+    try:
+        build(staging)
+        missing = [m for m in members if not (staging / m).exists()]
+        if missing:
+            raise FileNotFoundError(
+                f"artifact build did not produce expected member(s) {missing} "
+                f"in {staging!s}"
+            )
+        # Promote: replace any stale landing (force-refresh or a prior partial) with
+        # the freshly-staged dir. rmtree+rename is atomic enough for single-writer v1.
+        landing_dir.parent.mkdir(parents=True, exist_ok=True)
+        if landing_dir.exists():
+            shutil.rmtree(landing_dir, ignore_errors=True)
+        staging.rename(landing_dir)
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return landing_dir
+
+
+__all__ = ["CacheTier", "durable_base", "fingerprint", "get_or_build"]
