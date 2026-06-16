@@ -11,8 +11,9 @@
 	import { problemMessage } from '$lib/api/submit';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { topbar } from '$lib/stores/topbar.svelte';
-	import { projectAssetsQuery, triggerRefreshSources, formatBytes } from '$lib/api/assets';
+	import { projectAssetsQuery, triggerRefreshSources } from '$lib/api/assets';
 	import { runProgressQuery, RUN_TERMINAL } from '$lib/api/layers';
+	import { formatBytes } from '$lib/utils';
 	import { Button } from '$lib/components/ui/button';
 
 	// Project-scoped: with no project open, bounce to the selector. Wait for the
@@ -40,9 +41,7 @@
 	let notified: string | null = null;
 
 	const progress = runProgressQuery(() => refreshRunId);
-	const progressStatus = $derived(
-		(progress.data as { status?: string } | undefined)?.status ?? null
-	);
+	const progressStatus = $derived(progress.data?.status ?? null);
 	const refreshing = $derived(
 		posting || (!!refreshRunId && !(progressStatus && RUN_TERMINAL.has(progressStatus)))
 	);
