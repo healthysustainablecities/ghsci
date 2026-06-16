@@ -4,96 +4,114 @@ An open-source tool for measuring, monitoring, and reporting on policy and spati
 
 The software supports comparisons within- and between-cities and across time, benchmarking, analysis and monitoring of local policies, tracking progress, and informing interventions toward healthy, equitable and sustainable cities. It generates resources including maps, figures, and reports in multiple languages so they can be made accessible to local communities and stakeholders as evidence to advocate for change.
 
-## Status: v2 rebuild in progress
+## Status: v2 rebuild
 
-The legacy v0 codebase has been deleted. The repo is currently at **Milestone 0** of the v2 implementation roadmap — only test infrastructure, repository-port stubs, and the architecture documentation set are in place. **There is no working API or frontend yet.** M1 onward rebuilds them per the architecture contracts.
+This is the **2025+ v2 rebuild** of the GHSCI tool. The legacy v0 codebase has been deleted (find it in the git history of the [legacy repo](https://github.com/healthysustainablecities/global-indicators), or via `git log --before=2026-01-01`).
 
-If you are looking for the legacy version, check the git history (`git log --before=2026-01-01`).
+The v2 implementation is a **working full-stack application**: a FastAPI service with a durable orchestrator (SSE progress streams, lineage emission, cancellation/resume), a complete indicator catalog, and a SvelteKit frontend. The population, OpenStreetMap network, grid, and accessibility pipelines run end-to-end — from a place-name search to ingested map layers and computed indicators.
 
-## Read this first
+## Architecture (read first)
 
-The full target architecture is in [`docs/architecture/`](docs/architecture/) — 21 numbered documents read in order. Start with [`docs/architecture/README.md`](docs/architecture/README.md).
-
-The detailed implementation roadmap (14 milestones with runnable acceptance checks) is in `~/.claude/plans/foamy-bubbling-whisper.md`.
-
-Quick orientation in [`CLAUDE.md`](CLAUDE.md).
+The full target architecture is in [`docs/architecture/`](docs/architecture/) — 20 numbered documents read in order. Start with [`docs/architecture/README.md`](docs/architecture/README.md). [`CLAUDE.md`](CLAUDE.md) is a quick orientation to the codebase.
 
 ## Prerequisites
 
 - **Python 3.12+**
-- **DuckDB ≥ 1.1** (with the spatial extension; auto-installed at runtime)
-- **Node.js 18+** (for the SvelteKit frontend toolchain — frontend buildout in M11)
+- **DuckDB ≥ 1.1** with the spatial extension (auto-installed at runtime)
+- **Node.js 20+** (for the SvelteKit frontend)
 
-## Installation (M0)
+## Quick start
+
+GHSCI runs as **two processes**: the FastAPI **API** (uvicorn) and the SvelteKit **web** UI. The web server is the single public origin and proxies `/api` to the API, so there is no CORS to configure and no Docker.
 
 ```bash
 # Clone
 git clone https://github.com/healthysustainablecities/ghsci.git
 cd ghsci
 
-# Python venv
-python -m venv venv
-source venv/bin/activate
+# Python venv (the Makefile expects it at .venv)
+python -m venv .venv
+source .venv/bin/activate
+make install-dev          # = pip install -e .[test]
 
-# Install in editable mode with test extras (ruff + mypy + pytest-asyncio)
-make install-dev   # = pip install -e .[test]
+# Frontend deps
+npm --prefix svelte install
+
+# Run the dev stack: API (auto-reload) + Vite dev server (proxies /api).
+# First run creates .env from .env.example; edit it if you need to.
+make dev
 ```
+
+Open the Vite URL it prints (**http://localhost:5173**). If the landing page renders, search for a city and you have a working install. `Ctrl-C` stops both processes; `make stop` clears any orphaned apply workers.
+
+For a built single-origin run and remote/HTTPS deployment (systemd, TLS), see **[`docs/DEPLOY.md`](docs/DEPLOY.md)**.
+
+## Configuration
+
+Copy and edit the environment template (`make dev`/`make run` create it for you on first run):
+
+```bash
+cp .env.example .env
+```
+
+Everything has a working local default — `.env` is optional for a local run. The two namespaces:
+
+- `GHSCI_*` → the backend/API (`DeploymentConfig`; `GHSCI_<section>__<field>`). `GHSCI_STORAGE__DATA_DIR` (default `./data`) is the single storage location — DuckDB paths and the upload sandbox derive from it.
+- bare vars (`PORT`, `ORIGIN`, …) → the web server.
+
+For heavier geocoding set your own Nominatim `User-Agent` with a real contact — see the comments in `.env.example`.
 
 ## Common commands
 
-### Backend (Python)
-
 ```bash
 make help             # list every target
-
-# Tests — see docs/architecture/15_TESTING.md
-make test-fast        # Tier 1+2+3 (~60 s)        — every-commit cadence
-make test-pre-merge   # + Tier 4 (~15 min)        — pre-merge cadence
-make test-all         # + Tier 5 (~30 min)        — nightly / release cadence
-
-# Per-tier:
-make test-decorator   # Tier 1 — decorator/sync validation
-make test-unit        # Tier 2 — kernel-only unit tests
-make test-contract    # Tier 3 — repository contract tests (memory + duckdb)
-make test-integration # Tier 4 — loader integration tests
-make test-e2e         # Tier 5 — apply smoke / E2E
-
-# Quality gates:
-make lint             # ruff check + ruff format --check
-make type-check       # mypy --strict
+make dev              # API + Vite dev server (fast inner loop)
+make run              # built single-origin run (cd svelte && npm run build first)
+make stop             # stop the dev/run stack + orphaned apply workers
 ```
 
-There is **no `run-api.sh`** — the FastAPI server lands in M1+. Until then this is a Python library + test harness, not a runnable service.
+### Tests (see [`docs/architecture/15_TESTING.md`](docs/architecture/15_TESTING.md))
+
+```bash
+make test-fast        # Tier 1+2+3 (~60 s)   — every-commit cadence
+make test-pre-merge   # + Tier 4             — pre-merge cadence
+make test-all         # + Tier 5             — nightly / release cadence
+make test-parity      # Las Palmas legacy-v0 parity (needs the global-indicators checkout)
+
+# Per-tier: make test-decorator | test-unit | test-contract | test-integration | test-e2e
+```
+
+### Quality gates
+
+```bash
+make lint             # ruff check + ruff format --check
+make type-check       # mypy --strict
+make generate-api     # regenerate openapi.json + the typed frontend client after API changes
+```
 
 ### Frontend (SvelteKit, in `svelte/`)
 
-`svelte/src/` is a placeholder until M11 (frontend buildout). The toolchain stays alive so M11 has a working `npm run dev` to build on.
-
 ```bash
-./run-frontend.sh    # = cd svelte && npm run dev (after `npm install`)
-
-# or directly:
 cd svelte
 npm install
-npm run dev          # vite dev server; serves the M0 placeholder
-npm run check        # svelte-check (typecheck)
-npm run lint         # prettier --check + eslint
+npm run dev           # vite dev server
+npm run check         # svelte-check (typecheck)
+npm run lint          # prettier --check + eslint
 npm run build
 ```
 
 ## Implementation posture
 
-1. **Greenfield structure, ported algorithms.** Modules and contracts are written fresh; algorithm content (OSM tag rules, accessibility math, indicator formulas) is ported from legacy git history at milestone-time, not before.
-2. **No parallel-run / no backward compatibility.** The legacy v0 code has been deleted. There is no fallback path.
-3. **Tests with the code, not after.** Tier 1+2+3 mandatory in same PR as features. Tier 4+5 gate releases.
-4. **Per-milestone legacy audit.** Every milestone begins with a "what does the legacy reference repo carry that this milestone must capture?" pass.
+1. **Greenfield structure, ported algorithms.** Modules and contracts are written fresh; algorithm content (OSM tag rules, accessibility math, indicator formulas) is ported from the legacy reference and validated against it (see `tests/parity/`).
+2. **No parallel-run / no backward compatibility.** The legacy v0 code has been deleted; there is no fallback path. Where a modern and a legacy formula must coexist, they are different indicator slugs.
+3. **Tests with the code, not after.** Tier 1+2+3 are mandatory in the same PR as features; Tier 4+5 gate releases.
+4. **DuckDB-first, storage-abstracted.** Application code depends on repository interfaces, never on DuckDB SQL directly, keeping PostgreSQL/PostGIS as a forward constraint.
 
 ## Reference
 
 - Legacy v0 reference: <https://github.com/healthysustainablecities/global-indicators>
-- Software-planning notes: <https://github.com/healthysustainablecities/ghsci-software-planning>
 - Architecture: [`docs/architecture/`](docs/architecture/)
-- Implementation roadmap: `~/.claude/plans/foamy-bubbling-whisper.md`
+- Deployment: [`docs/DEPLOY.md`](docs/DEPLOY.md)
 
 ## License
 
