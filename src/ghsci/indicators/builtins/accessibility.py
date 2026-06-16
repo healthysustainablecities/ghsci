@@ -1,0 +1,732 @@
+"""Accessibility producers — per-sample-point network metrics as scalar
+``direct`` indicators.
+
+These indicators replace the former ``AccessibilityLoader`` (a
+``@source_loader`` that ran a multi-source rustworkx Dijkstra during the
+**ingest apply** and wrote observations). Computing "distance to the nearest
+market over the pedestrian network" needs the routable graph + a Dijkstra — it
+is a **derived metric**, not an ingested fact — so in GHSCI's paradigm each is
+an ``indicator_result``, exactly like the existing ``population_per_sqkm``
+(``computation_kind="direct"``, ``FeatureInput`` + ``ObservationInput`` →
+scalar numeric result per feature). Reclassifying keeps ingest lightweight
+(Explore no longer triggers the ~13-minute Dijkstra) and makes the model more
+consistent: facts are observations, computed metrics are indicator results.
+
+Two families live here, all sharing one Dijkstra/graph core:
+
+* **Distance producers** (8): ``sp_distance_<destination>_m`` — per-sample-point
+  network distance to the nearest destination of a category. Consumed by the
+  Family-1 ``sp_access_<x>_score`` composites (soft-threshold scoring).
+* **Density producers** (2): ``sp_local_nh_avg_pop_density`` /
+  ``sp_local_nh_avg_intersection_density`` — neighbourhood population +
+  intersection density within a network buffer. Consumed by the Family-2-gc
+  grid roll-ups and the Family-3 walkability composite.
+
+**Inputs** (resolved by the worker through the project DB — the same machinery
+``population_per_sqkm`` uses): ``FeatureInput("network")`` (the sentinel feature
+whose ``attributes_json`` points at the GeoParquet nodes+edges), the projected
+``FeatureInput("sample_point")`` origins (already in the network's metric CRS —
+see the sample_point CRS gotcha in CLAUDE.md), the destination
+``FeatureInput(...)`` for the category (EPSG:4326, reprojected here), and for
+density ``FeatureInput("grid_cell")`` + ``ObservationInput("population_total")``.
+
+**Per-project params** flow through the indicator-parameter channel
+(``resolve_indicator_run_args`` → ``params_by_slug`` → ``worker.run_indicator``):
+the generic ``ghsci.indicators.config.indicator_params_by_slug`` overlays
+``project_config.indicators.overrides[slug]`` on each indicator's parameter-model
+defaults (the indicator analogue of the loaders' ``params_by_role``).
+
+**Graph build** is memoized at the artifact level by
+``_network_io._build_graph_cached`` (keyed on the network artifact's content
+hash), so the ~10 producers that run sequentially in one worker process rebuild
+the osmnx graph **once** and reuse it. The cheap per-producer rebuild of the
+rustworkx ``PyGraph`` + KDTree over that shared graph is left un-cached (O(V+E),
+milliseconds) — the expensive parquet read + ``graph_from_gdfs`` is the part
+worth memoizing, and the bounded LRU there keeps the long-lived API process from
+growing without bound.
+
+**Null metrics**: a sample point with no destination reachable within the search
+radius (or a category with zero destinations in the AOI) yields a
+``quality_flag="null"`` row. The downstream ``ObservationInput``/
+``IndicatorResultInput(projection="values")`` path filters NULLs at the SQL
+level, so the soft-threshold scorer naturally lands at "no access" — matching
+the legacy loader's null-observation behaviour.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any, cast
+
+import shapely.geometry
+import shapely.wkb
+
+from ghsci.indicators.builtins._accessibility_config import (
+    _CURATED_CRS,
+    _DENSITY_PRODUCERS,
+    DESTINATION_CATEGORIES,
+    DensityProducerParams,
+    DistanceProducerParams,
+    _DestSpec,
+)
+from ghsci.indicators.builtins._accessibility_core import (
+    _batch_nearest_distance,
+    _build_rx_network,
+    _interpolate_density,
+    _interpolate_distance,
+    _reachable_nodes,
+    _reproject,
+    _snap_points_to_nodes,
+    _SPEndpoints,
+)
+from ghsci.indicators.builtins._factory import KernelBody, register_from_table
+from ghsci.indicators.idl import (
+    FeatureInput,
+    IndicatorContext,
+    IndicatorResultRow,
+    ObservationInput,
+)
+
+# ---------------------------------------------------------------------
+# Routing-structure build (shared graph + rustworkx PyGraph + KDTree).
+# ---------------------------------------------------------------------
+
+
+def _routing_structures(
+    sentinel_feature: Any,
+) -> tuple[Any, Any, Any, Any, dict[Any, int]]:
+    """``(osmnx_graph, rx_graph, node_coords, kdtree, nid_to_idx)`` for the
+    network the sentinel feature points at.
+
+    The osmnx graph is loaded via ``_network_io.load_network_graph_from_feature``
+    — which is memoized at the artifact-content level (one parquet read +
+    ``graph_from_gdfs`` per network artifact, reused across the sibling
+    producers in this process). The rustworkx ``PyGraph`` + KDTree are rebuilt
+    per call (O(V+E), cheap) over that shared graph; the expensive part is the
+    memoized load, not this rebuild.
+    """
+    from ghsci.loaders.builtins._network_io import load_network_graph_from_feature
+
+    graph = load_network_graph_from_feature(sentinel_feature)
+    rx_graph, coords, kdtree, nid_to_idx = _build_rx_network(graph)
+    return graph, rx_graph, coords, kdtree, nid_to_idx
+
+
+@dataclass(frozen=True)
+class _RoutingCtx:
+    """The shared inputs every accessibility producer needs: the network
+    sentinel + rebuilt routing structures + snapped sample points + CRS."""
+
+    sentinel: Any
+    graph: Any
+    rx_graph: Any
+    kdtree: Any
+    sample_points: list[tuple[Any, shapely.geometry.Point]]
+    sp_node_ids: list[tuple[Any, int]]
+    sp_endpoints: dict[Any, _SPEndpoints]
+    net_crs: str
+
+
+def _prepare_routing(inputs: dict[str, Any]) -> _RoutingCtx | None:
+    """Shared kernel prologue for both the distance and density producers:
+    locate the ``network`` sentinel, (re)build the routing structures, load +
+    snap the sample points, resolve the network CRS. Returns ``None`` when the
+    sentinel, the network nodes, or the sample points are absent — the producer
+    then yields nothing (its result_set is empty-but-succeeded)."""
+    from ghsci.loaders.builtins._network_io import network_crs as _net_crs
+
+    sentinel = next((f for f in inputs["network"] if f.type_slug == "network"), None)
+    if sentinel is None:
+        return None
+    graph, rx_graph, _coords, kdtree, nid_to_idx = _routing_structures(sentinel)
+    if kdtree is None:
+        return None
+    sample_points = _load_sample_points(inputs["sample_points"])
+    if not sample_points:
+        return None
+    return _RoutingCtx(
+        sentinel=sentinel,
+        graph=graph,
+        rx_graph=rx_graph,
+        kdtree=kdtree,
+        sample_points=sample_points,
+        sp_node_ids=_map_sample_points_to_nodes(kdtree, sample_points),
+        sp_endpoints=_load_sample_point_endpoints(inputs["sample_points"], nid_to_idx),
+        net_crs=_net_crs(graph),
+    )
+
+
+def _load_sample_points(
+    sample_point_rows: list[Any],
+) -> list[tuple[Any, shapely.geometry.Point]]:
+    """``[(sample_point_id, Point), …]`` from the resolved ``sample_point``
+    feature rows. The points are already in the network's metric CRS (per the
+    SamplePointLoader contract — see the sample_point CRS gotcha in CLAUDE.md),
+    so they need no reprojection before the KDTree snap."""
+    out: list[tuple[Any, shapely.geometry.Point]] = []
+    for feat in sample_point_rows:
+        if feat.type_slug != "sample_point":
+            continue
+        geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
+        out.append((feat.id, cast(shapely.geometry.Point, geom)))
+    return out
+
+
+def _map_sample_points_to_nodes(
+    kdtree: Any, sample_points: list[tuple[Any, shapely.geometry.Point]]
+) -> list[tuple[Any, int]]:
+    """Snap each sample point to its nearest node; preserve input order so
+    distance emission can zip-iterate."""
+    idxs = _snap_points_to_nodes(kdtree, [pt for _, pt in sample_points])
+    # ``idxs`` is always ``len(sample_points)`` — it's snapped from those same
+    # points — so ``strict=True`` is an invariant guard, not a behavioural change.
+    return [(sp_id, idx) for (sp_id, _pt), idx in zip(sample_points, idxs, strict=True)]
+
+
+def _load_sample_point_endpoints(
+    sample_point_rows: list[Any], nid_to_idx: dict[Any, int]
+) -> dict[Any, _SPEndpoints]:
+    """``{sample_point_id: _SPEndpoints}`` from the ``n1``/``n2``/``*_distance``
+    keys SamplePointLoader stores in ``attributes_json`` (street-sample-points
+    origin model). Sample points without those keys (e.g. the ``grid`` origin
+    model) get no entry — the two-node path falls back to the nearest-node snap
+    for them. The stored node ids are strings (``str(osmid)``); ``nid_to_idx`` is
+    keyed by the graph's native node id, so we match on string form."""
+    idx_by_str = {str(nid): idx for nid, idx in nid_to_idx.items()}
+    out: dict[Any, _SPEndpoints] = {}
+    for feat in sample_point_rows:
+        if feat.type_slug != "sample_point":
+            continue
+        attrs = getattr(feat, "attributes_json", None) or {}
+        if "n1" not in attrs or "n2" not in attrs:
+            continue
+        out[feat.id] = _SPEndpoints(
+            n1_idx=idx_by_str.get(str(attrs["n1"])),
+            n2_idx=idx_by_str.get(str(attrs["n2"])),
+            n1_distance=float(attrs.get("n1_distance", 0.0)),
+            n2_distance=float(attrs.get("n2_distance", 0.0)),
+        )
+    return out
+
+
+def _filter_destinations(
+    destination_rows: list[Any], dest: _DestSpec, src_crs: str, network_crs: str
+) -> Iterable[shapely.geometry.Point]:
+    """Yield destination points (in network CRS) matching the category
+    criterion. POIs/pt_stops are points; open_space polygons collapse to
+    ``representative_point`` for the network-distance computation (matches
+    legacy v0's polygon-centroid handling)."""
+    for feat in destination_rows:
+        if feat.type_slug != dest.type_slug:
+            continue
+        if not _matches_predicate(feat, dest):
+            continue
+        geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
+        if geom.geom_type != "Point":
+            geom = geom.representative_point()
+        yield _reproject(geom, src_crs=src_crs, dst_crs=network_crs)
+
+
+def _matches_predicate(feat: Any, dest: _DestSpec) -> bool:
+    """Apply the destination spec's predicate against ``attributes_json``."""
+    attrs = getattr(feat, "attributes_json", {}) or {}
+    if dest.predicate_kind == "all":
+        return True
+    if dest.predicate_kind == "category":
+        return attrs.get("category_id") == dest.criterion
+    if dest.predicate_kind == "area_ha_ge":
+        try:
+            area = float(attrs.get("area_ha", 0))
+            return area >= float(dest.criterion)
+        except (TypeError, ValueError):
+            return False
+    if dest.predicate_kind == "headway_le":
+        hw = attrs.get("headway_min")
+        if hw is None:
+            return False
+        try:
+            return float(hw) <= float(dest.criterion)
+        except (TypeError, ValueError):
+            return False
+    raise ValueError(f"unknown predicate_kind {dest.predicate_kind!r}")
+
+
+# ---------------------------------------------------------------------
+# Distance producers (8 × scalar ``direct`` indicators).
+# ---------------------------------------------------------------------
+
+
+def _distance_kernel(
+    inputs: dict[str, Any], params: DistanceProducerParams, dest: _DestSpec
+) -> Iterable[IndicatorResultRow]:
+    """Shared body for every distance producer: load the shared routing graph,
+    snap sample points, run that category's multi-source Dijkstra, yield one
+    numeric (or null) ``IndicatorResultRow`` per sample point."""
+    ctx = _prepare_routing(inputs)
+    if ctx is None:
+        return
+
+    destinations = list(
+        _filter_destinations(inputs["destinations"], dest, _CURATED_CRS, ctx.net_crs)
+    )
+    if not destinations:
+        # No destinations of this category in the AOI (e.g. a no-GTFS project
+        # has no pt_stop features) → null on every sample point.
+        for sp_id, _node_id in ctx.sp_node_ids:
+            yield _null_row(sp_id, reason="no_destination_in_aoi")
+        return
+
+    distances = _batch_nearest_distance(
+        rx_graph=ctx.rx_graph,
+        kdtree=ctx.kdtree,
+        destinations=destinations,
+        max_distance_m=params.accessibility_distance_m,
+    )
+    two_node = params.sample_point_snap == "two_node_interpolation"
+    for sp_id, node_id in ctx.sp_node_ids:
+        # Two-node interpolation uses the sample point's stored edge endpoints +
+        # along-edge offsets (legacy v0); the nearest-node snap uses the single
+        # snapped node. A two-node SP missing endpoint metadata (e.g. grid
+        # origins) falls back to the snapped node.
+        endpoints = ctx.sp_endpoints.get(sp_id) if two_node else None
+        if endpoints is not None:
+            d = _interpolate_distance(endpoints, distances)
+        else:
+            d = distances.get(node_id)
+        if d is None or math.isinf(d):
+            # A destination exists in the AOI but none is reachable from this
+            # sample point within the search radius.
+            yield _null_row(sp_id, reason="beyond_max_distance")
+        else:
+            yield IndicatorResultRow(
+                feature_id=sp_id,
+                value=float(d),
+                quality_flag="ok",
+                lineage_json={
+                    "category": dest.criterion or dest.predicate_kind,
+                    "max_distance_m": params.accessibility_distance_m,
+                    "snap": params.sample_point_snap,
+                },
+            )
+
+
+def _null_row(sp_id: Any, *, reason: str) -> IndicatorResultRow:
+    """Null metric for a sample point with no reachable destination. The
+    downstream ``projection='values'`` path filters NULLs, so the scorer lands
+    at "no access" — matching the legacy loader's null observation. ``reason``
+    distinguishes ``no_destination_in_aoi`` (category absent everywhere) from
+    ``beyond_max_distance`` (present but unreachable from this point)."""
+    return IndicatorResultRow(
+        feature_id=sp_id,
+        value=None,
+        quality_flag="null",
+        lineage_json={"reason": reason},
+    )
+
+
+def _build_distance(dest: _DestSpec) -> tuple[dict[str, Any], KernelBody]:
+    """The ``indicator(...)`` kwargs + the per-destination kernel body for one
+    distance producer. The body closes over ``dest`` (each row routes to a
+    different destination category); the per-slug importable-attribute install
+    is handled by ``register_from_table``."""
+
+    def body(
+        ctx: IndicatorContext,
+        inputs: dict[str, Any],
+        params: Any,
+    ) -> Iterable[IndicatorResultRow]:
+        return _distance_kernel(inputs, params, dest)
+
+    kwargs = dict(
+        slug=dest.producer_slug,
+        name=dest.name,
+        description=(
+            f"Per-sample-point network distance (m) to the nearest "
+            f"{dest.criterion or dest.type_slug!r} destination, via bounded "
+            "multi-source Dijkstra over the pedestrian network. Consumed by the "
+            "matching Family-1 access-score composite."
+        ),
+        category="accessibility",
+        version="1",
+        computation_kind="direct",
+        result_grain="sample_point",
+        value_type="numeric",
+        unit="m",
+        valid_min=0.0,
+        aggregation_method="mean",
+        inputs={
+            "network": FeatureInput(feature_type_slug="network"),
+            "sample_points": FeatureInput(feature_type_slug="sample_point"),
+            "destinations": FeatureInput(
+                feature_type_slug=dest.type_slug,
+                required=dest.dest_required,
+            ),
+        },
+        parameters=DistanceProducerParams,
+    )
+    return kwargs, body
+
+
+# ---------------------------------------------------------------------
+# Density producers (2 × scalar ``direct`` indicators).
+# ---------------------------------------------------------------------
+
+
+def _build_density_node_attrs(
+    *,
+    rx_graph: Any,
+    kdtree: Any,
+    grid_cells: list[Any],
+    cell_pop: dict[Any, float],
+    grid_cells_crs: str,
+    network_crs: str,
+    intersection_count_tolerance_m: float | None,
+    graph: Any,
+) -> tuple[
+    dict[int, float],
+    dict[int, int],
+    dict[int, list[Any]],
+    dict[Any, float],
+    dict[Any, float],
+]:
+    """Pre-compute per-node and per-cell attribute maps for both density
+    formulas. Ported verbatim from the former AccessibilityLoader; the only
+    change is the input shape — ``grid_cells`` are resolved feature rows and
+    ``cell_pop`` is the ``{cell_id: population}`` projection (instead of the
+    loader's upstream ``applied`` dict)."""
+    pop_per_node: dict[int, float] = {}
+    int_flag_per_node: dict[int, int] = {
+        int(idx): (1 if rx_graph.degree(idx) >= 3 else 0)
+        for idx in rx_graph.node_indices()
+    }
+    # Legacy v0 intersection-count override: snap consolidate_intersections
+    # clusters to nodes and flag only those.
+    if intersection_count_tolerance_m is not None and graph is not None:
+        import osmnx as ox
+
+        clusters: Any = None
+        try:
+            clusters = ox.consolidate_intersections(
+                graph,
+                tolerance=float(intersection_count_tolerance_m),
+                rebuild_graph=False,
+                dead_ends=False,
+            )
+        except (ValueError, KeyError, AttributeError, RuntimeError, ImportError):
+            # Best-effort legacy consolidation: a malformed graph / missing attr
+            # falls back to the degree≥3 intersection flag rather than failing
+            # the producer. Scoped to the realistic osmnx errors so
+            # KeyboardInterrupt / SystemExit are not swallowed.
+            clusters = None
+        if clusters is not None and len(clusters) > 0:
+            int_flag_per_node = dict.fromkeys(int_flag_per_node, 0)
+            import numpy as np
+
+            coords = np.array(
+                [(pt.x, pt.y) for pt in clusters.geometry], dtype=np.float64
+            )
+            _, snap_idxs = kdtree.query(coords, k=1)
+            for ni in np.atleast_1d(snap_idxs):
+                int_flag_per_node[int(ni)] = 1
+
+    node_to_cells: dict[int, list[Any]] = {}
+    cell_pop_per_sqkm: dict[Any, float] = {}
+    cell_int_per_sqkm: dict[Any, float] = {}
+
+    if not cell_pop:
+        return (
+            pop_per_node,
+            int_flag_per_node,
+            node_to_cells,
+            cell_pop_per_sqkm,
+            cell_int_per_sqkm,
+        )
+
+    from shapely.strtree import STRtree
+
+    node_indices = list(rx_graph.node_indices())
+    node_points = [shapely.geometry.Point(*kdtree.data[idx]) for idx in node_indices]
+    node_tree = STRtree(node_points)
+
+    for feat in grid_cells:
+        if getattr(feat, "type_slug", None) != "grid_cell":
+            continue
+        cell_id = feat.id
+        pop = cell_pop.get(cell_id)
+        if pop is None:
+            continue
+        polygon = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
+        polygon = _reproject(polygon, src_crs=grid_cells_crs, dst_crs=network_crs)
+        candidate_idxs = node_tree.query(polygon, predicate="intersects")
+        in_cell_node_idxs = [
+            node_indices[int(ci)]
+            for ci in candidate_idxs
+            if polygon.covers(node_points[int(ci)])
+        ]
+        attrs = getattr(feat, "attributes_json", None) or {}
+        area_km2 = attrs.get("area_km2")
+        if area_km2 and area_km2 > 0:
+            cell_pop_per_sqkm[cell_id] = pop / area_km2
+            in_cell_int_count = sum(
+                1 for nidx in in_cell_node_idxs if int_flag_per_node[nidx] == 1
+            )
+            cell_int_per_sqkm[cell_id] = in_cell_int_count / area_km2
+        if not in_cell_node_idxs:
+            continue
+        share = pop / len(in_cell_node_idxs)
+        for nidx in in_cell_node_idxs:
+            pop_per_node[int(nidx)] = pop_per_node.get(int(nidx), 0.0) + share
+            # Legacy v0 assigns each node exactly ONE grid_id (a single spatial
+            # join). Grid cells tessellate, so a node lands in two cells only on a
+            # shared boundary (``covers`` is boundary-inclusive); first cell in
+            # iteration order wins, deterministic across re-applies. Keeping the
+            # list multi-valued double-counted boundary nodes in the
+            # ``unique_cell_mean`` ``touched`` average. ``pop_per_node`` (modern
+            # ``network_buffer_sum``) is left accumulating from every covering
+            # cell — that formula is unchanged.
+            if int(nidx) not in node_to_cells:
+                node_to_cells[int(nidx)] = [cell_id]
+
+    return (
+        pop_per_node,
+        int_flag_per_node,
+        node_to_cells,
+        cell_pop_per_sqkm,
+        cell_int_per_sqkm,
+    )
+
+
+# Per-sample density values, computed ONCE for both producers. The population
+# and intersection densities share the network artifact, grid cells, population,
+# intersection tolerance, buffer, and formula — so computing them together and
+# memoizing the result means the per-sample buffer Dijkstra runs once *total*
+# across the two density producers (matching the former single-pass loader)
+# rather than once per producer. Bounded content-addressed memo mirroring
+# ``_network_io._build_graph_cached`` (``lru_cache`` can't be used — the inputs
+# are unhashable); the cache only needs to span the sibling producers of one
+# compute run.
+_DensityPerSample = dict[Any, tuple[float, float]]
+_DENSITY_PER_SAMPLE_CACHE: dict[
+    tuple[str, float, str, str, str, str], _DensityPerSample
+] = {}
+_DENSITY_PER_SAMPLE_CACHE_MAX = 4
+
+
+def _density_per_sample(
+    ctx: _RoutingCtx,
+    *,
+    grid_cells: list[Any],
+    cell_pop: dict[Any, float],
+    params: DensityProducerParams,
+) -> _DensityPerSample:
+    """``{sample_point_id: (pop_density, intersection_density)}`` — both metrics
+    in a single pass, memoized so the two density producers share it. The network
+    artifact pins the sample-point set (they're derived from it), so the key need
+    not enumerate sample points."""
+    # Content-address the population by sha256 (not ``hash()`` — that is
+    # PYTHONHASHSEED-randomised and collision-prone as a key element). Within a
+    # run ``artifact_sha256`` already pins the inputs; the cell_pop signature
+    # future-proofs the memo against a same-network-different-population call
+    # (e.g. a scenario overlay) reusing a stale result.
+    cell_pop_sig = hashlib.sha256(
+        repr(sorted((str(k), v) for k, v in cell_pop.items())).encode("utf-8")
+    ).hexdigest()
+    key = (
+        str(ctx.sentinel.attributes_json.get("artifact_sha256", "")),
+        params.density_buffer_m,
+        params.density_formula,
+        repr(params.intersection_count_tolerance_m),
+        params.sample_point_snap,
+        cell_pop_sig,
+    )
+    cached = _DENSITY_PER_SAMPLE_CACHE.get(key)
+    if cached is not None:
+        return cached
+
+    (
+        pop_per_node,
+        int_flag_per_node,
+        node_to_cells,
+        cell_pop_per_sqkm,
+        cell_int_per_sqkm,
+    ) = _build_density_node_attrs(
+        rx_graph=ctx.rx_graph,
+        kdtree=ctx.kdtree,
+        grid_cells=grid_cells,
+        cell_pop=cell_pop,
+        grid_cells_crs=_CURATED_CRS,
+        network_crs=ctx.net_crs,
+        intersection_count_tolerance_m=params.intersection_count_tolerance_m,
+        graph=ctx.graph,
+    )
+
+    buffer_m = params.density_buffer_m
+    buffer_area_sqkm = math.pi * (buffer_m / 1000.0) ** 2
+
+    # Many sample points snap to the same network node — run the bounded buffer
+    # Dijkstra once per *distinct* node, not once per sample point. The two-node
+    # path needs each endpoint's per-node density, so both density and reach are
+    # memoized per node.
+    reach_by_node: dict[int, set[int]] = {}
+    density_by_node: dict[int, tuple[float, float]] = {}
+
+    def _reach(source_node: int) -> set[int]:
+        cached_reach = reach_by_node.get(source_node)
+        if cached_reach is None:
+            cached_reach = _reachable_nodes(
+                ctx.rx_graph, source_node, max_distance_m=buffer_m
+            )
+            reach_by_node[source_node] = cached_reach
+        return cached_reach
+
+    def _node_density(node_idx: int) -> tuple[float, float]:
+        """Per-node neighbourhood density (the legacy ``nodes_simple`` value):
+        mean of reached cells' densities (``unique_cell_mean``) or buffer-area
+        sums (``network_buffer_sum``). Memoized per node."""
+        cached = density_by_node.get(node_idx)
+        if cached is not None:
+            return cached
+        reachable = _reach(node_idx)
+        if params.density_formula == "unique_cell_mean":
+            touched = {
+                c for n in reachable if n in node_to_cells for c in node_to_cells[n]
+            }
+            if touched:
+                pop_val = sum(cell_pop_per_sqkm.get(c, 0.0) for c in touched) / len(
+                    touched
+                )
+                int_val = sum(cell_int_per_sqkm.get(c, 0.0) for c in touched) / len(
+                    touched
+                )
+            else:
+                pop_val = 0.0
+                int_val = 0.0
+        else:
+            pop_val = (
+                sum(pop_per_node.get(n, 0.0) for n in reachable) / buffer_area_sqkm
+            )
+            int_val = (
+                sum(int_flag_per_node.get(n, 0) for n in reachable) / buffer_area_sqkm
+            )
+        result = (pop_val, int_val)
+        density_by_node[node_idx] = result
+        return result
+
+    two_node = params.sample_point_snap == "two_node_interpolation"
+    out: _DensityPerSample = {}
+    for sp_id, source_node in ctx.sp_node_ids:
+        endpoints = ctx.sp_endpoints.get(sp_id) if two_node else None
+        if endpoints is not None:
+            node_value: dict[int, tuple[float, float]] = {}
+            if endpoints.n1_idx is not None:
+                node_value[endpoints.n1_idx] = _node_density(endpoints.n1_idx)
+            if endpoints.n2_idx is not None:
+                node_value[endpoints.n2_idx] = _node_density(endpoints.n2_idx)
+            interp = _interpolate_density(endpoints, node_value)
+            # Endpoints both unavailable → fall back to the snapped node.
+            out[sp_id] = interp if interp is not None else _node_density(source_node)
+        else:
+            out[sp_id] = _node_density(source_node)
+
+    if len(_DENSITY_PER_SAMPLE_CACHE) >= _DENSITY_PER_SAMPLE_CACHE_MAX:
+        # Bounded eviction — drop the oldest entry (insertion-ordered dict).
+        _DENSITY_PER_SAMPLE_CACHE.pop(next(iter(_DENSITY_PER_SAMPLE_CACHE)))
+    _DENSITY_PER_SAMPLE_CACHE[key] = out
+    return out
+
+
+def _density_kernel(
+    inputs: dict[str, Any],
+    params: DensityProducerParams,
+    attribute_kind: str,
+) -> Iterable[IndicatorResultRow]:
+    """Per-sample-point neighbourhood density (population or intersection) within
+    ``density_buffer_m`` network distance. Both densities are computed together
+    by ``_density_per_sample`` (memoized — the second producer reuses the first's
+    single pass); ``attribute_kind`` selects which to emit."""
+    ctx = _prepare_routing(inputs)
+    if ctx is None:
+        return
+    per_sample = _density_per_sample(
+        ctx,
+        grid_cells=inputs["grid_cells"],
+        cell_pop=inputs["pop"],
+        params=params,
+    )
+    idx = 0 if attribute_kind == "population" else 1
+    for sp_id, values in per_sample.items():
+        yield IndicatorResultRow(
+            feature_id=sp_id,
+            value=float(values[idx]),
+            quality_flag="ok",
+            lineage_json={
+                "buffer_m": params.density_buffer_m,
+                "density_formula": params.density_formula,
+            },
+        )
+
+
+def _build_density(
+    row: tuple[str, str, str, str],
+) -> tuple[dict[str, Any], KernelBody]:
+    """The ``indicator(...)`` kwargs + the per-producer kernel body for one
+    density producer. The body closes over ``attribute_kind`` (population vs
+    intersection — both computed in one memoized pass); the per-slug
+    importable-attribute install is handled by ``register_from_table``."""
+    slug, name, attribute_kind, unit = row
+
+    def body(
+        ctx: IndicatorContext,
+        inputs: dict[str, Any],
+        params: Any,
+    ) -> Iterable[IndicatorResultRow]:
+        return _density_kernel(inputs, params, attribute_kind)
+
+    kwargs = dict(
+        slug=slug,
+        name=name,
+        description=(
+            f"Per-sample-point neighbourhood {attribute_kind} density within the "
+            "configured network buffer, computed by bounded Dijkstra over the "
+            "pedestrian network. Consumed by the Family-2-gc grid roll-up and "
+            "Family-3 walkability composite."
+        ),
+        category="density",
+        version="1",
+        computation_kind="direct",
+        result_grain="sample_point",
+        value_type="numeric",
+        unit=unit,
+        valid_min=0.0,
+        aggregation_method="mean",
+        inputs={
+            "network": FeatureInput(feature_type_slug="network"),
+            "sample_points": FeatureInput(feature_type_slug="sample_point"),
+            "grid_cells": FeatureInput(feature_type_slug="grid_cell"),
+            "pop": ObservationInput(
+                attribute_key="population_total",
+                feature_type_slug="grid_cell",
+                projection="values",
+            ),
+        },
+        parameters=DensityProducerParams,
+    )
+    return kwargs, body
+
+
+# Materialize every producer at import. The decorator registers each into
+# ``indicator_registry``.
+_REGISTERED = (
+    *register_from_table(DESTINATION_CATEGORIES, _build_distance, module=__name__),
+    *register_from_table(_DENSITY_PRODUCERS, _build_density, module=__name__),
+)
+
+
+__all__ = [
+    "DESTINATION_CATEGORIES",
+    "DensityProducerParams",
+    "DistanceProducerParams",
+]

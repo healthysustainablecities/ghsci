@@ -1,0 +1,230 @@
+"""Tier 2 — resolver source canonicalization (preset merge + provenance).
+
+Locks the source-handling behaviour of ``resolve_apply_args``:
+
+- the population source-catalog citation comes from the RESOLVED
+  (preset-merged) metadata, not a hardcoded GHS-POP fallback — a WorldPop
+  preset must record WorldPop provenance;
+- the OSM params + citation use the ``resolve_source_selection`` merge (preset
+  ``default_params`` + provenance), not the raw (empty) selection;
+- GTFS entries are canonicalized (preset merge + source_path check) and wired;
+- a pre-validated caller (the API route / apply worker) can pass the whole
+  ``StaticApplyConfigResult`` via ``static_config=`` and resolution uses it
+  verbatim — there is no partial-canonical path that could stage a feed twice.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from ghsci.orchestration import resolve_apply_args, validate_static_apply_config
+from ghsci.settings import DatasetMetadata, SourceSelection
+from ghsci.storage.ids import ProjectId
+from ghsci.storage.memory import MemoryBackend
+from ghsci.testing import (
+    make_osm_source,
+    make_population_source,
+    make_project_config,
+)
+
+
+@pytest.fixture
+def project_backend() -> Any:
+    return MemoryBackend().open_project_backend(ProjectId(uuid4()))
+
+
+def _source_row(project_backend: Any, slot_name: str) -> Any:
+    rows = [
+        r for r in project_backend.source_catalog.list() if r.slot_name == slot_name
+    ]
+    assert rows, f"no source-catalog row for slot {slot_name!r}"
+    return rows[0]
+
+
+def _uploaded_pop() -> Any:
+    # A nonexistent path is fine: with uploads_dir=None nothing stages or opens
+    # the file; resolution only needs ``source_path`` present.
+    return make_population_source(
+        params={"source_path": "pop.tif", "validate_as_cog": False}
+    )
+
+
+@pytest.mark.unit
+def test_population_citation_uses_resolved_preset_metadata(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """A WorldPop-preset population source must register WorldPop provenance.
+    The raw selection carries no metadata (it lives on the preset), and the
+    old code fell back to a hardcoded "GHS-POP"/"© JRC" citation — wrong
+    provenance for WorldPop."""
+    cfg = make_project_config(
+        population=make_population_source(
+            preset="worldpop_r2025a",
+            params={"source_path": "pop.tif", "validate_as_cog": False},
+        ),
+    )
+    resolve_apply_args(cfg, project_backend, population_cache_dir=tmp_path / "cache")
+    row = _source_row(project_backend, "population")
+    assert row.title == "WorldPop Global Population (R2025A, 100 m)"
+    assert row.attribution == "© WorldPop, University of Southampton"
+    assert any("worldpop" in c.lower() for c in row.citations_json)
+
+
+@pytest.mark.unit
+def test_osm_params_and_citation_use_resolved_preset(
+    project_backend: Any,
+) -> None:
+    """Provisioning + resolution use the ``resolve_source_selection`` merge for
+    OSM (preset ``default_params`` + provenance), not the raw (empty)
+    selection."""
+    cfg = make_project_config(
+        osm=SourceSelection(loader="osm_loader", preset="osm_geofabrik_planet_latest"),
+        population=_uploaded_pop(),
+    )
+    args = resolve_apply_args(cfg, project_backend)
+    assert args.params_by_role["osm"]["osm_extract_source"] == "Geofabrik"
+    row = _source_row(project_backend, "osm")
+    assert row.title == "OpenStreetMap planet extract (Geofabrik)"
+    assert row.attribution == "© OpenStreetMap contributors"
+
+
+@pytest.mark.unit
+def test_gtfs_params_canonicalized_and_wired(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """GTFS entries are canonicalized (merged params + source_path check) and
+    the loader is wired; the chain never reads raw entry params."""
+    feed = tmp_path / "feed.zip"
+    feed.write_bytes(b"fake-gtfs-zip")
+    cfg = make_project_config(
+        osm=make_osm_source(),
+        population=_uploaded_pop(),
+        gtfs=[
+            SourceSelection(
+                loader="gtfs_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="Test GTFS feed",
+                    attribution="Test agency",
+                    license="CC-BY-4.0",
+                    citations=["Test agency 2024"],
+                ),
+                params={
+                    "source_path": str(feed),
+                    "representative_date": "20240515",
+                },
+            )
+        ],
+    )
+    args = resolve_apply_args(cfg, project_backend)
+    gtfs_params = args.params_by_role["gtfs"]
+    assert gtfs_params["feed_paths"] == [str(feed)]
+    assert gtfs_params["representative_date"] == "20240515"
+    assert "GtfsLoader" in [c.__name__ for c in args.loader_classes]
+    row = _source_row(project_backend, "gtfs")
+    assert row.title == "Test GTFS feed"
+    assert row.attribution == "Test agency"
+
+
+def _fetch_gtfs_source() -> SourceSelection:
+    return SourceSelection(
+        loader="gtfs_loader",
+        preset=None,
+        metadata=DatasetMetadata(
+            title="TfL",
+            attribution="© TfL",
+            license="CC-BY-4.0",
+            citations=["TfL Open Data"],
+        ),
+        params={
+            "fetch": {
+                "provider": "mobilitydatabase",
+                "feed_id": "tfl",
+                "download_url": "https://x/tfl/latest.zip",
+            },
+            "representative_date": "20240515",
+        },
+    )
+
+
+def test_gtfs_fetch_entry_wires_fetch_feeds(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """A service-fetch GTFS entry (no source_path) is accepted and wired as
+    fetch_feeds + fetch_cache_dir; GtfsLoader.resolve_runtime_params downloads it."""
+    cfg = make_project_config(
+        osm=make_osm_source(), population=_uploaded_pop(), gtfs=[_fetch_gtfs_source()]
+    )
+    args = resolve_apply_args(cfg, project_backend, gtfs_cache_dir=tmp_path)
+    gtfs_params = args.params_by_role["gtfs"]
+    assert gtfs_params["feed_paths"] == []
+    assert gtfs_params["fetch_feeds"] == [
+        {
+            "provider": "mobilitydatabase",
+            "feed_id": "tfl",
+            "download_url": "https://x/tfl/latest.zip",
+        }
+    ]
+    assert gtfs_params["fetch_cache_dir"] == str(tmp_path)
+    assert "GtfsLoader" in [c.__name__ for c in args.loader_classes]
+
+
+def test_gtfs_fetch_entry_without_cache_dir_is_a_wiring_error(
+    project_backend: Any,
+) -> None:
+    """A fetch entry needs gtfs_cache_dir injected — its absence fails loud."""
+    cfg = make_project_config(
+        osm=make_osm_source(), population=_uploaded_pop(), gtfs=[_fetch_gtfs_source()]
+    )
+    with pytest.raises(Exception, match="cache directory"):
+        resolve_apply_args(cfg, project_backend)
+
+
+@pytest.mark.unit
+def test_explicit_static_config_is_used(project_backend: Any) -> None:
+    """A pre-validated caller (worker / API) passes the whole
+    ``StaticApplyConfigResult`` via ``static_config=``; resolution uses it
+    verbatim (no re-validation / re-staging)."""
+    cfg = make_project_config(osm=make_osm_source(), population=_uploaded_pop())
+    static = validate_static_apply_config(cfg)
+    args = resolve_apply_args(cfg, project_backend, static_config=static)
+    assert args.params_by_role["raster_grid"]["source_path"] == "pop.tif"
+    assert "OsmLoader" in [c.__name__ for c in args.loader_classes]
+
+
+@pytest.mark.unit
+def test_buffered_region_does_not_leak_buffer_m_into_subspec(
+    project_backend: Any,
+) -> None:
+    """``region.buffer_m`` (default 1600) is a region-level acquisition concern
+    forwarded as a TOP-LEVEL ``RegionLoaderParams`` field — it must NOT leak into
+    the region sub-spec (file/place/wkt/geojson), whose models are
+    ``extra="forbid"``. Regression for the resolver dumping the whole region
+    model (incl. ``buffer_m``) into the sub-spec, which failed
+    ``RegionLoaderParams`` validation at runner time for every buffered
+    non-bounds region."""
+    from ghsci.loaders.builtins.region import RegionLoaderParams
+    from ghsci.settings.region import RegionFromGeoJSON
+
+    geojson = {
+        "type": "Polygon",
+        "coordinates": [[[0.0, 0.0], [0.0, 0.5], [0.5, 0.5], [0.5, 0.0], [0.0, 0.0]]],
+    }
+    cfg = make_project_config(
+        region=RegionFromGeoJSON(geojson=geojson),
+        osm=make_osm_source(),
+        population=_uploaded_pop(),
+        buffer_m=1600,
+    )
+    args = resolve_apply_args(cfg, project_backend)
+    region_params = args.params_by_role["region"]
+    # Buffer forwarded at the top level, stripped from the sub-spec.
+    assert region_params["buffer_m"] == 1600
+    assert "buffer_m" not in region_params["geojson"]
+    # The actual repro: the produced params validate against the loader model
+    # (this raised "Extra inputs are not permitted" before the fix).
+    RegionLoaderParams.model_validate(region_params)

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- DRAFT placeholder favicon — to be replaced with the real GHSCI brand mark.
+     A 2x2 grid motif (the grid-cell / population-raster domain) on a teal
+     "healthy & sustainable cities" square. Geometric only (no font dependency),
+     so it renders identically across browsers. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="GHSCI">
+  <rect width="32" height="32" rx="7" fill="#0d9488" />
+  <g>
+    <rect x="8" y="8" width="7" height="7" rx="1.5" fill="#ffffff" />
+    <rect x="17" y="8" width="7" height="7" rx="1.5" fill="#99f6e4" />
+    <rect x="8" y="17" width="7" height="7" rx="1.5" fill="#99f6e4" />
+    <rect x="17" y="17" width="7" height="7" rx="1.5" fill="#ffffff" />
+  </g>
+</svg>

@@ -1,0 +1,157 @@
+"""Tier 5 — snapshot read endpoints (cursor paging + 404 + cross-project)."""
+
+from __future__ import annotations
+
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from ghsci.api import create_app
+from ghsci.storage.memory import MemoryBackend
+from ghsci.testing import make_project_config
+
+
+def _payload(year: int = 2024, codename: str = "test") -> dict:
+    # Complete, apply-valid config (bounds region, raster population,
+    # mandatory Mode-B OSM + metadata) via the shared factory; the
+    # ``target_year`` is the only knob these snapshot tests vary. ``codename`` is
+    # per-project so cross-project tests don't collide on the UNIQUE column.
+    return make_project_config(target_year=year, codename=codename).model_dump(
+        mode="json", by_alias=True
+    )
+
+
+@pytest.fixture
+def client() -> TestClient:
+    return TestClient(create_app(MemoryBackend()))
+
+
+def _seed(client: TestClient, project_id: str, *years: int) -> list[str]:
+    # Codename derived from the project id: codename is a UNIQUE identity, so
+    # seeding two distinct projects in one test must not reuse it.
+    codename = f"snap-{project_id[:8]}"
+    snapshot_ids: list[str] = []
+    for year in years:
+        response = client.post(
+            f"/api/v1/projects/{project_id}/apply",
+            json=_payload(year=year, codename=codename),
+        )
+        assert response.status_code == 202, response.text
+        snapshot_ids.append(response.json()["snapshot_id"])
+    return snapshot_ids
+
+
+@pytest.mark.e2e
+def test_list_snapshots_newest_first(client: TestClient, stub_apply_chain) -> None:
+    pid = str(uuid4())
+    seeded = _seed(client, pid, 2022, 2023, 2024)
+    response = client.get(f"/api/v1/projects/{pid}/snapshots")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["next_page_token"] is None
+    assert body["total_estimate"] == 3
+    returned = [item["id"] for item in body["items"]]
+    assert returned == list(reversed(seeded))
+    # config_json is omitted from the summary surface.
+    assert "config_json" not in body["items"][0]
+
+
+@pytest.mark.e2e
+def test_list_snapshots_paginates(client: TestClient, stub_apply_chain) -> None:
+    pid = str(uuid4())
+    seeded = _seed(client, pid, *range(2018, 2026))  # 8 snapshots
+    page_a = client.get(f"/api/v1/projects/{pid}/snapshots", params={"limit": 3}).json()
+    assert len(page_a["items"]) == 3
+    assert page_a["next_page_token"] is not None
+
+    page_b = client.get(
+        f"/api/v1/projects/{pid}/snapshots",
+        params={"limit": 3, "page_token": page_a["next_page_token"]},
+    ).json()
+    assert len(page_b["items"]) == 3
+
+    page_c = client.get(
+        f"/api/v1/projects/{pid}/snapshots",
+        params={"limit": 3, "page_token": page_b["next_page_token"]},
+    ).json()
+    assert len(page_c["items"]) == 2
+    assert page_c["next_page_token"] is None
+
+    walked = [
+        item["id"] for item in page_a["items"] + page_b["items"] + page_c["items"]
+    ]
+    assert walked == list(reversed(seeded))
+
+
+@pytest.mark.e2e
+def test_invalid_cursor_returns_problem_json(
+    client: TestClient, stub_apply_chain
+) -> None:
+    pid = str(uuid4())
+    _seed(client, pid, 2024)
+    response = client.get(
+        f"/api/v1/projects/{pid}/snapshots", params={"page_token": "garbage"}
+    )
+    assert response.status_code == 400
+    assert response.headers["content-type"].startswith("application/problem+json")
+    body = response.json()
+    assert body["code"] == "invalid_cursor"
+    assert body["request_id"]
+    assert body["trace_id"]
+
+
+@pytest.mark.e2e
+def test_unsupported_cursor_version_returns_problem_json(
+    client: TestClient, stub_apply_chain
+) -> None:
+    pid = str(uuid4())
+    _seed(client, pid, 2024)
+    response = client.get(
+        f"/api/v1/projects/{pid}/snapshots", params={"page_token": "v0.eyJ4Ijp9"}
+    )
+    assert response.status_code == 400
+    assert response.headers["content-type"].startswith("application/problem+json")
+    body = response.json()
+    assert body["code"] == "cursor_version_unsupported"
+    assert body["context"]["version"] == "v0"
+
+
+@pytest.mark.e2e
+def test_get_snapshot_returns_full_record(client: TestClient, stub_apply_chain) -> None:
+    pid = str(uuid4())
+    [snapshot_id] = _seed(client, pid, 2024)
+    response = client.get(f"/api/v1/projects/{pid}/snapshots/{snapshot_id}")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["id"] == snapshot_id
+    assert body["project_id"] == pid
+    assert body["config_json"]  # full payload present on the detail endpoint
+
+
+@pytest.mark.e2e
+def test_get_snapshot_unknown_id_returns_problem_json(
+    client: TestClient, stub_apply_chain
+) -> None:
+    pid = str(uuid4())
+    _seed(client, pid, 2024)
+    response = client.get(f"/api/v1/projects/{pid}/snapshots/{uuid4()}")
+    assert response.status_code == 404
+    assert response.headers["content-type"].startswith("application/problem+json")
+    body = response.json()
+    assert body["code"] == "not_found"
+    assert body["status"] == 404
+
+
+@pytest.mark.e2e
+def test_get_snapshot_cross_project_isolation(
+    client: TestClient, stub_apply_chain
+) -> None:
+    pid_a = str(uuid4())
+    pid_b = str(uuid4())
+    [snapshot_a] = _seed(client, pid_a, 2024)
+    _seed(client, pid_b, 2024)
+    # Looking up A's snapshot under project B must 404, not leak.
+    response = client.get(f"/api/v1/projects/{pid_b}/snapshots/{snapshot_a}")
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"

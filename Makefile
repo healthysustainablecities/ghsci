@@ -1,12 +1,168 @@
-.PHONY: test-ci
-.PHONY: test-smoke
-.PHONY: test-performance
+# GHSCI v2 test targets — see docs/architecture/15_TESTING.md
+# Tier model: 1 (decorator) + 2 (unit) + 3 (contract) + 4 (integration)
+# + 5 (e2e) + 6 (data-quality, runtime).
 
-test-ci:
-	pytest -q tests/api tests/contract
+.PHONY: help
+.PHONY: test-decorator test-unit test-contract test-integration test-e2e
+.PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-migrations test-parity
+.PHONY: lint type-check install-dev py shell
+.PHONY: dev run stop dump-openapi generate-api
 
-test-smoke:
-	pytest -q tests/api/test_status.py tests/api/test_settings.py
+# Run every Python tool through the project venv (DuckDB 1.5.2+). Bare
+# `pytest`/`ruff`/`mypy` may resolve to a different interpreter whose DuckDB
+# renders a different system schema and fails the version-sensitive schema
+# baseline. See docs/architecture/02_DATABASE_ARCHITECTURE.md.
+# Local dev runs through the project venv (DuckDB 1.5.2+, not the framework
+# python's older DuckDB). Overridable so CI — which `pip install`s into the
+# runner's python, not a `.venv` — can run the same targets with `PY=python`.
+PY ?= .venv/bin/python
 
-test-performance:
-	pytest -q -m performance
+help:
+	@echo "GHSCI test targets (see docs/architecture/15_TESTING.md):"
+	@echo ""
+	@echo "  test-fast        Tier 1+2+3 (~60 s; every commit cadence)"
+	@echo "  test-pre-merge   + Tier 4 (~15 min; pre-merge cadence)"
+	@echo "  test-all         + Tier 5 (~30 min; nightly / release cadence)"
+	@echo ""
+	@echo "  test-decorator   Tier 1 only — decorator/sync validation"
+	@echo "  test-unit        Tier 2 only — kernel-only unit tests"
+	@echo "  test-contract    Tier 3 only — repository contract tests"
+	@echo "  test-integration Tier 4 only — loader integration tests"
+	@echo "  test-e2e         Tier 5 only — apply smoke / E2E"
+	@echo "  test-perf        performance / benchmark tests"
+	@echo "  test-parity      Las Palmas legacy-v0 parity (slow; needs"
+	@echo "                   /Users/rschifan/Desktop/projects/global-indicators/)"
+	@echo ""
+	@echo "  lint             ruff + check formatting"
+	@echo "  type-check       mypy"
+	@echo "  install-dev      pip install -e .[test]"
+	@echo ""
+	@echo "  py               run the project venv Python (REPL, or make py ARGS='-c ...')"
+	@echo "  shell            open a subshell with the venv activated"
+
+# --- per-tier targets -------------------------------------------------------
+
+test-decorator:
+	$(PY) -m pytest -q -m decorator tests/decorator
+
+test-unit:
+	$(PY) -m pytest -q -m unit tests/unit
+
+test-contract:
+	$(PY) -m pytest -q -m contract tests/contract
+
+test-integration:
+	$(PY) -m pytest -q -m integration tests/integration
+
+test-e2e:
+	$(PY) -m pytest -q -m e2e tests/e2e
+
+test-perf:
+	@mkdir -p reports/benchmarks
+	$(PY) -m pytest -q -m performance tests/perf \
+	  --benchmark-only \
+	  --benchmark-columns=min,median,mean,stddev,rounds \
+	  --benchmark-sort=mean \
+	  --benchmark-json=reports/benchmarks/$(shell date +%Y%m%d_%H%M%S).json
+
+# Compare any two committed benchmark JSON files. Usage:
+#   make test-perf-compare A=reports/benchmarks/20260101.json B=reports/benchmarks/20260201.json
+test-perf-compare:
+	$(PY) -m pytest_benchmark compare $(A) $(B)
+
+# Las Palmas legacy-v0 parity harness — opt-in, requires the
+# /Users/rschifan/Desktop/projects/global-indicators/ checkout (+ the reference
+# outputs at /Users/rschifan/Desktop/projects/ghsci-example/). See
+# docs/architecture/M10_LEGACY_PARITY_PLAN.md.
+test-parity:
+	$(PY) -m pytest -q -m "parity or parity_harness" tests/parity
+
+# Apply v1 migrations to a fresh in-memory DuckDB and run the schema-
+# invariants suite. Acceptance gate for M3.
+test-migrations:
+	$(PY) -m pytest -q tests/contract/duckdb tests/unit/storage/test_migration_runner.py
+
+test-performance: test-perf
+
+# --- cadence targets --------------------------------------------------------
+
+# Every commit: tier 1+2+3, ≤ 60 s.
+test-fast: test-decorator test-unit test-contract
+
+# Pre-merge: + tier 4, ≤ 15 min.
+test-pre-merge: test-fast test-integration
+
+# Nightly / release: + tier 5, ≤ 30 min.
+test-all: test-pre-merge test-e2e
+
+# --- quality gates ----------------------------------------------------------
+
+lint:
+	$(PY) -m ruff check src/ tests/
+	$(PY) -m ruff format --check src/ tests/
+
+type-check:
+	$(PY) -m mypy src/ghsci
+
+install-dev:
+	pip install -e .[test]
+
+# Access the project venv's interpreter directly (DuckDB 1.5.2+, pandas 3.0+) —
+# avoids the framework `python`/`pip` your shell resolves to by default.
+#   make py                           # REPL
+#   make py ARGS="-c 'import duckdb'"  # run a one-off
+py:
+	@$(PY) $(ARGS)
+
+# Open an interactive subshell with the venv activated (python/pip = the venv's).
+shell:
+	@. .venv/bin/activate && exec $${SHELL:-bash}
+
+# --- run / deploy (vertical-slice walking skeleton) -------------------------
+# Prereqs: an active venv (`pip install -e .`) and Node on PATH.
+# `dev`/`run` create .env from the template on first run, load it, ensure the
+# data dirs exist, run the processes, and stop them together on Ctrl-C.
+
+# First-run bootstrap: a local .env from the committed template.
+.env:
+	@cp .env.example .env && echo "Created .env from .env.example — edit as needed."
+
+# Fast dev inner loop: API (auto-reload) + Vite dev server (proxies /api). No
+# build needed — open the Vite URL it prints (http://localhost:5173).
+dev: .env
+	@set -a; . ./.env; set +a; \
+	mkdir -p "$${GHSCI_STORAGE__DATA_DIR:-./data}" "$${GHSCI_STORAGE__UPLOADS_DIR:-./data/uploads}"; \
+	trap 'kill 0' EXIT; trap 'exit 0' INT TERM; \
+	.venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --reload --host 127.0.0.1 --port 8000 & \
+	npm --prefix svelte run dev & \
+	wait
+
+# Built single-origin run: API + SvelteKit node server (which proxies /api).
+# Run `cd svelte && npm run build` first, then open http://localhost:3000.
+run: .env
+	@set -a; . ./.env; set +a; \
+	mkdir -p "$${GHSCI_STORAGE__DATA_DIR:-./data}" "$${GHSCI_STORAGE__UPLOADS_DIR:-./data/uploads}"; \
+	trap 'kill 0' EXIT; trap 'exit 0' INT TERM; \
+	.venv/bin/uvicorn ghsci.api:create_app_from_deployment --factory --host 127.0.0.1 --port 8000 & \
+	node svelte/build & \
+	wait
+
+# Stop a running dev/run stack AND any orphaned apply workers (which otherwise
+# keep the per-project DuckDB write lock and block the next start). Killing uvicorn
+# is usually enough — each worker watches its parent and self-exits — but nuke any
+# straggler too. The worker pattern is ANCHORED to the real `-m …worker`
+# invocation (cmdline ends with the module): a bare `ghsci.orchestration.worker`
+# substring would also match this very recipe / shells that merely mention it.
+stop:
+	-@pkill -f 'ghsci\.orchestration\.worker$$' 2>/dev/null
+	-@pkill -f 'uvicorn ghsci.api' 2>/dev/null
+	-@pkill -f 'svelte/node_modules/.bin/vite' 2>/dev/null
+	@echo "Stopped ghsci dev stack + apply workers."
+
+# Dump the OpenAPI contract to ./openapi.json (no server; reproducible).
+dump-openapi:
+	.venv/bin/python -c "import json,sys; from ghsci.api.app import create_app; from ghsci.storage.memory import MemoryBackend; sys.stdout.write(json.dumps(create_app(MemoryBackend()).openapi(), indent=2)+chr(10))" > openapi.json
+
+# Regenerate the committed contract + the frontend typed client from it.
+generate-api: dump-openapi
+	npm --prefix svelte run generate:api

@@ -1,0 +1,111 @@
+"""Tier 2 — GTFS feed discovery + download (``loaders.builtins._gtfs_fetch``)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import httpx
+import pytest
+
+from ghsci.loaders.builtins._gtfs_fetch import (
+    GtfsApiKeyMissing,
+    GtfsFetchSpec,
+    discover_feeds,
+    fetch_feed,
+)
+
+pytestmark = pytest.mark.unit
+
+_CSV_HEADER = (
+    "id,data_type,status,name,provider,location.municipality,"
+    "location.subdivision_name,location.country_code,urls.latest,"
+    "urls.direct_download,urls.license,"
+    "location.bounding_box.minimum_latitude,"
+    "location.bounding_box.maximum_latitude,"
+    "location.bounding_box.minimum_longitude,"
+    "location.bounding_box.maximum_longitude"
+)
+# Row 1 covers London (intersects the query bbox); row 2 covers Japan (does not);
+# row 3 is inactive and must be skipped.
+_CSV = "\n".join(
+    [
+        _CSV_HEADER,
+        "tfl,gtfs,active,TfL,Transport for London,London,England,GB,"
+        "https://x/tfl/latest.zip,https://tfl/direct.zip,CC-BY-4.0,"
+        "51.3,51.7,-0.5,0.3",
+        "jp,gtfs,active,Agematsu,Agematsu,Agematsu,Nagano,JP,"
+        "https://x/jp/latest.zip,,CC0-1.0,35.7,35.9,137.6,137.8",
+        "old,gtfs,inactive,Old Feed,Old,X,X,GB,https://x/old.zip,,,51.3,51.7,-0.5,0.3",
+    ]
+)
+
+_QUERY_BBOX = (-0.5, 51.4, 0.1, 51.6)  # w, s, e, n
+
+
+def _csv_transport() -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=_CSV)
+
+    return httpx.MockTransport(handler)
+
+
+def test_discover_mobilitydb_filters_by_bbox_and_status() -> None:
+    feeds = discover_feeds(_QUERY_BBOX, "mobilitydatabase", transport=_csv_transport())
+    ids = {f.id for f in feeds}
+    assert ids == {"tfl"}  # JP is out of bbox, old is inactive
+    tfl = feeds[0]
+    assert tfl.provider == "mobilitydatabase"
+    assert tfl.name == "TfL"
+    assert tfl.download_url == "https://x/tfl/latest.zip"  # prefers urls.latest
+    assert tfl.license == "CC-BY-4.0"
+    assert tfl.bbox == (-0.5, 51.3, 0.3, 51.7)
+
+
+def test_discover_transitland_requires_key() -> None:
+    with pytest.raises(GtfsApiKeyMissing):
+        discover_feeds(_QUERY_BBOX, "transitland", transport=_csv_transport())
+
+
+def test_discover_transitland_normalises_feeds() -> None:
+    body = (
+        '{"feeds":[{"onestop_id":"f-gcpv-caltrain","name":"Caltrain",'
+        '"operators":[{"name":"Caltrain"}],'
+        '"license":{"spdx_identifier":"CC0-1.0"}}]}'
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert "apikey=secret" in str(request.url)
+        return httpx.Response(200, text=body)
+
+    feeds = discover_feeds(
+        _QUERY_BBOX,
+        "transitland",
+        api_key="secret",
+        transport=httpx.MockTransport(handler),
+    )
+    assert len(feeds) == 1
+    assert feeds[0].id == "f-gcpv-caltrain"
+    assert feeds[0].operator == "Caltrain"
+    assert feeds[0].license == "CC0-1.0"
+
+
+def test_fetch_feed_mobilitydb_downloads_zip(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://x/tfl/latest.zip"
+        return httpx.Response(200, content=b"PK\x03\x04zip")
+
+    spec = GtfsFetchSpec(
+        provider="mobilitydatabase",
+        feed_id="tfl",
+        download_url="https://x/tfl/latest.zip",
+    )
+    path = fetch_feed(spec, tmp_path, transport=httpx.MockTransport(handler))
+    assert path.exists()
+    assert path.read_bytes() == b"PK\x03\x04zip"
+    assert path.suffix == ".zip"
+
+
+def test_fetch_feed_transitland_requires_key(tmp_path: Path) -> None:
+    spec = GtfsFetchSpec(provider="transitland", feed_id="f-x")
+    with pytest.raises(GtfsApiKeyMissing):
+        fetch_feed(spec, tmp_path)

@@ -1,0 +1,578 @@
+# TABLE catalog.data_source
+  attribution	VARCHAR	NOT NULL
+  citations_json	JSON	NOT NULL
+  coverage_spatial	VARCHAR	NULL
+  coverage_temporal_from	DATE	NULL
+  coverage_temporal_to	DATE	NULL
+  created_at	TIMESTAMP	NOT NULL
+  expected_update_frequency	VARCHAR	NULL
+  id	UUID	NOT NULL
+  integration_role	VARCHAR	NOT NULL
+  last_known_upstream_version	VARCHAR	NULL
+  license	VARCHAR	NOT NULL
+  loader	VARCHAR	NOT NULL
+  methodology_url	VARCHAR	NULL
+  notes_json	JSON	NOT NULL
+  preset_id	VARCHAR	NULL
+  provider	VARCHAR	NOT NULL
+  retrieved_at	TIMESTAMP	NULL
+  short_name	VARCHAR	NULL
+  slot_name	VARCHAR	NOT NULL
+  source_url	VARCHAR	NULL
+  storage_type	VARCHAR	NOT NULL
+  storage_uri	VARCHAR	NULL
+  title	VARCHAR	NOT NULL
+  upstream_version	VARCHAR	NULL
+
+# TABLE catalog.dataset_preset
+  available_from	DATE	NULL
+  available_to	DATE	NULL
+  default_params_json	JSON	NOT NULL
+  display_order	INTEGER	NOT NULL
+  id	VARCHAR	NOT NULL
+  loader	VARCHAR	NOT NULL
+  metadata_json	JSON	NOT NULL
+
+# TABLE catalog.file_asset
+  bounds_json	JSON	NOT NULL
+  created_at	TIMESTAMP	NOT NULL
+  crs	VARCHAR	NULL
+  format	VARCHAR	NOT NULL
+  id	UUID	NOT NULL
+  ingestion_run_id	UUID	NULL
+  metadata_json	JSON	NOT NULL
+  resolution	VARCHAR	NULL
+  sha256	VARCHAR	NULL
+  size_bytes	BIGINT	NULL
+  source_id	UUID	NULL
+  storage_uri	VARCHAR	NOT NULL
+  zone	VARCHAR	NOT NULL
+
+# TABLE catalog.ingestion_quarantine
+  created_at	TIMESTAMP	NOT NULL
+  error_code	VARCHAR	NOT NULL
+  error_detail	VARCHAR	NULL
+  expectation_id	VARCHAR	NULL
+  id	UUID	NOT NULL
+  ingestion_run_id	UUID	NOT NULL
+  payload_json	JSON	NOT NULL
+  record_kind	VARCHAR	NOT NULL
+  target_attribute_key	VARCHAR	NULL
+  target_feature_type_slug	VARCHAR	NULL
+
+# TABLE catalog.ingestion_run
+  code_version	VARCHAR	NOT NULL
+  completed_at	TIMESTAMP	NULL
+  config_snapshot_id	UUID	NOT NULL
+  details_json	JSON	NOT NULL
+  error	VARCHAR	NULL
+  id	UUID	NOT NULL
+  idempotency_key	VARCHAR	NOT NULL
+  orchestrator	VARCHAR	NOT NULL
+  orchestrator_run_id	UUID	NOT NULL
+  parameters_json	JSON	NOT NULL
+  source_content_sha256	VARCHAR	NULL
+  source_id	UUID	NOT NULL
+  started_at	TIMESTAMP	NOT NULL
+  status	VARCHAR	NOT NULL
+  transformation_step	VARCHAR	NOT NULL
+
+# TABLE catalog.scenario
+  config_snapshot_id	UUID	NOT NULL
+  created_at	TIMESTAMP	NOT NULL
+  created_by	VARCHAR	NULL
+  description	VARCHAR	NULL
+  id	UUID	NOT NULL
+  name	VARCHAR	NOT NULL
+  parent_scenario_id	UUID	NULL
+  project_id	UUID	NOT NULL
+
+# TABLE curated.feature
+  attributes_json	JSON	NOT NULL
+  created_at	TIMESTAMP	NOT NULL
+  feature_type_id	UUID	NOT NULL
+  geometry	GEOMETRY	NOT NULL
+  id	UUID	NOT NULL
+  ingestion_run_id	UUID	NOT NULL
+  is_current	BOOLEAN	NOT NULL
+  name	VARCHAR	NULL
+  source_id	UUID	NOT NULL
+  source_record_ref	VARCHAR	NOT NULL
+  type_slug	VARCHAR	NOT NULL
+  valid_from	TIMESTAMP	NOT NULL
+  valid_to	TIMESTAMP	NULL
+
+# TABLE curated.feature_relationship
+  child_feature_id	UUID	NOT NULL
+  created_at	TIMESTAMP	NOT NULL
+  derived_from_ingestion_run_id	UUID	NOT NULL
+  distance_m	DOUBLE	NULL
+  id	UUID	NOT NULL
+  is_current	BOOLEAN	NOT NULL
+  is_removal	BOOLEAN	NOT NULL
+  metadata_json	JSON	NOT NULL
+  parent_feature_id	UUID	NOT NULL
+  relationship_kind	VARCHAR	NOT NULL
+  relationship_metric	VARCHAR	NULL
+  scenario_id	UUID	NULL
+  valid_from	TIMESTAMP	NOT NULL
+  valid_to	TIMESTAMP	NULL
+
+# TABLE curated.feature_type
+  description	VARCHAR	NULL
+  geometry_family	VARCHAR	NOT NULL
+  id	UUID	NOT NULL
+  metadata_json	JSON	NOT NULL
+  name	VARCHAR	NOT NULL
+  parent_type_slug	VARCHAR	NULL
+  type_slug	VARCHAR	NOT NULL
+
+# TABLE curated.indicator_definition
+  aggregation_method	VARCHAR	NULL
+  applies_to	JSON	NOT NULL
+  category	VARCHAR	NULL
+  computation_kind	VARCHAR	NOT NULL
+  description	VARCHAR	NULL
+  implementation_ref	VARCHAR	NOT NULL
+  materializations_json	JSON	NOT NULL
+  metadata_json	JSON	NOT NULL
+  name	VARCHAR	NOT NULL
+  parameters_json	JSON	NOT NULL
+  result_grain	VARCHAR	NOT NULL
+  slug	VARCHAR	NOT NULL
+  status	VARCHAR	NOT NULL
+  synced_at	TIMESTAMP	NOT NULL
+  unit	VARCHAR	NULL
+  valid_max	DOUBLE	NULL
+  valid_min	DOUBLE	NULL
+  value_type	VARCHAR	NOT NULL
+  version	VARCHAR	NOT NULL
+
+# TABLE curated.indicator_dependency
+  dependency_role	VARCHAR	NULL
+  depends_on_slug	VARCHAR	NOT NULL
+  indicator_slug	VARCHAR	NOT NULL
+  metadata_json	JSON	NOT NULL
+  weight	DOUBLE	NULL
+
+# TABLE curated.indicator_input
+  asset_role	VARCHAR	NULL
+  cardinality	VARCHAR	NOT NULL
+  dependency_indicator_slug	VARCHAR	NULL
+  feature_type_slug	VARCHAR	NULL
+  filters_json	JSON	NOT NULL
+  indicator_slug	VARCHAR	NOT NULL
+  input_alias	VARCHAR	NOT NULL
+  input_kind	VARCHAR	NOT NULL
+  metadata_json	JSON	NOT NULL
+  observation_attribute_key	VARCHAR	NULL
+  required	BOOLEAN	NOT NULL
+
+# TABLE curated.indicator_result
+  computed_at	TIMESTAMP	NOT NULL
+  confidence	DOUBLE	NULL
+  feature_id	UUID	NOT NULL
+  id	UUID	NOT NULL
+  lineage_json	JSON	NOT NULL
+  quality_flag	VARCHAR	NOT NULL
+  result_set_id	UUID	NOT NULL
+  status	VARCHAR	NOT NULL
+  unit	VARCHAR	NULL
+  value_json	JSON	NULL
+  value_numeric	DOUBLE	NULL
+  value_text	VARCHAR	NULL
+  value_type	VARCHAR	NOT NULL
+
+# TABLE curated.indicator_result_set
+  code_version	VARCHAR	NOT NULL
+  completed_at	TIMESTAMP	NULL
+  config_snapshot_id	UUID	NOT NULL
+  created_at	TIMESTAMP	NOT NULL
+  id	UUID	NOT NULL
+  indicator_slug	VARCHAR	NOT NULL
+  input_fingerprint	VARCHAR	NOT NULL
+  lineage_json	JSON	NOT NULL
+  network_mode	VARCHAR	NULL
+  parameters_hash	VARCHAR	NOT NULL
+  parameters_json	JSON	NOT NULL
+  scenario_id	UUID	NULL
+  source_ingestion_run_id	UUID	NULL
+  status	VARCHAR	NOT NULL
+  task_id	UUID	NOT NULL
+
+# TABLE curated.observation
+  attribute_key	VARCHAR	NOT NULL
+  confidence	DOUBLE	NULL
+  created_at	TIMESTAMP	NOT NULL
+  feature_id	UUID	NOT NULL
+  id	UUID	NOT NULL
+  ingestion_run_id	UUID	NOT NULL
+  is_current	BOOLEAN	NOT NULL
+  lineage_json	JSON	NOT NULL
+  quality_flag	VARCHAR	NOT NULL
+  source_id	UUID	NOT NULL
+  unit	VARCHAR	NULL
+  valid_from	TIMESTAMP	NOT NULL
+  valid_to	TIMESTAMP	NULL
+  value_json	JSON	NULL
+  value_numeric	DOUBLE	NULL
+  value_text	VARCHAR	NULL
+  value_type	VARCHAR	NOT NULL
+
+# TABLE curated.report_definition
+  category	VARCHAR	NULL
+  inputs_json	JSON	NOT NULL
+  languages_supported	JSON	NOT NULL
+  metadata_json	JSON	NOT NULL
+  name	VARCHAR	NOT NULL
+  output_kind	VARCHAR	NOT NULL
+  parameters_json	JSON	NOT NULL
+  slug	VARCHAR	NOT NULL
+  synced_at	TIMESTAMP	NOT NULL
+
+# TABLE curated.report_run
+  completed_at	TIMESTAMP	NULL
+  config_snapshot_id	UUID	NOT NULL
+  error	VARCHAR	NULL
+  id	UUID	NOT NULL
+  indicator_result_set_ids	JSON	NOT NULL
+  language	VARCHAR	NOT NULL
+  output_asset_id	UUID	NULL
+  parameters_json	JSON	NOT NULL
+  report_slug	VARCHAR	NOT NULL
+  sources_json	JSON	NOT NULL
+  started_at	TIMESTAMP	NOT NULL
+  status	VARCHAR	NOT NULL
+  task_id	UUID	NOT NULL
+
+# TABLE curated.scenario_delta
+  created_at	TIMESTAMP	NOT NULL
+  delta_kind	VARCHAR	NOT NULL
+  derived_from_ingestion_run_id	UUID	NULL
+  id	UUID	NOT NULL
+  payload_json	JSON	NOT NULL
+  scenario_id	UUID	NOT NULL
+  target_attribute_key	VARCHAR	NULL
+  target_feature_id	UUID	NULL
+  target_feature_type_slug	VARCHAR	NULL
+
+# TABLE main._migration
+  applied_at	TIMESTAMP	NOT NULL
+  checksum	VARCHAR	NOT NULL
+  id	VARCHAR	NOT NULL
+
+# TABLE main.project_config_snapshot
+  code_version	VARCHAR	NOT NULL
+  config_hash	VARCHAR	NOT NULL
+  config_json	JSON	NOT NULL
+  config_version	INTEGER	NOT NULL
+  created_at	TIMESTAMP	NOT NULL
+  created_by	VARCHAR	NULL
+  id	UUID	NOT NULL
+  project_id	UUID	NOT NULL
+  resolved_sources_json	JSON	NOT NULL
+  source	VARCHAR	NOT NULL
+
+# TABLE main.projects
+  codename	VARCHAR	NOT NULL
+  created_at	TIMESTAMP	NOT NULL
+  draft_config_json	JSON	NULL
+  id	UUID	NOT NULL
+  name	VARCHAR	NOT NULL
+  owner_id	VARCHAR	NULL
+
+# TABLE main.runs
+  code_version	VARCHAR	NOT NULL
+  completed_at	TIMESTAMP	NULL
+  config_snapshot_id	UUID	NOT NULL
+  created_at	TIMESTAMP	NOT NULL
+  created_by	VARCHAR	NOT NULL
+  error	VARCHAR	NULL
+  id	UUID	NOT NULL
+  intent_json	JSON	NOT NULL
+  kind	VARCHAR	NOT NULL
+  project_id	UUID	NOT NULL
+  scenario_id	UUID	NULL
+  started_at	TIMESTAMP	NULL
+  status	VARCHAR	NOT NULL
+  trace_context	VARCHAR	NULL
+
+# TABLE main.tasks
+  attempt	INTEGER	NOT NULL
+  completed_at	TIMESTAMP	NULL
+  created_at	TIMESTAMP	NOT NULL
+  depends_on_task_ids	JSON	NOT NULL
+  error	VARCHAR	NULL
+  id	UUID	NOT NULL
+  indicator_result_set_id	UUID	NULL
+  ingestion_run_id	UUID	NULL
+  kind	VARCHAR	NOT NULL
+  node_ref	VARCHAR	NOT NULL
+  report_run_id	UUID	NULL
+  run_id	UUID	NOT NULL
+  started_at	TIMESTAMP	NULL
+  status	VARCHAR	NOT NULL
+
+# VIEW main.duckdb_columns
+  character_maximum_length	INTEGER	NULL
+  column_default	VARCHAR	NULL
+  column_index	INTEGER	NULL
+  column_name	VARCHAR	NULL
+  comment	VARCHAR	NULL
+  data_type	VARCHAR	NULL
+  data_type_id	BIGINT	NULL
+  database_name	VARCHAR	NULL
+  database_oid	BIGINT	NULL
+  internal	BOOLEAN	NULL
+  is_nullable	BOOLEAN	NULL
+  numeric_precision	INTEGER	NULL
+  numeric_precision_radix	INTEGER	NULL
+  numeric_scale	INTEGER	NULL
+  schema_name	VARCHAR	NULL
+  schema_oid	BIGINT	NULL
+  table_name	VARCHAR	NULL
+  table_oid	BIGINT	NULL
+
+# VIEW main.duckdb_constraints
+  constraint_column_indexes	BIGINT[]	NULL
+  constraint_column_names	VARCHAR[]	NULL
+  constraint_index	BIGINT	NULL
+  constraint_name	VARCHAR	NULL
+  constraint_text	VARCHAR	NULL
+  constraint_type	VARCHAR	NULL
+  database_name	VARCHAR	NULL
+  database_oid	BIGINT	NULL
+  expression	VARCHAR	NULL
+  referenced_column_names	VARCHAR[]	NULL
+  referenced_table	VARCHAR	NULL
+  schema_name	VARCHAR	NULL
+  schema_oid	BIGINT	NULL
+  table_name	VARCHAR	NULL
+  table_oid	BIGINT	NULL
+
+# VIEW main.duckdb_databases
+  cipher	VARCHAR	NULL
+  comment	VARCHAR	NULL
+  database_name	VARCHAR	NULL
+  database_oid	BIGINT	NULL
+  encrypted	BOOLEAN	NULL
+  internal	BOOLEAN	NULL
+  options	MAP(VARCHAR, VARCHAR)	NULL
+  path	VARCHAR	NULL
+  readonly	BOOLEAN	NULL
+  tags	MAP(VARCHAR, VARCHAR)	NULL
+  type	VARCHAR	NULL
+
+# VIEW main.duckdb_indexes
+  comment	VARCHAR	NULL
+  database_name	VARCHAR	NULL
+  database_oid	BIGINT	NULL
+  expressions	VARCHAR	NULL
+  index_name	VARCHAR	NULL
+  index_oid	BIGINT	NULL
+  is_primary	BOOLEAN	NULL
+  is_unique	BOOLEAN	NULL
+  schema_name	VARCHAR	NULL
+  schema_oid	BIGINT	NULL
+  sql	VARCHAR	NULL
+  table_name	VARCHAR	NULL
+  table_oid	BIGINT	NULL
+  tags	MAP(VARCHAR, VARCHAR)	NULL
+
+# VIEW main.duckdb_logs
+  connection_id	UBIGINT	NULL
+  context_id	UBIGINT	NULL
+  log_level	VARCHAR	NULL
+  message	VARCHAR	NULL
+  query_id	UBIGINT	NULL
+  scope	VARCHAR	NULL
+  thread_id	UBIGINT	NULL
+  timestamp	TIMESTAMP WITH TIME ZONE	NULL
+  transaction_id	UBIGINT	NULL
+  type	VARCHAR	NULL
+
+# VIEW main.duckdb_schemas
+  comment	VARCHAR	NULL
+  database_name	VARCHAR	NULL
+  database_oid	BIGINT	NULL
+  internal	BOOLEAN	NULL
+  oid	BIGINT	NULL
+  schema_name	VARCHAR	NULL
+  sql	VARCHAR	NULL
+  tags	MAP(VARCHAR, VARCHAR)	NULL
+
+# VIEW main.duckdb_tables
+  check_constraint_count	BIGINT	NULL
+  column_count	BIGINT	NULL
+  comment	VARCHAR	NULL
+  database_name	VARCHAR	NULL
+  database_oid	BIGINT	NULL
+  estimated_size	BIGINT	NULL
+  has_primary_key	BOOLEAN	NULL
+  index_count	BIGINT	NULL
+  internal	BOOLEAN	NULL
+  schema_name	VARCHAR	NULL
+  schema_oid	BIGINT	NULL
+  sql	VARCHAR	NULL
+  table_name	VARCHAR	NULL
+  table_oid	BIGINT	NULL
+  tags	MAP(VARCHAR, VARCHAR)	NULL
+  temporary	BOOLEAN	NULL
+
+# VIEW main.duckdb_types
+  comment	VARCHAR	NULL
+  database_name	VARCHAR	NULL
+  database_oid	BIGINT	NULL
+  internal	BOOLEAN	NULL
+  labels	VARCHAR[]	NULL
+  logical_type	VARCHAR	NULL
+  schema_name	VARCHAR	NULL
+  schema_oid	BIGINT	NULL
+  tags	MAP(VARCHAR, VARCHAR)	NULL
+  type_category	VARCHAR	NULL
+  type_name	VARCHAR	NULL
+  type_oid	BIGINT	NULL
+  type_size	BIGINT	NULL
+
+# VIEW main.duckdb_views
+  column_count	BIGINT	NULL
+  comment	VARCHAR	NULL
+  database_name	VARCHAR	NULL
+  database_oid	BIGINT	NULL
+  internal	BOOLEAN	NULL
+  is_bound	BOOLEAN	NULL
+  schema_name	VARCHAR	NULL
+  schema_oid	BIGINT	NULL
+  sql	VARCHAR	NULL
+  tags	MAP(VARCHAR, VARCHAR)	NULL
+  temporary	BOOLEAN	NULL
+  view_name	VARCHAR	NULL
+  view_oid	BIGINT	NULL
+
+# VIEW main.pragma_database_list
+  file	VARCHAR	NULL
+  name	VARCHAR	NULL
+  seq	BIGINT	NULL
+
+# VIEW main.sqlite_master
+  name	VARCHAR	NULL
+  rootpage	INTEGER	NULL
+  sql	VARCHAR	NULL
+  tbl_name	VARCHAR	NULL
+  type	VARCHAR	NULL
+
+# VIEW main.sqlite_schema
+  name	VARCHAR	NULL
+  rootpage	INTEGER	NULL
+  sql	VARCHAR	NULL
+  tbl_name	VARCHAR	NULL
+  type	VARCHAR	NULL
+
+# VIEW main.sqlite_temp_master
+  name	VARCHAR	NULL
+  rootpage	INTEGER	NULL
+  sql	VARCHAR	NULL
+  tbl_name	VARCHAR	NULL
+  type	VARCHAR	NULL
+
+# VIEW main.sqlite_temp_schema
+  name	VARCHAR	NULL
+  rootpage	INTEGER	NULL
+  sql	VARCHAR	NULL
+  tbl_name	VARCHAR	NULL
+  type	VARCHAR	NULL
+
+# VIEW serving.feature_v
+  attributes_json	JSON	NOT NULL
+  feature_id	UUID	NOT NULL
+  geometry	GEOMETRY	NOT NULL
+  type_slug	VARCHAR	NOT NULL
+
+# VIEW serving.indicator_definition_v
+  aggregation_method	VARCHAR	NULL
+  applies_to	JSON	NOT NULL
+  category	VARCHAR	NULL
+  computation_kind	VARCHAR	NOT NULL
+  description	VARCHAR	NULL
+  implementation_ref	VARCHAR	NOT NULL
+  materializations_json	JSON	NOT NULL
+  metadata_json	JSON	NOT NULL
+  name	VARCHAR	NOT NULL
+  parameters_json	JSON	NOT NULL
+  result_grain	VARCHAR	NOT NULL
+  slug	VARCHAR	NOT NULL
+  status	VARCHAR	NOT NULL
+  synced_at	TIMESTAMP	NOT NULL
+  unit	VARCHAR	NULL
+  valid_max	DOUBLE	NULL
+  valid_min	DOUBLE	NULL
+  value_type	VARCHAR	NOT NULL
+  version	VARCHAR	NOT NULL
+
+# VIEW serving.indicator_input_v
+  asset_role	VARCHAR	NULL
+  cardinality	VARCHAR	NOT NULL
+  dependency_indicator_slug	VARCHAR	NULL
+  feature_type_slug	VARCHAR	NULL
+  filters_json	JSON	NOT NULL
+  indicator_slug	VARCHAR	NOT NULL
+  input_alias	VARCHAR	NOT NULL
+  input_kind	VARCHAR	NOT NULL
+  metadata_json	JSON	NOT NULL
+  observation_attribute_key	VARCHAR	NULL
+  required	BOOLEAN	NOT NULL
+
+# VIEW serving.indicator_result_compare_v
+  baseline_value_json	JSON	NULL
+  baseline_value_numeric	DOUBLE	NULL
+  delta_numeric	DOUBLE	NULL
+  feature_id	UUID	NOT NULL
+  indicator_slug	VARCHAR	NULL
+  scenario_id	UUID	NULL
+  scenario_value_json	JSON	NULL
+  scenario_value_numeric	DOUBLE	NULL
+
+# VIEW serving.indicator_result_current_v
+  computed_at	TIMESTAMP	NOT NULL
+  feature_id	UUID	NOT NULL
+  indicator_slug	VARCHAR	NULL
+  network_mode	VARCHAR	NULL
+  quality_flag	VARCHAR	NOT NULL
+  result_set_id	UUID	NULL
+  scenario_id	UUID	NULL
+  unit	VARCHAR	NULL
+  value_json	JSON	NULL
+  value_numeric	DOUBLE	NULL
+  value_text	VARCHAR	NULL
+
+# VIEW serving.indicator_result_set_v
+  code_version	VARCHAR	NULL
+  completed_at	TIMESTAMP	NULL
+  config_snapshot_id	UUID	NULL
+  created_at	TIMESTAMP	NULL
+  id	UUID	NULL
+  indicator_slug	VARCHAR	NULL
+  input_fingerprint	VARCHAR	NULL
+  lineage_json	JSON	NULL
+  network_mode	VARCHAR	NULL
+  parameters_hash	VARCHAR	NULL
+  parameters_json	JSON	NULL
+  scenario_id	UUID	NULL
+  source_ingestion_run_id	UUID	NULL
+  status	VARCHAR	NULL
+  task_id	UUID	NULL
+
+# VIEW serving.observation_current_v
+  attribute_key	VARCHAR	NOT NULL
+  confidence	DOUBLE	NULL
+  created_at	TIMESTAMP	NOT NULL
+  feature_id	UUID	NOT NULL
+  observation_id	UUID	NOT NULL
+  quality_flag	VARCHAR	NOT NULL
+  unit	VARCHAR	NULL
+  valid_from	TIMESTAMP	NOT NULL
+  valid_to	TIMESTAMP	NULL
+  value_json	JSON	NULL
+  value_numeric	DOUBLE	NULL
+  value_text	VARCHAR	NULL
+  value_type	VARCHAR	NOT NULL

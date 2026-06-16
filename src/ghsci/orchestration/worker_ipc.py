@@ -1,0 +1,213 @@
+"""IPC wire protocol between the apply worker subprocess and the API process.
+
+The apply pipeline runs in a separate OS process (see ``worker.py``) so its heavy,
+fragile native stack (DuckDB-spatial, GDAL, GEOS, PROJ, pyrosm, rasterio, Arrow)
+cannot corrupt the API process. The worker owns the project DB exclusively; it
+cannot touch the global DB (DuckDB allows one read-write process per file, and the
+API owns the global DB). So the worker reports run/task progress to the API as a
+stream of JSON events, one object per line, over a **dedicated pipe (fd 3)** — NOT
+stdout, which the native stack writes to freely and would corrupt the protocol.
+
+Each event mirrors exactly the arguments of the global-backend write the API must
+replay (`RunRepository` / `TaskRepository`), so the API reader can both (1) apply
+the write to the real global DB and (2) republish the SSE event from the returned
+row. This module is the single source of truth for that wire schema; both the
+worker (emit) and the API reader (parse) import it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import datetime
+from typing import IO, Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    IndicatorResultSetId,
+    IngestionRunId,
+    ProjectId,
+    ReportRunId,
+    RunId,
+    TaskId,
+)
+from ghsci.storage.interfaces.run import RunStatus
+from ghsci.storage.interfaces.task import TaskStatus, TaskWrite
+
+
+class WorkerJob(BaseModel):
+    """The fully-serializable apply spec the API hands the worker over stdin.
+
+    The worker cannot read the global DB, so everything it needs to run the
+    apply travels here: the run identity, the canonical config + deployment
+    (passed explicitly, NOT via env, so a programmatically-built test deployment
+    reaches the worker intact), the pre-validated/staged source params from the
+    API's Phase-1 staging, and the scratch/artifact/staged paths. The worker
+    re-runs ``resolve_apply_args`` (whose project-DB side-effect writes belong in
+    the worker) from ``config_json``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: RunId
+    project_id: ProjectId
+    config_snapshot_id: ConfigSnapshotId
+    run_kind: Literal["apply", "indicator_only"] = "apply"
+    """Which pipeline this job runs: ``apply`` = the ingest loader chain
+    (resolved via ``resolve_apply_args``); ``indicator_only`` = indicator
+    computation against already-ingested project state (resolved via
+    ``resolve_indicator_run_args``; the staging/canonical-params fields
+    below are unused)."""
+    config_json: str
+    deployment_json: str
+    canonical_pop_params: dict[str, Any] | None = None
+    canonical_osm_params: dict[str, Any] | None = None
+    canonical_region_params: dict[str, Any] | None = None
+    canonical_gtfs_params: list[dict[str, Any]] | None = None
+    uploads_dir: str | None = None
+    uploads_max_size_bytes: int | None = None
+    staging_dir: str | None = None
+    scratch_dir: str
+    artifact_dir: str | None = None
+    cache_dir: str | None = None
+    """Cross-project Tier-1 cache root (``deployment.cache.dir``)."""
+    staged_paths: list[str] = []
+    code_version: str
+    created_by: str = "api"
+    trace_context: str | None = None
+    force_refresh: bool = False
+    """Per-apply 'refresh sources' bust (operational, not snapshotted)."""
+
+
+class _Event(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class TasksPlanned(_Event):
+    """Worker built + persisted the DAG. API → ``task.bulk_insert_tasks``."""
+
+    type: Literal["tasks_planned"] = "tasks_planned"
+    tasks: list[TaskWrite]
+
+
+class RunRunning(_Event):
+    """API → ``run.mark_run_running`` + publish run_status(running)."""
+
+    type: Literal["run_running"] = "run_running"
+    run_id: RunId
+    started_at: datetime
+
+
+class TaskReady(_Event):
+    """API → ``task.transition_ready([task_id])`` + publish task_status(ready)."""
+
+    type: Literal["task_ready"] = "task_ready"
+    task_id: TaskId
+
+
+class TaskRunning(_Event):
+    """API → ``task.mark_task_running`` + publish task_status(running)."""
+
+    type: Literal["task_running"] = "task_running"
+    task_id: TaskId
+    started_at: datetime
+
+
+class TaskComplete(_Event):
+    """API → ``task.complete_task`` + publish task_status(terminal)."""
+
+    type: Literal["task_complete"] = "task_complete"
+    task_id: TaskId
+    status: TaskStatus
+    completed_at: datetime
+    ingestion_run_id: IngestionRunId | None = None
+    indicator_result_set_id: IndicatorResultSetId | None = None
+    report_run_id: ReportRunId | None = None
+    error: str | None = None
+
+
+class RunComplete(_Event):
+    """Terminal. API → ``run.complete_run`` + publish run_status + clear cancel."""
+
+    type: Literal["run_complete"] = "run_complete"
+    run_id: RunId
+    status: RunStatus
+    completed_at: datetime
+    error: str | None = None
+
+
+class LogEvent(_Event):
+    """Forwarded to the API logger / per-run log. Also used to report the worker
+    pid (so tests can assert the apply ran in a different process)."""
+
+    type: Literal["log"] = "log"
+    level: str = "info"
+    message: str
+    pid: int | None = None
+
+
+class Heartbeat(_Event):
+    """Liveness tick so the API reader can distinguish a slow worker from a dead
+    one without waiting for the next real transition."""
+
+    type: Literal["heartbeat"] = "heartbeat"
+    ts: datetime
+
+
+WorkerEvent = Annotated[
+    TasksPlanned
+    | RunRunning
+    | TaskReady
+    | TaskRunning
+    | TaskComplete
+    | RunComplete
+    | LogEvent
+    | Heartbeat,
+    Field(discriminator="type"),
+]
+
+_ADAPTER: TypeAdapter[WorkerEvent] = TypeAdapter(WorkerEvent)
+
+
+def parse_line(line: str) -> WorkerEvent:
+    """Validate one JSON line into a ``WorkerEvent`` (raises on malformed input)."""
+    return _ADAPTER.validate_json(line)
+
+
+def emit(stream: IO[str], event: WorkerEvent) -> None:
+    """Write one event as a JSON line and flush (line-buffered protocol)."""
+    stream.write(event.model_dump_json())
+    stream.write("\n")
+    stream.flush()
+
+
+def read_events(stream: IO[str]) -> Iterator[WorkerEvent]:
+    """Yield parsed events from a line-delimited stream until EOF.
+
+    Blank lines are skipped. A line that fails to parse raises — callers that
+    must tolerate interleaved non-protocol noise should use a dedicated fd for
+    the protocol (the worker writes events to fd 3, never stdout).
+    """
+    for raw in stream:
+        line = raw.strip()
+        if not line:
+            continue
+        yield parse_line(line)
+
+
+__all__ = [
+    "Heartbeat",
+    "LogEvent",
+    "RunComplete",
+    "RunRunning",
+    "TaskComplete",
+    "TaskReady",
+    "TaskRunning",
+    "TasksPlanned",
+    "WorkerEvent",
+    "WorkerJob",
+    "emit",
+    "parse_line",
+    "read_events",
+]

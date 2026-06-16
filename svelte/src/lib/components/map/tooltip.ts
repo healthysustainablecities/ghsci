@@ -1,0 +1,108 @@
+// A data-driven, map-agnostic tooltip descriptor + value formatters. A map layer
+// gets a hover tooltip simply by declaring a `TooltipDescriptor`; the generic
+// `FeatureTooltip` renders it from a feature's properties, and `featureHover`
+// surfaces the hovered feature. Reusable across any map — nothing here knows about
+// GHSCI layers (the per-layer descriptors live in `explore/layerCatalog.ts`).
+//
+// The minimal descriptor is `{ fields: [{ key, label }] }`: `format` is optional
+// (plain string otherwise), `title` defaults to the renderer's fallback (the layer
+// name), and `key` resolves dotted paths — so adding a field is one line.
+
+export type FeatureProps = Record<string, unknown>;
+
+/** One label/value row. `key` resolves a (possibly dotted) path in the feature's
+ *  properties; `format` is optional (defaults to string-coercion). */
+export interface TooltipField {
+	key: string;
+	label: string;
+	format?: (value: unknown, props: FeatureProps) => string;
+	/** Shown when the value is empty/absent, INSTEAD of dropping the row — for a
+	 *  layer's headline value that should always read out (e.g. a choropleth cell
+	 *  with no observation → "No data"). Omitted ⇒ empty rows are dropped (default). */
+	placeholder?: string;
+}
+
+/** Declares a layer's hover tooltip. A layer shows a tooltip iff it has one. */
+export interface TooltipDescriptor {
+	/** Heading: a literal string, or a function of the feature's properties (e.g.
+	 *  `(p) => p.name ?? 'Open space'`). Omitted ⇒ the renderer's fallback. */
+	title?: string | ((props: FeatureProps) => string);
+	fields: TooltipField[];
+}
+
+/** Resolve a dotted path (`addr.full`) against a properties object. MapLibre can
+ *  hand a nested object back as a JSON string (tile round-trips), so a mid-path
+ *  string is parsed on demand; a non-traversable path yields `undefined`. */
+export function getPath(props: FeatureProps, path: string): unknown {
+	let cur: unknown = props;
+	for (const seg of path.split('.')) {
+		if (cur == null) return undefined;
+		if (typeof cur === 'string') {
+			try {
+				cur = JSON.parse(cur);
+			} catch {
+				return undefined;
+			}
+		}
+		if (typeof cur !== 'object') return undefined;
+		cur = (cur as Record<string, unknown>)[seg];
+	}
+	return cur;
+}
+
+const isEmpty = (v: unknown): boolean =>
+	v == null || v === '' || (Array.isArray(v) && v.length === 0);
+
+/** Opt-in value formatters for the common cases. A field with no `format` falls
+ *  back to plain string coercion (and is skipped entirely when empty). */
+export const fmt = {
+	int: (v: unknown) => Number(v).toLocaleString(),
+	/** A count: rounded to a whole number with locale grouping — e.g. a grid cell's
+	 *  population (the vectorised raster value can be fractional). */
+	count: (v: unknown) => Math.round(Number(v)).toLocaleString(),
+	km2: (v: unknown) => `${Number(v).toFixed(1)} km²`,
+	ha: (v: unknown) => `${Number(v).toFixed(1)} ha`,
+	minutes: (v: unknown) => `${Math.round(Number(v))} min`,
+	bool: (v: unknown) => (v ? 'Yes' : 'No'),
+	check: (v: unknown) => (v ? '✓' : '✗'),
+	list: (v: unknown) => (Array.isArray(v) ? v.join(', ') : String(v)),
+	/** Map coded values to labels (e.g. pub_access OA→Public); unknown codes pass through. */
+	map:
+		(table: Record<string, string>) =>
+		(v: unknown): string =>
+			table[String(v)] ?? String(v)
+};
+
+/** A rendered row (label + display value). */
+export interface TooltipRow {
+	label: string;
+	value: string;
+}
+
+/** Render one field, or `null` when its value is empty (empty rows are dropped, so
+ *  a sparse feature shows only what it has). */
+export function fieldRow(field: TooltipField, props: FeatureProps): TooltipRow | null {
+	const raw = getPath(props, field.key);
+	if (isEmpty(raw)) {
+		return field.placeholder ? { label: field.label, value: field.placeholder } : null;
+	}
+	const value = field.format ? field.format(raw, props) : String(raw);
+	return value === '' ? null : { label: field.label, value };
+}
+
+/** The non-empty rows for a descriptor + feature. */
+export function tooltipRows(descriptor: TooltipDescriptor, props: FeatureProps): TooltipRow[] {
+	return descriptor.fields
+		.map((f) => fieldRow(f, props))
+		.filter((r): r is TooltipRow => r !== null);
+}
+
+/** The heading: the descriptor's `title` (string or fn) if non-empty, else `fallback`. */
+export function tooltipTitle(
+	descriptor: TooltipDescriptor,
+	props: FeatureProps,
+	fallback: string
+): string {
+	const t = typeof descriptor.title === 'function' ? descriptor.title(props) : descriptor.title;
+	return t && t.trim() ? t : fallback;
+}

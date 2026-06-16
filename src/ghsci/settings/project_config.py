@@ -1,0 +1,142 @@
+"""``ProjectConfig`` — Layer B (project/user-dependent intent).
+
+The user-facing typed model. M1's first slice covers identity, region,
+sources, and documentation — enough to round-trip a project, save
+intent, and create a snapshot. Indicator selection, report selection,
+scenarios, custom aggregations, custom destinations, and parameter
+overrides land in follow-up M1 PRs alongside the catalog API, scenario
+CRUD, and the indicator selection UI.
+"""
+
+from __future__ import annotations
+
+import re
+
+from pydantic import AnyUrl, BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+from ghsci.settings.accessibility import (
+    PoiConfig,
+    SamplePointsConfig,
+)
+from ghsci.settings.indicators import IndicatorSettings
+from ghsci.settings.region import RegionDefinition
+from ghsci.settings.sources import ProjectSources
+from ghsci.settings.street_network import StreetNetworkConfig
+
+_CODENAME_RE = re.compile(r"^[a-z][a-z0-9-]*[a-z0-9]$|^[a-z]$")
+
+
+class CRSReference(BaseModel):
+    """Reference into the app catalog's CRS lookup."""
+
+    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
+
+    id: str = Field(description="Authority code, e.g. 'EPSG:5635'.")
+
+    @field_validator("id")
+    @classmethod
+    def _looks_like_authority_code(cls, value: str) -> str:
+        if ":" not in value or not value.split(":", 1)[1]:
+            raise ValueError("CRS id must be 'AUTHORITY:CODE', e.g. 'EPSG:5635'")
+        return value
+
+
+class CountryReference(BaseModel):
+    """ISO 3166-1 alpha-2 reference into the app catalog's country lookup."""
+
+    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
+
+    code: str = Field(min_length=2, max_length=2)
+
+    @field_validator("code")
+    @classmethod
+    def _uppercase(cls, value: str) -> str:
+        if not value.isalpha() or not value.isupper():
+            raise ValueError("country code must be uppercase ISO 3166-1 alpha-2")
+        return value
+
+
+class ProjectDocumentation(BaseModel):
+    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
+
+    authors: list[str] = []
+    contact_name: str | None = None
+    contact_email: EmailStr | None = None
+    contact_position: str | None = None
+    project_url: AnyUrl | None = None
+
+
+class ProjectConfig(BaseModel):
+    """User intent for one project — Layer B per 04_CONFIGURATION_MANAGEMENT.
+
+    Validation posture (deliberate): ``extra="forbid"`` everywhere, but NOT
+    Pydantic ``strict=True`` — strict mode rejects list→tuple coercion, which
+    breaks every YAML-imported config (YAML parses ``bbox`` as a list) and
+    python-dict construction in tests. Type discipline comes from
+    ``extra="forbid"`` + field validators instead.
+    """
+
+    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
+
+    name: str = Field(min_length=1)
+    codename: str
+    description: str | None = None
+
+    region: RegionDefinition
+    # The acquisition buffer is a region property — see ``region.buffer_m``
+    # (``ghsci.settings.region._RegionBase``), default 1600 m (legacy study_buffer).
+    metric_crs: CRSReference | None = None
+    """Optional operator-declared operation CRS for workflows that need projected
+    coordinates. v2 raster-native
+    indicators (population_per_sqkm, density observations) compute
+    areas via ``pyproj.Geod(ellps="WGS84").geometry_area_perimeter``
+    on lat/lon polygons, which is latitude-independent — no projection
+    to ``metric_crs`` is involved in area math. The field is retained
+    for: (1) RasterGridLoader vector mode (not wired in v2 default
+    chain); (2) catalog metadata + future report rendering; (3)
+    operator-suggested CRSes per country (see ``catalog/enums.py``).
+    A Reykjavik or Singapore project sets this for documentation,
+    but the indicator results are computed correctly regardless of
+    the chosen CRS in v1."""
+    default_source_crs: CRSReference | None = None
+    """Fallback CRS for source files that carry no embedded CRS metadata.
+    This is not a project CRS and never overrides file metadata or explicit
+    source-level CRS settings."""
+    target_year: int = Field(ge=1900, le=2100)
+    country: CountryReference | None = None
+
+    sources: ProjectSources
+
+    street_network: StreetNetworkConfig = StreetNetworkConfig()
+    """How the routable street network is built from OSM (travel-mode profile,
+    origin model, topology tuning, reader). Replaces the former
+    ``sources.network_overrides``. Omitted = walking defaults (identical to
+    prior behaviour)."""
+
+    sample_points: SamplePointsConfig = SamplePointsConfig()
+    """Origin sampling along the network (``interval_m``, ``clip_to_grid_cells``).
+    Replaces ``sources.sample_points_overrides``."""
+
+    indicators: IndicatorSettings = IndicatorSettings()
+    """Per-indicator method/parameter configuration (``overrides`` + ``disabled``)
+    — a separate surface from the loader sections above because these knobs are
+    per *indicator*. Accessibility routing radius, density buffer/formula,
+    sample-point snap, access-score thresholds, etc. live here as per-slug
+    overrides; modern defaults apply when omitted. See
+    ``ghsci.settings.indicators.IndicatorSettings``."""
+
+    poi: PoiConfig = PoiConfig()
+    """Per-project POI (destination) taxonomy overlays. Replaces
+    ``sources.poi_overrides``."""
+
+    documentation: ProjectDocumentation = ProjectDocumentation()
+
+    @field_validator("codename")
+    @classmethod
+    def _slug(cls, value: str) -> str:
+        if not _CODENAME_RE.fullmatch(value):
+            raise ValueError(
+                "codename must be lowercase, start with a letter, and "
+                "contain only [a-z0-9-]"
+            )
+        return value

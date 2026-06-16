@@ -1,0 +1,160 @@
+"""``ProjectConfigRepository`` port.
+
+The first repository port to ship a real shape (others remain stubs
+in ``MemoryBackend`` until M5+ wires per-port memory implementations).
+Owns the global ``projects`` and ``project_config_snapshot`` tables —
+this is a *global*-tier port; the per-project tier returns separate
+backends via ``StorageManager.open_project_backend``.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from ghsci.settings import ProjectConfig
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId
+
+SnapshotSource = Literal["web_form", "yaml_import", "api", "cli"]
+
+
+class ProjectRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: ProjectId
+    codename: str
+    name: str
+    created_at: datetime
+    owner_id: str | None = None
+
+
+class ConfigSnapshot(BaseModel):
+    """Immutable, reproducible record of one validated ``ProjectConfig``.
+
+    ``config_json`` carries the raw user intent (suitable for re-edit /
+    re-export). ``resolved_sources_json`` carries the resolution-time
+    expansion of every ``SourceSelection`` against the catalog
+    (default_params merged, metadata frozen). Re-applying an old
+    snapshot uses the resolved sources so reports cite the metadata
+    that was current *at snapshot time*, even if the bundled preset
+    catalog has since been revised upstream.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: ConfigSnapshotId
+    project_id: ProjectId
+    config_version: int = Field(ge=1)
+    config_hash: str
+    config_json: str
+    resolved_sources_json: str
+    source: SnapshotSource
+    code_version: str
+    created_by: str | None = None
+    created_at: datetime
+
+
+# --- Typed errors (per 03_STORAGE_ABSTRACTION.md "Typed errors") -----
+
+
+class UnknownProjectError(LookupError):
+    code = "project_not_found"
+
+
+class UnknownSnapshotError(LookupError):
+    code = "snapshot_not_found"
+
+
+class ProjectInUseError(RuntimeError):
+    """A project cannot be deleted while it has an in-flight run — deleting
+    its per-project DB out from under a running worker would corrupt state.
+    Maps to HTTP 409 Conflict."""
+
+    code = "project_in_use"
+
+
+# --- Protocol --------------------------------------------------------
+
+
+class ProjectConfigRepository(Protocol):
+    """Save intent + create / fetch immutable snapshots."""
+
+    def save_intent(
+        self, project_id: ProjectId, config: ProjectConfig
+    ) -> ProjectRecord:
+        """Upsert the user's current intent for ``project_id``.
+
+        Snapshots are not created here; ``create_snapshot`` is the
+        point at which intent is frozen for an apply.
+        """
+
+    def create_snapshot(
+        self,
+        project_id: ProjectId,
+        config: ProjectConfig,
+        *,
+        source: SnapshotSource,
+        code_version: str,
+        created_by: str | None = None,
+    ) -> ConfigSnapshot:
+        """Snapshot ``config`` for reproducible execution.
+
+        Raises ``UnknownProjectError`` if ``project_id`` has no
+        registered project. Re-issuing the same config produces the
+        same row idempotently (returned, not raised).
+        """
+
+    def get_project(self, project_id: ProjectId) -> ProjectRecord:
+        """Fetch one project row. Raises ``UnknownProjectError`` if
+        absent. The 404 surface for project-scoped read endpoints
+        that don't otherwise touch the project_config repo — without
+        this, an unknown project_id silently opens a fresh per-project
+        backend on first call."""
+        ...
+
+    def list_projects(self) -> list[ProjectRecord]:
+        """All projects, newest-first. Powers the web project
+        selector (``GET /api/v1/projects``)."""
+        ...
+
+    def save_draft(
+        self,
+        project_id: ProjectId,
+        *,
+        name: str,
+        codename: str,
+        config: dict[str, object],
+    ) -> ProjectRecord:
+        """Upsert the project's **work-in-progress draft** config.
+
+        Unlike ``save_intent`` (which takes a fully-validated
+        ``ProjectConfig``), the draft is **permissive**: ``config`` is
+        an arbitrary, possibly-incomplete JSON object stored verbatim
+        as ``projects.draft_config_json``. This is the incremental
+        authoring path — sections are filled over time and the config
+        only needs to be complete at apply. ``name``/``codename`` keep
+        the ``projects`` identity row in sync so the selector lists a
+        live label. Creates the project row on first save."""
+        ...
+
+    def get_draft(self, project_id: ProjectId) -> dict[str, object] | None:
+        """The stored draft config object, or ``None`` when the
+        project is unknown or has no draft yet. Callers treat ``None``
+        as "nothing to hydrate" (fall back to defaults)."""
+        ...
+
+    def get_snapshot(self, snapshot_id: ConfigSnapshotId) -> ConfigSnapshot:
+        """Fetch one snapshot. Raises ``UnknownSnapshotError`` if absent."""
+
+    def list_snapshots(self, project_id: ProjectId) -> list[ConfigSnapshot]:
+        """Newest-first list of snapshots for ``project_id``."""
+
+    def delete_project(self, project_id: ProjectId) -> None:
+        """Delete the project's rows in the global tier — the ``projects``
+        identity row and all its ``project_config_snapshot`` rows. Raises
+        ``UnknownProjectError`` if the project does not exist. Does **not**
+        touch runs/tasks (``RunRepository.delete_for_project``) or the
+        per-project DB/filesystem (the ``Backend`` orchestrates those)."""
+        ...

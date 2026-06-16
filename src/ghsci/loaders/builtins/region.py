@@ -1,0 +1,464 @@
+"""``RegionLoader`` — root derived loader producing the project region.
+
+Per ``docs/architecture/19_POPULATION_VERTICAL_SLICE.md`` "Curated
+features": the region is one of the spatial-unit options the
+population workflow attaches observations to. RegionLoader reads the
+``region`` definition from the project config (passed in
+``ctx.params``) and writes a single ``region`` feature to
+``curated.feature``.
+
+The loader is a **thin adapter** over the reusable ``ghsci.roi`` module:
+it maps ``RegionLoaderParams`` to an ``ghsci.roi`` spec, calls
+``resolve_roi`` to acquire the EPSG:4326 polygon (bounds / file / place /
+WKT / GeoJSON),
+then wraps it into a ``FeatureWrite``. Geometry handling, file reading,
+and geocoding dispatch all live in ``ghsci.roi`` — the loader keeps only
+the GHSCI concerns (feature emission, idempotency ``source_fingerprint``,
+Raw-zone caching of the geocoder response, the ``DeploymentConfig``-aware
+geocoder factory).
+
+The loader is decorated as ``provider="derived"`` with empty
+``upstream_loaders`` (it consumes project intent, not another loader's
+output) — the "root derived" pattern documented on the ``@source_loader``
+decorator.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+from uuid import UUID
+
+import shapely.wkb
+from pydantic import BaseModel, ConfigDict, model_validator
+
+from ghsci._hashing import canonical_digest
+from ghsci.geocoding import GeocodingService
+from ghsci.loaders.decorator import source_loader
+from ghsci.loaders.types import (
+    CuratedWriteBatch,
+    ExpectationSet,
+    ExternalFileReport,
+    LoaderContext,
+)
+from ghsci.roi import (
+    BoundsSpec,
+    FileSpec,
+    GeoJSONSpec,
+    PlaceSpec,
+    WKTSpec,
+    require_valid_lonlat_bbox,
+    resolve_roi,
+)
+from ghsci.roi._geometry import LEGACY_STUDY_BUFFER_M, buffer_polygon
+from ghsci.storage.ids import FeatureTypeId
+from ghsci.storage.interfaces.feature import FeatureWrite
+
+_LOG = logging.getLogger("ghsci.loaders.region")
+
+REGION_SOURCE_RECORD_REF = "project_region"
+"""The fixed ``source_record_ref`` stamped on the analysis region feature.
+
+A second ``project_region_buffered`` feature is also emitted when
+``RegionLoaderParams.buffer_m > 0`` (edge-effect-mitigation buffer used
+for data acquisition); see ``REGION_BUFFERED_SOURCE_RECORD_REF``.
+
+Reporting and aggregation scope defaults to this analysis region. Acquisition
+loaders, including RasterGrid population/grid coverage for Explore, are pointed
+at the buffered region by the resolver when a buffer is configured; loaders that
+produce reportable features keep separate analysis-region relationships."""
+
+REGION_BUFFERED_SOURCE_RECORD_REF = "project_region_buffered"
+"""``source_record_ref`` of the buffered acquisition region (emitted only when
+``buffer_m > 0``). Same ``feature_type`` as the analysis region; the two
+features coexist because they differ by ``source_record_ref``."""
+
+
+_REGION_KINDS = ("bounds", "file", "place", "wkt", "geojson")
+
+
+def _spec_as_plain(value: Any) -> Any:
+    """Normalize an ``ghsci.roi`` spec (or already-dumped dict, or ``None``)
+    to a plain JSON-serializable value for fingerprint hashing — so the
+    fingerprint doesn't re-enumerate each spec's fields by hand."""
+    if isinstance(value, BaseModel):
+        return value.model_dump(mode="json")
+    return value
+
+
+def _make_geocoder() -> GeocodingService:
+    """Build the geocoding service from ``DeploymentConfig.geocoding``.
+
+    Module-level seam: tests inject a fake by monkeypatching this function
+    (mirrors ``OsmLoader._resolve_auto_extract``), so the ``place`` mode is
+    fully offline-testable. v1 ships the Nominatim adapter;
+    ``DeploymentConfig.geocoding.provider`` is pinned to ``"nominatim"`` and
+    its endpoint / User-Agent / throttle knobs come from the operator's
+    ``GHSCI_GEOCODING__*`` environment.
+    """
+    from ghsci.geocoding.provider import region_geocoder_from_deployment
+
+    return region_geocoder_from_deployment()
+
+
+def _cache_geocoder_response(ctx: LoaderContext, raw: bytes) -> None:
+    """Write the raw geocoder response to the content-addressed Raw zone.
+
+    Nominatim's usage policy requires client-side caching; this also gives an
+    audit trail of the resolved boundary.
+    """
+    import hashlib
+
+    digest = hashlib.sha256(raw).hexdigest()
+    dest_dir = ctx.raw_dir / digest[:2] / digest
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    (dest_dir / "response.json").write_bytes(raw)
+
+
+class RegionLoaderParams(BaseModel):
+    """Validated input for ``RegionLoader``.
+
+    The project region is defined one of five ways, selected by ``kind``; each
+    ``kind`` is backed by a same-named field carrying the matching ``ghsci.roi``
+    spec (``kind="file"`` → ``file: FileSpec``, etc.). Exactly one source field
+    is set; the validator rejects the others.
+
+    To reproduce legacy v0's ``urban_intersection: true``, use ``kind="file"``
+    pointed at the GHS-UCDB urban-centre polygon with a ``where`` filter — the
+    urban polygon IS the region (no separate clip step).
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: str = "bounds"
+    """One of ``bounds`` / ``file`` / ``place`` / ``wkt`` / ``geojson``;
+    selects the same-named source field."""
+
+    bounds: BoundsSpec | None = None
+    """Required when ``kind="bounds"``. Bounding box (``bbox``) in ``crs``
+    (EPSG:4326 only at this layer)."""
+
+    file: FileSpec | None = None
+    """Required when ``kind="file"``. Polygon from a vector file
+    (``path`` / ``layer`` / ``where`` / ``source_crs`` fallback)."""
+
+    place: PlaceSpec | None = None
+    """Required when ``kind="place"``. Geocoding request (its own validator
+    enforces the osm-pin pairing)."""
+
+    wkt: WKTSpec | None = None
+    """Required when ``kind="wkt"``. Inline WKT polygon in ``crs``."""
+
+    geojson: GeoJSONSpec | None = None
+    """Required when ``kind="geojson"``. Inline GeoJSON geometry / Feature /
+    FeatureCollection (EPSG:4326)."""
+
+    feature_type_id: str
+    """The pre-registered ``feature_type.id`` for ``region``. The loader
+    doesn't manage the feature_type lifecycle; it just stamps the id on the
+    feature row."""
+
+    buffer_m: float = LEGACY_STUDY_BUFFER_M
+    """Edge-effect buffer (metres) for data acquisition (default 1600, the legacy
+    ``study_buffer``). ``0`` = analysis region only. When ``> 0``, ``derive`` also
+    emits a ``project_region_buffered`` feature (the analysis region buffered by
+    this distance in ``buffer_crs``). The resolver sets this from
+    ``ProjectConfig.region.buffer_m``."""
+
+    buffer_crs: str | None = None
+    """Metric CRS the buffer is computed in (the resolver passes the project's
+    ``metric_crs``). ``None`` → an auto-picked UTM zone."""
+
+    @model_validator(mode="after")
+    def _consistent_kind(self) -> RegionLoaderParams:
+        # Pydantic v2 wraps validator exceptions as ValidationError; ValueError
+        # is the right kind for "config we got is wrong" — the runner re-raises
+        # it uniformly as LoaderRegistryError.
+        if self.kind not in _REGION_KINDS:
+            raise ValueError(
+                f"RegionLoader: kind must be one of {_REGION_KINDS}; got {self.kind!r}."
+            )
+        # Each kind is backed by a same-named field. Exactly the matching one
+        # must be set; the rest must be empty.
+        sources = {
+            "bounds": self.bounds,
+            "file": self.file,
+            "place": self.place,
+            "wkt": self.wkt,
+            "geojson": self.geojson,
+        }
+        if sources[self.kind] is None:
+            raise ValueError(
+                f"RegionLoader: kind={self.kind!r} requires the {self.kind!r} "
+                "field to be set."
+            )
+        for name, value in sources.items():
+            if name != self.kind and value is not None:
+                raise ValueError(
+                    f"RegionLoader: kind={self.kind!r} rejects the {name!r} "
+                    f"field (set kind={name!r} to use it)."
+                )
+
+        if self.kind == "bounds":
+            assert self.bounds is not None
+            if self.bounds.crs != "EPSG:4326":
+                raise ValueError(
+                    f"RegionLoader v1 requires bounds in EPSG:4326; got "
+                    f"{self.bounds.crs!r}. Use kind='file' for another CRS "
+                    "(auto-reprojected)."
+                )
+            # The shared validator rejects out-of-order / out-of-range bboxes —
+            # a config typo that would otherwise fail confusingly deep in the
+            # raster/network loaders.
+            require_valid_lonlat_bbox(self.bounds.bbox)
+        # place's osm-pin pairing is enforced by PlaceSpec's own validator.
+        return self
+
+
+class RegionExpectations(ExpectationSet):
+    """Validation suite for the region feature. v1 region projects have
+    exactly one region feature, so ``expected_min_features=1`` is a backstop —
+    ``derive`` either returns exactly one feature or raises (degenerate bbox
+    and empty file polygon are rejected before this check)."""
+
+    expected_min_features: int = 1
+
+
+@source_loader(
+    provider="derived",
+    integration_role="region",
+    upstream_loaders=[],
+    transformation_steps=["derive"],
+    standardized_contract="vector_v1",
+    produces_feature_types=["region"],
+    parameters=RegionLoaderParams,
+    expectation_set=RegionExpectations,
+)
+class RegionLoader:
+    """Root derived loader; consumes project region intent, writes one
+    ``region`` feature (via ``ghsci.roi.resolve_roi``)."""
+
+    @classmethod
+    def source_fingerprint(cls, params: dict[str, Any]) -> str:
+        """Content fingerprint extending the ingestion idempotency key.
+
+        ``kind="file"`` reads an external polygon file; without a byte
+        fingerprint a re-apply after the file changes at the same path could
+        reuse a stale ``succeeded`` ingestion_run and silently rewrite the
+        region under the prior run's lineage (runner contract,
+        ``loaders/runner.py``). Hash the ``file`` polygon bytes. ``kind="bounds"``
+        reads no files — its content lives in params, so hash the
+        region-defining params instead (never ``None``).
+
+        ``kind="place"`` is geocoded at run time, so its fingerprint is the
+        **request identity** (query + disambiguators) — stable across re-applies
+        of the same place. (This classmethod runs before the fetch and has no
+        access to the response, so it can't fingerprint the resolved geometry;
+        cross-apply determinism relies on Nominatim stability or an explicit
+        ``osm_id`` pin.)
+        """
+
+        from ghsci.loaders._fingerprint import sha256_files
+
+        # The buffer changes the emitted (buffered) feature for every kind, so it
+        # is part of every fingerprint material below.
+        material: dict[str, Any] = {
+            "buffer_m": params.get("buffer_m", LEGACY_STUDY_BUFFER_M),
+            "buffer_crs": params.get("buffer_crs"),
+        }
+
+        file_spec = params.get("file")
+        file_path = (
+            file_spec.get("path")
+            if isinstance(file_spec, dict)
+            else getattr(file_spec, "path", None)
+        )
+        if params.get("kind") == "place":
+            # Request identity = the whole PlaceSpec (query + disambiguators).
+            material.update(
+                {"kind": "place", **(_spec_as_plain(params.get("place")) or {})}
+            )
+        elif file_path:
+            # ``kind="file"`` reads external bytes — hash them so a same-path edit
+            # shifts the key (rather than reusing a stale succeeded run).
+            material.update(
+                {
+                    "kind": "file",
+                    "file_sha256": sha256_files(
+                        [file_path], error_prefix="RegionLoader.source_fingerprint"
+                    ),
+                    "file": _spec_as_plain(file_spec),
+                }
+            )
+        else:
+            # No external file (bounds / wkt / geojson): the region is fully
+            # determined by params, so hash the region-defining spec.
+            material.update(
+                {
+                    "kind": params.get("kind", "bounds"),
+                    "bounds": _spec_as_plain(params.get("bounds")),
+                    "wkt": _spec_as_plain(params.get("wkt")),
+                    "geojson": _spec_as_plain(params.get("geojson")),
+                }
+            )
+
+        return canonical_digest(material)
+
+    @classmethod
+    def external_file_reports(cls, params: dict[str, Any]) -> list[ExternalFileReport]:
+        """Raw-zone inventory entry for the ``kind="file"`` polygon file.
+
+        Every other kind (bounds / place / wkt / geojson) reads no external
+        files — the region is fully determined by params."""
+        from pathlib import Path
+
+        file_spec = params.get("file")
+        file_path = (
+            file_spec.get("path")
+            if isinstance(file_spec, dict)
+            else getattr(file_spec, "path", None)
+        )
+        if params.get("kind") != "file" or not file_path:
+            return []
+        path = Path(file_path)
+        fmt = path.suffix.lstrip(".").lower() or "vector"
+        return [ExternalFileReport(path=path, format=fmt)]
+
+    def derive(
+        self, ctx: LoaderContext, upstreams: dict[str, Any]
+    ) -> CuratedWriteBatch:
+        params = RegionLoaderParams.model_validate(ctx.params)
+
+        # The stored geometry is ALWAYS EPSG:4326 (the v1 invariant); record
+        # that in attrs. ``params.crs`` (the input bbox CRS) lives in the config
+        # snapshot for lineage, not on the feature.
+        attrs: dict[str, Any] = {"crs": "EPSG:4326", "kind": params.kind}
+        if params.kind == "bounds":
+            assert params.bounds is not None  # validator guarantees this
+            spec: Any = params.bounds
+            attrs["bbox"] = list(params.bounds.bbox)
+        elif params.kind == "file":
+            assert params.file is not None  # validator guarantees
+            spec = params.file
+            attrs["path"] = params.file.path
+            if params.file.layer is not None:
+                attrs["layer"] = params.file.layer
+            if params.file.where is not None:
+                attrs["where"] = params.file.where
+        elif params.kind == "place":
+            assert params.place is not None  # validator guarantees
+            spec = params.place
+        elif params.kind == "wkt":
+            assert params.wkt is not None  # validator guarantees
+            spec = params.wkt
+            # The geometry is already in geometry_wkb_hex; record only the input
+            # CRS (when it isn't the EPSG:4326 default), not the full WKT string.
+            if params.wkt.crs != "EPSG:4326":
+                attrs["source_crs"] = params.wkt.crs
+        else:  # kind == "geojson"
+            assert params.geojson is not None  # validator guarantees
+            spec = params.geojson
+            attrs["geojson_type"] = params.geojson.geojson.get("type")
+
+        roi = resolve_roi(
+            spec, geocoder=_make_geocoder() if params.kind == "place" else None
+        )
+
+        if params.kind == "place":
+            attrs.update(_place_attributes(roi.provenance))
+            if roi.raw_bytes is not None:
+                _cache_geocoder_response(ctx, roi.raw_bytes)
+        elif params.kind == "file":
+            attrs.update(_file_attributes(roi.provenance))
+
+        feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
+
+        def _region_feature(
+            geom: Any, record_ref: str, feat_attrs: dict[str, Any]
+        ) -> FeatureWrite:
+            return FeatureWrite(
+                feature_type_id=feature_type_id,
+                type_slug="region",
+                source_id=ctx.source_id,
+                ingestion_run_id=ctx.ingestion_run_id,
+                geometry_wkb_hex=shapely.wkb.dumps(geom).hex().upper(),
+                source_record_ref=record_ref,
+                attributes_json=feat_attrs,
+                # Reuse the run's start time so feature.valid_from matches the
+                # ingestion_run's timestamp (per 06_CANONICAL_DATA_MODEL.md).
+                valid_from=ctx.started_at,
+            )
+
+        # The analysis region (unbuffered): population grid, indicators, area.
+        features = [_region_feature(roi.geometry, REGION_SOURCE_RECORD_REF, attrs)]
+
+        # Optional buffered acquisition region (edge-effect mitigation): the
+        # network / POIs / open-space / sample-points are acquired against this.
+        if params.buffer_m > 0:
+            buffered_attrs: dict[str, Any] = {
+                "crs": "EPSG:4326",
+                "kind": params.kind,
+                "buffered_from": REGION_SOURCE_RECORD_REF,
+                "buffer_m": params.buffer_m,
+            }
+            if params.buffer_crs is not None:
+                buffered_attrs["buffer_crs"] = params.buffer_crs
+            features.append(
+                _region_feature(
+                    buffer_polygon(
+                        roi.geometry, params.buffer_m, crs=params.buffer_crs
+                    ),
+                    REGION_BUFFERED_SOURCE_RECORD_REF,
+                    buffered_attrs,
+                )
+            )
+
+        return CuratedWriteBatch(features=features)
+
+
+def _place_attributes(provenance: dict[str, Any]) -> dict[str, Any]:
+    """Map an ``ghsci.roi`` place provenance dict to the region feature's
+    ``attributes_json`` keys (OSM provenance + ODbL attribution)."""
+    attrs: dict[str, Any] = {
+        "query": provenance["query"],
+        "display_name": provenance["display_name"],
+        "attribution": provenance["source"],
+        "license": provenance["licence"],
+    }
+    if provenance.get("country_code") is not None:
+        attrs["country_code"] = provenance["country_code"]
+    if provenance.get("osm_type") is not None:
+        attrs["osm_type"] = provenance["osm_type"]
+    if provenance.get("osm_id") is not None:
+        attrs["osm_id"] = provenance["osm_id"]
+    if provenance.get("osm_type") is not None and provenance.get("osm_id") is not None:
+        # Surface the resolved OSM identity so operators can pin it for
+        # reproducible re-resolution (see PlaceSpec.osm_id).
+        _LOG.info(
+            "RegionLoader geocoded %r -> %s/%s (%s); pin osm_type/osm_id for "
+            "reproducible re-resolution.",
+            provenance["query"],
+            provenance["osm_type"],
+            provenance["osm_id"],
+            provenance["display_name"],
+        )
+    return attrs
+
+
+def _file_attributes(provenance: dict[str, Any]) -> dict[str, Any]:
+    """Map an ``ghsci.roi`` file provenance dict to the region feature's
+    ``attributes_json`` CRS-lineage keys. ``output_crs`` is omitted — it is
+    always EPSG:4326, identical to the feature's ``crs``."""
+    attrs: dict[str, Any] = {"source_crs_used": provenance["source_crs_used"]}
+    if provenance.get("declared_file_crs") is not None:
+        attrs["declared_crs"] = provenance["declared_file_crs"]
+    if provenance.get("source_crs") is not None:
+        attrs["source_crs"] = provenance["source_crs"]
+    return attrs
+
+
+__all__ = [
+    "RegionExpectations",
+    "RegionLoader",
+    "RegionLoaderParams",
+]

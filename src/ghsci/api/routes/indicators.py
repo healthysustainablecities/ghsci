@@ -1,312 +1,408 @@
-"""Indicators API endpoints."""
+"""``/api/v1/projects/{project_id}/indicators`` endpoints.
+
+Indicator computation is a separate pipeline from data ingestion: apply runs
+are ingest-only (loader chain, no indicator tasks), and this module's
+``POST …/indicators/run`` launches a ``kind="indicator_only"`` run that
+computes every schedulable indicator against the project's already-ingested
+curated data. The run references the **last successful ingest's** immutable
+config snapshot — no new snapshot is created.
+
+Idempotency mirrors apply's project-level guard: a second POST while an
+indicator run is in flight returns the existing run (202); any other
+in-flight run for the project is a 409 conflict.
+"""
+
+from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
-from typing import List
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Request, Response, status
+from pydantic import BaseModel, ConfigDict
 
-from ghsci.api.exceptions import APIException, IndicatorNotFoundError, JobEnqueueError
-from ghsci.api.models import (
-    IndicatorSchema,
-    LayerSourceType,
-    RunIndicatorRequest,
-    RunIndicatorResponse,
+from ghsci._hashing import tagged_digest
+from ghsci.api.dependencies import ProjectConfigRepoDep
+from ghsci.api.errors import (
+    InFlightConfigConflictError,
+    IngestRequiredError,
+    NoSchedulableIndicatorsError,
+    PipelineRunningError,
 )
-from ghsci.api.services.indicator_job_orchestrator import IndicatorJobOrchestrator
-from ghsci.api.services.indicators_service import IndicatorsService
-from ghsci.api.services.parameter_validator import ParameterValidator
-from ghsci.api.utils.serialization import stable_json_sha256
+from ghsci.api.project_db import apply_in_flight_run, open_project_backend_or_404
 
-logger = logging.getLogger(__name__)
-
-router = APIRouter()
-
-# Legacy deterministic job id generation is no longer used at route level
-
-
-@router.get(
-    "/indicators",
-    response_model=List[IndicatorSchema],
-    response_model_exclude_none=True,
-    tags=["indicators"],
-    summary="List all available indicators",
+# Shared run-launch plumbing (deployment-derived paths, worker gate,
+# Prefer: wait, dispatch) lives in api.run_launcher so the two run-launching
+# routes can never drift and neither imports the other.
+from ghsci.api.run_launcher import (
+    TERMINAL_STATUSES,
+    dispatch_and_wait,
+    parse_wait_seconds,
+    resolve_paths,
+    should_use_worker,
 )
-async def list_indicators() -> List[IndicatorSchema]:
-    """List all available indicators.
+from ghsci.code_version import code_version
+from ghsci.indicators import indicator_registry
+from ghsci.orchestration import Orchestrator
+from ghsci.orchestration.resolver import resolve_indicator_run_args
+from ghsci.orchestration.worker_ipc import WorkerJob
+from ghsci.orchestration.worker_runner import spawn_worker
+from ghsci.settings import ProjectConfig
+from ghsci.storage.ids import ProjectId
 
-    Returns complete indicator schemas with all fields (input_layers, parameters,
-    output_type, output_format). Uses the same schema format as
-    /indicators/{indicator_id}/schema, just for all indicators.
-    """
-    logger.debug("Listing all available indicators")
-    indicators_service = IndicatorsService()
-    return await indicators_service.list_indicators()
+router = APIRouter(prefix="/api/v1/projects", tags=["indicators"])
+
+_log = logging.getLogger(__name__)
+
+_LEGACY_SUFFIX = "__legacy"
+"""Slug suffix marking the legacy GHSCI v0 formula variant of an indicator."""
 
 
-@router.get(
-    "/indicators/{indicator_id}/schema",
-    response_model=IndicatorSchema,
-    response_model_exclude_none=True,
-    tags=["indicators"],
-    summary="Get full indicator schema",
-)
-async def get_indicator_schema_endpoint(
-    indicator_id: str, include_dependencies: bool = False
-) -> IndicatorSchema:
-    """Get full indicator schema including all detailed fields.
+class IndicatorRunResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
-    Returns complete metadata: input_layers, parameters, output_type, output_format.
-    """
-    logger.debug(f"Fetching schema for indicator: {indicator_id}")
-    try:
-        indicators_service = IndicatorsService()
-        return await indicators_service.get_indicator_schema(
-            indicator_id, include_dependencies=include_dependencies
+    project_id: UUID
+    snapshot_id: UUID
+    """The ingest snapshot the indicators are computed against."""
+    run_id: UUID
+    status: str
+    indicator_count: int
+    """How many indicator tasks the run schedules."""
+
+
+class IndicatorListItem(BaseModel):
+    """One catalog indicator + its computed status for this project.
+
+    Carries the indicator's ``parameters_schema`` (JSON Schema from its Pydantic
+    parameter model) and modern↔``__legacy`` pairing so the web UI can render a
+    per-indicator config form and a variant toggle. The current per-project
+    override/disabled *values* are NOT here — the UI reads those from its own
+    project draft (``config.indicators``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    slug: str
+    name: str
+    description: str | None = None
+    category: str | None = None
+    result_grain: str
+    computation_kind: str
+    value_type: str
+    unit: str | None = None
+    parameters_schema: dict[str, Any] = {}
+    """JSON Schema (2020-12) of the indicator's parameter model — empty ``{}``
+    for indicators that take no parameters. The UI generates a config form from
+    this; an override is validated against it at apply."""
+    is_legacy: bool = False
+    """``True`` for a ``…__legacy`` slug (legacy GHSCI v0 formula variant)."""
+    variant_slug: str | None = None
+    """The counterpart slug: a modern slug's ``…__legacy`` partner, or a
+    ``__legacy`` slug's modern partner, when it exists in the catalog. ``None``
+    if the indicator has no legacy/modern twin. Drives the UI variant toggle."""
+    computed: bool
+    result_set_id: UUID | None = None
+    completed_at: datetime | None = None
+    network_mode: str | None = None
+
+
+class IndicatorListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[IndicatorListItem]
+    ingested: bool
+    """Whether the project has a successful ingest to compute against."""
+    network_mode: str
+    """The travel-mode dimension the computed statuses were looked up for
+    (the last successful ingest's ``street_network.profile``)."""
+
+
+def _indicator_identity(config_hash: str) -> str:
+    """Identity hash for an indicator-only run, derived from the ingest
+    snapshot's ``config_hash`` under a distinct prefix so it can never
+    collide with (or replay against) an apply identity."""
+    return tagged_digest("indicator", config_hash)
+
+
+@router.get("/{project_id}/indicators", status_code=status.HTTP_200_OK)
+def list_indicators(
+    project_id: UUID,
+    repo: ProjectConfigRepoDep,
+    request: Request,
+) -> IndicatorListResponse:
+    """The project's indicator catalog joined with computed status.
+
+    ``computed`` reflects whether a current succeeded result_set exists for
+    the slug under the last successful ingest's travel mode. 409
+    ``pipeline_running`` while any run holds the project DB."""
+    backend = request.app.state.backend
+    pid = ProjectId(project_id)
+    repo.get_project(pid)  # → 404 not_found if absent
+
+    if apply_in_flight_run(request, project_id) is not None:
+        raise PipelineRunningError(str(project_id))
+
+    ingest = backend.run.latest_succeeded(pid, kind="apply")
+    network_mode = "walking"
+    if ingest is not None:
+        snapshot = repo.get_snapshot(ingest.config_snapshot_id)
+        config = ProjectConfig.model_validate_json(snapshot.config_json)
+        network_mode = config.street_network.profile
+
+    project_backend = open_project_backend_or_404(request, project_id)
+    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    rows = project_backend.indicator_catalog.list_active()
+    all_slugs = {r.slug for r in rows}
+    items: list[IndicatorListItem] = []
+    for row in rows:
+        rs = project_backend.indicator_result.find_current_succeeded_result_set(
+            indicator_slug=row.slug,
+            scenario_id=None,
+            network_mode=network_mode,
         )
-    except ValueError:
-        raise IndicatorNotFoundError(indicator_id)
-    except Exception as e:
-        logger.error(f"Failed to get indicator schema: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=500, detail="Internal error retrieving indicator schema"
+        is_legacy = row.slug.endswith(_LEGACY_SUFFIX)
+        # Pair a modern slug with its ``…__legacy`` twin (and vice versa) when the
+        # counterpart exists — drives the UI's modern/legacy variant toggle.
+        if is_legacy:
+            twin = row.slug[: -len(_LEGACY_SUFFIX)]
+        else:
+            twin = f"{row.slug}{_LEGACY_SUFFIX}"
+        items.append(
+            IndicatorListItem(
+                slug=row.slug,
+                name=row.name,
+                description=row.description,
+                category=row.category,
+                result_grain=row.result_grain,
+                computation_kind=row.computation_kind,
+                value_type=row.value_type,
+                unit=row.unit,
+                parameters_schema=row.parameters_json,
+                is_legacy=is_legacy,
+                variant_slug=twin if twin in all_slugs else None,
+                computed=rs is not None,
+                result_set_id=rs.id if rs is not None else None,
+                completed_at=rs.completed_at if rs is not None else None,
+                network_mode=rs.network_mode if rs is not None else None,
+            )
         )
-
-
-def _validate_layer_source(
-    layer_name: str, layer_source, source_type: LayerSourceType
-) -> None:
-    """Validate layer source based on its type.
-
-    Args:
-        layer_name: Name of the layer for error messages.
-        layer_source: The LayerSource object to validate.
-        source_type: The type of source (file, database, service).
-
-    Raises:
-        HTTPException: If validation fails.
-    """
-    if source_type == LayerSourceType.FILE:
-        if not layer_source.path:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Layer '{layer_name}' (file source) requires 'path' field",
-            )
-    elif source_type == LayerSourceType.DATABASE:
-        if not layer_source.connection:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Layer '{layer_name}' (database source) requires 'connection' field",
-            )
-    elif source_type == LayerSourceType.SERVICE:
-        if not layer_source.service_url:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Layer '{layer_name}' (service source) requires 'service_url' field",
-            )
+    return IndicatorListResponse(
+        items=items,
+        ingested=ingest is not None,
+        network_mode=network_mode,
+    )
 
 
 @router.post(
-    "/indicators/{indicator_id}/run",
-    response_model=RunIndicatorResponse,
+    "/{project_id}/indicators/run",
     status_code=status.HTTP_202_ACCEPTED,
-    tags=["indicators"],
-    summary="Run an indicator with specified parameters",
-    description="""
-    Execute an indicator computation with custom parameters and layers.
-
-    **Async Operation**: Returns 202 Accepted immediately, job executes in background.
-
-    **Deduplication**:
-    - `allow_duplicate=False` (default): Returns existing job if identical parameters were used
-    - `allow_duplicate=True`: Forces new computation even if parameters match
-
-    **Request Validation**:
-    - All required input layers must be provided
-    - Parameters must match the indicator's schema
-    - Layer sources must include required fields (path for files, connection for databases, etc.)
-    """,
+    responses={202: {"model": IndicatorRunResponse}},
 )
-async def run_indicator(
-    indicator_id: str,
-    request: RunIndicatorRequest,
-) -> RunIndicatorResponse:
-    """Run an indicator with explicit deduplication control.
+async def run_indicators(
+    project_id: UUID,
+    repo: ProjectConfigRepoDep,
+    request: Request,
+) -> Response:
+    """Launch an ``indicator_only`` run against the last successful ingest.
 
-    The `allow_duplicate` parameter lets clients balance:
-    - Efficiency (reuse results) via allow_duplicate=False
-    - Freshness (recompute) via allow_duplicate=True for volatile data
-
-    Args:
-        indicator_id: The ID of the indicator to run.
-        request: The request containing parameters and layers.
-
-    Returns:
-        RunIndicatorResponse with job ID and status.
-
-    Raises:
-        HTTPException: 400 for validation errors, 500 for internal errors.
+    - 409 ``ingest_required`` when nothing has been ingested yet.
+    - 202 idempotent replay when the same indicator run is already in flight.
+    - 409 ``in_flight_config_conflict`` when any *other* run is in flight.
+    - 422 ``no_schedulable_indicators`` when the ingested state satisfies no
+      registered indicator's inputs (no run row is opened).
     """
-    logger.debug(
-        f"Indicator run request: {indicator_id}, allow_duplicate={request.allow_duplicate}"
+    backend = request.app.state.backend
+    pid = ProjectId(project_id)
+    repo.get_project(pid)  # → 404 not_found if absent
+
+    ingest = backend.run.latest_succeeded(pid, kind="apply")
+    if ingest is None:
+        raise IngestRequiredError(str(pid))
+    snapshot = repo.get_snapshot(ingest.config_snapshot_id)
+    config = ProjectConfig.model_validate_json(snapshot.config_json)
+    identity = _indicator_identity(snapshot.config_hash)
+
+    def _existing_run_response(existing: Any) -> Response:
+        slugs = existing.intent_json.get("indicator_slugs", [])
+        return _run_response(
+            request,
+            snapshot_project_id=snapshot.project_id,
+            snapshot_id=snapshot.id,
+            run_id=existing.id,
+            run_status=existing.status,
+            indicator_count=len(slugs),
+        )
+
+    def _check_in_flight(existing: Any) -> Response:
+        """Same identity → idempotent 202 replay; different → 409."""
+        if existing.intent_json.get("identity_hash") == identity:
+            return _existing_run_response(existing)
+        raise InFlightConfigConflictError(
+            in_flight_run_id=str(existing.id),
+            in_flight_config_hash=existing.intent_json.get("identity_hash"),
+            request_config_hash=identity,
+        )
+
+    # Pre-flight in-flight check (cheap; the atomic open below re-checks).
+    existing = backend.run.find_in_flight(pid, scenario_id=None)
+    if existing is not None:
+        return _check_in_flight(existing)
+
+    # Resolve schedulability BEFORE opening a run row: an empty set is a
+    # client-visible 422, not a failed run. The probes are short reads
+    # against the project DB (safe — no run is in flight).
+    deployment = getattr(request.app.state, "deployment", None)
+    paths = resolve_paths(request, pid)
+    project_backend = backend.open_project_backend(pid)
+    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    ind_args = resolve_indicator_run_args(config, project_backend)
+    if not ind_args.indicator_slugs:
+        raise NoSchedulableIndicatorsError(str(pid))
+
+    run_row, was_opened = backend.run.open_run_if_none_in_flight(
+        project_id=pid,
+        config_snapshot_id=snapshot.id,
+        kind="indicator_only",
+        intent_json={
+            "source": "api",
+            "identity_hash": identity,
+            "indicator_slugs": list(ind_args.indicator_slugs),
+        },
+        scenario_id=None,
+        created_by="api",
+        code_version=code_version(),
+        trace_context=request.headers.get("traceparent"),
+    )
+    if not was_opened:
+        # Race loser: someone opened a run between the pre-flight and here.
+        return _check_in_flight(run_row)
+
+    def _fail_run(label: str, exc: Exception) -> None:
+        try:
+            backend.run.complete_run(
+                run_row.id,
+                status="failed",
+                completed_at=datetime.now(UTC),
+                error=f"{label}: {type(exc).__name__}: {exc}",
+            )
+        except Exception:
+            _log.warning(
+                "could not mark run %s failed after %s error",
+                run_row.id,
+                label,
+                exc_info=True,
+            )
+
+    use_worker = should_use_worker(deployment)
+    orch: Any = None
+    handle: Any = None
+    if use_worker:
+        assert deployment is not None
+        # Release the project-DB handle we used for the pre-resolve so the
+        # worker can open it read-write exclusively (DuckDB single-writer).
+        backend.close_project_backend(pid)
+        job = WorkerJob(
+            run_id=run_row.id,
+            project_id=pid,
+            config_snapshot_id=snapshot.id,
+            run_kind="indicator_only",
+            config_json=config.model_dump_json(),
+            deployment_json=deployment.model_dump_json(),
+            scratch_dir=str(paths.scratch_root),
+            artifact_dir=str(paths.artifact_root),
+            code_version=code_version(),
+            created_by="api",
+            trace_context=request.headers.get("traceparent"),
+        )
+        workers = request.app.state.workers
+
+        def _drop_worker(_handle: Any, _rid: Any = run_row.id) -> None:
+            workers.pop(_rid, None)
+
+        try:
+            handle = spawn_worker(
+                job,
+                backend=backend,
+                bus=request.app.state.event_bus,
+                on_done=_drop_worker,
+            )
+        except Exception as exc:
+            _fail_run("worker_spawn", exc)
+            raise
+        workers[run_row.id] = handle
+    else:
+        try:
+            orch = Orchestrator(
+                global_backend=backend,
+                project_backend=project_backend,
+                project_id=pid,
+                config_snapshot_id=snapshot.id,
+                scratch_dir=paths.scratch_root,
+                artifact_dir=paths.artifact_root,
+                code_version=code_version(),
+                loader_classes=[],
+                indicator_slugs=ind_args.indicator_slugs,
+                sources={},
+                params_by_role={},
+                params_by_slug=ind_args.params_by_slug,
+                network_mode=ind_args.network_mode,
+                created_by="api",
+                trace_context=request.headers.get("traceparent"),
+                event_bus=request.app.state.event_bus,
+                lineage_emitter=request.app.state.lineage_emitter,
+            )
+            final_row = orch.prepare(run_row=run_row)
+        except Exception as exc:
+            _fail_run("indicator_run_setup", exc)
+            raise
+        run_row = final_row
+
+    # ---- Dispatch + optional Prefer: wait (mirrors apply) ----
+    wait_s = parse_wait_seconds(request.headers.get("prefer"))
+    final_status = await dispatch_and_wait(
+        run_row=run_row,
+        use_worker=use_worker,
+        handle=handle,
+        orch=orch,
+        backend=backend,
+        wait_s=wait_s,
     )
 
-    # Validate indicator exists and get schema
-    try:
-        indicators_service = IndicatorsService()
-        schema = await indicators_service.get_indicator_schema(indicator_id)
-    except ValueError:
-        raise IndicatorNotFoundError(indicator_id)
-    except Exception as e:
-        logger.error(f"Failed to retrieve indicator schema: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to retrieve indicator schema",
-        )
-
-    # Validate parameters against schema
-    try:
-        if schema.parameters:
-            validated_parameters = ParameterValidator.validate_and_fill(
-                request.parameters,
-                schema.parameters,
-            )
-        else:
-            validated_parameters = request.parameters
-        request.parameters = validated_parameters
-    except APIException:
-        raise
-    except Exception as e:
-        logger.warning(f"Parameter validation failed: {e}")
-        raise HTTPException(
-            status_code=400, detail=f"Parameter validation failed: {str(e)}"
-        )
-
-    # Validate layers against schema
-    try:
-        if schema.input_layers:
-            # Check for unknown layers
-            for lname in request.layers:
-                if lname not in schema.input_layers:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Unknown layer '{lname}' - expected one of: {', '.join(schema.input_layers.keys())}",
-                    )
-
-            # Validate each layer source has required fields
-            for lname, layer_source in request.layers.items():
-                _validate_layer_source(lname, layer_source, layer_source.source_type)
-
-            # Check that all required layers are provided
-            for lname in schema.input_layers:
-                if lname not in request.layers:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Missing required layer source: '{lname}'",
-                    )
-        elif request.layers:
-            # Schema defines no input layers but request provides some
-            raise HTTPException(
-                status_code=400,
-                detail=f"Indicator '{indicator_id}' accepts no input layers",
-            )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.warning(f"Layer validation failed: {e}")
-        raise HTTPException(
-            status_code=400, detail=f"Layer validation failed: {str(e)}"
-        )
-
-    # Validate active project exists
-    try:
-        from ghsci.settings.loader import get_active_project
-
-        project_id = get_active_project()
-        if not project_id:
-            raise HTTPException(
-                status_code=400,
-                detail="No active project. Select or create a project before running indicators.",
-            )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Failed to get active project: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal error retrieving project")
-
-    # Load config.yaml once at submission time and snapshot full UserConfig for the run.
-    # Execution must not read config.yaml or depend on global active-project settings.
-    try:
-        from ghsci.settings import reload_settings
-        from ghsci.settings.loader import get_active_project_name
-
-        state = reload_settings()
-        user_config = state.user.model_dump(mode="json")
-        # Merge sample_points from request if provided (overrides config.yaml)
-        if request.sample_points is not None:
-            user_config["sample_points"] = request.sample_points
-        region_name = ((user_config.get("region") or {}).get("name") or "").strip()
-        if not region_name:
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid project configuration: region.name is required.",
-            )
-        project_name = get_active_project_name()
-        if not project_name:
-            raise HTTPException(
-                status_code=500,
-                detail="Active project name could not be resolved.",
-            )
-        config_hash = stable_json_sha256(user_config)
-        config_loaded_at = datetime.now(timezone.utc).isoformat()
-        run_context = {
-            "project_id": project_id,
-            "project_name": project_name,
-            "user_config": user_config,
-            "config_hash": config_hash,
-            "config_loaded_at": config_loaded_at,
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Failed to load/snapshot project config: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=500, detail="Failed to load project configuration"
-        )
-
-    # Create run + per-indicator jobs (no enqueue here; scheduler owns enqueue)
-    try:
-        orchestrator = IndicatorJobOrchestrator()
-        submitted = await orchestrator.submit_run(
-            indicator_id=indicator_id,
-            request=request,
-            project_id=project_id,
-            run_context=run_context,
-            allow_duplicate=bool(request.allow_duplicate),
-        )
-        logger.info(
-            f"Run submitted successfully: run_id={submitted.run_id} target_job_id={submitted.target_job_id} indicator={indicator_id}"
-        )
-    except JobEnqueueError:
-        # JobEnqueueError already has proper status/message
-        raise
-    except ValueError as e:
-        logger.warning(f"Run submission validation error: {e}")
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        logger.error(f"Failed to submit run: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to submit run")
-
-    # Return response with actual job status (reused or newly created)
-    actual_status = "queued"
-
-    response = RunIndicatorResponse(
-        run_id=submitted.run_id,
-        target_job_id=submitted.target_job_id,
-        jobs=submitted.jobs,
-        indicator_id=indicator_id,
-        status=actual_status,
-        message="Job submitted",
+    response = _run_response(
+        request,
+        snapshot_project_id=snapshot.project_id,
+        snapshot_id=snapshot.id,
+        run_id=run_row.id,
+        run_status=final_status,
+        indicator_count=len(ind_args.indicator_slugs),
     )
-    logger.debug(f"Returning job response: {response.model_dump()}")
+    if wait_s > 0 and final_status in TERMINAL_STATUSES:
+        response.headers["Preference-Applied"] = f"wait={int(wait_s)}"
     return response
+
+
+def _run_response(
+    request: Request,
+    *,
+    snapshot_project_id: UUID,
+    snapshot_id: UUID,
+    run_id: UUID,
+    run_status: str,
+    indicator_count: int,
+) -> Response:
+    payload = IndicatorRunResponse(
+        project_id=snapshot_project_id,
+        snapshot_id=snapshot_id,
+        run_id=run_id,
+        status=run_status,
+        indicator_count=indicator_count,
+    )
+    return Response(
+        content=payload.model_dump_json(),
+        status_code=status.HTTP_202_ACCEPTED,
+        headers={"Location": f"/api/v1/runs/{run_id}"},
+        media_type="application/json",
+    )
+
+
+__all__ = ["router"]

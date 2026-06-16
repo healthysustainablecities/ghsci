@@ -1,0 +1,390 @@
+"""FastAPI application factory.
+
+Two entry points:
+
+- ``create_app(backend, *, cors=None)`` — explicit backend; used by
+  tests (which pass ``MemoryBackend()``) and by anywhere that needs
+  fine control over the storage handle.
+- ``create_app_from_deployment(deployment=None)`` — production path.
+  Constructs a ``StorageManager``, opens the global backend
+  (``DuckdbBackend`` when ``DeploymentConfig.storage.backend ==
+  'duckdb'``), and registers a FastAPI lifespan handler that closes
+  the backend on shutdown.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import ValidationError
+
+from ghsci.api.body import JsonParseError
+from ghsci.api.errors import (
+    DraftNotFoundError,
+    InFlightConfigConflictError,
+    IngestRequiredError,
+    NoSchedulableIndicatorsError,
+    PayloadTooLargeError,
+    PipelineRunningError,
+    RegionResolutionError,
+    UploadRejectedError,
+    draft_not_found_handler,
+    idempotency_error_handler,
+    in_flight_config_conflict_handler,
+    ingest_required_handler,
+    invalid_cursor_handler,
+    json_parse_error_handler,
+    no_schedulable_indicators_handler,
+    not_found_handler,
+    payload_too_large_handler,
+    pipeline_running_handler,
+    project_in_use_handler,
+    region_resolution_handler,
+    request_validation_handler,
+    storage_error_handler,
+    unhandled_exception_handler,
+    unknown_project_handler,
+    unknown_snapshot_handler,
+    unresolvable_config_handler,
+    unsupported_cursor_version_handler,
+    upload_rejected_handler,
+    validation_handler,
+    yaml_parse_error_handler,
+)
+from ghsci.api.idempotency import IdempotencyError, IdempotencyStore
+from ghsci.api.middleware import (
+    BodySizeLimitMiddleware,
+    RequestContextMiddleware,
+    SecurityHeadersMiddleware,
+)
+from ghsci.api.pagination import (
+    InvalidCursorError,
+    UnsupportedCursorVersionError,
+)
+from ghsci.api.routes.assets import router as assets_router
+from ghsci.api.routes.catalog import router as catalog_router
+from ghsci.api.routes.config import router as config_router
+from ghsci.api.routes.indicator_results import router as indicator_results_router
+from ghsci.api.routes.indicators import router as indicators_router
+from ghsci.api.routes.layers import router as layers_router
+from ghsci.api.routes.projects import router as projects_router
+from ghsci.api.routes.regions import project_router as project_regions_router
+from ghsci.api.routes.regions import router as regions_router
+from ghsci.api.routes.runs import project_runs_router, runs_router
+from ghsci.api.routes.uploads import router as uploads_router
+from ghsci.orchestration import (
+    FileLineageEmitter,
+    InMemoryLineageEmitter,
+    LineageEmitter,
+    OrchestrationEventBus,
+    UnresolvableConfigError,
+)
+from ghsci.settings.deployment import CorsSettings, DeploymentConfig
+from ghsci.settings.serialization import YamlParseError
+from ghsci.storage.errors import NotFoundError, StorageError
+from ghsci.storage.interfaces.project_config import (
+    ProjectInUseError,
+    UnknownProjectError,
+    UnknownSnapshotError,
+)
+from ghsci.storage.manager import StorageManager
+
+_DEFAULT_CORS = CorsSettings()
+_ALLOW_HEADERS = [
+    "Content-Type",
+    "Idempotency-Key",
+    "traceparent",
+    "tracestate",
+    "X-Request-ID",
+    "If-None-Match",
+    "If-Modified-Since",
+    "Prefer",
+]
+_EXPOSE_HEADERS = [
+    "ETag",
+    "Last-Modified",
+    "Location",
+    "Link",
+    "RateLimit-Limit",
+    "RateLimit-Remaining",
+    "RateLimit-Reset",
+    "Deprecation",
+    "Sunset",
+    "Retry-After",
+    "Preference-Applied",
+    "X-Request-ID",
+    "Idempotent-Replayed",
+]
+
+
+_DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024  # matches ServerSettings default (10 MB)
+
+
+def create_app(
+    backend: Any,
+    *,
+    cors: CorsSettings | None = None,
+    reconcile_at_startup: bool = True,
+    max_body_bytes: int = _DEFAULT_MAX_BODY_BYTES,
+) -> FastAPI:
+    """Build the FastAPI app over an already-opened backend.
+
+    ``reconcile_at_startup`` (default ``True``) runs the orphaned-
+    run/task cleanup pass against the global tier — correct for
+    the v1 single-process deployment model. Set to ``False`` for
+    multi-worker uvicorn or any setup where another process may
+    have legitimate in-flight rows on the same backend; in those
+    deployments the reconciliation race documented inline below
+    can clobber other workers' active work, and v1.x will replace
+    this with per-worker leases. Codex M6 review #5 surfaced the
+    risk; the knob makes the trade-off explicit instead of
+    implicit.
+    """
+    app = FastAPI(
+        title="GHSCI API",
+        version="0.1.0",
+        docs_url="/docs",
+        redoc_url="/redoc",
+    )
+    app.state.backend = backend
+    app.state.event_bus = OrchestrationEventBus()
+    # Live apply workers (subprocess path) keyed by run_id, so cancel can signal
+    # the right process and lifespan shutdown can terminate any survivors. Empty
+    # + unused on the in-process path (MemoryBackend / apply_in_subprocess off).
+    app.state.workers = {}
+    # Default emitter: in-memory (test-friendly, zero filesystem
+    # I/O). create_app_from_deployment overwrites with a
+    # FileLineageEmitter pointed at DeploymentConfig.lineage.file_path.
+    app.state.lineage_emitter = InMemoryLineageEmitter()
+    # Eagerly construct the idempotency store so concurrent first-use
+    # requests can't each lazily create a separate instance (the later
+    # write would clobber the first's in-flight reservation, defeating the
+    # duplicate-request guard). get_store() then only reads it.
+    app.state.idempotency_store = IdempotencyStore()
+    # Reconciliation pass per 12_ORCHESTRATION.md "Failure
+    # propagation" + 02_DATABASE_ARCHITECTURE.md "Cross-DB references
+    # and transaction policy". Marks runs/tasks left in non-terminal
+    # states by a previous process death as ``failed``+orphaned so
+    # subsequent applies aren't blocked by stale in-flight rows.
+    #
+    # **Single-process v1 assumption**: when this runs, no other
+    # writer should have non-terminal rows on the global tier.
+    # Multi-worker uvicorn or sharing one backend across N
+    # ``create_app`` calls in the same process would race —
+    # reconciliation cannot tell stale from in-flight without a
+    # heartbeat/lease. v1.x will add per-worker leases; until
+    # then, set ``reconcile_at_startup=False`` for any non-
+    # single-process deployment.
+    if reconcile_at_startup:
+        run_count = backend.run.reconcile_orphaned()
+        task_count = backend.task.reconcile_orphaned()
+        if run_count or task_count:
+            import logging
+
+            logging.getLogger("ghsci.api").warning(
+                "startup reconciliation marked %d runs and %d tasks "
+                "as orphaned; assuming previous process died with "
+                "in-flight work",
+                run_count,
+                task_count,
+            )
+
+    # Starlette runs the *last-added* middleware outermost, so order is:
+    #   1. RequestContextMiddleware (adds request_id / traceparent)
+    #   2. SecurityHeadersMiddleware (adds HSTS, CSP, etc.)
+    #   3. CORSMiddleware (handles preflight + emits CORS headers)
+    cors_settings = cors if cors is not None else _DEFAULT_CORS
+    # Outermost (added last): reject oversized bodies before any handler
+    # reads them.
+    app.add_middleware(RequestContextMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        max_body_bytes=max_body_bytes,
+        # File uploads stream to disk under their own per-profile size cap;
+        # exempt them from the in-memory buffer-and-count guard.
+        exempt_prefixes=("/api/v1/uploads",),
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_settings.allow_origins,
+        allow_credentials=cors_settings.allow_credentials,
+        allow_methods=["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=_ALLOW_HEADERS,
+        expose_headers=_EXPOSE_HEADERS,
+        max_age=cors_settings.max_age_s,
+    )
+
+    app.add_exception_handler(UnknownProjectError, unknown_project_handler)
+    app.add_exception_handler(ProjectInUseError, project_in_use_handler)
+    app.add_exception_handler(UnknownSnapshotError, unknown_snapshot_handler)
+    app.add_exception_handler(NotFoundError, not_found_handler)
+    app.add_exception_handler(UnresolvableConfigError, unresolvable_config_handler)
+    app.add_exception_handler(
+        InFlightConfigConflictError, in_flight_config_conflict_handler
+    )
+    app.add_exception_handler(RegionResolutionError, region_resolution_handler)
+    app.add_exception_handler(IngestRequiredError, ingest_required_handler)
+    app.add_exception_handler(
+        NoSchedulableIndicatorsError, no_schedulable_indicators_handler
+    )
+    app.add_exception_handler(PipelineRunningError, pipeline_running_handler)
+    app.add_exception_handler(DraftNotFoundError, draft_not_found_handler)
+    app.add_exception_handler(UploadRejectedError, upload_rejected_handler)
+    app.add_exception_handler(PayloadTooLargeError, payload_too_large_handler)
+    app.add_exception_handler(ValidationError, validation_handler)
+    app.add_exception_handler(RequestValidationError, request_validation_handler)
+    app.add_exception_handler(InvalidCursorError, invalid_cursor_handler)
+    app.add_exception_handler(
+        UnsupportedCursorVersionError, unsupported_cursor_version_handler
+    )
+    app.add_exception_handler(IdempotencyError, idempotency_error_handler)
+    app.add_exception_handler(YamlParseError, yaml_parse_error_handler)
+    app.add_exception_handler(JsonParseError, json_parse_error_handler)
+    # Safety net: any typed StorageError subclass without a specific handler
+    # above (PreconditionFailed/CycleDetected/DuplicateRun/…) keeps its own
+    # status/code instead of collapsing to the 500 catch-all. Registered last
+    # among the typed handlers; the specific ones still win by MRO.
+    app.add_exception_handler(StorageError, storage_error_handler)
+    app.add_exception_handler(Exception, unhandled_exception_handler)
+
+    app.include_router(projects_router)
+    app.include_router(regions_router)
+    app.include_router(project_regions_router)
+    app.include_router(runs_router)
+    app.include_router(project_runs_router)
+    app.include_router(catalog_router)
+    app.include_router(config_router)
+    app.include_router(uploads_router)
+    app.include_router(indicators_router)
+    app.include_router(indicator_results_router)
+    app.include_router(assets_router)
+    app.include_router(layers_router)
+    return app
+
+
+def create_app_from_deployment(
+    deployment: DeploymentConfig | None = None,
+    *,
+    cors: CorsSettings | None = None,
+) -> FastAPI:
+    """Production entry point — builds a StorageManager + lifespan-managed backend.
+
+    The ``DeploymentConfig.storage.backend`` setting selects the
+    backend; default ``duckdb`` opens the global DuckDB file under
+    ``DeploymentConfig.storage.global_db_path`` and applies the v1
+    migrations on construction.
+    """
+
+    deployment = deployment or DeploymentConfig()
+    # Production safety: require ``uploads_dir`` unless the operator
+    # has explicitly opted into unrestricted source paths
+    # (``allow_unrestricted_uploads=True``). Codex M6 review #15
+    # caught the prior default — None ``uploads_dir`` silently
+    # disabled the path sandbox at runtime, so a default-config
+    # deployment was a server-side file read + DoS surface.
+    if (
+        deployment.storage.uploads_dir is None
+        and not deployment.storage.allow_unrestricted_uploads
+    ):
+        raise ValueError(
+            "DeploymentConfig.storage.uploads_dir is required for "
+            "production API deployments. Set it to the operator-"
+            "controlled directory under which client source paths "
+            "must resolve, OR set "
+            "DeploymentConfig.storage.allow_unrestricted_uploads=True "
+            "to explicitly opt in to unsandboxed paths (dev only)."
+        )
+    manager = StorageManager(deployment=deployment)
+    backend = manager.open_global_backend()
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            # Terminate — then kill — any live apply workers before releasing the
+            # backend. A worker also self-exits when the API dies (it watches a
+            # parent-liveness pipe, see worker_runner.spawn_worker), so this is the
+            # fast path for a graceful stop; the watchdog covers crashes/kill -9.
+            # The worker treats SIGTERM as a cooperative-cancel request and may not
+            # exit, so escalate to SIGKILL after a short grace.
+            handles = list(getattr(_app.state, "workers", {}).values())
+            for handle in handles:
+                try:
+                    handle.terminate()
+                except Exception:  # noqa: BLE001 - best-effort shutdown
+                    pass
+            if handles:
+                time.sleep(0.5)
+                for handle in handles:
+                    try:
+                        handle.kill()
+                    except Exception:  # noqa: BLE001 - best-effort shutdown
+                        pass
+            close = getattr(backend, "close", None)
+            if callable(close):
+                close()
+
+    cors_settings = cors if cors is not None else deployment.cors
+    # Wildcard CORS lets any web origin POST to the mutating API. Fine for a
+    # local single-tenant dev box (the v1 model), but surface it so it isn't
+    # silently shipped to a networked deployment.
+    if "*" in cors_settings.allow_origins:
+        import logging
+
+        logging.getLogger("ghsci.api").warning(
+            "CORS allow_origins includes '*' — any origin can call the API. "
+            "Set DeploymentConfig.cors.allow_origins explicitly for any "
+            "non-local deployment."
+        )
+    # Reconciliation-at-startup is configurable via
+    # ``DeploymentConfig.executor.reconcile_orphaned_at_startup``
+    # (default True for single-process v1; multi-worker
+    # deployments must set it False until v1.x adds leases).
+    app = create_app(
+        backend,
+        cors=cors_settings,
+        reconcile_at_startup=deployment.executor.reconcile_orphaned_at_startup,
+        max_body_bytes=deployment.server.body_size_limit_mb * 1024 * 1024,
+    )
+    app.router.lifespan_context = _lifespan
+    app.state.deployment = deployment
+    app.state.storage_manager = manager
+    # Production lineage emitter selection. The ``transport`` field
+    # is enum-validated by Pydantic (file | http); we explicitly
+    # handle each case here so a configuration the runtime can't
+    # honor surfaces as an error rather than silently swapping in
+    # an in-memory buffer that loses events on process exit.
+    app.state.lineage_emitter = _build_lineage_emitter(deployment)
+    return app
+
+
+def _build_lineage_emitter(deployment: DeploymentConfig) -> LineageEmitter:
+    transport = deployment.lineage.transport
+    if transport == "file":
+        file_path = deployment.lineage.file_path
+        if file_path is None:
+            raise ValueError(
+                "DeploymentConfig.lineage.transport='file' requires "
+                "DeploymentConfig.lineage.file_path to be set; got None."
+            )
+        return FileLineageEmitter(file_path)
+    if transport == "http":
+        # The HTTP transport (POST events to a Marquez/etc. endpoint)
+        # is a v1.x slice — the field is reserved in the config so
+        # operators can opt in early without us silently routing to
+        # an InMemory buffer that loses events on process exit.
+        raise NotImplementedError(
+            "DeploymentConfig.lineage.transport='http' is not wired in v1; "
+            "use 'file' (default) or wait for the v1.x HTTP emitter."
+        )
+    # Defensive: enum-validated by Pydantic, so unreachable. Keeps
+    # mypy + future enum extensions sound.
+    raise ValueError(f"unknown lineage transport: {transport!r}")

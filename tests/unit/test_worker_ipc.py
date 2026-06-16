@@ -1,0 +1,376 @@
+"""Tier 1 — apply-worker IPC protocol + worker-side adapters.
+
+Covers the wire schema (`worker_ipc`) and the fakes (`worker_adapters`) the
+worker subprocess uses to run the unchanged Orchestrator without a global DB.
+No subprocess, no DB.
+"""
+
+from __future__ import annotations
+
+import io
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from ghsci.orchestration import worker_ipc
+from ghsci.orchestration.events import make_run_status_event, make_task_status_event
+from ghsci.orchestration.worker import _resolve_worker_apply_args
+from ghsci.orchestration.worker_adapters import (
+    WorkerEventBus,
+    WorkerGlobalBackend,
+    stream_emitter,
+)
+from ghsci.orchestration.worker_ipc import (
+    Heartbeat,
+    LogEvent,
+    RunComplete,
+    RunRunning,
+    TaskComplete,
+    TaskReady,
+    TaskRunning,
+    TasksPlanned,
+    WorkerJob,
+)
+from ghsci.settings.deployment import DeploymentConfig
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    IngestionRunId,
+    ProjectId,
+    RunId,
+    TaskId,
+)
+from ghsci.storage.interfaces.run import RunRow
+from ghsci.storage.interfaces.task import TaskWrite
+
+pytestmark = pytest.mark.unit
+
+
+def _now() -> datetime:
+    return datetime(2026, 6, 6, 12, 0, 0, tzinfo=UTC)
+
+
+def _run_row(run_id: RunId) -> RunRow:
+    return RunRow(
+        id=run_id,
+        project_id=ProjectId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        kind="apply",
+        status="pending",
+        created_by="api",
+        code_version="test",
+        created_at=_now(),
+    )
+
+
+def _task_writes(run_id: RunId, n: int = 2) -> list[TaskWrite]:
+    return [
+        TaskWrite(
+            id=TaskId(uuid4()),
+            run_id=run_id,
+            kind="loader_step",
+            node_ref=f"prov.role{i}.keys",
+            status="pending",
+        )
+        for i in range(n)
+    ]
+
+
+# --- wire schema round-trip --------------------------------------------------
+
+
+@pytest.mark.unit
+def test_each_event_round_trips() -> None:
+    run_id = RunId(uuid4())
+    tid = TaskId(uuid4())
+    events: list[worker_ipc.WorkerEvent] = [
+        TasksPlanned(tasks=_task_writes(run_id)),
+        RunRunning(run_id=run_id, started_at=_now()),
+        TaskReady(task_id=tid),
+        TaskRunning(task_id=tid, started_at=_now()),
+        TaskComplete(
+            task_id=tid,
+            status="succeeded",
+            completed_at=_now(),
+            ingestion_run_id=IngestionRunId(uuid4()),
+        ),
+        RunComplete(run_id=run_id, status="succeeded", completed_at=_now()),
+        LogEvent(message="hello", pid=4242),
+        Heartbeat(ts=_now()),
+    ]
+    for ev in events:
+        parsed = worker_ipc.parse_line(ev.model_dump_json())
+        assert parsed == ev
+        assert parsed.type == ev.type
+
+
+@pytest.mark.unit
+def test_parse_rejects_unknown_type_and_extra_fields() -> None:
+    with pytest.raises(Exception):  # noqa: B017 - pydantic ValidationError
+        worker_ipc.parse_line('{"type": "nope"}')
+    with pytest.raises(Exception):  # noqa: B017
+        worker_ipc.parse_line(
+            '{"type": "heartbeat", "ts": "2026-06-06T12:00:00Z", "extra": 1}'
+        )
+
+
+@pytest.mark.unit
+def test_emit_and_read_events_stream_round_trip() -> None:
+    buf = io.StringIO()
+    out = [
+        RunRunning(run_id=RunId(uuid4()), started_at=_now()),
+        Heartbeat(ts=_now()),
+    ]
+    for ev in out:
+        worker_ipc.emit(buf, ev)
+    buf.seek(0)
+    got = list(worker_ipc.read_events(buf))
+    assert got == out
+
+
+# --- worker-side adapters ----------------------------------------------------
+
+
+@pytest.mark.unit
+def test_global_backend_emits_and_returns_rows() -> None:
+    captured: list[worker_ipc.WorkerEvent] = []
+    run_id = RunId(uuid4())
+    g = WorkerGlobalBackend(run_row=_run_row(run_id), emit=captured.append)
+
+    writes = _task_writes(run_id, n=2)
+    rows = g.task.bulk_insert_tasks(writes)
+    assert [r.id for r in rows] == [w.id for w in writes]
+    assert isinstance(captured[-1], TasksPlanned)
+
+    running = g.run.mark_run_running(run_id, started_at=_now())
+    assert running.status == "running" and running.started_at == _now()
+    assert isinstance(captured[-1], RunRunning)
+
+    tid = writes[0].id
+    g.task.transition_ready([tid])
+    assert g.task.get(tid).status == "ready"
+    assert isinstance(captured[-1], TaskReady)
+
+    mr = g.task.mark_task_running(tid, started_at=_now())
+    assert mr.status == "running"
+    assert isinstance(captured[-1], TaskRunning)
+    # The orchestrator builds an SSE event from the returned row — must not raise.
+    assert make_task_status_event(mr).task_id == tid
+
+    irid = IngestionRunId(uuid4())
+    done = g.task.complete_task(
+        tid, status="succeeded", completed_at=_now(), ingestion_run_id=irid
+    )
+    assert done.status == "succeeded"
+    assert done.ingestion_run_id == irid
+    assert make_task_status_event(done).ingestion_run_id == irid
+    tc = captured[-1]
+    assert isinstance(tc, TaskComplete)
+    assert tc.status == "succeeded" and tc.ingestion_run_id == irid
+
+    final = g.run.complete_run(run_id, status="succeeded", completed_at=_now())
+    assert final.status == "succeeded"
+    assert make_run_status_event(final.id, final.status).status == "succeeded"
+    assert isinstance(captured[-1], RunComplete)
+
+
+@pytest.mark.unit
+def test_stream_emitter_writes_jsonl() -> None:
+    buf = io.StringIO()
+    run_id = RunId(uuid4())
+    g = WorkerGlobalBackend(run_row=_run_row(run_id), emit=stream_emitter(buf))
+    g.run.mark_run_running(run_id, started_at=_now())
+    buf.seek(0)
+    [ev] = list(worker_ipc.read_events(buf))
+    assert isinstance(ev, RunRunning) and ev.run_id == run_id
+
+
+@pytest.mark.unit
+def test_event_bus_cancellation_flag_and_noop_publish() -> None:
+    bus = WorkerEventBus()
+    run_id = RunId(uuid4())
+    assert bus.is_cancelled(run_id) is False
+    bus.publish(object())  # no-op, must not raise
+    bus.request_cancel(run_id)
+    assert bus.is_cancelled(run_id) is True
+    bus.clear_cancellation(run_id)  # no-op for the worker; flag stays set
+    assert bus.is_cancelled(run_id) is True
+
+
+# --- apply-args wiring -------------------------------------------------------
+
+
+def _job(tmp_path: Path) -> WorkerJob:
+    # config_json/deployment_json are parsed in main() before the helper runs, so
+    # the helper never reads them — dummy values are fine for the wiring test.
+    # An apply job always carries the mandatory canonical pop + osm params (the
+    # API's Phase-1 staging produced them); the worker reassembles the whole
+    # StaticApplyConfigResult from them.
+    return WorkerJob(
+        run_id=RunId(uuid4()),
+        project_id=ProjectId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        config_json="{}",
+        deployment_json="{}",
+        scratch_dir=str(tmp_path / "scratch"),
+        code_version="test",
+        staging_dir=str(tmp_path / "staging"),
+        canonical_pop_params={"source_path": "pop.tif"},
+        canonical_osm_params={"osm_extract_source": "Geofabrik"},
+    )
+
+
+@pytest.mark.unit
+def test_worker_threads_population_cache_dir_into_resolve(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The worker injects ``population_cache_dir`` (derived from its deployment's
+    ``cache.dir``) so Mode-B population fetch gets ``fetch_cache_dir`` — the bug
+    was the worker calling resolve_apply_args without it, unlike the in-process
+    path. Also confirms the job's own fields (e.g. staging_dir) still thread through.
+    """
+    captured: dict[str, Any] = {}
+
+    def _fake_resolve(config: Any, project_backend: Any, **kwargs: Any) -> object:
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(
+        "ghsci.orchestration.resolver.resolve_apply_args", _fake_resolve
+    )
+
+    deployment = DeploymentConfig(storage={"data_dir": str(tmp_path / "d")})
+    job = _job(tmp_path)
+
+    _resolve_worker_apply_args(deployment, object(), object(), job)
+
+    assert captured["population_cache_dir"] == deployment.cache.dir_for("population")
+    assert captured["population_cache_dir"] == tmp_path / "d" / "cache" / "population"
+    # The job's pre-staged canonical params are handed over as the WHOLE
+    # StaticApplyConfigResult (the single-result signature that removed the
+    # per-source re-staging fallback) — not as separate kwargs.
+    static_config = captured["static_config"]
+    assert static_config.canonical_pop_params == {"source_path": "pop.tif"}
+    assert static_config.canonical_osm_params == {"osm_extract_source": "Geofabrik"}
+
+
+@pytest.mark.unit
+def test_worker_threads_canonical_gtfs_params_into_resolve(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The API's Phase-1 staging already produced canonical (preset-merged +
+    sandbox-staged) GTFS source params; the worker must hand them to
+    ``resolve_apply_args`` — exactly like ``canonical_osm_params`` — so the
+    resolver's fallback doesn't re-derive AND RE-STAGE a second copy of every
+    GTFS zip per apply. Asserts the value survives the WorkerJob JSON
+    round-trip (the real stdin handoff) and reaches the resolver kwarg.
+    """
+    gtfs_params = [
+        {"source_path": str(tmp_path / "staging" / "feed_a.zip"), "agency": "a"},
+        {"source_path": str(tmp_path / "staging" / "feed_b.zip")},
+    ]
+    job = _job(tmp_path).model_copy(update={"canonical_gtfs_params": gtfs_params})
+    # Round-trip through the wire format, as worker_runner → worker.main() does.
+    job = WorkerJob.model_validate_json(job.model_dump_json())
+    assert job.canonical_gtfs_params == gtfs_params
+
+    captured: dict[str, Any] = {}
+
+    def _fake_resolve(config: Any, project_backend: Any, **kwargs: Any) -> object:
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(
+        "ghsci.orchestration.resolver.resolve_apply_args", _fake_resolve
+    )
+
+    deployment = DeploymentConfig(storage={"data_dir": str(tmp_path / "d")})
+    _resolve_worker_apply_args(deployment, object(), object(), job)
+
+    # The canonical GTFS params reach the resolver INSIDE the reassembled
+    # static_config (not a separate kwarg), so the resolver never re-stages.
+    static_config = captured["static_config"]
+    assert static_config.canonical_gtfs_params == gtfs_params
+    assert static_config.canonical_osm_params == {"osm_extract_source": "Geofabrik"}
+    assert static_config.canonical_pop_params == {"source_path": "pop.tif"}
+    assert static_config.canonical_region_params is None
+
+
+# --- run_kind (ingest vs indicator_only) -------------------------------------
+
+
+@pytest.mark.unit
+def test_worker_job_run_kind_defaults_to_apply_and_round_trips(
+    tmp_path: Path,
+) -> None:
+    """``run_kind`` defaults to ``apply`` (every existing producer keeps its
+    semantics) and survives the JSON stdin handoff for ``indicator_only``."""
+    job = _job(tmp_path)
+    assert job.run_kind == "apply"
+
+    ind = job.model_copy(update={"run_kind": "indicator_only"})
+    round_tripped = WorkerJob.model_validate_json(ind.model_dump_json())
+    assert round_tripped.run_kind == "indicator_only"
+
+
+@pytest.mark.unit
+def test_resolve_run_phases_apply_is_ingest_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An ``apply`` job resolves the loader chain and NO indicator slugs —
+    apply runs are ingest-only after the run split."""
+    from ghsci.orchestration.worker import _resolve_run_phases
+
+    class _FakeApplyArgs:
+        loader_classes = [object]
+        sources = {"region": "src-1"}
+        params_by_role = {"region": {}}
+        network_mode = "walking"
+
+    monkeypatch.setattr(
+        "ghsci.orchestration.resolver.resolve_apply_args",
+        lambda config, project_backend, **kwargs: _FakeApplyArgs(),
+    )
+
+    deployment = DeploymentConfig(storage={"data_dir": str(tmp_path / "d")})
+    phases = _resolve_run_phases(deployment, object(), object(), _job(tmp_path))
+
+    assert phases["indicator_slugs"] == []
+    assert phases["loader_classes"] == [object]
+    assert phases["sources"] == {"region": "src-1"}
+    assert phases["network_mode"] == "walking"
+
+
+@pytest.mark.unit
+def test_resolve_run_phases_indicator_only_has_no_loaders(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An ``indicator_only`` job resolves the schedulable slugs against prior
+    project state and runs NO loaders; ``resolve_apply_args`` (which would
+    re-stage sources / mutate the source catalog) must not be touched."""
+    from ghsci.orchestration.resolver import IndicatorRunArgs
+    from ghsci.orchestration.worker import _resolve_run_phases
+
+    monkeypatch.setattr(
+        "ghsci.orchestration.resolver.resolve_indicator_run_args",
+        lambda config, project_backend: IndicatorRunArgs(
+            indicator_slugs=["population_per_sqkm"], network_mode="cycling"
+        ),
+    )
+
+    def _boom(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("resolve_apply_args must not run for indicator_only")
+
+    monkeypatch.setattr("ghsci.orchestration.resolver.resolve_apply_args", _boom)
+
+    deployment = DeploymentConfig(storage={"data_dir": str(tmp_path / "d")})
+    job = _job(tmp_path).model_copy(update={"run_kind": "indicator_only"})
+    phases = _resolve_run_phases(deployment, object(), object(), job)
+
+    assert phases["loader_classes"] == []
+    assert phases["sources"] == {}
+    assert phases["params_by_role"] == {}
+    assert phases["indicator_slugs"] == ["population_per_sqkm"]
+    assert phases["network_mode"] == "cycling"
