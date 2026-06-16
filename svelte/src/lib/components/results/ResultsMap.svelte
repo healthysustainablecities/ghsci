@@ -110,30 +110,62 @@
 		};
 	});
 
+	// Only paint the choropleth once there are real values to colour by. With an
+	// empty value set the shared scale collapses to a single class (the ramp's top
+	// colour), which would flood the whole map one colour (e.g. yellow on Viridis)
+	// while values are still loading — and bake that stale colour into the layer.
+	// Gating here keeps the map on the basemap (+ loading overlay) until ready, then
+	// creates the layer with the correct, loaded scale.
+	const hasValues = $derived(Object.keys(valueById).length > 0);
+
 	const zoomScaling = $derived(prefsStore.prefs.zoomScaling);
 
-	// PERF: the active range changes on every pointer move (drag-brush + bar hover),
-	// and a data-driven opacity repaints the whole layer on each change. So the map
-	// tracks a rAF-THROTTLED, value-deduped copy of the range — at most one repaint
-	// per frame — while the chart keeps reading the live range (stays instant).
+	// PERF + UX: the active range changes on every pointer move, and a data-driven
+	// opacity repaints the whole layer on each change. The map tracks a value-deduped
+	// copy of the range (`mapRange`); the chart keeps reading the live range so it
+	// stays instant. How we apply it depends on the gesture:
+	//   • brush DRAG wants live feedback → rAF-throttle (≤ one repaint/frame);
+	//   • bar HOVER must NOT animate through every bar the cursor sweeps over → we
+	//     DEBOUNCE it so the map only snaps to the value the cursor SETTLES on (the
+	//     last one), skipping all intermediate hovered values;
+	//   • clearing (mouseleave → null) applies promptly via rAF.
 	let mapRange = $state<[number, number] | null>(null);
 	let pendingRange: [number, number] | null = null;
 	let rafId = 0;
+	let hoverTimer: ReturnType<typeof setTimeout> | null = null;
+	const HOVER_SETTLE_MS = 70;
 	const sameRange = (a: [number, number] | null, b: [number, number] | null) =>
 		(a === null && b === null) || (!!a && !!b && a[0] === b[0] && a[1] === b[1]);
+	const flushRange = () => {
+		if (!sameRange(pendingRange, mapRange)) {
+			mapRange = pendingRange ? [pendingRange[0], pendingRange[1]] : null;
+		}
+	};
 
 	$effect(() => {
-		pendingRange = selection.activeRange;
-		if (rafId) return;
-		rafId = requestAnimationFrame(() => {
-			rafId = 0;
-			if (!sameRange(pendingRange, mapRange)) {
-				mapRange = pendingRange ? [pendingRange[0], pendingRange[1]] : null;
-			}
-		});
+		const range = selection.activeRange;
+		const brushing = selection.brushedRange !== null;
+		pendingRange = range;
+		// Any newer change supersedes a pending apply — only the latest wins.
+		if (rafId) cancelAnimationFrame(rafId);
+		if (hoverTimer) clearTimeout(hoverTimer);
+		rafId = 0;
+		hoverTimer = null;
+		if (brushing || range === null) {
+			rafId = requestAnimationFrame(() => {
+				rafId = 0;
+				flushRange();
+			});
+		} else {
+			hoverTimer = setTimeout(() => {
+				hoverTimer = null;
+				flushRange();
+			}, HOVER_SETTLE_MS);
+		}
 	});
 	$effect(() => () => {
 		if (rafId) cancelAnimationFrame(rafId);
+		if (hoverTimer) clearTimeout(hoverTimer);
 	});
 
 	// fill/circle opacity: dim cells outside the active value range; a hovered
@@ -224,7 +256,7 @@
 	zoom={1}
 	onerror={(e) => console.error('Map error:', e.error)}
 >
-	{#if joined}
+	{#if joined && hasValues}
 		<!-- promoteId='_id' makes the feature uuid the MapLibre feature id so the
 			 feature-state hover key matches the values join key. -->
 		<GeoJSONSource id={grain} data={joined} promoteId="_id">

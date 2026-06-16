@@ -250,27 +250,26 @@ test('failed build → points the user at Explore', async () => {
 	await expect.element(screen.getByText(/last data build failed/i)).toBeInTheDocument();
 });
 
-test('ready → renders the map, the population card and the legend', async () => {
+test('ready but nothing computed → prompts to compute indicators', async () => {
+	// No raw population-count fallback layer: with the data ingested but no indicators
+	// computed, the page prompts to compute them rather than showing a count map.
 	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }));
 	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
-	// Default view headline = the population observation; the heading is unique (h2).
-	await expect.element(screen.getByRole('heading', { name: 'Population' })).toBeInTheDocument();
-	// The benchmark card summarises the GeoJSON values (mean of 100/200/300 = 200).
-	await expect.element(screen.getByText('mean', { exact: true })).toBeInTheDocument();
+	await expect
+		.element(screen.getByText(/no indicators have been computed yet/i))
+		.toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('link', { name: /compute indicators/i }))
+		.toBeInTheDocument();
 });
 
-test('picking an indicator switches the view to its values', async () => {
+test('the first computed indicator is auto-selected and offers its export links', async () => {
 	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
 		indicators: [densityItem],
 		values: { c0: 1000, c1: 3000 }
 	});
 	const screen = render(Harness, { client: new QueryClient() });
-	// Default view first.
-	await expect.element(screen.getByRole('heading', { name: 'Population' })).toBeInTheDocument();
-	// Open the ⌘K palette, then pick the computed indicator → switches the headline.
-	await screen.getByTestId('metric-trigger').click();
-	await screen.getByRole('option', { name: /population density/i }).click();
+	// No count default: the sole computed indicator is auto-selected on load.
 	await expect
 		.element(screen.getByRole('heading', { name: 'Population density' }))
 		.toBeInTheDocument();
@@ -304,19 +303,13 @@ test('picking an indicator shows a loading state while values are fetched', asyn
 	await expect.element(screen.getByText('Loading indicator values')).not.toBeInTheDocument();
 });
 
-test('a sample_point metric defaults the distribution chart to density', async () => {
+test('a sample_point metric defaults the distribution chart to violin', async () => {
 	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
 		indicators: [samplePointItem],
 		valuesByRsid: { 'rs-sp': { c0: 100, c1: 250, c2: 600 } }
 	});
 	const screen = render(Harness, { client: new QueryClient() });
-	// Default (population / grid) view → bars.
-	await expect
-		.element(screen.getByRole('button', { name: 'Bars' }))
-		.toHaveAttribute('aria-pressed', 'true');
-	// Selecting a sample_point indicator flips the default to violin.
-	await screen.getByTestId('metric-trigger').click();
-	await screen.getByRole('option', { name: /distance to fresh food/i }).click();
+	// The sole sample_point indicator is auto-selected → the chart defaults to violin.
 	await expect
 		.element(screen.getByRole('button', { name: 'Violin' }))
 		.toHaveAttribute('aria-pressed', 'true');
@@ -331,11 +324,8 @@ test('comparing legacy shows modern vs legacy-v0 means', async () => {
 		}
 	});
 	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByRole('heading', { name: 'Population' })).toBeInTheDocument();
-	// The modern↔legacy pair collapses to one picker row; open + select it.
-	await screen.getByTestId('metric-trigger').click();
-	await screen.getByRole('option', { name: /daily living score/i }).click();
-	// A computed legacy twin exists → the compare toggle appears; turn it on.
+	// The modern↔legacy pair is one renderable row, auto-selected. A computed legacy
+	// twin exists → the compare toggle appears; turn it on.
 	await screen.getByRole('switch').click();
 	await expect.element(screen.getByText('Legacy v0', { exact: true })).toBeInTheDocument();
 	// Modern mean (0.8, 0.6) = 0.70; legacy mean (0.5, 0.5) = 0.50.
@@ -355,16 +345,18 @@ test('region-grain indicators render as city scorecards', async () => {
 	await expect.element(screen.getByText('0.62')).toBeInTheDocument();
 });
 
-test('the indicator roster is collapsed behind the ⌘K palette (no always-on list)', async () => {
+test('non-selected indicators are not shown until the ⌘K palette is opened', async () => {
 	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
-		indicators: [densityItem]
+		indicators: [densityItem, samplePointItem],
+		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
 	});
 	const screen = render(Harness, { client: new QueryClient() });
-	// Wait for the ready panel (the metric trigger).
-	await expect.element(screen.getByTestId('metric-trigger')).toBeInTheDocument();
-	// The indicator name is NOT rendered while the palette is closed — proves the
-	// long list no longer occupies panel space.
-	expect(screen.getByText(/population density/i).elements()).toHaveLength(0);
+	// The first indicator is auto-selected (its name shows in the header + trigger)…
+	await expect
+		.element(screen.getByRole('heading', { name: 'Population density' }))
+		.toBeInTheDocument();
+	// …but OTHER indicators aren't rendered until the palette opens (no always-on list).
+	expect(screen.getByText(/distance to fresh food/i).elements()).toHaveLength(0);
 });
 
 test('the metric palette opens, filters by search, and selecting switches the metric', async () => {
