@@ -37,18 +37,3 @@ export async function triggerRefreshSources(projectId: string, config: unknown) 
 		body: config as never
 	});
 }
-
-/** "12.3 MB"-style humanized byte size. */
-export function formatBytes(size: number | null | undefined): string {
-	if (size == null) return '—';
-	if (size < 1024) return `${size} B`;
-	const units = ['KB', 'MB', 'GB', 'TB'];
-	let value = size;
-	let unit = 'B';
-	for (const next of units) {
-		if (value < 1024) break;
-		value /= 1024;
-		unit = next;
-	}
-	return `${value.toFixed(value >= 100 ? 0 : 1)} ${unit}`;
-}

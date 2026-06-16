@@ -21,8 +21,7 @@
 		runProgressQuery,
 		runFailuresQuery,
 		RUN_TERMINAL,
-		type LayerManifestEntry,
-		type RunStep
+		type LayerManifestEntry
 	} from '$lib/api/layers';
 	import { stepDescription } from '$lib/components/explore/pipelineSteps';
 	import LayerMap from '$lib/components/explore/LayerMap.svelte';
@@ -72,18 +71,12 @@
 		runId ?? (dataState === 'building' ? (m?.last_run?.run_id ?? null) : null)
 	);
 	const progress = runProgressQuery(() => activeRunId);
-	const progressStatus = $derived(
-		(progress.data as { status?: string } | undefined)?.status ?? null
-	);
+	const progressStatus = $derived(progress.data?.status ?? null);
 	const progressTerminal = $derived(!!progressStatus && RUN_TERMINAL.has(progressStatus));
-	const counts = $derived(
-		(progress.data as { task_counts?: Record<string, number> } | undefined)?.task_counts ?? null
-	);
-	const currentStep = $derived(
-		(progress.data as { currentStep?: string | null } | undefined)?.currentStep ?? null
-	);
+	const counts = $derived(progress.data?.task_counts ?? null);
+	const currentStep = $derived(progress.data?.currentStep ?? null);
 	// Ordered per-step checklist (region → … → accessibility) for the build view.
-	const steps = $derived((progress.data as { steps?: RunStep[] } | undefined)?.steps ?? []);
+	const steps = $derived(progress.data?.steps ?? []);
 	const doneCount = $derived(
 		counts ? counts.succeeded + counts.failed + counts.skipped + counts.cancelled : 0
 	);
@@ -95,9 +88,7 @@
 	// failed and why (only the last run, only in the failed state — not polled).
 	const failedRunId = $derived(dataState === 'failed' ? (m?.last_run?.run_id ?? null) : null);
 	const failures = runFailuresQuery(() => failedRunId);
-	const failedSteps = $derived(
-		(failures.data as Array<{ step: string; error: string }> | undefined) ?? []
-	);
+	const failedSteps = $derived(failures.data ?? []);
 	const summaryFailure = $derived(
 		applyError ?? m?.last_run?.error ?? 'The last build did not complete.'
 	);

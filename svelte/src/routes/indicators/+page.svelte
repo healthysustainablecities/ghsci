@@ -44,12 +44,8 @@
 	let notified: string | null = null;
 
 	const progress = runProgressQuery(() => runId);
-	const progressStatus = $derived(
-		(progress.data as { status?: string } | undefined)?.status ?? null
-	);
-	const progressError = $derived(
-		(progress.data as { error?: string | null } | undefined)?.error ?? null
-	);
+	const progressStatus = $derived(progress.data?.status ?? null);
+	const progressError = $derived(progress.data?.error ?? null);
 	const progressTerminal = $derived(!!progressStatus && RUN_TERMINAL.has(progressStatus));
 	const runInterrupted = $derived(
 		progressTerminal && progressStatus === 'failed' && progressError === 'orphaned'
@@ -61,9 +57,7 @@
 		runId && progressTerminal && progressStatus !== 'succeeded' && !runInterrupted ? runId : null
 	);
 	const failures = runFailuresQuery(() => failedRunId);
-	const failedSteps = $derived(
-		(failures.data as Array<{ step: string; error: string }> | undefined) ?? []
-	);
+	const failedSteps = $derived(failures.data ?? []);
 
 	async function compute() {
 		runError = null;
@@ -125,9 +119,7 @@
 	// Live per-slug task status from the in-flight run (slug → status). Lets the
 	// counts/rows advance as indicators finish, since the listing endpoint 409s
 	// while the run holds the project DB and can only be refetched once terminal.
-	const liveSteps = $derived(
-		(progress.data as { steps?: Array<{ key: string; status: string }> } | undefined)?.steps ?? []
-	);
+	const liveSteps = $derived(progress.data?.steps ?? []);
 	const live = $derived(
 		running && liveSteps.length ? new Map(liveSteps.map((s) => [s.key, s.status])) : null
 	);
