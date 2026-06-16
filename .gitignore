@@ -57,6 +57,11 @@ data/*.zip
 # directory so they ship with the wheel and stay version-tracked.
 !src/ghsci/loaders/data/
 !src/ghsci/loaders/data/**
+# The frontend /data route ("raw sources" inventory) IS source code — the
+# unanchored `data/` rule above wrongly caught it (the backend data dir is
+# already covered by the anchored `/data/`). Un-ignore so it's version-tracked.
+!svelte/src/routes/data/
+!svelte/src/routes/data/**
 db/
 db/*.db
 db/*.duckdb
