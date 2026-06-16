@@ -200,7 +200,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyResponse"
+                }
               }
             }
           },
@@ -812,6 +814,59 @@
         }
       }
     },
+    "/api/v1/catalog/gtfs-feeds": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Discover Gtfs Feeds",
+        "description": "GTFS feeds whose coverage intersects the AOI, from an aggregator.\n\nRead-only discovery for the settings feed selector; the chosen feed is\ndownloaded at apply (``GtfsLoader.resolve_runtime_params``). ``mobilitydatabase``\nis keyless; ``transitland`` needs ``DeploymentConfig.gtfs.transitland_api_key``.",
+        "operationId": "discover_gtfs_feeds_api_v1_catalog_gtfs_feeds_get",
+        "parameters": [
+          {
+            "name": "bbox",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "AOI as 'west,south,east,north' (EPSG:4326)",
+              "title": "Bbox"
+            },
+            "description": "AOI as 'west,south,east,north' (EPSG:4326)"
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "mobilitydatabase",
+              "title": "Provider"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/config/validate": {
       "post": {
         "tags": [
@@ -1041,7 +1096,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/IndicatorRunResponse"
+                }
               }
             }
           },
@@ -1496,6 +1553,66 @@
   },
   "components": {
     "schemas": {
+      "ApplyResponse": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Project Id"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Snapshot Id"
+          },
+          "config_hash": {
+            "type": "string",
+            "title": "Config Hash"
+          },
+          "config_version": {
+            "type": "integer",
+            "title": "Config Version"
+          },
+          "code_version": {
+            "type": "string",
+            "title": "Code Version"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "succeeded",
+              "partial_success",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "idempotent_replayed": {
+            "type": "boolean",
+            "title": "Idempotent Replayed",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "snapshot_id",
+          "config_hash",
+          "config_version",
+          "code_version",
+          "run_id",
+          "status"
+        ],
+        "title": "ApplyResponse"
+      },
       "AssetItem": {
         "properties": {
           "id": {
@@ -2053,6 +2170,43 @@
           "network_mode"
         ],
         "title": "IndicatorListResponse"
+      },
+      "IndicatorRunResponse": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Project Id"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Snapshot Id"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "indicator_count": {
+            "type": "integer",
+            "title": "Indicator Count"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "snapshot_id",
+          "run_id",
+          "status",
+          "indicator_count"
+        ],
+        "title": "IndicatorRunResponse"
       },
       "IndicatorValuesResponse": {
         "properties": {

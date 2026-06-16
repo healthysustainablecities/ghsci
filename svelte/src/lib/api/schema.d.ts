@@ -386,6 +386,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/catalog/gtfs-feeds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Discover Gtfs Feeds
+         * @description GTFS feeds whose coverage intersects the AOI, from an aggregator.
+         *
+         *     Read-only discovery for the settings feed selector; the chosen feed is
+         *     downloaded at apply (``GtfsLoader.resolve_runtime_params``). ``mobilitydatabase``
+         *     is keyless; ``transitland`` needs ``DeploymentConfig.gtfs.transitland_api_key``.
+         */
+        get: operations["discover_gtfs_feeds_api_v1_catalog_gtfs_feeds_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/config/validate": {
         parameters: {
             query?: never;
@@ -697,6 +721,40 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ApplyResponse */
+        ApplyResponse: {
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /** Config Hash */
+            config_hash: string;
+            /** Config Version */
+            config_version: number;
+            /** Code Version */
+            code_version: string;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "running" | "succeeded" | "partial_success" | "failed" | "cancelled";
+            /**
+             * Idempotent Replayed
+             * @default false
+             */
+            idempotent_replayed: boolean;
+        };
         /**
          * AssetItem
          * @description One file asset + its source's citation block.
@@ -924,6 +982,28 @@ export interface components {
             ingested: boolean;
             /** Network Mode */
             network_mode: string;
+        };
+        /** IndicatorRunResponse */
+        IndicatorRunResponse: {
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /** Status */
+            status: string;
+            /** Indicator Count */
+            indicator_count: number;
         };
         /**
          * IndicatorValuesResponse
@@ -1506,7 +1586,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ApplyResponse"];
                 };
             };
             /** @description Validation Error */
@@ -1921,6 +2001,39 @@ export interface operations {
             };
         };
     };
+    discover_gtfs_feeds_api_v1_catalog_gtfs_feeds_get: {
+        parameters: {
+            query: {
+                /** @description AOI as 'west,south,east,north' (EPSG:4326) */
+                bbox: string;
+                provider?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     validate_config_api_v1_config_validate_post: {
         parameters: {
             query?: never;
@@ -2107,7 +2220,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["IndicatorRunResponse"];
                 };
             };
             /** @description Validation Error */
