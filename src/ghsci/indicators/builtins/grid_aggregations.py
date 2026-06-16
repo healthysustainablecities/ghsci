@@ -69,6 +69,36 @@ _FAMILY_4: tuple[tuple[str, str, str], ...] = (
         "sp_access_public_open_space_any_score",
     ),
     (
+        "pct_access_500m_pt_osm_any_score",
+        "Population-share with sample-point access to public transport (OSM)",
+        "sp_access_pt_osm_any_score",
+    ),
+    (
+        "pct_access_500m_public_open_space_large_score",
+        "Population-share with sample-point access to large public open space",
+        "sp_access_public_open_space_large_score",
+    ),
+    (
+        "pct_access_500m_pt_gtfs_any_score",
+        "Population-share with sample-point access to public transport (GTFS)",
+        "sp_access_pt_gtfs_any_score",
+    ),
+    (
+        "pct_access_500m_pt_gtfs_freq_30_score",
+        "Population-share with sample-point access to PT (GTFS, headway <=30min)",
+        "sp_access_pt_gtfs_freq_30_score",
+    ),
+    (
+        "pct_access_500m_pt_gtfs_freq_20_score",
+        "Population-share with sample-point access to PT (GTFS, headway <=20min)",
+        "sp_access_pt_gtfs_freq_20_score",
+    ),
+    (
+        "local_daily_living",
+        "Grid-cell mean daily living score",
+        "sp_daily_living_score",
+    ),
+    (
         "local_walkability",
         "Grid-cell mean walkability index",
         "sp_walkability_index",

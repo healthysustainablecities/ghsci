@@ -93,11 +93,90 @@ def test_family_5_registers_five_city_aggregations() -> None:
 
 
 def test_total_v1_indicator_count_after_4d() -> None:
-    """34 = the prior 26 (catalog 25 + population_per_sqkm reference) + the 8
-    new accessibility distance producers. The 2 sample-point density metrics
-    moved module (density.py → accessibility.py) but kept their slugs, so they
-    don't change the count."""
-    assert len(_all_specs()) == 34
+    """48 = 34 (post-Phase-1 unified set) + 14 grid/city promotions added in the
+    indicator-unification Phase 2: 6 Family-4 grid aggregations
+    (pct_access_* for pt_osm_any / public_open_space_large / pt_gtfs_any /
+    pt_gtfs_freq_30 / pt_gtfs_freq_20, plus local_daily_living) + 8 Family-5
+    city aggregations (pop_pct_access_* for convenience / pt_osm_any /
+    public_open_space_any / public_open_space_large / pt_gtfs_any /
+    pt_gtfs_freq_30 / pt_gtfs_freq_20, plus pop_daily_living). The 4 region
+    covariates land in Phase 3 → final 52."""
+    assert len(_all_specs()) == 48
+
+
+# ---- Phase 2 grid/city promotions ----------------------------------
+
+
+def test_phase2_grid_promotions_register_as_percent() -> None:
+    """The 5 new Family-4 ``pct_access_*`` grid promotions are percent-scaled
+    [0, 100] grid-cell aggregations of their sample-point upstream."""
+    _all_specs()
+    pairs = {
+        "pct_access_500m_pt_osm_any_score": "sp_access_pt_osm_any_score",
+        "pct_access_500m_public_open_space_large_score": (
+            "sp_access_public_open_space_large_score"
+        ),
+        "pct_access_500m_pt_gtfs_any_score": "sp_access_pt_gtfs_any_score",
+        "pct_access_500m_pt_gtfs_freq_30_score": "sp_access_pt_gtfs_freq_30_score",
+        "pct_access_500m_pt_gtfs_freq_20_score": "sp_access_pt_gtfs_freq_20_score",
+    }
+    for slug, upstream in pairs.items():
+        spec = indicator_registry.get_spec(slug)
+        assert spec.result_grain == "grid_cell"
+        assert spec.unit == "percent_0_100"
+        assert spec.valid_max == 100.0
+        sp = spec.inputs["sp_scores"]
+        assert sp.dependency_indicator_slug == upstream
+        assert sp.grouped_by == "grid_cell"
+
+
+def test_phase2_city_promotions_register_as_percent() -> None:
+    """The 7 new Family-5 ``pop_pct_access_*`` city promotions are
+    population-weighted means of the already-percent Family-4 grid values, so
+    they inherit [0, 100] (no re-scaling)."""
+    _all_specs()
+    pairs = {
+        "pop_pct_access_500m_convenience_score": "pct_access_500m_convenience_score",
+        "pop_pct_access_500m_pt_osm_any_score": "pct_access_500m_pt_osm_any_score",
+        "pop_pct_access_500m_public_open_space_any_score": (
+            "pct_access_500m_public_open_space_any_score"
+        ),
+        "pop_pct_access_500m_public_open_space_large_score": (
+            "pct_access_500m_public_open_space_large_score"
+        ),
+        "pop_pct_access_500m_pt_gtfs_any_score": "pct_access_500m_pt_gtfs_any_score",
+        "pop_pct_access_500m_pt_gtfs_freq_30_score": (
+            "pct_access_500m_pt_gtfs_freq_30_score"
+        ),
+        "pop_pct_access_500m_pt_gtfs_freq_20_score": (
+            "pct_access_500m_pt_gtfs_freq_20_score"
+        ),
+    }
+    for slug, upstream in pairs.items():
+        spec = indicator_registry.get_spec(slug)
+        assert spec.result_grain == "region"
+        assert spec.unit == "percent_0_100"
+        assert spec.valid_max == 100.0
+        assert spec.inputs["cell_value"].dependency_indicator_slug == upstream
+        assert spec.inputs["cell_value"].grouped_by == "region"
+
+
+def test_phase2_daily_living_aggregations_chain_grid_then_region() -> None:
+    """``local_daily_living`` (grid mean of sp_daily_living_score) and
+    ``pop_daily_living`` (region pop-weighted mean of the grid value) close the
+    daily-living 1→4→5 chain; both are unbounded indices (not percent)."""
+    _all_specs()
+    grid = indicator_registry.get_spec("local_daily_living")
+    assert grid.result_grain == "grid_cell"
+    assert grid.inputs["sp_scores"].dependency_indicator_slug == "sp_daily_living_score"
+    assert grid.inputs["sp_scores"].grouped_by == "grid_cell"
+    assert grid.unit == "index"
+    assert grid.valid_max is None
+
+    city = indicator_registry.get_spec("pop_daily_living")
+    assert city.result_grain == "region"
+    assert city.inputs["cell_value"].dependency_indicator_slug == "local_daily_living"
+    assert city.inputs["cell_value"].grouped_by == "region"
 
 
 # ---- grouped_by direction is correct -------------------------------

@@ -111,9 +111,11 @@ def sp_access_pt_any_score(
     computation_kind="composite",
     result_grain="sample_point",
     value_type="numeric",
-    unit="score_0_1",
+    # Metadata reflects the published default (``sum`` → 3 binary components,
+    # range 0–3); under ``weighted_mean`` (opt-in) values land in [0, 1].
+    unit="count_0_to_3",
     valid_min=0.0,
-    valid_max=1.0,
+    valid_max=3.0,
     aggregation_method="mean",
     inputs={
         "fresh_food_market": IndicatorResultInput(
