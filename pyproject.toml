@@ -25,7 +25,7 @@ dependencies = [
 
     # --- API + server (M1+) ---------------------------------------------------
     "fastapi>=0.136.0",
-    "fastapi-sse>=1.1.0",              # M6 SSE per-run stream
+    "sse-starlette>=2.1",              # SSE per-run stream (EventSourceResponse)
     "uvicorn[standard]>=0.46.0",
     "starlette>=0.50.0",               # constrained by fastapi 0.136
     "python-multipart>=0.0.27",
