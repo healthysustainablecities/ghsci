@@ -55,11 +55,13 @@
 	});
 	const effectiveAxisScale = $derived(axisScale === 'log' && rawDomain[0] > 0 ? 'log' : 'linear');
 	const domain = $derived.by<[number, number]>(() => {
-		if (effectiveAxisScale === 'log') return [Math.max(Number.MIN_VALUE, rawDomain[0]), rawDomain[1]];
+		if (effectiveAxisScale === 'log')
+			return [Math.max(Number.MIN_VALUE, rawDomain[0]), rawDomain[1]];
 		return rawDomain;
 	});
 	const x = $derived.by(() => {
-		if (effectiveAxisScale === 'log') return scaleLog().domain(domain).range([0, innerW]).clamp(true);
+		if (effectiveAxisScale === 'log')
+			return scaleLog().domain(domain).range([0, innerW]).clamp(true);
 		return scaleLinear().domain(domain).range([0, innerW]).clamp(true);
 	});
 	const brushTop = $derived(0.5);
@@ -158,7 +160,9 @@
 	let syncingBrush = false;
 	let brushing = false;
 
-	function rangeFromBrush(selectionPx: D3BrushEvent<unknown>['selection']): [number, number] | null {
+	function rangeFromBrush(
+		selectionPx: D3BrushEvent<unknown>['selection']
+	): [number, number] | null {
 		if (!selectionPx || !Array.isArray(selectionPx)) return null;
 		const [a, b] = selectionPx as [number, number];
 		if (Math.abs(b - a) < 4) return null;
@@ -206,9 +210,7 @@
 		brushBehavior = behavior;
 		const g = select<SVGGElement, unknown>(brushEl);
 		g.call(behavior);
-		g.selectAll<SVGRectElement, unknown>('.selection')
-			.attr('rx', 3)
-			.attr('ry', 3);
+		g.selectAll<SVGRectElement, unknown>('.selection').attr('rx', 3).attr('ry', 3);
 		g.selectAll<SVGRectElement, unknown>('.handle')
 			.attr('y', brushTop)
 			.attr('height', brushHeight)
@@ -274,7 +276,14 @@
 		<svg {width} {height} role="img" aria-label="Value distribution" class="block">
 			<g transform={`translate(${MARGIN.left},${MARGIN.top})`}>
 				{#if kind === 'violin'}
-					<line x1={0} y1={innerH / 2} x2={innerW} y2={innerH / 2} stroke="#94a3b8" opacity="0.18" />
+					<line
+						x1={0}
+						y1={innerH / 2}
+						x2={innerW}
+						y2={innerH / 2}
+						stroke="#94a3b8"
+						opacity="0.18"
+					/>
 					<path d={violin.area} fill="#2563eb" opacity="0.36" />
 					<path d={violin.lineTop} fill="none" stroke="#60a5fa" stroke-width="1.6" />
 					<path d={violin.lineBottom} fill="none" stroke="#60a5fa" stroke-width="1.6" />
