@@ -28,6 +28,9 @@ from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.duckdb.connection import open_connection
 from ghsci.storage.duckdb.migrations import MigrationRunner
 from ghsci.storage.duckdb.project_config import DuckdbProjectConfigRepository
+from ghsci.storage.duckdb.project_layers_manifest import (
+    DuckdbProjectLayersManifestRepository,
+)
 from ghsci.storage.duckdb.run import DuckdbRunRepository
 from ghsci.storage.duckdb.task import DuckdbTaskRepository
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
@@ -216,6 +219,9 @@ class DuckdbBackend:
         self.project_config: Any = DuckdbProjectConfigRepository(self._global_con)
         self.run: Any = DuckdbRunRepository(self._global_con)
         self.task: Any = DuckdbTaskRepository(self._global_con)
+        self.project_layers_manifest: Any = DuckdbProjectLayersManifestRepository(
+            self._global_con
+        )
 
         self._project_backends: dict[ProjectId, DuckdbProjectBackend] = {}
         # Guards first-open of a project's cache entry. A map viewport fires many

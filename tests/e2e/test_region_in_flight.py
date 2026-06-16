@@ -1,9 +1,10 @@
-"""Tier 5 — ``GET /region`` guards against an in-flight apply.
+"""Tier 5 — ``GET /region`` is blocked only while a SUBPROCESS holds the DB.
 
-While an apply runs, its worker holds the project DB read-write exclusively. The
-current-region endpoint (which the Explore map fires on open) must NOT open the
-project DB then — it would collide with the worker's lock (a ``DbLockedError``).
-Like the layers routes, it returns ``pipeline_running`` until the apply finishes.
+A reader must wait only while an ingest **subprocess** holds the per-project DB
+read-write (DuckDB blocks the cross-process open → ``DbLockedError``). An
+in-process compute shares the API connection (MVCC), so the region read is served
+normally. The endpoint therefore guards on ``project_db_locked`` (a subprocess
+holds the file, tracked in ``app.state.workers``), not on any in-flight run.
 """
 
 from __future__ import annotations
@@ -29,12 +30,12 @@ def _seeded() -> tuple[TestClient, MemoryBackend, ProjectId]:
 
 
 @pytest.mark.e2e
-def test_region_returns_pipeline_running_while_apply_in_flight() -> None:
+def test_region_blocked_only_while_subprocess_holds_db() -> None:
     client, backend, pid = _seeded()
     snap = backend.project_config.create_snapshot(
         pid, make_project_config(), source="api", code_version="t"
     )
-    backend.run.open_run(  # pending ⇒ in-flight
+    run = backend.run.open_run(  # pending ⇒ in-flight
         project_id=pid,
         config_snapshot_id=snap.id,
         kind="apply",
@@ -43,6 +44,11 @@ def test_region_returns_pipeline_running_while_apply_in_flight() -> None:
         created_by="t",
         code_version="t",
     )
+    # In flight but NO subprocess holds the DB → the guard passes; the endpoint
+    # opens the DB and (no region feature) returns a normal 404, NOT 409.
+    assert client.get(f"/api/v1/projects/{pid}/region").status_code == 404
+    # A subprocess ingest holds the file cross-process → 409 until it exits.
+    client.app.state.workers[run.id] = object()
     resp = client.get(f"/api/v1/projects/{pid}/region")
     assert resp.status_code == 409, resp.text
     assert resp.json()["code"] == "pipeline_running"

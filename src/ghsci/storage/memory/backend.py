@@ -39,6 +39,9 @@ from ghsci.storage.memory.ingestion_quarantine import (
 from ghsci.storage.memory.ingestion_run import InMemoryIngestionRunRepository
 from ghsci.storage.memory.observation import InMemoryObservationRepository
 from ghsci.storage.memory.project_config import InMemoryProjectConfigRepository
+from ghsci.storage.memory.project_layers_manifest import (
+    InMemoryProjectLayersManifestRepository,
+)
 from ghsci.storage.memory.report import (
     InMemoryReportCatalogRepository,
     InMemoryReportRunRepository,
@@ -69,7 +72,12 @@ _PROJECT_PORT_NAMES: tuple[str, ...] = (
     "scenario",
 )
 
-_GLOBAL_PORT_NAMES: tuple[str, ...] = ("project_config", "run", "task")
+_GLOBAL_PORT_NAMES: tuple[str, ...] = (
+    "project_config",
+    "run",
+    "task",
+    "project_layers_manifest",
+)
 
 
 class MemoryProjectBackend:
@@ -154,6 +162,7 @@ class MemoryBackend:
         self.project_config: Any = InMemoryProjectConfigRepository()
         self.run: Any = InMemoryRunRepository()
         self.task: Any = InMemoryTaskRepository()
+        self.project_layers_manifest: Any = InMemoryProjectLayersManifestRepository()
         # App-layer FK: tasks.run_id → runs.id (FK was dropped in
         # migration 0002 for DuckDB; mirror the validation here).
         self.task._bind_runs(self.run)  # noqa: SLF001

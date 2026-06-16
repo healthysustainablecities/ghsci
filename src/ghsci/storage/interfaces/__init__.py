@@ -74,6 +74,9 @@ from ghsci.storage.interfaces.project_config import (
     UnknownProjectError,
     UnknownSnapshotError,
 )
+from ghsci.storage.interfaces.project_layers_manifest import (
+    ProjectLayersManifestRepository,
+)
 from ghsci.storage.interfaces.report import (
     OutputKind,
     ReportCatalogRepository,
@@ -142,6 +145,7 @@ __all__ = [
     "ObservationWrite",
     "OutputKind",
     "ProjectConfigRepository",
+    "ProjectLayersManifestRepository",
     "ProjectRecord",
     "QualityFlag",
     "QuarantineErrorCode",

@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.errors import PipelineRunningError
 from ghsci.api.etag import etagged_json
-from ghsci.api.project_db import apply_in_flight_run, open_project_backend_or_404
+from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.storage.ids import FeatureId, IndicatorResultSetId
 
@@ -111,7 +111,7 @@ def get_indicator_result_values(
     the map) — e.g. a no-GTFS project's transit-distance rows; the default omits
     them so the distribution + scale see only real numbers.
     """
-    if apply_in_flight_run(request, project_id) is not None:
+    if project_db_locked(request, project_id):
         raise PipelineRunningError(str(project_id))
     project_backend = open_project_backend_or_404(request, project_id)
     rsid = IndicatorResultSetId(result_set_id)
@@ -154,7 +154,7 @@ def export_indicator_result(
     indicator's result grain, which already reprojects ``sample_point`` from the
     network metric CRS to EPSG:4326 — so the export is canonical lon/lat.
     """
-    if apply_in_flight_run(request, project_id) is not None:
+    if project_db_locked(request, project_id):
         raise PipelineRunningError(str(project_id))
     project_backend = open_project_backend_or_404(request, project_id)
     rsid = IndicatorResultSetId(result_set_id)

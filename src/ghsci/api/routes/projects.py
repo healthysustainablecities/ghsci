@@ -347,7 +347,7 @@ async def apply(
         # in-process path (MemoryBackend has no deployment; or the
         # ``apply_in_subprocess=False`` opt-out used by in-process stub tests)
         # keeps the legacy ``run_in_executor(orch.dispatch)`` flow.
-        use_worker = should_use_worker(deployment)
+        use_worker = should_use_worker(deployment, run_kind="apply")
         if use_worker:
             assert deployment is not None
             # Release any cached project-DB handle so the worker can open the

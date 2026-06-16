@@ -58,7 +58,8 @@ def _install_stub_resolver(
             "ghsci.api.routes.indicators",
         ):
             monkeypatch.setattr(
-                f"{_route_mod}.should_use_worker", lambda _deployment: False
+                f"{_route_mod}.should_use_worker",
+                lambda _deployment, **_kw: False,
             )
         yield state
 
