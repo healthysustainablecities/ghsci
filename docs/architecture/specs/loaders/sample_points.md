@@ -79,7 +79,7 @@ The single `derive` step:
 3. Load grid_cell features from the upstream `raster_grid` loader
    (raises if zero), then reproject each cell polygon from `grid_crs`
    into the network's CRS (the network CRS is read from the graph and
-   used for all origin geometry, so AccessibilityLoader snaps origins
+   used for all origin geometry, so the accessibility indicators snap origins
    to the graph identically for both models).
 4. Branch on `origin_model`:
    - **`grid`** — emit exactly one `sample_point` at each reprojected

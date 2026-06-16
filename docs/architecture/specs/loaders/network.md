@@ -27,8 +27,8 @@ persists it as two **GeoArrow-encoded GeoParquet** files (`nodes.parquet`,
 `edges.parquet`) — portable, DuckDB/QGIS-inspectable, version-safe (replacing
 the prior opaque pickled NetworkX blob) — and emits a single sentinel
 `network` feature carrying the artifact references (`nodes_path`/`edges_path`/
-`artifact_sha256`) plus summary stats. SamplePointLoader + AccessibilityLoader
-rebuild the in-memory osmnx graph via `graph_from_gdfs` on load (lossless for
+`artifact_sha256`) plus summary stats. SamplePointLoader + the accessibility
+indicators rebuild the in-memory osmnx graph via `graph_from_gdfs` on load (lossless for
 node coords + edge length/geometry), so routing + the intersection-density
 count operate on the same on-disk graph. It exists so accessibility indicators
 have an offline, reproducible graph — legacy v0 derived the network from a live
@@ -40,7 +40,7 @@ routable representation. It does **not** run
 `consolidate_intersections(rebuild_graph=True)`: rebuilding the routing graph
 that way collapses dense intersection clusters into super-nodes with straight
 radial connectors (a map "starburst" + corrupt routing topology). Intersection
-density is counted non-destructively in `AccessibilityLoader`
+density is counted non-destructively in the accessibility density indicators
 (`rebuild_graph=False`).
 
 ## 2. Identity
@@ -179,7 +179,7 @@ matches legacy's simplified osmium → osmnx pipeline. The residual
 node/edge-count gap vs legacy on Las Palmas is a pyrosm-vs-osmium *reader*
 difference (pyrosm includes some nodes osmium discards), not a pipeline
 knob. The routing graph is **not** consolidated; intersection density is
-counted separately in `AccessibilityLoader` (`rebuild_graph=False`).
+counted separately in the accessibility density indicators (`rebuild_graph=False`).
 
 ## 8. References
 

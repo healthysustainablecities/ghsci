@@ -399,7 +399,7 @@ Minimum fields:
 - `child_feature_id` — references `curated.feature.id`. For containment: the finer feature (e.g. sample_point). For proximity: the "to" / target feature.
 - `relationship_kind` — controlled vocabulary; v1 enum has 3 values:
   - `spatial_containment` — child geometry contained in parent geometry; one-parent-per-child; transitive (descendants/ancestors recomputed on read). Used by every grid-cell and city-grain aggregation indicator.
-  - `network_proximity` — child reachable from parent within a stated network distance via the project's pedestrian network. Many-to-many; non-transitive. Used by the `AccessibilityLoader` to persist nearest-N proximity sets across indicator runs.
+  - `network_proximity` — child reachable from parent within a stated network distance via the project's pedestrian network. Many-to-many; non-transitive. Used by the accessibility indicators to persist nearest-N proximity sets across indicator runs.
   - `euclidean_proximity` — child within stated crow-flies distance. Many-to-many; non-transitive. Used for "buffer" semantics where network distance is not required.
 
 The enum is closed but **additively extensible** — adding a new kind (e.g. `administrative_parent` for distinct administrative hierarchies, `aoi_membership` for v2 AOI features) is a controlled vocabulary extension, not a schema change.
