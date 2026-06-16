@@ -3,15 +3,13 @@
 	// Command palette: the trigger shows the active metric; opening reveals a
 	// searchable, family-grouped list (reusing the catalog's logical-pair merge +
 	// family grouping + icons). Selecting a row switches the map + chart to that
-	// indicator. Same selection contract as the former MetricPicker:
-	// onSelect(null, null) is the Population (count) home; onSelect(slug,
-	// result_set_id) is an indicator. Region-grain (city-mean) indicators are
-	// excluded by the caller (they render as scorecards).
+	// indicator (onSelect(slug, result_set_id)). Region-grain (city-mean) indicators
+	// are excluded by the caller (they render as scorecards).
 	import type { Component } from 'svelte';
 	import type { IndicatorListItem } from '$lib/api/indicators';
 	import { buildLogicalIndicators, groupByFamily } from '$lib/components/indicators/logical';
 	import { Command, Popover } from 'bits-ui';
-	import { Search, ChevronsUpDown, Users } from '@lucide/svelte';
+	import { Search, ChevronsUpDown } from '@lucide/svelte';
 
 	let {
 		items,
@@ -31,10 +29,9 @@
 	// local so the {items, selectedSlug, onSelect} contract stays identical to the
 	// former MetricPicker (no extra prop threaded in).
 	const activeLabel = $derived.by(() => {
-		if (selectedSlug === null) return 'Population (count)';
 		for (const g of groups)
 			for (const r of g.rows) if (r.primary.slug === selectedSlug) return r.primary.name;
-		return 'Population (count)';
+		return 'Select a metric';
 	});
 
 	function choose(slug: string | null, rsid: string | null): void {
@@ -88,21 +85,6 @@
 					<Command.Empty class="text-muted-foreground px-2 py-4 text-center text-xs">
 						No metric matches.
 					</Command.Empty>
-
-					<!-- Population (count) home -->
-					<Command.Group>
-						<Command.GroupItems>
-							<Command.Item
-								value="Population count"
-								keywords={['population', 'count', 'people']}
-								onSelect={() => choose(null, null)}
-								class="data-selected:bg-accent data-selected:text-accent-foreground flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-sm"
-							>
-								<Users class="size-3.5" />
-								Population <span class="text-muted-foreground text-xs">(count)</span>
-							</Command.Item>
-						</Command.GroupItems>
-					</Command.Group>
 
 					{#each groups as g (g.key)}
 						{@const Icon = g.icon as Component}

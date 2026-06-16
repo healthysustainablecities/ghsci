@@ -3,12 +3,11 @@
 	// indicator results. The map + distribution chart are linked by a shared
 	// `selection` rune; the metric picker switches which indicator they show.
 	//
-	// Two view modes, unified through a `valueById` map + one ChoroplethScale:
-	//   • default — the population COUNT observation (grid_cell), value read from
-	//     the layer GeoJSON, scale from the server's choropleth metadata.
-	//   • a selected indicator — its per-feature values fetched from the values
-	//     endpoint, joined onto its result-grain geometry (grid_cell polygons or
-	//     sample_point dots), scale computed client-side from those values.
+	// Shows COMPUTED INDICATORS only (no raw-count fallback): the first renderable
+	// indicator is auto-selected, and its per-feature values are fetched from the
+	// values endpoint, joined onto its result-grain geometry (grid_cell polygons or
+	// sample_point dots), with the scale computed client-side from those values.
+	// With nothing computed yet, the page prompts to compute indicators.
 	//
 	// Building data is owned by Explore (this page never triggers an apply).
 	import { goto } from '$app/navigation';
@@ -16,17 +15,13 @@
 	import { layersManifestQuery, regionBboxQuery, layerGeojsonQuery } from '$lib/api/layers';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import { resultValuesQuery } from '$lib/api/results';
-	import {
-		choroplethScaleFromMeta,
-		choroplethScaleFromValues
-	} from '$lib/components/explore/paint';
+	import { choroplethScaleFromValues } from '$lib/components/explore/paint';
 	import { paletteRamp } from '$lib/components/explore/palettes';
-	import { attrLabel } from '$lib/components/explore/layerCatalog';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Switch } from '$lib/components/ui/switch';
-	import { Map as MapIcon } from '@lucide/svelte';
+	import { Map as MapIcon, Calculator } from '@lucide/svelte';
 	import ResultsMap from '$lib/components/results/ResultsMap.svelte';
 	import DistributionChart from '$lib/components/results/DistributionChart.svelte';
 	import GraduatedLegend from '$lib/components/explore/GraduatedLegend.svelte';
@@ -79,6 +74,15 @@
 			? (renderableItems.find((it) => it.slug === selection.selectedSlug) ?? null)
 			: null
 	);
+	// No raw-count default: auto-select the first computed indicator when nothing
+	// valid is selected (also re-selects if the chosen slug vanishes from the list).
+	$effect(() => {
+		if (selectedItem) return;
+		const first = renderableItems[0];
+		if (first && first.slug !== selection.selectedSlug) {
+			selection.selectMetric(first.slug, first.result_set_id ?? null);
+		}
+	});
 	// Region-grain (Family-5) city means → scorecards, not a map (a single polygon).
 	const cityItems = $derived(
 		(listing.data?.items ?? []).filter(
@@ -148,51 +152,32 @@
 	const geometryReady = $derived(!!geomGeojson.data && !geomGeojson.isPending);
 	const metricLoading = $derived(!!selectedItem && (!valuesReady || !geometryReady));
 
-	// The population observation attribute key (default-view value source).
-	const popAttr = $derived(gridLayer?.choropleth?.attribute ?? null);
-
-	// feature_id → value for the active metric (the join key the map uses).
+	// feature_id → value for the selected indicator (the join key the map uses).
 	const valueById = $derived.by<Record<string, number>>(() => {
 		const out: Record<string, number> = {};
-		if (selectedItem) {
-			if (valuesQuery.data?.result_set_id !== selection.selectedResultSetId) return out;
-			const vals = valuesQuery.data?.values ?? {};
-			for (const [fid, v] of Object.entries(vals)) {
-				if (typeof v === 'number' && Number.isFinite(v)) out[fid] = v;
-			}
-		} else {
-			const fc = geomGeojson.data;
-			const a = popAttr;
-			if (fc && a) {
-				for (const f of fc.features) {
-					const id = String((f.properties as { _id?: unknown } | null)?._id ?? '');
-					const v = f.properties?.[a];
-					if (typeof v === 'number' && Number.isFinite(v)) out[id] = v;
-				}
-			}
+		if (!selectedItem || valuesQuery.data?.result_set_id !== selection.selectedResultSetId) {
+			return out;
+		}
+		const vals = valuesQuery.data?.values ?? {};
+		for (const [fid, v] of Object.entries(vals)) {
+			if (typeof v === 'number' && Number.isFinite(v)) out[fid] = v;
 		}
 		return out;
 	});
 	const values = $derived(Object.values(valueById));
 
-	// One scale shared by map + legend + chart: server breaks for the population
-	// default (matches Explore), client quantile breaks for a selected indicator.
-	const scale = $derived.by(() => {
-		const ramp = paletteRamp(prefsStore.prefs.palette);
-		if (selectedItem) return choroplethScaleFromValues(values, undefined, ramp);
-		return gridLayer?.choropleth
-			? choroplethScaleFromMeta(gridLayer.choropleth, ramp)
-			: choroplethScaleFromValues(values, undefined, ramp);
-	});
-
-	const metricLabel = $derived(
-		selectedItem ? selectedItem.name : popAttr ? attrLabel(popAttr) : 'Population'
+	// One scale shared by map + legend + chart: client quantile breaks over the
+	// selected indicator's values.
+	const scale = $derived(
+		choroplethScaleFromValues(values, undefined, paletteRamp(prefsStore.prefs.palette))
 	);
+
+	const metricLabel = $derived(selectedItem?.name ?? '');
 	const metricUnit = $derived(selectedItem?.unit ?? '');
 	const metricCaption = $derived(
 		selectedItem
 			? `per ${grain.replace('_', ' ')}${selectedItem.unit ? ` · ${selectedItem.unit}` : ''}`
-			: 'count per grid cell'
+			: ''
 	);
 </script>
 
@@ -243,7 +228,22 @@
 					<MapIcon class="size-4" /> Open Explore
 				</Button>
 			</div>
-		{:else if scale}
+		{:else if listing.isPending}
+			<div class="text-muted-foreground flex h-full items-center justify-center text-sm">
+				Loading indicators…
+			</div>
+		{:else if renderableItems.length === 0 && cityItems.length === 0}
+			<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+				<p class="text-muted-foreground max-w-md text-sm">
+					No indicators have been computed yet. Run
+					<span class="text-foreground font-medium">Compute indicators</span> to explore density, accessibility
+					and walkability here.
+				</p>
+				<Button href="/indicators" variant="default" class="gap-2">
+					<Calculator class="size-4" /> Compute indicators
+				</Button>
+			</div>
+		{:else}
 			<!-- Hybrid layout: linked map on the left, results panel on the right. -->
 			<div class="flex h-full">
 				<div class="relative min-w-0 flex-1">
@@ -301,13 +301,6 @@
 						selectedSlug={selection.selectedSlug}
 						onSelect={(slug, rsid) => selection.selectMetric(slug, rsid)}
 					/>
-					{#if renderableItems.length === 0}
-						<p class="text-muted-foreground/80 text-xs">
-							No indicators computed yet — run
-							<a href="/indicators" class="text-foreground underline">Compute indicators</a> to explore
-							density, accessibility and walkability here.
-						</p>
-					{/if}
 
 					<div class="flex items-start justify-between gap-2">
 						<div>
