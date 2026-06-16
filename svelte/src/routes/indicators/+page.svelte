@@ -4,10 +4,10 @@
 	// the map auto-builds INGESTED data (loaders only); indicator computation is
 	// a heavier, user-triggered `indicator_only` run launched from this page.
 	//
-	// Presentation: indicators are grouped into collapsible family cards, and
-	// modern↔legacy formula pairs are merged into one logical row (see
-	// $lib/components/indicators/logical.ts) — the legacy-v0 variant is a parity
-	// concern, surfaced only via the "Compare legacy" toggle, never a duplicate row.
+	// Presentation: indicators are grouped into family cards (collapsed by default),
+	// and modern↔legacy formula pairs are merged into one logical row (see
+	// $lib/components/indicators/logical.ts) — a legacy-v0 variant is flagged with a
+	// small badge but not compared here (parity comparison lives in Results).
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -16,7 +16,6 @@
 	import { problemMessage } from '$lib/api/submit';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { Button } from '$lib/components/ui/button';
-	import { Switch } from '$lib/components/ui/switch';
 	import { projectIndicatorsQuery, triggerIndicatorRun } from '$lib/api/indicators';
 	import { runProgressQuery, runFailuresQuery, RUN_TERMINAL } from '$lib/api/layers';
 	import IndicatorFamilySection from '$lib/components/indicators/IndicatorFamilySection.svelte';
@@ -51,7 +50,9 @@
 		(progress.data as { error?: string | null } | undefined)?.error ?? null
 	);
 	const progressTerminal = $derived(!!progressStatus && RUN_TERMINAL.has(progressStatus));
-	const runInterrupted = $derived(progressTerminal && progressStatus === 'failed' && progressError === 'orphaned');
+	const runInterrupted = $derived(
+		progressTerminal && progressStatus === 'failed' && progressError === 'orphaned'
+	);
 	const running = $derived(posting || (!!runId && !progressTerminal));
 
 	// Failing steps of the finished run (terminal failed/partial only).
@@ -91,7 +92,14 @@
 		}
 	});
 
-	// Reset local state when the open project changes.
+	// Family cards default to COLLAPSED; this set tracks which the user has opened.
+	const expanded = new SvelteSet<string>();
+	function toggle(key: string) {
+		if (expanded.has(key)) expanded.delete(key);
+		else expanded.add(key);
+	}
+
+	// Reset local state when the open project changes (all cards re-close).
 	let lastProjectId: string | null = null;
 	$effect(() => {
 		const id = projectStore.id;
@@ -101,16 +109,10 @@
 		posting = false;
 		runError = null;
 		notified = null;
+		expanded.clear();
 	});
 
 	// --- presentation: merge pairs → logical indicators → family groups ----
-	let compareLegacy = $state(false);
-	const collapsed = new SvelteSet<string>();
-
-	function toggle(key: string) {
-		if (collapsed.has(key)) collapsed.delete(key);
-		else collapsed.add(key);
-	}
 
 	// Live per-slug task status from the in-flight run (slug → status). Lets the
 	// counts/rows advance as indicators finish, since the listing endpoint 409s
@@ -194,7 +196,7 @@
 				to build the project data first, then compute indicators here.
 			</div>
 		{:else}
-			<!-- Overall progress summary + parity toggle -->
+			<!-- Overall progress summary -->
 			<div class="bg-card text-card-foreground rounded-xl border p-5 shadow-sm">
 				<div class="flex items-center justify-between gap-4">
 					<div>
@@ -206,10 +208,6 @@
 							Travel mode: {listing.data.network_mode}
 						</p>
 					</div>
-					<label class="flex shrink-0 items-center gap-2 text-sm">
-						<span class="text-muted-foreground">Compare legacy (parity)</span>
-						<Switch checked={compareLegacy} onCheckedChange={(v) => (compareLegacy = v)} />
-					</label>
 				</div>
 				<div class="bg-muted mt-3 h-2 w-full overflow-hidden rounded-full">
 					<div
@@ -224,9 +222,8 @@
 				{#each groups as g (g.key)}
 					<IndicatorFamilySection
 						group={g}
-						collapsed={collapsed.has(g.key)}
+						collapsed={!expanded.has(g.key)}
 						{running}
-						{compareLegacy}
 						{live}
 						onToggle={() => toggle(g.key)}
 					/>

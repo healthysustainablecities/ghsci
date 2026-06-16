@@ -13,14 +13,12 @@
 		group,
 		collapsed,
 		running,
-		compareLegacy,
 		live,
 		onToggle
 	}: {
 		group: FamilyGroup;
 		collapsed: boolean;
 		running: boolean;
-		compareLegacy: boolean;
 		live: Map<string, string> | null;
 		onToggle: () => void;
 	} = $props();
@@ -67,9 +65,9 @@
 					<td class="px-4 py-2">
 						<div class="flex items-center gap-2">
 							<span class="font-medium">{row.primary.name}</span>
-							{#if row.legacy && !compareLegacy}
+							{#if row.legacy}
 								<span
-									title="Has a legacy-v0 formula variant — turn on Compare legacy to see it"
+									title="Has a legacy-v0 formula variant (compare in Results)"
 									class="rounded border border-amber-500/30 px-1 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400"
 								>
 									legacy
@@ -85,17 +83,7 @@
 					</td>
 					<td class="text-muted-foreground px-4 py-2">{row.primary.unit ?? '—'}</td>
 					<td class="px-4 py-2">
-						{#if compareLegacy && row.legacy}
-							<div class="flex flex-col gap-1">
-								<IndicatorStatusBadge prefix="Modern" state={primaryState} />
-								<IndicatorStatusBadge
-									prefix="Legacy"
-									state={indicatorState(row.legacy, live, running)}
-								/>
-							</div>
-						{:else}
-							<IndicatorStatusBadge state={primaryState} />
-						{/if}
+						<IndicatorStatusBadge state={primaryState} />
 					</td>
 					<td class="text-muted-foreground px-4 py-2 text-xs tabular-nums">
 						{primaryState === 'computed' ? fmtWhen(row.primary.completed_at) : ''}
