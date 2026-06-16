@@ -14,8 +14,10 @@ is decomposed across:
 - ``access_scores``          — Family 1 (8 sample-point access scores)
 - ``density``                — Family 2-gc (2 grid-cell roll-ups)
 - ``composites``             — Family 3 (pt_any_score, daily_living, walkability_index)
-- ``grid_aggregations``      — Family 4 (5 grid-cell aggregations) [slice 10.4d]
-- ``city_aggregations``      — Family 5 (5 city-grain population-weighted) [slice 10.4d]
+- ``grid_aggregations``      — Family 4 (grid-cell aggregations) [slice 10.4d]
+- ``city_aggregations``      — Family 5 (city-grain population-weighted) [slice 10.4d]
+- ``covariates``             — region-grain reporting covariates (pop / intersection
+                               density + counts)
 - ``population_per_sqkm``    — first canonical reference indicator (M5)
 
 There is ONE unified indicator set. Legacy/modern divergences (binary vs
@@ -36,6 +38,7 @@ from ghsci.indicators.builtins import (  # noqa: F401  (side-effect imports)
     accessibility,
     city_aggregations,
     composites,
+    covariates,
     density,
     grid_aggregations,
 )
