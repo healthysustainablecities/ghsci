@@ -27,7 +27,6 @@
 	import GraduatedLegend from '$lib/components/explore/GraduatedLegend.svelte';
 	import BenchmarkCard from '$lib/components/results/BenchmarkCard.svelte';
 	import MetricCombobox from '$lib/components/results/MetricCombobox.svelte';
-	import CityScorecard from '$lib/components/results/CityScorecard.svelte';
 	import ParityCompare from '$lib/components/results/ParityCompare.svelte';
 	import ExportMenu from '$lib/components/results/ExportMenu.svelte';
 
@@ -83,12 +82,6 @@
 			selection.selectMetric(first.slug, first.result_set_id ?? null);
 		}
 	});
-	// Region-grain (Family-5) city means → scorecards, not a map (a single polygon).
-	const cityItems = $derived(
-		(listing.data?.items ?? []).filter(
-			(it) => it.computed && it.value_type === 'numeric' && it.result_grain === 'region'
-		)
-	);
 	// The geometry layer to paint: the selected indicator's grain, else grid_cell.
 	const grain = $derived<'grid_cell' | 'sample_point'>(
 		selectedItem?.result_grain === 'sample_point' ? 'sample_point' : 'grid_cell'
@@ -232,7 +225,7 @@
 			<div class="text-muted-foreground flex h-full items-center justify-center text-sm">
 				Loading indicators…
 			</div>
-		{:else if renderableItems.length === 0 && cityItems.length === 0}
+		{:else if renderableItems.length === 0}
 			<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
 				<p class="text-muted-foreground max-w-md text-sm">
 					No indicators have been computed yet. Run
@@ -440,19 +433,6 @@
 									<span class="text-[#dc2626]">▬</span> legacy v0 distribution
 								</p>
 							{/if}
-						</section>
-					{/if}
-
-					{#if cityItems.length > 0}
-						<section class="space-y-1.5 border-t pt-4">
-							<h3 class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
-								City summary
-							</h3>
-							<div class="grid grid-cols-2 gap-2">
-								{#each cityItems as it (it.slug)}
-									<CityScorecard projectId={projectStore.id} item={it} />
-								{/each}
-							</div>
 						</section>
 					{/if}
 				</aside>

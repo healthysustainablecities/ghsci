@@ -333,16 +333,16 @@ test('comparing legacy shows modern vs legacy-v0 means', async () => {
 	await expect.element(screen.getByText('0.50')).toBeInTheDocument();
 });
 
-test('region-grain indicators render as city scorecards', async () => {
+test('region-grain-only indicators → the compute prompt (no map-renderable metric)', async () => {
+	// Region-grain (city-mean) indicators aren't map-renderable, and the city summary
+	// was removed from /results — so with no per-feature indicators the page prompts.
 	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
-		indicators: [cityItem],
-		valuesByRsid: { 'rs-city': { 'region-1': 0.62 } }
+		indicators: [cityItem]
 	});
 	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText('City summary')).toBeInTheDocument();
-	await expect.element(screen.getByText('Daily living access')).toBeInTheDocument();
-	// The single region value is the city mean → 0.62 (a 0–1 score keeps 2 dp).
-	await expect.element(screen.getByText('0.62')).toBeInTheDocument();
+	await expect
+		.element(screen.getByText(/no indicators have been computed yet/i))
+		.toBeInTheDocument();
 });
 
 test('non-selected indicators are not shown until the ⌘K palette is opened', async () => {
