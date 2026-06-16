@@ -159,7 +159,7 @@ scattered across the network and POI scripts. The QuackOSM-based single
 ingest replaces that with one Standardized asset. The `tags_filter` /
 `keep_all_tags` knobs let operators reproduce a legacy narrowed read
 without changing the downstream contract. Note the documented pyrosm /
-osmium reader drift (see `NetworkLoader` and `AccessibilityLoader`) — a
+osmium reader drift (see `NetworkLoader` and the accessibility indicators) — a
 parity caveat that originates in this ingest layer.
 
 ## 8. References
