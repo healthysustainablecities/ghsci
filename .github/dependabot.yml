@@ -1,0 +1,35 @@
+# Dependabot — grouped, scheduled dependency updates so security patches arrive as a
+# few small, reviewable PRs instead of accumulating into a large alert backlog.
+# Docs: https://docs.github.com/code-security/dependabot/dependabot-version-updates
+version: 2
+updates:
+  # Frontend (SvelteKit) — the npm tree that produced the alert backlog.
+  - package-ecosystem: "npm"
+    directory: "/svelte"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    groups:
+      # One PR for dev tooling (vite/vitest/eslint/etc.), one for runtime deps.
+      dev-dependencies:
+        dependency-type: "development"
+        update-types: ["minor", "patch"]
+      production-dependencies:
+        dependency-type: "production"
+        update-types: ["minor", "patch"]
+
+  # Backend (Python) — pyproject.toml at the repo root.
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    groups:
+      python-minor-patch:
+        update-types: ["minor", "patch"]
+
+  # Keep GitHub Actions pinned-version refs current and secure.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

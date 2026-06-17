@@ -1,0 +1,50 @@
+name: Frontend
+
+# Frontend (SvelteKit) gate. Kept SEPARATE from ci.yml, which is documented as a
+# "Python-only stack". Path-scoped so it runs only when the frontend changes.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "svelte/**"
+      - ".github/workflows/frontend.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "svelte/**"
+      - ".github/workflows/frontend.yml"
+
+jobs:
+  frontend:
+    name: check + test + build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: svelte
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: svelte/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # vitest runs in BROWSER mode (@vitest/browser-playwright) — the Chromium
+      # browser must be present or `vitest run` fails to launch.
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Type-check (svelte-check)
+        run: npm run check
+
+      - name: Unit tests (vitest, browser mode)
+        run: npx vitest run
+
+      - name: Production build (adapter-node)
+        run: npm run build
