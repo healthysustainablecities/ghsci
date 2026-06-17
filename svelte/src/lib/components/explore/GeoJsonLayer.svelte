@@ -15,17 +15,13 @@
 		() => layer.type_slug
 	);
 
-	// A choropleth layer classifies CLIENT-side from its per-feature values (the
-	// `choropleth_attribute` property baked into the GeoJSON). Extract them here and
-	// feed `layerPaint`, which builds the scale (method + class count + palette) the
-	// map paints — the SAME scale the legend derives from these same values.
-	const values = $derived.by<number[]>(() => {
-		const attr = layer.choropleth_attribute;
-		if (!attr || !features.data) return [];
-		return features.data.features
-			.map((f) => f.properties?.[attr])
-			.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
-	});
+	// A choropleth layer classifies CLIENT-side from the layer's global value
+	// distribution summary (`choropleth_stats.percentiles`) carried on the manifest —
+	// transport-agnostic, so geojson + MVT classify identically (the loaded geometry
+	// carries per-feature values only for the `step` paint + tooltip, not the global
+	// set). `layerPaint` builds the scale (method + class count + palette) the map
+	// paints — the SAME scale the legend derives from the same summary.
+	const values = $derived(layer.choropleth_stats?.percentiles ?? []);
 
 	// All paint comes from the shared `layerPaint` builder (the same derivation
 	// drives MvtLayer). Reading the reactive store inside the $derived means a

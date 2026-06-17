@@ -1016,6 +1016,31 @@ export interface components {
              */
             status: "cancellation_requested" | "already_terminal";
         };
+        /**
+         * ChoroplethStats
+         * @description The DATA summary a choropleth layer needs for CLIENT-SIDE classification — the
+         *     global value distribution the frontend can't derive from vector tiles (which are
+         *     viewport subsets). This is the tilestats-in-TileJSON pattern: a compact summary
+         *     rides the manifest (the TileJSON-equivalent), fetched once + cached, so geojson
+         *     and MVT layers classify identically.
+         *
+         *     ``percentiles`` is an evenly-spaced quantile array (0%,1%,…,100% → 101 points): a
+         *     fixed-size sorted resample of the distribution that serves every classification
+         *     method client-side — ``min``/``max`` for equal-interval, interpolation for
+         *     quantile, a faithful input for ckmeans natural breaks — regardless of feature
+         *     count. It is DATA, not a classification DECISION: the frontend still picks the
+         *     method, class count, and ramp and computes the breaks.
+         */
+        ChoroplethStats: {
+            /** Attribute */
+            attribute: string;
+            /** Min */
+            min: number;
+            /** Max */
+            max: number;
+            /** Percentiles */
+            percentiles: number[];
+        };
         /** CurrentRegionResponse */
         CurrentRegionResponse: {
             /** Kind */
@@ -1221,6 +1246,7 @@ export interface components {
             scenario_aware: boolean;
             /** Choropleth Attribute */
             choropleth_attribute?: string | null;
+            choropleth_stats?: components["schemas"]["ChoroplethStats"] | null;
             /** Geojson Url */
             geojson_url?: string | null;
             /** Tile Url Template */
