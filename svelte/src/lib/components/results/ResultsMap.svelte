@@ -59,6 +59,9 @@
 	} = $props();
 
 	const ATTR = '__value';
+	const NO_PAINT_TRANSITION = { duration: 0, delay: 0 };
+	type ValueRange = [number, number] | null;
+
 	let map = $state<MlMap>();
 	let hoveredId = $state<string | number | undefined>(undefined);
 	let hoveredLngLat = $state<LngLatLike | null>(null);
@@ -118,22 +121,18 @@
 	const zoomScaling = $derived(prefsStore.prefs.zoomScaling);
 
 	// PERF + UX: the active range changes on every pointer move, and a data-driven
-	// opacity repaints the whole layer on each change. The map tracks a value-deduped
-	// copy of the range (`mapRange`); the chart keeps reading the live range so it
-	// stays instant. How we apply it depends on the gesture:
-	//   • brush DRAG wants live feedback → rAF-throttle (≤ one repaint/frame);
-	//   • bar HOVER must NOT animate through every bar the cursor sweeps over → we
-	//     DEBOUNCE it so the map only snaps to the value the cursor SETTLES on (the
-	//     last one), skipping all intermediate hovered values;
-	//   • clearing (mouseleave → null) applies promptly via rAF.
-	let mapRange = $state<[number, number] | null>(null);
-	let pendingRange: [number, number] | null = null;
+	// opacity repaints the whole layer on each change. The map keeps a latest-only
+	// copy of the range (`mapRange`) that is flushed once per animation frame; the
+	// chart keeps reading the live range so it stays instant. Cancelling the pending
+	// frame on every newer change means fast hover/brush gestures never paint stale
+	// intermediate bins after the cursor has already moved on.
+	let mapRange = $state<ValueRange>(null);
+	let pendingRange: ValueRange = null;
 	let rafId = 0;
-	let hoverTimer: ReturnType<typeof setTimeout> | null = null;
-	const HOVER_SETTLE_MS = 70;
-	const sameRange = (a: [number, number] | null, b: [number, number] | null) =>
+	const sameRange = (a: ValueRange, b: ValueRange) =>
 		(a === null && b === null) || (!!a && !!b && a[0] === b[0] && a[1] === b[1]);
 	const flushRange = () => {
+		rafId = 0;
 		if (!sameRange(pendingRange, mapRange)) {
 			mapRange = pendingRange ? [pendingRange[0], pendingRange[1]] : null;
 		}
@@ -141,35 +140,20 @@
 
 	$effect(() => {
 		const range = selection.activeRange;
-		const brushing = selection.brushedRange !== null;
 		pendingRange = range;
 		// Any newer change supersedes a pending apply — only the latest wins.
 		if (rafId) cancelAnimationFrame(rafId);
-		if (hoverTimer) clearTimeout(hoverTimer);
-		rafId = 0;
-		hoverTimer = null;
-		if (brushing || range === null) {
-			rafId = requestAnimationFrame(() => {
-				rafId = 0;
-				flushRange();
-			});
-		} else {
-			hoverTimer = setTimeout(() => {
-				hoverTimer = null;
-				flushRange();
-			}, HOVER_SETTLE_MS);
-		}
+		rafId = requestAnimationFrame(flushRange);
 	});
 	$effect(() => () => {
 		if (rafId) cancelAnimationFrame(rafId);
-		if (hoverTimer) clearTimeout(hoverTimer);
 	});
 
 	// fill/circle opacity: dim cells outside the active value range; a hovered
 	// feature is always fully opaque. This expression changes on every chart
 	// hover/brush, so it is pushed imperatively into MapLibre below rather than
 	// flowing through Svelte component props.
-	function rangeOpacityExpr(r: [number, number] | null): ExpressionSpecification {
+	function rangeOpacityExpr(r: ValueRange): ExpressionSpecification {
 		const val: ExpressionSpecification = ['to-number', ['get', ATTR]] as ExpressionSpecification;
 		const inRange: number | ExpressionSpecification = r
 			? ([
@@ -185,6 +169,16 @@
 			1,
 			inRange
 		] as unknown as ExpressionSpecification;
+	}
+
+	function setRangeOpacity(
+		layerId: string,
+		prop: 'circle-opacity' | 'fill-opacity',
+		opacity: ExpressionSpecification
+	): void {
+		if (!map?.getLayer(layerId)) return;
+		map.setPaintProperty(layerId, `${prop}-transition`, NO_PAINT_TRANSITION);
+		map.setPaintProperty(layerId, prop, opacity);
 	}
 
 	const fillBase = $derived(choroplethFillPaint(ATTR, scale, 0.85, zoomScaling));
@@ -217,11 +211,11 @@
 		const prop = grain === 'sample_point' ? 'circle-opacity' : 'fill-opacity';
 		const opacity = rangeOpacityExpr(mapRange);
 		if (map.getLayer(layerId)) {
-			map.setPaintProperty(layerId, prop, opacity);
+			setRangeOpacity(layerId, prop, opacity);
 			return;
 		}
 		const id = requestAnimationFrame(() => {
-			if (map?.getLayer(layerId)) map.setPaintProperty(layerId, prop, opacity);
+			setRangeOpacity(layerId, prop, opacity);
 		});
 		return () => cancelAnimationFrame(id);
 	});

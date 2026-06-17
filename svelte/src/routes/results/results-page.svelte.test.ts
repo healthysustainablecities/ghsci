@@ -265,12 +265,15 @@ test('picking an indicator shows a loading state while values are fetched', asyn
 	await screen.getByTestId('metric-trigger').click();
 	await screen.getByRole('option', { name: /population density/i }).click();
 
-	await expect.element(screen.getByText('Loading indicator values')).toBeInTheDocument();
-	await expect.element(screen.getByText('Joining values to the result layer…')).toBeInTheDocument();
+	await expect
+		.element(screen.getByText('Preparing the map, summary and distribution.'))
+		.toBeInTheDocument();
 
 	resolveValues({ c0: 1000, c1: 3000 });
 	await expect.element(screen.getByRole('link', { name: 'CSV' })).toBeInTheDocument();
-	await expect.element(screen.getByText('Loading indicator values')).not.toBeInTheDocument();
+	await expect
+		.element(screen.getByText('Preparing the map, summary and distribution.'))
+		.not.toBeInTheDocument();
 });
 
 test('a recompute repoints the selected metric at the new result_set (no reload needed)', async () => {
@@ -368,6 +371,19 @@ test('non-selected indicators are not shown until the ⌘K palette is opened', a
 		.element(screen.getByRole('heading', { name: 'Population density' }))
 		.toBeInTheDocument();
 	// …but OTHER indicators aren't rendered until the palette opens (no always-on list).
+	expect(screen.getByText(/distance to fresh food/i).elements()).toHaveLength(0);
+});
+
+test('default metric follows the first visible picker option, not raw API order', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+		indicators: [samplePointItem, densityItem],
+		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
+	});
+	const screen = render(Harness, { client: new QueryClient() });
+
+	await expect
+		.element(screen.getByRole('heading', { name: 'Population density' }))
+		.toBeInTheDocument();
 	expect(screen.getByText(/distance to fresh food/i).elements()).toHaveLength(0);
 });
 
