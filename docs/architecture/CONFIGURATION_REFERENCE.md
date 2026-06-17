@@ -768,7 +768,7 @@ indicators:
       density_buffer_m: 1000.0
       density_formula: "unique_cell_mean"
       intersection_count_tolerance_m: 10.0
-  # disabled: []   # variant selection (e.g. drop a modern slug to keep its __legacy)
+  # disabled: []   # indicator slugs to skip computing (one unified set; no legacy variants)
 
 # poi accepts taxonomy overlays; omitted = packaged defaults.
 # (open space has no config section — fixed legacy definition.)

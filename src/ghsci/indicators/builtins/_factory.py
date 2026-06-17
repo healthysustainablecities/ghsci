@@ -15,9 +15,8 @@ returns the ``indicator(...)`` keyword arguments plus the kernel body for that
 row, and one ``register_from_table`` call. Returning the body *per row* (rather
 than as one table-wide argument) is what lets a producer close over its own state
 — the per-destination ``dest`` or per-producer ``attribute_kind`` — while rows
-with no variation just hand back one shared body object. The ``__legacy`` twins
-stay separate files/tables (distinct formulas) — this dedups the *plumbing*, not
-the formulas.
+with no variation just hand back one shared body object. This dedups the
+*plumbing*; the per-row kernel bodies still carry each indicator's own formula.
 """
 
 from __future__ import annotations

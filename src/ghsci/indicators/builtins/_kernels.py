@@ -24,7 +24,7 @@ from typing import Any
 
 from ghsci.indicators.idl import IndicatorResultRow
 
-# ---- Pattern A-legacy: binary access score (Family 1 __legacy) ------
+# ---- Pattern A: binary access score (Family 1 default) -------------
 
 
 def binary_access_score(
@@ -45,8 +45,8 @@ def binary_access_score(
     Same numeric-corruption guards as ``soft_threshold_score``:
     None / non-finite / negative distance → 0.0.
 
-    8 callers (Family 1 ``__legacy``: every sample-point access
-    score).
+    8 callers (Family 1: every sample-point access score, under the
+    default ``scoring="binary"`` branch).
     """
     if distance_m is None:
         return 0.0
@@ -182,8 +182,8 @@ def sum_components(
     """Per ``feature_id`` present in EVERY input alias, emit
     ``sum(values)`` across aliases.
 
-    Used by Family 3.2 ``sp_daily_living_score__legacy``: the
-    legacy formula sums three binary access scores
+    Used by Family 3.2 ``sp_daily_living_score`` under its default
+    ``formula="sum"``: sums three binary access scores
     (fresh_food_market + convenience + pt_any), range 0–3.
 
     Same alignment rule as ``element_wise_weighted_mean``: features
@@ -269,7 +269,7 @@ def element_wise_weighted_mean(
         )
 
 
-# ---- Pattern D-legacy: within-city z-score sum (Family 3.3 __legacy) -
+# ---- Pattern D: within-city z-score sum (Family 3.3 default) -------
 
 
 def within_city_z_sum(
@@ -308,11 +308,11 @@ def within_city_z_sum(
       emitted (sum of empty = 0.0, matching pandas default).
 
     This is intentionally permissive — legacy pandas was
-    permissive. v2's modern variant
-    (``z_score_sum_against_benchmark``) keeps fail-loud semantics
-    for the modern indicator.
+    permissive. The opt-in benchmark branch
+    (``z_score_sum_against_benchmark``) keeps fail-loud semantics.
 
-    1 caller: Family 3.3 ``sp_walkability_index__legacy``.
+    1 caller: Family 3.3 ``sp_walkability_index`` under its default
+    ``reference="within_city"``.
     """
     if not component_aliases:
         raise ValueError("within_city_z_sum: component_aliases must not be empty")

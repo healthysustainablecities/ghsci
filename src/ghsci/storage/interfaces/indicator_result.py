@@ -221,9 +221,9 @@ class IndicatorResultRepository(Protocol):
         ``include_nulls=False`` (default): rows with
         ``value_numeric IS NULL`` are omitted from the result.
         ``include_nulls=True``: NULL rows included with value ``None`` —
-        Family 1 ``__legacy`` consumers need this to detect an all-null
-        upstream column (e.g. every ``sp_distance_pt_stop_m`` row null in a
-        no-GTFS project) and propagate it as missing data rather than 0.
+        the Family 1 access scores use this so an origin that can't reach its
+        destination arrives as ``None`` and is scored 0 (counted in the grid
+        mean) rather than dropped by the NULL filter.
 
         Mirrors ``ObservationRepository.list_current_values`` —
         cProfile evidence on ``sp_daily_living_score`` (medium scale,
