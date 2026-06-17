@@ -32,7 +32,7 @@
 
 <ConfigSection
 	title="Indicators"
-	description="Tune each indicator's parameters and pick which variants to compute. Indicators run on their modern defaults unless you override them here; expand a row to edit. Values are validated against each indicator's schema when you run indicators."
+	description="Tune each indicator's parameters. Indicators run on their published defaults unless you override them here; expand a row to edit. Values are validated against each indicator's schema when you run indicators."
 >
 	{#if !projectStore.id}
 		<p class="text-muted-foreground text-sm">Save the project first to configure indicators.</p>
