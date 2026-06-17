@@ -5,19 +5,14 @@
 	// a heavier, user-triggered `indicator_only` run launched from this page.
 	//
 	// Presentation: indicators are grouped into family cards (expanded by default),
-	// and modern↔legacy formula pairs are merged into one logical row (see
-	// $lib/components/indicators/logical.ts) — a legacy-v0 variant is flagged with a
-	// small badge but not compared here (parity comparison lives in Results).
+	// one row per catalog indicator (see $lib/components/indicators/logical.ts).
+	// The catalog is a single unified set — one slug per metric.
 	import { goto } from '$app/navigation';
 	import { projectIndicatorsQuery, triggerIndicatorRun } from '$lib/api/indicators';
 	import { RUN_TERMINAL, runFailuresQuery, runProgressQuery } from '$lib/api/layers';
 	import { problemMessage } from '$lib/api/submit';
 	import IndicatorFamilySection from '$lib/components/indicators/IndicatorFamilySection.svelte';
-	import {
-		buildLogicalIndicators,
-		groupByFamily,
-		isComputed
-	} from '$lib/components/indicators/logical';
+	import { groupByFamily, isComputed } from '$lib/components/indicators/logical';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
@@ -141,10 +136,10 @@
 	// the cold-start gap where there's no live data to show yet.
 	const starting = $derived(indicatorComputing && !live);
 
-	const logical = $derived(buildLogicalIndicators(listing.data?.items ?? []));
-	const groups = $derived(groupByFamily(logical));
-	const computedCount = $derived(logical.filter((l) => isComputed(l.primary, live)).length);
-	const total = $derived(logical.length);
+	const indicatorItems = $derived(listing.data?.items ?? []);
+	const groups = $derived(groupByFamily(indicatorItems));
+	const computedCount = $derived(indicatorItems.filter((i) => isComputed(i, live)).length);
+	const total = $derived(indicatorItems.length);
 	const overallPct = $derived(total ? Math.round((computedCount / total) * 100) : 0);
 </script>
 

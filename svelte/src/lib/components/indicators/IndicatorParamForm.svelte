@@ -1,8 +1,7 @@
 <script lang="ts">
-	// One indicator variant's editable config: a Compute (enable/disable) switch +
+	// One indicator's editable config: a Compute (enable/disable) switch +
 	// a schema-driven parameter form bound to `config.indicators` keyed by the
-	// item's slug. Serves both the modern primary and its legacy twin — each is a
-	// distinct slug with its own overrides/disabled entry. Generic over the schema
+	// item's slug (its own overrides/disabled entry). Generic over the schema
 	// (a new indicator gets its form for free); object-valued params punt to YAML.
 	import { projectStore, type IndicatorsCfg } from '$lib/stores/project.svelte';
 	import type { IndicatorListItem } from '$lib/api/indicators';

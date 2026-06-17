@@ -41,9 +41,9 @@ def indicator_params_by_slug(
     override. Each override is validated against that indicator's
     ``parameters`` model (so an unknown param name or bad value fails here, at
     plan time, not mid-dispatch) and merged over the model defaults — the
-    defaults already ARE the modern values, so an absent override → modern
-    behaviour. Slugs without an override get no entry (the worker runs them on
-    spec defaults).
+    defaults reproduce the published methodology, so an absent override →
+    published behaviour. Slugs without an override get no entry (the worker runs
+    them on spec defaults).
     """
     from ghsci.indicators import indicator_registry
 

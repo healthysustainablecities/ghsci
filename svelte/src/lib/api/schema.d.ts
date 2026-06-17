@@ -1114,10 +1114,11 @@ export interface components {
          * @description One catalog indicator + its computed status for this project.
          *
          *     Carries the indicator's ``parameters_schema`` (JSON Schema from its Pydantic
-         *     parameter model) and modern↔``__legacy`` pairing so the web UI can render a
-         *     per-indicator config form and a variant toggle. The current per-project
-         *     override/disabled *values* are NOT here — the UI reads those from its own
-         *     project draft (``config.indicators``).
+         *     parameter model) so the web UI can render a per-indicator config form. The
+         *     catalog is a single unified set — the legacy/modern method choice is a
+         *     *parameter* on each slug, not a separate ``__legacy`` twin. The current
+         *     per-project override/disabled *values* are NOT here — the UI reads those from
+         *     its own project draft (``config.indicators``).
          */
         IndicatorListItem: {
             /** Slug */
@@ -1143,13 +1144,6 @@ export interface components {
             parameters_schema: {
                 [key: string]: unknown;
             };
-            /**
-             * Is Legacy
-             * @default false
-             */
-            is_legacy: boolean;
-            /** Variant Slug */
-            variant_slug?: string | null;
             /** Computed */
             computed: boolean;
             /** Result Set Id */

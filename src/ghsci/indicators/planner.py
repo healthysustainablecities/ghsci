@@ -244,8 +244,7 @@ def resolve_indicator_run_args(
         params_by_role=None,
         network_mode=project_config.street_network.profile,
     )
-    # Variant selection: drop slugs the project turned off (e.g. keep only the
-    # ``__legacy`` binary access score, not the modern soft one).
+    # Drop slugs the project turned off via ``indicators.disabled``.
     slugs = filter_disabled(slugs, project_config)
     # Per-indicator parameter overrides (the indicator analogue of the loaders'
     # ``params_by_role``): each ``indicators.overrides[slug]`` is validated

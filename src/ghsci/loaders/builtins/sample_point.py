@@ -160,9 +160,9 @@ class SamplePointLoaderParams(BaseModel):
 
     Without this clip, suburban sample points get density
     observations alongside urban ones. The within-city z-score
-    standardisation in ``sp_walkability_index__legacy`` then mixes
-    urban and suburban distributions, dragging the urban-area
-    z-scores up by 100+ %.
+    standardisation in ``sp_walkability_index`` (default
+    ``reference="within_city"``) then mixes urban and suburban
+    distributions, dragging the urban-area z-scores up by 100+ %.
 
     Set ``True`` to drop sample points without grid_cell coverage —
     matches legacy v0 behaviour where sample points stayed inside

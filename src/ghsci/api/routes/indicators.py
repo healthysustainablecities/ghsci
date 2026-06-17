@@ -54,9 +54,6 @@ router = APIRouter(prefix="/api/v1/projects", tags=["indicators"])
 
 _log = logging.getLogger(__name__)
 
-_LEGACY_SUFFIX = "__legacy"
-"""Slug suffix marking the legacy GHSCI v0 formula variant of an indicator."""
-
 
 class IndicatorRunResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -74,10 +71,11 @@ class IndicatorListItem(BaseModel):
     """One catalog indicator + its computed status for this project.
 
     Carries the indicator's ``parameters_schema`` (JSON Schema from its Pydantic
-    parameter model) and modern↔``__legacy`` pairing so the web UI can render a
-    per-indicator config form and a variant toggle. The current per-project
-    override/disabled *values* are NOT here — the UI reads those from its own
-    project draft (``config.indicators``)."""
+    parameter model) so the web UI can render a per-indicator config form. The
+    catalog is a single unified set — the legacy/modern method choice is a
+    *parameter* on each slug, not a separate ``__legacy`` twin. The current
+    per-project override/disabled *values* are NOT here — the UI reads those from
+    its own project draft (``config.indicators``)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -93,12 +91,6 @@ class IndicatorListItem(BaseModel):
     """JSON Schema (2020-12) of the indicator's parameter model — empty ``{}``
     for indicators that take no parameters. The UI generates a config form from
     this; an override is validated against it at apply."""
-    is_legacy: bool = False
-    """``True`` for a ``…__legacy`` slug (legacy GHSCI v0 formula variant)."""
-    variant_slug: str | None = None
-    """The counterpart slug: a modern slug's ``…__legacy`` partner, or a
-    ``__legacy`` slug's modern partner, when it exists in the catalog. ``None``
-    if the indicator has no legacy/modern twin. Drives the UI variant toggle."""
     computed: bool
     result_set_id: UUID | None = None
     completed_at: datetime | None = None
@@ -176,13 +168,6 @@ def list_indicators(
     items: list[IndicatorListItem] = []
     for d in defs:
         rs = result_sets.get(d.slug)
-        is_legacy = d.slug.endswith(_LEGACY_SUFFIX)
-        # Pair a modern slug with its ``…__legacy`` twin (and vice versa) when the
-        # counterpart exists — drives the UI's modern/legacy variant toggle.
-        if is_legacy:
-            twin = d.slug[: -len(_LEGACY_SUFFIX)]
-        else:
-            twin = f"{d.slug}{_LEGACY_SUFFIX}"
         items.append(
             IndicatorListItem(
                 slug=d.slug,
@@ -194,8 +179,6 @@ def list_indicators(
                 value_type=d.value_type,
                 unit=d.unit,
                 parameters_schema=d.parameters_json,
-                is_legacy=is_legacy,
-                variant_slug=twin if twin in all_slugs else None,
                 computed=rs is not None,
                 result_set_id=rs.id if rs is not None else None,
                 completed_at=rs.completed_at if rs is not None else None,
