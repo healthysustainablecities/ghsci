@@ -1,35 +1,47 @@
-# Dependabot — grouped, scheduled dependency updates so security patches arrive as a
-# few small, reviewable PRs instead of accumulating into a large alert backlog.
+# Dependabot — quiet, grouped version updates. MAJOR bumps are ignored (they
+# tend to be breaking and noisy); minor/patch are grouped into one PR per
+# ecosystem. Security fixes still surface as alerts regardless of these rules.
 # Docs: https://docs.github.com/code-security/dependabot/dependabot-version-updates
 version: 2
 updates:
-  # Frontend (SvelteKit) — the npm tree that produced the alert backlog.
+  # Frontend (SvelteKit) npm tree — one grouped PR for dev tooling, one for
+  # runtime deps; no major-version churn.
   - package-ecosystem: "npm"
     directory: "/svelte"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 5
     groups:
-      # One PR for dev tooling (vite/vitest/eslint/etc.), one for runtime deps.
       dev-dependencies:
         dependency-type: "development"
-        update-types: ["minor", "patch"]
       production-dependencies:
         dependency-type: "production"
-        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
-  # Backend (Python) — pyproject.toml at the repo root.
+  # Backend (Python) — pyproject.toml at the repo root, one grouped PR.
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 5
     groups:
-      python-minor-patch:
-        update-types: ["minor", "patch"]
+      python:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
-  # Keep GitHub Actions pinned-version refs current and secure.
+  # GitHub Actions — one grouped PR; no major bumps.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
