@@ -103,7 +103,7 @@ npm run build
 ## Implementation posture
 
 1. **Greenfield structure, ported algorithms.** Modules and contracts are written fresh; algorithm content (OSM tag rules, accessibility math, indicator formulas) is ported from the legacy reference and validated against it (see `tests/parity/`).
-2. **No parallel-run / no backward compatibility.** The legacy v0 code has been deleted; there is no fallback path. Where a modern and a legacy formula must coexist, they are different indicator slugs.
+2. **No parallel-run / no backward compatibility.** The legacy v0 code has been deleted; there is no fallback path. The indicator catalog is one unified set — where a metric can be computed the legacy or the modern way, that choice is a per-slug parameter (defaulted to the published methodology), not a separate slug.
 3. **Tests with the code, not after.** Tier 1+2+3 are mandatory in the same PR as features; Tier 4+5 gate releases.
 4. **DuckDB-first, storage-abstracted.** Application code depends on repository interfaces, never on DuckDB SQL directly, keeping PostgreSQL/PostGIS as a forward constraint.
 

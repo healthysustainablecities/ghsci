@@ -8,7 +8,7 @@ The catalog is the v1 reference set carried over from the legacy GHSCI methodolo
 
 ## Catalog at a glance
 
-34 modern indicators across eight rosters (roster 0 accessibility producers + 5 families + 2 grid-cell sub-rosters). The 8 distance producers are the M11 accessibility-as-indicators addition; with the 19 `__legacy` variants the registry totals 53 slugs:
+**52 indicators across nine rosters**, one unified set — there are **no `__legacy` twins**. The legacy↔modern method choice (binary vs soft-threshold access, sum vs weighted-mean daily-living, within-city vs benchmark walkability, ×100 percent vs fraction, two-node vs nearest-node snap, unique-cell-mean vs network-buffer density, 12 m intersection consolidation vs degree-≥3) is a **parameter** on each slug. **Defaults reproduce the published GHSCI 1000-city reporting methodology**, so out-of-the-box numbers match the reference table; the modern alternatives are opt-in parameter values (see the per-slug `parameters=` models). Each headline metric is exposed at all three grains (sample-point / grid / region):
 
 > **Accessibility metrics are indicators, not a loader.** The per-sample-point
 > network distances and neighbourhood densities (the multi-source Dijkstra) are a
@@ -28,16 +28,19 @@ The catalog is the v1 reference set carried over from the legacy GHSCI methodolo
 | 2-gc | Grid-cell composite densities | 2 | `grid_cell` | per-grid-cell mean of the sample-point density counterpart (`computation_kind="composite"`, `grouped_by="grid_cell"`) |
 | 2-gc-d | Grid-cell direct population density | 1 | `grid_cell` | `RasterGridLoader` per-pixel population observations, read directly (`computation_kind="direct"`, pass-through, no aggregation) — `population_per_sqkm`, the population vertical slice ([`19_POPULATION_VERTICAL_SLICE.md`](19_POPULATION_VERTICAL_SLICE.md)) |
 | 3 | Composite sample-point scores | 3 | `sample_point` | other indicators' results (`computation_kind="composite"`) |
-| 4 | Grid-cell aggregations | 5 | `grid_cell` | sample-point indicator results via `grouped_by="grid_cell"` (direct parent relationship) |
-| 5 | City-grain aggregations | 5 | `region` | grid-cell indicator results via `grouped_by="region"` (direct parent — `grid_cell.parent_type_slug='region'`) |
+| 4 | Grid-cell aggregations | 11 | `grid_cell` | sample-point indicator results via `grouped_by="grid_cell"` (direct parent relationship) |
+| 5 | City-grain aggregations | 13 | `region` | grid-cell indicator results via `grouped_by="region"` (direct parent — `grid_cell.parent_type_slug='region'`) |
+| 6 | City covariates | 4 | `region` | region feature + network / sample_point / grid-cell observations (`direct`, kernel-side clip to the unbuffered analysis region) |
 
-All sample-point and grid-cell indicators are reusable across cities; city-grain indicators are population-weighted means.
+Roster 2 is not additive — its two slugs **are** the roster-0 density producers (listed twice for family clarity). Distinct total: sample_point 21 (10 + 8 + 3) + grid_cell 14 (2 + 1 + 11) + region 17 (13 + 4) = **52**.
+
+All sample-point and grid-cell indicators are reusable across cities; city-grain indicators are population-weighted means (covariates are city-level reporting fields).
 
 `grouped_by` resolution for Family 4 + 5 is a **direct** parent-relationship lookup (one closure level), not a transitive closure walk: `sample_point.parent_type_slug='grid_cell'` and `grid_cell.parent_type_slug='region'`. The transitive closure-walk primitive in `10_INDICATOR_EXECUTION.md` §"`grouped_by` resolution" is implemented for spec completeness but no v1 indicator currently uses it.
 
 ## Family 1 — Sample-point access scores (8, `composite`)
 
-Soft-threshold scoring of the upstream **distance producer** result against a fixed distance threshold (default 500m network distance). Score formula: `score = 1 / (1 + exp(slope * (distance_m - threshold_m) / threshold_m))`, slope default = 5 (per `accessibility_distance` and `soft_threshold_slope` parameter defaults from `04_CONFIGURATION_MANAGEMENT.md` Layer A). Each is `computation_kind="composite"` reading its producer via `IndicatorResultInput(projection="values")` (the `__legacy` binary variants use `"values_with_nulls"` for all-null-column detection).
+Accessibility scoring of the upstream **distance producer** result against a fixed distance threshold (default 500 m network distance), via `AccessScoreParams.scoring`. **Default `binary`** (published GHSCI v0): `1` if the nearest destination is within `threshold_m`, else `0`. Opt-in `soft_threshold` (Higgs et al. 2019): `score = 1 / (1 + exp(slope * (distance_m - threshold_m) / threshold_m))`, slope default = 5. Each is `computation_kind="composite"` reading its producer via `IndicatorResultInput(projection="values_with_nulls")` so an origin that exists but can't reach the destination arrives as `None`; both scorers map `None → 0` (the "unify on 0" rule — counted in the grid mean).
 
 | # | Slug | `value_type` | Reads distance producer | Notes |
 |---|---|---|---|---|
@@ -55,7 +58,7 @@ Soft-threshold scoring of the upstream **distance producer** result against a fi
 ```text
 @indicator(
     slug="sp_access_fresh_food_market_score",
-    name="Sample-point access to fresh food market (soft-threshold score)",
+    name="Sample-point access to fresh food market",
     computation_kind="composite",
     result_grain="sample_point",
     value_type="numeric", unit="score_0_1",
@@ -64,10 +67,10 @@ Soft-threshold scoring of the upstream **distance producer** result against a fi
     inputs={
       "distance_m": IndicatorResultInput(
           dependency_indicator_slug="sp_distance_fresh_food_market_m",
-          projection="values",
+          projection="values_with_nulls",
       ),
     },
-    parameters=AccessScoreParams,   # threshold_m, slope (defaults from catalog)
+    parameters=AccessScoreParams,   # scoring (default "binary"), threshold_m, slope
 )
 ```
 
@@ -80,7 +83,7 @@ These ARE the density producer indicators (roster 0): per-sample-point neighbour
 | # | Slug | `value_type` | Computes |
 |---|---|---|---|
 | 2.1 | `sp_local_nh_avg_pop_density` | `numeric` (people/km²) | population (from `population_total` on `grid_cell`, split over the cell's network nodes) summed over the buffer-reachable set / disc area |
-| 2.2 | `sp_local_nh_avg_intersection_density` | `numeric` (intersections/km²) | degree-≥3 nodes in the buffer-reachable set / disc area (or `consolidate_intersections` clusters under the legacy `intersection_count_tolerance_m`) |
+| 2.2 | `sp_local_nh_avg_intersection_density` | `numeric` (intersections/km²) | intersections in the buffer-reachable set / disc area. Default: `consolidate_intersections` clusters at the published 12 m `intersection_count_tolerance_m`; degree-≥3 nodes is opt-in (`intersection_count_tolerance_m=None`). Density formula default `unique_cell_mean`; sample-point snap default `two_node_interpolation` |
 
 Both have `computation_kind="direct"`, `aggregation_method="mean"`. Inputs: `FeatureInput("network"/"sample_point"/"grid_cell")` + `ObservationInput("population_total","grid_cell")`. The buffer radius + formula + intersection tolerance are per-project `DensityProducerParams` mapped from `project_config.accessibility` via the indicator-parameter channel (see `10_INDICATOR_EXECUTION.md`).
 
@@ -128,9 +131,9 @@ modern grid-cell indicator with `computation_kind="direct"`.
 
 | # | Slug | Inputs (other indicator slugs) | Formula |
 |---|---|---|---|
-| 3.1 | `sp_access_pt_any_score` | `sp_access_pt_osm_any_score`, `sp_access_pt_gtfs_any_score` | element-wise `max` (whichever PT source scores higher per sample point) |
-| 3.2 | `sp_daily_living_score` | `sp_access_fresh_food_market_score`, `sp_access_convenience_score`, `sp_access_pt_any_score`, `sp_access_public_open_space_any_score` | weighted mean (defaults: equal weights = 0.25; configurable per project via `overrides`) |
-| 3.3 | `sp_walkability_index` | `sp_local_nh_avg_pop_density`, `sp_local_nh_avg_intersection_density`, `sp_daily_living_score` | sum of z-scores (each input z-scored against the bundled 25-city reference benchmark; mean/sd shipped as Layer A reference data — see [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md), "App catalog") |
+| 3.1 | `sp_access_pt_any_score` | `sp_access_pt_osm_any_score`, `sp_access_pt_gtfs_any_score` (optional) | element-wise skipna `max` (whichever PT source scores higher; falls back to OSM-only when GTFS is absent) |
+| 3.2 | `sp_daily_living_score` | `sp_access_fresh_food_market_score`, `sp_access_convenience_score`, `sp_access_pt_any_score` (+ `sp_access_public_open_space_any_score` only under `weighted_mean`) | `DailyLivingParams.formula`: **default `sum`** of the three binary components (range 0–3, published); opt-in `weighted_mean` of four components (equal 0.25 weights, configurable) |
+| 3.3 | `sp_walkability_index` | `sp_local_nh_avg_pop_density`, `sp_local_nh_avg_intersection_density`, `sp_daily_living_score` (+ benchmark obs only under `benchmark`) | sum of z-scores. `WalkabilityParams.reference`: **default `within_city`** (z vs this city's own mean/sd, published); opt-in `benchmark` (z vs the bundled 25-city Liu et al. reference, Layer A) |
 
 **Decorator skeleton (3.3 — most complex):**
 
@@ -152,29 +155,35 @@ modern grid-cell indicator with `computation_kind="direct"`.
       "benchmark":           ObservationInput(
           attribute_key="walkability_z_reference",
           feature_type_slug="benchmark",       # synthetic feature_type
-          cardinality="one"),
+          required=False),                     # read only when reference="benchmark"
     },
-    parameters=ZScoreSumParams,   # carries the bundled benchmark dataset id
+    parameters=WalkabilityParams,   # reference (default "within_city")
 )
 ```
 
-The `benchmark` feature_type is a synthetic single-feature row created at app init from the bundled `data_source` row with `integration_role='reference_benchmark'`. Z-score reference values (mean, sd per component) are observations on that benchmark feature.
+Under the default `reference="within_city"` the kernel needs no benchmark — it z-scores against this city's own sample-point mean/sd. The optional `benchmark` input (`required=False`) is read only under `reference="benchmark"`: the `benchmark` feature_type is a synthetic single-feature row created at app init from the bundled `data_source` row with `integration_role='reference_benchmark'`, carrying mean/sd per component as observations.
 
-## Family 4 — Grid-cell aggregations (5)
+## Family 4 — Grid-cell aggregations (11)
 
-`grouped_by="grid_cell"` on a sample-point indicator-result input. The worker resolves containment relationships (sample_point → grid_cell, `relationship_kind="spatial_containment"`) and hands the kernel `dict[grid_cell_id, list[ResultRow]]`.
+`grouped_by="grid_cell"` on a sample-point indicator-result input. The worker resolves containment relationships (sample_point → grid_cell, `relationship_kind="spatial_containment"`) and hands the kernel `dict[grid_cell_id, list[ResultRow]]`. The `pct_access_*` aggregations carry `AggregationOutputParams.output`: **default `percent`** (grouped mean ×100, `unit="percent_0_100"`, `valid_max=100`, published); opt-in `fraction` ([0, 1]).
 
 | # | Slug | Aggregates (sample-point indicator) | Aggregation |
 |---|---|---|---|
-| 4.1 | `pct_access_500m_fresh_food_market_score` | `sp_access_fresh_food_market_score` | mean ⇒ % accessible (the score is already 0–1) |
-| 4.2 | `pct_access_500m_convenience_score` | `sp_access_convenience_score` | mean |
-| 4.3 | `pct_access_500m_pt_any_score` | `sp_access_pt_any_score` | mean |
-| 4.4 | `pct_access_500m_public_open_space_any_score` | `sp_access_public_open_space_any_score` | mean |
-| 4.5 | `local_walkability` | `sp_walkability_index` | mean |
+| 4.1 | `pct_access_500m_fresh_food_market_score` | `sp_access_fresh_food_market_score` | mean ×100 ⇒ % accessible |
+| 4.2 | `pct_access_500m_convenience_score` | `sp_access_convenience_score` | mean ×100 |
+| 4.3 | `pct_access_500m_pt_any_score` | `sp_access_pt_any_score` | mean ×100 |
+| 4.4 | `pct_access_500m_pt_osm_any_score` | `sp_access_pt_osm_any_score` | mean ×100 |
+| 4.5 | `pct_access_500m_pt_gtfs_any_score` | `sp_access_pt_gtfs_any_score` | mean ×100 |
+| 4.6 | `pct_access_500m_pt_gtfs_freq_30_score` | `sp_access_pt_gtfs_freq_30_score` | mean ×100 |
+| 4.7 | `pct_access_500m_pt_gtfs_freq_20_score` | `sp_access_pt_gtfs_freq_20_score` | mean ×100 |
+| 4.8 | `pct_access_500m_public_open_space_any_score` | `sp_access_public_open_space_any_score` | mean ×100 |
+| 4.9 | `pct_access_500m_public_open_space_large_score` | `sp_access_public_open_space_large_score` | mean ×100 |
+| 4.10 | `local_daily_living` | `sp_daily_living_score` | mean (index, 0–3; not scaled) |
+| 4.11 | `local_walkability` | `sp_walkability_index` | mean (unbounded index; not scaled) |
 
-Family 4 ships exactly 5 grouped-mean indicators. The two grid-cell direct densities (`local_nh_population_density`, `local_nh_intersection_density`) are now their own roster (Family 2-gc above); they are NOT counted in Family 4 because Family 4 is `grouped_by` aggregations of sample-point indicator results.
+The two grid-cell direct densities (`local_nh_population_density`, `local_nh_intersection_density`) are their own roster (Family 2-gc above); they are NOT counted in Family 4 because Family 4 is `grouped_by` aggregations of sample-point indicator results.
 
-## Family 5 — City-grain aggregations (5)
+## Family 5 — City-grain aggregations (13)
 
 `grouped_by="region"` on a grid-cell indicator-result input. Because `grid_cell.parent_type_slug='region'`, this is a **direct** parent relationship lookup (depth=1) — the worker reads current relationships from `curated.feature_relationship` for kind=`spatial_containment`, child_type_slug=`grid_cell`, and groups by `parent_feature_id`. No closure walk is required.
 
@@ -183,10 +192,20 @@ All five are **population-weighted means** — the kernel weights each grid cell
 | # | Slug | Aggregates | Weight |
 |---|---|---|---|
 | 5.1 | `pop_pct_access_500m_fresh_food_market_score` | `pct_access_500m_fresh_food_market_score` (grid_cell) | `population_total` per grid_cell |
-| 5.2 | `pop_pct_access_500m_pt_any_score` | `pct_access_500m_pt_any_score` (grid_cell) | same |
-| 5.3 | `pop_nh_pop_density` | `local_nh_population_density` (grid_cell) | same |
-| 5.4 | `pop_nh_intersection_density` | `local_nh_intersection_density` (grid_cell) | same |
-| 5.5 | `pop_walkability` | `local_walkability` (grid_cell) | same |
+| 5.2 | `pop_pct_access_500m_convenience_score` | `pct_access_500m_convenience_score` | same |
+| 5.3 | `pop_pct_access_500m_pt_any_score` | `pct_access_500m_pt_any_score` | same |
+| 5.4 | `pop_pct_access_500m_pt_osm_any_score` | `pct_access_500m_pt_osm_any_score` | same |
+| 5.5 | `pop_pct_access_500m_pt_gtfs_any_score` | `pct_access_500m_pt_gtfs_any_score` | same |
+| 5.6 | `pop_pct_access_500m_pt_gtfs_freq_30_score` | `pct_access_500m_pt_gtfs_freq_30_score` | same |
+| 5.7 | `pop_pct_access_500m_pt_gtfs_freq_20_score` | `pct_access_500m_pt_gtfs_freq_20_score` | same |
+| 5.8 | `pop_pct_access_500m_public_open_space_any_score` | `pct_access_500m_public_open_space_any_score` | same |
+| 5.9 | `pop_pct_access_500m_public_open_space_large_score` | `pct_access_500m_public_open_space_large_score` | same |
+| 5.10 | `pop_daily_living` | `local_daily_living` | same |
+| 5.11 | `pop_nh_pop_density` | `local_nh_population_density` | same |
+| 5.12 | `pop_nh_intersection_density` | `local_nh_intersection_density` | same |
+| 5.13 | `pop_walkability` | `local_walkability` | same |
+
+The `pop_pct_access_*` aggregations are population-weighted means of the already-percent Family-4 grid values (no re-scaling), so they inherit `unit="percent_0_100"`, [0, 100].
 
 **Decorator skeleton (5.5):**
 
@@ -214,6 +233,19 @@ All five are **population-weighted means** — the kernel weights each grid cell
 
 The two grouped inputs share the same grouping key, so the kernel receives aligned `dict[region_id, list[(value, weight)]]` and computes a population-weighted mean per region.
 
+## Family 6 — City covariates (4, `direct`, `region` grain)
+
+Region-level reporting fields that accompany the headline metrics in the published GHSCI outputs (`indicators/builtins/covariates.py`). Each is `computation_kind="direct"` at `result_grain="region"` and **clips to the unbuffered analysis region** (legacy `urban_study_region`): the underlying features are computed over the buffered acquisition extent for edge fairness, so a flat all-features count would wrongly include buffer-only ones.
+
+| # | Slug | Inputs | Computation |
+|---|---|---|---|
+| 6.1 | `pop_per_sqkm` | `FeatureInput("region")` + `ObservationInput("population_total", grid_cell, grouped_by="region")` | Σ grid-cell population (grouped via the unbuffered grid_cell→region edge — inherits the grid clip) / region geodesic area |
+| 6.2 | `intersection_count` | `FeatureInput("region")` + `FeatureInput("network")` | intersections inside the region. `IntersectionCountParams.intersection_count_tolerance_m` default 12 m (consolidate clusters); reproject region → network CRS and count nodes inside |
+| 6.3 | `intersections_per_sqkm` | `FeatureInput("region")` + `FeatureInput("network")` | `intersection_count` / region geodesic area |
+| 6.4 | `urban_sample_point_count` | `FeatureInput("region")` + `FeatureInput("sample_point")` + `FeatureInput("network")` | count of sample-point origins inside the region (sample points are in the network metric CRS; reproject the region to match) |
+
+`FeatureInput` grouping is unsupported (`idl.py`), so 6.2–6.4 clip with a kernel-side geometric containment test rather than `grouped_by`; the intersection flag computation is the shared `accessibility._compute_intersection_flags` reused by the density producers.
+
 ## Indicator-to-producer / loader chain summary
 
 The accessibility Dijkstra is no longer a loader — it is the roster-0 producer
@@ -231,6 +263,8 @@ Family 2 → IS roster 0 (the sp_local_nh_avg_* producers)
 Family 3 → Family 1 + Family 2 results (no new producers)
 Family 4 → Family 1 + Family 2 results grouped to grid_cell
 Family 5 → Family 4 results grouped to region + RasterGridLoader population
+Family 6 → region + network/sample_point features + population_total (direct,
+              region-clipped covariates; no new producers)
 ```
 
 The DAG planner ([`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md), "Planner contract") resolves this automatically: the producers' `FeatureInput`/`ObservationInput` leaves are satisfied by the ingest chain's `produces_*`, and the `IndicatorResultInput` edges topologically order producers before their consumers.

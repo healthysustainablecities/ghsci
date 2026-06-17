@@ -235,7 +235,7 @@
       "description": "Per-indicator method/parameter configuration.",
       "properties": {
         "disabled": {
-          "description": "Indicator slugs to NOT compute (variant selection). Use to choose between\na modern indicator and its ``__legacy`` counterpart \u2014 e.g. disable\n``sp_access_fresh_food_market_score`` to keep only the binary\n``sp_access_fresh_food_market_score__legacy``. A disabled slug (and anything\nthat depends only on it) is dropped from the schedulable set.",
+          "description": "Indicator slugs to NOT compute. A disabled slug (and anything that depends\nonly on it) is dropped from the schedulable set. (Not a variant selector \u2014\nthe catalog is one unified set with no ``__legacy`` twins.)",
           "items": {
             "type": "string"
           },
@@ -247,7 +247,7 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "description": "Per-indicator parameter overrides, keyed by indicator slug:\n``{slug: {param: value}}``. Each value overrides that indicator's parameter\ndefaults; unspecified params keep their (modern) defaults. Validated against\nthe indicator's parameter schema at apply (an unknown slug, unknown param, or\nbad value fails there). Example \u2014 match legacy for a distance producer:\n``{\"sp_distance_fresh_food_market_m\": {\"accessibility_distance_m\": 500,\n\"sample_point_snap\": \"two_node_interpolation\"}}``. See the indicator catalog\n(``GET /catalog/indicators``) for each slug's schema + options.",
+          "description": "Per-indicator parameter overrides, keyed by indicator slug:\n``{slug: {param: value}}``. Each value overrides that indicator's parameter\ndefaults; unspecified params keep their (published) defaults. Validated\nagainst the indicator's parameter schema at apply (an unknown slug, unknown\nparam, or bad value fails there). Example \u2014 opt into the modern soft-threshold\nscore and nearest-node snap: ``{\"sp_access_fresh_food_market_score\":\n{\"scoring\": \"soft_threshold\"}, \"sp_distance_fresh_food_market_m\":\n{\"sample_point_snap\": \"nearest_node\"}}``. See the indicator catalog\n(``GET /catalog/indicators``) for each slug's schema + options.",
           "title": "Overrides",
           "type": "object"
         }

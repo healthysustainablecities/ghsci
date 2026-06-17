@@ -28,10 +28,14 @@ because:
   outputs. Reproduction matters for backwards-comparison and for
   re-running historical analyses.
 
-The architecture's "duplicate where there's actual divergence" rule
-maps each Pydantic knob 1:1 to a formula choice. Indicator slugs
-encode the formula via the `__legacy` suffix; loader knobs select
-which upstream the indicator binds to.
+Each Pydantic knob maps 1:1 to a loader-side formula choice. This is
+the **loader** half of the picture; the **indicator** method (binary vs
+soft-threshold access, etc.) is an orthogonal per-slug parameter — the
+catalog is one unified set with no `__legacy` twins (see
+[`11_INDICATOR_CATALOG.md`](11_INDICATOR_CATALOG.md)), defaulted to the
+published methodology. To reproduce v0 end-to-end you pair the legacy
+loader recipes below with the slugs' (already published-default)
+indicator params.
 
 ---
 
@@ -279,76 +283,32 @@ the per-loader specs under [`specs/loaders/`](specs/loaders/).
 
 ---
 
-## Slug → loader-config mapping
+## Loader recipe ↔ indicator parameter
 
-Each `__legacy` indicator slug expects its upstream loader to be
-configured with the legacy recipe. Each modern slug expects modern.
+The loader recipe (this doc) and the indicator method are **orthogonal**
+choices, and both default to the published methodology:
 
-### Family 1 — per-sample-point access scores (8 slugs)
+- **Loader side** — the knobs below (e.g. `pixel_inclusion`, network
+  simplify, `intersection_tolerance`) select the v0-reproduction vs
+  modern ingest. Set per loader in `ProjectConfig`.
+- **Indicator side** — each slug's method is a parameter in
+  `indicators.overrides[slug]`, defaulted to the published value
+  (`scoring="binary"`, `formula="sum"`, `reference="within_city"`,
+  `output="percent"`, `sample_point_snap="two_node_interpolation"`,
+  `density_formula="unique_cell_mean"`, `intersection_count_tolerance_m=12`).
+  There is **one slug per metric** — no `__legacy` twins (see
+  [`11_INDICATOR_CATALOG.md`](11_INDICATOR_CATALOG.md)).
 
-| Indicator slug | Loader recipe expected |
-|---|---|
-| `sp_access_*__legacy` (8 destinations) | Network: legacy recipe |
-| `sp_access_*` (modern) | Network: modern recipe |
+So **out of the box the slugs already reproduce the published indicator
+methodology**; you only adjust the loader recipes here when you also want
+v0-identical *ingest* (e.g. RasterGrid `pixel_inclusion="centroid"`,
+`round_value=True`, `min_value_threshold=1.0`; Network legacy recipe).
+Opting *into* the modern indicator methods is a per-slug override (e.g.
+`{"sp_access_fresh_food_market_score": {"scoring": "soft_threshold"}}`).
 
-### Family 2 — neighbourhood density (3 slugs, all singular — no `__legacy` variants)
-
-| Slug | Notes |
-|---|---|
-| `sp_local_nh_avg_pop_density` | Singular: modern formula = legacy formula |
-| `sp_local_nh_avg_intersection_density` | Singular |
-| `population_per_sqkm` | Singular |
-
-### Family 3 — composites (3 pairs)
-
-| Indicator slug | Loader recipe expected |
-|---|---|
-| `sp_daily_living_score__legacy` | Family 1 legacy upstreams |
-| `sp_walkability_index__legacy` | Family 1 legacy + Family 2 (singular) |
-| `sp_access_pt_any_score__legacy` | OSM-PT + GTFS-PT legacy upstreams |
-
-### Family 4 — grid-cell aggregations (5 slugs)
-
-| Indicator slug | Population loader recipe |
-|---|---|
-| `pct_access_500m_*__legacy` (4) | Family 1 legacy SP scores |
-| `local_walkability__legacy` | Family 3 legacy SP walkability |
-
-### Family 5 — city-level pop-weighted means (3 slugs)
-
-| Indicator slug | Population loader recipe |
-|---|---|
-| `pop_pct_access_500m_*__legacy` (2) | RasterGridLoader (`pixel_inclusion="centroid"`, `round_value=True`, `min_value_threshold=1.0`) + Family 4 legacy grids |
-| `pop_walkability__legacy` | RasterGridLoader (centroid recipe) + local_walkability__legacy |
-
----
-
-## Two-source pattern (legacy + modern coexisting)
-
-A `ProjectConfig` can declare two parallel raster-grid sources in
-the same project, one per indicator family. Both run on the same
-raster; only the loader knobs differ:
-
-```toml
-[loaders.population_legacy]
-loader = "RasterGridLoader"
-pixel_inclusion = "centroid"
-round_value = true
-min_value_threshold = 1.0
-# bound by indicators with __legacy slugs
-
-[loaders.population_modern]
-loader = "RasterGridLoader"
-pixel_inclusion = "intersect"
-# (raw float per-pixel values; no threshold)
-# bound by indicators with modern slugs
-```
-
-Each indicator binds to whichever source matches its expectations.
-
-The same pattern applies to RegionLoader (bbox vs file region),
-RasterGridLoader (legacy metric-regular vs modern raster-pixels grid
-methods), and NetworkLoader (with vs without simplify).
+The same loader-recipe choice applies to RegionLoader (bbox vs file
+region), RasterGridLoader (metric-regular vs raster-pixels grid), and
+NetworkLoader (with vs without simplify).
 
 ---
 
@@ -356,7 +316,7 @@ methods), and NetworkLoader (with vs without simplify).
 
 | Layer | Coverage | Result |
 |---|---|---|
-| Indicator formulas | 19/19 `__legacy` slugs validated against legacy reference | 100% pass — kernels are 1:1 with legacy v0 |
+| Indicator formulas | published-default kernel branches (binary access, sum daily-living, within-city z-sum, grouped/pop-weighted means) validated against the legacy reference | 100% pass — kernels are 1:1 with legacy v0 |
 | Population (centroid_sample) | Algorithm-level | 96.3% cells exact; total -0.23% |
 | Population (exactextract) | Algorithm-level | -6.4% (intentional divergence; modern method) |
 | Population end-to-end | Full chain | +16% — RegionLoader bbox-only limit (xfail) |
