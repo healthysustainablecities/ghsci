@@ -140,7 +140,7 @@
 	// Headline count via the shared definition — so this bar, the inline pill, and
 	// the global badge all compute "computed/total" identically.
 	const progressCount = $derived(
-		runProgressCount({ kind: 'indicator_only', items: indicatorItems, live })
+		runProgressCount({ kind: 'indicator_only', items: indicatorItems, live, running })
 	);
 	const computedCount = $derived(progressCount.count);
 	const total = $derived(progressCount.total);

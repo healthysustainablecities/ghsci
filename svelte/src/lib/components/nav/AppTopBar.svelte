@@ -82,7 +82,8 @@
 			kind: activeRun.kind,
 			items: indicators.data?.items ?? [],
 			live: liveFromSteps(runProgress.data?.steps),
-			taskCounts: runProgress.data?.task_counts
+			taskCounts: runProgress.data?.task_counts,
+			running: activeRun.running
 		})
 	);
 </script>

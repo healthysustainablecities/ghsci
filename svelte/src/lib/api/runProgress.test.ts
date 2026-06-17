@@ -36,6 +36,21 @@ test('indicator run: live succeeded overlays the (stale) persisted flag', () => 
 	});
 });
 
+test('starting window: running compute with no live yet → 0 (not the stale catalog)', () => {
+	// Recompute just clicked: the catalog still shows the PREVIOUS run's computed
+	// flags. Without `running`, that would flash e.g. 3/3 then drop to 0/3.
+	const items = [item('a', true), item('b', true), item('c', true)];
+	expect(runProgressCount({ kind: 'indicator_only', items, live: null, running: true })).toEqual({
+		count: 0,
+		total: 3
+	});
+	// Idle (not running) still shows the persisted computed count.
+	expect(runProgressCount({ kind: 'indicator_only', items, live: null })).toEqual({
+		count: 3,
+		total: 3
+	});
+});
+
 test('apply run: count = terminal task steps, total = task total (items ignored)', () => {
 	expect(runProgressCount({ kind: 'apply', taskCounts: counts(3, 1, 7) })).toEqual({
 		count: 4,
