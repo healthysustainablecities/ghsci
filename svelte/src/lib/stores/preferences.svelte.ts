@@ -25,6 +25,7 @@ const PREFS_KEY = 'ghsci_map_prefs';
 interface LegacyPrefs {
 	zoomScaling?: boolean;
 	palette?: string;
+	classification?: MapPrefs['classification'];
 	layerColors?: Record<string, string>;
 	layers?: Record<string, LayerStyleOverride>;
 }
@@ -43,6 +44,7 @@ function migrate(parsed: LegacyPrefs): MapPrefs {
 	return {
 		zoomScaling: parsed.zoomScaling ?? DEFAULT_PREFS.zoomScaling,
 		palette: parsed.palette ?? DEFAULT_PREFS.palette,
+		classification: parsed.classification ?? DEFAULT_PREFS.classification,
 		layers
 	};
 }

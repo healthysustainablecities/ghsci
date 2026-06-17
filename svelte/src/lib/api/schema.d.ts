@@ -1016,26 +1016,6 @@ export interface components {
              */
             status: "cancellation_requested" | "already_terminal";
         };
-        /**
-         * ChoroplethMeta
-         * @description Graduated-colour scale for a choropleth layer, computed server-side once so
-         *     every tile + the legend share the SAME class breaks (per-tile MVT can't derive
-         *     global quantiles). The frontend maps ``breaks`` → ramp colours.
-         *
-         *     ``breaks`` are the interior quantile boundaries (``len == classes - 1``,
-         *     strictly increasing); ``min``/``max`` bound the legend. Colours are a frontend
-         *     concern (the ramp lives there), so they're intentionally not carried here.
-         */
-        ChoroplethMeta: {
-            /** Attribute */
-            attribute: string;
-            /** Breaks */
-            breaks: number[];
-            /** Min */
-            min: number;
-            /** Max */
-            max: number;
-        };
         /** CurrentRegionResponse */
         CurrentRegionResponse: {
             /** Kind */
@@ -1239,7 +1219,8 @@ export interface components {
             default_visible: boolean;
             /** Scenario Aware */
             scenario_aware: boolean;
-            choropleth?: components["schemas"]["ChoroplethMeta"] | null;
+            /** Choropleth Attribute */
+            choropleth_attribute?: string | null;
             /** Geojson Url */
             geojson_url?: string | null;
             /** Tile Url Template */

@@ -44,7 +44,8 @@ function manifest(partial: Partial<Manifest>): Manifest {
 	};
 }
 
-// A grid_cell layer with server choropleth metadata (population_total).
+// A grid_cell choropleth layer (classification is client-side; the manifest just
+// flags the attribute).
 const gridLayer = {
 	type_slug: 'grid_cell',
 	name: 'Grid cells',
@@ -57,7 +58,7 @@ const gridLayer = {
 	cluster: false,
 	default_visible: true,
 	scenario_aware: false,
-	choropleth: { attribute: 'population_total', breaks: [150, 250], min: 100, max: 300 },
+	choropleth_attribute: 'population_total',
 	geojson_url: '/x',
 	tile_url_template: null
 };

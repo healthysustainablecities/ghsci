@@ -47,6 +47,22 @@ def _last_run_payload(row: Any) -> LastRun:
     return LastRun(run_id=str(row.id), status=row.status, error=row.error)
 
 
+def _cache_shape_ok(cached: dict[str, Any]) -> bool:
+    """Self-healing cache guard: a materialized manifest blob is only served if it
+    still validates against the CURRENT ``LayersManifestResponse`` schema. When the
+    manifest shape changes (e.g. a layer entry's choropleth fields), older blobs
+    carry now-forbidden/missing keys → ``ValidationError`` → treated as a miss so
+    the read path rebuilds in the new shape. Robust against ANY future schema drift
+    without a version bump or a one-off cache-clearing migration. (The run-state
+    fields are overwritten per-response, so validating the stored blob as-is is
+    sufficient — it was stored as a full, valid response.)"""
+    try:
+        LayersManifestResponse.model_validate(cached)
+        return True
+    except ValidationError:
+        return False
+
+
 def _snapshot_hash(backend: Any, snapshot_id: Any) -> str:
     return str(backend.project_config.get_snapshot(snapshot_id).config_hash)
 
@@ -164,7 +180,11 @@ def get_layers_manifest(
     # fresh and overwrite whatever was stored at build time.
     if scenario_id is None and version is not None:
         cached = backend.project_layers_manifest.get(pid)
-        if cached is not None and cached.get("version") == version:
+        if (
+            cached is not None
+            and cached.get("version") == version
+            and _cache_shape_ok(cached)
+        ):
             payload = {
                 **cached,
                 "data_state": data_state,

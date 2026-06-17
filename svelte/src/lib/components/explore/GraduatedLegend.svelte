@@ -4,7 +4,7 @@
 	// or the Results explorer's client-computed scale) can render the same swatches.
 	// It renders the SAME `ChoroplethScale` the map paints, so the legend always
 	// matches the drawn colours.
-	import type { ChoroplethScale } from './paint';
+	import type { ChoroplethScale } from '$lib/choropleth';
 
 	let { scale, label = '' }: { scale: ChoroplethScale; label?: string } = $props();
 
