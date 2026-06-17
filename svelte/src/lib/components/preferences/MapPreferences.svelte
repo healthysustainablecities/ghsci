@@ -11,6 +11,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { ColorInput } from '$lib/components/ui/color-input';
 	import PaletteSelect from '$lib/components/preferences/PaletteSelect.svelte';
+	import ClassificationSelect from '$lib/components/preferences/ClassificationSelect.svelte';
 
 	const prefs = $derived(prefsStore.prefs);
 
@@ -46,6 +47,18 @@
 			</p>
 		</div>
 		<PaletteSelect />
+	</div>
+
+	<!-- Choropleth classification (method + class count) -->
+	<div class="space-y-2">
+		<div class="space-y-0.5">
+			<span class="text-sm font-medium">Classification</span>
+			<p class="text-muted-foreground text-xs">
+				How value maps are split into colour classes, and how many. Computed in the browser, so
+				changes apply instantly to Explore and Results.
+			</p>
+		</div>
+		<ClassificationSelect />
 	</div>
 
 	<!-- One section per layer -->
