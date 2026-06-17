@@ -24,6 +24,7 @@
 		RUN_TERMINAL,
 		type LayerManifestEntry
 	} from '$lib/api/layers';
+	import { runProgressCount } from '$lib/api/runProgress';
 	import { stepDescription } from '$lib/components/explore/pipelineSteps';
 	import LayerMap from '$lib/components/explore/LayerMap.svelte';
 	import LayerPanel from '$lib/components/explore/LayerPanel.svelte';
@@ -78,12 +79,12 @@
 	const currentStep = $derived(progress.data?.currentStep ?? null);
 	// Ordered per-step checklist (region → … → accessibility) for the build view.
 	const steps = $derived(progress.data?.steps ?? []);
-	const doneCount = $derived(
-		counts ? counts.succeeded + counts.failed + counts.skipped + counts.cancelled : 0
-	);
+	// Build progress via the shared definition (apply → terminal task steps).
+	const applyProgress = $derived(runProgressCount({ kind: 'apply', taskCounts: counts }));
+	const doneCount = $derived(applyProgress.count);
 	// Total to show: prefer the run's planned task count; fall back to the steps
 	// we can see (the task list lands a beat after the run row).
-	const totalSteps = $derived(counts?.total ?? steps.length);
+	const totalSteps = $derived(counts ? applyProgress.total : steps.length);
 
 	// On a failed build, fetch the failing steps so the UI can name which step
 	// failed and why (only the last run, only in the failed state — not polled).

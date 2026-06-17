@@ -13,7 +13,7 @@
 	import { problemMessage } from '$lib/api/submit';
 	import IndicatorFamilySection from '$lib/components/indicators/IndicatorFamilySection.svelte';
 	import { groupByFamily } from '$lib/components/indicators/logical';
-	import { runProgressCount } from '$lib/api/runProgress';
+	import { runProgressCount, liveFromSteps } from '$lib/api/runProgress';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
@@ -124,13 +124,11 @@
 
 	// --- presentation: merge pairs → logical indicators → family groups ----
 
-	// Live per-slug task status from the in-flight run (slug → status). Lets the
-	// counts/rows advance as indicators finish, since the listing endpoint 409s
-	// while the run holds the project DB and can only be refetched once terminal.
-	const liveSteps = $derived(progress.data?.steps ?? []);
-	const live = $derived(
-		running && liveSteps.length ? new Map(liveSteps.map((s) => [s.key, s.status])) : null
-	);
+	// Per-slug task status overlay for the transient running/pending row states.
+	// `computed` itself comes from the live-polled catalog (projectIndicatorsQuery
+	// refetches via MVCC during a run), so this only drives in-flight states; null
+	// when idle so finished rows read their persisted computed status.
+	const live = $derived(running ? liveFromSteps(progress.data?.steps) : null);
 	// From the instant Compute is clicked until the first task status arrives, show a
 	// "Starting…" state. `indicatorComputing` is set synchronously by compute() and is
 	// read in THIS component, so this flips the render immediately on click — covering

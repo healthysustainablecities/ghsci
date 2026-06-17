@@ -95,7 +95,7 @@ export class ActiveRun {
 	}
 
 	/** Begin tracking `runId` via SSE. `seed` (the RunResponse that discovered it)
-	 *  primes status/counts before the first SSE snapshot arrives. */
+	 *  primes `status` before the first SSE snapshot arrives. */
 	track(runId: string, kind: string, projectId?: string | null, seed?: RunResponse): void {
 		if (!browser) return;
 		if (this.runId === runId && this.#es) return; // already tracking this run
