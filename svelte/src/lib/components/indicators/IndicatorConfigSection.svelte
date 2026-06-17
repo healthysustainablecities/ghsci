@@ -22,7 +22,7 @@
 	);
 	const customised = $derived(
 		group.rows.filter((r) => {
-			const s = r.primary.slug;
+			const s = r.slug;
 			return cfg.disabled.includes(s) || Object.keys(cfg.overrides[s] ?? {}).length > 0;
 		}).length
 	);
@@ -39,7 +39,7 @@
 	{/snippet}
 
 	<div class="divide-y">
-		{#each group.rows as row (row.key)}
+		{#each group.rows as row (row.slug)}
 			<IndicatorConfigRow {row} />
 		{/each}
 	</div>

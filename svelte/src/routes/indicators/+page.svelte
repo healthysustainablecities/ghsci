@@ -12,11 +12,7 @@
 	import { RUN_TERMINAL, runFailuresQuery, runProgressQuery } from '$lib/api/layers';
 	import { problemMessage } from '$lib/api/submit';
 	import IndicatorFamilySection from '$lib/components/indicators/IndicatorFamilySection.svelte';
-	import {
-		buildLogicalIndicators,
-		groupByFamily,
-		isComputed
-	} from '$lib/components/indicators/logical';
+	import { groupByFamily, isComputed } from '$lib/components/indicators/logical';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
@@ -140,10 +136,10 @@
 	// the cold-start gap where there's no live data to show yet.
 	const starting = $derived(indicatorComputing && !live);
 
-	const logical = $derived(buildLogicalIndicators(listing.data?.items ?? []));
-	const groups = $derived(groupByFamily(logical));
-	const computedCount = $derived(logical.filter((l) => isComputed(l.primary, live)).length);
-	const total = $derived(logical.length);
+	const indicatorItems = $derived(listing.data?.items ?? []);
+	const groups = $derived(groupByFamily(indicatorItems));
+	const computedCount = $derived(indicatorItems.filter((i) => isComputed(i, live)).length);
+	const total = $derived(indicatorItems.length);
 	const overallPct = $derived(total ? Math.round((computedCount / total) * 100) : 0);
 </script>
 

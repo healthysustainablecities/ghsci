@@ -21,10 +21,10 @@ from typing import TYPE_CHECKING, Any
 
 import shapely.geometry
 import shapely.wkb
-from pyproj import Geod
 
 from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.types import LoaderContext
+from ghsci.roi._geometry import geodesic_area_km2
 from ghsci.storage.ids import FeatureId, FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
@@ -33,11 +33,10 @@ from ghsci.storage.interfaces.observation import ObservationWrite
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
 
-_GEOD = Geod(ellps="WGS84")
-# Reused at emit time to stash ``area_km2`` per pixel cell on
-# ``FeatureWrite.attributes_json``. Per Slice 5 of the profiling plan
-# (population_per_sqkm), precomputing area at insert time turns the
-# downstream kernel's per-row pyproj call into a dict lookup.
+# ``geodesic_area_km2`` is reused at emit time to stash ``area_km2`` per pixel
+# cell on ``FeatureWrite.attributes_json``. Per Slice 5 of the profiling plan
+# (population_per_sqkm), precomputing area at insert time turns the downstream
+# kernel's per-row pyproj call into a dict lookup.
 
 
 def open_region_window(
@@ -148,9 +147,7 @@ def emit_cell(
     mode-specific attribute and lineage tail keys.
     """
     cell_id = feature_id_for(feature_type_id, ctx.source_id, record_ref)
-    area_km2 = (
-        abs(float(_GEOD.geometry_area_perimeter(cell_geom_4326)[0])) / 1_000_000.0
-    )
+    area_km2 = geodesic_area_km2(cell_geom_4326)
     feature = FeatureWrite(
         id=cell_id,
         feature_type_id=feature_type_id,

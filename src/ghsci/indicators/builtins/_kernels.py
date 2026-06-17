@@ -101,38 +101,6 @@ def soft_threshold_score(
     return 1.0 / (1.0 + math.exp(exponent))
 
 
-# ---- Pattern B: pass-through observation (Family 2 + Family 2-gc) ---
-
-
-def passthrough_obs(
-    obs_iter: Iterable[Any],
-) -> Iterable[IndicatorResultRow]:
-    """Emit one ``IndicatorResultRow`` per observation, copying
-    ``value_numeric`` through unchanged.
-
-    Skips rows where ``value_numeric is None`` or non-finite
-    (NaN/Inf). Non-finite upstream values are treated as data
-    corruption — passing them through would poison aggregations
-    downstream — so they're dropped silently here. Authors who need
-    non-finite handling should declare an explicit ``quality_flag``
-    in a custom kernel.
-
-    Grain-agnostic: works for sample_point pass-through (Family 2)
-    AND grid_cell pass-through (Family 2-gc). 4 callers.
-    """
-    for obs in obs_iter:
-        v = obs.value_numeric
-        if v is None:
-            continue
-        fv = float(v)
-        if not math.isfinite(fv):
-            continue
-        yield IndicatorResultRow(
-            feature_id=obs.feature_id,
-            value=fv,
-        )
-
-
 # ---- Pattern C: element-wise composition (Family 3.1, 3.2) ---------
 
 
@@ -654,7 +622,6 @@ __all__ = [
     "element_wise_weighted_mean",
     "grouped_mean",
     "grouped_population_weighted_mean",
-    "passthrough_obs",
     "soft_threshold_score",
     "sum_components",
     "within_city_z_sum",

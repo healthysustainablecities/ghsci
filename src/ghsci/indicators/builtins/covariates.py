@@ -39,8 +39,8 @@ import shapely.geometry
 import shapely.prepared
 import shapely.wkb
 from pydantic import BaseModel, ConfigDict, PositiveFloat
-from pyproj import Geod
 
+from ghsci.indicators.builtins._accessibility_config import _CURATED_CRS
 from ghsci.indicators.builtins._accessibility_core import _reproject
 from ghsci.indicators.builtins.accessibility import (
     _compute_intersection_flags,
@@ -56,14 +56,11 @@ from ghsci.indicators.idl import (
 )
 from ghsci.loaders.builtins._network_io import _require_target_crs
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+from ghsci.roi._geometry import geodesic_area_km2
 
-_GEOD = Geod(ellps="WGS84")
-"""Shared WGS84 Geod for geodesic region area — same convention as
-``population_per_sqkm`` (the canonical v1 CRS is EPSG:4326)."""
-
-_CURATED_CRS = "EPSG:4326"
-"""Region features are canonical EPSG:4326 (per 06_CANONICAL_DATA_MODEL.md);
-reprojected into the network metric CRS for the node/sample-point clip."""
+# Region features are canonical EPSG:4326 (per 06_CANONICAL_DATA_MODEL.md);
+# reprojected into the network metric CRS for the node/sample-point clip.
+# ``_CURATED_CRS`` is reused from the accessibility producer config.
 
 
 class IntersectionCountParams(BaseModel):
@@ -92,8 +89,7 @@ def _unbuffered_region(region_rows: list[Any]) -> Any | None:
 def _region_polygon_and_area_km2(region_feat: Any) -> tuple[Any, float]:
     """``(EPSG:4326 polygon, geodesic area in km²)`` for a region feature."""
     polygon = shapely.wkb.loads(bytes.fromhex(region_feat.geometry_wkb_hex))
-    area_km2 = abs(float(_GEOD.geometry_area_perimeter(polygon)[0])) / 1_000_000.0
-    return polygon, area_km2
+    return polygon, geodesic_area_km2(polygon)
 
 
 # ---- pop_per_sqkm ---------------------------------------------------
