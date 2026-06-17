@@ -28,3 +28,6 @@ class InMemoryProjectLayersManifestRepository:
     def get(self, project_id: ProjectId) -> dict[str, Any] | None:
         stored = self._latest.get(project_id)
         return copy.deepcopy(stored) if stored is not None else None
+
+    def delete(self, project_id: ProjectId) -> None:
+        self._latest.pop(project_id, None)

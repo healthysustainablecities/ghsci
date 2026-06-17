@@ -1,25 +1,41 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import { useQueryClient } from '@tanstack/svelte-query';
-	import { Database, Download, Trash2, RotateCcw, RefreshCw, Loader2 } from '@lucide/svelte';
-	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
-	import ConfirmDialog from '$lib/components/ui/confirm-dialog/ConfirmDialog.svelte';
-	import { Button } from '$lib/components/ui/button';
 	import { api } from '$lib/api/client';
+	import { projectIndicatorsQuery } from '$lib/api/indicators';
+	import { layersManifestQuery } from '$lib/api/layers';
+	import type { components } from '$lib/api/schema';
 	import { problemMessage } from '$lib/api/submit';
+	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
+	import { Button } from '$lib/components/ui/button';
+	import ConfirmDialog from '$lib/components/ui/confirm-dialog/ConfirmDialog.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { formatBytes } from '$lib/utils';
-	import type { components } from '$lib/api/schema';
+	import { Database, Loader2, RefreshCw, RotateCcw, Trash2 } from '@lucide/svelte';
+	import { useQueryClient } from '@tanstack/svelte-query';
+	import { onMount } from 'svelte';
 
 	type StorageUsage = components['schemas']['StorageUsage'];
 
 	const queryClient = useQueryClient();
+
+	// Reused project-state signals so each button can disable when there's
+	// nothing to act on. has_data drives the per-project reset gate; the computed
+	// indicators drive the per-project results gate.
+	const manifest = layersManifestQuery(() => projectStore.id ?? '');
+	const indicators = projectIndicatorsQuery(() => projectStore.id ?? '');
 
 	let usage = $state<StorageUsage | null>(null);
 	let usageLoading = $state(false);
 	let pageError = $state<string | null>(null);
 	let notice = $state<string | null>(null);
 	let busy = $state(false);
+
+	const bytesOf = (key: string) => usage?.categories.find((c) => c.key === key)?.bytes ?? 0;
+	const downloadsBytes = $derived(bytesOf('downloads'));
+	const scratchBytes = $derived(bytesOf('scratch'));
+	const projectDbsBytes = $derived(bytesOf('project_dbs'));
+	const totalBytes = $derived(usage?.total_bytes ?? 0);
+	const hasProjectData = $derived(manifest.data?.has_data ?? false);
+	const hasProjectResults = $derived(indicators.data?.items.some((i) => i.computed) ?? false);
 
 	// One ConfirmDialog instance, driven by a pending-action descriptor.
 	type PendingAction = {
@@ -95,6 +111,27 @@
 		});
 	}
 
+	function deleteProjectResults() {
+		const id = projectStore.id;
+		const name = projectStore.config?.name || 'this project';
+		if (!id) return;
+		ask({
+			title: `Delete indicator results for “${name}”?`,
+			description:
+				'Removes all computed indicator results for this project, keeping its ingested data and configuration. Recompute them from the Indicators page. This cannot be undone.',
+			confirmLabel: 'Delete results',
+			run: async () => {
+				const { error } = await api.DELETE('/api/v1/projects/{project_id}/indicator-results', {
+					params: { path: { project_id: id } }
+				});
+				if (error) throw new Error(problemMessage(error, 'Could not delete indicator results.'));
+				await queryClient.invalidateQueries({ queryKey: ['project-indicators', id] });
+				await queryClient.invalidateQueries({ queryKey: ['layers', id] });
+				notice = `Indicator results for “${name}” deleted — recompute from the Indicators page.`;
+			}
+		});
+	}
+
 	function resetProject() {
 		const id = projectStore.id;
 		const name = projectStore.config?.name || 'this project';
@@ -110,7 +147,25 @@
 				});
 				if (error) throw new Error(problemMessage(error, 'Could not reset the project.'));
 				await queryClient.invalidateQueries({ queryKey: ['projects'] });
+				await queryClient.invalidateQueries({ queryKey: ['project-indicators', id] });
+				await queryClient.invalidateQueries({ queryKey: ['layers', id] });
 				notice = `“${name}” data reset — re-apply from Explore to rebuild.`;
+			}
+		});
+	}
+
+	function deleteAllResults() {
+		ask({
+			title: 'Delete ALL indicator results?',
+			description:
+				'Removes every computed indicator result across all projects, keeping ingested data and configuration. Each project can recompute from its Indicators page. This cannot be undone.',
+			confirmLabel: 'Delete all results',
+			run: async () => {
+				const { error } = await api.DELETE('/api/v1/system/indicator-results');
+				if (error) throw new Error(problemMessage(error, 'Could not delete indicator results.'));
+				await queryClient.invalidateQueries({ queryKey: ['project-indicators'] });
+				await queryClient.invalidateQueries({ queryKey: ['layers'] });
+				notice = 'All indicator results deleted across every project.';
 			}
 		});
 	}
@@ -194,9 +249,17 @@
 						Removes cached OSM, population, GTFS and geocoding downloads. Forces a fresh download on
 						the next apply.
 					</p>
+					{#if downloadsBytes === 0}
+						<p class="text-muted-foreground/70 text-xs italic">Nothing to clear.</p>
+					{/if}
 				</div>
-				<Button variant="outline" size="sm" onclick={clearDownloads} disabled={busy}>
-					<Download class="size-4" /> Clear
+				<Button
+					variant="outline"
+					size="sm"
+					onclick={clearDownloads}
+					disabled={busy || downloadsBytes === 0}
+				>
+					<Trash2 class="size-4" /> Clear
 				</Button>
 			</div>
 			<div class="flex items-start justify-between gap-4">
@@ -205,8 +268,16 @@
 					<p class="text-muted-foreground text-xs">
 						Removes orphaned run-staging directories and worker logs. No project data is affected.
 					</p>
+					{#if scratchBytes === 0}
+						<p class="text-muted-foreground/70 text-xs italic">Nothing to clear.</p>
+					{/if}
 				</div>
-				<Button variant="outline" size="sm" onclick={clearScratch} disabled={busy}>
+				<Button
+					variant="outline"
+					size="sm"
+					onclick={clearScratch}
+					disabled={busy || scratchBytes === 0}
+				>
 					<Trash2 class="size-4" /> Clear
 				</Button>
 			</div>
@@ -219,15 +290,42 @@
 			>
 				Danger zone
 			</h3>
+
+			<!-- Current project -->
+			<div class="flex items-start justify-between gap-4">
+				<div class="space-y-1">
+					<p class="text-sm font-medium">Delete this project’s indicator results</p>
+					<p class="text-muted-foreground text-xs">
+						{#if !projectStore.id}
+							Open a project first.
+						{:else if !hasProjectResults}
+							No computed indicator results to delete.
+						{:else}
+							Removes computed results for “{projectStore.config?.name || 'this project'}”. Keeps
+							ingested data — recompute from the Indicators page.
+						{/if}
+					</p>
+				</div>
+				<Button
+					variant="destructive"
+					size="sm"
+					onclick={deleteProjectResults}
+					disabled={busy || !projectStore.id || !hasProjectResults}
+				>
+					<Trash2 class="size-4" />
+				</Button>
+			</div>
 			<div class="flex items-start justify-between gap-4">
 				<div class="space-y-1">
 					<p class="text-sm font-medium">Reset current project’s data</p>
 					<p class="text-muted-foreground text-xs">
-						{#if projectStore.id}
+						{#if !projectStore.id}
+							Open a project first to reset its data.
+						{:else if !hasProjectData}
+							Nothing built yet — nothing to reset.
+						{:else}
 							Wipes “{projectStore.config?.name || 'this project'}”’s ingested data but keeps its
 							configuration. Re-apply to rebuild.
-						{:else}
-							Open a project first to reset its data.
 						{/if}
 					</p>
 				</div>
@@ -235,9 +333,31 @@
 					variant="destructive"
 					size="sm"
 					onclick={resetProject}
-					disabled={busy || !projectStore.id}
+					disabled={busy || !projectStore.id || !hasProjectData}
 				>
-					<RotateCcw class="size-4" /> Reset data
+					<RotateCcw class="size-4" />
+				</Button>
+			</div>
+
+			<!-- System-wide -->
+			<div class="flex items-start justify-between gap-4 border-t border-destructive/20 pt-4">
+				<div class="space-y-1">
+					<p class="text-sm font-medium">Delete ALL indicator results</p>
+					<p class="text-muted-foreground text-xs">
+						Removes computed indicator results for every project. Keeps ingested data — each project
+						can recompute.
+					</p>
+					{#if projectDbsBytes === 0}
+						<p class="text-muted-foreground/70 text-xs italic">No projects with data.</p>
+					{/if}
+				</div>
+				<Button
+					variant="destructive"
+					size="sm"
+					onclick={deleteAllResults}
+					disabled={busy || projectDbsBytes === 0}
+				>
+					<Trash2 class="size-4" />
 				</Button>
 			</div>
 			<div class="flex items-start justify-between gap-4">
@@ -247,9 +367,17 @@
 						Deletes ALL projects, databases, caches and downloads. Returns the system to first-run
 						state.
 					</p>
+					{#if totalBytes === 0}
+						<p class="text-muted-foreground/70 text-xs italic">Nothing to reset.</p>
+					{/if}
 				</div>
-				<Button variant="destructive" size="sm" onclick={factoryReset} disabled={busy}>
-					<Trash2 class="size-4" /> Reset everything
+				<Button
+					variant="destructive"
+					size="sm"
+					onclick={factoryReset}
+					disabled={busy || totalBytes === 0}
+				>
+					<Trash2 class="size-4" />
 				</Button>
 			</div>
 		</div>
