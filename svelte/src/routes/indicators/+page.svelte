@@ -12,7 +12,8 @@
 	import { RUN_TERMINAL, runFailuresQuery, runProgressQuery } from '$lib/api/layers';
 	import { problemMessage } from '$lib/api/submit';
 	import IndicatorFamilySection from '$lib/components/indicators/IndicatorFamilySection.svelte';
-	import { groupByFamily, isComputed } from '$lib/components/indicators/logical';
+	import { groupByFamily } from '$lib/components/indicators/logical';
+	import { runProgressCount } from '$lib/api/runProgress';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
@@ -138,8 +139,13 @@
 
 	const indicatorItems = $derived(listing.data?.items ?? []);
 	const groups = $derived(groupByFamily(indicatorItems));
-	const computedCount = $derived(indicatorItems.filter((i) => isComputed(i, live)).length);
-	const total = $derived(indicatorItems.length);
+	// Headline count via the shared definition — so this bar, the inline pill, and
+	// the global badge all compute "computed/total" identically.
+	const progressCount = $derived(
+		runProgressCount({ kind: 'indicator_only', items: indicatorItems, live })
+	);
+	const computedCount = $derived(progressCount.count);
+	const total = $derived(progressCount.total);
 	const overallPct = $derived(total ? Math.round((computedCount / total) * 100) : 0);
 </script>
 
@@ -150,7 +156,7 @@
 		<!-- The SAME pill the global badge uses (RunIndicator), in place — so the
 			 indicator looks identical here and on every other route. The badge is
 			 suppressed on this route, so there's no duplicate. -->
-		<RunIndicator label={activeRun.label} done={activeRun.done} total={activeRun.total} />
+		<RunIndicator label={activeRun.label} done={computedCount} {total} />
 	{:else}
 		<Button class="gap-2" onclick={compute} disabled={running || listing.isPending}>
 			<Calculator class="size-4" />

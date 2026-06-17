@@ -13,6 +13,8 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { projectsQuery } from '$lib/api/queries';
 	import { projectIndicatorsQuery, hasViewableResults } from '$lib/api/indicators';
+	import { runProgressQuery } from '$lib/api/layers';
+	import { runProgressCount, liveFromSteps } from '$lib/api/runProgress';
 	import { navSections, isActive, type NavSection } from '$lib/nav/sections';
 	import { topbar } from '$lib/stores/topbar.svelte';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
@@ -68,6 +70,20 @@
 	};
 	const showRunBadge = $derived(
 		activeRun.running && !(RUN_OWNER_ROUTES[activeRun.kind ?? ''] ?? []).includes(page.url.pathname)
+	);
+
+	// Badge progress via the SAME shared definition the owning pages use — the
+	// authoritative read-model (`indicators`, polled live during a compute) for
+	// indicator runs, task steps for applies. So the badge can never disagree with
+	// the page's bar.
+	const runProgress = runProgressQuery(() => activeRun.runId);
+	const badgeProgress = $derived(
+		runProgressCount({
+			kind: activeRun.kind,
+			items: indicators.data?.items ?? [],
+			live: liveFromSteps(runProgress.data?.steps),
+			taskCounts: runProgress.data?.task_counts
+		})
 	);
 </script>
 
@@ -153,8 +169,8 @@
 					 DON'T own the run so the background job is followable from anywhere. -->
 				<RunIndicator
 					label={activeRun.label}
-					done={activeRun.done}
-					total={activeRun.total}
+					done={badgeProgress.count}
+					total={badgeProgress.total}
 					data-testid="run-badge"
 					title="A computation is running in the background — click to view progress"
 					onclick={() =>

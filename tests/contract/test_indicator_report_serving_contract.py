@@ -848,3 +848,30 @@ def test_delete_all_indicator_results(project_backend: Any) -> None:
     assert len(project_backend.feature.list_current_features()) == 1
     # Idempotent: a second call is a no-op.
     assert repo.delete_all() == 0
+
+
+@pytest.mark.contract
+def test_current_succeeded_sets_by_slug(project_backend: Any) -> None:
+    """The batch read-model behind GET /indicators: current succeeded set per
+    slug, keyed by slug, filtered by network_mode, excluding non-succeeded.
+    Parity across both adapters (one query in duckdb)."""
+    from datetime import UTC, datetime
+
+    _seed_indicator(project_backend)
+    repo = project_backend.indicator_result
+
+    walk = _open_set(project_backend, mode="walking", fp="a")
+    repo.complete_result_set(
+        walk.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+    # A cycling set left RUNNING — must NOT count as computed for cycling.
+    _open_set(project_backend, mode="cycling", fp="b")
+
+    walking = repo.current_succeeded_sets_by_slug(network_mode="walking")
+    assert set(walking) == {"pop_per_sqkm"}
+    assert walking["pop_per_sqkm"].id == walk.id
+
+    # Cycling has only a running set → no current succeeded.
+    assert repo.current_succeeded_sets_by_slug(network_mode="cycling") == {}
+    # A mode with nothing at all → empty.
+    assert repo.current_succeeded_sets_by_slug(network_mode="driving") == {}

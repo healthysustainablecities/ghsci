@@ -120,16 +120,6 @@ test('a run in flight shows the badge on a route that does NOT own it', async ()
 	activeRun.runId = 'r1';
 	activeRun.kind = 'indicator_only';
 	activeRun.status = 'running';
-	activeRun.counts = {
-		total: 5,
-		pending: 3,
-		ready: 0,
-		running: 0,
-		succeeded: 2,
-		failed: 0,
-		skipped: 0,
-		cancelled: 0
-	};
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('run-badge')).toBeInTheDocument();
 });
