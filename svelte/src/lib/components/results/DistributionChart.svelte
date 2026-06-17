@@ -22,7 +22,6 @@
 		scale,
 		selection,
 		kind = 'hist',
-		compareValues = [],
 		height = 132,
 		bins: binCount = 28,
 		axisScale = 'linear'
@@ -31,9 +30,6 @@
 		scale: ChoroplethScale;
 		selection: ResultsSelection;
 		kind?: 'hist' | 'violin';
-		/** Optional second distribution (the legacy-v0 twin) overlaid as a step
-		 *  outline for parity comparison. Same bins + scale as the bars. */
-		compareValues?: number[];
 		height?: number;
 		bins?: number;
 		axisScale?: 'linear' | 'log';
@@ -73,34 +69,12 @@
 		if (innerW <= 0 || finite.length === 0) return [];
 		return bin().domain(domain).thresholds(x.ticks(binCount))(finite);
 	});
-	// Legacy-twin bins (same domain + threshold count) for the parity overlay.
-	const compareBars = $derived.by(() => {
-		const finite = compareValues.filter((v) => Number.isFinite(v));
-		if (innerW <= 0 || finite.length === 0) return [];
-		return bin().domain(domain).thresholds(x.ticks(binCount))(finite);
-	});
-	// Shared y so the two series are comparable on one axis.
-	const yMax = $derived(
-		Math.max(d3max(bars, (b) => b.length) ?? 0, d3max(compareBars, (b) => b.length) ?? 0)
-	);
+	const yMax = $derived(d3max(bars, (b) => b.length) ?? 0);
 	const y = $derived(
 		scaleLinear()
 			.domain([0, yMax || 1])
 			.range([innerH, 0])
 	);
-	// Step-outline path tracing the legacy bins' tops (drawn over the modern bars).
-	const comparePath = $derived.by(() => {
-		if (compareBars.length === 0) return '';
-		let d = '';
-		for (const b of compareBars) {
-			const x0 = x(b.x0 ?? 0);
-			const x1 = x(b.x1 ?? 0);
-			const yy = y(b.length);
-			d += d === '' ? `M${x0},${yy}` : ` L${x0},${yy}`;
-			d += ` L${x1},${yy}`;
-		}
-		return d;
-	});
 
 	// Violin view: mirrored density from the same bins as the histogram. This keeps
 	// the distribution shape readable for dense sample-point metrics without
@@ -303,10 +277,6 @@
 							stroke-width="1.5"
 						/>
 					{/each}
-					<!-- Legacy-v0 twin distribution, as a step outline over the bars. -->
-					{#if comparePath}
-						<path d={comparePath} fill="none" stroke="#dc2626" stroke-width="1.5" opacity="0.9" />
-					{/if}
 				{/if}
 
 				<!-- Hover preview band (the sticky selection itself is rendered by d3-brush

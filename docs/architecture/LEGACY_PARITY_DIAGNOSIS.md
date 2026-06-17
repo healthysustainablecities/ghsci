@@ -26,7 +26,7 @@ DuckDB `curated.feature`. Legacy: the reference GPKG `…/ghsci-example/example_
 | **POI pt_any (OSM)** | " | 596 | — | Comparable. |
 | **pt_stop (GTFS)** | 792 | 788 | 1.00 | **Match.** |
 | **open_space** | 733 | 726 | 0.99 | **Match.** |
-| **Access rate ≤500 m** | baseline | −1.5..−5.8 pp | ~match | **Matched** (within ±10 pp across all 5 categories) after the boundary + reciprocal fixes; small residual from the minor POI/node differences above. It is what flows to the binary `sp_access_*_score__legacy`. |
+| **Access rate ≤500 m** | baseline | −1.5..−5.8 pp | ~match | **Matched** (within ±10 pp across all 5 categories) after the boundary + reciprocal fixes; small residual from the minor POI/node differences above. It is what flows to the binary `sp_access_*_score` (default `scoring="binary"`). |
 | **Population total** | 333,051 | 351,614 | 1.06 | `RasterGridLoader` `metric_regular` area-weights raster pixels into a uniform 100 m fishnet → more boundary cells cross `min_value_threshold=1` than legacy's native-raster-pixel grid. A grid-construction choice (see `LEGACY_PARITY_CONFIGURATION.md`), tunable. |
 | **Grid cells** | 3,821 | 5,280 | 1.38 | Same cause: pixel→fishnet area-weighting populates more boundary cells. Every v2 cell is exactly 0.01 km²; only 43 have <10 % region overlap, so legacy's ≥10 % filter is **not** the cause. |
 | **Pop density (median)** | 8,629 | 9,322 | 1.08 | **Matched** (within ±15 %). |

@@ -134,8 +134,9 @@ class DistanceProducerParams(BaseModel):
 
     accessibility_distance_m: PositiveFloat = 1500.0
     """Maximum search radius for nearest-destination queries, in metres
-    (legacy/v0 default 1500 m). The Family-1 scorers apply their own soft
-    threshold on top; this only bounds Dijkstra expansion."""
+    (legacy/v0 default 1500 m). The Family-1 scorers apply their own threshold
+    (``AccessScoreParams.threshold_m``) on top; this only bounds Dijkstra
+    expansion."""
 
     sample_point_snap: Literal["nearest_node", "two_node_interpolation"] = (
         "two_node_interpolation"

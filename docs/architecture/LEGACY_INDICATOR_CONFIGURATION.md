@@ -270,9 +270,9 @@ NaN (`setup_sp.py:447-449`).
 **Defined but never called by the production pipeline.** No orchestration
 script invokes them. `settings['network_analysis']['soft_threshold_slope'] = 5`
 is the formal parameter of `soft_access_score` only, and therefore is **not
-consumed on the indicator-computation path** in v0. Any v2 `__legacy` slug
-that reproduces the logistic formula is reproducing this unused reference
-implementation.
+consumed on the indicator-computation path** in v0. The v2 opt-in
+`scoring="soft_threshold"` parameter that reproduces the logistic formula is
+reproducing this unused reference implementation.
 
 #### `create_full_nodes` / `process_distant_nodes` — `setup_sp.py:259-422`
 Sample points sitting exactly on a network node get the node's value
@@ -652,8 +652,9 @@ location.
 
 - `settings.network_analysis.soft_threshold_slope = 5` — never read by the
   legacy indicator pipeline. The logistic formula `1/(1+exp(k·((d-500)/500)))`
-  is referenced only by v2 `__legacy` slugs that intentionally reproduce
-  `setup_sp.soft_access_score`'s formula despite it being unused upstream.
+  is reproduced only by the v2 opt-in `scoring="soft_threshold"` parameter,
+  which intentionally mirrors `setup_sp.soft_access_score` despite it being
+  unused upstream.
 - `settings.sample_points.points_id`, `settings.project.chunk_size`,
   `settings.project.multiprocessing`, `datasets.gtfs.headway_intervals` — see §8.
 
