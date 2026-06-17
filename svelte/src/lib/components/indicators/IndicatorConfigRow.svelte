@@ -11,29 +11,30 @@
 	import IndicatorParamForm from './IndicatorParamForm.svelte';
 	import IndicatorStatusBadge from './IndicatorStatusBadge.svelte';
 	import { hasParams } from './indicatorParams';
-	import { indicatorState, type LogicalIndicator } from './logical';
+	import { indicatorState } from './logical';
+	import type { IndicatorListItem } from '$lib/api/indicators';
 
-	let { row }: { row: LogicalIndicator } = $props();
+	let { row }: { row: IndicatorListItem } = $props();
 
 	let expanded = $state(false);
 
 	const cfg = $derived(
 		(projectStore.config.indicators ?? { overrides: {}, disabled: [] }) as IndicatorsCfg
 	);
-	const overrideCount = $derived(Object.keys(cfg.overrides[row.primary.slug] ?? {}).length);
-	const disabled = $derived(cfg.disabled.includes(row.primary.slug));
-	const primaryState = $derived(indicatorState(row.primary, null, false));
+	const overrideCount = $derived(Object.keys(cfg.overrides[row.slug] ?? {}).length);
+	const disabled = $derived(cfg.disabled.includes(row.slug));
+	const primaryState = $derived(indicatorState(row, null, false));
 
 	// Worth expanding only if there are parameters to edit.
-	const expandable = $derived(hasParams(row.primary));
+	const expandable = $derived(hasParams(row));
 </script>
 
 {#snippet rowBody()}
 	<div class="min-w-0 flex-1">
 		<div class="flex items-center gap-2">
-			<span class="truncate font-medium">{row.primary.name}</span>
+			<span class="truncate font-medium">{row.name}</span>
 		</div>
-		<div class="text-muted-foreground font-mono text-xs">{row.primary.slug}</div>
+		<div class="text-muted-foreground font-mono text-xs">{row.slug}</div>
 	</div>
 
 	{#if disabled}
@@ -52,7 +53,7 @@
 
 <div>
 	<div class={cn('flex items-center gap-3 px-4', expandable && 'hover:bg-muted/20')}>
-		<IndicatorComputeCheckbox slug={row.primary.slug} />
+		<IndicatorComputeCheckbox slug={row.slug} />
 		{#if expandable}
 			<button
 				type="button"
@@ -77,7 +78,7 @@
 
 	{#if expandable && expanded}
 		<div class="space-y-4 px-4 pb-4">
-			<IndicatorParamForm item={row.primary} />
+			<IndicatorParamForm item={row} />
 		</div>
 	{/if}
 </div>

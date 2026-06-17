@@ -1,24 +1,16 @@
 // Display model for the /indicators page. The catalog is a single unified set —
 // one slug per metric, with the legacy/modern method choice expressed as a
-// *parameter* (not a separate `__legacy` twin). So a logical indicator is a 1:1
-// wrapper over a catalog item; the type is kept as the page's stable display
-// shape (family grouping, counts) even though there is no longer any pairing.
+// *parameter*. So a "row" is just a catalog item; this module only groups items
+// into ordered family cards and resolves per-item display state.
 import type { Component } from 'svelte';
 import type { IndicatorListItem } from '$lib/api/indicators';
 import { familyKey, familyLabel, familyIcon, familyRank } from './families';
-
-export type LogicalIndicator = {
-	/** Conceptual key = the indicator slug. */
-	key: string;
-	/** The catalog item this row displays. */
-	primary: IndicatorListItem;
-};
 
 export type FamilyGroup = {
 	key: string;
 	label: string;
 	icon: Component;
-	rows: LogicalIndicator[];
+	rows: IndicatorListItem[];
 };
 
 export type IndicatorState = 'computed' | 'running' | 'pending' | 'failed' | 'idle';
@@ -56,25 +48,18 @@ export function isComputed(item: IndicatorListItem, live: Map<string, string> | 
 	return indicatorState(item, live, false) === 'computed';
 }
 
-/** Wrap each catalog item as a logical indicator (1:1). The unified catalog has
- *  no `__legacy` twins to collapse, so this is a straight passthrough kept as the
- *  page's stable display seam. */
-export function buildLogicalIndicators(items: IndicatorListItem[]): LogicalIndicator[] {
-	return items.map((it) => ({ key: it.slug, primary: it }));
-}
-
-/** Bucket logical indicators into ordered family groups with computed counts. */
-export function groupByFamily(logical: LogicalIndicator[]): FamilyGroup[] {
-	const groups = new Map<string, LogicalIndicator[]>();
-	for (const li of logical) {
-		const fk = familyKey(li.primary.category);
+/** Bucket catalog items into ordered family groups. */
+export function groupByFamily(items: IndicatorListItem[]): FamilyGroup[] {
+	const groups = new Map<string, IndicatorListItem[]>();
+	for (const it of items) {
+		const fk = familyKey(it.category);
 		const arr = groups.get(fk);
-		if (arr) arr.push(li);
-		else groups.set(fk, [li]);
+		if (arr) arr.push(it);
+		else groups.set(fk, [it]);
 	}
 	return [...groups.entries()]
 		.map(([key, rows]) => {
-			rows.sort((a, b) => a.primary.name.localeCompare(b.primary.name));
+			rows.sort((a, b) => a.name.localeCompare(b.name));
 			return { key, label: familyLabel(key), icon: familyIcon(key), rows };
 		})
 		.sort((a, b) => familyRank(a.key) - familyRank(b.key) || a.label.localeCompare(b.label));

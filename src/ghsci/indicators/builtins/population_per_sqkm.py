@@ -20,7 +20,6 @@ from collections.abc import Iterable
 from typing import Any
 
 import shapely.wkb
-from pyproj import Geod
 
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
@@ -29,11 +28,7 @@ from ghsci.indicators.idl import (
     IndicatorResultRow,
     ObservationInput,
 )
-
-_GEOD = Geod(ellps="WGS84")
-"""Module-level Geod for accurate geodesic-area computation. WGS84
-is the canonical CRS for v1 (per 06_CANONICAL_DATA_MODEL.md "CRS
-invariant"); reusing one Geod is the standard pyproj pattern."""
+from ghsci.roi._geometry import geodesic_area_km2
 
 
 @indicator(
@@ -85,9 +80,7 @@ def compute_population_per_sqkm(
             area_km2 = float(cached)
         else:
             polygon = shapely.wkb.loads(bytes.fromhex(cell.geometry_wkb_hex))
-            area_km2 = (
-                abs(float(_GEOD.geometry_area_perimeter(polygon)[0])) / 1_000_000.0
-            )
+            area_km2 = geodesic_area_km2(polygon)
         if area_km2 > 0:
             area_km2_by_feature[cell.id] = area_km2
 

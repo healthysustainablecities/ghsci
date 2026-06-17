@@ -8,7 +8,7 @@
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
 	import IndicatorConfigSection from '$lib/components/indicators/IndicatorConfigSection.svelte';
-	import { buildLogicalIndicators, groupByFamily } from '$lib/components/indicators/logical';
+	import { groupByFamily } from '$lib/components/indicators/logical';
 	import { hasParams } from '$lib/components/indicators/indicatorParams';
 
 	const listing = projectIndicatorsQuery(() => projectStore.id ?? '');
@@ -23,7 +23,7 @@
 	// Only indicators you can actually change: those with parameters. Then group
 	// by family (reused from /indicators).
 	const configurable = $derived((listing.data?.items ?? []).filter((it) => hasParams(it)));
-	const groups = $derived(groupByFamily(buildLogicalIndicators(configurable)));
+	const groups = $derived(groupByFamily(configurable));
 </script>
 
 <svelte:head>

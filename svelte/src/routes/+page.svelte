@@ -5,7 +5,6 @@
 	import { catalogEnumsQuery } from '$lib/api/queries';
 	import { layersManifestQuery } from '$lib/api/layers';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
-	import { buildLogicalIndicators } from '$lib/components/indicators/logical';
 	import { problemMessage } from '$lib/api/submit';
 	import ProjectSelector from '$lib/components/project/ProjectSelector.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
@@ -50,10 +49,10 @@
 
 	const cfg = $derived(projectStore.config);
 	const m = $derived(manifest.data);
-	// Match the Indicators page: count logical indicators (one per catalog item).
-	const logical = $derived(buildLogicalIndicators(listing.data?.items ?? []));
-	const computed = $derived(logical.filter((l) => l.primary.computed).length);
-	const total = $derived(logical.length);
+	// Count computed indicators (one row per catalog item).
+	const indicatorItems = $derived(listing.data?.items ?? []);
+	const computed = $derived(indicatorItems.filter((i) => i.computed).length);
+	const total = $derived(indicatorItems.length);
 	const indicatorPct = $derived(total ? Math.round((computed / total) * 100) : 0);
 
 	const countryCode = $derived(cfg.country?.code || cfg.region.country_code || '');
