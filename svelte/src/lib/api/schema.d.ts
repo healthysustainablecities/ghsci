@@ -1143,13 +1143,6 @@ export interface components {
             parameters_schema: {
                 [key: string]: unknown;
             };
-            /**
-             * Is Legacy
-             * @default false
-             */
-            is_legacy: boolean;
-            /** Variant Slug */
-            variant_slug?: string | null;
             /** Computed */
             computed: boolean;
             /** Result Set Id */

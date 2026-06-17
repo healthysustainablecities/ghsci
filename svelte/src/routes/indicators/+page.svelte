@@ -5,9 +5,8 @@
 	// a heavier, user-triggered `indicator_only` run launched from this page.
 	//
 	// Presentation: indicators are grouped into family cards (expanded by default),
-	// and modern↔legacy formula pairs are merged into one logical row (see
-	// $lib/components/indicators/logical.ts) — a legacy-v0 variant is flagged with a
-	// small badge but not compared here (parity comparison lives in Results).
+	// one row per catalog indicator (see $lib/components/indicators/logical.ts).
+	// The catalog is a single unified set — one slug per metric.
 	import { goto } from '$app/navigation';
 	import { projectIndicatorsQuery, triggerIndicatorRun } from '$lib/api/indicators';
 	import { RUN_TERMINAL, runFailuresQuery, runProgressQuery } from '$lib/api/layers';

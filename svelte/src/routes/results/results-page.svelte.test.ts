@@ -132,8 +132,6 @@ const densityItem: ListItem = {
 	value_type: 'numeric',
 	unit: '/km²',
 	parameters_schema: {},
-	is_legacy: false,
-	variant_slug: null,
 	computed: true,
 	result_set_id: 'rs-1',
 	completed_at: '2026-06-15T00:00:00Z',
@@ -151,39 +149,10 @@ const samplePointItem: ListItem = {
 	value_type: 'numeric',
 	unit: 'm',
 	parameters_schema: {},
-	is_legacy: false,
-	variant_slug: null,
 	computed: true,
 	result_set_id: 'rs-sp',
 	completed_at: '2026-06-15T00:00:00Z',
 	network_mode: 'walking'
-};
-
-/** A modern indicator + its computed legacy-v0 twin (a parity pair). */
-const modernPairItem: ListItem = {
-	slug: 'sp_daily_living_score',
-	name: 'Daily living score',
-	description: null,
-	category: 'walkability',
-	result_grain: 'sample_point',
-	computation_kind: 'composite',
-	value_type: 'numeric',
-	unit: 'score',
-	parameters_schema: {},
-	is_legacy: false,
-	variant_slug: 'sp_daily_living_score__legacy',
-	computed: true,
-	result_set_id: 'rs-modern',
-	completed_at: '2026-06-15T00:00:00Z',
-	network_mode: 'walking'
-};
-const legacyPairItem: ListItem = {
-	...modernPairItem,
-	slug: 'sp_daily_living_score__legacy',
-	name: 'Daily living score (legacy)',
-	is_legacy: true,
-	variant_slug: 'sp_daily_living_score',
-	result_set_id: 'rs-legacy'
 };
 
 /** A computed, numeric, region-grain (Family-5 city mean) indicator. */
@@ -197,8 +166,6 @@ const cityItem: ListItem = {
 	value_type: 'numeric',
 	unit: 'score',
 	parameters_schema: {},
-	is_legacy: false,
-	variant_slug: null,
 	computed: true,
 	result_set_id: 'rs-city',
 	completed_at: '2026-06-15T00:00:00Z',
@@ -375,24 +342,6 @@ test('a sample_point metric defaults the distribution chart to violin', async ()
 	await expect
 		.element(screen.getByRole('button', { name: 'Violin' }))
 		.toHaveAttribute('aria-pressed', 'true');
-});
-
-test('comparing legacy shows modern vs legacy-v0 means', async () => {
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
-		indicators: [modernPairItem, legacyPairItem],
-		valuesByRsid: {
-			'rs-modern': { c0: 0.8, c1: 0.6 },
-			'rs-legacy': { c0: 0.5, c1: 0.5 }
-		}
-	});
-	const screen = render(Harness, { client: new QueryClient() });
-	// The modern↔legacy pair is one renderable row, auto-selected. A computed legacy
-	// twin exists → the compare toggle appears; turn it on.
-	await screen.getByRole('switch').click();
-	await expect.element(screen.getByText('Legacy v0', { exact: true })).toBeInTheDocument();
-	// Modern mean (0.8, 0.6) = 0.70; legacy mean (0.5, 0.5) = 0.50.
-	await expect.element(screen.getByText('0.70')).toBeInTheDocument();
-	await expect.element(screen.getByText('0.50')).toBeInTheDocument();
 });
 
 test('region-grain-only indicators → the compute prompt (no map-renderable metric)', async () => {

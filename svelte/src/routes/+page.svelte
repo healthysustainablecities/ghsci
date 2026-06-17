@@ -50,8 +50,7 @@
 
 	const cfg = $derived(projectStore.config);
 	const m = $derived(manifest.data);
-	// Match the Indicators page: count LOGICAL indicators (modern↔legacy formula
-	// pairs collapse to one row), not the raw catalog (which counts both variants).
+	// Match the Indicators page: count logical indicators (one per catalog item).
 	const logical = $derived(buildLogicalIndicators(listing.data?.items ?? []));
 	const computed = $derived(logical.filter((l) => l.primary.computed).length);
 	const total = $derived(logical.length);

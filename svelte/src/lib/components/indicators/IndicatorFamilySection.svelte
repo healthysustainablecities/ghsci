@@ -1,8 +1,8 @@
 <script lang="ts">
 	// One collapsible family card (read-only status view): a header (icon, name,
 	// computed count, progress bar) over a refined table of the family's logical
-	// indicators. Renders one row per LogicalIndicator — modern↔legacy pairs are
-	// already merged upstream. Counts/progress and per-row status reflect the
+	// indicators. Renders one row per LogicalIndicator (one per catalog item).
+	// Counts/progress and per-row status reflect the
 	// in-flight run live via `live` (slug → task status), so the card advances as
 	// indicators finish computing.
 	import FamilyCard from './FamilyCard.svelte';
@@ -65,14 +65,6 @@
 					<td class="px-4 py-2">
 						<div class="flex items-center gap-2">
 							<span class="font-medium">{row.primary.name}</span>
-							{#if row.legacy}
-								<span
-									title="Has a legacy-v0 formula variant (compare in Results)"
-									class="rounded border border-amber-500/30 px-1 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400"
-								>
-									legacy
-								</span>
-							{/if}
 						</div>
 						<div class="text-muted-foreground font-mono text-xs">{row.primary.slug}</div>
 					</td>
