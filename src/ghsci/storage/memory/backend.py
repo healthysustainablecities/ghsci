@@ -203,6 +203,7 @@ class MemoryBackend:
             raise ProjectInUseError(str(project_id))
         self.task.delete_for_project(project_id)
         self.run.delete_for_project(project_id)
+        self.project_layers_manifest.delete(project_id)
         self.project_config.delete_project(project_id)
         self._project_backends.pop(project_id, None)
 
@@ -218,9 +219,10 @@ class MemoryBackend:
             raise ProjectInUseError(str(project_id))
         self.task.delete_for_project(project_id)
         self.run.delete_for_project(project_id)
+        self.project_layers_manifest.delete(project_id)
         self._project_backends.pop(project_id, None)
 
-    def factory_reset(self) -> None:
+    def delete_all_projects(self) -> None:
         """Delete every project (loops ``delete_project``). Refuses with
         ``ProjectInUseError`` (409) if ANY run is in flight. Idempotent —
         safe to re-run. Mirrors the DuckDB adapter minus the filesystem."""
@@ -229,6 +231,31 @@ class MemoryBackend:
             raise ProjectInUseError(str(inflight.project_id))
         for record in self.project_config.list_projects():
             self.delete_project(record.id)
+
+    def delete_indicator_results(self, project_id: ProjectId) -> int:
+        """Delete every indicator result for one project (features + config kept).
+        Raises ``UnknownProjectError`` (404); ``ProjectInUseError`` (409) if a run
+        is in flight. Returns the result-set count removed; 0 when the project's
+        backend was never materialized. Mirrors the DuckDB adapter."""
+        self.project_config.get_project(project_id)  # → UnknownProjectError (404)
+        if self.run.find_in_flight(project_id, None) is not None:
+            raise ProjectInUseError(str(project_id))
+        pb = self._project_backends.get(project_id)
+        return int(pb.indicator_result.delete_all()) if pb is not None else 0
+
+    def delete_all_indicator_results(self) -> int:
+        """Delete indicator results across ALL projects. Refuses with
+        ``ProjectInUseError`` (409) if ANY run is in flight. Skips
+        never-materialized projects. Idempotent. Mirrors the DuckDB adapter."""
+        inflight = self.run.find_any_in_flight()
+        if inflight is not None:
+            raise ProjectInUseError(str(inflight.project_id))
+        total = 0
+        for record in self.project_config.list_projects():
+            pb = self._project_backends.get(record.id)
+            if pb is not None:
+                total += int(pb.indicator_result.delete_all())
+        return total
 
     def open_apply_atomic(
         self,

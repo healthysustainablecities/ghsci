@@ -190,6 +190,14 @@ class IndicatorResultRepository(Protocol):
         masquerade as reusable work.
         """
 
+    def delete_all(self) -> int:
+        """Delete every result set + its per-feature rows for this project.
+
+        The data-only cleanup behind Settings → Maintenance "Delete indicator
+        results": wipes computed results so they can be recomputed without a full
+        re-ingest, leaving features/observations untouched. Returns the number of
+        result *sets* removed. Idempotent (returns 0 when there are none)."""
+
     def list_results(
         self,
         result_set_id: IndicatorResultSetId,

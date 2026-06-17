@@ -640,6 +640,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/indicator-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Indicator Results
+         * @description Delete ALL computed indicator results for one project, keeping its
+         *     ingested features/observations and config. Lets you recompute indicators
+         *     without a full re-ingest (Settings → Maintenance).
+         *
+         *     ``204`` on success, ``404`` if the project is unknown, ``409`` if a run is in
+         *     flight. No-op (still ``204``) when the project has no results.
+         */
+        delete: operations["delete_indicator_results_api_v1_projects__project_id__indicator_results_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/indicator-results/{result_set_id}/values": {
         parameters: {
             query?: never;
@@ -828,6 +853,28 @@ export interface paths {
          *     canonical data lost. ``204`` on success, ``409`` if any run is in flight.
          */
         delete: operations["clear_scratch_api_v1_system_scratch_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/indicator-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Clear All Indicator Results
+         * @description Delete ALL indicator results across every project (features + config kept).
+         *     Lets you recompute indicators system-wide without re-ingesting. ``204`` on
+         *     success, ``409`` if any run is in flight.
+         */
+        delete: operations["clear_all_indicator_results_api_v1_system_indicator_results_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1472,8 +1519,6 @@ export interface components {
             key: string;
             /** Label */
             label: string;
-            /** Path */
-            path: string | null;
             /** Bytes */
             bytes: number;
         };
@@ -2461,6 +2506,35 @@ export interface operations {
             };
         };
     };
+    delete_indicator_results_api_v1_projects__project_id__indicator_results_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_indicator_result_values_api_v1_projects__project_id__indicator_results__result_set_id__values_get: {
         parameters: {
             query?: {
@@ -2706,6 +2780,24 @@ export interface operations {
         };
     };
     clear_scratch_api_v1_system_scratch_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    clear_all_indicator_results_api_v1_system_indicator_results_delete: {
         parameters: {
             query?: never;
             header?: never;

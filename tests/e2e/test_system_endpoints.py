@@ -105,4 +105,36 @@ def test_system_mutations_blocked_by_in_flight_run() -> None:
     # Every system-wide mutation must refuse while a run is in flight.
     assert client.delete("/api/v1/system/cache").status_code == 409
     assert client.delete("/api/v1/system/scratch").status_code == 409
+    assert client.delete("/api/v1/system/indicator-results").status_code == 409
     assert client.post("/api/v1/system/reset").status_code == 409
+
+
+@pytest.mark.e2e
+def test_delete_project_indicator_results_status_codes() -> None:
+    client = TestClient(create_app(MemoryBackend()))
+    pid = str(uuid4())
+    client.put(
+        f"/api/v1/projects/{pid}/draft", json={"name": "Turin", "codename": "turin"}
+    )
+    # No results yet → still a successful no-op.
+    assert client.delete(f"/api/v1/projects/{pid}/indicator-results").status_code == 204
+    # Unknown project → 404.
+    assert (
+        client.delete(f"/api/v1/projects/{uuid4()}/indicator-results").status_code
+        == 404
+    )
+
+
+@pytest.mark.e2e
+def test_delete_project_indicator_results_in_flight_409() -> None:
+    backend = MemoryBackend()
+    client = TestClient(create_app(backend))
+    pid = ProjectId(uuid4())
+    _open_in_flight_run(backend, pid)
+    assert client.delete(f"/api/v1/projects/{pid}/indicator-results").status_code == 409
+
+
+@pytest.mark.e2e
+def test_delete_all_indicator_results_returns_204() -> None:
+    client = TestClient(create_app(MemoryBackend()))
+    assert client.delete("/api/v1/system/indicator-results").status_code == 204

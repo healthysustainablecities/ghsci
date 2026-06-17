@@ -68,6 +68,17 @@ def clear_scratch(request: Request) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.delete("/indicator-results", status_code=status.HTTP_204_NO_CONTENT)
+def clear_all_indicator_results(request: Request) -> Response:
+    """Delete ALL indicator results across every project (features + config kept).
+    Lets you recompute indicators system-wide without re-ingesting. ``204`` on
+    success, ``409`` if any run is in flight."""
+    backend = request.app.state.backend
+    _guard_no_runs_in_flight(backend)
+    backend.delete_all_indicator_results()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/reset", status_code=status.HTTP_204_NO_CONTENT)
 def factory_reset(request: Request) -> Response:
     """**Factory reset** — delete ALL projects, databases, caches and downloads,
