@@ -2021,6 +2021,39 @@
         "title": "CancelResponse",
         "description": "``POST /runs/{id}/cancel`` 202 body."
       },
+      "ChoroplethStats": {
+        "properties": {
+          "attribute": {
+            "type": "string",
+            "title": "Attribute"
+          },
+          "min": {
+            "type": "number",
+            "title": "Min"
+          },
+          "max": {
+            "type": "number",
+            "title": "Max"
+          },
+          "percentiles": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Percentiles"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "attribute",
+          "min",
+          "max",
+          "percentiles"
+        ],
+        "title": "ChoroplethStats",
+        "description": "The DATA summary a choropleth layer needs for CLIENT-SIDE classification \u2014 the\nglobal value distribution the frontend can't derive from vector tiles (which are\nviewport subsets). This is the tilestats-in-TileJSON pattern: a compact summary\nrides the manifest (the TileJSON-equivalent), fetched once + cached, so geojson\nand MVT layers classify identically.\n\n``percentiles`` is an evenly-spaced quantile array (0%,1%,\u2026,100% \u2192 101 points): a\nfixed-size sorted resample of the distribution that serves every classification\nmethod client-side \u2014 ``min``/``max`` for equal-interval, interpolation for\nquantile, a faithful input for ckmeans natural breaks \u2014 regardless of feature\ncount. It is DATA, not a classification DECISION: the frontend still picks the\nmethod, class count, and ramp and computes the breaks."
+      },
       "CurrentRegionResponse": {
         "properties": {
           "kind": {
@@ -2499,6 +2532,16 @@
               }
             ],
             "title": "Choropleth Attribute"
+          },
+          "choropleth_stats": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChoroplethStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "geojson_url": {
             "anyOf": [

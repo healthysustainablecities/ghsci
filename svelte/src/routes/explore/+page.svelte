@@ -405,7 +405,7 @@
 			bbox={region.data ?? null}
 			version={m?.version ?? null}
 		/>
-		<LayerPanel {layers} projectId={projectStore.id} />
+		<LayerPanel {layers} />
 	{:else}
 		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
 			<p class="text-muted-foreground max-w-md text-sm">

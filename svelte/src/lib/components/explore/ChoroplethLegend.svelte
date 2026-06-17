@@ -1,38 +1,24 @@
 <script lang="ts">
 	// Graduated legend for a choropleth MANIFEST layer (e.g. grid cells by
-	// population). A thin wrapper over the generic GraduatedLegend: it classifies the
-	// layer's per-feature values CLIENT-side into the SAME scale the map paints
-	// (shared classification + palette prefs, and the same shared GeoJSON query as
-	// `GeoJsonLayer` — same TanStack key → same cached values → identical scale, so
-	// legend and map can't drift). Keeps the Explore layer-panel's `pl-6` indent.
-	import { layerGeojsonQuery, type LayerManifestEntry } from '$lib/api/layers';
+	// population). A thin wrapper over the generic GraduatedLegend: it builds the SAME
+	// scale the map paints from the layer's global value summary
+	// (`choropleth_stats.percentiles`, on the manifest) under the shared classification
+	// + palette prefs — so legend and map can't drift, and it's transport-agnostic (no
+	// geometry fetch). Keeps the Explore layer-panel's `pl-6` indent.
+	import { type LayerManifestEntry } from '$lib/api/layers';
 	import { choroplethScale } from '$lib/choropleth';
 	import { paletteRamp } from './palettes';
 	import { attrLabel, resolveClassification } from './layerCatalog';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import GraduatedLegend from './GraduatedLegend.svelte';
 
-	let { projectId, layer }: { projectId: string; layer: LayerManifestEntry } = $props();
+	let { layer }: { layer: LayerManifestEntry } = $props();
 
-	const attr = $derived(layer.choropleth_attribute);
-	// Shares the cache key with GeoJsonLayer's fetch; only enabled for a choropleth.
-	const features = layerGeojsonQuery(
-		() => projectId,
-		() => layer.type_slug,
-		() => !!attr
-	);
-
-	const values = $derived.by<number[]>(() => {
-		if (!attr || !features.data) return [];
-		return features.data.features
-			.map((f) => f.properties?.[attr])
-			.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
-	});
-
+	const stats = $derived(layer.choropleth_stats);
 	const scale = $derived(
-		attr
+		stats
 			? choroplethScale(
-					values,
+					stats.percentiles,
 					resolveClassification(layer.type_slug, prefsStore.prefs),
 					paletteRamp(
 						prefsStore.prefs.palette,
@@ -41,7 +27,7 @@
 				)
 			: null
 	);
-	const label = $derived(attr ? attrLabel(attr) : '');
+	const label = $derived(stats ? attrLabel(stats.attribute) : '');
 </script>
 
 {#if scale}

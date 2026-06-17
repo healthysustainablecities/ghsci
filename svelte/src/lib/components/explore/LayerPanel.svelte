@@ -21,7 +21,7 @@
 
 	type VisibleLayer = LayerManifestEntry & { visible: boolean };
 
-	let { layers, projectId }: { layers: VisibleLayer[]; projectId: string } = $props();
+	let { layers }: { layers: VisibleLayer[] } = $props();
 
 	const prefs = $derived(prefsStore.prefs);
 	// Reflects the selected palette (updates live when it changes in Preferences).
@@ -88,7 +88,7 @@
 					</span>
 				</div>
 				{#if layer.choropleth_attribute && layer.visible}
-					<ChoroplethLegend {layer} {projectId} />
+					<ChoroplethLegend {layer} />
 				{/if}
 			</li>
 		{/each}

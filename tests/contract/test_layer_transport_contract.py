@@ -211,10 +211,50 @@ def test_build_layers_manifest_parity(project_backend: Any) -> None:
     # Classification (breaks/class-count/ramp) is owned by the frontend.
     assert by_slug["grid_cell"].choropleth_attribute == "population_total"
     assert by_slug["region"].choropleth_attribute is None
+    # No population observations seeded → no distribution summary (flat-fill fallback).
+    assert by_slug["grid_cell"].choropleth_stats is None
     # region present but does not by itself constitute "data".
     assert manifest.has_data is True
     # z-order: region (10) before grid_cell (20).
     assert [e.type_slug for e in manifest.layers] == ["region", "grid_cell"]
+
+
+@pytest.mark.contract
+def test_manifest_choropleth_stats(project_backend: Any) -> None:
+    """With population observations, a choropleth layer carries a DATA distribution
+    summary (attribute + min/max + a monotonic percentile array) so the client can
+    classify globally — no server-side breaks. Backend-agnostic (list_current_values)."""
+    backend, _kind = project_backend
+    _seed(backend)
+    grid = backend.feature.list_current_features(feature_type_slug="grid_cell")
+    src = _source(backend, slot="population", role="population")
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=grid[i].id,
+                source_id=src,
+                ingestion_run_id=IngestionRunId(uuid4()),
+                attribute_key="population_total",
+                value_type="numeric",
+                value_numeric=value,
+                unit="people",
+                valid_from=datetime.now(UTC),
+            )
+            for i, value in enumerate((10.0, 200.0))
+        ]
+    )
+    manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
+    stats = {e.type_slug: e for e in manifest.layers}["grid_cell"].choropleth_stats
+    assert stats is not None
+    assert stats.attribute == "population_total"
+    assert stats.min == 10.0
+    assert stats.max == 200.0
+    # Evenly-spaced percentiles, bounded by min/max and monotonic non-decreasing.
+    assert stats.percentiles[0] == 10.0
+    assert stats.percentiles[-1] == 200.0
+    assert all(
+        b >= a for a, b in zip(stats.percentiles, stats.percentiles[1:], strict=False)
+    )
 
 
 @pytest.mark.contract

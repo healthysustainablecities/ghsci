@@ -4,6 +4,7 @@ import {
 	CATALOG_BY_SLUG,
 	LAYER_CATALOG,
 	attrLabel,
+	layerPaint,
 	paintLayerIds,
 	resolveLayerStyle,
 	tooltipFor
@@ -158,5 +159,33 @@ describe('paintLayerIds', () => {
 		expect(paintLayerIds('grid_cell', 'fill')).toEqual(['grid_cell:fill', 'grid_cell:outline']);
 		expect(paintLayerIds('network', 'line')).toEqual(['network:line']);
 		expect(paintLayerIds('poi', 'circle')).toEqual(['poi:circle']);
+	});
+});
+
+// layerPaint classifies from the value summary the caller passes (the layer's
+// `choropleth_stats.percentiles` on the manifest) — transport-agnostic: GeoJsonLayer
+// and MvtLayer feed the SAME array, so a big (MVT) grid classifies into real classes
+// rather than one flat colour (the Turin regression).
+describe('layerPaint choropleth (from a transport-agnostic value summary)', () => {
+	const grid = manifestLayer('grid_cell', 'population_total');
+
+	it('classifies a choropleth layer into multiple classes from the value array', () => {
+		const percentiles = Array.from({ length: 101 }, (_, i) => i); // 0..100
+		const paint = layerPaint(grid, DEFAULT_PREFS, percentiles);
+		expect(paint.choropleth).not.toBeNull();
+		const color = paint.choropleth!.fill!['fill-color'] as unknown[];
+		const step = color[2] as unknown[]; // case(has attr → step(...), no-data)
+		expect(step[0]).toBe('step');
+		// ['step', input, c0, b1, c1, …] — > 3 entries ⇒ more than one class (real breaks).
+		expect(step.length).toBeGreaterThan(3);
+	});
+
+	it('a non-choropleth layer has no choropleth paint', () => {
+		expect(layerPaint(manifestLayer('region'), DEFAULT_PREFS, []).choropleth).toBeNull();
+	});
+
+	it('an empty summary degenerates to a single flat colour (no step), not multi-class', () => {
+		const color = layerPaint(grid, DEFAULT_PREFS, []).choropleth!.fill!['fill-color'] as unknown[];
+		expect(typeof color[2]).toBe('string'); // single colour, not a step expression
 	});
 });

@@ -29,6 +29,28 @@ _log = logging.getLogger("ghsci.api.layers")
 DEFAULT_FEATURE_CAP = 50_000
 
 
+class ChoroplethStats(BaseModel):
+    """The DATA summary a choropleth layer needs for CLIENT-SIDE classification — the
+    global value distribution the frontend can't derive from vector tiles (which are
+    viewport subsets). This is the tilestats-in-TileJSON pattern: a compact summary
+    rides the manifest (the TileJSON-equivalent), fetched once + cached, so geojson
+    and MVT layers classify identically.
+
+    ``percentiles`` is an evenly-spaced quantile array (0%,1%,…,100% → 101 points): a
+    fixed-size sorted resample of the distribution that serves every classification
+    method client-side — ``min``/``max`` for equal-interval, interpolation for
+    quantile, a faithful input for ckmeans natural breaks — regardless of feature
+    count. It is DATA, not a classification DECISION: the frontend still picks the
+    method, class count, and ramp and computes the breaks."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    attribute: str
+    min: float
+    max: float
+    percentiles: list[float]
+
+
 class LayerManifestEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -46,10 +68,13 @@ class LayerManifestEntry(BaseModel):
     choropleth_attribute: str | None = None
     """The observation key this layer is a choropleth on (a layer-registry fact),
     or ``None`` for a flat-fill layer. CLASSIFICATION is a visualization concern
-    owned entirely by the frontend (`$lib/choropleth`): it reads the per-feature
-    values already baked into the geojson/MVT responses and computes the scheme,
-    class count, and colour ramp client-side. The data layer never computes breaks
-    — so a viz change needs no backend edit and can't stale the manifest cache."""
+    owned entirely by the frontend (`$lib/choropleth`): it computes the scheme, class
+    count, and colour ramp client-side. The data layer never computes breaks — so a
+    viz change needs no backend edit and can't stale the manifest cache."""
+    choropleth_stats: ChoroplethStats | None = None
+    """The value distribution summary for a choropleth layer (``None`` until the layer
+    has numeric observations), so the client can classify globally even when geometry
+    is delivered as viewport-subset MVT tiles. See ``ChoroplethStats``."""
     geojson_url: str | None = None
     tile_url_template: str | None = None
 
@@ -110,6 +135,60 @@ class LayerFeatureCollection(BaseModel):
     features: list[dict[str, Any]]
     count: int
     truncated: bool = False
+
+
+# Resolution of the percentile summary (0%,1%,…,100% → 101 points). 1% steps give a
+# faithful, fixed-size resample of the distribution for any classification method,
+# independent of feature count.
+_PERCENTILE_STOPS = 101
+
+
+def _percentiles(values: list[float], stops: int) -> list[float]:
+    """A ``stops``-point evenly-spaced quantile array over ``values`` (sorted), linear-
+    interpolated. ``stops`` ≥ 2; result[0] == min, result[-1] == max. The client
+    classifies from this (equal/quantile/natural) without the full value array."""
+    s = sorted(values)
+    n = len(s)
+    if n == 1:
+        return [s[0]] * stops
+    out: list[float] = []
+    for i in range(stops):
+        pos = (i / (stops - 1)) * (n - 1)
+        lo = int(pos)
+        hi = min(lo + 1, n - 1)
+        out.append(s[lo] + (s[hi] - s[lo]) * (pos - lo))
+    return out
+
+
+def _choropleth_stats(
+    project_backend: Any,
+    *,
+    style: LayerStyle,
+    type_slug: str,
+    scenario_id: ScenarioId | None,
+) -> ChoroplethStats | None:
+    """The value distribution summary for a choropleth layer, or ``None`` when it has
+    no numeric values yet (caller renders a flat fill). DATA only — min/max + a
+    percentile resample; the frontend owns the classification. Reuses
+    ``observation.list_current_values`` (both backends); the same value scan the
+    former ``_choropleth_meta`` ran, now yielding a summary instead of baked breaks."""
+    attr = style.choropleth_attribute
+    if attr is None:
+        return None
+    values_by_feature = project_backend.observation.list_current_values(
+        attribute_key=attr,
+        feature_type_slug=type_slug,
+        scenario_id=scenario_id,
+    )
+    values = [v for v in values_by_feature.values() if v is not None]
+    if not values:
+        return None
+    return ChoroplethStats(
+        attribute=attr,
+        min=min(values),
+        max=max(values),
+        percentiles=_percentiles(values, _PERCENTILE_STOPS),
+    )
 
 
 def resolve_transport(style: LayerStyle, count: int) -> TransportHint:
@@ -174,6 +253,12 @@ def build_layers_manifest(
                 default_visible=style.default_visible,
                 scenario_aware=style.scenario_aware,
                 choropleth_attribute=style.choropleth_attribute,
+                choropleth_stats=_choropleth_stats(
+                    project_backend,
+                    style=style,
+                    type_slug=slug,
+                    scenario_id=scenario_id,
+                ),
                 geojson_url=(f"{base}/geojson" if transport == "geojson" else None),
                 tile_url_template=(
                     f"/api/v1/projects/{project_id}/tiles/{slug}/{{z}}/{{x}}/{{y}}.mvt"
@@ -216,6 +301,7 @@ def feature_collection(rows: list[Any], *, cap: int) -> LayerFeatureCollection:
 
 __all__ = [
     "DEFAULT_FEATURE_CAP",
+    "ChoroplethStats",
     "DataState",
     "LastRun",
     "LayerFeatureCollection",
