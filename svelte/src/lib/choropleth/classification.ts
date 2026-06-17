@@ -1,0 +1,72 @@
+// Pure, framework-agnostic choropleth CLASSIFICATION: a value array → interior
+// class breaks under a chosen method + class count. No Svelte / MapLibre / colour —
+// this is the data→breaks step, reusable by ANY choropleth (Explore map, Results
+// map, legend, histogram). Colour mapping lives in `scale.ts` + `palettes.ts`; the
+// MapLibre paint expressions live in `components/explore/paint.ts`. Methods sit in a
+// small registry so adding/removing one is local.
+import { ckmeans } from 'simple-statistics';
+
+/** Classification scheme. `quantile` = equal-count bins; `equal` = equal-width
+ *  bins; `natural` = ckmeans optimal 1-D clustering (the modern natural-breaks —
+ *  simple-statistics deprecated Jenks in favour of ckmeans). */
+export type ClassMethod = 'quantile' | 'equal' | 'natural';
+
+export interface Classification {
+	method: ClassMethod;
+	classes: number;
+}
+
+/** The app-wide default applied to every choropleth until a per-layer override is
+ *  set (see `MapPrefs`). 7 quantile classes read well for a city grid. */
+export const DEFAULT_CLASSIFICATION: Classification = { method: 'quantile', classes: 7 };
+
+/** Allowed class-count range (d3 ColorBrewer `scheme*` arrays exist for 3..9). */
+export const MIN_CLASSES = 3;
+export const MAX_CLASSES = 9;
+
+type BreakFn = (sorted: number[], classes: number) => number[];
+
+const METHODS: Record<ClassMethod, BreakFn> = {
+	quantile: (sorted, classes) => {
+		const n = sorted.length;
+		const q = (p: number): number => {
+			const i = p * (n - 1);
+			const lo = Math.floor(i);
+			const hi = Math.ceil(i);
+			return sorted[lo] + (sorted[hi] - sorted[lo]) * (i - lo);
+		};
+		return Array.from({ length: classes - 1 }, (_, k) => q((k + 1) / classes));
+	},
+	equal: (sorted, classes) => {
+		const min = sorted[0];
+		const max = sorted[sorted.length - 1];
+		const step = (max - min) / classes;
+		return Array.from({ length: classes - 1 }, (_, k) => min + step * (k + 1));
+	},
+	natural: (sorted, classes) => {
+		// ckmeans needs k ≤ #distinct values, else it throws — clamp. The break
+		// between two clusters is the LOWER edge of the next cluster, matching the
+		// `step` semantics used to paint (value ≥ break → next class).
+		const k = Math.min(classes, new Set(sorted).size);
+		if (k < 2) return [];
+		return ckmeans(sorted, k)
+			.slice(1)
+			.map((cluster) => cluster[0]);
+	}
+};
+
+/** Interior class breaks (count ≤ `classes - 1`) for `values` under `method`.
+ *  Always strictly increasing and strictly inside (min, max), de-duplicated — so the
+ *  MapLibre `step` stops are valid and a near-constant metric collapses to fewer
+ *  classes rather than emitting equal/duplicate breaks. Empty or single-valued input
+ *  → `[]` (one class). Non-finite values are dropped. */
+export function classify(values: number[], { method, classes }: Classification): number[] {
+	const sorted = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+	const n = sorted.length;
+	if (n === 0 || classes < 2) return [];
+	const min = sorted[0];
+	const max = sorted[n - 1];
+	if (min === max) return [];
+	const raw = METHODS[method](sorted, classes);
+	return [...new Set(raw)].filter((b) => b > min && b < max).sort((a, b) => a - b);
+}

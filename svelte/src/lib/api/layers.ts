@@ -10,9 +10,9 @@ import type { components } from '$lib/api/schema';
 // These mirror the backend response models 1:1, so source them from the generated
 // OpenAPI client (`components['schemas']`) rather than re-declaring them — that way
 // they can't silently drift from the API. Field-level semantics live on the Pydantic
-// models in `api/layers_service.py`; the choropleth scale is computed server-side so
-// every tile + the legend share the same class breaks.
-export type ChoroplethMeta = components['schemas']['ChoroplethMeta'];
+// models in `api/layers_service.py`. A layer entry carries only `choropleth_attribute`
+// (which attribute it's a choropleth on); CLASSIFICATION is owned by the frontend
+// (`$lib/choropleth`), computed client-side from the per-feature values.
 export type LayerManifestEntry = components['schemas']['LayerManifestEntry'];
 export type LayerTransport = LayerManifestEntry['transport'];
 export type LastRun = components['schemas']['LastRun'];

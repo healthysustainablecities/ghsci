@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { PALETTES, DEFAULT_PALETTE_ID, paletteRamp } from './palettes';
-import { CHOROPLETH_RAMP, DEFAULT_PREFS } from './paint';
+import { PALETTES, DEFAULT_PALETTE_ID, paletteRamp, CHOROPLETH_RAMP } from './palettes';
+import { DEFAULT_PREFS } from './paint';
 
 describe('choropleth palettes', () => {
-	it('every palette has exactly CHOROPLETH_RAMP.length class colours', () => {
+	it('every palette preview has CHOROPLETH_RAMP.length class colours', () => {
 		for (const p of PALETTES) expect(p.ramp).toHaveLength(CHOROPLETH_RAMP.length);
 	});
 
@@ -17,8 +17,6 @@ describe('choropleth palettes', () => {
 	});
 
 	it('the prefs default palette agrees with DEFAULT_PALETTE_ID', () => {
-		// paint.ts keeps the literal to avoid a paint↔palettes import cycle; this
-		// guards that the two stay in lockstep.
 		expect(DEFAULT_PREFS.palette).toBe(DEFAULT_PALETTE_ID);
 	});
 
@@ -27,15 +25,20 @@ describe('choropleth palettes', () => {
 		expect(paletteRamp(undefined)).toEqual(CHOROPLETH_RAMP);
 	});
 
-	it('the blues palette reproduces the historical default ramp', () => {
-		expect(paletteRamp('blues')).toEqual(CHOROPLETH_RAMP);
+	it('the blues scheme reproduces the historical default ramp at 7 classes', () => {
+		expect(paletteRamp('blues', 7)).toEqual(CHOROPLETH_RAMP);
 	});
 
-	it('a perceptual palette resolves to its sampled colours', () => {
-		const viridis = paletteRamp('viridis');
-		expect(viridis).toHaveLength(CHOROPLETH_RAMP.length);
+	it('class count drives the ramp length (5 vs 7) for schemes and interpolators', () => {
+		expect(paletteRamp('blues', 5)).toHaveLength(5);
+		expect(paletteRamp('viridis', 5)).toHaveLength(5);
+		expect(paletteRamp('viridis', 7)).toHaveLength(7);
+	});
+
+	it('a perceptual palette resolves to sampled colour strings', () => {
+		const viridis = paletteRamp('viridis', 7);
+		expect(viridis).toHaveLength(7);
 		expect(viridis).not.toEqual(CHOROPLETH_RAMP);
-		// d3 returns hex (#rrggbb) or rgb(...) — every entry is a non-empty colour string.
 		for (const c of viridis) expect(c).toMatch(/^#|^rgb/);
 	});
 });

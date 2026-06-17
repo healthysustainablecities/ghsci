@@ -1017,24 +1017,29 @@ export interface components {
             status: "cancellation_requested" | "already_terminal";
         };
         /**
-         * ChoroplethMeta
-         * @description Graduated-colour scale for a choropleth layer, computed server-side once so
-         *     every tile + the legend share the SAME class breaks (per-tile MVT can't derive
-         *     global quantiles). The frontend maps ``breaks`` → ramp colours.
+         * ChoroplethStats
+         * @description The DATA summary a choropleth layer needs for CLIENT-SIDE classification — the
+         *     global value distribution the frontend can't derive from vector tiles (which are
+         *     viewport subsets). This is the tilestats-in-TileJSON pattern: a compact summary
+         *     rides the manifest (the TileJSON-equivalent), fetched once + cached, so geojson
+         *     and MVT layers classify identically.
          *
-         *     ``breaks`` are the interior quantile boundaries (``len == classes - 1``,
-         *     strictly increasing); ``min``/``max`` bound the legend. Colours are a frontend
-         *     concern (the ramp lives there), so they're intentionally not carried here.
+         *     ``percentiles`` is an evenly-spaced quantile array (0%,1%,…,100% → 101 points): a
+         *     fixed-size sorted resample of the distribution that serves every classification
+         *     method client-side — ``min``/``max`` for equal-interval, interpolation for
+         *     quantile, a faithful input for ckmeans natural breaks — regardless of feature
+         *     count. It is DATA, not a classification DECISION: the frontend still picks the
+         *     method, class count, and ramp and computes the breaks.
          */
-        ChoroplethMeta: {
+        ChoroplethStats: {
             /** Attribute */
             attribute: string;
-            /** Breaks */
-            breaks: number[];
             /** Min */
             min: number;
             /** Max */
             max: number;
+            /** Percentiles */
+            percentiles: number[];
         };
         /** CurrentRegionResponse */
         CurrentRegionResponse: {
@@ -1239,7 +1244,9 @@ export interface components {
             default_visible: boolean;
             /** Scenario Aware */
             scenario_aware: boolean;
-            choropleth?: components["schemas"]["ChoroplethMeta"] | null;
+            /** Choropleth Attribute */
+            choropleth_attribute?: string | null;
+            choropleth_stats?: components["schemas"]["ChoroplethStats"] | null;
             /** Geojson Url */
             geojson_url?: string | null;
             /** Tile Url Template */

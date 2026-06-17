@@ -15,7 +15,7 @@
 	import { layersManifestQuery, regionBboxQuery, layerGeojsonQuery } from '$lib/api/layers';
 	import { projectIndicatorsQuery, isRenderableResultItem } from '$lib/api/indicators';
 	import { resultValuesQuery } from '$lib/api/results';
-	import { choroplethScaleFromValues } from '$lib/components/explore/paint';
+	import { choroplethScale } from '$lib/choropleth';
 	import { paletteRamp } from '$lib/components/explore/palettes';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import { topbar } from '$lib/stores/topbar.svelte';
@@ -46,7 +46,7 @@
 	const m = $derived(manifest.data);
 	const dataState = $derived(m?.data_state ?? null);
 	const gridLayer = $derived(
-		m?.layers.find((l) => l.type_slug === 'grid_cell' && l.choropleth) ?? null
+		m?.layers.find((l) => l.type_slug === 'grid_cell' && l.choropleth_attribute) ?? null
 	);
 	const ready = $derived(!!m?.has_data && !!gridLayer);
 	const building = $derived(!!m?.pipeline_running);
@@ -150,10 +150,15 @@
 	});
 	const values = $derived(Object.values(valueById));
 
-	// One scale shared by map + legend + chart: client quantile breaks over the
-	// selected indicator's values.
+	// One scale shared by map + legend + chart: the shared client classifier over the
+	// selected indicator's values, honouring the same method + class count + palette
+	// prefs as the Explore map.
 	const scale = $derived(
-		choroplethScaleFromValues(values, undefined, paletteRamp(prefsStore.prefs.palette))
+		choroplethScale(
+			values,
+			prefsStore.prefs.classification,
+			paletteRamp(prefsStore.prefs.palette, prefsStore.prefs.classification.classes)
+		)
 	);
 
 	const metricLabel = $derived(selectedItem?.name ?? '');

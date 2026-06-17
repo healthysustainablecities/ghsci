@@ -27,11 +27,8 @@
 	import { BASEMAP_STYLE_URL } from '$lib/components/map/basemap';
 	import { featureCollectionBounds } from '$lib/components/map/bounds';
 	import AoiLayer from '$lib/components/map/AoiLayer.svelte';
-	import {
-		choroplethFillPaint,
-		choroplethCirclePaint,
-		type ChoroplethScale
-	} from '$lib/components/explore/paint';
+	import { choroplethFillPaint, choroplethCirclePaint } from '$lib/components/explore/paint';
+	import { type ChoroplethScale } from '$lib/choropleth';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import type { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 	import FeatureTooltip from '$lib/components/map/FeatureTooltip.svelte';

@@ -14,7 +14,7 @@
 	import { brushX, type D3BrushEvent, type BrushBehavior } from 'd3-brush';
 	import { scaleLinear, scaleLog } from 'd3-scale';
 	import { select } from 'd3-selection';
-	import { colorForValue, type ChoroplethScale } from '$lib/components/explore/paint';
+	import { colorForValue, type ChoroplethScale } from '$lib/choropleth';
 	import type { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 
 	let {

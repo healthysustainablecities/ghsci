@@ -54,7 +54,7 @@ def _manifest(version: str) -> dict[str, Any]:
                 "type_slug": "grid_cell",
                 "name": "Population",
                 "count": 42,
-                "choropleth": {"attribute": "population_total", "breaks": [1.0, 2.5]},
+                "choropleth_attribute": "population_total",
             }
         ],
         "pipeline_running": False,
@@ -79,8 +79,8 @@ def test_put_then_get_roundtrips(backend: Any) -> None:
     got = backend.project_layers_manifest.get(pid)
     assert got is not None
     assert got == blob
-    # Deep structure (nested layers + choropleth) survives the round trip.
-    assert got["layers"][0]["choropleth"]["breaks"] == [1.0, 2.5]
+    # Deep structure (nested layers) survives the round trip.
+    assert got["layers"][0]["choropleth_attribute"] == "population_total"
 
 
 @pytest.mark.contract
