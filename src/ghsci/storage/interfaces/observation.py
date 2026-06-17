@@ -135,8 +135,9 @@ class ObservationRepository(Protocol):
         ``include_nulls=False`` (default): observations with
         ``value_numeric IS NULL`` are omitted from the result.
         ``include_nulls=True``: NULL observations included with value
-        ``None`` — Family 1 ``__legacy`` variants need this to detect
-        all-null columns.
+        ``None`` — the Family 1 access scores use this so an origin with no
+        reachable destination arrives as ``None`` and is scored 0 (rather than
+        dropped).
         """
 
     def list_for_feature(

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 import shapely.geometry
@@ -20,6 +21,25 @@ from shapely.geometry.base import BaseMultipartGeometry
 # so the value lives in exactly one place. Buffering is an roi concern, and this
 # module is a leaf both ``settings`` and ``loaders`` import — no import cycle.
 LEGACY_STUDY_BUFFER_M: float = 1600.0
+
+
+@lru_cache(maxsize=1)
+def _geod() -> Any:
+    """The shared WGS84 ``Geod`` (created once; pyproj imported lazily to match
+    this module's no-top-level-pyproj style)."""
+    from pyproj import Geod
+
+    return Geod(ellps="WGS84")
+
+
+def geodesic_area_km2(geom: Any) -> float:
+    """Geodesic area of an EPSG:4326 shapely geometry, in km².
+
+    Single source of truth for the ``abs(Geod.geometry_area_perimeter(g)[0]) /
+    1e6`` computation reused by ``population_per_sqkm``, the region covariates,
+    and ``RasterGridLoader``."""
+    return abs(float(_geod().geometry_area_perimeter(geom)[0])) / 1_000_000.0
+
 
 # Safe grammar for the ``where`` row filter (passed to ``DataFrame.query``,
 # which evaluates Python with the python engine — arbitrary calls / attribute

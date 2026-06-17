@@ -21,14 +21,12 @@
 	import { topbar } from '$lib/stores/topbar.svelte';
 	import { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 	import { Button } from '$lib/components/ui/button';
-	import { Switch } from '$lib/components/ui/switch';
 	import { Map as MapIcon, Calculator } from '@lucide/svelte';
 	import ResultsMap from '$lib/components/results/ResultsMap.svelte';
 	import DistributionChart from '$lib/components/results/DistributionChart.svelte';
 	import GraduatedLegend from '$lib/components/explore/GraduatedLegend.svelte';
 	import BenchmarkCard from '$lib/components/results/BenchmarkCard.svelte';
 	import MetricCombobox from '$lib/components/results/MetricCombobox.svelte';
-	import ParityCompare from '$lib/components/results/ParityCompare.svelte';
 	import ExportMenu from '$lib/components/results/ExportMenu.svelte';
 
 	$effect(() => {
@@ -100,16 +98,6 @@
 		selectedItem?.result_grain === 'sample_point' ? 'sample_point' : 'grid_cell'
 	);
 
-	// The selected (modern) metric's computed legacy-v0 twin, if any → parity compare.
-	const legacyTwin = $derived.by(() => {
-		const it = selectedItem;
-		if (!it || it.is_legacy || !it.variant_slug) return null;
-		const twin = (listing.data?.items ?? []).find((t) => t.slug === it.variant_slug);
-		return twin && twin.computed && twin.result_set_id ? twin : null;
-	});
-	const canCompare = $derived(!!legacyTwin);
-	const compareOn = $derived(selection.compareLegacy && canCompare);
-
 	// Default the distribution chart per grain (violin reads dense per-point
 	// metrics better than bars); re-defaults on a grain change, the toggle overrides.
 	const chartKind = $derived(selection.chartKind);
@@ -140,16 +128,6 @@
 		() => ready
 	);
 	const valuesQuery = resultValuesQuery(projectId, () => selection.selectedResultSetId);
-	// The legacy twin's values (only fetched while comparing).
-	const legacyValuesQuery = resultValuesQuery(projectId, () =>
-		compareOn ? (legacyTwin?.result_set_id ?? null) : null
-	);
-	const legacyValues = $derived.by<number[]>(() => {
-		const vals = legacyValuesQuery.data?.values ?? {};
-		return Object.values(vals).filter(
-			(v): v is number => typeof v === 'number' && Number.isFinite(v)
-		);
-	});
 	const valuesReady = $derived(
 		!selectedItem ||
 			(!!selection.selectedResultSetId &&
@@ -323,15 +301,6 @@
 						<h2 class="text-sm font-semibold">{metricLabel}</h2>
 						<p class="text-muted-foreground text-xs">{metricCaption}</p>
 					</div>
-					{#if canCompare}
-						<label class="flex shrink-0 items-center gap-1.5 text-[11px]">
-							<span class="text-muted-foreground">Legacy</span>
-							<Switch
-								checked={selection.compareLegacy}
-								onCheckedChange={(v) => selection.setCompareLegacy(v)}
-							/>
-						</label>
-					{/if}
 				</div>
 
 				{#if metricLoading}
@@ -378,8 +347,6 @@
 							</div>
 						</div>
 					</section>
-				{:else if compareOn}
-					<ParityCompare modernValues={values} {legacyValues} unit={metricUnit} />
 				{:else}
 					<BenchmarkCard label={metricLabel} caption={metricCaption} unit={metricUnit} {values} />
 				{/if}
@@ -395,24 +362,22 @@
 								Distribution
 							</h3>
 							<div class="flex items-center gap-1">
-								{#if !compareOn}
-									<div class="flex gap-0.5 rounded-md border p-0.5">
-										{#each CHART_KINDS as opt (opt.k)}
-											<button
-												type="button"
-												aria-pressed={chartKind === opt.k}
-												class={`rounded px-1.5 py-0.5 text-[10px] ${
-													chartKind === opt.k
-														? 'bg-accent text-accent-foreground'
-														: 'text-muted-foreground hover:text-foreground'
-												}`}
-												onclick={() => selection.setChartKind(opt.k)}
-											>
-												{opt.label}
-											</button>
-										{/each}
-									</div>
-								{/if}
+								<div class="flex gap-0.5 rounded-md border p-0.5">
+									{#each CHART_KINDS as opt (opt.k)}
+										<button
+											type="button"
+											aria-pressed={chartKind === opt.k}
+											class={`rounded px-1.5 py-0.5 text-[10px] ${
+												chartKind === opt.k
+													? 'bg-accent text-accent-foreground'
+													: 'text-muted-foreground hover:text-foreground'
+											}`}
+											onclick={() => selection.setChartKind(opt.k)}
+										>
+											{opt.label}
+										</button>
+									{/each}
+								</div>
 								<div class="flex gap-0.5 rounded-md border p-0.5">
 									{#each AXIS_SCALES as opt (opt.k)}
 										<button
@@ -446,16 +411,10 @@
 							{values}
 							{scale}
 							{selection}
-							kind={compareOn ? 'hist' : chartKind}
-							compareValues={compareOn ? legacyValues : []}
+							kind={chartKind}
 							bins={binCount}
 							{axisScale}
 						/>
-						{#if compareOn}
-							<p class="text-muted-foreground text-[10px]">
-								<span class="text-[#dc2626]">▬</span> legacy v0 distribution
-							</p>
-						{/if}
 					</section>
 				{/if}
 			</aside>

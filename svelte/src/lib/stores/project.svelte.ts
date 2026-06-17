@@ -104,7 +104,7 @@ interface SamplePointsCfg {
 // Per-indicator method/parameter config (mirrors backend
 // ``project_config.indicators`` / IndicatorSettings). overrides: {slug: {param:
 // value}} validated against each indicator's schema at apply; disabled: slugs to
-// skip (modern vs __legacy variant selection).
+// skip computing (one unified set; no legacy variants).
 export interface IndicatorsCfg {
 	overrides: Record<string, Record<string, unknown>>;
 	disabled: string[];
@@ -261,7 +261,7 @@ export function defaultStreetNetwork(): StreetNetwork {
 function defaultAccessPipeline(): Pick<ProjectDraftConfig, 'sample_points' | 'indicators' | 'poi'> {
 	return {
 		sample_points: { interval_m: 30.0, clip_to_grid_cells: false },
-		// Empty per-indicator config = every indicator on its modern defaults.
+		// Empty per-indicator config = every indicator on its published defaults.
 		indicators: { overrides: {}, disabled: [] },
 		poi: { who_destinations_path: null, layer2_overlay_path: null, id_presets_dir: null }
 	};
