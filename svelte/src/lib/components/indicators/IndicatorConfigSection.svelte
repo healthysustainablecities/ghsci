@@ -9,12 +9,10 @@
 	let {
 		group,
 		collapsed,
-		compareLegacy,
 		onToggle
 	}: {
 		group: FamilyGroup;
 		collapsed: boolean;
-		compareLegacy: boolean;
 		onToggle: () => void;
 	} = $props();
 
@@ -42,7 +40,7 @@
 
 	<div class="divide-y">
 		{#each group.rows as row (row.key)}
-			<IndicatorConfigRow {row} {compareLegacy} />
+			<IndicatorConfigRow {row} />
 		{/each}
 	</div>
 </FamilyCard>

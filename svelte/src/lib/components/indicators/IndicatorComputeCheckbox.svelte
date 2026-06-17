@@ -1,8 +1,7 @@
 <script lang="ts">
 	// The per-indicator "compute this indicator" enable control: a styled checkbox
 	// wired to config.indicators.disabled (unchecked ⇒ slug listed in `disabled`,
-	// skipped when running). Keyed by slug, so it serves both the modern primary
-	// and its legacy twin.
+	// skipped when running). Keyed by slug.
 	import { projectStore, type IndicatorsCfg } from '$lib/stores/project.svelte';
 	import { Checkbox } from '$lib/components/ui/checkbox';
 

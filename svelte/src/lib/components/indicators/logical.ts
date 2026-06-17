@@ -1,19 +1,17 @@
-// Merge model for the /indicators page. A `__legacy` slug is NOT a distinct
-// indicator — it's the same conceptual indicator computed with the legacy-v0
-// formula, paired to its modern twin via `variant_slug`. We collapse each
-// modern↔legacy pair into ONE logical row so the catalog isn't doubled; the
-// legacy variant surfaces only via the parity-compare toggle.
+// Display model for the /indicators page. The catalog is a single unified set —
+// one slug per metric, with the legacy/modern method choice expressed as a
+// *parameter* (not a separate `__legacy` twin). So a logical indicator is a 1:1
+// wrapper over a catalog item; the type is kept as the page's stable display
+// shape (family grouping, counts) even though there is no longer any pairing.
 import type { Component } from 'svelte';
 import type { IndicatorListItem } from '$lib/api/indicators';
 import { familyKey, familyLabel, familyIcon, familyRank } from './families';
 
 export type LogicalIndicator = {
-	/** Conceptual key = the modern slug (or an orphan legacy's own slug). */
+	/** Conceptual key = the indicator slug. */
 	key: string;
-	/** The row we display: the modern formula, or the only item when unpaired. */
+	/** The catalog item this row displays. */
 	primary: IndicatorListItem;
-	/** The legacy-v0 twin, when one exists. */
-	legacy?: IndicatorListItem;
 };
 
 export type FamilyGroup = {
@@ -58,23 +56,11 @@ export function isComputed(item: IndicatorListItem, live: Map<string, string> | 
 	return indicatorState(item, live, false) === 'computed';
 }
 
-/** Collapse modern↔legacy pairs into logical indicators. An orphan `__legacy`
- *  item whose modern twin is absent becomes its own primary (never dropped). */
+/** Wrap each catalog item as a logical indicator (1:1). The unified catalog has
+ *  no `__legacy` twins to collapse, so this is a straight passthrough kept as the
+ *  page's stable display seam. */
 export function buildLogicalIndicators(items: IndicatorListItem[]): LogicalIndicator[] {
-	const buckets = new Map<string, IndicatorListItem[]>();
-	for (const it of items) {
-		const key = it.is_legacy ? (it.variant_slug ?? it.slug) : it.slug;
-		const arr = buckets.get(key);
-		if (arr) arr.push(it);
-		else buckets.set(key, [it]);
-	}
-	const out: LogicalIndicator[] = [];
-	for (const [key, group] of buckets) {
-		const primary = group.find((g) => !g.is_legacy) ?? group[0];
-		const legacy = group.find((g) => g.is_legacy && g !== primary);
-		out.push({ key, primary, legacy });
-	}
-	return out;
+	return items.map((it) => ({ key: it.slug, primary: it }));
 }
 
 /** Bucket logical indicators into ordered family groups with computed counts. */

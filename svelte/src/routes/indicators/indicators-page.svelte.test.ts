@@ -35,8 +35,6 @@ type Listing = {
 		result_set_id: string | null;
 		completed_at: string | null;
 		network_mode: string | null;
-		is_legacy?: boolean;
-		variant_slug?: string | null;
 	}>;
 	ingested: boolean;
 	network_mode: string;
@@ -138,49 +136,6 @@ test('renders the catalog with computed badges and the summary count', async () 
 	await expect.element(screen.getByText('Not computed')).toBeInTheDocument();
 	// Listing alone never launches a run.
 	expect(post).not.toHaveBeenCalled();
-});
-
-test('a modern↔legacy pair renders as one logical row with a legacy badge', async () => {
-	wireGet(
-		listing({
-			items: [
-				{
-					slug: 'sp_access_market_score',
-					name: 'Market access',
-					category: 'accessibility',
-					result_grain: 'sample_point',
-					unit: 'score_0_1',
-					computed: true,
-					result_set_id: 'rs1',
-					completed_at: '2026-06-12T10:00:00Z',
-					network_mode: 'walking',
-					is_legacy: false,
-					variant_slug: 'sp_access_market_score__legacy'
-				},
-				{
-					slug: 'sp_access_market_score__legacy',
-					name: 'Market access (legacy)',
-					category: 'accessibility',
-					result_grain: 'sample_point',
-					unit: 'score_0_1',
-					computed: false,
-					result_set_id: null,
-					completed_at: null,
-					network_mode: null,
-					is_legacy: true,
-					variant_slug: 'sp_access_market_score'
-				}
-			]
-		})
-	);
-	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText('/ 1 indicators computed')).toBeInTheDocument();
-	// Family cards are expanded by default — the pair collapses to ONE row keyed by
-	// the modern slug; the legacy name never gets its own row, counted once.
-	await expect.element(screen.getByText('Market access')).toBeInTheDocument();
-	expect(screen.getByText('Market access (legacy)').query()).toBeNull();
-	// A faint "legacy" badge signals the twin exists (parity comparison lives in Results).
-	await expect.element(screen.getByText('legacy', { exact: true })).toBeInTheDocument();
 });
 
 test('Compute button POSTs the run and hands it to the global tracker', async () => {

@@ -23,10 +23,6 @@ export class ResultsSelection {
 	/** Histogram/violin class count. */
 	binCount = $state<number>(28);
 
-	/** Overlay the selected metric's legacy-v0 twin for parity comparison (only
-	 *  offered when a computed `__legacy` twin exists). */
-	compareLegacy = $state<boolean>(false);
-
 	/** Value of the currently-hovered map feature (drives the chart's bar accent). */
 	hoveredValue = $state<number | null>(null);
 	/** Transient value range from hovering a chart bar (map preview dim). */
@@ -48,7 +44,6 @@ export class ResultsSelection {
 	selectMetric(slug: string | null, resultSetId: string | null): void {
 		this.selectedSlug = slug;
 		this.selectedResultSetId = resultSetId;
-		this.compareLegacy = false;
 		this.hoveredValue = null;
 		this.hoverRange = null;
 		this.brushedRange = null;
@@ -62,10 +57,6 @@ export class ResultsSelection {
 	refreshResultSetId(resultSetId: string): void {
 		if (this.selectedResultSetId === resultSetId) return;
 		this.selectedResultSetId = resultSetId;
-	}
-
-	setCompareLegacy(on: boolean): void {
-		this.compareLegacy = on;
 	}
 
 	setHoveredValue(v: number | null): void {
@@ -110,7 +101,6 @@ export class ResultsSelection {
 		this.chartKind = 'hist';
 		this.axisScale = 'linear';
 		this.binCount = 28;
-		this.compareLegacy = false;
 		this.hoveredValue = null;
 		this.hoverRange = null;
 		this.brushedRange = null;
