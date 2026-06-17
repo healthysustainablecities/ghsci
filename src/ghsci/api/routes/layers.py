@@ -27,6 +27,7 @@ from ghsci.api.layers_service import (
     LayersManifestResponse,
     build_layers_manifest,
     feature_collection,
+    manifest_cache_version,
 )
 from ghsci.api.project_db import (
     in_flight_run,
@@ -48,14 +49,14 @@ def _last_run_payload(row: Any) -> LastRun:
 
 
 def _cache_shape_ok(cached: dict[str, Any]) -> bool:
-    """Self-healing cache guard: a materialized manifest blob is only served if it
-    still validates against the CURRENT ``LayersManifestResponse`` schema. When the
-    manifest shape changes (e.g. a layer entry's choropleth fields), older blobs
-    carry now-forbidden/missing keys → ``ValidationError`` → treated as a miss so
-    the read path rebuilds in the new shape. Robust against ANY future schema drift
-    without a version bump or a one-off cache-clearing migration. (The run-state
-    fields are overwritten per-response, so validating the stored blob as-is is
-    sufficient — it was stored as a full, valid response.)"""
+    """Secondary self-healing guard: a cached blob is only served if it still
+    validates against the CURRENT ``LayersManifestResponse`` schema. The PRIMARY
+    invalidation is the schema fingerprint in the cache version
+    (`manifest_cache_version`), which proactively rebuilds on any structural change —
+    including ADDED optional fields, which this validate-on-read can't catch (a
+    missing optional defaults to None and passes). This stays as a cheap backstop for
+    a genuinely malformed stored blob (the run-state fields are overwritten per
+    response, so validating the stored blob as-is is sufficient)."""
     try:
         LayersManifestResponse.model_validate(cached)
         return True
@@ -151,10 +152,11 @@ def get_layers_manifest(
     # A non-ingest run (indicator_only/report_only) also locks the DB but does
     # NOT rebuild the map — it's handled below as compute_running, NOT building.
     if in_flight is not None and in_flight.kind in ("apply", "partial_apply"):
+        built = _built_hash(backend, pid)
         manifest = LayersManifestResponse(
             project_id=str(project_id),
             scenario_id=str(scenario_id) if scenario_id is not None else None,
-            version=_built_hash(backend, pid),
+            version=manifest_cache_version(built) if built is not None else None,
             has_data=False,
             layers=[],
             pipeline_running=True,
@@ -170,7 +172,12 @@ def get_layers_manifest(
     # No apply rebuilding the map. A non-ingest run may still hold the project DB
     # (compute_running). Freshness is decided from the global DB alone (lock-free).
     compute_running = in_flight is not None
-    data_state, version, last_run = _freshness(backend, pid)
+    data_state, built_hash, last_run = _freshness(backend, pid)
+    # The exposed + cache version folds the manifest STRUCTURE fingerprint into the
+    # data version, so a manifest-shape change (e.g. adding choropleth_stats)
+    # invalidates stale cached rows even when the config — and thus config_hash — is
+    # unchanged. `_freshness`'s own data_state verdict already used pure config hashes.
+    version = manifest_cache_version(built_hash) if built_hash is not None else None
     last_run_json = last_run.model_dump(mode="json") if last_run is not None else None
 
     # Fast path — serve the MATERIALIZED manifest from the global DB without

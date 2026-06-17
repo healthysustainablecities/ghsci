@@ -8,6 +8,9 @@ FeatureCollection shaping.
 
 from __future__ import annotations
 
+import functools
+import hashlib
+import json
 import logging
 from typing import Any, Literal
 
@@ -191,6 +194,31 @@ def _choropleth_stats(
     )
 
 
+@functools.lru_cache(maxsize=1)
+def manifest_schema_version() -> str:
+    """A short fingerprint of the manifest's STRUCTURE — the JSON schema of
+    ``LayersManifestResponse`` and its nested models. Folded into the materialized-
+    manifest cache key (`manifest_cache_version`) so that adding / removing / renaming
+    / retyping ANY manifest field (e.g. a new ``choropleth_stats``) changes the key and
+    forces a rebuild, even though the config — and thus ``config_hash`` — is unchanged.
+
+    This is what `validate-on-read` alone can't do: a newly-ADDED optional field is
+    absent from an old cached blob yet still validates (defaults to None), so the stale
+    blob would be served. Keying on the schema fingerprint invalidates it proactively.
+    Computed once per process."""
+    blob = json.dumps(LayersManifestResponse.model_json_schema(), sort_keys=True)
+    return hashlib.sha256(blob.encode()).hexdigest()[:12]
+
+
+def manifest_cache_version(config_hash: str) -> str:
+    """The materialized-manifest cache identity = the DATA version (``config_hash``)
+    combined with the manifest STRUCTURE version, so a manifest-shape change
+    invalidates stale rows with no config change. Also the opaque token the client
+    appends to tile URLs (cache-bust) and uses to re-seed the panel — both treat it as
+    an equality token, so a composite value is transparent to them."""
+    return f"{config_hash}.{manifest_schema_version()}"
+
+
 def resolve_transport(style: LayerStyle, count: int) -> TransportHint:
     """Static hint, with a count-based promotion from geojson → mvt."""
     if style.transport_hint == "geojson" and count > GEOJSON_MAX_FEATURES:
@@ -304,6 +332,7 @@ __all__ = [
     "ChoroplethStats",
     "DataState",
     "LastRun",
+    "manifest_cache_version",
     "LayerFeatureCollection",
     "LayerManifestEntry",
     "LayersManifestResponse",
