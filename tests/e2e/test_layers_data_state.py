@@ -17,7 +17,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
-from ghsci.api.layers_service import LayerManifestEntry, LayersManifestResponse
+from ghsci.api.layers_service import (
+    LayerManifestEntry,
+    LayersManifestResponse,
+    manifest_cache_version,
+)
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.memory import MemoryBackend
 from ghsci.testing import make_project_config
@@ -144,7 +148,7 @@ def test_fresh_when_built_config_matches_draft() -> None:
     body = _manifest(client, pid)
     assert body["data_state"] == "fresh"
     # version traces the served data to the config that built it.
-    assert body["version"] == snap.config_hash
+    assert body["version"].startswith(snap.config_hash)
     assert body["last_run"]["status"] == "succeeded"
 
 
@@ -188,7 +192,7 @@ def test_failed_indicator_run_leaves_data_state_fresh() -> None:
     _run(backend, pid, snap.id, "failed", kind="indicator_only")
     body = _manifest(client, pid)
     assert body["data_state"] == "fresh"
-    assert body["version"] == snap.config_hash
+    assert body["version"].startswith(snap.config_hash)
     assert body["last_run"]["status"] == "succeeded"
 
 
@@ -210,7 +214,7 @@ def test_succeeded_indicator_run_does_not_mask_stale_ingest() -> None:
     _run(backend, pid, snap2.id, "succeeded", kind="indicator_only")
     body = _manifest(client, pid)
     assert body["data_state"] == "stale"
-    assert body["version"] == snap.config_hash
+    assert body["version"].startswith(snap.config_hash)
 
 
 @pytest.mark.e2e
@@ -236,7 +240,7 @@ def test_compute_run_in_flight_is_not_building(kind: str) -> None:
     # last_run is the APPLY run, not the in-flight compute run.
     assert body["last_run"]["run_id"] == str(apply_run.id)
     assert body["last_run"]["status"] == "succeeded"
-    assert body["version"] == snap.config_hash
+    assert body["version"].startswith(snap.config_hash)
 
 
 @pytest.mark.e2e
@@ -252,9 +256,12 @@ def test_materialized_manifest_served_during_compute() -> None:
     _save_full_draft(backend, pid, cfg)
     snap = _snapshot(backend, pid, cfg)
     _run(backend, pid, snap.id, "succeeded")  # → _built_hash = snap.config_hash
-    cached = _materialized_blob(pid, snap.config_hash)
+    # Seed the cache under the FULL composite key (config_hash + manifest schema
+    # fingerprint), matching what the read path now computes.
+    cache_version = manifest_cache_version(snap.config_hash)
+    cached = _materialized_blob(pid, cache_version)
     backend.project_layers_manifest.put(
-        project_id=pid, version=snap.config_hash, manifest_json=cached
+        project_id=pid, version=cache_version, manifest_json=cached
     )
     # Served from the cache when idle: layers present, not compute_running.
     body = _manifest(client, pid)
@@ -288,29 +295,30 @@ def test_failed_when_current_config_apply_failed() -> None:
 
 @pytest.mark.e2e
 def test_stale_shaped_cache_blob_is_rebuilt() -> None:
-    """Self-healing cache: a materialized blob in an OLD manifest schema (a layer
-    carrying the removed ``choropleth`` object) fails validation on read → treated
-    as a cache miss → rebuilt in the current shape, never served stale. Guards the
-    data/viz decoupling against future manifest schema drift, with no version bump
-    or cache-clearing migration."""
+    """Secondary self-heal: a blob seeded under the CURRENT cache version but carrying
+    a malformed layer entry (the removed ``choropleth`` object, forbidden by
+    extra="forbid") fails validate-on-read → cache miss → rebuilt, never served stale.
+    (The PRIMARY guard — the schema fingerprint in the version — is exercised by the
+    other seeded-cache test; here the version matches so the SHAPE check is what
+    triggers the rebuild.)"""
     client, backend = _client_backend()
     pid = ProjectId(uuid4())
     cfg = make_project_config()
     _save_full_draft(backend, pid, cfg)
     snap = _snapshot(backend, pid, cfg)
-    _run(backend, pid, snap.id, "succeeded")  # version match, would be a cache HIT
-    stale = _materialized_blob(pid, snap.config_hash)
-    # Old shape: a layer entry carrying the now-removed ``choropleth`` object
-    # (forbidden under the current schema's extra="forbid").
+    _run(backend, pid, snap.id, "succeeded")
+    cache_version = manifest_cache_version(snap.config_hash)  # current key → would HIT
+    stale = _materialized_blob(pid, cache_version)
+    # Old shape: a layer entry carrying the now-removed ``choropleth`` object.
     stale["layers"][0]["choropleth"] = {
         "attribute": "population_total",
         "breaks": [1.0],
     }
     backend.project_layers_manifest.put(
-        project_id=pid, version=snap.config_hash, manifest_json=stale
+        project_id=pid, version=cache_version, manifest_json=stale
     )
     body = _manifest(client, pid)
     # Rebuilt from project state (no seeded features → empty layers), NOT the stale
     # one-layer blob — proving the malformed cache row was not served.
     assert body["layers"] == []
-    assert body["version"] == snap.config_hash
+    assert body["version"].startswith(snap.config_hash)
