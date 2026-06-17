@@ -6,6 +6,8 @@
 // over ~41k sample points is cheap (a few hundred-thousand comparisons, no
 // allocation). Pure module — unit-tested directly (see bounds.test.ts).
 
+import type * as GeoJSON from 'geojson';
+
 /** [minLng, minLat, maxLng, maxLat]. */
 export type LngLatBBox = [number, number, number, number];
 

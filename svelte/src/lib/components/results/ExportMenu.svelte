@@ -3,6 +3,7 @@
 	// endpoint streams an attachment (Content-Disposition), so plain same-origin
 	// <a download> links are all that's needed — no fetch/blob plumbing. CSV is the
 	// raw feature_id,value dump; GeoJSON joins the values onto feature geometry.
+	import type * as GeoJSON from 'geojson';
 	import { Download } from '@lucide/svelte';
 
 	let { projectId, resultSetId }: { projectId: string; resultSetId: string } = $props();
