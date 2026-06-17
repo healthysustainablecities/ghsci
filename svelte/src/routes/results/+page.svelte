@@ -11,23 +11,24 @@
 	//
 	// Building data is owned by Explore (this page never triggers an apply).
 	import { goto } from '$app/navigation';
-	import { projectStore } from '$lib/stores/project.svelte';
-	import { layersManifestQuery, regionBboxQuery, layerGeojsonQuery } from '$lib/api/layers';
-	import { projectIndicatorsQuery, isRenderableResultItem } from '$lib/api/indicators';
+	import { isRenderableResultItem, projectIndicatorsQuery } from '$lib/api/indicators';
+	import { layerGeojsonQuery, layersManifestQuery, regionBboxQuery } from '$lib/api/layers';
 	import { resultValuesQuery } from '$lib/api/results';
 	import { choroplethScale } from '$lib/choropleth';
-	import { paletteRamp } from '$lib/components/explore/palettes';
-	import { prefsStore } from '$lib/stores/preferences.svelte';
-	import { topbar } from '$lib/stores/topbar.svelte';
-	import { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { Map as MapIcon, Calculator } from '@lucide/svelte';
-	import ResultsMap from '$lib/components/results/ResultsMap.svelte';
-	import DistributionChart from '$lib/components/results/DistributionChart.svelte';
 	import GraduatedLegend from '$lib/components/explore/GraduatedLegend.svelte';
+	import { paletteRamp } from '$lib/components/explore/palettes';
+	import { groupByFamily } from '$lib/components/indicators/logical';
 	import BenchmarkCard from '$lib/components/results/BenchmarkCard.svelte';
-	import MetricCombobox from '$lib/components/results/MetricCombobox.svelte';
+	import DistributionChart from '$lib/components/results/DistributionChart.svelte';
 	import ExportMenu from '$lib/components/results/ExportMenu.svelte';
+	import MetricCombobox from '$lib/components/results/MetricCombobox.svelte';
+	import ResultsMap from '$lib/components/results/ResultsMap.svelte';
+	import { Button } from '$lib/components/ui/button';
+	import { prefsStore } from '$lib/stores/preferences.svelte';
+	import { projectStore } from '$lib/stores/project.svelte';
+	import { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
+	import { topbar } from '$lib/stores/topbar.svelte';
+	import { Calculator, Map as MapIcon } from '@lucide/svelte';
 
 	$effect(() => {
 		if (!projectStore.resuming && !projectStore.id) goto('/');
@@ -68,6 +69,7 @@
 	// Renderable in the picker: computed, numeric, per-feature (map-able) indicators.
 	// Region-grain (city means) are scorecards, handled in a later slice.
 	const renderableItems = $derived((listing.data?.items ?? []).filter(isRenderableResultItem));
+	const firstVisibleMetric = $derived(groupByFamily(renderableItems)[0]?.rows[0] ?? null);
 	const selectedItem = $derived(
 		selection.selectedSlug
 			? (renderableItems.find((it) => it.slug === selection.selectedSlug) ?? null)
@@ -88,7 +90,7 @@
 			}
 			return;
 		}
-		const first = renderableItems[0];
+		const first = firstVisibleMetric;
 		if (first && first.slug !== selection.selectedSlug) {
 			selection.selectMetric(first.slug, first.result_set_id ?? null);
 		}
@@ -251,17 +253,14 @@
 						<div
 							role="status"
 							aria-live="polite"
-							class="bg-background/90 text-foreground w-64 rounded-lg border p-3 shadow-lg backdrop-blur"
+							class="bg-background/90 text-foreground rounded-lg border p-3 shadow-lg backdrop-blur px-4"
 						>
 							<div class="flex items-center gap-2">
 								<span
 									class="text-primary h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
 								></span>
 								<div>
-									<p class="text-xs font-medium">Loading indicator</p>
-									<p class="text-muted-foreground text-[10px]">
-										Joining values to the result layer…
-									</p>
+									<p class="text-xs font-medium">Loading</p>
 								</div>
 							</div>
 							<div class="bg-muted mt-3 h-1 overflow-hidden rounded-full">
@@ -319,7 +318,7 @@
 								class="text-primary h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
 							></span>
 							<div>
-								<p class="text-sm font-medium">Loading indicator values</p>
+								<p class="text-sm font-medium">Loading</p>
 								<p class="text-muted-foreground text-xs">
 									Preparing the map, summary and distribution.
 								</p>
