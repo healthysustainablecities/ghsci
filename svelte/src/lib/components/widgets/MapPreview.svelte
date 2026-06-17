@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import 'maplibre-gl/dist/maplibre-gl.css';
+	import type * as GeoJSON from 'geojson';
 	import type { GeoJSONSource, Map as MlMap } from 'maplibre-gl';
 	import { cn } from '$lib/utils';
 	import { BASEMAP_STYLE_URL } from '$lib/components/map/basemap';

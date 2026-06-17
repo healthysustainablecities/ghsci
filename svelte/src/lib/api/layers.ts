@@ -1,6 +1,7 @@
 // TanStack Query factories for the Explore map: the layer manifest, the region
 // bbox (for the initial fit), and per-layer GeoJSON (lazy — only fetched while a
 // layer is toggled on, since the rendering component mounts/unmounts per layer).
+import type * as GeoJSON from 'geojson';
 import { browser } from '$app/environment';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
