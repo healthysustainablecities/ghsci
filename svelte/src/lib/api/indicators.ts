@@ -6,6 +6,7 @@ import { browser } from '$app/environment';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
 import { unwrap } from '$lib/api/submit';
+import { activeRun } from '$lib/stores/activeRun.svelte';
 import type { components } from '$lib/api/schema';
 
 export type IndicatorListItem = components['schemas']['IndicatorListItem'];
@@ -41,26 +42,39 @@ export type IndicatorRun = {
 	indicator_count: number;
 };
 
-/** The project's indicator catalog joined with computed status. The catalog is
- *  the in-process registry (always readable, even mid-run); computed status is
- *  effectively immutable until a run finishes, so cache it and let the app-shell
- *  completion bridge invalidate `['project-indicators', pid]` on run terminal.
- *  `staleTime: Infinity` so a fetch during a run (computed status momentarily
- *  unknown while the DB is locked) can't clobber the last-known computed state
- *  the Results page is still rendering. */
+/** The project's indicator catalog joined with computed status — the single
+ *  authoritative "which indicators are computed" read-model, shared by the
+ *  Indicators page (bar + family headers + per-row badges) and the global run
+ *  badge (same query key → one cache entry).
+ *
+ *  `staleTime: Infinity` so a fetch while an APPLY holds the DB (computed reads
+ *  false) can't clobber the last-known state. But while an in-process
+ *  `indicator_only`/`report_only` run is in flight the per-project DB is readable
+ *  via MVCC, so we POLL (`refetchInterval`) to track committed result-sets live —
+ *  this is the authoritative progress source (replacing the lossy SSE task tally).
+ *  The reactive options thunk re-runs when `activeRun.running`/`kind` change, so
+ *  polling starts/stops automatically with the run. */
 export function projectIndicatorsQuery(projectId: () => string) {
-	return createQuery(() => ({
-		queryKey: ['project-indicators', projectId()],
-		enabled: browser && !!projectId(),
-		staleTime: Infinity,
-		retry: false,
-		queryFn: async () =>
-			unwrap(
-				await api.GET('/api/v1/projects/{project_id}/indicators', {
-					params: { path: { project_id: projectId() } }
-				})
-			) as IndicatorList
-	}));
+	return createQuery(() => {
+		const computeRunning =
+			activeRun.running &&
+			(activeRun.kind === 'indicator_only' || activeRun.kind === 'report_only');
+		return {
+			queryKey: ['project-indicators', projectId()],
+			enabled: browser && !!projectId(),
+			staleTime: Infinity,
+			// Live-poll only during an in-process compute (MVCC-readable); never during
+			// an apply (DB locked → would clobber computed with false).
+			refetchInterval: computeRunning ? 1500 : (false as const),
+			retry: false,
+			queryFn: async () =>
+				unwrap(
+					await api.GET('/api/v1/projects/{project_id}/indicators', {
+						params: { path: { project_id: projectId() } }
+					})
+				) as IndicatorList
+		};
+	});
 }
 
 /** Launch the `indicator_only` run. Returns the raw response so callers can

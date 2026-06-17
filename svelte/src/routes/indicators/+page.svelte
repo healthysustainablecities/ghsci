@@ -12,7 +12,8 @@
 	import { RUN_TERMINAL, runFailuresQuery, runProgressQuery } from '$lib/api/layers';
 	import { problemMessage } from '$lib/api/submit';
 	import IndicatorFamilySection from '$lib/components/indicators/IndicatorFamilySection.svelte';
-	import { groupByFamily, isComputed } from '$lib/components/indicators/logical';
+	import { groupByFamily } from '$lib/components/indicators/logical';
+	import { runProgressCount, liveFromSteps } from '$lib/api/runProgress';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
@@ -123,13 +124,11 @@
 
 	// --- presentation: merge pairs → logical indicators → family groups ----
 
-	// Live per-slug task status from the in-flight run (slug → status). Lets the
-	// counts/rows advance as indicators finish, since the listing endpoint 409s
-	// while the run holds the project DB and can only be refetched once terminal.
-	const liveSteps = $derived(progress.data?.steps ?? []);
-	const live = $derived(
-		running && liveSteps.length ? new Map(liveSteps.map((s) => [s.key, s.status])) : null
-	);
+	// Per-slug task status overlay for the transient running/pending row states.
+	// `computed` itself comes from the live-polled catalog (projectIndicatorsQuery
+	// refetches via MVCC during a run), so this only drives in-flight states; null
+	// when idle so finished rows read their persisted computed status.
+	const live = $derived(running ? liveFromSteps(progress.data?.steps) : null);
 	// From the instant Compute is clicked until the first task status arrives, show a
 	// "Starting…" state. `indicatorComputing` is set synchronously by compute() and is
 	// read in THIS component, so this flips the render immediately on click — covering
@@ -138,8 +137,13 @@
 
 	const indicatorItems = $derived(listing.data?.items ?? []);
 	const groups = $derived(groupByFamily(indicatorItems));
-	const computedCount = $derived(indicatorItems.filter((i) => isComputed(i, live)).length);
-	const total = $derived(indicatorItems.length);
+	// Headline count via the shared definition — so this bar, the inline pill, and
+	// the global badge all compute "computed/total" identically.
+	const progressCount = $derived(
+		runProgressCount({ kind: 'indicator_only', items: indicatorItems, live, running })
+	);
+	const computedCount = $derived(progressCount.count);
+	const total = $derived(progressCount.total);
 	const overallPct = $derived(total ? Math.round((computedCount / total) * 100) : 0);
 </script>
 
@@ -150,7 +154,7 @@
 		<!-- The SAME pill the global badge uses (RunIndicator), in place — so the
 			 indicator looks identical here and on every other route. The badge is
 			 suppressed on this route, so there's no duplicate. -->
-		<RunIndicator label={activeRun.label} done={activeRun.done} total={activeRun.total} />
+		<RunIndicator label={activeRun.label} done={computedCount} {total} />
 	{:else}
 		<Button class="gap-2" onclick={compute} disabled={running || listing.isPending}>
 			<Calculator class="size-4" />
