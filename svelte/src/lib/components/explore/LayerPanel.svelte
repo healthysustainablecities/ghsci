@@ -43,7 +43,7 @@
 						class="accent-current"
 						aria-label={`Show ${layer.name}`}
 					/>
-					{#if layer.choropleth}
+					{#if layer.choropleth_attribute}
 						<!-- Graduated layer: a static ramp chip (no single colour to edit). -->
 						<span
 							class="inline-block size-4 shrink-0 rounded-sm border"
@@ -72,7 +72,7 @@
 						</label>
 					{/if}
 					<span class="flex-1 truncate">{layer.name}</span>
-					{#if !layer.choropleth && prefs.layers[layer.type_slug]?.color}
+					{#if !layer.choropleth_attribute && prefs.layers[layer.type_slug]?.color}
 						<button
 							type="button"
 							class="text-muted-foreground hover:text-foreground shrink-0"
@@ -87,7 +87,7 @@
 						{layer.count.toLocaleString()}
 					</span>
 				</div>
-				{#if layer.choropleth && layer.visible}
+				{#if layer.choropleth_attribute && layer.visible}
 					<ChoroplethLegend {layer} />
 				{/if}
 			</li>

@@ -1,15 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-	CHOROPLETH_RAMP,
 	CIRCLE_SHAPE,
 	HOVER,
 	NO_DATA_COLOR,
 	STROKE_SHAPE,
 	choroplethCirclePaint,
 	choroplethFillPaint,
-	choroplethScaleFromMeta,
-	choroplethScaleFromValues,
-	colorForValue,
 	circlePaint,
 	fillPaint,
 	hoverCase,
@@ -17,6 +13,14 @@ import {
 	zoomWidth,
 	type ResolvedLayerStyle
 } from './paint';
+import type { ChoroplethScale } from '$lib/choropleth';
+
+/** A literal classed scale — the render adapters consume a `ChoroplethScale`; their
+ *  tests build one directly (the scale BUILDER is tested in `$lib/choropleth`). */
+function scaleOf(breaks: number[], min: number, max: number): ChoroplethScale {
+	const colors = Array.from({ length: breaks.length + 1 }, (_, i) => `c${i}`);
+	return { breaks, colors, min, max };
+}
 
 const style = (over: Partial<ResolvedLayerStyle> = {}): ResolvedLayerStyle => ({
 	color: '#123456',
@@ -104,29 +108,9 @@ describe('hoverCase', () => {
 	});
 });
 
-describe('choroplethScaleFromMeta', () => {
-	it('maps server breaks to one more colour than breaks', () => {
-		const s = choroplethScaleFromMeta({ breaks: [1, 16], min: 0, max: 554 });
-		expect(s.breaks).toEqual([1, 16]);
-		expect(s.colors).toHaveLength(3); // breaks.length + 1
-		expect(s.min).toBe(0);
-		expect(s.max).toBe(554);
-	});
-
-	it('collapses to a single colour for a degenerate (no-break) scale', () => {
-		const s = choroplethScaleFromMeta({ breaks: [], min: 5, max: 5 });
-		expect(s.colors).toHaveLength(1);
-	});
-
-	it('never exceeds the ramp length', () => {
-		const s = choroplethScaleFromMeta({ breaks: [1, 2, 3, 4, 5, 6, 7], min: 0, max: 10 });
-		expect(s.colors.length).toBeLessThanOrEqual(CHOROPLETH_RAMP.length);
-	});
-});
-
 describe('choroplethFillPaint', () => {
 	it('builds a step expression over the attribute with a no-data fallback', () => {
-		const scale = choroplethScaleFromMeta({ breaks: [2, 4, 6], min: 0, max: 8 });
+		const scale = scaleOf([2, 4, 6], 0, 8);
 		const { fill, outline } = choroplethFillPaint('population_total', scale, 0.7);
 		// fill-color is a case(has attr → step(...), NO_DATA_COLOR).
 		const color = fill!['fill-color'] as unknown[];
@@ -144,7 +128,7 @@ describe('choroplethFillPaint', () => {
 	});
 
 	it('uses a flat single colour for a degenerate (no-break) scale', () => {
-		const scale = choroplethScaleFromMeta({ breaks: [], min: 3, max: 3 });
+		const scale = scaleOf([], 3, 3);
 		const { fill } = choroplethFillPaint('population_total', scale, 0.7);
 		const color = fill!['fill-color'] as unknown[];
 		// case(has → <single colour string>, NO_DATA_COLOR) — no step expression.
@@ -178,69 +162,9 @@ describe('hover paint is MapLibre-legal', () => {
 	});
 });
 
-describe('colorForValue', () => {
-	// breaks [150, 250] → 3 classes: [-∞,150) [150,250) [250,∞)
-	const scale = choroplethScaleFromMeta({ breaks: [150, 250], min: 100, max: 300 });
-
-	it('mirrors the MapLibre step: value < first break → first colour', () => {
-		expect(colorForValue(scale, 100)).toBe(scale.colors[0]);
-		expect(colorForValue(scale, 149.9)).toBe(scale.colors[0]);
-	});
-
-	it('a value on a break belongs to the upper class (step is left-closed)', () => {
-		expect(colorForValue(scale, 150)).toBe(scale.colors[1]);
-		expect(colorForValue(scale, 200)).toBe(scale.colors[1]);
-		expect(colorForValue(scale, 250)).toBe(scale.colors[2]);
-	});
-
-	it('value ≥ last break → last colour', () => {
-		expect(colorForValue(scale, 300)).toBe(scale.colors[2]);
-		expect(colorForValue(scale, 9999)).toBe(scale.colors[2]);
-	});
-
-	it('a single-class scale (no breaks) always returns the one colour', () => {
-		const flat = choroplethScaleFromMeta({ breaks: [], min: 0, max: 10 });
-		expect(colorForValue(flat, -5)).toBe(flat.colors[0]);
-		expect(colorForValue(flat, 5)).toBe(flat.colors[0]);
-	});
-});
-
-describe('choroplethScaleFromValues', () => {
-	it('builds quantile breaks + one more colour than breaks', () => {
-		const s = choroplethScaleFromValues([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], 5);
-		expect(s.min).toBe(0);
-		expect(s.max).toBe(9);
-		expect(s.breaks.length).toBe(4); // classes - 1
-		expect(s.colors.length).toBe(s.breaks.length + 1);
-		for (let i = 1; i < s.breaks.length; i++) expect(s.breaks[i]).toBeGreaterThan(s.breaks[i - 1]);
-		expect(s.breaks[0]).toBeGreaterThan(s.min);
-		expect(s.breaks.at(-1)!).toBeLessThan(s.max);
-	});
-
-	it('collapses to a single class for a constant metric (no interior breaks)', () => {
-		const s = choroplethScaleFromValues([5, 5, 5, 5]);
-		expect(s.breaks).toEqual([]);
-		expect(s.colors).toHaveLength(1);
-		expect(s.min).toBe(5);
-		expect(s.max).toBe(5);
-	});
-
-	it('ignores non-finite values', () => {
-		const s = choroplethScaleFromValues([Number.NaN, 1, Number.POSITIVE_INFINITY, 9], 3);
-		expect(s.min).toBe(1);
-		expect(s.max).toBe(9);
-	});
-
-	it('empty input → degenerate single-colour scale', () => {
-		const s = choroplethScaleFromValues([]);
-		expect(s.colors).toHaveLength(1);
-		expect(s.breaks).toEqual([]);
-	});
-});
-
 describe('choroplethCirclePaint', () => {
 	it('colours circles by a step over the attribute with a no-data fallback', () => {
-		const scale = choroplethScaleFromMeta({ breaks: [2, 4], min: 0, max: 6 });
+		const scale = scaleOf([2, 4], 0, 6);
 		const p = choroplethCirclePaint('sp_distance_fresh_food_m', scale, 0.85, 4, true);
 		const color = p!['circle-color'] as unknown[];
 		expect(color[0]).toBe('case');

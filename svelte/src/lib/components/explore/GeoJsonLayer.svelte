@@ -15,12 +15,19 @@
 		() => layer.type_slug
 	);
 
+	// A choropleth layer classifies CLIENT-side from the layer's global value
+	// distribution summary (`choropleth_stats.percentiles`) carried on the manifest —
+	// transport-agnostic, so geojson + MVT classify identically (the loaded geometry
+	// carries per-feature values only for the `step` paint + tooltip, not the global
+	// set). `layerPaint` builds the scale (method + class count + palette) the map
+	// paints — the SAME scale the legend derives from the same summary.
+	const values = $derived(layer.choropleth_stats?.percentiles ?? []);
+
 	// All paint comes from the shared `layerPaint` builder (the same derivation
 	// drives MvtLayer). Reading the reactive store inside the $derived means a
-	// preference change re-applies on the map live (RawLayer diffs the paint object
-	// and calls setPaintProperty). A `choropleth` layer paints its fill+outline
-	// from the server scale (same scale the legend renders); else the flat fill.
-	const paint = $derived(layerPaint(layer, prefsStore.prefs));
+	// preference change (palette / classification) re-applies on the map live
+	// (RawLayer diffs the paint object and calls setPaintProperty).
+	const paint = $derived(layerPaint(layer, prefsStore.prefs, values));
 </script>
 
 {#if features.data}

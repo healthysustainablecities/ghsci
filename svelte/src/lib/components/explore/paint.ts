@@ -17,6 +17,9 @@ import type {
 	LineLayerSpecification
 } from 'maplibre-gl';
 
+import { DEFAULT_CLASSIFICATION } from '$lib/choropleth';
+import type { ChoroplethScale, Classification } from '$lib/choropleth';
+
 /** How a layer is drawn — picks which paint builder applies. */
 export type RenderKind = 'line' | 'fill' | 'circle';
 
@@ -24,11 +27,13 @@ export type RenderKind = 'line' | 'fill' | 'circle';
  *  everything else falls back to the layer's catalog default (see `layerCatalog`).
  *  `size` is the one dimension knob — line width, fill-border width, or point
  *  radius depending on the layer's render kind. `opacity` applies to fill & circle
- *  layers (line layers ignore it). */
+ *  layers (line layers ignore it). `classification` (method + class count) applies to
+ *  a choropleth layer; absent keys fall back to the global default classification. */
 export interface LayerStyleOverride {
 	color?: string;
 	size?: number;
 	opacity?: number;
+	classification?: Partial<Classification>;
 }
 
 /** A fully-resolved layer style (override merged over catalog defaults) — what the
@@ -53,6 +58,10 @@ export interface MapPrefs {
 	/** The choropleth colour palette id (see `palettes.ts`). Applies to every
 	 *  choropleth — Explore map + legend, Results map + legend + histogram bars. */
 	palette: string;
+	/** Global default choropleth classification (method + class count), applied to
+	 *  every choropleth unless a per-layer override narrows it. Frontend-owned viz
+	 *  state — the data layer never classifies. */
+	classification: Classification;
 	/** Per-layer style overrides keyed by `type_slug`. A missing slug (or key) means
 	 *  "use the catalog default". */
 	layers: Record<string, LayerStyleOverride>;
@@ -61,6 +70,7 @@ export interface MapPrefs {
 export const DEFAULT_PREFS: MapPrefs = {
 	zoomScaling: true,
 	palette: 'viridis',
+	classification: DEFAULT_CLASSIFICATION,
 	layers: {}
 };
 
@@ -178,98 +188,20 @@ export function linePaint(
 	};
 }
 
-// --- Choropleth (data-driven fill) ------------------------------------------
+// --- Choropleth render adapters (MapLibre) ----------------------------------
 //
 // A choropleth layer (e.g. grid cells coloured by `population_total`) paints its
-// fill from a per-feature value instead of one flat colour. The SAME computed
-// scale (breaks + class colours) drives both the map paint AND the legend, so the
-// legend always matches what's drawn — the one source of truth is `choroplethScale`.
-
-/** Sequential ramp, light → dark = low → high (ColorBrewer Blues[5]). Reads as
- *  density; 5 classes is the legibility sweet spot for a city grid. */
-export const CHOROPLETH_RAMP: readonly string[] = [
-	'#eff3ff',
-	'#bdd7e7',
-	'#6baed6',
-	'#3182bd',
-	'#08519c'
-];
+// fill/circle from a per-feature value instead of one flat colour, via a classed
+// `step` over a `ChoroplethScale`. The scale itself (classification + colour ramp)
+// is built by the framework-agnostic `$lib/choropleth` kit from the per-feature
+// values — these builders only translate that scale into MapLibre paint, and the
+// SAME scale instance feeds the legend, so the two never drift. The render adapters
+// live here (next to the MapLibre paint helpers they depend on); the pure classify +
+// scale code lives in `$lib/choropleth`.
 
 /** Fill for features missing the attribute (no observation) — a faint tint that
  *  reads as "no data", not zero. */
 export const NO_DATA_COLOR = 'rgba(15,23,42,0.06)';
-
-/** A classed colour scale: `colors` low→high with `colors.length - 1` interior
- *  `breaks`. `min`/`max` bound the legend. */
-export interface ChoroplethScale {
-	breaks: number[];
-	colors: string[];
-	min: number;
-	max: number;
-}
-
-/** Pick `n` evenly-spaced colours from a ramp (n ≤ ramp.length keeps the ends). */
-function sampleRamp(ramp: readonly string[], n: number): string[] {
-	if (n <= 1) return [ramp[ramp.length - 1]];
-	if (n >= ramp.length) return [...ramp];
-	return Array.from({ length: n }, (_, i) => ramp[Math.round((i / (n - 1)) * (ramp.length - 1))]);
-}
-
-/** Build a colour scale from the server-computed choropleth metadata (the class
- *  breaks + bounds the manifest carries, shared by every tile + the legend). The
- *  frontend owns only the colour mapping: `breaks.length + 1` ramp colours. */
-export function choroplethScaleFromMeta(
-	meta: { breaks: number[]; min: number; max: number },
-	ramp: readonly string[] = CHOROPLETH_RAMP
-): ChoroplethScale {
-	return {
-		breaks: meta.breaks,
-		colors: sampleRamp(ramp, meta.breaks.length + 1),
-		min: meta.min,
-		max: meta.max
-	};
-}
-
-/** Build a choropleth scale CLIENT-side from a raw value array (quantile breaks),
- *  for indicator results that have no server-computed `choropleth` metadata (the
- *  Results explorer joins per-feature values fetched from the values endpoint). The
- *  twin of `choroplethScaleFromMeta` — same `{breaks, colors, min, max}` shape, so
- *  the map step + legend + chart all consume it identically. Uses `classes-1`
- *  interior quantile breaks; collapses to fewer classes when values repeat (a
- *  near-constant metric) so breaks stay strictly increasing. */
-export function choroplethScaleFromValues(
-	values: number[],
-	classes = CHOROPLETH_RAMP.length,
-	ramp: readonly string[] = CHOROPLETH_RAMP
-): ChoroplethScale {
-	const sorted = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
-	if (sorted.length === 0) return { breaks: [], colors: [ramp[ramp.length - 1]], min: 0, max: 0 };
-	const min = sorted[0];
-	const max = sorted[sorted.length - 1];
-	const q = (p: number): number => {
-		const i = p * (sorted.length - 1);
-		const lo = Math.floor(i);
-		const hi = Math.ceil(i);
-		return sorted[lo] + (sorted[hi] - sorted[lo]) * (i - lo);
-	};
-	const breaks: number[] = [];
-	for (let k = 1; k < classes; k++) breaks.push(q(k / classes));
-	// Strictly-increasing interior breaks only (drop dupes + the bounds).
-	const uniq = [...new Set(breaks)].filter((b) => b > min && b < max);
-	return { breaks: uniq, colors: sampleRamp(ramp, uniq.length + 1), min, max };
-}
-
-/** The class colour a single value maps to under a choropleth scale — the JS twin
- *  of the MapLibre `step` expression in `choroplethFillPaint` (value < breaks[0] →
- *  colors[0]; breaks[i-1] ≤ value < breaks[i] → colors[i]; ≥ last break → last
- *  colour). Lets a chart colour by the SAME scale the
- *  map paints, so map + legend + chart never drift. */
-export function colorForValue(scale: ChoroplethScale, value: number): string {
-	const { breaks, colors } = scale;
-	let i = 0;
-	while (i < breaks.length && value >= breaks[i]) i++;
-	return colors[Math.min(i, colors.length - 1)];
-}
 
 /** Paint for a choropleth fill layer: a `step` over the attribute value (with a
  *  no-data case for features lacking the observation), plus a SUBTLE hairline

@@ -2021,18 +2021,11 @@
         "title": "CancelResponse",
         "description": "``POST /runs/{id}/cancel`` 202 body."
       },
-      "ChoroplethMeta": {
+      "ChoroplethStats": {
         "properties": {
           "attribute": {
             "type": "string",
             "title": "Attribute"
-          },
-          "breaks": {
-            "items": {
-              "type": "number"
-            },
-            "type": "array",
-            "title": "Breaks"
           },
           "min": {
             "type": "number",
@@ -2041,18 +2034,25 @@
           "max": {
             "type": "number",
             "title": "Max"
+          },
+          "percentiles": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Percentiles"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "attribute",
-          "breaks",
           "min",
-          "max"
+          "max",
+          "percentiles"
         ],
-        "title": "ChoroplethMeta",
-        "description": "Graduated-colour scale for a choropleth layer, computed server-side once so\nevery tile + the legend share the SAME class breaks (per-tile MVT can't derive\nglobal quantiles). The frontend maps ``breaks`` \u2192 ramp colours.\n\n``breaks`` are the interior quantile boundaries (``len == classes - 1``,\nstrictly increasing); ``min``/``max`` bound the legend. Colours are a frontend\nconcern (the ramp lives there), so they're intentionally not carried here."
+        "title": "ChoroplethStats",
+        "description": "The DATA summary a choropleth layer needs for CLIENT-SIDE classification \u2014 the\nglobal value distribution the frontend can't derive from vector tiles (which are\nviewport subsets). This is the tilestats-in-TileJSON pattern: a compact summary\nrides the manifest (the TileJSON-equivalent), fetched once + cached, so geojson\nand MVT layers classify identically.\n\n``percentiles`` is an evenly-spaced quantile array (0%,1%,\u2026,100% \u2192 101 points): a\nfixed-size sorted resample of the distribution that serves every classification\nmethod client-side \u2014 ``min``/``max`` for equal-interval, interpolation for\nquantile, a faithful input for ckmeans natural breaks \u2014 regardless of feature\ncount. It is DATA, not a classification DECISION: the frontend still picks the\nmethod, class count, and ramp and computes the breaks."
       },
       "CurrentRegionResponse": {
         "properties": {
@@ -2283,22 +2283,6 @@
             "title": "Parameters Schema",
             "default": {}
           },
-          "is_legacy": {
-            "type": "boolean",
-            "title": "Is Legacy",
-            "default": false
-          },
-          "variant_slug": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Variant Slug"
-          },
           "computed": {
             "type": "boolean",
             "title": "Computed"
@@ -2350,7 +2334,7 @@
           "computed"
         ],
         "title": "IndicatorListItem",
-        "description": "One catalog indicator + its computed status for this project.\n\nCarries the indicator's ``parameters_schema`` (JSON Schema from its Pydantic\nparameter model) and modern\u2194``__legacy`` pairing so the web UI can render a\nper-indicator config form and a variant toggle. The current per-project\noverride/disabled *values* are NOT here \u2014 the UI reads those from its own\nproject draft (``config.indicators``)."
+        "description": "One catalog indicator + its computed status for this project.\n\nCarries the indicator's ``parameters_schema`` (JSON Schema from its Pydantic\nparameter model) so the web UI can render a per-indicator config form. The\ncatalog is a single unified set \u2014 the legacy/modern method choice is a\n*parameter* on each slug, not a separate ``__legacy`` twin. The current\nper-project override/disabled *values* are NOT here \u2014 the UI reads those from\nits own project draft (``config.indicators``)."
       },
       "IndicatorListResponse": {
         "properties": {
@@ -2538,10 +2522,21 @@
             "type": "boolean",
             "title": "Scenario Aware"
           },
-          "choropleth": {
+          "choropleth_attribute": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ChoroplethMeta"
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choropleth Attribute"
+          },
+          "choropleth_stats": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChoroplethStats"
               },
               {
                 "type": "null"

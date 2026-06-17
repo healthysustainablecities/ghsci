@@ -93,6 +93,7 @@
 		"js-yaml": "^4.1.1",
 		"json-schema-library": "^10.5.2",
 		"openapi-fetch": "^0.15.0",
+		"simple-statistics": "^7.9.0",
 		"svelte-sonner": "^1.1.1",
 		"tailwind-merge": "^3.6.0",
 		"tailwind-variants": "^3.2.2",
