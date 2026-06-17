@@ -15,12 +15,23 @@
 		() => layer.type_slug
 	);
 
+	// A choropleth layer classifies CLIENT-side from its per-feature values (the
+	// `choropleth_attribute` property baked into the GeoJSON). Extract them here and
+	// feed `layerPaint`, which builds the scale (method + class count + palette) the
+	// map paints — the SAME scale the legend derives from these same values.
+	const values = $derived.by<number[]>(() => {
+		const attr = layer.choropleth_attribute;
+		if (!attr || !features.data) return [];
+		return features.data.features
+			.map((f) => f.properties?.[attr])
+			.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+	});
+
 	// All paint comes from the shared `layerPaint` builder (the same derivation
 	// drives MvtLayer). Reading the reactive store inside the $derived means a
-	// preference change re-applies on the map live (RawLayer diffs the paint object
-	// and calls setPaintProperty). A `choropleth` layer paints its fill+outline
-	// from the server scale (same scale the legend renders); else the flat fill.
-	const paint = $derived(layerPaint(layer, prefsStore.prefs));
+	// preference change (palette / classification) re-applies on the map live
+	// (RawLayer diffs the paint object and calls setPaintProperty).
+	const paint = $derived(layerPaint(layer, prefsStore.prefs, values));
 </script>
 
 {#if features.data}

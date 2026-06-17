@@ -17,6 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
+from ghsci.api.layers_service import LayerManifestEntry, LayersManifestResponse
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.memory import MemoryBackend
 from ghsci.testing import make_project_config
@@ -25,6 +26,35 @@ from ghsci.testing import make_project_config
 def _client_backend() -> tuple[TestClient, MemoryBackend]:
     backend = MemoryBackend()
     return TestClient(create_app(backend)), backend
+
+
+def _materialized_blob(pid: ProjectId, version: str) -> dict[str, Any]:
+    """A FULL, schema-valid materialized manifest blob — what ``put`` stores in
+    production (a dumped ``LayersManifestResponse``). The read path validates
+    cached blobs against the current schema (self-healing), so test fixtures must
+    be complete, not minimal."""
+    return LayersManifestResponse(
+        project_id=str(pid),
+        version=version,
+        has_data=True,
+        layers=[
+            LayerManifestEntry(
+                type_slug="grid_cell",
+                name="Population",
+                transport="geojson",
+                count=42,
+                render_as="fill",
+                color="#6366f1",
+                z_index=20,
+                minzoom=0,
+                cluster=False,
+                default_visible=True,
+                scenario_aware=False,
+                choropleth_attribute="population_total",
+                geojson_url=f"/api/v1/projects/{pid}/layers/grid_cell/geojson",
+            )
+        ],
+    ).model_dump(mode="json")
 
 
 def _save_full_draft(backend: MemoryBackend, pid: ProjectId, cfg: Any) -> None:
@@ -222,17 +252,7 @@ def test_materialized_manifest_served_during_compute() -> None:
     _save_full_draft(backend, pid, cfg)
     snap = _snapshot(backend, pid, cfg)
     _run(backend, pid, snap.id, "succeeded")  # → _built_hash = snap.config_hash
-    cached = {
-        "project_id": str(pid),
-        "scenario_id": None,
-        "version": snap.config_hash,
-        "has_data": True,
-        "layers": [{"type_slug": "grid_cell", "name": "Population", "count": 42}],
-        "pipeline_running": False,
-        "compute_running": False,
-        "data_state": "fresh",
-        "last_run": None,
-    }
+    cached = _materialized_blob(pid, snap.config_hash)
     backend.project_layers_manifest.put(
         project_id=pid, version=snap.config_hash, manifest_json=cached
     )
@@ -264,3 +284,33 @@ def test_failed_when_current_config_apply_failed() -> None:
     body = _manifest(client, pid)
     assert body["data_state"] == "failed"
     assert body["last_run"]["error"] == "boom"
+
+
+@pytest.mark.e2e
+def test_stale_shaped_cache_blob_is_rebuilt() -> None:
+    """Self-healing cache: a materialized blob in an OLD manifest schema (a layer
+    carrying the removed ``choropleth`` object) fails validation on read → treated
+    as a cache miss → rebuilt in the current shape, never served stale. Guards the
+    data/viz decoupling against future manifest schema drift, with no version bump
+    or cache-clearing migration."""
+    client, backend = _client_backend()
+    pid = ProjectId(uuid4())
+    cfg = make_project_config()
+    _save_full_draft(backend, pid, cfg)
+    snap = _snapshot(backend, pid, cfg)
+    _run(backend, pid, snap.id, "succeeded")  # version match, would be a cache HIT
+    stale = _materialized_blob(pid, snap.config_hash)
+    # Old shape: a layer entry carrying the now-removed ``choropleth`` object
+    # (forbidden under the current schema's extra="forbid").
+    stale["layers"][0]["choropleth"] = {
+        "attribute": "population_total",
+        "breaks": [1.0],
+    }
+    backend.project_layers_manifest.put(
+        project_id=pid, version=snap.config_hash, manifest_json=stale
+    )
+    body = _manifest(client, pid)
+    # Rebuilt from project state (no seeded features → empty layers), NOT the stale
+    # one-layer blob — proving the malformed cache row was not served.
+    assert body["layers"] == []
+    assert body["version"] == snap.config_hash

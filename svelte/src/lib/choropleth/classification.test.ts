@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest';
+import { classify, type ClassMethod } from './classification';
+
+const SEQ = Array.from({ length: 100 }, (_, i) => i + 1); // 1..100
+
+describe('classify — common invariants across methods', () => {
+	const methods: ClassMethod[] = ['quantile', 'equal', 'natural'];
+	for (const method of methods) {
+		it(`${method}: yields classes-1 strictly-increasing interior breaks`, () => {
+			const breaks = classify(SEQ, { method, classes: 7 });
+			expect(breaks.length).toBe(6); // classes - 1
+			for (let i = 1; i < breaks.length; i++) {
+				expect(breaks[i]).toBeGreaterThan(breaks[i - 1]);
+			}
+			// Strictly inside (min, max) so the MapLibre `step` stops are valid.
+			expect(breaks[0]).toBeGreaterThan(1);
+			expect(breaks.at(-1)!).toBeLessThan(100);
+		});
+
+		it(`${method}: class count drives break count (5 → 4 breaks)`, () => {
+			expect(classify(SEQ, { method, classes: 5 }).length).toBe(4);
+		});
+
+		it(`${method}: a constant metric collapses to a single class (no breaks)`, () => {
+			expect(classify([5, 5, 5, 5], { method, classes: 7 })).toEqual([]);
+		});
+
+		it(`${method}: drops non-finite values`, () => {
+			const breaks = classify([NaN, 1, Infinity, 50, 100], { method, classes: 3 });
+			expect(breaks.every((b) => b > 1 && b < 100)).toBe(true);
+		});
+
+		it(`${method}: empty input → no breaks`, () => {
+			expect(classify([], { method, classes: 7 })).toEqual([]);
+		});
+	}
+});
+
+describe('classify — method-specific behaviour', () => {
+	it('equal-interval places breaks at even widths', () => {
+		// 0..100, 5 classes → breaks at 20,40,60,80.
+		const breaks = classify([0, 100], { method: 'equal', classes: 5 });
+		expect(breaks).toEqual([20, 40, 60, 80]);
+	});
+
+	it('quantile follows the data mass; equal-interval follows the range', () => {
+		// One high outlier: the quantile break sits among the dense low values,
+		// while the equal-interval break sits at the mid-range (~500).
+		const skew = [1, 2, 3, 4, 5, 6, 7, 8, 9, 1000];
+		const [q] = classify(skew, { method: 'quantile', classes: 2 });
+		const [e] = classify(skew, { method: 'equal', classes: 2 });
+		expect(q).toBeLessThan(e);
+		expect(e).toBeGreaterThan(100);
+	});
+
+	it('natural (ckmeans) break is the lower edge of the next cluster', () => {
+		// Two tight clusters {1,2,3} and {100,101,102} → one break at 100.
+		const breaks = classify([1, 2, 3, 100, 101, 102], { method: 'natural', classes: 2 });
+		expect(breaks).toEqual([100]);
+	});
+
+	it('natural clamps k to the distinct-value count (never throws)', () => {
+		// Only 3 distinct values but 7 classes requested.
+		const breaks = classify([1, 1, 2, 2, 3, 3], { method: 'natural', classes: 7 });
+		expect(breaks.length).toBeLessThanOrEqual(2);
+		for (let i = 1; i < breaks.length; i++) expect(breaks[i]).toBeGreaterThan(breaks[i - 1]);
+	});
+});
