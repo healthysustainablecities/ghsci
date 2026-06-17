@@ -80,6 +80,14 @@ export class PreferencesStore {
 		this.persist();
 	}
 
+	/** Patch the global choropleth classification (method and/or class count).
+	 *  Applies to every choropleth (Explore + Results) unless a per-layer override
+	 *  narrows it; classification is computed client-side, so this repaints live. */
+	setClassification(patch: Partial<MapPrefs['classification']>): void {
+		this.prefs.classification = { ...this.prefs.classification, ...patch };
+		this.persist();
+	}
+
 	/** Merge a per-layer style patch (color / size / opacity) for `typeSlug`. */
 	setLayerStyle(typeSlug: string, patch: Partial<LayerStyleOverride>): void {
 		this.prefs.layers[typeSlug] = { ...this.prefs.layers[typeSlug], ...patch };
