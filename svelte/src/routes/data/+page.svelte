@@ -14,6 +14,7 @@
 	import { activeRun } from '$lib/stores/activeRun.svelte';
 	import { projectAssetsQuery, triggerRefreshSources } from '$lib/api/assets';
 	import { runProgressQuery, RUN_TERMINAL } from '$lib/api/layers';
+	import { runProgressCount } from '$lib/api/runProgress';
 	import { formatBytes } from '$lib/utils';
 	import { Button } from '$lib/components/ui/button';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
@@ -46,6 +47,10 @@
 	const progressStatus = $derived(progress.data?.status ?? null);
 	const refreshing = $derived(
 		posting || (!!refreshRunId && !(progressStatus && RUN_TERMINAL.has(progressStatus)))
+	);
+	// Apply pill via the shared definition (build steps done / total).
+	const applyProgress = $derived(
+		runProgressCount({ kind: activeRun.kind, taskCounts: progress.data?.task_counts })
 	);
 
 	async function refreshSources() {
@@ -97,7 +102,7 @@
 	{#if refreshing}
 		<!-- Same pill as the global badge (RunIndicator) so the indicator looks
 			 identical here and on every other route; the badge is suppressed here. -->
-		<RunIndicator label={activeRun.label} done={activeRun.done} total={activeRun.total} />
+		<RunIndicator label={activeRun.label} done={applyProgress.count} total={applyProgress.total} />
 	{:else}
 		<Button
 			variant="outline"

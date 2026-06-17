@@ -4,40 +4,27 @@
 // app *follow* it from any route: a top-bar badge while running, a toast on
 // completion, and re-attachment after navigation/refresh.
 //
-// It consumes the existing SSE stream `GET /api/v1/runs/{id}/events` (snapshot
-// of run + all tasks on subscribe, then live deltas), so there's no polling.
+// It consumes the existing SSE stream `GET /api/v1/runs/{id}/events` for run
+// LIFECYCLE only (status + completion). Progress COUNTS are NOT tracked here —
+// they come from the authoritative read-model (`runProgressCount`, fed by polled
+// queries); this store reconstructing aggregates from lossy SSE deltas was the
+// source of the badge/bar divergence, so it's deliberately gone.
 import { browser } from '$app/environment';
-import { SvelteMap } from 'svelte/reactivity';
 import { toast } from 'svelte-sonner';
 import { api } from '$lib/api/client';
 import type { components } from '$lib/api/schema';
 
 type RunResponse = components['schemas']['RunResponse'];
-type TaskCounts = components['schemas']['TaskCounts'];
 
 const TERMINAL = new Set(['succeeded', 'partial_success', 'failed', 'cancelled']);
 
 /** Injectable so tests can supply a fake EventSource. */
 export type EventSourceFactory = (url: string) => EventSource;
 
-const EMPTY_COUNTS: TaskCounts = {
-	total: 0,
-	pending: 0,
-	ready: 0,
-	running: 0,
-	succeeded: 0,
-	failed: 0,
-	skipped: 0,
-	cancelled: 0
-};
-
 export class ActiveRun {
 	runId = $state<string | null>(null);
 	kind = $state<string | null>(null);
 	status = $state<string | null>(null);
-	counts = $state<TaskCounts | null>(null);
-	/** Raw `node_ref` of the currently-running task (consumers format it). */
-	currentStep = $state<string | null>(null);
 	error = $state<string | null>(null);
 	/** Set once each time a tracked run reaches a terminal status — the app shell
 	 *  watches this to invalidate data queries so any open route refreshes. Carries
@@ -51,7 +38,6 @@ export class ActiveRun {
 	} | null>(null);
 
 	#es: EventSource | null = null;
-	#tasks = new SvelteMap<string, { status: string; node_ref: string }>();
 	#projectId: string | null = null;
 	// True once a LIVE (SSE, not seed) running/pending transition is observed — so a
 	// re-attach that races a just-finished run (snapshot is already terminal) doesn't
@@ -72,15 +58,6 @@ export class ActiveRun {
 		return this.kind === 'apply' || this.kind === 'partial_apply'
 			? 'Building map data'
 			: 'Computing indicators';
-	}
-
-	get done(): number {
-		const c = this.counts;
-		return c ? c.succeeded + c.failed + c.skipped + c.cancelled : 0;
-	}
-
-	get total(): number {
-		return this.counts?.total ?? 0;
 	}
 
 	/** Re-attach to whatever run is in flight for `projectId` (or clear when idle).
@@ -115,11 +92,10 @@ export class ActiveRun {
 		this.kind = kind;
 		this.#projectId = projectId;
 		this.status = 'pending';
-		this.counts = { ...EMPTY_COUNTS };
 	}
 
 	/** Begin tracking `runId` via SSE. `seed` (the RunResponse that discovered it)
-	 *  primes status/counts before the first SSE snapshot arrives. */
+	 *  primes `status` before the first SSE snapshot arrives. */
 	track(runId: string, kind: string, projectId?: string | null, seed?: RunResponse): void {
 		if (!browser) return;
 		if (this.runId === runId && this.#es) return; // already tracking this run
@@ -128,7 +104,6 @@ export class ActiveRun {
 		this.kind = kind;
 		if (projectId !== undefined) this.#projectId = projectId;
 		this.status = seed?.status ?? 'pending';
-		this.counts = seed?.task_counts ?? { ...EMPTY_COUNTS };
 		this.#openStream(runId);
 	}
 
@@ -137,18 +112,16 @@ export class ActiveRun {
 		this.runId = null;
 		this.kind = null;
 		this.status = null;
-		this.counts = null;
-		this.currentStep = null;
 		this.error = null;
 		this.#sawRunning = false;
-		this.#tasks.clear();
 	}
 
 	#openStream(runId: string): void {
 		const es = this.#mkEventSource(`/api/v1/runs/${runId}/events`);
 		this.#es = es;
 		es.addEventListener('run_status', (e) => this.#onRunStatus((e as MessageEvent).data));
-		es.addEventListener('task_status', (e) => this.#onTaskStatus((e as MessageEvent).data));
+		// task_status events are ignored — progress counts come from the authoritative
+		// read-model (polled queries), not a client-side delta tally.
 		// A transient connection drop fires `error`; EventSource auto-reconnects and
 		// the fresh snapshot re-syncs us — so we deliberately do NOT act on `error`.
 		// Only an explicit `.close()` (on terminal) stops reconnection.
@@ -165,36 +138,6 @@ export class ActiveRun {
 		this.status = ev.status;
 		if (ev.status === 'pending' || ev.status === 'running') this.#sawRunning = true;
 		if (TERMINAL.has(ev.status)) this.#finish(ev.status);
-	}
-
-	#onTaskStatus(raw: string): void {
-		const ev = JSON.parse(raw) as {
-			run_id: string;
-			task_id: string;
-			status: string;
-			node_ref: string;
-		};
-		if (ev.run_id !== this.runId) return;
-		this.#tasks.set(ev.task_id, { status: ev.status, node_ref: ev.node_ref });
-		this.#recompute();
-	}
-
-	#recompute(): void {
-		const vals = [...this.#tasks.values()];
-		const tally = (s: string) => vals.filter((t) => t.status === s).length;
-		this.counts = {
-			// The SSE snapshot replays tasks one-by-one; keep the seeded/known total so
-			// the badge denominator doesn't regress (3 → 1 → 2 → 3) on (re)attach.
-			total: Math.max(this.counts?.total ?? 0, vals.length),
-			pending: tally('pending'),
-			ready: tally('ready'),
-			running: tally('running'),
-			succeeded: tally('succeeded'),
-			failed: tally('failed'),
-			skipped: tally('skipped'),
-			cancelled: tally('cancelled')
-		};
-		this.currentStep = vals.find((t) => t.status === 'running')?.node_ref ?? null;
 	}
 
 	#finish(status: string): void {

@@ -248,6 +248,28 @@ class InMemoryIndicatorResultRepository:
             key=lambda r: r.completed_at or datetime.min.replace(tzinfo=UTC),
         )
 
+    def current_succeeded_sets_by_slug(
+        self,
+        *,
+        network_mode: str,
+        scenario_id: ScenarioId | None = None,
+    ) -> dict[str, IndicatorResultSetRow]:
+        current: dict[str, IndicatorResultSetRow] = {}
+        for r in self._sets.values():
+            if (
+                r.scenario_id != scenario_id
+                or r.network_mode != network_mode
+                or r.status != "succeeded"
+            ):
+                continue
+            prev = current.get(r.indicator_slug)
+            # Keep the latest by completed_at (mirrors the serving view's dedup).
+            if prev is None or (r.completed_at or datetime.min.replace(tzinfo=UTC)) >= (
+                prev.completed_at or datetime.min.replace(tzinfo=UTC)
+            ):
+                current[r.indicator_slug] = r
+        return current
+
     def reconcile_orphaned(self) -> int:
         now = datetime.now(UTC)
         count = 0

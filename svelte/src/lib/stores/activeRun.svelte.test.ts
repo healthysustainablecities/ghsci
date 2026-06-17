@@ -58,28 +58,22 @@ test('track opens an SSE stream and reports running', () => {
 	expect(sources[0].url).toBe('/api/v1/runs/r1/events');
 });
 
-test('task_status deltas drive counts + currentStep', () => {
-	const run = new ActiveRun(factory);
-	run.track('r1', 'indicator_only', 'p1');
-	const es = sources[0];
-	es.emit('run_status', { run_id: 'r1', status: 'running' });
-	es.emit('task_status', { run_id: 'r1', task_id: 't1', status: 'succeeded', node_ref: 'a' });
-	es.emit('task_status', { run_id: 'r1', task_id: 't2', status: 'running', node_ref: 'b' });
-	expect(run.total).toBe(2);
-	expect(run.done).toBe(1);
-	expect(run.currentStep).toBe('b');
+test('this store no longer exposes progress counts (read-model owns them)', () => {
+	const run = new ActiveRun(factory) as unknown as Record<string, unknown>;
+	// Counts/steps were a lossy SSE-delta tally; progress now comes from the
+	// authoritative read-model (runProgressCount). Guard against reintroduction.
+	expect(run.counts).toBeUndefined();
+	expect(run.done).toBeUndefined();
+	expect(run.total).toBeUndefined();
+	expect(run.currentStep).toBeUndefined();
 });
 
-test('events for a different run id are ignored', () => {
+test('run_status for a different run id is ignored', () => {
 	const run = new ActiveRun(factory);
 	run.track('r1', 'indicator_only', 'p1');
-	sources[0].emit('task_status', {
-		run_id: 'OTHER',
-		task_id: 'x',
-		status: 'succeeded',
-		node_ref: 'z'
-	});
-	expect(run.total).toBe(0);
+	sources[0].emit('run_status', { run_id: 'OTHER', status: 'succeeded' });
+	expect(run.running).toBe(true); // unchanged — not our run
+	expect(run.runId).toBe('r1');
 });
 
 test('terminal run_status fires a toast, sets lastFinished (with kind), closes + clears', () => {
@@ -124,56 +118,9 @@ test('a re-attach replaying a terminal snapshot signals completion WITHOUT a toa
 	});
 });
 
-test('the seeded total is not regressed by the snapshot task replay', async () => {
-	get.mockResolvedValue({
-		data: {
-			id: 'r9',
-			kind: 'indicator_only',
-			status: 'running',
-			task_counts: {
-				total: 3,
-				pending: 2,
-				ready: 0,
-				running: 0,
-				succeeded: 1,
-				failed: 0,
-				skipped: 0,
-				cancelled: 0
-			}
-		}
-	});
-	const run = new ActiveRun(factory);
-	await run.attachForProject('p1');
-	expect(run.total).toBe(3);
-	// The SSE snapshot replays tasks one-by-one — the denominator must hold at 3.
-	sources[0].emit('task_status', {
-		run_id: 'r9',
-		task_id: 't1',
-		status: 'succeeded',
-		node_ref: 'a'
-	});
-	expect(run.total).toBe(3);
-	sources[0].emit('task_status', { run_id: 'r9', task_id: 't2', status: 'running', node_ref: 'b' });
-	expect(run.total).toBe(3);
-});
-
 test('attachForProject discovers + tracks an in-flight run', async () => {
 	get.mockResolvedValue({
-		data: {
-			id: 'r9',
-			kind: 'apply',
-			status: 'running',
-			task_counts: {
-				total: 3,
-				pending: 2,
-				ready: 0,
-				running: 0,
-				succeeded: 1,
-				failed: 0,
-				skipped: 0,
-				cancelled: 0
-			}
-		}
+		data: { id: 'r9', kind: 'apply', status: 'running' }
 	});
 	const run = new ActiveRun(factory);
 	await run.attachForProject('p1');
@@ -181,8 +128,6 @@ test('attachForProject discovers + tracks an in-flight run', async () => {
 	expect(run.kind).toBe('apply');
 	expect(run.label).toBe('Building map data');
 	expect(run.running).toBe(true);
-	expect(run.done).toBe(1);
-	expect(run.total).toBe(3);
 	expect(sources).toHaveLength(1);
 });
 

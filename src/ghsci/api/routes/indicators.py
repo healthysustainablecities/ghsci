@@ -146,7 +146,6 @@ def list_indicators(
     defs = [
         d for d in indicator_registry.to_manifest().definitions if d.status == "active"
     ]
-    all_slugs = {d.slug for d in defs}
 
     # Computed status needs the per-project DB. Read it whenever the DB is readable —
     # i.e. unless a SUBPROCESS (ingest) holds it. An in-process compute shares the
@@ -156,14 +155,12 @@ def list_indicators(
     if not project_db_locked(request, project_id):
         project_backend = open_project_backend_or_404(request, project_id)
         project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-        for slug in all_slugs:
-            rs = project_backend.indicator_result.find_current_succeeded_result_set(
-                indicator_slug=slug,
-                scenario_id=None,
-                network_mode=network_mode,
-            )
-            if rs is not None:
-                result_sets[slug] = rs
+        # One query over the deduped serving view (was an N+1 per-slug loop) — cheap
+        # enough to poll live, so the frontend can track computed status during a run.
+        result_sets = project_backend.indicator_result.current_succeeded_sets_by_slug(
+            network_mode=network_mode,
+            scenario_id=None,
+        )
 
     items: list[IndicatorListItem] = []
     for d in defs:

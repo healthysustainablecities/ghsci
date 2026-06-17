@@ -350,6 +350,23 @@ class DuckdbIndicatorResultRepository:
         ).fetchone()
         return _set_from_row(row) if row is not None else None
 
+    def current_succeeded_sets_by_slug(
+        self,
+        *,
+        network_mode: str,
+        scenario_id: ScenarioId | None = None,
+    ) -> dict[str, IndicatorResultSetRow]:
+        # One query over the deduped serving view (status='succeeded', current per
+        # slug/scenario/mode) — no per-slug loop.
+        scen_clause, scen_params = _scenario_predicate(scenario_id)
+        rows = self._con.execute(
+            f"SELECT {_SET_COLUMNS} FROM serving.indicator_result_set_v "
+            f"WHERE {scen_clause} AND network_mode IS NOT DISTINCT FROM ?",
+            [*scen_params, network_mode],
+        ).fetchall()
+        sets = [_set_from_row(r) for r in rows]
+        return {s.indicator_slug: s for s in sets}
+
     def reconcile_orphaned(self) -> int:
         count_row = self._con.execute(
             "SELECT COUNT(*) FROM curated.indicator_result_set WHERE status = 'running'"
