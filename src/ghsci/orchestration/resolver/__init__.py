@@ -25,6 +25,7 @@ from __future__ import annotations
 from ghsci.indicators.planner import (
     IndicatorRunArgs,
     _resolve_schedulable_indicator_slugs,
+    resolve_analysis_indicator_run_args,
     resolve_indicator_run_args,
 )
 from ghsci.orchestration.resolver.apply_provisioning import (
@@ -52,6 +53,7 @@ __all__ = [
     "_resolve_schedulable_indicator_slugs",
     "provision_apply",
     "resolve_apply_args",
+    "resolve_analysis_indicator_run_args",
     "resolve_indicator_run_args",
     "validate_static_apply_config",
 ]

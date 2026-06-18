@@ -242,13 +242,13 @@ def test_save_draft_uniquifies_default_codename_on_insert(repo: Any) -> None:
     r3 = repo.save_draft(p3, name="C", codename="untitled-project", config={})
 
     assert r1.codename == "untitled-project"
-    assert r2.codename == "untitled-project-2"
-    assert r3.codename == "untitled-project-3"
+    assert r2.codename == "untitled-project_2"
+    assert r3.codename == "untitled-project_3"
     # All three rows exist and persisted (no silent drop).
     assert {repo.get_project(p).codename for p in (p1, p2, p3)} == {
         "untitled-project",
-        "untitled-project-2",
-        "untitled-project-3",
+        "untitled-project_2",
+        "untitled-project_3",
     }
 
 

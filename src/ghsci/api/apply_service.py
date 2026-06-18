@@ -117,6 +117,9 @@ def prepare_apply(
     project_pid: ProjectId,
     force_refresh: bool,
     trace_context: str | None,
+    run_kind: str = "apply",
+    identity_tag: str = "apply",
+    extra_intent: dict[str, Any] | None = None,
 ) -> ApplyPlan | ExistingApply:
     """Run the backend-touching pre-dispatch phases (see module docstring).
 
@@ -138,6 +141,8 @@ def prepare_apply(
     staged_paths = list(static_apply.staged_paths)
     _canonical, config_hash = hash_project_config(config)
     request_identity = apply_identity(config_hash, static_apply.content_sha256)
+    if identity_tag != "apply":
+        request_identity = tagged_digest(identity_tag, request_identity)
 
     # ---- Phase 2a: project identity immutability check ----------------
     # codename/name are immutable post-creation (architecture + DuckDB v1.x
@@ -202,7 +207,9 @@ def prepare_apply(
             "source": "api",
             "identity_hash": request_identity,
             "force_refresh": force_refresh,
+            **(extra_intent or {}),
         },
+        kind=run_kind,
         scenario_id=None,
         created_by="api",
         code_version=code_version(),

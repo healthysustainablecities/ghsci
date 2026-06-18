@@ -25,7 +25,7 @@ import duckdb
 from ghsci.storage._closure_read import Direction, assert_acyclic_containment
 from ghsci.storage._relationship_validation import reject_self_loop, validate_kind
 from ghsci.storage.duckdb._shared import aware as _aware
-from ghsci.storage.duckdb._shared import validate_feature_ids_exist
+from ghsci.storage.duckdb._shared import validate_feature_ids_current
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.ids import (
     FeatureId,
@@ -172,6 +172,19 @@ class DuckdbFeatureRelationshipRepository:
         ).fetchall()
         by_id = {str(r[0]): r for r in rows}
         return [_row_from_tuple(by_id[i]) for i in inserted_ids]
+
+    def retire_current_for_retired_features(self) -> None:
+        """Retire current baseline relationships with retired endpoints."""
+        self._con.execute(
+            "UPDATE curated.feature_relationship "
+            "SET valid_to = ?, is_current = FALSE "
+            "WHERE is_current = TRUE AND scenario_id IS NULL "
+            "AND (parent_feature_id NOT IN "
+            "       (SELECT id FROM curated.feature WHERE is_current = TRUE) "
+            "     OR child_feature_id NOT IN "
+            "       (SELECT id FROM curated.feature WHERE is_current = TRUE))",
+            [datetime.now(UTC)],
+        )
 
     # ---- Bulk transitive (containment) path ------------------------
     #
@@ -429,7 +442,7 @@ class DuckdbFeatureRelationshipRepository:
         for w in writes:
             distinct.add(str(w.parent_feature_id))
             distinct.add(str(w.child_feature_id))
-        validate_feature_ids_exist(self._con, distinct, entity="feature_relationship")
+        validate_feature_ids_current(self._con, distinct, entity="feature_relationship")
 
     # ---- Retirement -------------------------------------------------
 

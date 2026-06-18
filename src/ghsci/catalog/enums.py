@@ -8,8 +8,9 @@ clients don't hardcode the lists.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
+import pycountry
 from pydantic import BaseModel, ConfigDict, Field
 
 # --- Closed enums (one source of truth across architecture + tests) ---
@@ -79,9 +80,9 @@ class CrsEntry(BaseModel):
     use_case: str | None = None
 
 
-# Tiny seed payloads — full M11 frontend buildout grows them. The
-# entries here are the ones tests + the population vertical slice need
-# in M5.
+# Tiny seed payloads — full M11 frontend buildout grows them. Countries
+# intentionally use pycountry so user-facing selectors can offer the complete
+# ISO 3166-1 alpha-2 catalog without hardcoding a partial list in the frontend.
 LANGUAGES: tuple[LanguageEntry, ...] = (
     LanguageEntry(code="en", name="English", name_native="English", script="Latn"),
     LanguageEntry(code="es", name="Spanish", name_native="Español", script="Latn"),
@@ -95,19 +96,32 @@ LANGUAGES: tuple[LanguageEntry, ...] = (
     ),
 )
 
-COUNTRIES: tuple[CountryEntry, ...] = (
-    CountryEntry(
-        code="AU", name="Australia", suggested_metric_crs="EPSG:7855", gdp_class="high"
-    ),
-    CountryEntry(
-        code="ES", name="Spain", suggested_metric_crs="EPSG:25830", gdp_class="high"
-    ),
-    CountryEntry(
-        code="MA",
-        name="Morocco",
-        suggested_metric_crs="EPSG:32629",
-        gdp_class="lower_middle",
-    ),
+CountryGdpClass = Literal["high", "upper_middle", "lower_middle", "low"]
+
+_COUNTRY_METADATA: dict[str, tuple[str | None, CountryGdpClass | None]] = {
+    "AU": ("EPSG:7855", "high"),
+    "ES": ("EPSG:25830", "high"),
+    "MA": ("EPSG:32629", "lower_middle"),
+}
+
+
+def _country_entry(country: Any) -> CountryEntry:
+    suggested_metric_crs, gdp_class = _COUNTRY_METADATA.get(
+        country.alpha_2, (None, None)
+    )
+    return CountryEntry(
+        code=country.alpha_2,
+        name=country.name,
+        suggested_metric_crs=suggested_metric_crs,
+        gdp_class=gdp_class,
+    )
+
+
+COUNTRIES: tuple[CountryEntry, ...] = tuple(
+    sorted(
+        (_country_entry(country) for country in pycountry.countries),
+        key=lambda country: country.name,
+    )
 )
 
 CRS_CATALOG: tuple[CrsEntry, ...] = (

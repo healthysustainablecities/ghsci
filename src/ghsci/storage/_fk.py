@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ghsci.storage.errors import NotFoundError
+from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 
 
 def unknown_feature_ids_error(entity: str, missing: set[Any]) -> NotFoundError:
@@ -32,4 +32,14 @@ def unknown_feature_ids_error(entity: str, missing: set[Any]) -> NotFoundError:
     return NotFoundError(
         f"{entity} references {len(missing)} unknown feature_id(s); "
         f"first: {next(iter(missing))!r}",
+    )
+
+
+def inactive_feature_ids_error(
+    entity: str, inactive: set[Any]
+) -> PreconditionFailedError:
+    """Build the error raised when current rows reference retired features."""
+    return PreconditionFailedError(
+        f"{entity} references {len(inactive)} non-current feature_id(s); "
+        f"first: {next(iter(inactive))!r}",
     )

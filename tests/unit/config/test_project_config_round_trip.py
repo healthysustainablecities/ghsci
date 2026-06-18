@@ -93,6 +93,14 @@ def test_codename_must_be_url_safe_slug() -> None:
 
 
 @pytest.mark.unit
+def test_codename_accepts_generated_project_identity_format() -> None:
+    payload = _valid_config().model_dump(mode="json", by_alias=True)
+    payload["codename"] = "au_sydney_1000_cities_2026_prj"
+    cfg = ProjectConfig.model_validate(payload)
+    assert cfg.codename == "au_sydney_1000_cities_2026_prj"
+
+
+@pytest.mark.unit
 def test_metadata_only_required_when_preset_absent() -> None:
     # bundled selection: metadata-less is fine.
     SourceSelection(loader="raster_grid_loader", preset="ghs_pop_2023a")

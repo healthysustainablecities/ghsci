@@ -5,6 +5,7 @@
 	import { api } from '$lib/api/client';
 	import { problemMessage } from '$lib/api/submit';
 	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
+	import { settingsGuideForConfigPath, type SettingsGuide } from '$lib/settings/readiness';
 	import { Button } from '$lib/components/ui/button';
 	import { StatusPill } from '$lib/components/ui/status-pill';
 	import { FileDropzone } from '$lib/components/ui/file-dropzone';
@@ -131,53 +132,15 @@
 		}
 	}
 
-	// Group issues by top-level section, so a discriminated-union's many branch
-	// errors collapse to one entry (a bounds region with no bbox → one "Region"),
-	// then map each to an actionable hint + a link to where to fix it.
-	type Guide = { label: string; hint: string; href: string };
-	const SECTION_GUIDE: Record<string, Guide> = {
-		region: {
-			label: 'Region',
-			hint: 'Set the study area — a bounding box, a place name, WKT/GeoJSON, or a boundary file.',
-			href: '/settings/region'
-		},
-		country: {
-			label: 'Country',
-			hint: 'Country is derived from the resolved region where possible; use YAML only for an explicit override.',
-			href: '/settings/region'
-		},
-		metric_crs: {
-			label: 'Metric CRS',
-			hint: 'Metric CRS is auto-picked from the study area where possible; use YAML only for an explicit override.',
-			href: '/settings/config'
-		},
-		target_year: {
-			label: 'Target year',
-			hint: 'Set the analysis target year.',
-			href: '/settings/general'
-		},
-		sources: {
-			label: 'Sources',
-			hint: 'Configure the data sources — the population grid and the OSM extract.',
-			href: '/settings/osm'
-		},
-		general: {
-			label: 'Project details',
-			hint: 'Fill in the project name and codename.',
-			href: '/settings/general'
-		}
-	};
-
 	const sections = $derived.by(() => {
 		const seenKeys: string[] = [];
-		const guides: Guide[] = [];
+		const guides: SettingsGuide[] = [];
 		for (const issue of schemaErrors) {
-			const key = issue.path.replace(/^\//, '').split('/')[0] || 'general';
+			const guide = settingsGuideForConfigPath(issue.path);
+			const key = guide.slug;
 			if (!seenKeys.includes(key)) {
 				seenKeys.push(key);
-				guides.push(
-					SECTION_GUIDE[key] ?? { label: key, hint: 'Needs attention.', href: '/settings/general' }
-				);
+				guides.push(guide);
 			}
 		}
 		return guides;

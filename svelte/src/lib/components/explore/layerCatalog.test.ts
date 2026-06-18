@@ -43,6 +43,11 @@ describe('LAYER_CATALOG', () => {
 		);
 	});
 
+	it('presents grid_cell as Population while keeping the stable slug', () => {
+		expect(CATALOG_BY_SLUG.grid_cell.slug).toBe('grid_cell');
+		expect(CATALOG_BY_SLUG.grid_cell.name).toBe('Population');
+	});
+
 	it('fill and circle layers have a default opacity; line layers fall back to fully opaque', () => {
 		for (const e of LAYER_CATALOG) {
 			if (e.renderAs === 'line') expect(e.opacity).toBeUndefined();

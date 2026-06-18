@@ -23,8 +23,7 @@
 		Popup
 	} from 'svelte-maplibre-gl';
 	import BaseMap from '$lib/components/map/BaseMap.svelte';
-	import { featureCollectionBounds } from '$lib/components/map/bounds';
-	import { bboxKey, fitMapToBbox } from '$lib/components/map/mapCamera';
+	import type { MapBbox } from '$lib/components/map/mapCamera';
 	import AoiLayer from '$lib/components/map/AoiLayer.svelte';
 	import { choroplethFillPaint, choroplethCirclePaint } from '$lib/components/explore/paint';
 	import { type ChoroplethScale } from '$lib/choropleth';
@@ -42,7 +41,8 @@
 		filterToValues = false,
 		metricLabel = 'Value',
 		metricUnit = '',
-		bbox = null,
+		regionBounds = null,
+		regionLoading = false,
 		selection
 	}: {
 		projectId: string;
@@ -53,7 +53,12 @@
 		filterToValues?: boolean;
 		metricLabel?: string;
 		metricUnit?: string;
-		bbox?: [number, number, number, number] | null;
+		/** The UNBUFFERED analysis region's bounds — the map frames exactly the
+		 *  region it depicts (single stable target, so metric/grain switches never
+		 *  move the camera). */
+		regionBounds?: MapBbox | null;
+		/** The region geometry is still being fetched (gates the reveal fallback). */
+		regionLoading?: boolean;
 		selection: ResultsSelection;
 	} = $props();
 
@@ -86,18 +91,6 @@
 			...geojson,
 			features
 		};
-	});
-	const contentBounds = $derived(featureCollectionBounds(filterToValues ? joined : geojson) ?? bbox);
-
-	// Fit the camera ONCE per content extent, preferring the rendered DATA extent
-	// over the region bbox. The same bounds feed the user-facing recenter control.
-	let fittedKey: string | null = null;
-	$effect(() => {
-		const key = bboxKey(contentBounds, `${projectId}:${grain}:${filterToValues ? 'values' : 'all'}`);
-		if (!map || !contentBounds || fittedKey === key) return;
-		if (fitMapToBbox(map, contentBounds, { padding: 40, maxZoom: 14, animate: false })) {
-			fittedKey = key;
-		}
 	});
 
 	// Only paint the choropleth once there are real values to colour by. With an
@@ -229,7 +222,16 @@
 	}
 </script>
 
-<BaseMap bind:map {contentBounds} showFitControl showStyleControl>
+<BaseMap
+	bind:map
+	contentBounds={regionBounds}
+	autoFit
+	reveal
+	fitKey={projectId}
+	loading={regionLoading}
+	showFitControl
+	showStyleControl
+>
 	{#if joined && hasValues}
 		<!-- promoteId='_id' makes the feature uuid the MapLibre feature id so the
 			 feature-state hover key matches the values join key. -->
@@ -253,8 +255,9 @@
 		</GeoJSONSource>
 	{/if}
 
-	<!-- Region boundary (canonical AOI depiction). -->
-	<AoiLayer {projectId} />
+	<!-- Region boundary only (no buffer halo on Results — we frame + draw the
+		 unbuffered analysis region). -->
+	<AoiLayer {projectId} showBuffer={false} />
 
 	{#if hoveredId != null}
 		{#key `${grain}:${hoveredId}`}
