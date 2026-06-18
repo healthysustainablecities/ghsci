@@ -54,10 +54,11 @@ describe('zoomWidth', () => {
 });
 
 describe('linePaint', () => {
-	it('hover-recolors the line; width stays the plain top-level zoom interpolation', () => {
-		const p = linePaint(style({ color: '#ff0000', size: 2 }), true);
+	it('hover-recolors the line and restores opacity; width stays the plain top-level zoom interpolation', () => {
+		const p = linePaint(style({ color: '#ff0000', size: 2, opacity: 0.45 }), true);
 		expect(p!['line-color']).toEqual(hoverCase('#ff0000', HOVER.color));
 		expect(p!['line-width']).toEqual(zoomWidth(STROKE_SHAPE, 2, true));
+		expect(p!['line-opacity']).toEqual(hoverCase(0.45, 1));
 	});
 
 	it('different per-layer sizes produce different widths', () => {
@@ -152,6 +153,7 @@ describe('hover paint is MapLibre-legal', () => {
 			outline!['line-width'],
 			l!['line-color'],
 			l!['line-width'],
+			l!['line-opacity'],
 			c!['circle-radius'],
 			c!['circle-opacity'],
 			c!['circle-stroke-width']

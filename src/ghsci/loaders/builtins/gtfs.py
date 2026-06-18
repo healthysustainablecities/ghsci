@@ -30,6 +30,7 @@ Workflow (linear, no cascade):
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -59,6 +60,8 @@ from ghsci.loaders.types import (
 )
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
+
+_LOG = logging.getLogger("ghsci.loaders.gtfs")
 
 # ---------------------------------------------------------------------
 # Loader params + expectations.
@@ -187,6 +190,7 @@ class _StopRecord(BaseModel):
     route_types: list[int]
     agency_ids: list[str]
     interpolated: bool
+    split_directions: bool | None = None
 
 
 def _stop_record_to_json(rec: _StopRecord) -> dict[str, Any]:
@@ -202,6 +206,7 @@ def _stop_record_to_json(rec: _StopRecord) -> dict[str, Any]:
         "route_types": rec.route_types,
         "agency_ids": rec.agency_ids,
         "interpolated": rec.interpolated,
+        "split_directions": rec.split_directions,
     }
 
 
@@ -217,6 +222,7 @@ def _stop_record_from_json(d: dict[str, Any]) -> _StopRecord:
         route_types=d["route_types"],
         agency_ids=d["agency_ids"],
         interpolated=d["interpolated"],
+        split_directions=d.get("split_directions"),
     )
 
 
@@ -402,7 +408,11 @@ class GtfsLoader:
                             rec.headway_min is not None
                             and rec.headway_min <= threshold_min
                         ),
-                        "split_directions": not params.legacy_no_direction_split,
+                        "split_directions": (
+                            rec.split_directions
+                            if rec.split_directions is not None
+                            else not params.legacy_no_direction_split
+                        ),
                     },
                     valid_from=ctx.started_at,
                 )
@@ -467,12 +477,23 @@ class GtfsLoader:
 
         # Headway computation.
         time_start, time_end = time_window_to_hhmm(params.time_window)
+        split_directions = (
+            not params.legacy_no_direction_split
+            and _feed_has_usable_direction_ids(feed, params.representative_date)
+        )
+        if not params.legacy_no_direction_split and not split_directions:
+            _LOG.warning(
+                "GTFS feed %s has no usable direction_id values for %s; "
+                "computing stop headways without direction split.",
+                feed_path,
+                params.representative_date,
+            )
         try:
             stats = feed.compute_stop_stats(
                 dates=[params.representative_date],
                 headway_start_time=time_start,
                 headway_end_time=time_end,
-                split_directions=not params.legacy_no_direction_split,
+                split_directions=split_directions,
             )
         except Exception as exc:
             raise ValueError(
@@ -485,7 +506,7 @@ class GtfsLoader:
         # Per-direction split → aggregate mean_headway to one row per
         # stop by taking MIN across directions (Conveyal R5 /
         # OpenTripPlanner convention).
-        if not params.legacy_no_direction_split and "direction_id" in stats.columns:
+        if split_directions and "direction_id" in stats.columns:
             stats = stats.groupby("stop_id", as_index=False).agg(
                 mean_headway=("mean_headway", "min"),
             )
@@ -560,7 +581,35 @@ class GtfsLoader:
                 route_types=sorted(meta["route_types"]),
                 agency_ids=sorted(meta["agency_ids"]),
                 interpolated=interpolated,
+                split_directions=split_directions,
             )
+
+
+def _feed_has_usable_direction_ids(feed: Any, representative_date: str) -> bool:
+    """Whether ``compute_stop_stats(split_directions=True)`` is safe.
+
+    Real-world GTFS feeds often omit ``direction_id`` or leave it blank for every
+    active trip. gtfs-kit raises in that case, but the feed is still useful for
+    stop/headway inventory without direction splitting.
+    """
+    trips = getattr(feed, "trips", None)
+    if trips is None or trips.empty or "direction_id" not in trips.columns:
+        return False
+
+    relevant = trips
+    if "service_id" in trips.columns:
+        try:
+            active_services = feed.get_active_services(representative_date)
+        except Exception:
+            active_services = _active_services_fallback(feed, representative_date)
+        if active_services is None or len(active_services) == 0:
+            return False
+        relevant = trips[trips["service_id"].isin(active_services)]
+        if relevant.empty:
+            return False
+
+    values = relevant["direction_id"].dropna().astype(str).str.strip()
+    return bool(values.ne("").any())
 
 
 def _fill_arrival_departure_fallback(feed: Any) -> Any:

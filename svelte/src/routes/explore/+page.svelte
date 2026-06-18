@@ -7,9 +7,9 @@
 	// renders it and fires the build. No manual "Apply" button.
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
-	import { Check, CircleDashed, RefreshCw, RotateCw, X } from '@lucide/svelte';
+	import { Check, CircleDashed, RotateCw, X } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
-	import { api } from '$lib/api/client';
+	import { triggerProjectApply } from '$lib/api/assets';
 	import { problemMessage } from '$lib/api/submit';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { topbar } from '$lib/stores/topbar.svelte';
@@ -25,6 +25,7 @@
 		type LayerManifestEntry
 	} from '$lib/api/layers';
 	import { runProgressCount } from '$lib/api/runProgress';
+	import BuildActions from '$lib/components/explore/BuildActions.svelte';
 	import { stepDescription } from '$lib/components/explore/pipelineSteps';
 	import LayerMap from '$lib/components/explore/LayerMap.svelte';
 	import LayerPanel from '$lib/components/explore/LayerPanel.svelte';
@@ -141,9 +142,8 @@
 		runId = null;
 		posting = true;
 		try {
-			const { data, error, response } = await api.POST('/api/v1/projects/{project_id}/apply', {
-				params: { path: { project_id: projectStore.id }, query: { refresh } },
-				body: projectStore.config as never
+			const { data, error, response } = await triggerProjectApply(projectStore.id, projectStore.config, {
+				refresh
 			});
 			if (error || !data) {
 				if (response?.status === 400) incompleteMsg = problemMessage(error);
@@ -254,24 +254,7 @@
 
 {#snippet pageActions()}
 	{#if m?.has_data && !building}
-		<Button
-			variant="outline"
-			size="sm"
-			class="gap-1.5"
-			onclick={() => triggerApply()}
-			title="Re-run the pipeline with the current configuration (reuses cached sources)"
-		>
-			<RotateCw class="size-3.5" /> Rebuild
-		</Button>
-		<Button
-			variant="ghost"
-			size="sm"
-			class="gap-1.5"
-			onclick={() => triggerApply(true)}
-			title="Rebuild and re-download/re-compute every source (pull the latest upstream snapshot)"
-		>
-			<RefreshCw class="size-3.5" /> Fresh data
-		</Button>
+		<BuildActions onRebuild={() => triggerApply()} onRefreshSources={() => triggerApply(true)} />
 	{/if}
 {/snippet}
 

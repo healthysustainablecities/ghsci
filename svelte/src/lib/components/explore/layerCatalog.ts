@@ -23,7 +23,7 @@ export interface LayerCatalogEntry {
 	color: string;
 	/** Default size in px — line width / fill-border width / point radius. */
 	size: number;
-	/** Default alpha for fill & circle layers (omitted for line layers). */
+	/** Default alpha. Omitted entries fall back to fully opaque. */
 	opacity?: number;
 	/** Hover tooltip — PRESENT ⇒ the layer shows a metadata tooltip; ABSENT ⇒
 	 *  highlight-only (e.g. grid cells, sample points, network edges have no

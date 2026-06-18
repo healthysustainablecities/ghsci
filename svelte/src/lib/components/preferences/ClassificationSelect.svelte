@@ -1,17 +1,11 @@
 <script lang="ts">
-	// Choropleth classification picker: the METHOD (how breaks are chosen) and the
-	// CLASS COUNT. Writes straight to the preferences store, which persists to
-	// localStorage and drives every choropleth (Explore + Results) live — classification
-	// is computed client-side from the per-feature values, so changing it repaints
-	// instantly with no apply / no server round-trip.
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import { MIN_CLASSES, MAX_CLASSES, type ClassMethod } from '$lib/choropleth';
-	import { Check } from '@lucide/svelte';
 
 	const METHODS: { id: ClassMethod; label: string; hint: string }[] = [
-		{ id: 'quantile', label: 'Quantile', hint: 'equal-count bins (balances the map)' },
-		{ id: 'equal', label: 'Equal interval', hint: 'equal-width bins (follows the range)' },
-		{ id: 'natural', label: 'Natural breaks', hint: 'ckmeans clusters (follows the data shape)' }
+		{ id: 'quantile', label: 'Quantile', hint: 'Balanced counts' },
+		{ id: 'equal', label: 'Equal interval', hint: 'Even ranges' },
+		{ id: 'natural', label: 'Natural breaks', hint: 'Data clusters' }
 	];
 
 	const method = $derived(prefsStore.prefs.classification.method);
@@ -19,8 +13,12 @@
 	const counts = Array.from({ length: MAX_CLASSES - MIN_CLASSES + 1 }, (_, i) => MIN_CLASSES + i);
 </script>
 
-<div class="space-y-3">
-	<div role="radiogroup" aria-label="Classification method" class="space-y-1">
+<div class="grid gap-3 xl:grid-cols-[minmax(0,1fr)_240px] xl:items-start">
+	<div
+		role="radiogroup"
+		aria-label="Classification method"
+		class="grid gap-1 rounded-md border p-1 sm:grid-cols-3"
+	>
 		{#each METHODS as m (m.id)}
 			{@const active = method === m.id}
 			<button
@@ -28,23 +26,23 @@
 				role="radio"
 				aria-checked={active}
 				data-testid={`classify-method-${m.id}`}
-				class={`flex w-full items-center gap-3 rounded-lg border px-2.5 py-1.5 text-left text-sm ${
-					active ? 'border-ring bg-accent' : 'hover:bg-muted border-transparent'
+				class={`grid gap-0.5 rounded-sm px-2 py-1.5 text-left transition-colors ${
+					active ? 'bg-accent text-accent-foreground' : 'hover:bg-muted/70'
 				}`}
 				onclick={() => prefsStore.setClassification({ method: m.id })}
 			>
-				<span class="flex-1 truncate">
-					{m.label}
-					<span class="text-muted-foreground ml-1 text-xs">· {m.hint}</span>
-				</span>
-				{#if active}<Check class="text-foreground size-3.5 shrink-0" />{/if}
+				<span class="truncate text-xs font-medium">{m.label}</span>
+				<span class="text-muted-foreground truncate text-[11px]">{m.hint}</span>
 			</button>
 		{/each}
 	</div>
 
-	<div class="flex items-center gap-2">
-		<span class="text-muted-foreground text-xs">Classes</span>
-		<div class="flex gap-1" role="radiogroup" aria-label="Number of classes">
+	<div class="space-y-2">
+		<div class="flex items-center justify-between gap-3">
+			<span class="text-xs font-medium">Classes</span>
+			<span class="text-muted-foreground text-xs">{classes} colors</span>
+		</div>
+		<div class="grid grid-cols-7 gap-1" role="radiogroup" aria-label="Number of classes">
 			{#each counts as c (c)}
 				{@const active = classes === c}
 				<button
@@ -52,8 +50,10 @@
 					role="radio"
 					aria-checked={active}
 					data-testid={`classify-classes-${c}`}
-					class={`h-6 w-6 rounded border text-xs tabular-nums ${
-						active ? 'border-ring bg-accent' : 'hover:bg-muted border-input'
+					class={`h-7 rounded-md border text-xs tabular-nums transition-colors ${
+						active
+							? 'border-ring bg-accent text-accent-foreground'
+							: 'border-input hover:bg-muted/70'
 					}`}
 					onclick={() => prefsStore.setClassification({ classes: c })}
 				>
