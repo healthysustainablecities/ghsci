@@ -22,6 +22,8 @@ def test_enums_endpoint_returns_static_vocabularies(client: TestClient) -> None:
     assert "spatial_containment" in body["relationship_kinds"]
     assert "annual" in body["update_frequencies"]
     assert any(c["code"] == "AU" for c in body["countries"])
+    assert any(c["code"] == "IT" and c["name"] == "Italy" for c in body["countries"])
+    assert len(body["countries"]) > 150
     assert any(crs["id"] == "EPSG:4326" for crs in body["crs"])
     assert response.headers["cache-control"] == ("public, max-age=300, must-revalidate")
     assert response.headers["etag"].startswith('"')

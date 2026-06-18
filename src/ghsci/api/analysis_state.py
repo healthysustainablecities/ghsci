@@ -1,0 +1,371 @@
+"""Analysis state: project output status derived from settings and runs.
+
+This module is the canonical read model for whether map layers and indicator
+results match the current project settings. It deliberately keeps technical
+fingerprints internal; API and UI consumers see professional state/status terms.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from ghsci.settings import ProjectConfig
+from ghsci.storage.ids import ProjectId
+
+AnalysisStatus = Literal[
+    "missing", "current", "stale", "running", "failed", "incomplete"
+]
+AnalysisScope = Literal["map_layers", "indicators", "display_only"]
+AnalysisReasonCode = Literal[
+    "missing_map_layers",
+    "missing_indicator_results",
+    "settings_changed",
+    "region_changed",
+    "population_source_changed",
+    "indicator_settings_changed",
+    "previous_run_failed",
+]
+
+
+class AnalysisComponentState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: AnalysisStatus
+    run_id: str | None = None
+    reason_codes: list[AnalysisReasonCode] = []
+
+
+class AnalysisState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+    map_layers: AnalysisComponentState
+    indicators: AnalysisComponentState
+    results: AnalysisComponentState
+    overall_status: AnalysisStatus
+    reasons: list[AnalysisReasonCode] = []
+    active_run_id: str | None = None
+
+
+class AnalysisFingerprints(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    map_layers: str
+    indicators: str
+
+
+_INGEST_RUN_KINDS = {"apply", "analysis"}
+
+
+def _stable_digest(payload: Any) -> str:
+    blob = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _model_dict(value: Any) -> Any:
+    if value is None:
+        return None
+    if hasattr(value, "model_dump"):
+        return value.model_dump(mode="json", by_alias=True)
+    return value
+
+
+class AnalysisStateService:
+    """Computes analysis state from the current draft plus durable run history."""
+
+    def __init__(self, backend: Any) -> None:
+        self._backend = backend
+
+    def compute_fingerprints(self, config: ProjectConfig) -> AnalysisFingerprints:
+        map_payload = {
+            "region": _model_dict(config.region),
+            "metric_crs": _model_dict(config.metric_crs),
+            "default_source_crs": _model_dict(config.default_source_crs),
+            "target_year": config.target_year,
+            "country": _model_dict(config.country),
+            "sources": _model_dict(config.sources),
+            "street_network": _model_dict(config.street_network),
+            "sample_points": _model_dict(config.sample_points),
+            "poi": _model_dict(config.poi),
+        }
+        indicator_payload = {
+            "map_layers": map_payload,
+            "indicators": _model_dict(config.indicators),
+        }
+        return AnalysisFingerprints(
+            map_layers=_stable_digest(map_payload),
+            indicators=_stable_digest(indicator_payload),
+        )
+
+    def get_state(self, project_id: ProjectId) -> AnalysisState:
+        self._backend.project_config.get_project(project_id)
+        in_flight = self._backend.run.find_in_flight(project_id, scenario_id=None)
+        draft = self._backend.project_config.get_draft(project_id)
+        built_run = self.latest_current_ingestion(project_id, fingerprint=None)
+        built_fingerprint = self._run_fingerprint(built_run, "map_layers")
+
+        try:
+            config = ProjectConfig.model_validate(draft) if draft is not None else None
+        except ValidationError:
+            return AnalysisState(
+                project_id=str(project_id),
+                map_layers=AnalysisComponentState(status="incomplete"),
+                indicators=AnalysisComponentState(status="incomplete"),
+                results=AnalysisComponentState(status="incomplete"),
+                overall_status="incomplete",
+                reasons=["settings_changed"],
+                active_run_id=str(in_flight.id) if in_flight is not None else None,
+            )
+
+        if config is None:
+            current = None
+        else:
+            current = self.compute_fingerprints(config)
+
+        if in_flight is not None:
+            analysis_building_layers = (
+                in_flight.kind == "analysis"
+                and "map_layers" in in_flight.intent_json.get("phases", [])
+            )
+            if in_flight.kind in ("apply", "partial_apply") or analysis_building_layers:
+                running = AnalysisComponentState(
+                    status="running", run_id=str(in_flight.id)
+                )
+                return AnalysisState(
+                    project_id=str(project_id),
+                    map_layers=running,
+                    indicators=running
+                    if in_flight.kind == "analysis"
+                    else AnalysisComponentState(status="stale"),
+                    results=running
+                    if in_flight.kind == "analysis"
+                    else AnalysisComponentState(status="stale"),
+                    overall_status="running",
+                    reasons=[],
+                    active_run_id=str(in_flight.id),
+                )
+            running_indicators = AnalysisComponentState(
+                status="running", run_id=str(in_flight.id)
+            )
+            map_state = self._map_state(
+                project_id, current, built_run, built_fingerprint
+            )
+            return AnalysisState(
+                project_id=str(project_id),
+                map_layers=map_state,
+                indicators=running_indicators,
+                results=running_indicators,
+                overall_status="running",
+                reasons=[],
+                active_run_id=str(in_flight.id),
+            )
+
+        map_state = self._map_state(project_id, current, built_run, built_fingerprint)
+        indicator_state = self._indicator_state(project_id, current, built_run)
+        reasons = list(
+            dict.fromkeys(map_state.reason_codes + indicator_state.reason_codes)
+        )
+        overall = self._overall(map_state.status, indicator_state.status)
+        return AnalysisState(
+            project_id=str(project_id),
+            map_layers=map_state,
+            indicators=indicator_state,
+            results=indicator_state,
+            overall_status=overall,
+            reasons=reasons,
+            active_run_id=None,
+        )
+
+    def latest_current_ingestion(
+        self, project_id: ProjectId, fingerprint: str | None
+    ) -> Any | None:
+        for row in self._backend.run.list_for_project(project_id, limit=100):
+            if row.kind not in _INGEST_RUN_KINDS:
+                continue
+            if row.kind == "analysis" and "map_layers" not in row.intent_json.get(
+                "phases", []
+            ):
+                continue
+            if row.status not in ("succeeded", "partial_success"):
+                continue
+            if (
+                fingerprint is None
+                or self._run_fingerprint(row, "map_layers") == fingerprint
+            ):
+                return row
+        return None
+
+    def latest_current_indicator_results(
+        self, project_id: ProjectId, fingerprint: str | None
+    ) -> Any | None:
+        for row in self._backend.run.list_for_project(project_id, limit=100):
+            if row.kind not in ("indicator_only", "analysis"):
+                continue
+            if row.status not in ("succeeded", "partial_success"):
+                continue
+            if (
+                fingerprint is None
+                or self._run_fingerprint(row, "indicators") == fingerprint
+            ):
+                return row
+        return None
+
+    def _map_state(
+        self,
+        project_id: ProjectId,
+        current: AnalysisFingerprints | None,
+        built_run: Any | None,
+        built_fingerprint: str | None,
+    ) -> AnalysisComponentState:
+        if current is None:
+            return AnalysisComponentState(status="incomplete")
+        failed = self._latest_failed_current_run(
+            project_id, current.map_layers, map_phase=True
+        )
+        if built_run is not None and built_fingerprint == current.map_layers:
+            return AnalysisComponentState(status="current", run_id=str(built_run.id))
+        if failed is not None:
+            return AnalysisComponentState(
+                status="failed",
+                run_id=str(failed.id),
+                reason_codes=["previous_run_failed"],
+            )
+        if built_run is None:
+            return AnalysisComponentState(
+                status="missing", reason_codes=["missing_map_layers"]
+            )
+        return AnalysisComponentState(
+            status="stale",
+            run_id=str(built_run.id),
+            reason_codes=self._map_stale_reasons(project_id, built_run),
+        )
+
+    def _indicator_state(
+        self,
+        project_id: ProjectId,
+        current: AnalysisFingerprints | None,
+        built_run: Any | None,
+    ) -> AnalysisComponentState:
+        if current is None:
+            return AnalysisComponentState(status="incomplete")
+        if (
+            built_run is None
+            or self._run_fingerprint(built_run, "map_layers") != current.map_layers
+        ):
+            return AnalysisComponentState(
+                status="stale", reason_codes=["missing_indicator_results"]
+            )
+        indicator_run = self.latest_current_indicator_results(
+            project_id, current.indicators
+        )
+        if indicator_run is not None:
+            return AnalysisComponentState(
+                status="current", run_id=str(indicator_run.id)
+            )
+        failed = self._latest_failed_current_run(
+            project_id, current.indicators, map_phase=False
+        )
+        if failed is not None:
+            return AnalysisComponentState(
+                status="failed",
+                run_id=str(failed.id),
+                reason_codes=["previous_run_failed"],
+            )
+        any_indicator_run = self.latest_current_indicator_results(project_id, None)
+        if any_indicator_run is None:
+            return AnalysisComponentState(
+                status="missing", reason_codes=["missing_indicator_results"]
+            )
+        return AnalysisComponentState(
+            status="stale",
+            run_id=str(any_indicator_run.id),
+            reason_codes=["indicator_settings_changed"],
+        )
+
+    def _latest_failed_current_run(
+        self, project_id: ProjectId, fingerprint: str, *, map_phase: bool
+    ) -> Any | None:
+        kinds = _INGEST_RUN_KINDS if map_phase else {"indicator_only", "analysis"}
+        key: Literal["map_layers", "indicators"] = (
+            "map_layers" if map_phase else "indicators"
+        )
+        for row in self._backend.run.list_for_project(project_id, limit=50):
+            if row.kind in kinds and row.status in ("failed", "cancelled"):
+                if self._run_fingerprint(row, key) == fingerprint:
+                    return row
+        return None
+
+    def _map_stale_reasons(
+        self, project_id: ProjectId, built_run: Any
+    ) -> list[AnalysisReasonCode]:
+        reasons: list[AnalysisReasonCode] = ["settings_changed"]
+        previous_config = self._config_for_run(built_run)
+        draft = self._backend.project_config.get_draft(project_id)
+        try:
+            current_config = ProjectConfig.model_validate(draft)
+        except Exception:
+            return reasons
+        if previous_config is not None:
+            if _model_dict(previous_config.region) != _model_dict(
+                current_config.region
+            ):
+                reasons.append("region_changed")
+            if _model_dict(previous_config.sources.population) != _model_dict(
+                current_config.sources.population
+            ):
+                reasons.append("population_source_changed")
+        return list(dict.fromkeys(reasons))
+
+    def _config_for_run(self, row: Any) -> ProjectConfig | None:
+        try:
+            snapshot = self._backend.project_config.get_snapshot(row.config_snapshot_id)
+            return ProjectConfig.model_validate_json(snapshot.config_json)
+        except Exception:
+            return None
+
+    def _run_fingerprint(
+        self, row: Any | None, key: Literal["map_layers", "indicators"]
+    ) -> str | None:
+        if row is None:
+            return None
+        value = row.intent_json.get("analysis_fingerprints", {}).get(key)
+        if isinstance(value, str):
+            return value
+        config = self._config_for_run(row)
+        if config is None:
+            return None
+        fingerprints = self.compute_fingerprints(config)
+        return (
+            fingerprints.map_layers if key == "map_layers" else fingerprints.indicators
+        )
+
+    @staticmethod
+    def _overall(
+        map_status: AnalysisStatus, indicator_status: AnalysisStatus
+    ) -> AnalysisStatus:
+        order: tuple[AnalysisStatus, ...] = (
+            "running",
+            "failed",
+            "incomplete",
+            "stale",
+            "missing",
+        )
+        for status in order:
+            if map_status == status or indicator_status == status:
+                return status
+        return "current"
+
+
+__all__ = [
+    "AnalysisComponentState",
+    "AnalysisFingerprints",
+    "AnalysisReasonCode",
+    "AnalysisScope",
+    "AnalysisState",
+    "AnalysisStateService",
+    "AnalysisStatus",
+]

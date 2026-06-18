@@ -2,10 +2,10 @@ import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { QueryClient } from '@tanstack/svelte-query';
 
-// Controllable GET (hoisted so the mock factory can see it).
-const { get } = vi.hoisted(() => ({ get: vi.fn() }));
+// Controllable GET/POST (hoisted so the mock factory can see it).
+const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('$lib/api/client', () => ({
-	api: { GET: get, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
+	api: { GET: get, POST: post, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
 }));
 const { goto } = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$app/navigation', () => ({ goto }));
@@ -48,7 +48,7 @@ function manifest(partial: Partial<Manifest>): Manifest {
 // flags the attribute).
 const gridLayer = {
 	type_slug: 'grid_cell',
-	name: 'Grid cells',
+	name: 'Population',
 	transport: 'geojson',
 	count: 3,
 	render_as: 'fill',
@@ -83,13 +83,32 @@ function wireGet(
 		values?: Record<string, number>;
 		valuesByRsid?: Record<string, Record<string, number>>;
 		valuesPromiseByRsid?: Record<string, Promise<Record<string, number>>>;
+		// The shared staleness verdict. Results are reachable only when 'current';
+		// anything else makes the page redirect to /indicators. Defaults to 'current'.
+		resultsStatus?: string;
 	} = {}
 ) {
+	const resultsStatus = opts.resultsStatus ?? 'current';
 	get.mockImplementation((path: string, init?: { params?: { path?: Record<string, string> } }) => {
 		if (path.endsWith('/layers')) {
 			return opts.layersError
 				? Promise.resolve({ data: undefined, error: { detail: 'boom' }, response: { status: 500 } })
 				: Promise.resolve({ data: m, error: undefined });
+		}
+		if (path.endsWith('/analysis/state')) {
+			const comp = (status: string) => ({ status, run_id: null, reason_codes: [] });
+			return Promise.resolve({
+				data: {
+					project_id: 'p1',
+					map_layers: comp(resultsStatus === 'current' ? 'current' : 'stale'),
+					indicators: comp(resultsStatus),
+					results: comp(resultsStatus),
+					overall_status: resultsStatus,
+					reasons: [],
+					active_run_id: null
+				},
+				error: undefined
+			});
 		}
 		// The indicator catalog+status listing (NOT the /indicator-results values path).
 		if (path.endsWith('/indicators')) {
@@ -176,6 +195,18 @@ const cityItem: ListItem = {
 beforeEach(() => {
 	localStorage.clear();
 	get.mockReset();
+	post.mockReset();
+	post.mockResolvedValue({
+		data: {
+			project_id: 'p1',
+			snapshot_id: 's1',
+			run_id: 'r1',
+			status: 'pending',
+			indicator_count: 1
+		},
+		error: undefined,
+		response: { status: 202 }
+	});
 	goto.mockReset();
 	projectStore.id = 'p1';
 	projectStore.config = { ...projectStore.config, name: 'Test City' };
@@ -195,42 +226,41 @@ test('manifest error → shows a load-failure message', async () => {
 	await expect.element(screen.getByText(/could not load results/i)).toBeInTheDocument();
 });
 
-test('pipeline running → shows a building state', async () => {
-	wireGet(manifest({ pipeline_running: true, data_state: 'building' }));
-	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText(/building the project data/i)).toBeInTheDocument();
+test('stale results → redirects to /indicators (results treated as absent)', async () => {
+	// Settings changed after these results were computed: the verdict is no longer
+	// current, so Results is unavailable and the route bounces to /indicators — no
+	// "not current" banner, no lingering stale values.
+	wireGet(manifest({ has_data: true, data_state: 'stale', layers: [gridLayer] }), {
+		indicators: [densityItem], // cache still says computed, but the verdict is stale
+		resultsStatus: 'stale'
+	});
+	render(Harness, { client: new QueryClient() });
+	await expect.poll(() => goto.mock.calls.length).toBeGreaterThan(0);
+	expect(goto.mock.calls[0][0]).toBe('/indicators');
 });
 
-test('no data built → prompts to open Explore', async () => {
-	wireGet(manifest({ has_data: false, data_state: 'empty' }));
-	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText(/no data has been built/i)).toBeInTheDocument();
-	await expect.element(screen.getByRole('link', { name: /open explore/i })).toBeInTheDocument();
+test('nothing computed → redirects to /indicators', async () => {
+	// No renderable results (fresh ingest, no indicator run): results are not there,
+	// so the route redirects to /indicators (which shows 0/N + Compute).
+	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+		indicators: [],
+		resultsStatus: 'missing'
+	});
+	render(Harness, { client: new QueryClient() });
+	await expect.poll(() => goto.mock.calls.length).toBeGreaterThan(0);
+	expect(goto.mock.calls[0][0]).toBe('/indicators');
 });
 
-test('failed build → points the user at Explore', async () => {
+test('a build/compute in progress → redirects to /indicators', async () => {
+	// While a run is in flight the verdict is not current → Results is unavailable;
+	// /indicators owns the live progress view.
 	wireGet(
-		manifest({
-			has_data: false,
-			data_state: 'failed',
-			last_run: { run_id: 'r0', status: 'failed', error: 'boom' }
-		})
+		manifest({ has_data: true, data_state: 'fresh', compute_running: true, layers: [gridLayer] }),
+		{ indicators: [densityItem], resultsStatus: 'running' }
 	);
-	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText(/last data build failed/i)).toBeInTheDocument();
-});
-
-test('ready but nothing computed → prompts to compute indicators', async () => {
-	// No raw population-count fallback layer: with the data ingested but no indicators
-	// computed, the page prompts to compute them rather than showing a count map.
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }));
-	const screen = render(Harness, { client: new QueryClient() });
-	await expect
-		.element(screen.getByText(/no indicators have been computed yet/i))
-		.toBeInTheDocument();
-	await expect
-		.element(screen.getByRole('link', { name: /compute indicators/i }))
-		.toBeInTheDocument();
+	render(Harness, { client: new QueryClient() });
+	await expect.poll(() => goto.mock.calls.length).toBeGreaterThan(0);
+	expect(goto.mock.calls[0][0]).toBe('/indicators');
 });
 
 test('the first computed indicator is auto-selected and offers its export links', async () => {
@@ -305,37 +335,6 @@ test('a recompute repoints the selected metric at the new result_set (no reload 
 		.toHaveAttribute('href', '/api/v1/projects/p1/indicator-results/rs-2/export?format=csv');
 });
 
-test('a recompute over existing results keeps the results + flags them as recomputing', async () => {
-	// During a recompute the page must not present the stale values as current: it
-	// shows the existing results (no duplicate full-page spinner — the badge has that)
-	// with a "recomputing" banner; the values refresh on completion.
-	wireGet(
-		manifest({ has_data: true, data_state: 'fresh', compute_running: true, layers: [gridLayer] }),
-		{ indicators: [densityItem], valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } } }
-	);
-	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText(/recomputing indicators/i)).toBeInTheDocument();
-	// The selected metric still renders (results stay visible, not a blocking notice).
-	await expect
-		.element(screen.getByRole('heading', { name: 'Population density' }))
-		.toBeInTheDocument();
-});
-
-test('a first compute (nothing computed yet) shows a computing message, not the run prompt', async () => {
-	// During a compute the global top-bar badge shows progress; the page must NOT
-	// duplicate it with a full-page spinner, and must not mislead with "run compute".
-	wireGet(
-		manifest({ has_data: true, data_state: 'fresh', compute_running: true, layers: [gridLayer] }),
-		{
-			indicators: []
-		}
-	);
-	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText(/your indicators are computing/i)).toBeInTheDocument();
-	// No duplicate "Compute indicators" call-to-action while it's already running.
-	expect(screen.getByRole('link', { name: /compute indicators/i }).elements()).toHaveLength(0);
-});
-
 test('a sample_point metric defaults the distribution chart to violin', async () => {
 	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
 		indicators: [samplePointItem],
@@ -348,16 +347,16 @@ test('a sample_point metric defaults the distribution chart to violin', async ()
 		.toHaveAttribute('aria-pressed', 'true');
 });
 
-test('region-grain-only indicators → the compute prompt (no map-renderable metric)', async () => {
+test('region-grain-only indicators → redirects to /indicators (nothing map-renderable)', async () => {
 	// Region-grain (city-mean) indicators aren't map-renderable, and the city summary
-	// was removed from /results — so with no per-feature indicators the page prompts.
+	// was removed from /results — so with no per-feature indicators there is nothing
+	// to show and the route redirects, even though the verdict is current.
 	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
 		indicators: [cityItem]
 	});
-	const screen = render(Harness, { client: new QueryClient() });
-	await expect
-		.element(screen.getByText(/no indicators have been computed yet/i))
-		.toBeInTheDocument();
+	render(Harness, { client: new QueryClient() });
+	await expect.poll(() => goto.mock.calls.length).toBeGreaterThan(0);
+	expect(goto.mock.calls[0][0]).toBe('/indicators');
 });
 
 test('non-selected indicators are not shown until the ⌘K palette is opened', async () => {

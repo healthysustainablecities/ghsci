@@ -14,7 +14,7 @@ from collections.abc import Callable
 
 def free_codename(codename: str, *, is_taken: Callable[[str], bool]) -> str:
     """First codename not taken by another project: ``codename`` itself,
-    else ``{codename}-2``, ``{codename}-3``, ….
+    else ``{codename}_2``, ``{codename}_3``, ….
 
     ``is_taken`` answers "does a DIFFERENT project already hold this
     codename?" — each adapter supplies its own predicate. The user's
@@ -24,7 +24,7 @@ def free_codename(codename: str, *, is_taken: Callable[[str], bool]) -> str:
     candidate = codename
     suffix = 2
     while is_taken(candidate):
-        candidate = f"{codename}-{suffix}"
+        candidate = f"{codename}_{suffix}"
         suffix += 1
     return candidate
 

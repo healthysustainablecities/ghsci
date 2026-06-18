@@ -47,7 +47,30 @@ beforeEach(() => {
 	localStorage.clear();
 	post.mockReset();
 	projectStore.id = 'p-test';
+	projectStore.config.country = null;
 	projectStore.config.region = { kind: 'bounds' };
+});
+
+test('place country selector reuses project country by default', async () => {
+	post.mockResolvedValue(ok([0, 0, 1, 1]));
+	projectStore.config.country = { code: 'ES' };
+	projectStore.config.region = { kind: 'place', query: 'Las Palmas' };
+
+	const screen = render(Harness, { client: new QueryClient() });
+
+	await expect.element(screen.getByText(/^ES$/)).toBeInTheDocument();
+	await expect.element(screen.getByRole('textbox', { name: 'Place' })).toHaveValue('Las Palmas');
+});
+
+test('saved place country overrides project country in region settings', async () => {
+	post.mockResolvedValue(ok([0, 0, 1, 1]));
+	projectStore.config.country = { code: 'ES' };
+	projectStore.config.region = { kind: 'place', query: 'Turin', country_code: 'IT' };
+
+	const screen = render(Harness, { client: new QueryClient() });
+
+	await expect.element(screen.getByText(/^IT$/)).toBeInTheDocument();
+	await expect.element(screen.getByRole('textbox', { name: 'Place' })).toHaveValue('Turin');
 });
 
 test('a commit resolving after an external config change is dropped', async () => {

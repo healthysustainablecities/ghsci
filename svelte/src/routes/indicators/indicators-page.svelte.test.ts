@@ -62,9 +62,14 @@ function listing(partial: Partial<Listing> = {}): Listing {
 }
 
 // Route api.GET by path; runs resolve as already-succeeded so polling settles.
-function wireGet(body: Listing) {
+// `analysisState` is the shared staleness oracle; default undefined → the page
+// treats nothing as stale (existing tests). Pass a partial state to exercise the
+// stale-reset presentation.
+function wireGet(body: Listing, analysisState?: unknown) {
 	get.mockImplementation((path: string) => {
 		if (path.endsWith('/indicators')) return Promise.resolve({ data: body, error: undefined });
+		if (path.endsWith('/analysis/state'))
+			return Promise.resolve({ data: analysisState, error: undefined });
 		if (path.includes('/tasks')) return Promise.resolve({ data: { items: [] }, error: undefined });
 		if (path.includes('/runs/'))
 			return Promise.resolve({
@@ -138,18 +143,18 @@ test('renders the catalog with computed badges and the summary count', async () 
 	expect(post).not.toHaveBeenCalled();
 });
 
-test('Compute button POSTs the run and hands it to the global tracker', async () => {
+test('Compute indicators button POSTs the run and hands it to the global tracker', async () => {
 	wireGet(listing());
 	const screen = render(Harness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: /compute indicators/i }).click();
 	await expect.poll(() => post.mock.calls.length).toBe(1);
-	expect(post.mock.calls[0][0]).toBe('/api/v1/projects/{project_id}/indicators/run');
+	expect(post.mock.calls[0][0]).toBe('/api/v1/projects/{project_id}/analysis/run');
 	// The run is tracked globally (survives navigation); the returned run_id is now
 	// the activeRun's. Completion-driven invalidation lives in the app shell.
 	await expect.poll(() => activeRun.runId).toBe('r1');
-	// The SAME button stays in place and transitions to "Computing…" (no disappearing);
-	// the global badge is suppressed on this route, so there's no duplicate.
-	await expect.element(screen.getByRole('button', { name: /computing/i })).toBeInTheDocument();
+	// The SAME pill stays in place and transitions to the live "Computing indicators"
+	// run indicator; the global badge is suppressed on this route, so no duplicate.
+	await expect.element(screen.getByText(/computing indicators/i)).toBeInTheDocument();
 });
 
 test('live run progress flips a row to Computed before the listing refetches', async () => {
@@ -245,10 +250,72 @@ test('a re-run resets a previously-computed row to pending until this run recomp
 	await expect.element(screen.getByText('Pending')).toBeInTheDocument();
 });
 
-test('not ingested → prompt to build from Explore instead of the summary', async () => {
-	wireGet(listing({ ingested: false, items: [] }));
+test('catalog always renders even before anything is ingested (0/N, no Explore gate)', async () => {
+	// The list is the registered-indicator catalog — always available. A fresh
+	// project simply reads 0/N with the Compute action; no dead-end Explore prompt.
+	wireGet(
+		listing({
+			ingested: false,
+			items: [
+				{
+					slug: 'population_per_sqkm',
+					name: 'Population density',
+					category: null,
+					result_grain: 'grid_cell',
+					unit: 'people_per_km2',
+					computed: false,
+					result_set_id: null,
+					completed_at: null,
+					network_mode: null
+				}
+			]
+		})
+	);
 	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText(/nothing has been ingested yet/i)).toBeInTheDocument();
+	await expect.element(screen.getByText('/ 1 indicators computed')).toBeInTheDocument();
+	await expect.element(screen.getByText('Population density')).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('button', { name: /compute indicators/i }))
+		.toBeInTheDocument();
+	expect(screen.getByText(/nothing has been ingested yet/i).query()).toBeNull();
+});
+
+test('stale settings reset computed status to 0/N (derived from analysis-state)', async () => {
+	// The cached listing still says computed (prior run), but the shared verdict is
+	// stale → the page presents every row as not-computed (0/N, no timestamp) without
+	// touching the cache. Mirrors how Results derives its banner from analysis-state.
+	wireGet(
+		listing({
+			items: [
+				{
+					slug: 'population_per_sqkm',
+					name: 'Population density',
+					category: null,
+					result_grain: 'grid_cell',
+					unit: 'people_per_km2',
+					computed: true,
+					result_set_id: 'rs1',
+					completed_at: '2026-06-12T10:00:00Z',
+					network_mode: 'walking'
+				}
+			]
+		}),
+		{
+			project_id: 'p1',
+			map_layers: { status: 'current', run_id: null, reason_codes: [] },
+			indicators: { status: 'stale', run_id: null, reason_codes: ['indicator_settings_changed'] },
+			results: { status: 'stale', run_id: null, reason_codes: [] },
+			overall_status: 'stale',
+			reasons: [],
+			active_run_id: null
+		}
+	);
+	const screen = render(Harness, { client: new QueryClient() });
+	// Reset: count is 0/1 and the row reads "Not computed" despite the stale cache.
+	await expect.element(screen.getByText('/ 1 indicators computed')).toBeInTheDocument();
+	await expect.element(screen.getByText('Not computed')).toBeInTheDocument();
+	await expect.element(screen.getByText(/indicators need updating/i)).toBeInTheDocument();
+	expect(screen.getByText('Computed', { exact: true }).query()).toBeNull();
 });
 
 test('a failed trigger surfaces the problem message', async () => {

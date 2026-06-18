@@ -5,6 +5,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { Select } from '$lib/components/ui/select';
+	import { CountryCodeCombobox, type CountryOption } from '$lib/components/country';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { FileUploadField } from '$lib/components/ui/file-dropzone';
 	import type { RegionInput } from '$lib/api/queries';
@@ -15,11 +16,15 @@
 	let {
 		onupdate,
 		onedit,
-		busy = false
+		busy = false,
+		countries = [],
+		defaultCountryCode = ''
 	}: {
 		onupdate: (region: RegionInput) => void;
 		onedit?: () => void;
 		busy?: boolean;
+		countries?: CountryOption[];
+		defaultCountryCode?: string;
 	} = $props();
 
 	type Kind = 'bounds' | 'place' | 'wkt' | 'geojson' | 'file';
@@ -53,6 +58,10 @@
 	let bufferM = $state<number | null>(1600);
 
 	let formError = $state<string | null>(null);
+	const normalizedDefaultCountry = $derived(defaultCountryCode.trim().toUpperCase());
+	const selectedCountry = $derived(
+		countries.find((item) => item.code.toUpperCase() === country.trim().toUpperCase())
+	);
 
 	// JSON of the region we last emitted (Update / upload). The seed $effect reads
 	// it via `untrack` to skip re-seeding when a store change is merely the echo of
@@ -77,7 +86,7 @@
 				maxLat = reg.bbox[3];
 			} else if (reg.kind === 'place') {
 				query = reg.query || '';
-				country = reg.country_code || '';
+				country = reg.country_code || normalizedDefaultCountry;
 			} else if (reg.kind === 'wkt') {
 				wkt = reg.wkt || '';
 				wktCrs = reg.crs || 'EPSG:4326';
@@ -189,10 +198,23 @@
 			<Input id="place-query" placeholder="e.g. Las Palmas, Spain" bind:value={query} />
 		</div>
 		<div class="space-y-1.5">
-			<Label for="place-country"
-				>Country code <span class="text-muted-foreground">(optional)</span></Label
-			>
-			<Input id="place-country" placeholder="ES" bind:value={country} />
+			<Label for="place-country">Country</Label>
+			<CountryCodeCombobox
+				id="place-country"
+				bind:value={country}
+				{countries}
+				placeholder="Select country"
+				onchange={() => onedit?.()}
+			/>
+			{#if !selectedCountry}
+				<p class="text-muted-foreground text-xs">
+					{#if country}
+					Used to narrow the place search.
+				{:else}
+					Defaults to the project country when available.
+				{/if}
+				</p>
+			{/if}
 		</div>
 	{:else if kind === 'wkt'}
 		<div class="space-y-1.5">

@@ -41,17 +41,38 @@
 		handledFinish = finished.runId;
 		const pid = finished.projectId;
 		for (const key of [
+			['analysis-state', pid],
 			['layers', pid],
 			['layer-geojson', pid],
 			['project-indicators', pid],
 			['result-values', pid],
-			['region-bbox', pid],
 			['project-assets', pid]
 		]) {
 			// Prefix-match (e.g. ['layer-geojson', pid] covers every grain's 3-element key)
 			// so a finished apply refreshes geometry too, not just the manifest/values.
 			void queryClient.invalidateQueries({ queryKey: key });
 		}
+	});
+
+	// When the draft is saved (settings changed), the computed RESULTS don't change
+	// — they just become stale. So refresh ONLY the shared staleness verdict
+	// (analysis-state), the single oracle every result page derives its "stale"
+	// presentation from. We deliberately do NOT invalidate result/layer caches
+	// here: pages keep showing prior values under a "needs updating" banner until a
+	// run actually recomputes them (that's what the run-finish effect above is for).
+	// `lastSavedJson` advances only on a successful PUT …/draft, so this is already
+	// debounced; the sentinel skips the initial/hydrate value.
+	let lastSeenSaved: string | null = null;
+	$effect(() => {
+		const saved = projectStore.lastSavedJson;
+		const pid = projectStore.id;
+		if (lastSeenSaved === null) {
+			lastSeenSaved = saved;
+			return;
+		}
+		if (saved === lastSeenSaved) return;
+		lastSeenSaved = saved;
+		if (pid) void queryClient.invalidateQueries({ queryKey: ['analysis-state', pid] });
 	});
 </script>
 

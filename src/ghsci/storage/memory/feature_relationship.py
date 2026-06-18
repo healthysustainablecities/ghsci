@@ -27,7 +27,7 @@ from typing import Any
 from uuid import uuid4
 
 from ghsci.storage._closure_read import assert_acyclic_containment, bfs_closure
-from ghsci.storage._fk import unknown_feature_ids_error
+from ghsci.storage._fk import inactive_feature_ids_error, unknown_feature_ids_error
 from ghsci.storage._relationship_validation import reject_self_loop, validate_kind
 from ghsci.storage.ids import (
     FeatureId,
@@ -96,6 +96,9 @@ class InMemoryFeatureRelationshipRepository:
             missing = distinct - self._features.existing_ids(distinct)
             if missing:
                 raise unknown_feature_ids_error("feature_relationship", missing)
+            inactive = distinct - self._features.current_ids(distinct)
+            if inactive:
+                raise inactive_feature_ids_error("feature_relationship", inactive)
 
         inserted: list[RelationshipRow] = []
         now = datetime.now(UTC)
@@ -140,6 +143,27 @@ class InMemoryFeatureRelationshipRepository:
                     )
 
         return inserted
+
+    def retire_current_for_retired_features(self) -> None:
+        """Retire current baseline relationships with retired endpoints."""
+        if self._features is None:
+            return
+        now = datetime.now(UTC)
+        feats = self._features._rows  # noqa: SLF001
+
+        def _live(fid: FeatureId) -> bool:
+            f = feats.get(fid)
+            return f is not None and bool(f.is_current)
+
+        for row_id, row in list(self._rows.items()):
+            if (
+                row.is_current
+                and row.scenario_id is None
+                and not (_live(row.parent_feature_id) and _live(row.child_feature_id))
+            ):
+                self._rows[row_id] = row.model_copy(
+                    update={"valid_to": now, "is_current": False}
+                )
 
     # ---- Single-level reads ----------------------------------------
 

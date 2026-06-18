@@ -17,6 +17,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import ValidationError
 
+from ghsci.api.analysis_state import AnalysisStateService
 from ghsci.api.errors import PipelineRunningError
 from ghsci.api.etag import etagged_json
 from ghsci.api.layer_registry import LAYER_REGISTRY
@@ -34,8 +35,6 @@ from ghsci.api.project_db import (
     open_project_backend_or_404,
     project_db_locked,
 )
-from ghsci.catalog.resolution import hash_project_config
-from ghsci.settings import ProjectConfig
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, ScenarioId
 
@@ -73,63 +72,35 @@ def _built_hash(backend: Any, project_id: ProjectId) -> str | None:
     succeeded/partial **ingest** (kind=apply) run's snapshot. ``None`` when
     nothing has been built. Indicator/report runs don't ingest layers, so
     they never count as "the build"."""
-    succeeded = backend.run.latest_succeeded(project_id, kind="apply")
+    succeeded = AnalysisStateService(backend).latest_current_ingestion(
+        project_id, fingerprint=None
+    )
     if succeeded is None:
         return None
     return _snapshot_hash(backend, succeeded.config_snapshot_id)
 
 
-def _current_config_hash(
-    backend: Any, project_id: ProjectId, built_hash: str | None
-) -> str | None:
-    """Hash of the user's *current intent*. The draft is permissive, so it must
-    validate into a full ``ProjectConfig`` before it can be hashed the same way
-    the snapshot was (``model_dump_json(by_alias=True)`` → SHA-256). No draft →
-    there is no pending edit, so the current intent is whatever built the live
-    data. Returns ``None`` when the draft can't be applied (missing/invalid)."""
-    draft = backend.project_config.get_draft(project_id)
-    if draft is None:
-        return built_hash
-    try:
-        config = ProjectConfig.model_validate(draft)
-    except ValidationError:
-        return None
-    _, digest = hash_project_config(config)
-    return digest
-
-
-def _freshness(
+def _analysis_data_state(
     backend: Any, project_id: ProjectId
 ) -> tuple[DataState, str | None, LastRun | None]:
-    """Decide map freshness from run history + config hashes alone (no
-    project-DB read). The single source of truth for ``data_state`` — the client
-    just renders it and auto-builds only on ``empty``/``stale``. By construction
-    it can't loop: once a run exists for the current config, the state leaves
-    {empty, stale} (→ building/fresh/failed)."""
+    """Adapt Analysis State to the legacy layer-manifest ``data_state`` field."""
     built_hash = _built_hash(backend, project_id)
-    current_hash = _current_config_hash(backend, project_id, built_hash)
-    # Kind-filtered: data_state is about INGEST freshness. A failed
-    # indicator_only run must not flip the Explore map to "failed" when the
-    # ingested layers themselves are fresh.
-    runs = backend.run.list_for_project(project_id, limit=1, kind="apply")
-    latest = runs[0] if runs else None
+    analysis_state = AnalysisStateService(backend).get_state(project_id)
+    latest = None
+    for row in backend.run.list_for_project(project_id, limit=50):
+        if row.kind in ("apply", "partial_apply", "analysis"):
+            latest = row
+            break
     last_run = _last_run_payload(latest) if latest is not None else None
-
-    state: DataState
-    if current_hash is None:
-        state = "incomplete"
-    elif current_hash == built_hash:
-        state = "fresh"
-    elif (
-        latest is not None
-        and latest.status in ("failed", "cancelled")
-        and _snapshot_hash(backend, latest.config_snapshot_id) == current_hash
-    ):
-        # We already tried the current config and it failed — surface the failure
-        # instead of auto-rebuilding in a loop.
-        state = "failed"
-    else:
-        state = "stale" if built_hash is not None else "empty"
+    state_map: dict[str, DataState] = {
+        "running": "building",
+        "missing": "empty",
+        "current": "fresh",
+        "stale": "stale",
+        "failed": "failed",
+        "incomplete": "incomplete",
+    }
+    state = state_map[analysis_state.map_layers.status]
     return state, built_hash, last_run
 
 
@@ -151,7 +122,14 @@ def get_layers_manifest(
     # locked project DB; report "building" + the in-flight run for live progress.
     # A non-ingest run (indicator_only/report_only) also locks the DB but does
     # NOT rebuild the map — it's handled below as compute_running, NOT building.
-    if in_flight is not None and in_flight.kind in ("apply", "partial_apply"):
+    analysis_building_layers = (
+        in_flight is not None
+        and in_flight.kind == "analysis"
+        and "map_layers" in in_flight.intent_json.get("phases", [])
+    )
+    if in_flight is not None and (
+        in_flight.kind in ("apply", "partial_apply") or analysis_building_layers
+    ):
         built = _built_hash(backend, pid)
         manifest = LayersManifestResponse(
             project_id=str(project_id),
@@ -172,11 +150,11 @@ def get_layers_manifest(
     # No apply rebuilding the map. A non-ingest run may still hold the project DB
     # (compute_running). Freshness is decided from the global DB alone (lock-free).
     compute_running = in_flight is not None
-    data_state, built_hash, last_run = _freshness(backend, pid)
+    data_state, built_hash, last_run = _analysis_data_state(backend, pid)
     # The exposed + cache version folds the manifest STRUCTURE fingerprint into the
     # data version, so a manifest-shape change (e.g. adding choropleth_stats)
     # invalidates stale cached rows even when the config — and thus config_hash — is
-    # unchanged. `_freshness`'s own data_state verdict already used pure config hashes.
+    # unchanged. Analysis State owns the data-state verdict.
     version = manifest_cache_version(built_hash) if built_hash is not None else None
     last_run_json = last_run.model_dump(mode="json") if last_run is not None else None
 

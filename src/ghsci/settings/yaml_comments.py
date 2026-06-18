@@ -24,7 +24,7 @@ from __future__ import annotations
 CONFIG_YAML_COMMENTS: dict[str, str] = {
     # --- Identity -----------------------------------------------------------
     "name": "Human-readable project name.",
-    "codename": "URL-safe id (lowercase letters, digits, hyphens).",
+    "codename": "Project id (lowercase letters, digits, underscores or hyphens).",
     "description": "Optional free-text description.",
     # --- Region -------------------------------------------------------------
     "region": "Study area. Set 'kind', then the matching field below.",

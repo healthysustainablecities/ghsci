@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { InlineMessage } from '$lib/components/ui/inline-message';
 
 	// Shared chrome for every Settings section: title/description + a consistent
 	// RFC-9457 error banner. Each section provides only its editor body — the
@@ -26,12 +27,7 @@
 	</header>
 
 	{#if error}
-		<div
-			role="alert"
-			class="border-destructive/40 bg-destructive/10 text-destructive rounded-md border px-4 py-3 text-sm"
-		>
-			{error}
-		</div>
+		<InlineMessage variant="error" title="Settings error" description={error} />
 	{/if}
 
 	{@render children()}
