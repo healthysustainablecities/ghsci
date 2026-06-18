@@ -5,5 +5,7 @@
 
 <div
 	data-testid="layer-map"
+	data-project={(props as { projectId?: string }).projectId}
+	data-version={(props as { version?: string | null }).version ?? ''}
 	data-layers={((props as { layers?: unknown[] }).layers ?? []).length}
 ></div>

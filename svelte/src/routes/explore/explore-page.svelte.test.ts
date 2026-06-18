@@ -279,3 +279,37 @@ test('compute_running → Explore just shows the map (no overlay, no build steps
 	await new Promise((r) => setTimeout(r, 60));
 	expect(post).not.toHaveBeenCalled();
 });
+
+test('warm project switch clears old layer state and renders the new project map version', async () => {
+	const p1Layer = { ...sampleLayer, count: 1, geojson_url: '/p1-grid' };
+	const p2Layer = { ...sampleLayer, count: 2, geojson_url: '/p2-grid' };
+	get.mockImplementation((path: string, opts?: { params?: { path?: { project_id?: string } } }) => {
+		const id = opts?.params?.path?.project_id ?? projectStore.id;
+		if (path.endsWith('/layers')) {
+			return Promise.resolve({
+				data: manifest({
+					project_id: id,
+					data_state: 'fresh',
+					has_data: true,
+					version: id === 'p2' ? 'h2' : 'h1',
+					layers: [id === 'p2' ? p2Layer : p1Layer]
+				}),
+				error: undefined
+			});
+		}
+		if (path.includes('/region'))
+			return Promise.resolve({ data: { bbox: id === 'p2' ? [2, 2, 3, 3] : [0, 0, 1, 1] }, error: undefined });
+		return Promise.resolve({ data: undefined, error: undefined });
+	});
+
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('layer-map')).toHaveAttribute('data-project', 'p1');
+	await expect.element(screen.getByTestId('layer-map')).toHaveAttribute('data-version', 'h1');
+	await expect.element(screen.getByTestId('layer-map')).toHaveAttribute('data-layers', '1');
+
+	projectStore.id = 'p2';
+
+	await expect.element(screen.getByTestId('layer-map')).toHaveAttribute('data-project', 'p2');
+	await expect.element(screen.getByTestId('layer-map')).toHaveAttribute('data-version', 'h2');
+	await expect.element(screen.getByTestId('layer-map')).toHaveAttribute('data-layers', '1');
+});
