@@ -7,6 +7,7 @@
 // stay pixel-consistent. Pure module (no Svelte runtime) — unit-testable.
 import type { ExpressionSpecification, LineLayerSpecification } from 'maplibre-gl';
 import { STROKE_SHAPE, linePaint, zoomWidth } from '$lib/components/explore/paint';
+import { featureCollectionBounds, type LngLatBBox } from './bounds';
 
 /** Canonical AOI hue (sky-500) — the region colour across the whole app. */
 export const AOI_COLOR = '#0ea5e9';
@@ -26,6 +27,23 @@ export const BUFFER_PROP = 'buffered_from';
 export const AOI_REGION_FILTER = ['!', ['has', BUFFER_PROP]] as ExpressionSpecification;
 /** Keep ONLY the buffer halo (`buffered_from` present). */
 export const AOI_BUFFER_FILTER = ['has', BUFFER_PROP] as ExpressionSpecification;
+
+/** The AOI's framing bounds, derived from the SAME `region` GeoJSON that draws it
+ *  and filtered by the SAME buffered/unbuffered rule (`BUFFER_PROP`) — so a map
+ *  always frames exactly what it depicts. `includeBuffer` mirrors
+ *  `<AoiLayer showBuffer>`: Explore frames the buffered footprint (it draws the
+ *  halo); Results frames the real boundary only. Returns null when the region
+ *  geometry isn't loaded yet. */
+export function aoiBounds(
+	fc: GeoJSON.FeatureCollection | null | undefined,
+	includeBuffer: boolean
+): LngLatBBox | null {
+	if (!fc) return null;
+	const features = includeBuffer
+		? fc.features
+		: fc.features.filter((f) => !(f.properties as Record<string, unknown> | null)?.[BUFFER_PROP]);
+	return featureCollectionBounds({ type: 'FeatureCollection', features });
+}
 
 type LinePaint = NonNullable<LineLayerSpecification['paint']>;
 

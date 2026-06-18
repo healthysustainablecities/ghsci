@@ -1,14 +1,14 @@
 <script lang="ts">
 	// Indicators: the project's indicator catalog with computed status, and the
-	// explicit "Compute indicators" action. Deliberately separate from Explore:
-	// the map auto-builds INGESTED data (loaders only); indicator computation is
-	// a heavier, user-triggered `indicator_only` run launched from this page.
+	// explicit "Compute indicators" action. The backend decides whether map layers
+	// must be rebuilt before indicators.
 	//
 	// Presentation: indicators are grouped into family cards (expanded by default),
 	// one row per catalog indicator (see $lib/components/indicators/logical.ts).
 	// The catalog is a single unified set — one slug per metric.
 	import { goto } from '$app/navigation';
-	import { projectIndicatorsQuery, triggerIndicatorRun } from '$lib/api/indicators';
+	import { analysisStateQuery, runAnalysis } from '$lib/api/analysis';
+	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import { RUN_TERMINAL, runFailuresQuery, runProgressQuery } from '$lib/api/layers';
 	import { problemMessage } from '$lib/api/submit';
 	import IndicatorFamilySection from '$lib/components/indicators/IndicatorFamilySection.svelte';
@@ -30,7 +30,9 @@
 	});
 
 	const projectId = () => projectStore.id;
+	const analysisState = analysisStateQuery(projectId);
 	const listing = projectIndicatorsQuery(projectId);
+	const analysis = $derived(analysisState.data);
 
 	// --- run trigger + progress -------------------------------------------
 	// The run is tracked GLOBALLY (activeRun store): the compute runs in a
@@ -42,13 +44,11 @@
 	let posting = $state(false);
 	let runError = $state<string | null>(null);
 
-	// Attach this page's detailed progress/failure view ONLY to indicator_only runs:
-	// an apply (ingest) run is also tracked globally (badge/toast), but rendering its
-	// loader-step failures here as "indicators failed" would be wrong. Gate on kind.
+	// Attach this page's detailed progress/failure view to analysis runs.
 	const runId = $derived(
-		activeRun.kind === 'indicator_only'
+		activeRun.kind === 'analysis'
 			? activeRun.runId
-			: activeRun.lastFinished?.kind === 'indicator_only' &&
+			: activeRun.lastFinished?.kind === 'analysis' &&
 				  activeRun.lastFinished.projectId === projectStore.id
 				? activeRun.lastFinished.runId
 				: null
@@ -63,10 +63,8 @@
 	);
 	// Any run in flight disables the Compute action (can't start a second run).
 	const running = $derived(posting || activeRun.running);
-	// THIS page's indicator compute is in flight (posting, or the tracked run is an
-	// indicator run) — drives the in-place "Computing…" button label + live count.
 	const indicatorComputing = $derived(
-		posting || (activeRun.kind === 'indicator_only' && activeRun.running)
+		posting || (activeRun.kind === 'analysis' && activeRun.running)
 	);
 
 	// Failing steps of the finished run (terminal failed/partial only).
@@ -80,17 +78,19 @@
 		runError = null;
 		// Flip to the running state SYNCHRONOUSLY, before awaiting the trigger POST —
 		// so the page + badge react on click (the POST is 3-4s on a cold worker spawn).
-		activeRun.begin('indicator_only', projectStore.id);
+		activeRun.begin('analysis', projectStore.id);
 		posting = true;
 		try {
-			const { data, error } = await triggerIndicatorRun(projectStore.id);
+			const { data, error } = await runAnalysis(projectStore.id, projectStore.config);
 			if (error || !data) {
 				activeRun.clear(); // roll back the optimistic state
 				runError = problemMessage(error);
 				return;
 			}
 			// Swap the optimistic state for the real run (badge + toast + survives nav).
-			activeRun.track((data as { run_id: string }).run_id, 'indicator_only', projectStore.id);
+			const runId = (data as { run_id: string | null }).run_id;
+			if (runId) activeRun.track(runId, 'analysis', projectStore.id);
+			else activeRun.clear();
 		} finally {
 			posting = false;
 		}
@@ -136,11 +136,30 @@
 	const starting = $derived(indicatorComputing && !live);
 
 	const indicatorItems = $derived(listing.data?.items ?? []);
-	const groups = $derived(groupByFamily(indicatorItems));
+	// Stale reset, DERIVED from the shared analysis-state oracle (same source the
+	// banner + Results page read) — never by wiping the project-indicators cache
+	// (Results paints from that same cache and must keep its prior values visible).
+	// When the indicators verdict is stale/missing and no run is in flight, present
+	// every row as not-computed so the catalog reads 0/N with cleared timestamps.
+	const indicatorsStale = $derived(
+		!running &&
+			(analysis?.indicators.status === 'stale' || analysis?.indicators.status === 'missing')
+	);
+	const displayItems = $derived(
+		indicatorsStale
+			? indicatorItems.map((it) => ({
+					...it,
+					computed: false,
+					result_set_id: null,
+					completed_at: null
+				}))
+			: indicatorItems
+	);
+	const groups = $derived(groupByFamily(displayItems));
 	// Headline count via the shared definition — so this bar, the inline pill, and
 	// the global badge all compute "computed/total" identically.
 	const progressCount = $derived(
-		runProgressCount({ kind: 'indicator_only', items: indicatorItems, live, running })
+		runProgressCount({ kind: 'analysis', items: displayItems, live, running })
 	);
 	const computedCount = $derived(progressCount.count);
 	const total = $derived(progressCount.total);
@@ -171,6 +190,17 @@
 		>
 			{runError}
 		</div>
+	{:else if analysis?.overall_status === 'stale'}
+		<div
+			class="border-amber-500/30 bg-amber-500/10 rounded-lg border px-4 py-3 text-sm"
+			role="status"
+		>
+			<p class="text-foreground font-medium">Indicators need updating.</p>
+			<p class="text-muted-foreground mt-1">
+				Settings changed. Compute indicators to rebuild map layers when needed and recompute
+				results.
+			</p>
+		</div>
 	{:else if runInterrupted}
 		<div class="bg-card text-card-foreground rounded-lg border px-4 py-3 text-sm" role="status">
 			<p class="font-medium">Indicator computation was interrupted.</p>
@@ -199,59 +229,54 @@
 			{problemMessage(listing.error, 'Could not load indicators.')}
 		</p>
 	{:else if listing.data}
-		{#if !listing.data.ingested}
-			<div class="bg-card text-muted-foreground rounded-lg border px-4 py-3 text-sm">
-				Nothing has been ingested yet — open
-				<a href="/explore" class="text-foreground font-medium underline">Explore</a>
-				to build the project data first, then compute indicators here.
-			</div>
-		{:else}
-			<!-- Overall progress summary -->
-			<div class="bg-card text-card-foreground rounded-xl border p-5 shadow-sm">
-				<div class="flex items-center justify-between gap-4">
-					<div>
-						{#if starting}
-							<div class="flex items-center gap-2">
-								<span
-									class="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
-								></span>
-								<span class="text-lg font-semibold">Starting computation…</span>
-							</div>
-						{:else}
-							<div class="flex items-baseline gap-2">
-								<span class="text-2xl font-bold tabular-nums">{computedCount}</span>
-								<span class="text-muted-foreground text-sm">/ {total} indicators computed</span>
-							</div>
-							<p class="text-muted-foreground mt-0.5 text-xs">
-								Travel mode: {listing.data.network_mode}
-							</p>
-						{/if}
-					</div>
-				</div>
-				<div class="bg-muted mt-3 h-2 w-full overflow-hidden rounded-full">
+		<!-- The catalog ALWAYS renders — it is the registered-indicator list, never
+			 gated on project state. A fresh/stale project simply reads 0/N (computed
+			 status is reset above), with the Compute action building data as needed. -->
+		<!-- Overall progress summary -->
+		<div class="bg-card text-card-foreground rounded-xl border p-5 shadow-sm">
+			<div class="flex items-center justify-between gap-4">
+				<div>
 					{#if starting}
-						<div class="h-full w-1/3 animate-pulse rounded-full bg-emerald-500"></div>
+						<div class="flex items-center gap-2">
+							<span
+								class="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
+							></span>
+							<span class="text-lg font-semibold">Starting computation…</span>
+						</div>
 					{:else}
-						<div
-							class="h-full rounded-full bg-emerald-500 transition-all"
-							style="width: {overallPct}%"
-						></div>
+						<div class="flex items-baseline gap-2">
+							<span class="text-2xl font-bold tabular-nums">{computedCount}</span>
+							<span class="text-muted-foreground text-sm">/ {total} indicators computed</span>
+						</div>
+						<p class="text-muted-foreground mt-0.5 text-xs">
+							Travel mode: {listing.data.network_mode}
+						</p>
 					{/if}
 				</div>
 			</div>
-
-			<!-- Family sections -->
-			<div class="flex flex-col gap-4">
-				{#each groups as g (g.key)}
-					<IndicatorFamilySection
-						group={g}
-						collapsed={collapsed.has(g.key)}
-						{running}
-						{live}
-						onToggle={() => toggle(g.key)}
-					/>
-				{/each}
+			<div class="bg-muted mt-3 h-2 w-full overflow-hidden rounded-full">
+				{#if starting}
+					<div class="h-full w-1/3 animate-pulse rounded-full bg-emerald-500"></div>
+				{:else}
+					<div
+						class="h-full rounded-full bg-emerald-500 transition-all"
+						style="width: {overallPct}%"
+					></div>
+				{/if}
 			</div>
-		{/if}
+		</div>
+
+		<!-- Family sections -->
+		<div class="flex flex-col gap-4">
+			{#each groups as g (g.key)}
+				<IndicatorFamilySection
+					group={g}
+					collapsed={collapsed.has(g.key)}
+					{running}
+					{live}
+					onToggle={() => toggle(g.key)}
+				/>
+			{/each}
+		</div>
 	{/if}
 </div>

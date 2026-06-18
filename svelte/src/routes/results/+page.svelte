@@ -9,11 +9,12 @@
 	// sample_point dots), with the scale computed client-side from those values.
 	// With nothing computed yet, the page prompts to compute indicators.
 	//
-	// Building data is owned by Explore (this page never triggers an apply).
 	import { goto } from '$app/navigation';
+	import { analysisStateQuery, resultsViewable } from '$lib/api/analysis';
 	import { isRenderableResultItem, projectIndicatorsQuery } from '$lib/api/indicators';
-	import { layerGeojsonQuery, layersManifestQuery, regionBboxQuery } from '$lib/api/layers';
+	import { layerGeojsonQuery, layersManifestQuery } from '$lib/api/layers';
 	import { resultValuesQuery } from '$lib/api/results';
+	import { aoiBounds } from '$lib/components/map/aoi';
 	import { choroplethScale } from '$lib/choropleth';
 	import GraduatedLegend from '$lib/components/explore/GraduatedLegend.svelte';
 	import { paletteRamp } from '$lib/components/explore/palettes';
@@ -23,12 +24,10 @@
 	import ExportMenu from '$lib/components/results/ExportMenu.svelte';
 	import MetricCombobox from '$lib/components/results/MetricCombobox.svelte';
 	import ResultsMap from '$lib/components/results/ResultsMap.svelte';
-	import { Button } from '$lib/components/ui/button';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 	import { topbar } from '$lib/stores/topbar.svelte';
-	import { Calculator, Map as MapIcon } from '@lucide/svelte';
 
 	$effect(() => {
 		if (!projectStore.resuming && !projectStore.id) goto('/');
@@ -41,19 +40,28 @@
 
 	const projectId = () => projectStore.id;
 	const manifest = layersManifestQuery(projectId);
-	const region = regionBboxQuery(projectId);
 	const listing = projectIndicatorsQuery(projectId);
+	const analysisState = analysisStateQuery(projectId);
 
 	const m = $derived(manifest.data);
-	const dataState = $derived(m?.data_state ?? null);
 	const gridLayer = $derived(
 		m?.layers.find((l) => l.type_slug === 'grid_cell' && l.choropleth_attribute) ?? null
 	);
 	const ready = $derived(!!m?.has_data && !!gridLayer);
-	const building = $derived(!!m?.pipeline_running);
-	// An indicator/report run holds the project DB: result values 409 until it
-	// finishes, so show a "computing" notice rather than a half-loaded view.
-	const computeRunning = $derived(!!m?.compute_running);
+	const analysis = $derived(analysisState.data);
+
+	// Results exist ONLY when a current indicator run produced renderable values.
+	// Stale/missing/in-progress → results are not there: leave for /indicators
+	// (which shows 0/N + Compute). Same predicate the nav gate uses, so a manual
+	// /results URL can't linger on absent or out-of-date results.
+	const viewable = $derived(resultsViewable(listing.data?.items ?? [], analysis));
+	$effect(() => {
+		if (projectStore.resuming || !projectStore.id) return;
+		// Decide only once the verdict + catalog have resolved (avoid a premature
+		// bounce on first paint before the queries land).
+		if (manifest.isPending || listing.isPending || analysisState.isPending) return;
+		if (!viewable) goto('/indicators');
+	});
 
 	// The map↔chart link + metric selection. Reset when the open project changes.
 	const selection = new ResultsSelection();
@@ -129,6 +137,16 @@
 		() => grain,
 		() => ready
 	);
+
+	// The map frames the UNBUFFERED analysis region. Derive its bounds from the
+	// same `region` GeoJSON the AOI layer draws (shared TanStack key → one fetch),
+	// filtered to the real boundary (no buffer halo on Results).
+	const regionLayer = layerGeojsonQuery(
+		projectId,
+		() => 'region',
+		() => ready
+	);
+	const regionBounds = $derived(aoiBounds(regionLayer.data, false));
 	const valuesQuery = resultValuesQuery(projectId, () => selection.selectedResultSetId);
 	const valuesReady = $derived(
 		!selectedItem ||
@@ -177,7 +195,7 @@
 <div class="relative h-full">
 	{#if !projectStore.id}
 		<!-- redirecting to the selector -->
-	{:else if manifest.isPending}
+	{:else if manifest.isPending || listing.isPending || analysisState.isPending}
 		<div class="text-muted-foreground flex h-full items-center justify-center text-sm">
 			Loading results…
 		</div>
@@ -185,243 +203,192 @@
 		<div class="text-destructive flex h-full items-center justify-center text-sm">
 			Could not load results. Is the backend running?
 		</div>
-	{:else if building}
-		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-			<span
-				class="text-muted-foreground h-6 w-6 animate-spin rounded-full border-2 border-current border-t-transparent"
-			></span>
-			<p class="text-foreground text-sm font-medium">Building the project data…</p>
-			<p class="text-muted-foreground text-xs">This view updates automatically when it finishes.</p>
-		</div>
-	{:else if !ready}
-		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-			<p class="text-muted-foreground max-w-md text-sm">
-				{#if dataState === 'failed'}
-					The last data build failed. Open Explore to see why and rebuild.
-				{:else}
-					No data has been built for this project yet. Open Explore to build the map layers, then
-					come back to explore the results.
-				{/if}
-			</p>
-			<Button href="/explore" variant="default" class="gap-2">
-				<MapIcon class="size-4" /> Open Explore
-			</Button>
-		</div>
-	{:else if listing.isPending}
-		<div class="text-muted-foreground flex h-full items-center justify-center text-sm">
-			Loading indicators…
-		</div>
-	{:else if renderableItems.length === 0}
-		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-			{#if computeRunning}
-				<!-- A compute is in flight (the top-bar badge shows live progress); the
-					 first results will land here automatically — no duplicate spinner. -->
-				<p class="text-muted-foreground max-w-md text-sm">
-					Your indicators are computing — results will appear here automatically when they finish.
-				</p>
-			{:else}
-				<p class="text-muted-foreground max-w-md text-sm">
-					No indicators have been computed yet. Run
-					<span class="text-foreground font-medium">Compute indicators</span> to explore density, accessibility
-					and walkability here.
-				</p>
-				<Button href="/indicators" variant="default" class="gap-2">
-					<Calculator class="size-4" /> Compute indicators
-				</Button>
-			{/if}
-		</div>
+	{:else if viewable}
+		{@render resultsView()}
 	{:else}
-		<!-- Hybrid layout: linked map on the left, results panel on the right. -->
-		<div class="flex h-full">
-			<div class="relative min-w-0 flex-1">
-				<ResultsMap
-					projectId={projectStore.id}
-					geojson={geomGeojson.data}
-					{valueById}
-					{scale}
-					{grain}
-					filterToValues={!!selectedItem && !metricLoading}
-					{metricLabel}
-					{metricUnit}
-					bbox={region.data ?? null}
-					{selection}
-				/>
-				{#if metricLoading}
-					<div
-						class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-background/10 backdrop-blur-[1px]"
-					>
-						<div
-							role="status"
-							aria-live="polite"
-							class="bg-background/90 text-foreground rounded-lg border p-3 shadow-lg backdrop-blur px-4"
-						>
-							<div class="flex items-center gap-2">
-								<span
-									class="text-primary h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
-								></span>
-								<div>
-									<p class="text-xs font-medium">Loading</p>
-								</div>
-							</div>
-							<div class="bg-muted mt-3 h-1 overflow-hidden rounded-full">
-								<div class="bg-primary/70 h-full w-1/2 animate-pulse rounded-full"></div>
-							</div>
-						</div>
-					</div>
-				{/if}
-				<!-- Floating legend over the map (Felt/Kepler style); non-interactive
-						 so it never steals map drags. Frees the panel's vertical space. -->
+		<!-- Not current → results are treated as absent; the effect above redirects
+			 to /indicators (which shows 0/N + the Compute action). -->
+	{/if}
+</div>
+
+{#snippet resultsView()}
+	<!-- Hybrid layout: linked map on the left, results panel on the right. -->
+	<div class="flex h-full">
+		<div class="relative min-w-0 flex-1">
+			<ResultsMap
+				projectId={projectStore.id}
+				geojson={geomGeojson.data}
+				{valueById}
+				{scale}
+				{grain}
+				filterToValues={!!selectedItem && !metricLoading}
+				{metricLabel}
+				{metricUnit}
+				{regionBounds}
+				regionLoading={regionLayer.isPending}
+				{selection}
+			/>
+			{#if metricLoading}
 				<div
-					class="bg-background/85 pointer-events-none absolute bottom-4 left-4 z-10 w-56 rounded-lg border p-2.5 shadow-md backdrop-blur"
+					class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-background/10 backdrop-blur-[1px]"
 				>
-					<GraduatedLegend {scale} label={metricLabel} />
-				</div>
-			</div>
-
-			<aside class="bg-background w-[360px] shrink-0 space-y-4 overflow-y-auto border-l p-4">
-				{#if computeRunning}
-					<!-- A recompute is in flight: the values below are the LAST results until
-						 it finishes (the top-bar badge shows live progress). Flag it so the
-						 numbers aren't read as already-current. -->
-					<div
-						role="status"
-						class="border-primary/30 bg-primary/5 text-muted-foreground flex items-center gap-2 rounded-md border px-3 py-2 text-xs"
-					>
-						<span
-							class="text-primary h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
-						></span>
-						Recomputing indicators — values update automatically when it finishes.
-					</div>
-				{/if}
-				<!-- Compact ⌘K metric selector (replaces the always-expanded list). -->
-				<MetricCombobox
-					items={renderableItems}
-					selectedSlug={selection.selectedSlug}
-					onSelect={(slug, rsid) => selection.selectMetric(slug, rsid)}
-				/>
-
-				<div class="flex items-start justify-between gap-2">
-					<div>
-						<h2 class="text-sm font-semibold">{metricLabel}</h2>
-						<p class="text-muted-foreground text-xs">{metricCaption}</p>
-					</div>
-				</div>
-
-				{#if metricLoading}
 					<div
 						role="status"
 						aria-live="polite"
-						class="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
+						class="bg-background/90 text-foreground rounded-lg border p-3 shadow-lg backdrop-blur px-4"
 					>
 						<div class="flex items-center gap-2">
 							<span
 								class="text-primary h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
 							></span>
 							<div>
-								<p class="text-sm font-medium">Loading</p>
-								<p class="text-muted-foreground text-xs">
-									Preparing the map, summary and distribution.
-								</p>
+								<p class="text-xs font-medium">Loading</p>
 							</div>
 						</div>
-						<div class="mt-4 space-y-2">
-							<div class="bg-muted h-7 w-28 animate-pulse rounded"></div>
-							<div class="grid grid-cols-4 gap-2">
-								<div class="bg-muted h-10 animate-pulse rounded"></div>
-								<div class="bg-muted h-10 animate-pulse rounded"></div>
-								<div class="bg-muted h-10 animate-pulse rounded"></div>
-								<div class="bg-muted h-10 animate-pulse rounded"></div>
-							</div>
+						<div class="bg-muted mt-3 h-1 overflow-hidden rounded-full">
+							<div class="bg-primary/70 h-full w-1/2 animate-pulse rounded-full"></div>
 						</div>
 					</div>
-					<section class="space-y-1.5">
-						<div class="flex items-center justify-between">
-							<h3 class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
-								Distribution
-							</h3>
-						</div>
-						<div class="rounded-lg border p-3">
-							<div class="flex h-32 items-end gap-1">
-								<div class="bg-muted h-16 flex-1 animate-pulse rounded-sm"></div>
-								<div class="bg-muted h-24 flex-1 animate-pulse rounded-sm"></div>
-								<div class="bg-muted h-20 flex-1 animate-pulse rounded-sm"></div>
-								<div class="bg-muted h-12 flex-1 animate-pulse rounded-sm"></div>
-								<div class="bg-muted h-8 flex-1 animate-pulse rounded-sm"></div>
-								<div class="bg-muted h-5 flex-1 animate-pulse rounded-sm"></div>
-							</div>
-						</div>
-					</section>
-				{:else}
-					<BenchmarkCard label={metricLabel} caption={metricCaption} unit={metricUnit} {values} />
-				{/if}
-
-				{#if selectedItem && selection.selectedResultSetId && !metricLoading}
-					<ExportMenu projectId={projectStore.id} resultSetId={selection.selectedResultSetId} />
-				{/if}
-
-				{#if !metricLoading}
-					<section class="space-y-1.5">
-						<div class="flex items-center justify-between gap-2">
-							<h3 class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
-								Distribution
-							</h3>
-							<div class="flex items-center gap-1">
-								<div class="flex gap-0.5 rounded-md border p-0.5">
-									{#each CHART_KINDS as opt (opt.k)}
-										<button
-											type="button"
-											aria-pressed={chartKind === opt.k}
-											class={`rounded px-1.5 py-0.5 text-[10px] ${
-												chartKind === opt.k
-													? 'bg-accent text-accent-foreground'
-													: 'text-muted-foreground hover:text-foreground'
-											}`}
-											onclick={() => selection.setChartKind(opt.k)}
-										>
-											{opt.label}
-										</button>
-									{/each}
-								</div>
-								<div class="flex gap-0.5 rounded-md border p-0.5">
-									{#each AXIS_SCALES as opt (opt.k)}
-										<button
-											type="button"
-											aria-pressed={axisScale === opt.k}
-											class={`rounded px-1.5 py-0.5 text-[10px] ${
-												axisScale === opt.k
-													? 'bg-accent text-accent-foreground'
-													: 'text-muted-foreground hover:text-foreground'
-											}`}
-											onclick={() => selection.setAxisScale(opt.k)}
-										>
-											{opt.label}
-										</button>
-									{/each}
-								</div>
-								<input
-									type="number"
-									min="8"
-									max="80"
-									step="1"
-									value={binCount}
-									aria-label="Distribution classes"
-									class="border-input bg-input/30 h-6 w-12 rounded border px-1 text-right text-[10px] tabular-nums"
-									onchange={(e) =>
-										selection.setBinCount(Number((e.currentTarget as HTMLInputElement).value))}
-								/>
-							</div>
-						</div>
-						<DistributionChart
-							{values}
-							{scale}
-							{selection}
-							kind={chartKind}
-							bins={binCount}
-							{axisScale}
-						/>
-					</section>
-				{/if}
-			</aside>
+				</div>
+			{/if}
+			<!-- Floating legend over the map (Felt/Kepler style); non-interactive
+						 so it never steals map drags. Frees the panel's vertical space. -->
+			<div
+				class="bg-background/85 pointer-events-none absolute bottom-4 left-4 z-10 w-56 rounded-lg border p-2.5 shadow-md backdrop-blur"
+			>
+				<GraduatedLegend {scale} label={metricLabel} />
+			</div>
 		</div>
-	{/if}
-</div>
+
+		<aside class="bg-background w-[360px] shrink-0 space-y-4 overflow-y-auto border-l p-4">
+			<!-- Compact ⌘K metric selector (replaces the always-expanded list). -->
+			<MetricCombobox
+				items={renderableItems}
+				selectedSlug={selection.selectedSlug}
+				onSelect={(slug, rsid) => selection.selectMetric(slug, rsid)}
+			/>
+
+			<div class="flex items-start justify-between gap-2">
+				<div>
+					<h2 class="text-sm font-semibold">{metricLabel}</h2>
+					<p class="text-muted-foreground text-xs">{metricCaption}</p>
+				</div>
+			</div>
+
+			{#if metricLoading}
+				<div
+					role="status"
+					aria-live="polite"
+					class="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
+				>
+					<div class="flex items-center gap-2">
+						<span
+							class="text-primary h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
+						></span>
+						<div>
+							<p class="text-sm font-medium">Loading</p>
+							<p class="text-muted-foreground text-xs">
+								Preparing the map, summary and distribution.
+							</p>
+						</div>
+					</div>
+					<div class="mt-4 space-y-2">
+						<div class="bg-muted h-7 w-28 animate-pulse rounded"></div>
+						<div class="grid grid-cols-4 gap-2">
+							<div class="bg-muted h-10 animate-pulse rounded"></div>
+							<div class="bg-muted h-10 animate-pulse rounded"></div>
+							<div class="bg-muted h-10 animate-pulse rounded"></div>
+							<div class="bg-muted h-10 animate-pulse rounded"></div>
+						</div>
+					</div>
+				</div>
+				<section class="space-y-1.5">
+					<div class="flex items-center justify-between">
+						<h3 class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
+							Distribution
+						</h3>
+					</div>
+					<div class="rounded-lg border p-3">
+						<div class="flex h-32 items-end gap-1">
+							<div class="bg-muted h-16 flex-1 animate-pulse rounded-sm"></div>
+							<div class="bg-muted h-24 flex-1 animate-pulse rounded-sm"></div>
+							<div class="bg-muted h-20 flex-1 animate-pulse rounded-sm"></div>
+							<div class="bg-muted h-12 flex-1 animate-pulse rounded-sm"></div>
+							<div class="bg-muted h-8 flex-1 animate-pulse rounded-sm"></div>
+							<div class="bg-muted h-5 flex-1 animate-pulse rounded-sm"></div>
+						</div>
+					</div>
+				</section>
+			{:else}
+				<BenchmarkCard label={metricLabel} caption={metricCaption} unit={metricUnit} {values} />
+			{/if}
+
+			{#if selectedItem && selection.selectedResultSetId && !metricLoading}
+				<ExportMenu projectId={projectStore.id} resultSetId={selection.selectedResultSetId} />
+			{/if}
+
+			{#if !metricLoading}
+				<section class="space-y-1.5">
+					<div class="flex items-center justify-between gap-2">
+						<h3 class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
+							Distribution
+						</h3>
+						<div class="flex items-center gap-1">
+							<div class="flex gap-0.5 rounded-md border p-0.5">
+								{#each CHART_KINDS as opt (opt.k)}
+									<button
+										type="button"
+										aria-pressed={chartKind === opt.k}
+										class={`rounded px-1.5 py-0.5 text-[10px] ${
+											chartKind === opt.k
+												? 'bg-accent text-accent-foreground'
+												: 'text-muted-foreground hover:text-foreground'
+										}`}
+										onclick={() => selection.setChartKind(opt.k)}
+									>
+										{opt.label}
+									</button>
+								{/each}
+							</div>
+							<div class="flex gap-0.5 rounded-md border p-0.5">
+								{#each AXIS_SCALES as opt (opt.k)}
+									<button
+										type="button"
+										aria-pressed={axisScale === opt.k}
+										class={`rounded px-1.5 py-0.5 text-[10px] ${
+											axisScale === opt.k
+												? 'bg-accent text-accent-foreground'
+												: 'text-muted-foreground hover:text-foreground'
+										}`}
+										onclick={() => selection.setAxisScale(opt.k)}
+									>
+										{opt.label}
+									</button>
+								{/each}
+							</div>
+							<input
+								type="number"
+								min="8"
+								max="80"
+								step="1"
+								value={binCount}
+								aria-label="Distribution classes"
+								class="border-input bg-input/30 h-6 w-12 rounded border px-1 text-right text-[10px] tabular-nums"
+								onchange={(e) =>
+									selection.setBinCount(Number((e.currentTarget as HTMLInputElement).value))}
+							/>
+						</div>
+					</div>
+					<DistributionChart
+						{values}
+						{scale}
+						{selection}
+						kind={chartKind}
+						bins={binCount}
+						{axisScale}
+					/>
+				</section>
+			{/if}
+		</aside>
+	</div>
+{/snippet}

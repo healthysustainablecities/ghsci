@@ -1,20 +1,48 @@
 <script lang="ts">
-	import { projectStore } from '$lib/stores/project.svelte';
+	import { catalogEnumsQuery } from '$lib/api/queries';
 	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
+	import { CountryCodeCombobox, type CountryOption } from '$lib/components/country';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { Textarea } from '$lib/components/ui/textarea';
+	import { projectStore } from '$lib/stores/project.svelte';
 
-	// Reactive derived value to check if codename is valid (lowercase and hyphens only)
-	let isCodenameValid = $derived(/^[a-z0-9-]+$/.test(projectStore.config.codename));
+	const enumsQuery = catalogEnumsQuery();
+	let countryCode = $state(projectStore.config.country?.code ?? '');
+	const countries = $derived(
+		((enumsQuery.data as { countries?: { code: string; name: string }[] } | undefined)?.countries ??
+			[]) as CountryOption[]
+	);
+	const normalizedCountry = $derived(countryCode.trim().toUpperCase());
+	const selectedCountry = $derived(
+		countries.find((country) => country.code.toUpperCase() === normalizedCountry)
+	);
+	const countryIsValid = $derived(/^[A-Z]{2}$/.test(normalizedCountry) && Boolean(selectedCountry));
 
-	function sanitizeCodename() {
-		projectStore.config.codename = projectStore.config.codename
-			.toLowerCase()
-			.replace(/[^a-z0-9-]/g, '-')
-			.replace(/-+/g, '-')
-			.replace(/^-|-$/g, '');
+	function normalizeCountryCode(value: string): string {
+		return value
+			.trim()
+			.toUpperCase()
+			.replace(/[^A-Z]/g, '')
+			.slice(0, 2);
 	}
+
+	$effect(() => {
+		const storeCode = projectStore.config.country?.code ?? '';
+		if (storeCode.toUpperCase() !== countryCode.toUpperCase()) {
+			countryCode = storeCode;
+		}
+	});
+
+	$effect(() => {
+		const code = normalizeCountryCode(countryCode);
+		const storeCode = projectStore.config.country?.code ?? '';
+		if (code === storeCode.toUpperCase()) return;
+		projectStore.config.country = code ? { code } : null;
+		if (projectStore.config.region.kind === 'place') {
+			projectStore.config.region.country_code = code || undefined;
+		}
+	});
 </script>
 
 <svelte:head>
@@ -25,12 +53,10 @@
 	title="General Settings"
 	description="Configure the primary identity and metadata of this indicators project."
 >
-	<div class="space-y-6 max-w-xl">
-		<!-- Card Layout -->
-		<div class="bg-card text-card-foreground rounded-xl border shadow-sm p-6 space-y-6">
-			<!-- Project Name -->
+	<div class="max-w-2xl space-y-6">
+		<div class="bg-card text-card-foreground space-y-6 rounded-xl border p-6 shadow-sm">
 			<div class="space-y-2">
-				<Label for="project-name" class="text-sm font-semibold tracking-wide">Project Name</Label>
+				<Label for="project-name" class="text-sm font-semibold tracking-wide">Project name</Label>
 				<Input
 					id="project-name"
 					type="text"
@@ -43,30 +69,44 @@
 				</p>
 			</div>
 
-			<!-- Codename -->
-			<div class="space-y-2">
-				<Label for="project-codename" class="text-sm font-semibold tracking-wide">Codename</Label>
-				<Input
-					id="project-codename"
-					type="text"
-					bind:value={projectStore.config.codename}
-					onblur={sanitizeCodename}
-					placeholder="e.g. las-palmas"
-					class="font-mono text-sm transition-all duration-200 focus-visible:ring-2 focus-visible:ring-primary"
-				/>
-				{#if !isCodenameValid && projectStore.config.codename}
-					<p class="text-xs text-destructive">
-						Codename must be lowercase, alphanumeric, and contain hyphens only.
+			<div class="grid gap-4 sm:grid-cols-2">
+				<div class="space-y-2">
+					<Label for="project-country" class="text-sm font-semibold tracking-wide"
+						>Country code</Label
+					>
+					<CountryCodeCombobox
+						id="project-country"
+						bind:value={countryCode}
+						{countries}
+						required
+						placeholder="Select country"
+					/>
+					<p class="text-muted-foreground text-xs">
+						{#if normalizedCountry && !countryIsValid}
+							<span class="text-destructive">Choose a country from the list.</span>
+						{:else if selectedCountry}
+							{selectedCountry.name}
+						{:else}
+							Required ISO 3166-1 alpha-2 country.
+						{/if}
 					</p>
-				{:else}
-					<p class="text-xs text-muted-foreground">
-						A URL-safe unique identifier for directories and API endpoints. Left-focus to
-						auto-format.
-					</p>
-				{/if}
+				</div>
+
+				<div class="space-y-2">
+					<Label for="project-year" class="text-sm font-semibold tracking-wide">Target year</Label>
+					<Input
+						id="project-year"
+						type="number"
+						min="1900"
+						max="2100"
+						step="1"
+						bind:value={projectStore.config.target_year}
+						placeholder="2026"
+						class="transition-all duration-200 focus-visible:ring-2 focus-visible:ring-primary"
+					/>
+				</div>
 			</div>
 
-			<!-- Description -->
 			<div class="space-y-2">
 				<Label for="project-description" class="text-sm font-semibold tracking-wide"
 					>Description</Label
@@ -80,24 +120,6 @@
 				/>
 				<p class="text-xs text-muted-foreground">
 					Optional summary detailing the analytical target or bounds of this study region.
-				</p>
-			</div>
-		</div>
-
-		<!-- Analysis Year Card -->
-		<div class="bg-card text-card-foreground rounded-xl border shadow-sm p-6 space-y-6">
-			<h3 class="text-md font-bold tracking-tight border-b pb-2">Analysis Year</h3>
-			<div class="space-y-2">
-				<Label for="project-year" class="text-sm font-semibold tracking-wide">Target Year</Label>
-				<Input
-					id="project-year"
-					type="number"
-					bind:value={projectStore.config.target_year}
-					placeholder="2026"
-					class="transition-all duration-200 focus-visible:ring-2 focus-visible:ring-primary"
-				/>
-				<p class="text-[11px] text-muted-foreground">
-					The year that calculations and population estimates will anchor on.
 				</p>
 			</div>
 		</div>

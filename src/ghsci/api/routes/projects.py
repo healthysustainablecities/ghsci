@@ -40,6 +40,11 @@ from ghsci.api.idempotency import (
     get_store,
     validate_key,
 )
+from ghsci.api.maintenance_service import (
+    CuratedIntegrityAudit,
+    audit_curated_integrity,
+    repair_curated_integrity,
+)
 from ghsci.api.pagination import (
     PageEnvelope,
     decode_cursor,
@@ -65,6 +70,7 @@ from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
+    ProjectInUseError,
     ProjectRecord,
     UnknownSnapshotError,
 )
@@ -202,6 +208,56 @@ def reset_project(project_id: UUID, request: Request) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.get(
+    "/{project_id}/curated-integrity",
+    status_code=status.HTTP_200_OK,
+    response_model=CuratedIntegrityAudit,
+)
+def audit_project_curated_integrity(
+    project_id: UUID, request: Request
+) -> CuratedIntegrityAudit:
+    """Audit current curated dependent rows for one project.
+
+    This is the production diagnostic for stale canonical attachments: current
+    observations on retired features, current relationships with retired
+    endpoints, and choropleth layers whose current features lack current values.
+    """
+    backend = request.app.state.backend
+    pid = ProjectId(project_id)
+    backend.project_config.get_project(pid)
+    in_flight = backend.run.find_in_flight(pid, scenario_id=None)
+    if in_flight is not None:
+        raise ProjectInUseError(str(pid))
+    project_backend = backend.open_project_backend(pid)
+    return audit_curated_integrity(project_backend)
+
+
+@router.post(
+    "/{project_id}/curated-integrity/repair",
+    status_code=status.HTTP_200_OK,
+    response_model=CuratedIntegrityAudit,
+)
+def repair_project_curated_integrity(
+    project_id: UUID, request: Request
+) -> CuratedIntegrityAudit:
+    """Retire invalid current dependent rows and invalidate layer cache.
+
+    The repair is intentionally conservative: it does not guess-remap values.
+    Affected projects should be re-applied afterwards so loaders re-emit
+    authoritative observations against current feature row IDs.
+    """
+    backend = request.app.state.backend
+    pid = ProjectId(project_id)
+    backend.project_config.get_project(pid)
+    in_flight = backend.run.find_in_flight(pid, scenario_id=None)
+    if in_flight is not None:
+        raise ProjectInUseError(str(pid))
+    project_backend = backend.open_project_backend(pid)
+    audit = repair_curated_integrity(project_backend)
+    backend.project_layers_manifest.delete(pid)
+    return audit
+
+
 def _build_apply_payload(
     snapshot: ConfigSnapshot, run_id: UUID, run_status: str
 ) -> dict[str, object]:
@@ -329,6 +385,13 @@ async def apply(
         canonical_osm_params = static_apply.canonical_osm_params
         canonical_region_params = static_apply.canonical_region_params
         canonical_gtfs_params = static_apply.canonical_gtfs_params
+
+        # A successful refresh can change source bytes while the ProjectConfig
+        # hash stays identical, so manifest_cache_version(config_hash) would not
+        # move. Drop any materialized Explore manifest as soon as this apply owns
+        # the project; the next /layers read will rebuild from the freshly
+        # ingested project DB.
+        backend.project_layers_manifest.delete(project_pid)
 
         def _fail_run_and_cleanup(label: str, exc: Exception) -> None:
             """Mark the owned run failed (best-effort) + unlink staged copies when

@@ -38,6 +38,13 @@ def test_slice1_spine_layers_present() -> None:
 
 
 @pytest.mark.unit
+def test_grid_cell_is_presented_as_population_layer() -> None:
+    style = LAYER_REGISTRY["grid_cell"]
+    assert style.name == "Population"
+    assert style.choropleth_attribute == "population_total"
+
+
+@pytest.mark.unit
 def test_only_region_is_visible_by_default() -> None:
     # A fresh Explore map opens clean — only the study-area boundary; every other
     # layer is opt-in via the legend.

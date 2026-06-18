@@ -43,26 +43,6 @@ export function layersManifestQuery(projectId: () => string) {
 	}));
 }
 
-/** The project region's bbox (geometry omitted) — drives the map's initial fit. */
-export function regionBboxQuery(projectId: () => string) {
-	return createQuery(() => ({
-		queryKey: ['region-bbox', projectId()],
-		enabled: browser && !!projectId(),
-		staleTime: Infinity,
-		queryFn: async () => {
-			const region = unwrap(
-				await api.GET('/api/v1/projects/{project_id}/region', {
-					params: {
-						path: { project_id: projectId() },
-						query: { include_geometry: false }
-					}
-				})
-			) as { bbox: [number, number, number, number] };
-			return region.bbox;
-		}
-	}));
-}
-
 /** One layer's features as a GeoJSON FeatureCollection. `staleTime: Infinity` —
  *  curated geometry is immutable until the next apply (which bumps the manifest
  *  query key). Mounted only while the layer is visible → lazy by construction.

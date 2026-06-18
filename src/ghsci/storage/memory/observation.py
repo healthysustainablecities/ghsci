@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from ghsci.storage._fk import unknown_feature_ids_error
+from ghsci.storage._fk import inactive_feature_ids_error, unknown_feature_ids_error
 from ghsci.storage.ids import FeatureId, ObservationId, ScenarioId
 from ghsci.storage.interfaces.observation import (
     ObservationRow,
@@ -58,6 +58,9 @@ class InMemoryObservationRepository:
             missing = distinct - self._features.existing_ids(distinct)
             if missing:
                 raise unknown_feature_ids_error("observation", missing)
+            inactive = distinct - self._features.current_ids(distinct)
+            if inactive:
+                raise inactive_feature_ids_error("observation", inactive)
 
         inserted: list[ObservationRow] = []
         now = datetime.now(UTC)
@@ -95,6 +98,20 @@ class InMemoryObservationRepository:
             inserted.append(new_row)
 
         return inserted
+
+    def retire_current_for_retired_features(self) -> None:
+        """Retire current observations whose feature row is no longer current."""
+        if self._features is None:
+            return
+        now = datetime.now(UTC)
+        for row_id, row in list(self._rows.items()):
+            if not row.is_current:
+                continue
+            feature = self._features._rows.get(row.feature_id)  # noqa: SLF001
+            if feature is None or not feature.is_current:
+                self._rows[row_id] = row.model_copy(
+                    update={"valid_to": now, "is_current": False}
+                )
 
     def list_current_observations(
         self,

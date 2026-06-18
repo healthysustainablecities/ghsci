@@ -16,19 +16,25 @@
 	import { activeRun } from '$lib/stores/activeRun.svelte';
 	import { loadLayerVisibility, saveLayerVisibility } from '$lib/stores/exploreLayerVisibility';
 	import { Button } from '$lib/components/ui/button';
+	import { choroplethScale } from '$lib/choropleth';
 	import {
+		layerGeojsonQuery,
 		layersManifestQuery,
-		regionBboxQuery,
 		runProgressQuery,
 		runFailuresQuery,
 		RUN_TERMINAL,
 		type LayerManifestEntry
 	} from '$lib/api/layers';
+	import { aoiBounds } from '$lib/components/map/aoi';
 	import { runProgressCount } from '$lib/api/runProgress';
 	import BuildActions from '$lib/components/explore/BuildActions.svelte';
 	import { stepDescription } from '$lib/components/explore/pipelineSteps';
+	import GraduatedLegend from '$lib/components/explore/GraduatedLegend.svelte';
 	import LayerMap from '$lib/components/explore/LayerMap.svelte';
 	import LayerPanel from '$lib/components/explore/LayerPanel.svelte';
+	import { paletteRamp } from '$lib/components/explore/palettes';
+	import { attrLabel, resolveClassification } from '$lib/components/explore/layerCatalog';
+	import { prefsStore } from '$lib/stores/preferences.svelte';
 
 	// Task statuses that count as "this step is finished".
 	const STEP_DONE = new Set(['succeeded', 'failed', 'skipped', 'cancelled']);
@@ -51,7 +57,15 @@
 
 	const projectId = () => projectStore.id;
 	const manifest = layersManifestQuery(projectId);
-	const region = regionBboxQuery(projectId);
+	// The map frames the BUFFERED footprint (Explore draws the buffer halo).
+	// Derive its bounds from the same `region` GeoJSON the AOI layer draws (shared
+	// TanStack key → one fetch), gated until the project has built data.
+	const regionLayer = layerGeojsonQuery(
+		projectId,
+		() => 'region',
+		() => !!manifest.data?.has_data
+	);
+	const regionBbox = $derived(aoiBounds(regionLayer.data, true));
 	const qc = useQueryClient();
 
 	// --- apply trigger + run progress -------------------------------------
@@ -142,9 +156,13 @@
 		runId = null;
 		posting = true;
 		try {
-			const { data, error, response } = await triggerProjectApply(projectStore.id, projectStore.config, {
-				refresh
-			});
+			const { data, error, response } = await triggerProjectApply(
+				projectStore.id,
+				projectStore.config,
+				{
+					refresh
+				}
+			);
 			if (error || !data) {
 				if (response?.status === 400) incompleteMsg = problemMessage(error);
 				else applyError = problemMessage(error);
@@ -201,7 +219,8 @@
 		if (progressTerminal && notified !== activeRunId) {
 			notified = activeRunId;
 			qc.invalidateQueries({ queryKey: ['layers', projectStore.id] });
-			qc.invalidateQueries({ queryKey: ['region-bbox', projectStore.id] });
+			// Region geometry (and its derived AOI bounds) may have changed.
+			qc.invalidateQueries({ queryKey: ['layer-geojson', projectStore.id] });
 		}
 	});
 
@@ -213,7 +232,6 @@
 		const running = computeRunning;
 		if (prevComputeRunning && !running) {
 			qc.invalidateQueries({ queryKey: ['layer-geojson', projectStore.id] });
-			qc.invalidateQueries({ queryKey: ['region-bbox', projectStore.id] });
 		}
 		prevComputeRunning = running;
 	});
@@ -250,6 +268,29 @@
 		if (!m || layers.length === 0 || seededKey !== `${projectStore.id}:${m.version}`) return;
 		saveLayerVisibility(projectStore.id, snapshot);
 	});
+
+	const visibleLayerCount = $derived(layers.filter((layer) => layer.visible).length);
+	const visibleChoroplethLayer = $derived(
+		layers.find((layer) => layer.visible && layer.choropleth_attribute && layer.choropleth_stats) ??
+			null
+	);
+	const visibleChoroplethScale = $derived.by(() => {
+		const layer = visibleChoroplethLayer;
+		const stats = layer?.choropleth_stats;
+		if (!layer || !stats) return null;
+		const classification = resolveClassification(layer.type_slug, prefsStore.prefs);
+		return choroplethScale(
+			stats.percentiles,
+			classification,
+			paletteRamp(prefsStore.prefs.palette, classification.classes)
+		);
+	});
+	const visibleChoroplethLabel = $derived(
+		visibleChoroplethLayer?.choropleth_stats
+			? attrLabel(visibleChoroplethLayer.choropleth_stats.attribute)
+			: ''
+	);
+
 </script>
 
 <svelte:head><title>GHSCI — Explore</title></svelte:head>
@@ -389,12 +430,32 @@
 			<LayerMap
 				projectId={projectStore.id}
 				{layers}
-				bbox={region.data ?? null}
+				bbox={regionBbox}
+				regionLoading={regionLayer.isPending}
 				version={m?.version ?? null}
 			/>
 		{/key}
 		{#if layers.length > 0}
 			<LayerPanel {layers} />
+			<div
+				class="pointer-events-none absolute top-4 left-4 z-10 flex items-center gap-2 rounded-lg border border-white/15 bg-zinc-950/82 px-3 py-2 text-[11px] font-medium text-white/70 shadow-lg shadow-black/20 backdrop-blur"
+				data-testid="explore-map-status"
+			>
+				<span class="inline-flex items-center gap-1.5 text-emerald-300">
+					<span class="size-1.5 rounded-full bg-emerald-300"></span>
+					Fresh
+				</span>
+				<span class="h-3 w-px bg-white/15"></span>
+				<span class="tabular-nums">{visibleLayerCount}/{layers.length} layers</span>
+			</div>
+			{#if visibleChoroplethScale}
+				<div
+					class="pointer-events-none absolute bottom-4 left-4 z-10 w-56 rounded-lg border border-white/15 bg-zinc-950/82 p-3 text-white shadow-lg shadow-black/20 backdrop-blur"
+					data-testid="explore-floating-legend"
+				>
+					<GraduatedLegend scale={visibleChoroplethScale} label={visibleChoroplethLabel} />
+				</div>
+			{/if}
 		{/if}
 	{:else}
 		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">

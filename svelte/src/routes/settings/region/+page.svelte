@@ -2,6 +2,7 @@
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import {
+		catalogEnumsQuery,
 		regionPreviewQuery,
 		fetchRegionPreview,
 		resolvePlace,
@@ -42,6 +43,12 @@
 	);
 
 	const queryClient = useQueryClient();
+	const enumsQuery = catalogEnumsQuery();
+	const countries = $derived(
+		((enumsQuery.data as { countries?: { code: string; name: string }[] } | undefined)?.countries ??
+			[]) as { code: string; name: string }[]
+	);
+	const projectCountryCode = $derived(projectStore.config.country?.code ?? '');
 	let validating = $state(false);
 	let attemptError = $state<string | null>(null);
 	// `dirty` = the editor has user edits not yet applied. Set on every edit,
@@ -169,6 +176,8 @@
 				onupdate={(region) => commitRegion(region)}
 				onedit={() => (dirty = true)}
 				busy={loading}
+				{countries}
+				defaultCountryCode={projectCountryCode}
 			/>
 
 			<StatusPill variant={status.variant} label={status.label} />

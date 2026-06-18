@@ -13,7 +13,6 @@
 	import GeoJsonLayer from './GeoJsonLayer.svelte';
 	import MvtLayer from './MvtLayer.svelte';
 	import AoiLayer from '$lib/components/map/AoiLayer.svelte';
-	import { bboxKey, fitMapToBbox } from '$lib/components/map/mapCamera';
 	import { CATALOG_BY_SLUG, paintLayerIds, tooltipFor } from './layerCatalog';
 	import type { RenderKind } from './paint';
 	import FeatureTooltip from '$lib/components/map/FeatureTooltip.svelte';
@@ -26,31 +25,21 @@
 		projectId,
 		layers,
 		bbox = null,
+		regionLoading = false,
 		version = null
 	}: {
 		projectId: string;
 		layers: VisibleLayer[];
 		bbox?: [number, number, number, number] | null;
+		regionLoading?: boolean;
 		version?: string | null;
 	} = $props();
 
 	let map = $state<MlMap>();
 
-	// Fit to the region bbox once per (project, region): re-fit when the project
-	// switches or its region changes, but not on incidental re-renders, so the
-	// user's pan/zoom within a project is preserved. A plain one-shot boolean would
-	// freeze the camera on the first project — a *warm* switch (the target's
-	// manifest is already cached, so the Explore page never unmounts this map)
-	// updates `bbox` but would never re-fit.
-	let fittedKey: string | null = null;
-	$effect(() => {
-		if (!map || !bbox) return;
-		const key = bboxKey(bbox, projectId);
-		if (fittedKey === key) return;
-		if (fitMapToBbox(map, bbox, { padding: 40, maxZoom: 14, animate: false })) {
-			fittedKey = key;
-		}
-	});
+	// Framing + reveal are owned by BaseMap (shared MapCamera): fit once per
+	// project (preserving the user's pan/zoom within a project; a project switch
+	// re-frames), under a curtain that lifts only when the camera has settled.
 
 	// Back-to-front: lower z_index drawn first (polygons under points/lines).
 	const ordered = $derived([...layers].sort((a, b) => a.z_index - b.z_index));
@@ -73,7 +62,16 @@
 	});
 </script>
 
-<BaseMap bind:map contentBounds={bbox} showFitControl showStyleControl>
+<BaseMap
+	bind:map
+	contentBounds={bbox}
+	autoFit
+	reveal
+	fitKey={projectId}
+	loading={regionLoading}
+	showFitControl
+	showStyleControl
+>
 	{#each ordered as layer (layer.type_slug)}
 		{#if layer.visible}
 			{#if layer.type_slug === 'region'}

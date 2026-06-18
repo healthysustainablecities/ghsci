@@ -155,15 +155,24 @@ class DuckdbProjectBackend:
         repo method keep its own atomic guard while this composer
         owns the outer commit/rollback.
         """
+        from ghsci.storage._batch_resolver import (
+            build_feature_reference_map,
+            resolve_observation_writes,
+            resolve_relationship_writes,
+        )
         from ghsci.storage.duckdb.transactions import atomic
 
         with atomic(self._con):
-            features = self.feature.bulk_insert_features(batch.features)
+            feature_writes = list(batch.features)
+            features = self.feature.bulk_insert_features(feature_writes)
+            ref_map = build_feature_reference_map(feature_writes, features)
+            self.observation.retire_current_for_retired_features()
+            self.feature_relationship.retire_current_for_retired_features()
             observations = self.observation.bulk_upsert_current_observations(
-                batch.observations
+                resolve_observation_writes(batch.observations, ref_map)
             )
             relationships = self.feature_relationship.bulk_upsert_current_relationships(
-                batch.relationships
+                resolve_relationship_writes(batch.relationships, ref_map)
             )
         return {
             "features": features,
@@ -289,6 +298,7 @@ class DuckdbBackend:
         project_id: ProjectId,
         config: Any,
         *,
+        kind: Any = "apply",
         intent_json: dict[str, Any],
         scenario_id: Any,
         created_by: str,
@@ -341,11 +351,12 @@ class DuckdbBackend:
                 "(id, project_id, config_snapshot_id, kind, intent_json, "
                 " scenario_id, status, created_by, code_version, "
                 " trace_context, created_at) "
-                "VALUES (?, ?, ?, 'apply', ?, ?, 'pending', ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)",
                 [
                     run_id,
                     project_id,
                     snapshot.id,
+                    kind,
                     json.dumps(intent_json),
                     scenario_id,
                     created_by,

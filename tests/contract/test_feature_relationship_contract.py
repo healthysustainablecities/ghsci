@@ -31,7 +31,7 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.storage.errors import CycleDetectedError
+from ghsci.storage.errors import CycleDetectedError, PreconditionFailedError
 from ghsci.storage.ids import (
     DataSourceId,
     FeatureId,
@@ -90,6 +90,34 @@ def test_single_edge_creates_one_closure_row(project_backend: Any) -> None:
         a, relationship_kind="spatial_containment"
     )
     assert {r.child_feature_id for r in descendants} == {b}
+
+
+@pytest.mark.contract
+def test_direct_relationship_write_to_retired_feature_fails(
+    project_backend: Any,
+) -> None:
+    [a, b], ftype, src, run = seed_features(project_backend, count=2)
+    # A disjoint new-run batch retires the original features for this
+    # feature_type/source group.
+    run2 = IngestionRunId(uuid4())
+    project_backend.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=ftype,
+                type_slug="grid_cell",
+                source_id=src,
+                ingestion_run_id=run2,
+                geometry_wkb_hex=POLY_WKB_HEX,
+                source_record_ref="replacement",
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+
+    with pytest.raises(PreconditionFailedError):
+        project_backend.feature_relationship.bulk_upsert_current_relationships(
+            [containment(a, b, run_id=run2)]
+        )
 
 
 @pytest.mark.contract
