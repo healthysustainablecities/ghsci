@@ -6,7 +6,6 @@
 	// (FillLayer), sample_point grain as graduated dots (CircleLayer) — sharing the
 	// ONE ChoroplethScale the legend + histogram use. Reuses the shared basemap, the
 	// AOI region depiction, and the choropleth colour expressions from paint.ts.
-	import 'maplibre-gl/dist/maplibre-gl.css';
 	import type {
 		Map as MlMap,
 		MapLayerMouseEvent,
@@ -16,7 +15,6 @@
 		CircleLayerSpecification
 	} from 'maplibre-gl';
 	import {
-		MapLibre,
 		GeoJSONSource,
 		FillLayer,
 		LineLayer,
@@ -24,8 +22,9 @@
 		FeatureState,
 		Popup
 	} from 'svelte-maplibre-gl';
-	import { BASEMAP_STYLE_URL } from '$lib/components/map/basemap';
+	import BaseMap from '$lib/components/map/BaseMap.svelte';
 	import { featureCollectionBounds } from '$lib/components/map/bounds';
+	import { bboxKey, fitMapToBbox } from '$lib/components/map/mapCamera';
 	import AoiLayer from '$lib/components/map/AoiLayer.svelte';
 	import { choroplethFillPaint, choroplethCirclePaint } from '$lib/components/explore/paint';
 	import { type ChoroplethScale } from '$lib/choropleth';
@@ -67,27 +66,6 @@
 	let hoveredLngLat = $state<LngLatLike | null>(null);
 	let hoveredProps = $state<FeatureProps | null>(null);
 
-	// Fit the camera ONCE, preferring the rendered DATA extent over the region
-	// bbox: for large metros the study region spans far beyond the populated
-	// cells, so a region-bbox fit leaves the data clustered in a corner. We fit
-	// to the feature bounds as soon as the geometry loads (region bbox as the
-	// fallback when geometry is empty/absent). The early-return without setting
-	// `fitted` lets the effect re-run when `geojson` arrives, still firing once.
-	let fitted = false;
-	$effect(() => {
-		if (!map || fitted) return;
-		const target = featureCollectionBounds(filterToValues ? joined : geojson) ?? bbox;
-		if (!target) return;
-		map.fitBounds(
-			[
-				[target[0], target[1]],
-				[target[2], target[3]]
-			],
-			{ padding: 40, maxZoom: 14, animate: false }
-		);
-		fitted = true;
-	});
-
 	// Join the per-feature values onto the geometry: each feature gets a `__value`
 	// property (omitted when absent → the paint's no-data branch). Rebuilt only when
 	// the geometry or the value map changes (a metric switch), not on hover/brush.
@@ -108,6 +86,18 @@
 			...geojson,
 			features
 		};
+	});
+	const contentBounds = $derived(featureCollectionBounds(filterToValues ? joined : geojson) ?? bbox);
+
+	// Fit the camera ONCE per content extent, preferring the rendered DATA extent
+	// over the region bbox. The same bounds feed the user-facing recenter control.
+	let fittedKey: string | null = null;
+	$effect(() => {
+		const key = bboxKey(contentBounds, `${projectId}:${grain}:${filterToValues ? 'values' : 'all'}`);
+		if (!map || !contentBounds || fittedKey === key) return;
+		if (fitMapToBbox(map, contentBounds, { padding: 40, maxZoom: 14, animate: false })) {
+			fittedKey = key;
+		}
 	});
 
 	// Only paint the choropleth once there are real values to colour by. With an
@@ -239,14 +229,7 @@
 	}
 </script>
 
-<MapLibre
-	bind:map
-	style={BASEMAP_STYLE_URL}
-	class="h-full w-full"
-	center={[0, 20]}
-	zoom={1}
-	onerror={(e) => console.error('Map error:', e.error)}
->
+<BaseMap bind:map {contentBounds} showFitControl showStyleControl>
 	{#if joined && hasValues}
 		<!-- promoteId='_id' makes the feature uuid the MapLibre feature id so the
 			 feature-state hover key matches the values join key. -->
@@ -293,21 +276,4 @@
 			/>
 		</Popup>
 	{/if}
-</MapLibre>
-
-<style>
-	:global(.ghsci-tooltip-popup) {
-		pointer-events: none;
-	}
-
-	:global(.ghsci-tooltip-popup .maplibregl-popup-content) {
-		background: transparent;
-		padding: 0;
-		border-radius: 0;
-		box-shadow: none;
-	}
-
-	:global(.ghsci-tooltip-popup .maplibregl-popup-tip) {
-		display: none;
-	}
-</style>
+</BaseMap>

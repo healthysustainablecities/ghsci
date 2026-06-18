@@ -70,6 +70,7 @@ from ghsci.api.pagination import (
 from ghsci.api.routes.assets import router as assets_router
 from ghsci.api.routes.catalog import router as catalog_router
 from ghsci.api.routes.config import router as config_router
+from ghsci.api.routes.gtfs import router as gtfs_router
 from ghsci.api.routes.indicator_results import router as indicator_results_router
 from ghsci.api.routes.indicators import router as indicators_router
 from ghsci.api.routes.layers import router as layers_router
@@ -262,6 +263,7 @@ def create_app(
     app.include_router(project_runs_router)
     app.include_router(catalog_router)
     app.include_router(config_router)
+    app.include_router(gtfs_router)
     app.include_router(uploads_router)
     app.include_router(indicators_router)
     app.include_router(indicator_results_router)

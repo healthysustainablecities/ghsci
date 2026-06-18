@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import 'maplibre-gl/dist/maplibre-gl.css';
 	import type { GeoJSONSource, Map as MlMap } from 'maplibre-gl';
 	import { cn } from '$lib/utils';
-	import { BASEMAP_STYLE_URL } from '$lib/components/map/basemap';
+	import { BASEMAP_CONFIG } from '$lib/components/map/basemap';
+	import { bboxKey, fitMapToBbox } from '$lib/components/map/mapCamera';
 	import {
 		aoiBufferLinePaint,
 		aoiRegionFillPaint,
@@ -43,17 +43,27 @@
 	let ready = $state(false);
 	// `revealed` = the map has shown the region at least once → lift the curtain.
 	let revealed = $state(false);
-	let appliedBbox = false;
-	let revealArmed = false;
+	let appliedBboxKey: string | null = null;
+	let revealArmedKey: string | null = null;
 
 	onMount(() => {
 		let m: MlMap | undefined;
+		let cancelled = false;
 		import('maplibre-gl').then(({ Map }) => {
-			m = new Map({ container, style: BASEMAP_STYLE_URL, center: [0, 20], zoom: 1 });
+			if (cancelled || !container) return;
+			m = new Map({
+				container,
+				style: BASEMAP_CONFIG.styleUrl,
+				center: BASEMAP_CONFIG.initialCenter,
+				zoom: BASEMAP_CONFIG.initialZoom
+			});
 			map = m;
 			m.on('load', () => (ready = true));
 		});
-		return () => m?.remove();
+		return () => {
+			cancelled = true;
+			m?.remove();
+		};
 	});
 
 	$effect(() => {
@@ -91,33 +101,31 @@
 				paint: aoiRegionLinePaint()
 			});
 		}
-		if (bbox) {
-			map.fitBounds(
-				[
-					[bbox[0], bbox[1]],
-					[bbox[2], bbox[3]]
-				],
-				{
+		const currentBboxKey = bboxKey(bbox, 'preview');
+		if (currentBboxKey && appliedBboxKey !== currentBboxKey) {
+			if (
+				fitMapToBbox(map, bbox, {
 					padding: fit.padding ?? 40,
 					maxZoom: fit.maxZoom ?? 12,
 					// Default: jump instantly (no fly). Opt in to the animation.
 					animate,
 					duration: animate ? (fit.duration ?? 600) : 0
-				}
-			);
-			appliedBbox = true;
+				})
+			) {
+				appliedBboxKey = currentBboxKey;
+			}
 		}
 
 		// Arm the reveal exactly once. Wait for the region fit to settle (`idle`)
 		// so we never lift the curtain on the world view or mid-tile-load. If
 		// loading finished without a bbox (e.g. an error), reveal anyway so the
 		// curtain can't hang.
-		if (!revealed && !revealArmed) {
-			if (appliedBbox) {
-				revealArmed = true;
+		if (!revealed && !revealArmedKey) {
+			if (appliedBboxKey) {
+				revealArmedKey = appliedBboxKey;
 				map.once('idle', () => (revealed = true));
 			} else if (!loading) {
-				revealArmed = true;
+				revealArmedKey = 'no-bbox';
 				revealed = true;
 			}
 		}

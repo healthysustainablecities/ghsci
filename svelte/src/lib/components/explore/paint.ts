@@ -26,8 +26,8 @@ export type RenderKind = 'line' | 'fill' | 'circle';
 /** A per-layer style override. SPARSE: only the keys the user changed are present;
  *  everything else falls back to the layer's catalog default (see `layerCatalog`).
  *  `size` is the one dimension knob — line width, fill-border width, or point
- *  radius depending on the layer's render kind. `opacity` applies to fill & circle
- *  layers (line layers ignore it). `classification` (method + class count) applies to
+ *  radius depending on the layer's render kind. `opacity` applies to every render
+ *  kind. `classification` (method + class count) applies to
  *  a choropleth layer; absent keys fall back to the global default classification. */
 export interface LayerStyleOverride {
 	color?: string;
@@ -176,15 +176,17 @@ export function fillPaint(
 	};
 }
 
-/** Paint for a stroked `line` layer. Hover recolors it to the accent (the width
- *  stays the zoom interpolation, which must be the top-level property value). */
+/** Paint for a stroked `line` layer. Hover recolors it to the accent and brings it
+ *  to full opacity; width stays the zoom interpolation, which must be the
+ *  top-level property value. */
 export function linePaint(
 	style: ResolvedLayerStyle,
 	zoomScaling: boolean
 ): LineLayerSpecification['paint'] {
 	return {
 		'line-color': hoverCase(style.color, HOVER.color),
-		'line-width': zoomWidth(STROKE_SHAPE, style.size, zoomScaling)
+		'line-width': zoomWidth(STROKE_SHAPE, style.size, zoomScaling),
+		'line-opacity': hoverCase(style.opacity, 1)
 	};
 }
 
