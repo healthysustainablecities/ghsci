@@ -3,7 +3,7 @@
 	import type { GeoJSONSource, Map as MlMap } from 'maplibre-gl';
 	import { cn } from '$lib/utils';
 	import { BASEMAP_CONFIG } from '$lib/components/map/basemap';
-	import { bboxKey, fitMapToBbox } from '$lib/components/map/mapCamera';
+	import { MapCamera } from '$lib/components/map/mapCamera.svelte';
 	import {
 		aoiBufferLinePaint,
 		aoiRegionFillPaint,
@@ -17,6 +17,7 @@
 	//   - `loading`  → shows the overlay (e.g. while the preview is being fetched)
 	//   - `animate`  → fly/ease to the bbox (default OFF: an instant fit)
 	//   - `fit`      → padding / maxZoom / fly duration
+	//   - `interactive` → allow or disable user gestures (default ON)
 	//
 	// Anti-flicker: an opaque curtain covers the map until it has fully SETTLED at
 	// the region (MapLibre `idle` = camera done + basemap tiles loaded), then the
@@ -28,7 +29,10 @@
 		bbox = null,
 		loading = false,
 		animate = false,
-		fit = {}
+		fit = {},
+		interactive = true,
+		attribution = 'default',
+		class: className
 	}: {
 		regionGeometry?: GeoJSON.Geometry | null;
 		bufferGeometry?: GeoJSON.Geometry | null;
@@ -36,27 +40,33 @@
 		loading?: boolean;
 		animate?: boolean;
 		fit?: { padding?: number; maxZoom?: number; duration?: number };
+		interactive?: boolean;
+		attribution?: 'default' | 'compact' | 'hidden';
+		class?: string;
 	} = $props();
 
 	let container: HTMLDivElement;
 	let map: MlMap | undefined = $state();
 	let ready = $state(false);
-	// `revealed` = the map has shown the region at least once → lift the curtain.
-	let revealed = $state(false);
-	let appliedBboxKey: string | null = null;
-	let revealArmedKey: string | null = null;
+	// One-shot framing + reveal-on-settle, shared with the declarative map shells.
+	const camera = new MapCamera();
 
 	onMount(() => {
 		let m: MlMap | undefined;
 		let cancelled = false;
-		import('maplibre-gl').then(({ Map }) => {
+		import('maplibre-gl').then(({ AttributionControl, Map }) => {
 			if (cancelled || !container) return;
 			m = new Map({
 				container,
 				style: BASEMAP_CONFIG.styleUrl,
 				center: BASEMAP_CONFIG.initialCenter,
-				zoom: BASEMAP_CONFIG.initialZoom
+				zoom: BASEMAP_CONFIG.initialZoom,
+				interactive,
+				attributionControl: attribution === 'default' ? undefined : false
 			});
+			if (attribution === 'compact') {
+				m.addControl(new AttributionControl({ compact: true }), 'bottom-right');
+			}
 			map = m;
 			m.on('load', () => (ready = true));
 		});
@@ -101,40 +111,22 @@
 				paint: aoiRegionLinePaint()
 			});
 		}
-		const currentBboxKey = bboxKey(bbox, 'preview');
-		if (currentBboxKey && appliedBboxKey !== currentBboxKey) {
-			if (
-				fitMapToBbox(map, bbox, {
-					padding: fit.padding ?? 40,
-					maxZoom: fit.maxZoom ?? 12,
-					// Default: jump instantly (no fly). Opt in to the animation.
-					animate,
-					duration: animate ? (fit.duration ?? 600) : 0
-				})
-			) {
-				appliedBboxKey = currentBboxKey;
+		camera.sync(map, bbox, 'preview', {
+			loading,
+			fit: {
+				padding: fit.padding ?? 40,
+				maxZoom: fit.maxZoom ?? 12,
+				// Default: jump instantly (no fly). Opt in to the animation.
+				animate,
+				duration: animate ? (fit.duration ?? 600) : 0
 			}
-		}
-
-		// Arm the reveal exactly once. Wait for the region fit to settle (`idle`)
-		// so we never lift the curtain on the world view or mid-tile-load. If
-		// loading finished without a bbox (e.g. an error), reveal anyway so the
-		// curtain can't hang.
-		if (!revealed && !revealArmedKey) {
-			if (appliedBboxKey) {
-				revealArmedKey = appliedBboxKey;
-				map.once('idle', () => (revealed = true));
-			} else if (!loading) {
-				revealArmedKey = 'no-bbox';
-				revealed = true;
-			}
-		}
+		});
 	});
 
-	const curtainHidden = $derived(revealed && !loading);
+	const curtainHidden = $derived(camera.revealed && !loading);
 </script>
 
-<div class="relative h-full min-h-[420px] w-full">
+<div class={cn('relative h-full min-h-[420px] w-full', className)}>
 	<div
 		bind:this={container}
 		class="border-border h-full w-full overflow-hidden rounded-lg border"
@@ -146,13 +138,13 @@
 		class={cn(
 			'absolute inset-0 flex items-center justify-center rounded-lg border transition-all duration-500',
 			curtainHidden ? 'pointer-events-none opacity-0' : 'opacity-100',
-			revealed && loading ? 'bg-background/50 backdrop-blur-sm' : 'bg-card'
+			camera.revealed && loading ? 'bg-background/50 backdrop-blur-sm' : 'bg-card'
 		)}
 		role="status"
 		aria-live="polite"
 		aria-hidden={curtainHidden}
 	>
-		{#if loading || !revealed}
+		{#if loading || !camera.revealed}
 			<span class="text-muted-foreground flex items-center gap-2 text-sm font-medium">
 				<span class="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
 				></span>

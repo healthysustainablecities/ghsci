@@ -62,12 +62,12 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 			]
 		}
 	},
-	// Grid cells are a population choropleth (not a flat overlay), so the fill is
-	// near-opaque — a low overlay opacity would wash the colour ramp out. Highlight-
-	// only (no tooltip).
+	// Population is backed by the grid_cell feature type and rendered as a
+	// choropleth, so the fill is near-opaque — a low overlay opacity would wash the
+	// colour ramp out. Highlight-only (no tooltip).
 	{
 		slug: 'grid_cell',
-		name: 'Grid cells',
+		name: 'Population',
 		renderAs: 'fill',
 		color: '#6366f1',
 		size: 1,

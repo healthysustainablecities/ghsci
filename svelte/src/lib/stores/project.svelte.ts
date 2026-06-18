@@ -211,7 +211,7 @@ export const SAVE_DEBOUNCE_MS = 1000;
 const RETRY_BASE_MS = 2000;
 const RETRY_MAX_MS = 30000;
 
-/** URL-safe codename from a display name (matches the General section's rule). */
+/** Legacy URL-safe codename from a display name (kept for old string callers). */
 function slugify(name: string): string {
 	return (
 		name
@@ -219,6 +219,47 @@ function slugify(name: string): string {
 			.replace(/[^a-z0-9]+/g, '-')
 			.replace(/^-+|-+$/g, '') || 'project'
 	);
+}
+
+export type ProjectCreateInput = {
+	name: string;
+	countryCode: string;
+	targetYear: number | string;
+	description?: string;
+};
+
+function codenameToken(value: string): string {
+	const token = value
+		.normalize('NFKD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, '_')
+		.replace(/_+/g, '_')
+		.replace(/^_+|_+$/g, '');
+	return token || 'project';
+}
+
+export function projectCodenameFrom(input: ProjectCreateInput): string {
+	const country = input.countryCode.trim().toLowerCase().replace(/[^a-z]/g, '');
+	const year = Number(input.targetYear);
+	return `${country || 'xx'}_${codenameToken(input.name)}_${Number.isFinite(year) ? Math.trunc(year) : 'year'}_prj`;
+}
+
+function normalizeCreateInput(input: ProjectCreateInput): ProjectCreateInput {
+	const name = input.name.trim();
+	const countryCode = input.countryCode.trim().toUpperCase();
+	const targetYear = Number(input.targetYear);
+	if (!name) throw new Error('Project name is required.');
+	if (!/^[A-Z]{2}$/.test(countryCode)) throw new Error('Country code must be two letters.');
+	if (!Number.isInteger(targetYear) || targetYear < 1900 || targetYear > 2100) {
+		throw new Error('Target year must be a whole year between 1900 and 2100.');
+	}
+	return {
+		name,
+		countryCode,
+		targetYear,
+		description: input.description?.trim() ?? ''
+	};
 }
 
 /** Codename of the bundled Las Palmas example project (find-or-create key). */
@@ -478,9 +519,33 @@ export class ProjectStore {
 	 *
 	 *  CONTRACT: the store is query-layer-agnostic, so callers that display the
 	 *  project list must invalidate the `['projects']` query on success. */
-	async create(name: string): Promise<ProjectOpenResult> {
+	async create(input: string | ProjectCreateInput): Promise<ProjectOpenResult> {
 		const id = crypto.randomUUID();
-		const draft = { ...defaultProjectDraft(), name, codename: slugify(name) };
+		let draft: ProjectDraftConfig;
+		if (typeof input === 'string') {
+			const name = input.trim();
+			draft = { ...defaultProjectDraft(), name, codename: slugify(name) };
+		} else {
+			let normalized: ProjectCreateInput;
+			try {
+				normalized = normalizeCreateInput(input);
+			} catch (error) {
+				return {
+					ok: false,
+					message: error instanceof Error ? error.message : 'Invalid project details.'
+				};
+			}
+			const countryCode = normalized.countryCode;
+			draft = {
+				...defaultProjectDraft(),
+				name: normalized.name,
+				codename: projectCodenameFrom(normalized),
+				description: normalized.description ?? '',
+				target_year: Number(normalized.targetYear),
+				country: { code: countryCode },
+				region: { kind: 'place', country_code: countryCode }
+			};
+		}
 		const result = await this.saveInitialDraft(id, draft);
 		if (!result.ok) return result;
 		this.commitSavedDraft(id, draft);

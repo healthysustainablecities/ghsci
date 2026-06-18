@@ -8,11 +8,15 @@ cache + scratch clears, and the ``deployment is None`` no-op guard (MemoryBacken
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
 from ghsci.api import maintenance_service as svc
 from ghsci.settings import DeploymentConfig
+from ghsci.storage.ids import IngestionRunId, ProjectId
+from ghsci.storage.interfaces.feature import FeatureWrite
+from ghsci.storage.interfaces.observation import ObservationWrite
 
 
 def _deployment(tmp_path: Path) -> DeploymentConfig:
@@ -102,3 +106,85 @@ def test_clears_are_idempotent_on_missing_roots(tmp_path: Path) -> None:
     svc.clear_scratch(deployment)
     assert Path(deployment.cache.dir).exists()
     assert (tmp_path / "scratch").exists()
+
+
+@pytest.mark.unit
+def test_curated_integrity_audit_and_repair_retire_stale_observations() -> None:
+    from datetime import UTC, datetime
+
+    from ghsci.storage.memory import MemoryBackend
+
+    backend = MemoryBackend().open_project_backend(ProjectId(uuid4()))
+    ftype = backend.feature_type.upsert_feature_type(
+        type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
+    )
+    source = backend.source_catalog.register_or_get_source(
+        slot_name="population",
+        provider="test",
+        storage_type="raster",
+        integration_role="population",
+        loader="raster_grid_loader",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "Test",
+            "attribution": "Test",
+            "license": "CC0-1.0",
+            "citations": ["Test"],
+        },
+    )
+    poly_wkb = (
+        "0103000000010000000500000000000000000000000000000000000000"
+        "000000000000F03F00000000000000000000000000000000000000000000F03F"
+        "000000000000F03F0000000000000000000000000000F03F0000000000000000"
+    )
+    run1 = IngestionRunId(uuid4())
+    [old_feature] = backend.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=ftype.id,
+                type_slug="grid_cell",
+                source_id=source.id,
+                ingestion_run_id=run1,
+                geometry_wkb_hex=poly_wkb,
+                source_record_ref="old",
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=old_feature.id,
+                source_id=source.id,
+                ingestion_run_id=run1,
+                attribute_key="population_total",
+                value_type="numeric",
+                value_numeric=10.0,
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+
+    run2 = IngestionRunId(uuid4())
+    backend.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=ftype.id,
+                type_slug="grid_cell",
+                source_id=source.id,
+                ingestion_run_id=run2,
+                geometry_wkb_hex=poly_wkb,
+                source_record_ref="new",
+                valid_from=datetime.now(UTC),
+            )
+        ]
+    )
+
+    audit = svc.audit_curated_integrity(backend)
+    assert audit.current_observations_on_retired_features == 1
+    assert audit.choropleth_coverage[0].features_missing_current_value == 1
+
+    repaired = svc.repair_curated_integrity(backend)
+    assert repaired.current_observations_on_retired_features == 0
+    assert repaired.choropleth_coverage[0].features_missing_current_value == 1

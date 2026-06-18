@@ -7,6 +7,7 @@
 	import { cn } from '$lib/utils';
 	import { BASEMAP_CONFIG, OPENFREEMAP_STYLES, type BasemapStyleOption } from './basemap';
 	import { fitMapToBbox, isValidBbox, type MapBbox } from './mapCamera';
+	import { MapCamera } from './mapCamera.svelte';
 
 	let {
 		map = $bindable(),
@@ -15,6 +16,10 @@
 		zoom = BASEMAP_CONFIG.initialZoom,
 		contentBounds = null,
 		fitOptions = {},
+		autoFit = false,
+		fitKey = null,
+		reveal = false,
+		loading = false,
 		showFitControl = false,
 		showStyleControl = false,
 		styleOptions = OPENFREEMAP_STYLES,
@@ -27,6 +32,14 @@
 		zoom?: number;
 		contentBounds?: MapBbox | null;
 		fitOptions?: FitBoundsOptions;
+		/** Auto-frame `contentBounds` once per `fitKey` (preserves user pan/zoom). */
+		autoFit?: boolean;
+		/** Stable identity of the framing target (e.g. project id). */
+		fitKey?: string | null;
+		/** Cover the map with an opaque curtain until the first frame settles. */
+		reveal?: boolean;
+		/** The framing target is still being fetched (gates the reveal fallback). */
+		loading?: boolean;
 		showFitControl?: boolean;
 		showStyleControl?: boolean;
 		styleOptions?: BasemapStyleOption[];
@@ -35,12 +48,17 @@
 	} = $props();
 
 	let errorMessage = $state<string | null>(null);
-	let activeStyle = $state(BASEMAP_CONFIG.styleUrl);
+	// Tracks the `style` prop but stays user-overridable (the style menu reassigns
+	// this writable derived; it re-syncs when the prop changes).
+	let activeStyle = $derived(style);
 	let styleMenuOpen = $state(false);
 	const hasContentBounds = $derived(isValidBbox(contentBounds));
 
+	// One-shot keyed framing + reveal-on-settle, shared with every map shell.
+	const camera = new MapCamera();
 	$effect(() => {
-		activeStyle = style;
+		if (!autoFit) return;
+		camera.sync(map, contentBounds, fitKey, { loading });
 	});
 
 	function onMapError(event: { error?: Error }): void {
@@ -70,6 +88,28 @@
 	<MapLibre bind:map style={activeStyle} class="h-full w-full" {center} {zoom} onerror={onMapError}>
 		{@render children?.()}
 	</MapLibre>
+
+	{#if reveal}
+		<!-- Anti-flicker curtain: opaque until the first frame settles (`idle` =
+		     camera done + tiles loaded), then fades out and lets clicks through —
+		     so the world→region jump and tile pop-in are never seen. The state
+		     machine is shared (MapCamera); only this markup is shell-specific. -->
+		<div
+			class={cn(
+				'bg-card absolute inset-0 z-20 flex items-center justify-center transition-opacity duration-500',
+				camera.revealed ? 'pointer-events-none opacity-0' : 'opacity-100'
+			)}
+			role="status"
+			aria-live="polite"
+			aria-hidden={camera.revealed}
+		>
+			<span class="text-muted-foreground flex items-center gap-2 text-sm font-medium">
+				<span class="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
+				></span>
+				Loading map…
+			</span>
+		</div>
+	{/if}
 
 	{#if showFitControl || showStyleControl}
 		<div

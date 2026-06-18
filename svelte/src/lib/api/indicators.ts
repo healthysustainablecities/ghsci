@@ -58,7 +58,9 @@ export function projectIndicatorsQuery(projectId: () => string) {
 	return createQuery(() => {
 		const computeRunning =
 			activeRun.running &&
-			(activeRun.kind === 'indicator_only' || activeRun.kind === 'report_only');
+			(activeRun.kind === 'indicator_only' ||
+				activeRun.kind === 'report_only' ||
+				activeRun.kind === 'analysis');
 		return {
 			queryKey: ['project-indicators', projectId()],
 			enabled: browser && !!projectId(),

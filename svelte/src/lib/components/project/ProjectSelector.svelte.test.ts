@@ -9,7 +9,13 @@ const mocks = vi.hoisted(() => ({
 			name: 'Las Palmas',
 			created_at: '2026-06-06T00:00:00Z'
 		}
-	]
+	],
+	enums: {
+		countries: [
+			{ code: 'IT', name: 'Italy' },
+			{ code: 'ES', name: 'Spain' }
+		]
+	}
 }));
 
 // Feed the selector a static project list (no tanstack/network) so we can drive
@@ -19,24 +25,37 @@ vi.mock('$lib/api/queries', () => ({
 		data: mocks.projects,
 		isLoading: false,
 		isError: false
+	}),
+	catalogEnumsQuery: () => ({
+		data: mocks.enums,
+		isLoading: false,
+		isError: false
 	})
 }));
 
 import ProjectSelector from './ProjectSelector.svelte';
 
 function mount(onDeleteProject = vi.fn()) {
+	const onCreateProject = vi.fn();
 	const screen = render(ProjectSelector, {
 		currentId: '',
 		onOpenProject: vi.fn(),
-		onCreateProject: vi.fn(),
+		onCreateProject,
 		onOpenExample: vi.fn(),
 		onDeleteProject
 	});
-	return { screen, onDeleteProject };
+	return { screen, onDeleteProject, onCreateProject };
 }
 
 test('shows the example shortcut when the bundled example does not exist yet', async () => {
-	mocks.projects = [];
+	mocks.projects = [
+		{
+			project_id: 'p1',
+			codename: 'turin',
+			name: 'Turin',
+			created_at: '2026-06-06T00:00:00Z'
+		}
+	];
 	const { screen } = mount();
 	await expect.element(screen.getByRole('button', { name: 'Open example' })).toBeInTheDocument();
 });
@@ -86,8 +105,58 @@ test('shows an inline error when the parent reports a failed open/create', async
 	await expect.element(screen.getByRole('alert')).toHaveTextContent('Could not open the project.');
 });
 
-test('disables the example CTA while opening is in flight (one click only)', async () => {
+test('creates projects from required name, country and year details', async () => {
 	mocks.projects = [];
+	const { screen, onCreateProject } = mount();
+	await screen.getByLabelText('Project name').fill('Turin Mobility');
+	await screen.getByLabelText('Country code').click();
+	await screen.getByPlaceholder('Search country or code...').fill('Italy');
+	await screen.getByText('Italy').click();
+	await screen.getByLabelText('Target year').fill('2026');
+	await screen.getByRole('button', { name: 'Create project' }).click();
+
+	expect(onCreateProject).toHaveBeenCalledWith({
+		name: 'Turin Mobility',
+		countryCode: 'IT',
+		targetYear: 2026
+	});
+});
+
+test('uses separate switch and create modes', async () => {
+	mocks.projects = [
+		{
+			project_id: 'p1',
+			codename: 'turin',
+			name: 'Turin',
+			created_at: '2026-06-06T00:00:00Z'
+		}
+	];
+	const { screen } = mount();
+	await expect.element(screen.getByRole('radio', { name: 'Switch project' })).toBeInTheDocument();
+	await expect.element(screen.getByRole('radio', { name: 'New project' })).toBeInTheDocument();
+	await expect.element(screen.getByText('Turin')).toBeInTheDocument();
+
+	await screen.getByRole('radio', { name: 'New project' }).click();
+	await expect.element(screen.getByLabelText('Project name')).toBeInTheDocument();
+	await expect.element(screen.getByText('Turin')).not.toBeInTheDocument();
+});
+
+test('does not expose internal codenames in the creation flow', async () => {
+	mocks.projects = [];
+	const { screen } = mount();
+	await expect.element(screen.getByText(/codename/i)).not.toBeInTheDocument();
+	await expect.element(screen.getByRole('button', { name: 'Review' })).not.toBeInTheDocument();
+});
+
+test('disables the example CTA while opening is in flight (one click only)', async () => {
+	mocks.projects = [
+		{
+			project_id: 'p1',
+			codename: 'turin',
+			name: 'Turin',
+			created_at: '2026-06-06T00:00:00Z'
+		}
+	];
 	let release: () => void = () => {};
 	const onOpenExample = vi.fn(
 		(): Promise<void> =>

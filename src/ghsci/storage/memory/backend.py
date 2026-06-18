@@ -125,12 +125,22 @@ class MemoryProjectBackend:
         is a sequential apply. The DuckDB equivalent wraps the three
         calls in one ``atomic()`` block.
         """
-        features = self.feature.bulk_insert_features(batch.features)
+        from ghsci.storage._batch_resolver import (
+            build_feature_reference_map,
+            resolve_observation_writes,
+            resolve_relationship_writes,
+        )
+
+        feature_writes = list(batch.features)
+        features = self.feature.bulk_insert_features(feature_writes)
+        ref_map = build_feature_reference_map(feature_writes, features)
+        self.observation.retire_current_for_retired_features()
+        self.feature_relationship.retire_current_for_retired_features()
         observations = self.observation.bulk_upsert_current_observations(
-            batch.observations
+            resolve_observation_writes(batch.observations, ref_map)
         )
         relationships = self.feature_relationship.bulk_upsert_current_relationships(
-            batch.relationships
+            resolve_relationship_writes(batch.relationships, ref_map)
         )
         return {
             "features": features,
@@ -262,6 +272,7 @@ class MemoryBackend:
         project_id: ProjectId,
         config: Any,
         *,
+        kind: Any = "apply",
         intent_json: dict[str, Any],
         scenario_id: Any,
         created_by: str,
@@ -297,7 +308,7 @@ class MemoryBackend:
             run_row = self.run.open_run(
                 project_id=project_id,
                 config_snapshot_id=snapshot.id,
-                kind="apply",
+                kind=kind,
                 intent_json=intent_json,
                 scenario_id=scenario_id,
                 created_by=created_by,

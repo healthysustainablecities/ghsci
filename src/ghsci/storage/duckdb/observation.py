@@ -18,7 +18,7 @@ from uuid import uuid4
 import duckdb
 
 from ghsci.storage.duckdb._shared import aware as _aware
-from ghsci.storage.duckdb._shared import validate_feature_ids_exist
+from ghsci.storage.duckdb._shared import validate_feature_ids_current
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.ids import (
     DataSourceId,
@@ -89,7 +89,7 @@ class DuckdbObservationRepository:
             # App-layer FK validation: feature_id must exist in
             # curated.feature (SQL FK dropped in migration 0002 —
             # DuckDB v1.x UPDATE-on-FK-referenced-parent blocker).
-            validate_feature_ids_exist(
+            validate_feature_ids_current(
                 self._con,
                 {str(w.feature_id) for w in writes},
                 entity="observation",
@@ -174,6 +174,17 @@ class DuckdbObservationRepository:
         ).fetchall()
         by_id = {str(r[0]): r for r in rows}
         return [_row_from_tuple(by_id[i]) for i in new_ids]
+
+    def retire_current_for_retired_features(self) -> None:
+        """Retire current observations whose feature row is no longer current."""
+        self._con.execute(
+            "UPDATE curated.observation "
+            "SET valid_to = ?, is_current = FALSE "
+            "WHERE is_current = TRUE "
+            "AND feature_id NOT IN "
+            "(SELECT id FROM curated.feature WHERE is_current = TRUE)",
+            [datetime.now(UTC)],
+        )
 
     def list_current_observations(
         self,

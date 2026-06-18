@@ -51,12 +51,16 @@ class FeatureRow(BaseModel):
 class FeatureWrite(BaseModel):
     """Input shape for ``bulk_insert_features``.
 
-    ``id`` is optional: when ``None`` the repository generates one;
-    when caller-provided, the repository uses it verbatim. Pre-
-    allocating ids client-side is the supported pattern when a
-    loader needs to reference its own features in the same
-    ``CuratedWriteBatch`` (e.g. ``RasterGridLoader`` emitting cells +
-    spatial_containment relationships in one atomic apply).
+    ``id`` is optional and acts as a provisional same-batch handle.
+    On first insert the repository may use it verbatim; when an
+    existing logical feature is replaced, the repository may allocate
+    a fresh persisted row id. Pre-allocating ids client-side remains
+    the supported pattern when a loader needs to reference its own
+    features inside one ``CuratedWriteBatch`` (e.g.
+    ``RasterGridLoader`` emitting cells + observations + containment
+    relationships in one atomic apply), but ``apply_curated_write_batch``
+    resolves those provisional ids to the actual current row ids before
+    dependent rows are written.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)

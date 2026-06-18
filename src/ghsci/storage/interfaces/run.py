@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId, ScenarioId
 
-RunKind = Literal["apply", "partial_apply", "indicator_only", "report_only"]
+RunKind = Literal["apply", "partial_apply", "indicator_only", "report_only", "analysis"]
 RunStatus = Literal[
     "pending",
     "running",

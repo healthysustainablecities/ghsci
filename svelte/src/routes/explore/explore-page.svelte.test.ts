@@ -60,7 +60,7 @@ function manifest(partial: Partial<Manifest>): Manifest {
 
 const sampleLayer = {
 	type_slug: 'grid_cell',
-	name: 'Grid',
+	name: 'Population',
 	transport: 'geojson',
 	count: 1,
 	render_as: 'fill',
@@ -70,6 +70,13 @@ const sampleLayer = {
 	cluster: false,
 	default_visible: true,
 	scenario_aware: false,
+	choropleth_attribute: 'population_total',
+	choropleth_stats: {
+		attribute: 'population_total',
+		min: 1,
+		max: 12,
+		percentiles: [1, 4, 8, 12]
+	},
 	geojson_url: '/x',
 	tile_url_template: null
 };
@@ -128,10 +135,28 @@ test('fresh → no auto-apply; map shown; Rebuild map triggers cached apply', as
 	wireGet(manifest({ data_state: 'fresh', has_data: true, version: 'h1', layers: [sampleLayer] }));
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('layer-map')).toBeInTheDocument();
+	await expect.element(screen.getByTestId('explore-map-status')).toBeInTheDocument();
+	await expect.element(screen.getByTestId('explore-floating-legend')).toBeInTheDocument();
+	await expect.element(screen.getByText('Population')).toBeInTheDocument();
 	expect(post).not.toHaveBeenCalled();
 	await screen.getByRole('button', { name: /rebuild map/i }).click();
 	await expect.poll(() => post.mock.calls.length).toBe(1);
 	expect(post.mock.calls[0][1].params.query.refresh).toBe(false);
+});
+
+test('fresh → hidden population layer hides the floating legend but keeps status', async () => {
+	wireGet(
+		manifest({
+			data_state: 'fresh',
+			has_data: true,
+			version: 'h1',
+			layers: [{ ...sampleLayer, default_visible: false }]
+		})
+	);
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('layer-map')).toBeInTheDocument();
+	await expect.element(screen.getByTestId('explore-map-status')).toBeInTheDocument();
+	expect(document.querySelector('[data-testid="explore-floating-legend"]')).toBeNull();
 });
 
 test('fresh → refresh sources is an advanced confirmed apply', async () => {

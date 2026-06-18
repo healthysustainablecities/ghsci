@@ -23,6 +23,7 @@ from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci._hashing import tagged_digest
+from ghsci.api.analysis_state import AnalysisStateService
 from ghsci.api.dependencies import ProjectConfigRepoDep
 from ghsci.api.errors import (
     InFlightConfigConflictError,
@@ -134,7 +135,9 @@ def list_indicators(
     pid = ProjectId(project_id)
     repo.get_project(pid)  # → 404 not_found if absent
 
-    ingest = backend.run.latest_succeeded(pid, kind="apply")
+    analysis_service = AnalysisStateService(backend)
+    analysis_state = analysis_service.get_state(pid)
+    ingest = analysis_service.latest_current_ingestion(pid, fingerprint=None)
     network_mode = "walking"
     if ingest is not None:
         snapshot = repo.get_snapshot(ingest.config_snapshot_id)
@@ -152,7 +155,9 @@ def list_indicators(
     # API connection (MVCC), so we read its committed result-sets as it progresses;
     # only during an apply is status momentarily unknown (the catalog still lists).
     result_sets: dict[str, Any] = {}
-    if not project_db_locked(request, project_id):
+    if analysis_state.indicators.status == "current" and not project_db_locked(
+        request, project_id
+    ):
         project_backend = open_project_backend_or_404(request, project_id)
         project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
         # One query over the deduped serving view (was an N+1 per-slug loop) — cheap

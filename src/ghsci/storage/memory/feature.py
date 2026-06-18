@@ -51,6 +51,14 @@ class InMemoryFeatureRepository:
         """
         return {fid for fid in ids if fid in self._rows}
 
+    def current_ids(self, ids: Iterable[FeatureId]) -> set[FeatureId]:
+        """Return the subset of ``ids`` whose feature rows are current."""
+        return {
+            fid
+            for fid in ids
+            if (row := self._rows.get(fid)) is not None and row.is_current
+        }
+
     def bulk_insert_features(
         self, features: Iterable[FeatureWrite]
     ) -> list[FeatureRow]:

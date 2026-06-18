@@ -67,6 +67,7 @@ from ghsci.api.pagination import (
     InvalidCursorError,
     UnsupportedCursorVersionError,
 )
+from ghsci.api.routes.analysis import router as analysis_router
 from ghsci.api.routes.assets import router as assets_router
 from ghsci.api.routes.catalog import router as catalog_router
 from ghsci.api.routes.config import router as config_router
@@ -268,6 +269,7 @@ def create_app(
     app.include_router(indicators_router)
     app.include_router(indicator_results_router)
     app.include_router(assets_router)
+    app.include_router(analysis_router)
     app.include_router(layers_router)
     app.include_router(system_router)
     return app
