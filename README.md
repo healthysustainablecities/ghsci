@@ -8,7 +8,7 @@ The software supports comparisons within- and between-cities and across time, be
 
 This is the **2025+ v2 rebuild** of the GHSCI tool. The legacy v0 codebase has been deleted (find it in the git history of the [legacy repo](https://github.com/healthysustainablecities/global-indicators), or via `git log --before=2026-01-01`).
 
-The v2 implementation is a **working full-stack application**: a FastAPI service with a durable orchestrator (SSE progress streams, lineage emission, cancellation/resume), a complete indicator catalog, and a SvelteKit frontend. The population, OpenStreetMap network, grid, and accessibility pipelines run end-to-end — from a place-name search to ingested map layers and computed indicators.
+The v2 implementation is a **working full-stack application**: a FastAPI service with a durable orchestrator (SSE progress streams, lineage emission, cancellation/resume), a complete indicator catalog, and a SvelteKit frontend. The population, OpenStreetMap network, grid, GTFS transit, and accessibility pipelines run end-to-end — from a place-name search to ingested map layers and computed indicators.
 
 ## Architecture (read first)
 
@@ -64,7 +64,7 @@ For heavier geocoding set your own Nominatim `User-Agent` with a real contact �
 ## Common commands
 
 ```bash
-make help             # list every target
+make help             # list test & quality targets
 make dev              # API + Vite dev server (fast inner loop)
 make run              # built single-origin run (cd svelte && npm run build first)
 make stop             # stop the dev/run stack + orphaned apply workers
