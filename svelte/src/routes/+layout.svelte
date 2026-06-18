@@ -60,9 +60,9 @@
 		 wrapper is `flex-1 min-h-0 overflow-auto` so full-viewport map pages (root
 		 `h-full`) fill exactly with no page scroll, while tall pages scroll inside
 		 it — the bar stays pinned either way (the `min-h-0` is load-bearing). -->
-	<div class="flex h-screen flex-col">
+	<div class="bg-background fixed inset-0 flex flex-col overflow-hidden">
 		<AppTopBar />
-		<div class="min-h-0 flex-1 overflow-auto">
+		<div class="min-h-0 flex-1 overflow-auto overscroll-contain">
 			{@render children()}
 		</div>
 	</div>

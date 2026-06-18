@@ -187,6 +187,10 @@ export interface GtfsSource {
 	params: {
 		source_path?: string;
 		representative_date?: string;
+		time_window?: string;
+		route_types?: number[] | null;
+		agency_ids?: string[] | null;
+		interpolate_stop_times?: boolean;
 		// Service-fetch (Mode B): a feed selected from an aggregator; downloaded at
 		// apply. `provider` is a string here to avoid a store↔api import cycle
 		// (the typed `GtfsProvider` lives in `$lib/api/gtfs`).
@@ -221,19 +225,15 @@ function slugify(name: string): string {
 export const LAS_PALMAS_CODENAME = 'las-palmas-example';
 
 /** Universal source defaults shared by every seed config: a bundled population
- *  preset + a download-mode OSM source. OSM is mandatory (44 of 45 indicators
+ *  auto-fetch preset + a download-mode OSM source. OSM is mandatory (44 of 45 indicators
  *  need it); `aoi_bbox` is NOT set here — OsmLoader derives it from the region
  *  at apply. */
 function defaultDraftSources(): ProjectDraftConfig['sources'] {
 	return {
 		population: {
 			loader: 'raster_grid_loader',
-			preset: 'ghs_pop_2023a',
-			// No params until a raster is uploaded: `source_path` (+ UI-only
-			// original_filename/size_bytes) lands via the Population upload field;
-			// grid/attribute params are resolver-owned. `year` was a leftover from
-			// the removed GhsPopLoader and is not a RasterGridLoaderParams field.
-			params: {}
+			preset: 'ghsl_ghs_pop_r2023a',
+			params: { fetch: { provider: 'ghsl' } }
 		},
 		osm: {
 			loader: 'osm_loader',

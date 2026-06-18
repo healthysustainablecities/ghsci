@@ -163,7 +163,7 @@
 	{/if}
 {/snippet}
 
-<div class="mx-auto flex max-w-5xl flex-col gap-6 px-6 py-8">
+<div class="mx-auto flex max-w-6xl flex-col gap-6 px-6 pt-8 pb-20">
 	{#if runError}
 		<div
 			class="border-destructive/40 bg-destructive/10 text-destructive rounded-lg border px-4 py-3 text-sm"

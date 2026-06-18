@@ -124,13 +124,30 @@ test('stale → auto-rebuilds once', async () => {
 	await expect.poll(() => post.mock.calls.length).toBe(1);
 });
 
-test('fresh → no auto-apply; map shown; Rebuild triggers apply', async () => {
+test('fresh → no auto-apply; map shown; Rebuild map triggers cached apply', async () => {
 	wireGet(manifest({ data_state: 'fresh', has_data: true, version: 'h1', layers: [sampleLayer] }));
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('layer-map')).toBeInTheDocument();
 	expect(post).not.toHaveBeenCalled();
-	await screen.getByRole('button', { name: /rebuild/i }).click();
+	await screen.getByRole('button', { name: /rebuild map/i }).click();
 	await expect.poll(() => post.mock.calls.length).toBe(1);
+	expect(post.mock.calls[0][1].params.query.refresh).toBe(false);
+});
+
+test('fresh → refresh sources is an advanced confirmed apply', async () => {
+	wireGet(manifest({ data_state: 'fresh', has_data: true, version: 'h1', layers: [sampleLayer] }));
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('layer-map')).toBeInTheDocument();
+
+	await screen.getByRole('button', { name: /more build actions/i }).click();
+	await expect.element(screen.getByRole('menuitem', { name: /refresh sources and rebuild/i })).toBeInTheDocument();
+	await screen.getByRole('menuitem', { name: /refresh sources and rebuild/i }).click();
+	expect(post).not.toHaveBeenCalled();
+
+	await expect.element(screen.getByText(/this rebuild may take longer/i)).toBeInTheDocument();
+	await screen.getByRole('button', { name: /refresh and rebuild/i }).click();
+	await expect.poll(() => post.mock.calls.length).toBe(1);
+	expect(post.mock.calls[0][1].params.query.refresh).toBe(true);
 });
 
 test('failed → no auto-apply; Retry triggers apply', async () => {

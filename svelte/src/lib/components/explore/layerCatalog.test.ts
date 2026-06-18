@@ -43,7 +43,7 @@ describe('LAYER_CATALOG', () => {
 		);
 	});
 
-	it('fill and circle layers have a default opacity; line layers do not', () => {
+	it('fill and circle layers have a default opacity; line layers fall back to fully opaque', () => {
 		for (const e of LAYER_CATALOG) {
 			if (e.renderAs === 'line') expect(e.opacity).toBeUndefined();
 			else expect(typeof e.opacity).toBe('number');
