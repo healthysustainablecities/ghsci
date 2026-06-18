@@ -166,6 +166,8 @@
 		const id = projectStore.id;
 		if (id === lastProjectId) return;
 		lastProjectId = id;
+		layers = [];
+		seededKey = null;
 		runId = null;
 		posting = false;
 		applyError = null;
@@ -383,13 +385,17 @@
 		<!-- Indicator computation does NOT touch the map (it reads the same ingested
 			 layers), so Explore just shows the map during a compute. The top-bar badge
 			 is the sole indicator that indicators are running in the background. -->
-		<LayerMap
-			projectId={projectStore.id}
-			{layers}
-			bbox={region.data ?? null}
-			version={m?.version ?? null}
-		/>
-		<LayerPanel {layers} />
+		{#key `${projectStore.id}:${m?.version ?? 'unversioned'}`}
+			<LayerMap
+				projectId={projectStore.id}
+				{layers}
+				bbox={region.data ?? null}
+				version={m?.version ?? null}
+			/>
+		{/key}
+		{#if layers.length > 0}
+			<LayerPanel {layers} />
+		{/if}
 	{:else}
 		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
 			<p class="text-muted-foreground max-w-md text-sm">
