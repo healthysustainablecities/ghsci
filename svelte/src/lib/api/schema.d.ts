@@ -1549,10 +1549,10 @@ export interface components {
             compute_running: boolean;
             /**
              * Data State
-             * @default fresh
+             * @default current
              * @enum {string}
              */
-            data_state: "building" | "empty" | "incomplete" | "stale" | "fresh" | "failed";
+            data_state: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
             last_run?: components["schemas"]["LastRun"] | null;
         };
         /** PageEnvelope[RunResponse] */

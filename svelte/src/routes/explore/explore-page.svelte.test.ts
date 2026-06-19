@@ -51,7 +51,7 @@ function manifest(partial: Partial<Manifest>): Manifest {
 		has_data: false,
 		pipeline_running: false,
 		compute_running: false,
-		data_state: 'fresh',
+		data_state: 'current',
 		last_run: null,
 		layers: [],
 		...partial
@@ -116,7 +116,7 @@ beforeEach(() => {
 });
 
 test('empty → auto-applies exactly once on open', async () => {
-	wireGet(manifest({ data_state: 'empty' }));
+	wireGet(manifest({ data_state: 'missing' }));
 	render(Harness, { client: new QueryClient() });
 	await expect.poll(() => post.mock.calls.length).toBe(1);
 	// Settle: the once-guard + the succeeded run must not produce a second apply.
@@ -132,7 +132,9 @@ test('stale → auto-rebuilds once', async () => {
 });
 
 test('fresh → no auto-apply; map shown; Rebuild map triggers cached apply', async () => {
-	wireGet(manifest({ data_state: 'fresh', has_data: true, version: 'h1', layers: [sampleLayer] }));
+	wireGet(
+		manifest({ data_state: 'current', has_data: true, version: 'h1', layers: [sampleLayer] })
+	);
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('layer-map')).toBeInTheDocument();
 	await expect.element(screen.getByTestId('explore-map-status')).toBeInTheDocument();
@@ -147,7 +149,7 @@ test('fresh → no auto-apply; map shown; Rebuild map triggers cached apply', as
 test('fresh → hidden population layer hides the floating legend but keeps status', async () => {
 	wireGet(
 		manifest({
-			data_state: 'fresh',
+			data_state: 'current',
 			has_data: true,
 			version: 'h1',
 			layers: [{ ...sampleLayer, default_visible: false }]
@@ -160,7 +162,9 @@ test('fresh → hidden population layer hides the floating legend but keeps stat
 });
 
 test('fresh → refresh sources is an advanced confirmed apply', async () => {
-	wireGet(manifest({ data_state: 'fresh', has_data: true, version: 'h1', layers: [sampleLayer] }));
+	wireGet(
+		manifest({ data_state: 'current', has_data: true, version: 'h1', layers: [sampleLayer] })
+	);
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('layer-map')).toBeInTheDocument();
 
@@ -239,7 +243,7 @@ test('building → renders the per-step checklist with labels + descriptions', a
 		if (path.endsWith('/layers'))
 			return Promise.resolve({
 				data: manifest({
-					data_state: 'building',
+					data_state: 'running',
 					pipeline_running: true,
 					last_run: { run_id: 'r1', status: 'running', error: null }
 				}),
@@ -289,7 +293,7 @@ test('compute_running → Explore just shows the map (no overlay, no build steps
 	// which is suppressed on this route anyway).
 	wireGet(
 		manifest({
-			data_state: 'fresh',
+			data_state: 'current',
 			has_data: true,
 			version: 'h1',
 			layers: [sampleLayer],
@@ -316,7 +320,7 @@ test('warm project switch clears old layer state and renders the new project map
 			return Promise.resolve({
 				data: manifest({
 					project_id: id,
-					data_state: 'fresh',
+					data_state: 'current',
 					has_data: true,
 					version: id === 'p2' ? 'h2' : 'h1',
 					layers: [id === 'p2' ? p2Layer : p1Layer]

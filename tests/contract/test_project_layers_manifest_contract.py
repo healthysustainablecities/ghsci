@@ -59,7 +59,7 @@ def _manifest(version: str) -> dict[str, Any]:
         ],
         "pipeline_running": False,
         "compute_running": False,
-        "data_state": "fresh",
+        "data_state": "current",
         "last_run": None,
     }
 

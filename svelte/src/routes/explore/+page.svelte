@@ -85,7 +85,7 @@
 	// While building, follow the in-flight run — ours if we started it, else the
 	// one the manifest reports (a build kicked off elsewhere).
 	const activeRunId = $derived(
-		runId ?? (dataState === 'building' ? (m?.last_run?.run_id ?? null) : null)
+		runId ?? (dataState === 'running' ? (m?.last_run?.run_id ?? null) : null)
 	);
 	const progress = runProgressQuery(() => activeRunId);
 	const progressStatus = $derived(progress.data?.status ?? null);
@@ -138,7 +138,7 @@
 			!applyError &&
 			(posting ||
 				(!!runId && !progressTerminal) ||
-				['building', 'empty', 'stale'].includes(dataState ?? ''))
+				['running', 'missing', 'stale'].includes(dataState ?? ''))
 	);
 
 	// A non-ingest run (indicators/report) holds the project DB. It doesn't touch the
@@ -200,7 +200,7 @@
 	$effect(() => {
 		if (!browser || !m || manifest.isError) return;
 		if (
-			(dataState === 'empty' || dataState === 'stale') &&
+			(dataState === 'missing' || dataState === 'stale') &&
 			!autoFired &&
 			!posting &&
 			runId === null
