@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import shutil
 import threading
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
@@ -180,6 +181,15 @@ class DuckdbProjectBackend:
             "relationships": relationships,
         }
 
+    def unit_of_work(self) -> AbstractContextManager[None]:
+        """Application-level Unit of Work over this project DB (delegates to the
+        duckdb ``atomic()`` primitive). Reentrant: nests cleanly under the
+        per-repository ``atomic()`` guards, so a multi-write caller commits
+        all-or-nothing."""
+        from ghsci.storage.duckdb.transactions import atomic
+
+        return atomic(self._con)
+
 
 class DuckdbBackend:
     """Global-tier DuckDB handle.
@@ -266,6 +276,13 @@ class DuckdbBackend:
             return False
         backend._con.close()  # noqa: SLF001 — internal cleanup
         return True
+
+    def unit_of_work(self) -> AbstractContextManager[None]:
+        """Application-level Unit of Work over the global DB (delegates to the
+        duckdb ``atomic()`` primitive)."""
+        from ghsci.storage.duckdb.transactions import atomic
+
+        return atomic(self._global_con)
 
     def _open_project_backend_locked(
         self, project_id: ProjectId

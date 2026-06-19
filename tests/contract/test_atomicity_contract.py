@@ -90,6 +90,55 @@ def project_backend(
             backend.close()
 
 
+@pytest.mark.contract
+def test_unit_of_work_commits_multiple_writes(
+    project_backend: tuple[Any, str],
+) -> None:
+    """A multi-write sequence inside ``unit_of_work()`` commits as one unit —
+    after the block every write is visible (both backends). This is the
+    backend-agnostic transactional seam the resolver's provisioning uses."""
+    backend, _kind = project_backend
+    with backend.unit_of_work():
+        backend.feature_type.upsert_feature_type(
+            type_slug="uow_a", name="A", geometry_family="point"
+        )
+        backend.feature_type.upsert_feature_type(
+            type_slug="uow_b", name="B", geometry_family="point"
+        )
+    slugs = {ft.type_slug for ft in backend.feature_type.list()}
+    assert {"uow_a", "uow_b"} <= slugs
+
+
+@pytest.mark.contract
+def test_unit_of_work_rolls_back_on_error(
+    project_backend: tuple[Any, str],
+) -> None:
+    """An exception inside ``unit_of_work()`` rolls back every write in the block
+    (DuckDB) — the reentrant ``atomic()`` defers the commit to the outermost
+    boundary. The in-memory backend mutates dicts (statement-atomic, no rollback)
+    — documented asymmetry — so it skips, mirroring the other atomicity
+    contracts."""
+    backend, kind = project_backend
+    if kind == "memory":
+        pytest.skip(
+            "rollback semantics are duckdb-specific; the in-memory backend "
+            "mutates dicts directly (see src/ghsci/storage/memory/__init__.py)"
+        )
+
+    class _Boom(RuntimeError):
+        pass
+
+    with pytest.raises(_Boom):  # noqa: PT012 — assert rollback after the block
+        with backend.unit_of_work():
+            backend.feature_type.upsert_feature_type(
+                type_slug="uow_rollback", name="R", geometry_family="point"
+            )
+            raise _Boom
+
+    with pytest.raises(NotFoundError):
+        backend.feature_type.get_by_slug("uow_rollback")
+
+
 def _seed_ftype_src(
     backend: Any,
 ) -> tuple[FeatureTypeId, DataSourceId, IngestionRunId]:

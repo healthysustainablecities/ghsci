@@ -18,6 +18,7 @@ per-port contracts (Interface Segregation).
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from typing import Any, Protocol
 
 from ghsci.storage.ids import ProjectId
@@ -85,6 +86,17 @@ class ProjectBackend(Protocol):
         relationships); returns the persisted rows keyed by kind."""
         ...
 
+    def unit_of_work(self) -> AbstractContextManager[None]:
+        """Open an application-level **Unit of Work** over this project DB: every
+        write inside the ``with`` block commits together, or rolls back on
+        exception (DuckDB). The backend-agnostic transactional seam — multi-write
+        application operations (e.g. the resolver's project provisioning) use this
+        instead of the duckdb-internal ``atomic()`` primitive it delegates to
+        (which domain code may not import, per 03_STORAGE_ABSTRACTION.md). The
+        in-memory backend groups writes without rollback (statement-atomic dicts);
+        the asymmetry is documented in ``storage/memory/__init__.py``."""
+        ...
+
 
 class RunTaskBackend(Protocol):
     """The narrow global-backend surface the Orchestrator needs: the run + task
@@ -150,3 +162,9 @@ class GlobalBackend(Protocol):
     def delete_all_projects(self) -> None: ...
     def delete_indicator_results(self, project_id: ProjectId) -> int: ...
     def delete_all_indicator_results(self) -> int: ...
+
+    def unit_of_work(self) -> AbstractContextManager[None]:
+        """Open an application-level **Unit of Work** over the global DB: writes
+        inside the ``with`` block commit together, or roll back on exception
+        (DuckDB). See ``ProjectBackend.unit_of_work``."""
+        ...

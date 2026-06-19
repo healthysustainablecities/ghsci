@@ -50,6 +50,12 @@ def test_open_project_backend_exposes_per_project_ports() -> None:
         name
         for name in dir(backend)
         if not name.startswith("_")
-        and name not in {"port_names", "project_id", "apply_curated_write_batch"}
+        and name
+        not in {
+            "port_names",
+            "project_id",
+            "apply_curated_write_batch",
+            "unit_of_work",
+        }
     }
     assert actual == expected
