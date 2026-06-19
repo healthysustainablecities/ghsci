@@ -31,45 +31,45 @@ def test_population_fetch_vectorizes_population(tmp_path: Path, preset: str) -> 
     from ghsci.orchestration import resolve_apply_args
     from ghsci.settings import RegionFromBounds, SourceSelection
     from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
-    from ghsci.storage.memory import MemoryBackend
     from ghsci.testing import make_osm_source, make_project_config
+    from tests._support.duckdb_backend import duckdb_backend
 
     pid = ProjectId(uuid4())
-    backend = MemoryBackend()
-    pb = backend.open_project_backend(pid)
-    pb.indicator_catalog.sync(indicator_registry.to_manifest())
+    with duckdb_backend(tmp_path) as backend:
+        pb = backend.open_project_backend(pid)
+        pb.indicator_catalog.sync(indicator_registry.to_manifest())
 
-    # Auto-fetch via preset, no uploaded raster (Mode B). Las Palmas AOI.
-    pop = SourceSelection(loader="raster_grid_loader", preset=preset, params={})
-    cfg = make_project_config(
-        name="wp",
-        codename="wp",
-        region=RegionFromBounds(bbox=(-15.47, 28.06, -15.37, 28.18)),
-        population=pop,
-        osm=make_osm_source(),
-    )
-    args = resolve_apply_args(cfg, pb, population_cache_dir=tmp_path / "popcache")
+        # Auto-fetch via preset, no uploaded raster (Mode B). Las Palmas AOI.
+        pop = SourceSelection(loader="raster_grid_loader", preset=preset, params={})
+        cfg = make_project_config(
+            name="wp",
+            codename="wp",
+            region=RegionFromBounds(bbox=(-15.47, 28.06, -15.37, 28.18)),
+            population=pop,
+            osm=make_osm_source(),
+        )
+        args = resolve_apply_args(cfg, pb, population_cache_dir=tmp_path / "popcache")
 
-    runner = LoaderRunner(
-        project_backend=pb,
-        project_id=pid,
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        orchestrator_run_id=RunId(uuid4()),
-        scratch_dir=tmp_path / "scratch",
-        registry=loader_registry,
-    )
-    # Run only the self-contained population prefix (the OSM chain needs a PBF).
-    runner.run(
-        [RegionLoader, RasterGridLoader],
-        sources=args.sources,
-        params_by_role=args.params_by_role,
-    )
+        runner = LoaderRunner(
+            project_backend=pb,
+            project_id=pid,
+            config_snapshot_id=ConfigSnapshotId(uuid4()),
+            orchestrator_run_id=RunId(uuid4()),
+            scratch_dir=tmp_path / "scratch",
+            registry=loader_registry,
+        )
+        # Run only the self-contained population prefix (the OSM chain needs a PBF).
+        runner.run(
+            [RegionLoader, RasterGridLoader],
+            sources=args.sources,
+            params_by_role=args.params_by_role,
+        )
 
-    regions = pb.feature.list_current_features(feature_type_slug="region")
-    cells = pb.feature.list_current_features(feature_type_slug="grid_cell")
-    obs = pb.observation.list_current_observations(
-        attribute_key="population_total", feature_type_slug="grid_cell"
-    )
-    assert len(regions) == 1
-    assert len(cells) > 0, "WorldPop fetch produced no grid_cell features"
-    assert len(obs) > 0, "no population_total observations from the fetched raster"
+        regions = pb.feature.list_current_features(feature_type_slug="region")
+        cells = pb.feature.list_current_features(feature_type_slug="grid_cell")
+        obs = pb.observation.list_current_observations(
+            attribute_key="population_total", feature_type_slug="grid_cell"
+        )
+        assert len(regions) == 1
+        assert len(cells) > 0, "WorldPop fetch produced no grid_cell features"
+        assert len(obs) > 0, "no population_total observations from the fetched raster"
