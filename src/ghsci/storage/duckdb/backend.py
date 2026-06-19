@@ -93,6 +93,7 @@ class DuckdbProjectBackend:
     ) -> None:
         self.project_id: ProjectId = project_id
         self._con: duckdb.DuckDBPyConnection = connection
+        from ghsci.storage.catalog_registry import InMemoryDatasetPresetRepository
         from ghsci.storage.duckdb.feature import DuckdbFeatureRepository
         from ghsci.storage.duckdb.feature_relationship import (
             DuckdbFeatureRelationshipRepository,
@@ -117,9 +118,6 @@ class DuckdbProjectBackend:
         from ghsci.storage.duckdb.scenario import DuckdbScenarioRepository
         from ghsci.storage.duckdb.serving import DuckdbServingRepository
         from ghsci.storage.duckdb.source_catalog import DuckdbSourceCatalogRepository
-        from ghsci.storage.memory.dataset_preset import (
-            InMemoryDatasetPresetRepository,
-        )
 
         # dataset_preset reads from the in-process registry on both
         # backends in v1 (Layer A reference; the catalog.dataset_preset

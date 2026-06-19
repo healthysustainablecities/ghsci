@@ -21,9 +21,9 @@ from __future__ import annotations
 from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 
+from ghsci.storage.catalog_registry import InMemoryDatasetPresetRepository
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import ProjectInUseError
-from ghsci.storage.memory.dataset_preset import InMemoryDatasetPresetRepository
 from ghsci.storage.memory.feature import InMemoryFeatureRepository
 from ghsci.storage.memory.feature_relationship import (
     InMemoryFeatureRelationshipRepository,
