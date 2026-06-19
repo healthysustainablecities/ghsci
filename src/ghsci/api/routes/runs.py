@@ -33,12 +33,9 @@ from ghsci.orchestration.events import (
 )
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, RunId, TaskId
-from ghsci.storage.interfaces.run import RunStatus
+from ghsci.storage.interfaces.run import TERMINAL_RUN_STATUSES, RunStatus
 from ghsci.storage.interfaces.task import TaskStatus
 
-_TERMINAL_RUN_STATUSES = frozenset(
-    {"succeeded", "partial_success", "failed", "cancelled"}
-)
 _HEARTBEAT_S = 15.0
 """How often to emit a ``: heartbeat\\n\\n`` SSE comment when no
 event has fired. Browsers + reverse proxies typically time out
@@ -264,7 +261,7 @@ async def stream_events(run_id: UUID, request: Request) -> EventSourceResponse:
                 yield _event(
                     "task_status", make_task_status_event(t).model_dump(mode="json")
                 )
-            if run.status in _TERMINAL_RUN_STATUSES:
+            if run.status in TERMINAL_RUN_STATUSES:
                 return
 
             while True:
@@ -276,7 +273,7 @@ async def stream_events(run_id: UUID, request: Request) -> EventSourceResponse:
                 yield _event(event_name, payload)
                 if (
                     event_name == "run_status"
-                    and payload.get("status") in _TERMINAL_RUN_STATUSES
+                    and payload.get("status") in TERMINAL_RUN_STATUSES
                 ):
                     return
         finally:
@@ -322,7 +319,7 @@ def cancel_run(run_id: UUID, request: Request) -> CancelResponse:
     bus = _event_bus(request)
     rid = RunId(run_id)
     run = backend.run.get(rid)  # 404 mapping for unknown run
-    if run.status in _TERMINAL_RUN_STATUSES:
+    if run.status in TERMINAL_RUN_STATUSES:
         return CancelResponse(run_id=run_id, status="already_terminal")
     # Subprocess apply: SIGTERM the worker, whose handler flips the cancel flag
     # its orchestrator polls between tasks. In-process apply: set the bus flag

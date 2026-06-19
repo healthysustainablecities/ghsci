@@ -35,7 +35,6 @@ from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 # Prefer: wait, dispatch) lives in api.run_launcher so the two run-launching
 # routes can never drift and neither imports the other.
 from ghsci.api.run_launcher import (
-    TERMINAL_STATUSES,
     dispatch_and_wait,
     launch_run,
     parse_wait_seconds,
@@ -49,6 +48,7 @@ from ghsci.orchestration.resolver import resolve_indicator_run_args
 from ghsci.orchestration.worker_ipc import WorkerJob
 from ghsci.settings import ProjectConfig
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.run import TERMINAL_RUN_STATUSES
 
 router = APIRouter(prefix="/api/v1/projects", tags=["indicators"])
 
@@ -351,7 +351,7 @@ async def run_indicators(
         run_status=final_status,
         indicator_count=len(ind_args.indicator_slugs),
     )
-    if wait_s > 0 and final_status in TERMINAL_STATUSES:
+    if wait_s > 0 and final_status in TERMINAL_RUN_STATUSES:
         response.headers["Preference-Applied"] = f"wait={int(wait_s)}"
     return response
 

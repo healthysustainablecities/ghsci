@@ -50,7 +50,6 @@ from ghsci.api.pagination import (
     encode_cursor,
 )
 from ghsci.api.run_launcher import (
-    TERMINAL_STATUSES,
     dispatch_and_wait,
     launch_run,
     parse_wait_seconds,
@@ -73,6 +72,7 @@ from ghsci.storage.interfaces.project_config import (
     ProjectRecord,
     UnknownSnapshotError,
 )
+from ghsci.storage.interfaces.run import TERMINAL_RUN_STATUSES
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
 
@@ -505,7 +505,7 @@ async def apply(
     # Only claim the preference was honored when the run actually reached a
     # terminal status within the window — a timed-out wait can leave the
     # status "pending" (worker path) as well as "running" (RFC 7240).
-    if wait_s > 0 and final_status in TERMINAL_STATUSES:
+    if wait_s > 0 and final_status in TERMINAL_RUN_STATUSES:
         headers["Preference-Applied"] = f"wait={int(wait_s)}"
 
     response = Response(

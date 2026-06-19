@@ -25,8 +25,6 @@ from ghsci.storage.interfaces.backend import GlobalBackend
 
 _log = logging.getLogger("ghsci.api.run_launcher")
 
-TERMINAL_STATUSES = frozenset({"succeeded", "partial_success", "failed", "cancelled"})
-
 
 @dataclass(frozen=True)
 class ApplyPaths:
@@ -251,7 +249,6 @@ def launch_run(
 
 
 __all__ = [
-    "TERMINAL_STATUSES",
     "ApplyPaths",
     "dispatch_and_wait",
     "fail_owned_run",
