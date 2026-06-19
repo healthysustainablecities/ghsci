@@ -209,10 +209,10 @@
 			{#if !selectedCountry}
 				<p class="text-muted-foreground text-xs">
 					{#if country}
-					Used to narrow the place search.
-				{:else}
-					Defaults to the project country when available.
-				{/if}
+						Used to narrow the place search.
+					{:else}
+						Defaults to the project country when available.
+					{/if}
 				</p>
 			{/if}
 		</div>

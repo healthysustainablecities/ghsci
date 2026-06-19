@@ -30,7 +30,9 @@
 			<div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
 				<p class="truncate text-sm font-semibold">{feed.metadata.title || `Feed ${index + 1}`}</p>
 				{#if feed.params.fetch}
-					<p class="text-muted-foreground truncate text-xs">Fetched · {feed.params.fetch.provider}</p>
+					<p class="text-muted-foreground truncate text-xs">
+						Fetched · {feed.params.fetch.provider}
+					</p>
 				{:else if feed.metadata.short_name}
 					<p class="text-muted-foreground truncate font-mono text-xs">{feed.metadata.short_name}</p>
 				{:else}
@@ -96,7 +98,8 @@
 				<Input
 					id={`gtfs-cite-${index}`}
 					value={feed.metadata.citations[0] ?? ''}
-					oninput={(e) => onmeta({ citations: e.currentTarget.value ? [e.currentTarget.value] : [] })}
+					oninput={(e) =>
+						onmeta({ citations: e.currentTarget.value ? [e.currentTarget.value] : [] })}
 					placeholder="Open-data portal or feed URL"
 				/>
 			</div>

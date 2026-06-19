@@ -11,6 +11,7 @@
 		type GtfsVerifiedDiscoveryResponse
 	} from '$lib/api/gtfs';
 	import { projectStore, type GtfsMetadata, type GtfsSource } from '$lib/stores/project.svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import GtfsDiscoveryPanel from './GtfsDiscoveryPanel.svelte';
 	import GtfsFeedList from './GtfsFeedList.svelte';
 	import GtfsServiceDateControl from './GtfsServiceDateControl.svelte';
@@ -29,8 +30,8 @@
 	let verifying = $state(false);
 	let verifyError = $state<string | null>(null);
 	let preflights = $state<Record<string, GtfsPreflightResponse>>({});
-	let pendingKeys = $state<Set<string>>(new Set());
-	let pendingCandidateIds = $state<Set<string>>(new Set());
+	const pendingKeys = new SvelteSet<string>();
+	const pendingCandidateIds = new SvelteSet<string>();
 	let requestSequences = $state<Record<string, number>>({});
 	let lastSearchKey = $state<string | null>(null);
 
@@ -88,17 +89,13 @@
 	}
 
 	function setPending(key: string, pending: boolean): void {
-		const next = new Set(pendingKeys);
-		if (pending) next.add(key);
-		else next.delete(key);
-		pendingKeys = next;
+		if (pending) pendingKeys.add(key);
+		else pendingKeys.delete(key);
 	}
 
 	function setCandidatePending(id: string, pending: boolean): void {
-		const next = new Set(pendingCandidateIds);
-		if (pending) next.add(id);
-		else next.delete(id);
-		pendingCandidateIds = next;
+		if (pending) pendingCandidateIds.add(id);
+		else pendingCandidateIds.delete(id);
 	}
 
 	function requireServiceDate(): boolean {
@@ -324,7 +321,7 @@
 		<GtfsUploadPanel
 			accept={gtfsProfile?.accept ?? '.zip'}
 			maxSizeBytes={gtfsProfile?.max_size_bytes}
-			hasServiceDate={hasServiceDate}
+			{hasServiceDate}
 			{uploading}
 			error={uploadError}
 			onselect={onAddFile}
@@ -345,7 +342,7 @@
 			queryPending={verifying}
 			queryError={verifyError}
 			hasSearched={!!verifiedDiscovery}
-			addError={addError}
+			{addError}
 			onproviderchange={(next) => (provider = next)}
 			onsearch={runVerifiedDiscovery}
 			onadd={onAddCandidate}

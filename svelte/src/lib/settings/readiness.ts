@@ -137,7 +137,9 @@ function regionComplete(region: ProjectDraftConfig['region']): boolean {
 	}
 }
 
-function sourceComplete(source: { loader?: string; preset?: string | null; params?: unknown } | null | undefined) {
+function sourceComplete(
+	source: { loader?: string; preset?: string | null; params?: unknown } | null | undefined
+) {
 	if (!source || !hasText(source.loader)) return false;
 	if (hasText(source.preset)) return true;
 	const params = source.params;
@@ -159,10 +161,10 @@ function gtfsStatus(config: ProjectDraftConfig): Pick<ReadinessSection, 'status'
 	return { status: 'complete', message: 'Configured.' };
 }
 
-function guidanceFor(slug: string, status: ReadinessStatus): Pick<
-	ReadinessSection,
-	'guidanceTitle' | 'guidanceMessage' | 'severity' | 'marker'
-> {
+function guidanceFor(
+	slug: string,
+	status: ReadinessStatus
+): Pick<ReadinessSection, 'guidanceTitle' | 'guidanceMessage' | 'severity' | 'marker'> {
 	if (status === 'complete' || status === 'optional') {
 		return { guidanceTitle: '', guidanceMessage: '', severity: 'none', marker: '' };
 	}
@@ -173,7 +175,8 @@ function guidanceFor(slug: string, status: ReadinessStatus): Pick<
 		return {
 			...base,
 			guidanceTitle: 'Project details required',
-			guidanceMessage: 'Set the project name, country code, and target year before building the map.'
+			guidanceMessage:
+				'Set the project name, country code, and target year before building the map.'
 		};
 	}
 	if (slug === 'region') {
@@ -187,7 +190,8 @@ function guidanceFor(slug: string, status: ReadinessStatus): Pick<
 		return {
 			...base,
 			guidanceTitle: 'Population source required',
-			guidanceMessage: 'Choose a population source so density and access indicators can be computed.'
+			guidanceMessage:
+				'Choose a population source so density and access indicators can be computed.'
 		};
 	}
 	if (slug === 'osm') {
@@ -218,7 +222,9 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 	const osmComplete = sourceComplete(config.sources.osm);
 	const gtfs = gtfsStatus(config);
 
-	const baseSections: Array<Omit<ReadinessSection, 'guidanceTitle' | 'guidanceMessage' | 'severity' | 'marker'>> = [
+	const baseSections: Array<
+		Omit<ReadinessSection, 'guidanceTitle' | 'guidanceMessage' | 'severity' | 'marker'>
+	> = [
 		{
 			slug: 'general',
 			label: 'General',
@@ -233,7 +239,9 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 			href: '/settings/region',
 			status: regionComplete(config.region) ? 'complete' : 'missing',
 			required: true,
-			message: regionComplete(config.region) ? 'Study area is ready.' : 'Define and update the study area.'
+			message: regionComplete(config.region)
+				? 'Study area is ready.'
+				: 'Define and update the study area.'
 		},
 		{
 			slug: 'population',

@@ -67,7 +67,8 @@
 		</p>
 	{:else if !hasBbox && regionPending}
 		<p class="text-muted-foreground flex items-center gap-2 text-sm">
-			<span class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
+			<span
+				class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
 			></span>
 			Resolving your region...
 		</p>
@@ -167,7 +168,7 @@
 				{rejectedCount} rejected candidate{rejectedCount === 1 ? '' : 's'}
 			</summary>
 			<dl class="mt-2 grid gap-1 text-muted-foreground sm:grid-cols-2">
-				{#each Object.entries(rejectionReasons) as [reason, count]}
+				{#each Object.entries(rejectionReasons) as [reason, count] (reason)}
 					<div class="flex justify-between gap-3">
 						<dt class="break-words">{reason}</dt>
 						<dd class="font-medium text-foreground">{count}</dd>

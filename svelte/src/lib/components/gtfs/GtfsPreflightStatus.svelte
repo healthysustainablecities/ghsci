@@ -12,14 +12,13 @@
 
 {#if pending}
 	<p class="text-muted-foreground flex items-center gap-2 text-xs">
-		<span class="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent"></span>
+		<span class="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent"
+		></span>
 		Checking GTFS...
 	</p>
 {:else if result}
 	<div class="space-y-2 text-xs">
-		<p
-			class="flex flex-wrap items-center gap-x-2 gap-y-1"
-		>
+		<p class="flex flex-wrap items-center gap-x-2 gap-y-1">
 			<span
 				class={result.status === 'error'
 					? 'text-destructive font-medium'
@@ -27,11 +26,7 @@
 						? 'text-amber-600 font-medium dark:text-amber-400'
 						: 'text-emerald-600 font-medium dark:text-emerald-400'}
 			>
-				{result.status === 'ok'
-					? 'Ready'
-					: result.status === 'warning'
-						? 'Warnings'
-						: 'Blocked'}
+				{result.status === 'ok' ? 'Ready' : result.status === 'warning' ? 'Warnings' : 'Blocked'}
 			</span>
 			<span class="text-muted-foreground">
 				{result.summary.in_window_trip_count} trips · {result.summary.served_stop_count_in_aoi}
@@ -52,7 +47,7 @@
 					<div class="space-y-1">
 						<p class="font-medium text-destructive">Errors</p>
 						<ul class="list-disc space-y-1 pl-4 text-destructive">
-							{#each result.errors as error}
+							{#each result.errors as error, i (i)}
 								<li>{error}</li>
 							{/each}
 						</ul>
@@ -62,7 +57,7 @@
 					<div class="space-y-1">
 						<p class="font-medium">Warnings</p>
 						<ul class="text-muted-foreground list-disc space-y-1 pl-4">
-							{#each result.warnings as warning}
+							{#each result.warnings as warning, i (i)}
 								<li>{warning}</li>
 							{/each}
 						</ul>

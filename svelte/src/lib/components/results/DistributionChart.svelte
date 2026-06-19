@@ -162,9 +162,7 @@
 	let brushBehavior = $state<BrushBehavior<unknown> | null>(null);
 	let syncingBrush = false;
 
-	function rangeFromBrush(
-		selectionPx: D3BrushEvent<unknown>['selection']
-	): ValueRange {
+	function rangeFromBrush(selectionPx: D3BrushEvent<unknown>['selection']): ValueRange {
 		if (!selectionPx || !Array.isArray(selectionPx)) return null;
 		const [a, b] = selectionPx as [number, number];
 		if (Math.abs(b - a) < 4) return null;

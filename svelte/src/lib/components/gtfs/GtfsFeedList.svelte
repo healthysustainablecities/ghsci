@@ -35,8 +35,8 @@
 
 	{#if feeds.length === 0}
 		<p class="text-muted-foreground text-sm">
-			Public transport is optional. Add a GTFS feed (upload a .zip or find one for your region)
-			to add transit stops and enable the transit-access indicators.
+			Public transport is optional. Add a GTFS feed (upload a .zip or find one for your region) to
+			add transit stops and enable the transit-access indicators.
 		</p>
 	{/if}
 </div>
