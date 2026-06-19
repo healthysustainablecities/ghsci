@@ -1,7 +1,6 @@
 """``ProjectConfigRepository`` port.
 
-The first repository port to ship a real shape (others remain stubs
-in ``MemoryBackend`` until M5+ wires per-port memory implementations).
+Implemented by the DuckDB global-tier backend.
 Owns the global ``projects`` and ``project_config_snapshot`` tables —
 this is a *global*-tier port; the per-project tier returns separate
 backends via ``StorageManager.open_project_backend``.

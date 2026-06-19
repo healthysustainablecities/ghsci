@@ -1,17 +1,15 @@
 """Tier-3 contract for ``IndicatorResultRepository.aggregate_by_parent``.
 
-Parameterised over MemoryBackend + DuckdbBackend so the SQL-pushdown
-in DuckDB and the in-Python equivalent in Memory produce identical
-results. The method is the Slice-2 SQL-pushdown that replaces the
+Runs against the DuckDB backend — the single v1 persistence
+implementation. The method is the Slice-2 SQL-pushdown that replaces the
 worker's row-materialisation grouping path for Family 4 / Family 2-gc
 indicators.
 
 Profile evidence (see ``reports/profiles/local_nh_population_density.md``):
 the materialisation path costs ~960ms on Las-Palmas-scale data —
 80%+ on UUID + Pydantic + JSON for every row, even though the
-kernel math is < 2%. This contract pins both the math correctness and
-the both-backends parity that lets us benchmark before/after via
-``make test-perf``.
+kernel math is < 2%. This contract pins the math correctness of the
+SQL-pushdown that lets us benchmark before/after via ``make test-perf``.
 """
 
 from __future__ import annotations

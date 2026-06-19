@@ -3,8 +3,8 @@
 Two entry points:
 
 - ``create_app(backend, *, cors=None)`` — explicit backend; used by
-  tests (which pass ``MemoryBackend()``) and by anywhere that needs
-  fine control over the storage handle.
+  tests that pass a backend without a deployment, and by anywhere that
+  needs fine control over the storage handle.
 - ``create_app_from_deployment(deployment=None)`` — production path.
   Constructs a ``StorageManager``, opens the global backend
   (``DuckdbBackend`` when ``DeploymentConfig.storage.backend ==
@@ -144,8 +144,9 @@ def create_app(
     app.state.event_bus = OrchestrationEventBus()
     # Live apply-worker subprocesses, owned by a WorkerSupervisor keyed by run_id
     # so cancel can signal the right process and lifespan shutdown can reap any
-    # survivors. Unused on the in-process path (MemoryBackend / apply_in_subprocess
-    # off). Replaces the bare ``app.state.workers`` dict + per-route drop closures.
+    # survivors. Unused on the in-process path (a test app with no bound
+    # deployment / apply_in_subprocess off). Replaces the bare
+    # ``app.state.workers`` dict + per-route drop closures.
     app.state.worker_supervisor = WorkerSupervisor()
     # Default emitter: in-memory (test-friendly, zero filesystem
     # I/O). create_app_from_deployment overwrites with a

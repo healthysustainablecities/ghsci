@@ -7,10 +7,10 @@ The fix composes DuckDB's two documented patterns: indicator/report computes run
 **in-process** (the API stays the single owner; MVCC serves reads concurrently),
 and only an **ingest subprocess** (apply) holds the file cross-process.
 
-The MemoryBackend e2e tests prove the guard *logic* (``project_db_locked`` →
+Sibling e2e tests prove the guard *logic* (``project_db_locked`` →
 200-vs-409). This exercises the same guards against a **real ``DuckdbBackend``**
 over HTTP — crucially the DuckDB-native geojson read path the map depends on
-(``ST_AsGeoJSON``; the memory double can't serve it) — proving the actual read
+(``ST_AsGeoJSON``) — proving the actual read
 endpoints serve 200 when no subprocess holds the file and 409 only when one does.
 
 The subprocess is modelled exactly as production tracks it: an in-flight apply

@@ -29,9 +29,9 @@ _log = logging.getLogger("ghsci.api.run_launcher")
 @dataclass(frozen=True)
 class ApplyPaths:
     """Every deployment-derived filesystem location the apply/indicator path
-    needs, resolved once per request. With no deployment bound (MemoryBackend /
-    tests that wire a backend directly via ``create_app(backend)``), the OS
-    tempdir stands in and uploads/staging are disabled.
+    needs, resolved once per request. With no deployment bound (a test app that
+    wires a backend directly via ``create_app(backend)`` without a deployment),
+    the OS tempdir stands in and uploads/staging are disabled.
 
     - ``scratch_root``: parent under which the orchestrator materializes a
       per-run scratch subdirectory inside ``prepare()``. No filesystem I/O here.
@@ -104,8 +104,9 @@ def should_use_worker(deployment: Any, *, run_kind: str = "apply") -> bool:
       map stays fully readable while indicators compute (they don't touch geometry).
       The compute (rustworkx/numpy) is far less crash-prone than ingest.
 
-    The in-process path is also the TEST/DEV seam — MemoryBackend apps have no
-    deployment, and loader-chain-stub tests set ``apply_in_subprocess=False``."""
+    The in-process path is also the TEST/DEV seam — a test app with no bound
+    deployment has no deployment, and loader-chain-stub tests set
+    ``apply_in_subprocess=False``."""
     if deployment is None or not deployment.executor.apply_in_subprocess:
         return False
     return run_kind in ("apply", "partial_apply")

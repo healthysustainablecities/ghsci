@@ -1,7 +1,7 @@
 """Tier 2 — apply-worker event replay mirrors in-process dispatch.
 
 Runs the **real** Orchestrator with the worker-side fakes (WorkerGlobalBackend +
-WorkerEventBus) over a MemoryBackend project + the stub loader chain, captures the
+WorkerEventBus) over a DuckDB project + the stub loader chain, captures the
 emitted ``worker_ipc`` events, and replays them through the API-side reader
 (``worker_runner.apply_event``) into a separate global backend. Asserts the replay
 backend ends in exactly the run/task state the orchestrator produced — proving the

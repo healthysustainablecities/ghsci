@@ -1,13 +1,12 @@
 """DuckDB-backed ``ProjectConfigRepository``.
 
-Mirrors ``ghsci.storage.memory.project_config.InMemoryProjectConfigRepository``
-behavior against a DuckDB connection. Used by the global-tier
-DuckdbBackend when ``DeploymentConfig.storage.backend == 'duckdb'``.
+The ``ProjectConfigRepository`` implementation against a DuckDB
+connection. Used by the global-tier DuckdbBackend when
+``DeploymentConfig.storage.backend == 'duckdb'``.
 
 Resolution behavior (freezing resolved sources at snapshot time) is
-delegated to the same ``ghsci.catalog.resolution.resolve_source_selection``
-helper used by the memory backend, so the two implementations
-agree on snapshot content byte-for-byte.
+delegated to the shared ``ghsci.catalog.resolution.resolve_source_selection``
+helper, so snapshot content is stable byte-for-byte across processes.
 """
 
 from __future__ import annotations

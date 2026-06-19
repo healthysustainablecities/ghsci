@@ -28,8 +28,8 @@ router = APIRouter(prefix="/api/v1/system", tags=["system"])
 
 
 def _deployment(request: Request) -> Any:
-    # MemoryBackend / test apps have no deployment — the service treats None as
-    # "no filesystem roots" (zero usage / no-op clears).
+    # A test app with no bound deployment has no deployment — the service treats
+    # None as "no filesystem roots" (zero usage / no-op clears).
     return getattr(request.app.state, "deployment", None)
 
 
