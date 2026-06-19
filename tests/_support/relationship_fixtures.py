@@ -61,13 +61,6 @@ _CITATION = {
 
 
 @contextmanager
-def open_memory_backend() -> Iterator[Any]:
-    from ghsci.storage.memory import MemoryBackend
-
-    yield MemoryBackend().open_project_backend(ProjectId(uuid4()))
-
-
-@contextmanager
 def open_duckdb_backend(tmp_path: Any) -> Iterator[Any]:
     from ghsci.settings import DeploymentConfig
     from ghsci.storage.duckdb import DuckdbBackend
