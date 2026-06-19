@@ -18,8 +18,13 @@
 
 <section class="space-y-3 border-t pt-5">
 	<div class="flex items-center justify-between">
-		<h2 class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">Project details</h2>
-		<a href={editHref} class="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-xs">
+		<h2 class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
+			Project details
+		</h2>
+		<a
+			href={editHref}
+			class="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-xs"
+		>
 			Edit
 			<ArrowRight class="size-3.5" />
 		</a>

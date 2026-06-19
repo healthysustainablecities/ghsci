@@ -10,7 +10,9 @@ test('warning messages use alert semantics', async () => {
 		description: 'Define and update the study area.'
 	});
 	await expect.element(screen.getByRole('alert')).toHaveTextContent('Study area required');
-	await expect.element(screen.getByRole('alert')).toHaveTextContent('Define and update the study area.');
+	await expect
+		.element(screen.getByRole('alert'))
+		.toHaveTextContent('Define and update the study area.');
 });
 
 test('info messages use polite status semantics', async () => {
@@ -28,8 +30,7 @@ test('renders optional actions', async () => {
 		actionHref: '/settings/osm',
 		actionLabel: 'Open OSM'
 	});
-	await expect.element(screen.getByRole('link', { name: 'Open OSM' })).toHaveAttribute(
-		'href',
-		'/settings/osm'
-	);
+	await expect
+		.element(screen.getByRole('link', { name: 'Open OSM' }))
+		.toHaveAttribute('href', '/settings/osm');
 });

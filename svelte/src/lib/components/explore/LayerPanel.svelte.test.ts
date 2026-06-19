@@ -39,7 +39,9 @@ beforeEach(() => {
 test('renders the grid_cell layer as Population without a row subtitle', async () => {
 	const screen = render(LayerPanel, { layers: [layer({ name: 'Grid cells' })] });
 
-	await expect.element(screen.getByRole('checkbox', { name: 'Show Population' })).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('checkbox', { name: 'Show Population' }))
+		.toBeInTheDocument();
 	await expect
 		.element(screen.getByRole('button', { name: 'Change Population palette' }))
 		.toBeInTheDocument();

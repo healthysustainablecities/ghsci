@@ -10,7 +10,9 @@
 	<MapBehaviorPreferences />
 	<ChoroplethPreferences />
 	<LayerStylePreferences />
-	<section class="bg-card text-card-foreground flex items-center justify-between gap-4 rounded-xl border p-6 shadow-sm">
+	<section
+		class="bg-card text-card-foreground flex items-center justify-between gap-4 rounded-xl border p-6 shadow-sm"
+	>
 		<div>
 			<div class="text-sm font-medium">Reset map preferences</div>
 			<p class="text-muted-foreground text-sm">

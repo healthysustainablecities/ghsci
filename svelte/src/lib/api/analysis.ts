@@ -43,7 +43,7 @@ export function analysisStateQuery(projectId: () => string) {
 		refetchInterval: activeRun.running ? 1500 : false,
 		queryFn: async () =>
 			unwrap(
-				await (api as any).GET('/api/v1/projects/{project_id}/analysis/state', {
+				await api.GET('/api/v1/projects/{project_id}/analysis/state', {
 					params: { path: { project_id: projectId() } }
 				})
 			) as AnalysisState
@@ -56,9 +56,9 @@ export function analysisStateQuery(projectId: () => string) {
  *  re-invokes after a successful completion until `state.overall_status` is
  *  `current`. */
 export async function reconcileAnalysis(projectId: string, config: unknown) {
-	return (api as any).POST('/api/v1/projects/{project_id}/analysis/run', {
+	return api.POST('/api/v1/projects/{project_id}/analysis/run', {
 		params: { path: { project_id: projectId } },
-		body: config
+		body: config as never
 	});
 }
 

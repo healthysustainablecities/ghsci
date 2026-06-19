@@ -37,7 +37,8 @@
 	/>
 	{#if uploading}
 		<p class="text-muted-foreground mt-1 flex items-center gap-2 text-sm">
-			<span class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
+			<span
+				class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
 			></span>
 			Uploading and checking feed...
 		</p>

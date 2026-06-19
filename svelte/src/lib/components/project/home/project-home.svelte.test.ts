@@ -17,18 +17,16 @@ test('project home header renders compact identity, metadata and primary action'
 	const screen = render(ProjectHomeHeader, {
 		name: 'Las Palmas',
 		description: 'Example project',
-		meta: [
-			{ label: 'Bounding box' },
-			{ label: 'ES', mono: true },
-			{ label: '2026', mono: true }
-		],
+		meta: [{ label: 'Bounding box' }, { label: 'ES', mono: true }, { label: '2026', mono: true }],
 		onswitch
 	});
 
 	await expect.element(screen.getByRole('heading', { name: 'Las Palmas' })).toBeInTheDocument();
 	await expect.element(screen.getByText(/^ES$/)).toBeInTheDocument();
 	await expect.element(screen.getByRole('link', { name: /view results/i })).not.toBeInTheDocument();
-	await expect.element(screen.getByRole('link', { name: /settings/i })).toHaveAttribute('href', '/settings/general');
+	await expect
+		.element(screen.getByRole('link', { name: /settings/i }))
+		.toHaveAttribute('href', '/settings/general');
 	await screen.getByRole('button', { name: 'Switch project' }).click();
 	expect(onswitch).toHaveBeenCalledOnce();
 });
@@ -43,7 +41,9 @@ test('readiness banner points to the first missing settings section', async () =
 	const screen = render(ProjectReadinessBanner, { readiness });
 
 	await expect.element(screen.getByRole('alert')).toHaveTextContent('Setup incomplete');
-	await expect.element(screen.getByRole('link', { name: 'Continue setup' })).toHaveAttribute('href', '/settings/region');
+	await expect
+		.element(screen.getByRole('link', { name: 'Continue setup' }))
+		.toHaveAttribute('href', '/settings/region');
 });
 
 test('status cards expose compact operational links', async () => {
@@ -64,8 +64,12 @@ test('status cards expose compact operational links', async () => {
 		}
 	});
 
-	await expect.element(screen.getByRole('link', { name: /map layers/i })).toHaveAttribute('href', '/explore');
-	await expect.element(screen.getByRole('link', { name: /indicators/i })).toHaveAttribute('href', '/results');
+	await expect
+		.element(screen.getByRole('link', { name: /map layers/i }))
+		.toHaveAttribute('href', '/explore');
+	await expect
+		.element(screen.getByRole('link', { name: /indicators/i }))
+		.toHaveAttribute('href', '/results');
 	await expect.element(screen.getByText('Open map')).toBeInTheDocument();
 	await expect.element(screen.getByText('View results')).toBeInTheDocument();
 	await expect.element(screen.getByRole('link', { name: /sources/i })).not.toBeInTheDocument();
@@ -80,7 +84,9 @@ test('project details stay secondary and do not expose codenames', async () => {
 		]
 	});
 
-	await expect.element(screen.getByRole('heading', { name: 'Project details' })).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('heading', { name: 'Project details' }))
+		.toBeInTheDocument();
 	expect(screen.getByText('Region').element().closest('.rounded-lg')).toBeNull();
 	await expect.element(screen.getByText(/codename/i)).not.toBeInTheDocument();
 });
@@ -94,7 +100,11 @@ test('region preview reuses the shared map preview in compact sizing', async () 
 	});
 
 	await expect.element(screen.getByTestId('map-stub')).toHaveClass(/h-52/);
-	await expect.element(screen.getByTestId('map-stub')).toHaveAttribute('data-attribution', 'hidden');
+	await expect
+		.element(screen.getByTestId('map-stub'))
+		.toHaveAttribute('data-attribution', 'hidden');
 	await expect.element(screen.getByTestId('map-stub')).toHaveAttribute('data-interactive', 'false');
-	await expect.element(screen.getByRole('link', { name: /edit region/i })).toHaveAttribute('href', '/settings/region');
+	await expect
+		.element(screen.getByRole('link', { name: /edit region/i }))
+		.toHaveAttribute('href', '/settings/region');
 });

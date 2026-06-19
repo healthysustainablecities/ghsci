@@ -15,7 +15,11 @@
 
 <div class="space-y-2">
 	<Label for="gtfs-mode">Source</Label>
-	<Select id="gtfs-mode" {value} onchange={(e) => onchange(e.currentTarget.value as GtfsSourceMode)}>
+	<Select
+		id="gtfs-mode"
+		{value}
+		onchange={(e) => onchange(e.currentTarget.value as GtfsSourceMode)}
+	>
 		<option value="fetch">Find verified feed for my region</option>
 		<option value="upload">Upload GTFS .zip feed</option>
 	</Select>

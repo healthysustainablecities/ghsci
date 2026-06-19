@@ -48,10 +48,9 @@ test('settings layout marks missing sections in nav and shows guidance above act
 	const screen = render(SettingsLayoutHarness);
 	await expect.element(screen.getByText('Project setup')).toBeInTheDocument();
 	await expect.element(screen.getByText('3 of 4 required complete')).toBeInTheDocument();
-	await expect.element(screen.getByRole('link', { name: /region, needs attention/i })).toHaveAttribute(
-		'href',
-		'/settings/region'
-	);
+	await expect
+		.element(screen.getByRole('link', { name: /region, needs attention/i }))
+		.toHaveAttribute('href', '/settings/region');
 	await expect.element(screen.getByText('Study area required')).toBeInTheDocument();
 	await expect
 		.element(screen.getByText('Define and update the study area before building the map.'))
@@ -69,5 +68,7 @@ test('settings layout hides markers and guidance when required setup is complete
 	const screen = render(SettingsLayoutHarness);
 	await expect.element(screen.getByText('4 of 4 required complete')).toBeInTheDocument();
 	await expect.element(screen.getByText('Study area required')).not.toBeInTheDocument();
-	await expect.element(screen.getByRole('link', { name: /region, needs attention/i })).not.toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('link', { name: /region, needs attention/i }))
+		.not.toBeInTheDocument();
 });

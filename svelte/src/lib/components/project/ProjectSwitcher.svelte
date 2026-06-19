@@ -69,10 +69,17 @@
 	<div class="flex items-start justify-between gap-4">
 		<div>
 			<h2 class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">Projects</h2>
-			<p class="text-muted-foreground mt-1 text-sm">Open an existing project or remove one you no longer need.</p>
+			<p class="text-muted-foreground mt-1 text-sm">
+				Open an existing project or remove one you no longer need.
+			</p>
 		</div>
 		{#if !exampleProject}
-			<Button variant="outline" onclick={openExample} disabled={examplePending} aria-busy={examplePending}>
+			<Button
+				variant="outline"
+				onclick={openExample}
+				disabled={examplePending}
+				aria-busy={examplePending}
+			>
 				{examplePending ? 'Opening…' : 'Open example'}
 			</Button>
 		{/if}
@@ -85,7 +92,9 @@
 	{:else if projects.length === 0}
 		<div class="rounded-xl border border-dashed p-5">
 			<p class="font-medium">No projects yet</p>
-			<p class="text-muted-foreground mt-1 text-sm">Create a project to start configuring a study area.</p>
+			<p class="text-muted-foreground mt-1 text-sm">
+				Create a project to start configuring a study area.
+			</p>
 		</div>
 	{:else}
 		<ul class="divide-border divide-y">

@@ -103,10 +103,6 @@
 
 	const dashboardRegion = $derived(previewableRegion(cfg.region) ? cfg.region : null);
 	const hasRegion = $derived(dashboardRegion != null);
-	const mapLayersStale = $derived(
-		hasRegion &&
-			['stale', 'incomplete', 'failed', 'missing'].includes(analysis?.map_layers.status ?? '')
-	);
 	const regionPreview = regionPreviewQuery(() => dashboardRegion);
 	const previewData = $derived(regionPreview.data);
 	const previewGeometry = $derived(
