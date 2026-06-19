@@ -141,6 +141,18 @@ class LineageSettings(BaseModel):
     emit_per_task: bool = False
 
 
+class LoggingSettings(BaseModel):
+    """Application logging. ``format="json"`` emits one structured JSON object per
+    record (correlation IDs — request/trace/run/project/task/worker_pid — inline)
+    for log aggregation; ``"text"`` is the human-readable dev format. ``level`` is
+    any stdlib level name. See ``ghsci.observability``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    format: Literal["json", "text"] = "json"
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+
+
 class GeocodingSettings(BaseModel):
     """Operator knobs for ``RegionLoader``'s ``kind="place"`` mode.
 
@@ -274,6 +286,7 @@ class DeploymentConfig(BaseSettings):
     server: ServerSettings = Field(default_factory=ServerSettings)
     cors: CorsSettings = Field(default_factory=CorsSettings)
     lineage: LineageSettings = Field(default_factory=LineageSettings)
+    logging: LoggingSettings = Field(default_factory=LoggingSettings)
     geocoding: GeocodingSettings = Field(default_factory=GeocodingSettings)
     cache: CacheSettings = Field(default_factory=CacheSettings)
     gtfs: GtfsSettings = Field(default_factory=GtfsSettings)

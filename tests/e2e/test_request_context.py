@@ -39,6 +39,52 @@ def test_client_supplied_request_id_is_echoed(client: TestClient) -> None:
 
 
 @pytest.mark.e2e
+def test_request_log_record_carries_correlation_ids(tmp_path: Path) -> None:
+    """A log emitted while handling a request carries the request_id + trace_id
+    bound by RequestContextMiddleware — i.e. the correlation contextvar survives
+    the middleware's task boundary into the route handler (the core of 3A)."""
+    import logging
+
+    from ghsci.observability import CorrelationFilter
+
+    with duckdb_backend(tmp_path) as backend:
+        app = create_app(backend)
+        # create_app doesn't call configure_logging (that's the production
+        # create_app_from_deployment root), so the default root level is WARNING.
+        # Raise the test logger to INFO so the record is emitted + captured.
+        logging.getLogger("ghsci.test.route").setLevel(logging.INFO)
+
+        @app.get("/__loghook__")
+        async def _loghook() -> dict[str, bool]:
+            logging.getLogger("ghsci.test.route").info("in-request")
+            return {"ok": True}
+
+        records: list[logging.LogRecord] = []
+
+        class _Capture(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                records.append(record)
+
+        handler = _Capture()
+        handler.addFilter(CorrelationFilter())  # injects the bound context at emit
+        root = logging.getLogger()
+        root.addHandler(handler)
+        try:
+            traceparent = f"00-{'a' * 32}-{'b' * 16}-01"
+            resp = TestClient(app).get(
+                "/__loghook__",
+                headers={"X-Request-ID": "rid-42", "traceparent": traceparent},
+            )
+            assert resp.status_code == 200
+        finally:
+            root.removeHandler(handler)
+
+        rec = next(r for r in records if r.getMessage() == "in-request")
+        assert rec.request_id == "rid-42"  # type: ignore[attr-defined]
+        assert rec.trace_id == "a" * 32  # type: ignore[attr-defined]
+
+
+@pytest.mark.e2e
 def test_well_formed_traceparent_is_echoed(client: TestClient) -> None:
     supplied = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
     response = client.get("/api/v1/catalog/enums", headers={"traceparent": supplied})
