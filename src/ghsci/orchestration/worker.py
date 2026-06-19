@@ -27,6 +27,8 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
+from ghsci.storage.interfaces.backend import ProjectBackend
+
 # Exit code when the worker self-terminates after being orphaned (the API parent
 # died). Distinct from 0 (clean run) and 1 (crash) so the worker log is unambiguous.
 _EXIT_ORPHANED = 3
@@ -99,7 +101,7 @@ def _build_lineage(deployment: Any) -> Any:
 
 
 def _resolve_worker_apply_args(
-    deployment: Any, config: Any, project_backend: Any, job: Any
+    deployment: Any, config: Any, project_backend: ProjectBackend, job: Any
 ) -> Any:
     """Resolve the loader chain + params for the worker, mirroring the in-process
     apply path (``projects.py``).
@@ -138,7 +140,7 @@ def _resolve_worker_apply_args(
 
 
 def _resolve_run_phases(
-    deployment: Any, config: Any, project_backend: Any, job: Any
+    deployment: Any, config: Any, project_backend: ProjectBackend, job: Any
 ) -> dict[str, Any]:
     """Orchestrator phase arguments for this job's ``run_kind``.
 

@@ -39,6 +39,7 @@ from ghsci.orchestration.worker_ipc import (
     read_events,
 )
 from ghsci.storage.ids import RunId
+from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.run import RunStatus
 
 _log = logging.getLogger("ghsci.orchestration.worker_runner")
@@ -47,7 +48,7 @@ _NON_TERMINAL_TASK = ("pending", "ready", "running")
 
 
 def apply_event(
-    event: WorkerEvent, *, backend: Any, bus: Any | None
+    event: WorkerEvent, *, backend: GlobalBackend, bus: Any | None
 ) -> RunStatus | None:
     """Apply one worker event to the real global ``backend`` and publish SSE on
     ``bus`` (may be ``None`` in tests without an SSE surface).
@@ -122,7 +123,7 @@ class WorkerHandle:
         run_id: RunId,
         proc: subprocess.Popen[bytes],
         read_fd: int,
-        backend: Any,
+        backend: GlobalBackend,
         bus: Any | None,
         on_done: Callable[[WorkerHandle], None] | None = None,
         liveness_write_fd: int | None = None,

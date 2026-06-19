@@ -18,6 +18,7 @@ from typing import Any
 from fastapi import Request
 
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.backend import GlobalBackend
 
 TERMINAL_STATUSES = frozenset({"succeeded", "partial_success", "failed", "cancelled"})
 
@@ -128,7 +129,7 @@ async def dispatch_and_wait(
     use_worker: bool,
     handle: Any,
     orch: Any,
-    backend: Any,
+    backend: GlobalBackend,
     wait_s: float,
 ) -> str:
     """Dispatch the prepared run off the event loop and optionally block up to

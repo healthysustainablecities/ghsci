@@ -17,7 +17,6 @@ from __future__ import annotations
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -91,6 +90,7 @@ from ghsci.orchestration import (
 from ghsci.settings.deployment import CorsSettings, DeploymentConfig
 from ghsci.settings.serialization import YamlParseError
 from ghsci.storage.errors import NotFoundError, StorageError
+from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.project_config import (
     ProjectInUseError,
     UnknownProjectError,
@@ -130,7 +130,7 @@ _DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024  # matches ServerSettings default (10
 
 
 def create_app(
-    backend: Any,
+    backend: GlobalBackend,
     *,
     cors: CorsSettings | None = None,
     reconcile_at_startup: bool = True,

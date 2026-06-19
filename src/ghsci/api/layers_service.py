@@ -24,6 +24,7 @@ from ghsci.api.layer_registry import (
     TransportHint,
 )
 from ghsci.storage.ids import ProjectId, ScenarioId
+from ghsci.storage.interfaces.backend import ProjectBackend
 
 _log = logging.getLogger("ghsci.api.layers")
 
@@ -163,7 +164,7 @@ def _percentiles(values: list[float], stops: int) -> list[float]:
 
 
 def _choropleth_stats(
-    project_backend: Any,
+    project_backend: ProjectBackend,
     *,
     style: LayerStyle,
     type_slug: str,
@@ -232,7 +233,7 @@ def resolve_transport(style: LayerStyle, count: int) -> TransportHint:
 
 
 def build_layers_manifest(
-    project_backend: Any,
+    project_backend: ProjectBackend,
     *,
     project_id: ProjectId,
     scenario_id: ScenarioId | None = None,

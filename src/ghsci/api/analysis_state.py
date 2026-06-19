@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ghsci.settings import ProjectConfig
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.backend import GlobalBackend
 
 AnalysisStatus = Literal[
     "missing", "current", "stale", "running", "failed", "incomplete"
@@ -78,7 +79,7 @@ def _model_dict(value: Any) -> Any:
 class AnalysisStateService:
     """Computes analysis state from the current draft plus durable run history."""
 
-    def __init__(self, backend: Any) -> None:
+    def __init__(self, backend: GlobalBackend) -> None:
         self._backend = backend
 
     def compute_fingerprints(self, config: ProjectConfig) -> AnalysisFingerprints:

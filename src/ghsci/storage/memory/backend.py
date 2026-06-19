@@ -203,6 +203,16 @@ class MemoryBackend:
         self._project_backends[project_id] = backend
         return backend
 
+    def close_project_backend(self, project_id: ProjectId) -> bool:
+        """No-op for the in-memory backend: there is no connection or file lock
+        to release — the project's data lives in the cached handle's dicts and
+        MUST persist across opens (the in-memory backend IS the database). Exists
+        only so this backend satisfies the ``GlobalBackend`` protocol alongside
+        ``DuckdbBackend.close_project_backend``; always returns ``False``
+        (nothing was closed). The memory backend is only ever used in-process
+        (no subprocess apply), so this is never called in practice."""
+        return False
+
     def delete_project(self, project_id: ProjectId) -> None:
         """Delete a project: global rows (tasks → runs → snapshots → project)
         + drop the cached per-project backend. Mirrors the DuckDB adapter

@@ -36,6 +36,7 @@ from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.region import RegionFromBounds
 from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.storage.ids import DataSourceId
+from ghsci.storage.interfaces.backend import ProjectBackend
 
 # Apply-window GTFS knobs taken from the FIRST entry's params (v1 uses one
 # GtfsLoader invocation across every feed); a divergent value on entries 2..N
@@ -71,7 +72,7 @@ class ResolvedApplyArgs(BaseModel):
 
 def resolve_apply_args(
     project_config: ProjectConfig,
-    project_backend: Any,
+    project_backend: ProjectBackend,
     *,
     static_config: StaticApplyConfigResult | None = None,
     uploads_dir: Any | None = None,
