@@ -7,39 +7,20 @@ per-project DB. Parameterized over ``[memory, duckdb]`` per the M2 rule.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any
 from uuid import uuid4
 
 import pytest
 
 from ghsci.storage.ids import ProjectId
+from tests._support.duckdb_backend import duckdb_backend
 
 
-@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
-def backend(request: pytest.FixtureRequest, tmp_path: Any) -> Any:
-    kind: str = request.param
-    if kind == "memory":
-        from ghsci.storage.memory import MemoryBackend
-
-        yield MemoryBackend()
-    else:
-        from ghsci.settings import DeploymentConfig
-        from ghsci.storage.duckdb import DuckdbBackend
-
-        deployment = DeploymentConfig.model_validate(
-            {
-                "storage": {
-                    "data_dir": str(tmp_path),
-                    "global_db_path": str(tmp_path / "global.duckdb"),
-                    "project_db_dir": str(tmp_path / "projects"),
-                }
-            }
-        )
-        b = DuckdbBackend(deployment)
-        try:
-            yield b
-        finally:
-            b.close()
+@pytest.fixture
+def backend(tmp_path: Any) -> Iterator[Any]:
+    with duckdb_backend(tmp_path) as b:
+        yield b
 
 
 def _manifest(version: str) -> dict[str, Any]:
