@@ -14,10 +14,9 @@ M4 wires the DuckDB adapter; ``StorageManager`` selects between
 
 from __future__ import annotations
 
-from typing import Any
-
 from ghsci.settings.deployment import DeploymentConfig, StorageSettings
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
 
 __all__ = ["StorageManager"]
 
@@ -38,14 +37,19 @@ class StorageManager:
         self._deployment: DeploymentConfig = deployment or DeploymentConfig()
         self._settings: StorageSettings = self._deployment.storage
         self._backend_kind: str = backend_kind or self._settings.backend
-        self._global_backend: Any = None
+        self._global_backend: GlobalBackend | None = None
 
     @property
     def backend_kind(self) -> str:
         return self._backend_kind
 
-    def open_global_backend(self) -> Any:
-        """Return the global tier handle (process-singleton)."""
+    def open_global_backend(self) -> GlobalBackend:
+        """Return the global tier handle (process-singleton).
+
+        The assignment of a concrete ``DuckdbBackend`` / ``MemoryBackend`` to a
+        ``GlobalBackend``-typed slot is where ``mypy --strict`` verifies each
+        backend structurally conforms to the port contract.
+        """
 
         if self._global_backend is None:
             if self._backend_kind == "duckdb":
@@ -56,9 +60,10 @@ class StorageManager:
                 from ghsci.storage.memory import MemoryBackend
 
                 self._global_backend = MemoryBackend()
+        assert self._global_backend is not None  # assigned just above when None
         return self._global_backend
 
-    def open_project_backend(self, project_id: ProjectId) -> Any:
+    def open_project_backend(self, project_id: ProjectId) -> ProjectBackend:
         """Return a per-project handle scoped to ``project_id``.
 
         DuckDB caches one handle per ``project_id`` (single-writer-per-

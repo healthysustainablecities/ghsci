@@ -36,7 +36,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.worker import IndicatorWorker
@@ -61,6 +61,7 @@ from ghsci.storage.ids import (
     ScenarioId,
     TaskId,
 )
+from ghsci.storage.interfaces.backend import ProjectBackend, RunTaskBackend
 from ghsci.storage.interfaces.run import RunRow, RunStatus
 
 _log = logging.getLogger("ghsci.orchestration")
@@ -78,8 +79,8 @@ class Orchestrator:
     def __init__(
         self,
         *,
-        global_backend: Any,
-        project_backend: Any,
+        global_backend: RunTaskBackend,
+        project_backend: ProjectBackend,
         project_id: ProjectId,
         config_snapshot_id: ConfigSnapshotId,
         scratch_dir: Path,
@@ -370,7 +371,7 @@ class Orchestrator:
                 except Exception:
                     _log.debug("clear_cancellation failed", exc_info=True)
             self._cleanup_terminal_paths()
-            return cast(RunRow, self._global.run.get(run_id))
+            return self._global.run.get(run_id)
 
         try:
             self._publish_run_status(run_id, terminal_status)

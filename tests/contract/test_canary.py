@@ -70,6 +70,7 @@ def test_global_backend_exposes_global_ports() -> None:
     actual -= {
         "port_names",
         "open_project_backend",
+        "close_project_backend",
         "open_apply_atomic",
         "delete_project",
         "reset_project",

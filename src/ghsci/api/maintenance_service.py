@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.layer_registry import LAYER_REGISTRY
 from ghsci.settings.deployment import DeploymentConfig
+from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
 
 
 class StorageCategory(BaseModel):
@@ -221,14 +222,14 @@ def _audit_memory_project(project_backend: Any) -> CuratedIntegrityAudit:
     )
 
 
-def audit_curated_integrity(project_backend: Any) -> CuratedIntegrityAudit:
+def audit_curated_integrity(project_backend: ProjectBackend) -> CuratedIntegrityAudit:
     """Audit canonical dependent rows for one project backend."""
     if hasattr(project_backend, "_con"):
         return _audit_duckdb_project(project_backend)
     return _audit_memory_project(project_backend)
 
 
-def repair_curated_integrity(project_backend: Any) -> CuratedIntegrityAudit:
+def repair_curated_integrity(project_backend: ProjectBackend) -> CuratedIntegrityAudit:
     """Retire invalid current dependent rows, then return a fresh audit.
 
     This intentionally does not guess-remap values. Projects with choropleth
@@ -274,7 +275,7 @@ def clear_scratch(deployment: DeploymentConfig | None) -> None:
     _clear_dir_contents(Path(deployment.storage.data_dir) / "scratch")
 
 
-def factory_reset(backend: Any, deployment: DeploymentConfig | None) -> None:
+def factory_reset(backend: GlobalBackend, deployment: DeploymentConfig | None) -> None:
     """Return the system to first-run state: delete every project (DB tiers +
     per-project dirs, via ``backend.delete_all_projects``) THEN clear the
     cross-project download cache + scratch. ``delete_all_projects`` raises

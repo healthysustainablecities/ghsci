@@ -4,6 +4,11 @@ The public surface here is the typed contract every backend implements.
 M4 ships full memory + DuckDB adapters for all 16 ports.
 """
 
+from ghsci.storage.interfaces.backend import (
+    GlobalBackend,
+    ProjectBackend,
+    RunTaskBackend,
+)
 from ghsci.storage.interfaces.dataset_preset import (
     DatasetPresetRepository,
     DatasetPresetRow,
@@ -125,6 +130,7 @@ __all__ = [
     "FileAssetRow",
     "FileAssetZone",
     "GeometryFamily",
+    "GlobalBackend",
     "IndicatorCatalogRepository",
     "IndicatorDefinitionRow",
     "IndicatorDependencyRow",
@@ -144,6 +150,7 @@ __all__ = [
     "ObservationRow",
     "ObservationWrite",
     "OutputKind",
+    "ProjectBackend",
     "ProjectConfigRepository",
     "ProjectLayersManifestRepository",
     "ProjectRecord",
@@ -161,6 +168,7 @@ __all__ = [
     "ReportRunRepository",
     "ReportRunRow",
     "ReportRunStatus",
+    "RunTaskBackend",
     "SCENARIO_CHAIN_MAX_DEPTH",
     "Scenario",
     "ScenarioDelta",
