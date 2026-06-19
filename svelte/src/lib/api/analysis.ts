@@ -23,12 +23,15 @@ export type AnalysisState = {
 	active_run_id: string | null;
 };
 
+/** Result of the reconcile action: the single next run launched (if any) to move
+ *  the project toward `current`. `run_kind` tells the client which kind to track
+ *  (`apply` → Explore build page; `indicator_only` → map stays live). `run_id`/
+ *  `run_kind` are null when nothing was launched (already current / blocked). */
 export type AnalysisRun = {
 	project_id: string;
-	snapshot_id: string | null;
 	run_id: string | null;
+	run_kind: 'apply' | 'indicator_only' | null;
 	status: string;
-	indicator_count: number;
 	state: AnalysisState;
 };
 
@@ -37,7 +40,7 @@ export function analysisStateQuery(projectId: () => string) {
 		queryKey: ['analysis-state', projectId()],
 		enabled: browser && !!projectId(),
 		staleTime: 15_000,
-		refetchInterval: activeRun.running || activeRun.kind === 'analysis' ? 1500 : false,
+		refetchInterval: activeRun.running ? 1500 : false,
 		queryFn: async () =>
 			unwrap(
 				await (api as any).GET('/api/v1/projects/{project_id}/analysis/state', {
@@ -47,7 +50,12 @@ export function analysisStateQuery(projectId: () => string) {
 	}));
 }
 
-export async function runAnalysis(projectId: string, config: unknown) {
+/** Reconcile the project toward `current`: launch the single next run needed
+ *  (ingest if map layers are stale, else compute indicators). The server owns the
+ *  ingest→indicator dependency rule; the client just tracks the returned run and
+ *  re-invokes after a successful completion until `state.overall_status` is
+ *  `current`. */
+export async function reconcileAnalysis(projectId: string, config: unknown) {
 	return (api as any).POST('/api/v1/projects/{project_id}/analysis/run', {
 		params: { path: { project_id: projectId } },
 		body: config
