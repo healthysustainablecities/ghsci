@@ -25,7 +25,6 @@
 	import MetricCombobox from '$lib/components/results/MetricCombobox.svelte';
 	import ResultsMap from '$lib/components/results/ResultsMap.svelte';
 	import { LoadingState } from '$lib/components/ui/loading-state';
-	import { Progress } from '$lib/components/ui/progress';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
@@ -230,25 +229,6 @@
 				regionLoading={regionLayer.isPending}
 				{selection}
 			/>
-			{#if metricLoading}
-				<div
-					class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-background/10 backdrop-blur-[1px]"
-				>
-					<div
-						role="status"
-						aria-live="polite"
-						class="bg-background/90 text-foreground rounded-lg border p-3 shadow-lg backdrop-blur px-4"
-					>
-						<div class="flex items-center gap-2">
-							<Spinner class="text-primary size-4" aria-hidden="true" />
-							<div>
-								<p class="text-xs font-medium">Loading</p>
-							</div>
-						</div>
-						<Progress class="mt-3" />
-					</div>
-				</div>
-			{/if}
 			<!-- Floating legend over the map (Felt/Kepler style); non-interactive
 						 so it never steals map drags. Frees the panel's vertical space. -->
 			<div
