@@ -85,7 +85,7 @@ def should_use_worker(deployment: Any, *, run_kind: str = "apply") -> bool:
 
     Kind-aware by design:
 
-    - **apply / partial_apply / analysis** → subprocess (when ``executor.apply_in_subprocess``,
+    - **apply / partial_apply** → subprocess (when ``executor.apply_in_subprocess``,
       the production default): the INGEST stack is heavy + crash-prone
       (DuckDB-spatial/GDAL/GEOS/PROJ/pyrosm/rasterio/Arrow), so it runs in its own
       process — a crash fails only that run, not the API. An apply rebuilds the map
@@ -104,7 +104,7 @@ def should_use_worker(deployment: Any, *, run_kind: str = "apply") -> bool:
     deployment, and loader-chain-stub tests set ``apply_in_subprocess=False``."""
     if deployment is None or not deployment.executor.apply_in_subprocess:
         return False
-    return run_kind in ("apply", "partial_apply", "analysis")
+    return run_kind in ("apply", "partial_apply")
 
 
 def parse_wait_seconds(prefer: str | None) -> float:

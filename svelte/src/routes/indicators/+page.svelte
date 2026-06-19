@@ -7,13 +7,13 @@
 	// one row per catalog indicator (see $lib/components/indicators/logical.ts).
 	// The catalog is a single unified set — one slug per metric.
 	import { goto } from '$app/navigation';
-	import { analysisStateQuery, runAnalysis } from '$lib/api/analysis';
+	import { analysisStateQuery, reconcileAnalysis } from '$lib/api/analysis';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import { RUN_TERMINAL, runFailuresQuery, runProgressQuery } from '$lib/api/layers';
+	import { liveFromSteps, runProgressCount } from '$lib/api/runProgress';
 	import { problemMessage } from '$lib/api/submit';
 	import IndicatorFamilySection from '$lib/components/indicators/IndicatorFamilySection.svelte';
 	import { groupByFamily } from '$lib/components/indicators/logical';
-	import { runProgressCount, liveFromSteps } from '$lib/api/runProgress';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
@@ -43,58 +43,121 @@
 	// clears. Completion-driven query invalidation lives in the app shell.
 	let posting = $state(false);
 	let runError = $state<string | null>(null);
+	// Armed only after Compute launches an INGEST (apply): when that apply succeeds,
+	// advance once more so the reconciler launches the indicator compute. Bounds the
+	// client loop to the apply→indicators handoff (an indicator run has no follow-up).
+	let awaitingNext = $state(false);
 
-	// Attach this page's detailed progress/failure view to analysis runs.
+	// Compute drives the canonical runs (apply → ingest, indicator_only → compute).
+	// Follow either kind so this page shows live progress + failure detail through
+	// both phases of a reconcile (the run is the project's, scoped per-project).
+	const FOLLOWED = new Set(['apply', 'indicator_only']);
 	const runId = $derived(
-		activeRun.kind === 'analysis'
+		activeRun.running && activeRun.kind && FOLLOWED.has(activeRun.kind)
 			? activeRun.runId
-			: activeRun.lastFinished?.kind === 'analysis' &&
-				  activeRun.lastFinished.projectId === projectStore.id
+			: activeRun.lastFinished &&
+				  activeRun.lastFinished.projectId === projectStore.id &&
+				  FOLLOWED.has(activeRun.lastFinished.kind)
 				? activeRun.lastFinished.runId
 				: null
 	);
+
+	// The kind of run this page is currently following (running, else last finished).
+	const followedKind = $derived(
+		activeRun.running && activeRun.kind && FOLLOWED.has(activeRun.kind)
+			? activeRun.kind
+			: activeRun.lastFinished &&
+				  activeRun.lastFinished.projectId === projectStore.id &&
+				  FOLLOWED.has(activeRun.lastFinished.kind)
+				? activeRun.lastFinished.kind
+				: null
+	);
+	// Failure/interrupt detail is INDICATOR-specific. An ingest (apply) failure —
+	// whether from this page's reconcile or from Explore — surfaces via the global
+	// toast + Explore's rich build-failure view, not as "some indicators failed".
+	const followingIndicator = $derived(followedKind === 'indicator_only');
 
 	const progress = runProgressQuery(() => runId);
 	const progressStatus = $derived(progress.data?.status ?? null);
 	const progressError = $derived(progress.data?.error ?? null);
 	const progressTerminal = $derived(!!progressStatus && RUN_TERMINAL.has(progressStatus));
 	const runInterrupted = $derived(
-		progressTerminal && progressStatus === 'failed' && progressError === 'orphaned'
+		followingIndicator &&
+			progressTerminal &&
+			progressStatus === 'failed' &&
+			progressError === 'orphaned'
 	);
 	// Any run in flight disables the Compute action (can't start a second run).
 	const running = $derived(posting || activeRun.running);
+	// The in-place pill shows through both phases; activeRun.label adapts the text
+	// ("Building map data" during the ingest, "Computing indicators" during compute).
 	const indicatorComputing = $derived(
-		posting || (activeRun.kind === 'analysis' && activeRun.running)
+		posting || (activeRun.running && !!activeRun.kind && FOLLOWED.has(activeRun.kind))
 	);
+	// The catalog count reflects indicator computation specifically (0/N during an
+	// ingest, which produces no indicator results yet).
+	const indicatorRunning = $derived(activeRun.kind === 'indicator_only' && activeRun.running);
 
-	// Failing steps of the finished run (terminal failed/partial only).
+	// Failing steps of the finished INDICATOR run (terminal failed/partial only).
 	const failedRunId = $derived(
-		runId && progressTerminal && progressStatus !== 'succeeded' && !runInterrupted ? runId : null
+		followingIndicator &&
+			runId &&
+			progressTerminal &&
+			progressStatus !== 'succeeded' &&
+			!runInterrupted
+			? runId
+			: null
 	);
 	const failures = runFailuresQuery(() => failedRunId);
 	const failedSteps = $derived(failures.data ?? []);
 
-	async function compute() {
+	// Reconcile the project one step toward `current`: the server launches the single
+	// next run (ingest if map layers are stale, else compute) and tells us which kind.
+	async function reconcile() {
 		runError = null;
-		// Flip to the running state SYNCHRONOUSLY, before awaiting the trigger POST —
-		// so the page + badge react on click (the POST is 3-4s on a cold worker spawn).
-		activeRun.begin('analysis', projectStore.id);
+		// Flip to the running state SYNCHRONOUSLY, before awaiting the POST — so the
+		// page + badge react on click. Guess the kind from the freshness oracle for an
+		// accurate optimistic label; the server's reply is authoritative (track() below).
+		const optimisticKind = analysis?.map_layers.status === 'current' ? 'indicator_only' : 'apply';
+		activeRun.begin(optimisticKind, projectStore.id);
 		posting = true;
 		try {
-			const { data, error } = await runAnalysis(projectStore.id, projectStore.config);
+			const { data, error } = await reconcileAnalysis(projectStore.id, projectStore.config);
 			if (error || !data) {
 				activeRun.clear(); // roll back the optimistic state
 				runError = problemMessage(error);
+				awaitingNext = false;
 				return;
 			}
-			// Swap the optimistic state for the real run (badge + toast + survives nav).
-			const runId = (data as { run_id: string | null }).run_id;
-			if (runId) activeRun.track(runId, 'analysis', projectStore.id);
-			else activeRun.clear();
+			const { run_id, run_kind } = data as {
+				run_id: string | null;
+				run_kind: 'apply' | 'indicator_only' | null;
+			};
+			if (run_id && run_kind) {
+				// Swap the optimistic state for the real run (badge + toast + survives nav).
+				activeRun.track(run_id, run_kind, projectStore.id);
+				// An ingest has a follow-up (indicators); a compute is the terminal step.
+				awaitingNext = run_kind === 'apply';
+			} else {
+				activeRun.clear(); // nothing to launch (already current / blocked)
+				awaitingNext = false;
+			}
 		} finally {
 			posting = false;
 		}
 	}
+
+	const compute = reconcile;
+
+	// Convergence: once the ingest we launched finishes successfully, advance once more
+	// so the reconciler computes indicators. Fires at most once (awaitingNext disarms).
+	$effect(() => {
+		if (!awaitingNext || !progressTerminal) return;
+		awaitingNext = false;
+		if (progressStatus === 'succeeded' || progressStatus === 'partial_success') {
+			void reconcile();
+		}
+	});
 
 	// Family cards default to EXPANDED; this set tracks which the user has collapsed.
 	const collapsed = new SvelteSet<string>();
@@ -111,6 +174,7 @@
 		if (id === lastProjectId) return;
 		lastProjectId = id;
 		posting = false;
+		awaitingNext = false;
 		runError = null;
 		collapsed.clear();
 	});
@@ -159,7 +223,12 @@
 	// Headline count via the shared definition — so this bar, the inline pill, and
 	// the global badge all compute "computed/total" identically.
 	const progressCount = $derived(
-		runProgressCount({ kind: 'analysis', items: displayItems, live, running })
+		runProgressCount({
+			kind: 'indicator_only',
+			items: displayItems,
+			live,
+			running: indicatorRunning
+		})
 	);
 	const computedCount = $derived(progressCount.count);
 	const total = $derived(progressCount.total);
@@ -197,8 +266,7 @@
 		>
 			<p class="text-foreground font-medium">Indicators need updating.</p>
 			<p class="text-muted-foreground mt-1">
-				Settings changed. Compute indicators to rebuild map layers when needed and recompute
-				results.
+				Settings changed. Compute indicators to rebuild map layers and recompute results.
 			</p>
 		</div>
 	{:else if runInterrupted}
@@ -241,7 +309,7 @@
 							<span
 								class="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
 							></span>
-							<span class="text-lg font-semibold">Starting computation…</span>
+							<span class="text-lg font-semibold">{activeRun.label}…</span>
 						</div>
 					{:else}
 						<div class="flex items-baseline gap-2">

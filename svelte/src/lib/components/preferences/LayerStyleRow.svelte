@@ -44,7 +44,9 @@
 	}
 </script>
 
-<div class="hover:bg-muted/20 grid gap-3 px-3 py-2.5 transition-colors lg:grid-cols-[minmax(140px,0.9fr)_120px_96px_minmax(180px,1fr)_36px] lg:items-center">
+<div
+	class="hover:bg-muted/20 grid gap-3 px-3 py-2.5 transition-colors lg:grid-cols-[minmax(140px,0.9fr)_120px_96px_minmax(180px,1fr)_36px] lg:items-center"
+>
 	<div class="min-w-0">
 		<div class="truncate text-sm font-medium">{layer.name}</div>
 		<div class="text-muted-foreground text-xs">{styleTarget} styling</div>

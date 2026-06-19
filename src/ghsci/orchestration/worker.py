@@ -161,23 +161,6 @@ def _resolve_run_phases(
             "network_mode": ind_args.network_mode,
         }
     args = _resolve_worker_apply_args(deployment, config, project_backend, job)
-    if job.run_kind == "analysis":
-        from ghsci.orchestration.resolver import resolve_analysis_indicator_run_args
-
-        ind_args = resolve_analysis_indicator_run_args(
-            config,
-            project_backend,
-            loader_classes=args.loader_classes,
-            params_by_role=args.params_by_role,
-        )
-        return {
-            "loader_classes": args.loader_classes,
-            "indicator_slugs": ind_args.indicator_slugs,
-            "sources": args.sources,
-            "params_by_role": args.params_by_role,
-            "params_by_slug": ind_args.params_by_slug,
-            "network_mode": args.network_mode,
-        }
     return {
         "loader_classes": args.loader_classes,
         "indicator_slugs": [],

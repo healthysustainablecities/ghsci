@@ -2,7 +2,10 @@
 	import { catalogEnumsQuery, projectsQuery } from '$lib/api/queries';
 	import ProjectCreateWizard from '$lib/components/project/ProjectCreateWizard.svelte';
 	import ProjectSwitcher, { type ProjectRow } from '$lib/components/project/ProjectSwitcher.svelte';
-	import { SegmentedControl, type SegmentedControlItem } from '$lib/components/ui/segmented-control';
+	import {
+		SegmentedControl,
+		type SegmentedControlItem
+	} from '$lib/components/ui/segmented-control';
 	import { type ProjectCreateInput } from '$lib/stores/project.svelte';
 
 	// Self-contained project picker: fetches its own list (cached/deduped via the
@@ -84,7 +87,12 @@
 		</div>
 	{/if}
 
-	<SegmentedControl bind:value={mode} items={modes} label="Project actions" class="sm:grid-cols-2" />
+	<SegmentedControl
+		bind:value={mode}
+		items={modes}
+		label="Project actions"
+		class="sm:grid-cols-2"
+	/>
 
 	{#if mode === 'switch'}
 		<ProjectSwitcher

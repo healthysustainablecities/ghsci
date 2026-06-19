@@ -103,7 +103,12 @@ describe('project readiness', () => {
 				loader: 'gtfs_loader',
 				preset: null,
 				params: { representative_date: '20260618' },
-				metadata: { title: 'Transit', attribution: 'Transit', license: 'custom', citations: ['Transit'] }
+				metadata: {
+					title: 'Transit',
+					attribution: 'Transit',
+					license: 'custom',
+					citations: ['Transit']
+				}
 			}
 		];
 		const readiness = getProjectReadiness(config);

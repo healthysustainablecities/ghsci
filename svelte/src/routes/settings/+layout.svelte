@@ -87,12 +87,10 @@
 									class={cn(
 										'text-xs font-bold',
 										active ? 'text-primary-foreground' : 'text-amber-500'
-									)}
-									>{readinessSection.marker}</span
+									)}>{readinessSection.marker}</span
 								>
 							{/if}
-						</a
-						>
+						</a>
 					</li>
 				{/each}
 			</ul>

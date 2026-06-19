@@ -18,10 +18,14 @@ test('renders a single-select segmented control and emits changes', async () => 
 	});
 
 	await expect.element(screen.getByRole('group', { name: 'Project actions' })).toBeInTheDocument();
-	await expect.element(screen.getByRole('radio', { name: 'Switch project' })).toHaveAttribute('aria-checked', 'true');
+	await expect
+		.element(screen.getByRole('radio', { name: 'Switch project' }))
+		.toHaveAttribute('aria-checked', 'true');
 
 	await screen.getByRole('radio', { name: 'New project' }).click();
 
 	expect(onValueChange).toHaveBeenCalledWith('create');
-	await expect.element(screen.getByRole('radio', { name: 'New project' })).toHaveAttribute('aria-checked', 'true');
+	await expect
+		.element(screen.getByRole('radio', { name: 'New project' }))
+		.toHaveAttribute('aria-checked', 'true');
 });

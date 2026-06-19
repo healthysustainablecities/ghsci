@@ -151,7 +151,9 @@ test('GTFS starts empty and valid (no feeds, no blank entry)', () => {
 });
 
 test('configured feeds preflight on page load with date and bbox', async () => {
-	projectStore.config.sources.gtfs = [seededFeed({ params: { source_path: '/uploads/a.zip', representative_date: '20240515' } })];
+	projectStore.config.sources.gtfs = [
+		seededFeed({ params: { source_path: '/uploads/a.zip', representative_date: '20240515' } })
+	];
 
 	mount();
 
@@ -229,25 +231,27 @@ test('date change rechecks feeds and stale preflight response does not overwrite
 		seededFeed({ params: { source_path: '/uploads/a.zip', representative_date: '20240515' } })
 	];
 	let resolveFirst: (value: unknown) => void = () => {};
-	post.mockImplementation((path: string, opts: { body?: { representative_date?: string } } = {}) => {
-		if (path.endsWith('/gtfs/preflight') && opts.body?.representative_date === '20240515') {
-			return new Promise((resolve) => {
-				resolveFirst = resolve;
-			});
+	post.mockImplementation(
+		(path: string, opts: { body?: { representative_date?: string } } = {}) => {
+			if (path.endsWith('/gtfs/preflight') && opts.body?.representative_date === '20240515') {
+				return new Promise((resolve) => {
+					resolveFirst = resolve;
+				});
+			}
+			if (path.endsWith('/gtfs/preflight'))
+				return Promise.resolve({
+					data: {
+						status: 'ok',
+						errors: [],
+						warnings: [],
+						suggested_dates: [],
+						summary: preflightSummary({ served_stop_count_in_aoi: 7 })
+					},
+					error: undefined
+				});
+			return Promise.resolve({ data: undefined, error: undefined });
 		}
-		if (path.endsWith('/gtfs/preflight'))
-			return Promise.resolve({
-				data: {
-					status: 'ok',
-					errors: [],
-					warnings: [],
-					suggested_dates: [],
-					summary: preflightSummary({ served_stop_count_in_aoi: 7 })
-				},
-				error: undefined
-			});
-		return Promise.resolve({ data: undefined, error: undefined });
-	});
+	);
 
 	const screen = mount();
 	await screen.getByLabelText(/representative service date/i).fill('2024-05-16');

@@ -52,7 +52,10 @@
 
 			{#if card.progress != null}
 				<div class="bg-muted mt-2 h-1.5 w-full overflow-hidden rounded-full">
-					<div class="h-full rounded-full bg-emerald-500 transition-all" style="width: {card.progress}%"></div>
+					<div
+						class="h-full rounded-full bg-emerald-500 transition-all"
+						style="width: {card.progress}%"
+					></div>
 				</div>
 			{/if}
 
