@@ -30,7 +30,8 @@ test('general settings does not expose the internal codename', async () => {
 	const screen = render(GeneralSettingsPage);
 	await expect.element(screen.getByLabelText('Project name')).toBeInTheDocument();
 	await expect.element(screen.getByLabelText('Country code')).toBeInTheDocument();
-	await expect.element(screen.getByText(/Italy is used by source loaders/)).toBeInTheDocument();
+	// The selected country's name is surfaced as the field's helper text.
+	await expect.element(screen.getByText('Italy', { exact: true })).toBeInTheDocument();
 	await expect.element(screen.getByText(/codename/i)).not.toBeInTheDocument();
 	await expect.element(screen.getByText('it_turin_mobility_2026_prj')).not.toBeInTheDocument();
 });
