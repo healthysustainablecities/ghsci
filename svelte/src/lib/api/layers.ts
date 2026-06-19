@@ -17,9 +17,6 @@ export type LayerManifestEntry = components['schemas']['LayerManifestEntry'];
 export type LayerTransport = LayerManifestEntry['transport'];
 export type LastRun = components['schemas']['LastRun'];
 export type LayersManifest = components['schemas']['LayersManifestResponse'];
-/** Server-computed map-freshness verdict; the Explore state machine renders off
- *  this and auto-builds only on `empty`/`stale`. */
-export type DataState = LayersManifest['data_state'];
 
 /** The Explore layer manifest: which layers exist, how to fetch + style each.
  *  Short stale time; invalidate `['layers', projectId]` after an apply. */

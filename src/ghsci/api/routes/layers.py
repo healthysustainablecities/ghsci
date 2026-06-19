@@ -17,13 +17,12 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import ValidationError
 
-from ghsci.api.analysis_state import AnalysisStateService
+from ghsci.api.analysis_state import AnalysisStateService, AnalysisStatus
 from ghsci.api.errors import PipelineRunningError
 from ghsci.api.etag import etagged_json
 from ghsci.api.layer_registry import LAYER_REGISTRY
 from ghsci.api.layers_service import (
     DEFAULT_FEATURE_CAP,
-    DataState,
     LastRun,
     LayersManifestResponse,
     build_layers_manifest,
@@ -82,8 +81,9 @@ def _built_hash(backend: Any, project_id: ProjectId) -> str | None:
 
 def _analysis_data_state(
     backend: Any, project_id: ProjectId
-) -> tuple[DataState, str | None, LastRun | None]:
-    """Adapt Analysis State to the legacy layer-manifest ``data_state`` field."""
+) -> tuple[AnalysisStatus, str | None, LastRun | None]:
+    """The manifest ``data_state`` IS the ``map_layers`` component of Analysis
+    State — one freshness vocabulary across the app, no synonym translation."""
     built_hash = _built_hash(backend, project_id)
     analysis_state = AnalysisStateService(backend).get_state(project_id)
     latest = None
@@ -92,16 +92,7 @@ def _analysis_data_state(
             latest = row
             break
     last_run = _last_run_payload(latest) if latest is not None else None
-    state_map: dict[str, DataState] = {
-        "running": "building",
-        "missing": "empty",
-        "current": "fresh",
-        "stale": "stale",
-        "failed": "failed",
-        "incomplete": "incomplete",
-    }
-    state = state_map[analysis_state.map_layers.status]
-    return state, built_hash, last_run
+    return analysis_state.map_layers.status, built_hash, last_run
 
 
 @router.get(
@@ -131,7 +122,7 @@ def get_layers_manifest(
             has_data=False,
             layers=[],
             pipeline_running=True,
-            data_state="building",
+            data_state="running",
             last_run=_last_run_payload(in_flight),
         )
         return etagged_json(

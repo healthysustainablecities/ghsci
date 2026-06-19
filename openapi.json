@@ -3353,15 +3353,15 @@
           "data_state": {
             "type": "string",
             "enum": [
-              "building",
-              "empty",
-              "incomplete",
+              "missing",
+              "current",
               "stale",
-              "fresh",
-              "failed"
+              "running",
+              "failed",
+              "incomplete"
             ],
             "title": "Data State",
-            "default": "fresh"
+            "default": "current"
           },
           "last_run": {
             "anyOf": [
