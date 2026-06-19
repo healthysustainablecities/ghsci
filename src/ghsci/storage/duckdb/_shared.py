@@ -27,6 +27,33 @@ def aware(dt: Any) -> Any:
     return dt.replace(tzinfo=UTC)
 
 
+def bulk_insert_arrow(
+    con: duckdb.DuckDBPyConnection,
+    *,
+    relation: str,
+    columns: dict[str, Any],
+    insert_sql: str,
+) -> None:
+    """Bulk-INSERT an Arrow table via a temp registered relation.
+
+    Registers ``columns`` (a pyarrow column→values dict) under the temp name
+    ``relation``, runs ``insert_sql`` (which must read ``FROM {relation}``), and
+    **always** unregisters it. The single home for the
+    register→INSERT→unregister scaffolding every bulk-write path used to copy —
+    and the one place the ``unregister`` can't be forgotten (a leaked relation
+    collides with the next same-named register). DuckDB-Arrow zero-copy binds one
+    value-vector per column, not one per row — 5-10x faster than per-row VALUES
+    at scale.
+    """
+    import pyarrow as pa
+
+    con.register(relation, pa.table(columns))
+    try:
+        con.execute(insert_sql)
+    finally:
+        con.unregister(relation)
+
+
 def validate_feature_ids_exist(
     con: duckdb.DuckDBPyConnection,
     ids: set[str],

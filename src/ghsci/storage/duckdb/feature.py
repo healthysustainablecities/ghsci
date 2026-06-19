@@ -25,6 +25,7 @@ import duckdb
 
 from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
 from ghsci.storage.duckdb._shared import aware as _aware
+from ghsci.storage.duckdb._shared import bulk_insert_arrow
 from ghsci.storage.duckdb.tile import DuckdbTileReader
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import NotFoundError
@@ -317,11 +318,11 @@ class DuckdbFeatureRepository:
             # See observation.py for the same pattern (3.5x faster at
             # Las Palmas accessibility apply: 23.7s → 6.7s on 290k rows).
             if inserts:
-                import pyarrow as _pa
-
                 n = len(inserts)
-                table = _pa.table(
-                    {
+                bulk_insert_arrow(
+                    self._con,
+                    relation="_feat_bulk_insert",
+                    columns={
                         "id": [new_id for new_id, _ in inserts],
                         "feature_type_id": [str(w.feature_type_id) for _, w in inserts],
                         "type_slug": [w.type_slug for _, w in inserts],
@@ -339,11 +340,8 @@ class DuckdbFeatureRepository:
                         "valid_to": [None] * n,
                         "is_current": [True] * n,
                         "created_at": [now] * n,
-                    }
-                )
-                self._con.register("_feat_bulk_insert", table)
-                try:
-                    self._con.execute(
+                    },
+                    insert_sql=(
                         "INSERT INTO curated.feature ("
                         " id, feature_type_id, type_slug, source_id, ingestion_run_id, "
                         " geometry, name, source_record_ref, attributes_json, "
@@ -353,9 +351,8 @@ class DuckdbFeatureRepository:
                         " name, source_record_ref, attributes_json, "
                         " valid_from, valid_to, is_current, created_at "
                         "FROM _feat_bulk_insert"
-                    )
-                finally:
-                    self._con.unregister("_feat_bulk_insert")
+                    ),
+                )
 
         if not new_ids:
             return []

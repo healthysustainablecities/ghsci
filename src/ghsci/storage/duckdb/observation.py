@@ -18,7 +18,7 @@ from uuid import uuid4
 import duckdb
 
 from ghsci.storage.duckdb._shared import aware as _aware
-from ghsci.storage.duckdb._shared import validate_feature_ids_current
+from ghsci.storage.duckdb._shared import bulk_insert_arrow, validate_feature_ids_current
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.ids import (
     DataSourceId,
@@ -127,13 +127,13 @@ class DuckdbObservationRepository:
             # a relation and INSERTing via SELECT lets DuckDB ingest in
             # vectorized C with one bind per column instead of one per
             # row-tuple — 5-10x faster on Las Palmas-scale bulk loads.
-            import pyarrow as _pa
-
             n = len(writes)
             chunk_ids = [str(uuid4()) for _ in writes]
             new_ids.extend(chunk_ids)
-            table = _pa.table(
-                {
+            bulk_insert_arrow(
+                self._con,
+                relation="_obs_bulk_insert",
+                columns={
                     "id": chunk_ids,
                     "feature_id": [str(w.feature_id) for w in writes],
                     "source_id": [str(w.source_id) for w in writes],
@@ -154,16 +154,12 @@ class DuckdbObservationRepository:
                     "valid_to": [None] * n,
                     "is_current": [True] * n,
                     "created_at": [now] * n,
-                }
-            )
-            self._con.register("_obs_bulk_insert", table)
-            try:
-                self._con.execute(
+                },
+                insert_sql=(
                     f"INSERT INTO curated.observation ({_COLUMNS}) "
                     f"SELECT {_COLUMNS} FROM _obs_bulk_insert"
-                )
-            finally:
-                self._con.unregister("_obs_bulk_insert")
+                ),
+            )
 
         if not new_ids:
             return []
