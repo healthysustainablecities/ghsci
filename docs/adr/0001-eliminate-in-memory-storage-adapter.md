@@ -1,6 +1,6 @@
 # 1. Eliminate the in-memory storage adapter; test against ephemeral DuckDB
 
-- **Status:** Accepted (GO) — gates Phase 2 of the architecture remediation plan
+- **Status:** Implemented (GO) — Phase 2 of the architecture remediation plan, done 2026-06-19
 - **Date:** 2026-06-19
 - **Deciders:** Rossano (owner), architecture-remediation review
 - **Supersedes:** the dual-adapter test posture (`MemoryBackend` + `DuckdbBackend`)
@@ -167,3 +167,23 @@ pure domain logic regardless.
 - **De-duplicate the redundant spatial install:** `INSTALL spatial; LOAD spatial;`
   runs in both `open_connection` and `MigrationRunner.__init__` — a small per-backend
   saving once every test pays it.
+
+## Outcome (implemented 2026-06-19)
+
+Executed in order, green at each tier:
+
+1. Relocated `InMemoryDatasetPresetRepository` → `storage/catalog_registry.py`.
+2. Added `tests/_support/duckdb_backend.py` (function-scoped temp-file factory) and
+   migrated every tier to it — contract (24 files; dropped the `memory` param),
+   integration (14), e2e (23), unit (5) — plus deleted the now-moot cross-adapter
+   parity net `tests/contract/test_adapter_parity.py` and simplified the port
+   canaries (1A's Protocols supersede them).
+3. Deleted `src/ghsci/storage/memory/**` (19 files, **3,486 deletions**); made
+   `StorageManager` DuckDB-only; swept stale prose across src/docs.
+
+**Measured result matched the prediction:** `make test-fast` ≈ contract 348 + (decorator/unit);
+`make test-integration` 84 passed; `make test-e2e` 199 passed. `mypy --strict` clean;
+ruff clean. The WKB + 4 rollback skips now run under DuckDB (coverage up). One e2e
+failure remains — `test_indicator_run_endpoint::test_indicator_listing_reflects_computed_status`
+— **pre-existing and backend-independent** (verified failing identically on `main`;
+draft-gated `GET /indicators` listing, unrelated to storage), tracked separately.
