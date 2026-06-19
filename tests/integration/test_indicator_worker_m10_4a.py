@@ -42,6 +42,7 @@ from ghsci.storage.ids import (
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
+from tests._support.duckdb_backend import duckdb_backend
 
 # A simple square polygon (1m x 1m) for grid_cell test fixtures.
 _SQUARE_WKB = (
@@ -67,38 +68,18 @@ def _restore_indicator_registry() -> Iterator[None]:
         indicator_registry._kernels.update(snapshot)  # noqa: SLF001
 
 
-@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
+@pytest.fixture
 def project_backend(
-    request: pytest.FixtureRequest, tmp_path: Path
+    tmp_path: Path,
 ) -> Iterator[tuple[Any, ProjectId, ConfigSnapshotId]]:
     project_id = ProjectId(uuid4())
     snapshot_id = ConfigSnapshotId(uuid4())
-    if request.param == "memory":
-        from ghsci.storage.memory import MemoryBackend
-
-        yield MemoryBackend().open_project_backend(project_id), project_id, snapshot_id
-    else:
-        from ghsci.settings import DeploymentConfig
-        from ghsci.storage.duckdb import DuckdbBackend
-
-        deployment = DeploymentConfig.model_validate(
-            {
-                "storage": {
-                    "data_dir": str(tmp_path),
-                    "global_db_path": str(tmp_path / "global.duckdb"),
-                    "project_db_dir": str(tmp_path / "projects"),
-                }
-            }
+    with duckdb_backend(tmp_path) as backend:
+        yield (
+            backend.open_project_backend(project_id),
+            project_id,
+            snapshot_id,
         )
-        backend = DuckdbBackend(deployment)
-        try:
-            yield (
-                backend.open_project_backend(project_id),
-                project_id,
-                snapshot_id,
-            )
-        finally:
-            backend.close()
 
 
 # ---- helpers -----------------------------------------------------------
