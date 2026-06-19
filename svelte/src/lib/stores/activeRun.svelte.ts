@@ -12,11 +12,10 @@
 import { browser } from '$app/environment';
 import { toast } from 'svelte-sonner';
 import { api } from '$lib/api/client';
+import { RUN_TERMINAL } from '$lib/api/layers';
 import type { components } from '$lib/api/schema';
 
 type RunResponse = components['schemas']['RunResponse'];
-
-const TERMINAL = new Set(['succeeded', 'partial_success', 'failed', 'cancelled']);
 
 /** Injectable so tests can supply a fake EventSource. */
 export type EventSourceFactory = (url: string) => EventSource;
@@ -137,7 +136,7 @@ export class ActiveRun {
 		if (ev.run_id !== this.runId) return;
 		this.status = ev.status;
 		if (ev.status === 'pending' || ev.status === 'running') this.#sawRunning = true;
-		if (TERMINAL.has(ev.status)) this.#finish(ev.status);
+		if (RUN_TERMINAL.has(ev.status)) this.#finish(ev.status);
 	}
 
 	#finish(status: string): void {

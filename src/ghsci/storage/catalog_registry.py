@@ -1,10 +1,12 @@
-"""In-memory ``DatasetPresetRepository`` — delegates to the in-process registry.
+"""Registry-backed ``DatasetPresetRepository``.
 
-Per ``docs/architecture/04_CONFIGURATION_MANAGEMENT.md`` Layer A: the
-in-process ``ghsci.catalog.preset_registry`` is the source of truth in
-v1; the per-project ``catalog.dataset_preset`` table is a future-
-PostgreSQL projection. Both backends therefore read the same registry
-in v1, and the DuckDB adapter inherits this implementation.
+Per ``docs/architecture/04_CONFIGURATION_MANAGEMENT.md`` Layer A: the in-process
+``ghsci.catalog.preset_registry`` is the source of truth in v1; the per-project
+``catalog.dataset_preset`` table is a future-PostgreSQL projection. The DuckDB
+backend reads this registry in v1, so the implementation lives in a
+backend-neutral module rather than under a storage adapter — adapters must not
+own catalog policy (Dependency Rule; see
+``docs/adr/0001-eliminate-in-memory-storage-adapter.md``).
 """
 
 from __future__ import annotations
@@ -27,6 +29,8 @@ def _to_row(preset: object) -> DatasetPresetRow:
 
 
 class InMemoryDatasetPresetRepository:
+    """``DatasetPresetRepository`` reading the in-process Layer-A preset registry."""
+
     def get(self, preset_id: str) -> DatasetPresetRow:
         try:
             return _to_row(preset_registry.get(preset_id))

@@ -42,16 +42,16 @@ def project_db_locked(request: Request, project_id: UUID) -> bool:
     — the only case where the file is locked against the API's reads (DuckDB blocks
     a cross-process open while another process holds read-write; verified).
 
-    A spawned worker is tracked by run id on ``app.state.workers`` (an apply, the
-    ingest mutex-handoff path); an entry means that run owns the file cross-process.
-    In-process runs (indicator/report computes) share the API's own connection, so
-    DuckDB MVCC serves reads fine → returns ``False``. **Project-DB readers guard on
-    this**, so they serve during an in-process compute and 409 only during ingest."""
+    A spawned worker is tracked by run id by the ``WorkerSupervisor``
+    (``app.state.worker_supervisor``) — an apply, the ingest mutex-handoff path; a
+    tracked run owns the file cross-process. In-process runs (indicator/report
+    computes) share the API's own connection, so DuckDB MVCC serves reads fine →
+    returns ``False``. **Project-DB readers guard on this**, so they serve during
+    an in-process compute and 409 only during ingest."""
     run = in_flight_run(request, project_id)
     if run is None:
         return False
-    workers = getattr(request.app.state, "workers", {})
-    return run.id in workers
+    return bool(request.app.state.worker_supervisor.is_tracked(run.id))
 
 
 def open_project_backend_or_404(request: Request, project_id: UUID) -> Any:

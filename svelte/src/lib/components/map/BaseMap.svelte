@@ -4,6 +4,7 @@
 	import { MapLibre } from 'svelte-maplibre-gl';
 	import { AlertTriangle, Check, Crosshair, Map as MapIcon } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
+	import { Spinner } from '$lib/components/ui/spinner';
 	import { cn } from '$lib/utils';
 	import { BASEMAP_CONFIG, OPENFREEMAP_STYLES, type BasemapStyleOption } from './basemap';
 	import { fitMapToBbox, isValidBbox, type MapBbox } from './mapCamera';
@@ -104,8 +105,7 @@
 			aria-hidden={camera.revealed}
 		>
 			<span class="text-muted-foreground flex items-center gap-2 text-sm font-medium">
-				<span class="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
-				></span>
+				<Spinner class="size-4" aria-hidden="true" />
 				Loading map…
 			</span>
 		</div>

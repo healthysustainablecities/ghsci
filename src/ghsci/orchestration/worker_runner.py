@@ -20,6 +20,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -39,6 +40,7 @@ from ghsci.orchestration.worker_ipc import (
     read_events,
 )
 from ghsci.storage.ids import RunId
+from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.run import RunStatus
 
 _log = logging.getLogger("ghsci.orchestration.worker_runner")
@@ -47,7 +49,7 @@ _NON_TERMINAL_TASK = ("pending", "ready", "running")
 
 
 def apply_event(
-    event: WorkerEvent, *, backend: Any, bus: Any | None
+    event: WorkerEvent, *, backend: GlobalBackend, bus: Any | None
 ) -> RunStatus | None:
     """Apply one worker event to the real global ``backend`` and publish SSE on
     ``bus`` (may be ``None`` in tests without an SSE surface).
@@ -122,7 +124,7 @@ class WorkerHandle:
         run_id: RunId,
         proc: subprocess.Popen[bytes],
         read_fd: int,
-        backend: Any,
+        backend: GlobalBackend,
         bus: Any | None,
         on_done: Callable[[WorkerHandle], None] | None = None,
         liveness_write_fd: int | None = None,
@@ -321,4 +323,98 @@ def spawn_worker(
     return handle
 
 
-__all__ = ["WorkerHandle", "apply_event", "spawn_worker"]
+class WorkerSupervisor:
+    """Owns the live apply-worker subprocesses, keyed by run id.
+
+    One place spawns / tracks / cancels / reaps workers, replacing the bare
+    ``app.state.workers`` dict and the per-route ``_drop_worker`` closures. The
+    map is guarded by a lock because it's touched from two contexts: the async
+    request handlers (spawn, cancel) and each ``WorkerHandle``'s reader **thread**
+    (the ``on_done`` callback, when a run reaches a terminal state). Created once
+    per app and owned by the FastAPI lifespan, which calls :meth:`shutdown` on
+    stop.
+
+    The ``spawn`` callable is injectable so the map lifecycle is unit-testable
+    without launching real subprocesses; production uses :func:`spawn_worker`.
+    """
+
+    def __init__(
+        self,
+        *,
+        spawn: Callable[..., WorkerHandle] = spawn_worker,
+    ) -> None:
+        self._spawn = spawn
+        self._workers: dict[RunId, WorkerHandle] = {}
+        self._lock = threading.Lock()
+
+    def spawn(
+        self, job: WorkerJob, *, backend: GlobalBackend, bus: Any | None
+    ) -> WorkerHandle:
+        """Spawn + track an apply worker. The handle removes itself from the map
+        when its run reaches a terminal state (via the reader thread's
+        ``on_done``)."""
+        handle = self._spawn(job, backend=backend, bus=bus, on_done=self._forget)
+        with self._lock:
+            # Completion-before-registration guard: ``spawn_worker`` starts the
+            # reader thread before returning, so a fast worker can fire
+            # ``on_done`` (= ``_forget``) before we reach this line — finding
+            # nothing in the map to forget. ``terminal_status`` is set BEFORE
+            # ``on_done`` runs (both the normal and crash paths), so a handle
+            # that is already terminal must NOT be tracked: registering it would
+            # leave it in the map forever (``is_tracked`` stuck True → project-DB
+            # readers see ``pipeline_running`` after the subprocess is gone).
+            if handle.terminal_status is None:
+                self._workers[job.run_id] = handle
+        return handle
+
+    def _forget(self, handle: WorkerHandle) -> None:
+        # Pop by identity: a fast re-spawn of the same run id must not be evicted
+        # by the OLD worker's terminal callback (the bare ``workers.pop(rid)`` the
+        # routes used had this latent race).
+        with self._lock:
+            if self._workers.get(handle.run_id) is handle:
+                del self._workers[handle.run_id]
+
+    def get(self, run_id: RunId) -> WorkerHandle | None:
+        with self._lock:
+            return self._workers.get(run_id)
+
+    def is_tracked(self, run_id: RunId) -> bool:
+        """Whether a live worker for ``run_id`` is currently tracked — i.e. a
+        subprocess holds the project DB read-write. ``project_db_locked`` uses this
+        to decide whether a project-DB read must wait for an in-flight ingest."""
+        with self._lock:
+            return run_id in self._workers
+
+    def cancel(self, run_id: RunId) -> bool:
+        """Cooperatively cancel a tracked worker (SIGTERM its process group, which
+        flips the cancel flag its orchestrator polls). Returns ``True`` if a live
+        worker was signalled, ``False`` if none is tracked (already finished, or an
+        in-process run)."""
+        handle = self.get(run_id)
+        if handle is None:
+            return False
+        handle.terminate()
+        return True
+
+    def shutdown(self, *, grace_seconds: float = 0.5) -> None:
+        """Terminate — then kill — every live worker (FastAPI lifespan stop).
+        Best-effort: a worker also self-exits when the API dies via its liveness
+        pipe, so this is the graceful fast path; the watchdog covers crashes."""
+        with self._lock:
+            handles = list(self._workers.values())
+        for handle in handles:
+            try:
+                handle.terminate()
+            except Exception:  # noqa: BLE001 - best-effort shutdown
+                pass
+        if handles:
+            time.sleep(grace_seconds)
+            for handle in handles:
+                try:
+                    handle.kill()
+                except Exception:  # noqa: BLE001 - best-effort shutdown
+                    pass
+
+
+__all__ = ["WorkerHandle", "WorkerSupervisor", "apply_event", "spawn_worker"]

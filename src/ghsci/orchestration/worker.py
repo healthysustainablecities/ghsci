@@ -27,6 +27,9 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
+from ghsci.orchestration.lineage import build_lineage_emitter
+from ghsci.storage.interfaces.backend import ProjectBackend
+
 # Exit code when the worker self-terminates after being orphaned (the API parent
 # died). Distinct from 0 (clean run) and 1 (crash) so the worker log is unambiguous.
 _EXIT_ORPHANED = 3
@@ -83,23 +86,8 @@ def _install_parent_death_watch() -> None:
     ).start()
 
 
-def _build_lineage(deployment: Any) -> Any:
-    """File lineage emitter from the deployment, falling back to a no-op.
-
-    Lineage is best-effort observability — a misconfig must not stop the apply.
-    """
-    from ghsci.orchestration.lineage import FileLineageEmitter, NullLineageEmitter
-
-    try:
-        if deployment.lineage.transport == "file" and deployment.lineage.file_path:
-            return FileLineageEmitter(deployment.lineage.file_path)
-    except Exception:  # noqa: BLE001 - never block the apply on lineage setup
-        pass
-    return NullLineageEmitter()
-
-
 def _resolve_worker_apply_args(
-    deployment: Any, config: Any, project_backend: Any, job: Any
+    deployment: Any, config: Any, project_backend: ProjectBackend, job: Any
 ) -> Any:
     """Resolve the loader chain + params for the worker, mirroring the in-process
     apply path (``projects.py``).
@@ -109,7 +97,7 @@ def _resolve_worker_apply_args(
     worker derives it from its own ``deployment`` (a plain ``cache.dir`` subdir —
     no job-schema change), keeping it single-sourced with ``CacheSettings.dir_for``.
     Extracted so the wiring is unit-testable without the full stdin/subprocess
-    harness (cf. ``_build_lineage``).
+    harness (cf. ``build_lineage_emitter``).
     """
     from ghsci.orchestration.resolver import (
         StaticApplyConfigResult,
@@ -134,11 +122,12 @@ def _resolve_worker_apply_args(
         static_config=static_config,
         population_cache_dir=deployment.cache.dir_for("population"),
         gtfs_cache_dir=deployment.cache.dir_for("gtfs"),
+        transitland_api_key=deployment.gtfs.transitland_api_key,
     )
 
 
 def _resolve_run_phases(
-    deployment: Any, config: Any, project_backend: Any, job: Any
+    deployment: Any, config: Any, project_backend: ProjectBackend, job: Any
 ) -> dict[str, Any]:
     """Orchestrator phase arguments for this job's ``run_kind``.
 
@@ -232,6 +221,24 @@ def main() -> int:
         deployment = DeploymentConfig.model_validate_json(job.deployment_json)
         config = ProjectConfig.model_validate_json(job.config_json)
 
+        # Structured logging + correlation context for the subprocess: every
+        # worker log line carries the originating trace_id (from the launching
+        # request) plus run/project/worker_pid, so a subprocess log can be tied
+        # back to the request that spawned it.
+        from ghsci.observability import (
+            bind_log_context,
+            configure_logging,
+            trace_id_from_traceparent,
+        )
+
+        configure_logging(deployment)
+        bind_log_context(
+            worker_pid=os.getpid(),
+            run_id=job.run_id,
+            project_id=job.project_id,
+            trace_id=trace_id_from_traceparent(job.trace_context),
+        )
+
         from ghsci.storage.duckdb.worker_storage import (
             open_project_backend_standalone,
         )
@@ -287,7 +294,7 @@ def main() -> int:
             # WorkerEventBus is a duck-typed stand-in (publish no-op; is_cancelled
             # reads the SIGTERM flag) — see worker_adapters.
             event_bus=bus,  # type: ignore[arg-type]
-            lineage_emitter=_build_lineage(deployment),
+            lineage_emitter=build_lineage_emitter(deployment, strict=False),
             cleanup_paths_on_terminal=[Path(p) for p in job.staged_paths],
         )
         # prepare() emits tasks_planned + run_running; dispatch() emits per-task +

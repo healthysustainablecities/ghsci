@@ -63,6 +63,8 @@ test = [
     "pytest-sugar>=1.1.0",
     "pytest-html>=4.2.0",
     "pytest-benchmark>=4.0.0",         # per-indicator benchmark suite (tests/perf)
+    "pytest-xdist>=3.6.0",             # parallel test execution (-n auto); amortizes
+                                       # the per-test ephemeral-DuckDB setup cost
     "ruff>=0.15.0",
     "mypy>=1.20,<2.2",                # bounded pin: the CI type-check gate is
                                        # mandatory (ci.yml), so an unrelated mypy

@@ -1,6 +1,6 @@
 """DuckDB-backed ``FeatureRelationshipRepository`` with closure maintenance.
 
-Mirrors ``InMemoryFeatureRelationshipRepository`` against DuckDB SQL.
+The ``FeatureRelationshipRepository`` implementation against DuckDB SQL.
 The closure-maintenance algorithm is the architecture doc's four-case
 update; ``bulk_upsert_current_relationships`` wraps the whole
 validate-retire-insert-closure loop in
@@ -25,7 +25,7 @@ import duckdb
 from ghsci.storage._closure_read import Direction, assert_acyclic_containment
 from ghsci.storage._relationship_validation import reject_self_loop, validate_kind
 from ghsci.storage.duckdb._shared import aware as _aware
-from ghsci.storage.duckdb._shared import validate_feature_ids_current
+from ghsci.storage.duckdb._shared import bulk_insert_arrow, validate_feature_ids_current
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.ids import (
     FeatureId,
@@ -274,11 +274,11 @@ class DuckdbFeatureRelationshipRepository:
         # recompute over these base edges via a recursive CTE.
         new_ids = [str(uuid4()) for _ in writes]
         if writes:
-            import pyarrow as _pa
-
             n = len(writes)
-            table = _pa.table(
-                {
+            bulk_insert_arrow(
+                self._con,
+                relation="_rel_bulk_insert",
+                columns={
                     "id": new_ids,
                     "parent_feature_id": [str(w.parent_feature_id) for w in writes],
                     "child_feature_id": [str(w.child_feature_id) for w in writes],
@@ -297,16 +297,12 @@ class DuckdbFeatureRelationshipRepository:
                     "valid_to": [None] * n,
                     "is_current": [True] * n,
                     "created_at": [now] * n,
-                }
-            )
-            self._con.register("_rel_bulk_insert", table)
-            try:
-                self._con.execute(
+                },
+                insert_sql=(
                     f"INSERT INTO curated.feature_relationship ({_REL_COLUMNS}) "
                     f"SELECT {_REL_COLUMNS} FROM _rel_bulk_insert"
-                )
-            finally:
-                self._con.unregister("_rel_bulk_insert")
+                ),
+            )
 
         return new_ids
 
@@ -398,11 +394,11 @@ class DuckdbFeatureRelationshipRepository:
         # Bulk INSERT — vectorized Arrow ingestion.
         new_ids = [str(uuid4()) for _ in writes]
         if writes:
-            import pyarrow as _pa
-
             n = len(writes)
-            table = _pa.table(
-                {
+            bulk_insert_arrow(
+                self._con,
+                relation="_rel_slow_bulk_insert",
+                columns={
                     "id": new_ids,
                     "parent_feature_id": [str(w.parent_feature_id) for w in writes],
                     "child_feature_id": [str(w.child_feature_id) for w in writes],
@@ -421,16 +417,12 @@ class DuckdbFeatureRelationshipRepository:
                     "valid_to": [None] * n,
                     "is_current": [True] * n,
                     "created_at": [now] * n,
-                }
-            )
-            self._con.register("_rel_slow_bulk_insert", table)
-            try:
-                self._con.execute(
+                },
+                insert_sql=(
                     f"INSERT INTO curated.feature_relationship ({_REL_COLUMNS}) "
                     f"SELECT {_REL_COLUMNS} FROM _rel_slow_bulk_insert"
-                )
-            finally:
-                self._con.unregister("_rel_slow_bulk_insert")
+                ),
+            )
         return new_ids
 
     # ---- Validation -------------------------------------------------

@@ -24,6 +24,9 @@
 	import ExportMenu from '$lib/components/results/ExportMenu.svelte';
 	import MetricCombobox from '$lib/components/results/MetricCombobox.svelte';
 	import ResultsMap from '$lib/components/results/ResultsMap.svelte';
+	import { LoadingState } from '$lib/components/ui/loading-state';
+	import { Skeleton } from '$lib/components/ui/skeleton';
+	import { Spinner } from '$lib/components/ui/spinner';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
@@ -196,9 +199,7 @@
 	{#if !projectStore.id}
 		<!-- redirecting to the selector -->
 	{:else if manifest.isPending || listing.isPending || analysisState.isPending}
-		<div class="text-muted-foreground flex h-full items-center justify-center text-sm">
-			Loading results…
-		</div>
+		<LoadingState message="Loading results…" />
 	{:else if manifest.isError}
 		<div class="text-destructive flex h-full items-center justify-center text-sm">
 			Could not load results. Is the backend running?
@@ -228,29 +229,6 @@
 				regionLoading={regionLayer.isPending}
 				{selection}
 			/>
-			{#if metricLoading}
-				<div
-					class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-background/10 backdrop-blur-[1px]"
-				>
-					<div
-						role="status"
-						aria-live="polite"
-						class="bg-background/90 text-foreground rounded-lg border p-3 shadow-lg backdrop-blur px-4"
-					>
-						<div class="flex items-center gap-2">
-							<span
-								class="text-primary h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
-							></span>
-							<div>
-								<p class="text-xs font-medium">Loading</p>
-							</div>
-						</div>
-						<div class="bg-muted mt-3 h-1 overflow-hidden rounded-full">
-							<div class="bg-primary/70 h-full w-1/2 animate-pulse rounded-full"></div>
-						</div>
-					</div>
-				</div>
-			{/if}
 			<!-- Floating legend over the map (Felt/Kepler style); non-interactive
 						 so it never steals map drags. Frees the panel's vertical space. -->
 			<div
@@ -282,9 +260,7 @@
 					class="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
 				>
 					<div class="flex items-center gap-2">
-						<span
-							class="text-primary h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
-						></span>
+						<Spinner class="text-primary size-4" aria-hidden="true" />
 						<div>
 							<p class="text-sm font-medium">Loading</p>
 							<p class="text-muted-foreground text-xs">
@@ -293,12 +269,12 @@
 						</div>
 					</div>
 					<div class="mt-4 space-y-2">
-						<div class="bg-muted h-7 w-28 animate-pulse rounded"></div>
+						<Skeleton class="h-7 w-28" />
 						<div class="grid grid-cols-4 gap-2">
-							<div class="bg-muted h-10 animate-pulse rounded"></div>
-							<div class="bg-muted h-10 animate-pulse rounded"></div>
-							<div class="bg-muted h-10 animate-pulse rounded"></div>
-							<div class="bg-muted h-10 animate-pulse rounded"></div>
+							<Skeleton class="h-10" />
+							<Skeleton class="h-10" />
+							<Skeleton class="h-10" />
+							<Skeleton class="h-10" />
 						</div>
 					</div>
 				</div>
@@ -310,12 +286,12 @@
 					</div>
 					<div class="rounded-lg border p-3">
 						<div class="flex h-32 items-end gap-1">
-							<div class="bg-muted h-16 flex-1 animate-pulse rounded-sm"></div>
-							<div class="bg-muted h-24 flex-1 animate-pulse rounded-sm"></div>
-							<div class="bg-muted h-20 flex-1 animate-pulse rounded-sm"></div>
-							<div class="bg-muted h-12 flex-1 animate-pulse rounded-sm"></div>
-							<div class="bg-muted h-8 flex-1 animate-pulse rounded-sm"></div>
-							<div class="bg-muted h-5 flex-1 animate-pulse rounded-sm"></div>
+							<Skeleton class="h-16 flex-1 rounded-sm" />
+							<Skeleton class="h-24 flex-1 rounded-sm" />
+							<Skeleton class="h-20 flex-1 rounded-sm" />
+							<Skeleton class="h-12 flex-1 rounded-sm" />
+							<Skeleton class="h-8 flex-1 rounded-sm" />
+							<Skeleton class="h-5 flex-1 rounded-sm" />
 						</div>
 					</div>
 				</section>

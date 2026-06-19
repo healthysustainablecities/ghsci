@@ -8,18 +8,21 @@ powers the project selector. Completeness is enforced only at apply.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
-from ghsci.storage.memory import MemoryBackend
+from tests._support.duckdb_backend import duckdb_backend
 
 
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(create_app(MemoryBackend()))
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    with duckdb_backend(tmp_path) as backend:
+        yield TestClient(create_app(backend))
 
 
 def _partial(name: str = "Atlas", codename: str = "atlas") -> dict:

@@ -1,14 +1,15 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import type { GeoJSONSource, Map as MlMap } from 'maplibre-gl';
-	import { cn } from '$lib/utils';
-	import { BASEMAP_CONFIG } from '$lib/components/map/basemap';
-	import { MapCamera } from '$lib/components/map/mapCamera.svelte';
 	import {
 		aoiBufferLinePaint,
 		aoiRegionFillPaint,
 		aoiRegionLinePaint
 	} from '$lib/components/map/aoi';
+	import { BASEMAP_CONFIG } from '$lib/components/map/basemap';
+	import { MapCamera } from '$lib/components/map/mapCamera.svelte';
+	import { Spinner } from '$lib/components/ui/spinner';
+	import { cn } from '$lib/utils';
+	import type { GeoJSONSource, Map as MlMap } from 'maplibre-gl';
+	import { onMount } from 'svelte';
 
 	// AOI map preview: draws the project region on the shared basemap as the
 	// canonical AOI depiction — the real boundary SOLID, the buffer halo DASHED —
@@ -146,9 +147,8 @@
 	>
 		{#if loading || !camera.revealed}
 			<span class="text-muted-foreground flex items-center gap-2 text-sm font-medium">
-				<span class="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
-				></span>
-				Loading map…
+				<Spinner class="size-4" aria-hidden="true" />
+				Loading…
 			</span>
 		{/if}
 	</div>

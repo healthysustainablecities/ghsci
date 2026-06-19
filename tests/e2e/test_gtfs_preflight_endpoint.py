@@ -13,14 +13,14 @@ from ghsci.api import create_app
 from ghsci.loaders.builtins import _gtfs_fetch
 from ghsci.loaders.builtins._gtfs_fetch import GtfsFeedCandidate, GtfsFetchSpec
 from ghsci.settings import DeploymentConfig
-from ghsci.storage.memory import MemoryBackend
+from tests._support.duckdb_backend import duckdb_backend
 
 pytestmark = pytest.mark.e2e
 
 
 @pytest.fixture
-def client() -> Iterator[TestClient]:
-    with TestClient(create_app(MemoryBackend())) as c:
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    with duckdb_backend(tmp_path) as backend, TestClient(create_app(backend)) as c:
         yield c
 
 

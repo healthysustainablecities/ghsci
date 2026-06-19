@@ -35,13 +35,16 @@ from ghsci.orchestration.worker_ipc import (
     WorkerEvent,
 )
 from ghsci.storage.ids import (
+    ConfigSnapshotId,
     IndicatorResultSetId,
     IngestionRunId,
+    ProjectId,
     ReportRunId,
     RunId,
+    ScenarioId,
     TaskId,
 )
-from ghsci.storage.interfaces.run import RunRow, RunStatus
+from ghsci.storage.interfaces.run import RunKind, RunRow, RunStatus
 from ghsci.storage.interfaces.task import TaskRow, TaskStatus, TaskWrite
 
 Emit = Callable[[WorkerEvent], None]
@@ -59,6 +62,28 @@ def stream_emitter(stream: Any) -> Emit:
 class _RunNamespace:
     def __init__(self, parent: WorkerGlobalBackend) -> None:
         self._p = parent
+
+    def open_run(
+        self,
+        *,
+        project_id: ProjectId,
+        config_snapshot_id: ConfigSnapshotId,
+        kind: RunKind,
+        intent_json: dict[str, Any],
+        scenario_id: ScenarioId | None,
+        created_by: str,
+        code_version: str,
+        trace_context: str | None = None,
+    ) -> RunRow:
+        # The apply worker never opens runs: the API opens the run (via
+        # open_apply_atomic) before spawning the worker and passes the run_row
+        # into Orchestrator.prepare(). This half of the RunProgressWriter
+        # contract is therefore unreachable in the worker; it exists only so the
+        # stand-in satisfies the protocol the orchestrator depends on.
+        raise NotImplementedError(
+            "WorkerGlobalBackend cannot open runs; the API owns run creation "
+            "(open_apply_atomic) and passes the run_row into Orchestrator.prepare()"
+        )
 
     def get(self, run_id: RunId) -> RunRow:
         return self._p._run

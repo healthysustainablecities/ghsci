@@ -18,6 +18,8 @@ import pytest
 
 from ghsci.indicators import indicator_registry
 
+pytestmark = pytest.mark.unit
+
 
 @pytest.fixture(autouse=True)
 def _restore_indicator_registry() -> Iterator[None]:
@@ -132,10 +134,11 @@ def test_family_1_kernel_yields_score_per_observation() -> None:
     }
     rows = list(kernel(None, inputs, params))
     assert len(rows) == 3
-    # d=0 → ~1.0; d=500 (threshold) → 0.5; d=1000 → ~0.007.
-    assert rows[0].value > 0.99
-    assert rows[1].value == pytest.approx(0.5)
-    assert rows[2].value < 0.01
+    # Default scoring="binary", threshold_m=500 (legacy v0 parity): 1 if
+    # d ≤ 500 else 0. (soft_threshold is opt-in; see AccessScoreParams.)
+    assert rows[0].value == pytest.approx(1.0)  # d=0
+    assert rows[1].value == pytest.approx(1.0)  # d=500 (== threshold, ≤)
+    assert rows[2].value == pytest.approx(0.0)  # d=1000
 
 
 def test_family_3_pt_any_takes_max_of_osm_and_gtfs() -> None:
@@ -149,11 +152,11 @@ def test_family_3_pt_any_takes_max_of_osm_and_gtfs() -> None:
     assert rows[0].value == 0.8
 
 
-def test_family_3_daily_living_uses_default_equal_weights() -> None:
+def test_family_3_daily_living_default_sum_of_three_components() -> None:
     _all_slugs()
     kernel = indicator_registry.get("sp_daily_living_score")
     spec = kernel.__indicator_spec__  # type: ignore[attr-defined]
-    params = spec.parameters_model()
+    params = spec.parameters_model()  # default formula="sum" (published v0 method)
     inputs = {
         "fresh_food_market": [_Row(_fid("sp"), 1.0)],
         "convenience": [_Row(_fid("sp"), 0.0)],
@@ -161,8 +164,9 @@ def test_family_3_daily_living_uses_default_equal_weights() -> None:
         "public_open_space_any": [_Row(_fid("sp"), 0.0)],
     }
     rows = list(kernel(None, inputs, params))
-    # weighted mean = (0.25 * 1 + 0.25 * 0 + 0.25 * 1 + 0.25 * 0) / 1.0 = 0.5
-    assert rows[0].value == pytest.approx(0.5)
+    # "sum" default: fresh_food_market + convenience + pt_any = 1 + 0 + 1 = 2
+    # (public_open_space_any + weights are ignored under "sum"; range 0–3).
+    assert rows[0].value == pytest.approx(2.0)
 
 
 def test_family_3_walkability_uses_component_aliases_default() -> None:
@@ -172,7 +176,9 @@ def test_family_3_walkability_uses_component_aliases_default() -> None:
     _all_slugs()
     kernel = indicator_registry.get("sp_walkability_index")
     spec = kernel.__indicator_spec__  # type: ignore[attr-defined]
-    params = spec.parameters_model()
+    # reference="benchmark": z vs the supplied 25-city reference (the default
+    # "within_city" would z a single point against its own mean/sd → 0).
+    params = spec.parameters_model(reference="benchmark")
     inputs = {
         "pop_density": [_Row(_fid("sp"), 12.0)],
         "intersection_density": [_Row(_fid("sp"), 140.0)],

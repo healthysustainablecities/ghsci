@@ -8,7 +8,7 @@ orchestration).
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, ClassVar
 
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
@@ -37,12 +37,43 @@ _PROBLEM_TYPE_BASE = "https://docs.ghsci.org/errors/"
 _log = logging.getLogger("ghsci.api")
 
 
-class InFlightConfigConflictError(Exception):
+class ProblemError(Exception):
+    """Base for app-defined errors that map to a *static* RFC 9457 problem.
+
+    A single handler (:func:`problem_error_handler`, registered against this base)
+    serves every subclass via MRO dispatch — the subclass declares its HTTP
+    mapping as class attributes plus optional per-instance ``context`` / ``detail``,
+    so adding an app error no longer means adding a near-identical handler +
+    registration. External exceptions (pydantic / FastAPI / storage / pagination)
+    keep their own handlers — we can't add these attributes to classes we don't own.
+    """
+
+    http_status: ClassVar[int]
+    problem_code: ClassVar[str]
+    problem_title: ClassVar[str]
+    problem_detail: ClassVar[str | None] = None
+    """Static detail; ``None`` falls back to ``str(self)`` (the exception message)."""
+
+    def problem_context(self) -> dict[str, Any] | None:
+        """Per-instance ``context`` object for the problem body (default: none)."""
+        return None
+
+
+class InFlightConfigConflictError(ProblemError):
     """``POST /apply`` received a config whose hash differs from the
     project's currently-in-flight run. We refuse to silently swap
     snapshots underneath the running orchestrator. Maps to RFC 9457
     409 ``in_flight_config_conflict`` so the client can wait for
     the in-flight run or POST /cancel before retrying."""
+
+    http_status = 409
+    problem_code = "in_flight_config_conflict"
+    problem_title = "A run with a different config is already in flight"
+    problem_detail = (
+        "An apply is already running or pending for this project under a "
+        "different config_hash. Cancel it via POST /api/v1/runs/{id}/cancel or "
+        "wait for it to terminate before retrying."
+    )
 
     def __init__(
         self,
@@ -64,15 +95,30 @@ class InFlightConfigConflictError(Exception):
             f"{existing_repr}; request has {request_config_hash[:12]}…"
         )
 
+    def problem_context(self) -> dict[str, Any] | None:
+        return {
+            "in_flight_run_id": self.in_flight_run_id,
+            "in_flight_config_hash": self.in_flight_config_hash,
+            "request_config_hash": self.request_config_hash,
+        }
 
-class RegionResolutionError(Exception):
+
+class RegionResolutionError(ProblemError):
     """A region preview/resolve request could not be turned into a valid ROI."""
 
+    http_status = 400
+    problem_code = "region_resolution_failed"
+    problem_title = "Region could not be resolved"
 
-class IngestRequiredError(Exception):
+
+class IngestRequiredError(ProblemError):
     """``POST …/indicators/run`` for a project with no successful ingest
     (kind=``apply``) run — there is no data to compute indicators against.
     Maps to RFC 9457 409 ``ingest_required``: build the project first."""
+
+    http_status = 409
+    problem_code = "ingest_required"
+    problem_title = "No ingested data to compute indicators against"
 
     def __init__(self, project_id: str) -> None:
         self.project_id = project_id
@@ -81,12 +127,19 @@ class IngestRequiredError(Exception):
             "apply the project config first, then compute indicators"
         )
 
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"project_id": self.project_id}
 
-class NoSchedulableIndicatorsError(Exception):
+
+class NoSchedulableIndicatorsError(ProblemError):
     """``POST …/indicators/run`` resolved zero schedulable indicators against
     the project's ingested data. Maps to RFC 9457 422
     ``no_schedulable_indicators`` — the ingested state satisfies no
     registered indicator's declared inputs (e.g. the ingest was partial)."""
+
+    http_status = 422
+    problem_code = "no_schedulable_indicators"
+    problem_title = "No indicators are schedulable"
 
     def __init__(self, project_id: str) -> None:
         self.project_id = project_id
@@ -96,11 +149,18 @@ class NoSchedulableIndicatorsError(Exception):
             "failed loader steps"
         )
 
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"project_id": self.project_id}
 
-class PipelineRunningError(Exception):
+
+class PipelineRunningError(ProblemError):
     """A project-DB read was attempted while an apply holds the project DB
     lock (the worker owns it read-write exclusively). Maps to RFC 9457 409
     ``pipeline_running`` — the client polls until the apply completes."""
+
+    http_status = 409
+    problem_code = "pipeline_running"
+    problem_title = "Pipeline running"
 
     def __init__(self, project_id: str) -> None:
         self.project_id = project_id
@@ -109,33 +169,54 @@ class PipelineRunningError(Exception):
             "project data is unavailable until it completes"
         )
 
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"project_id": self.project_id}
 
-class DraftNotFoundError(Exception):
+
+class DraftNotFoundError(ProblemError):
     """``GET …/draft`` for a project that has no draft yet. Distinct from
     ``UnknownProjectError`` so the 404 body says "no draft" rather than the
     misleading "project not found" (the web store hydrates from defaults on
     this 404 either way)."""
 
+    http_status = 404
+    problem_code = "no_draft"
+    problem_title = "Draft not found"
+
     def __init__(self, project_id: str) -> None:
         self.project_id = project_id
         super().__init__(f"project {project_id} has no draft config")
 
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"project_id": self.project_id}
 
-class UploadRejectedError(Exception):
+
+class UploadRejectedError(ProblemError):
     """A file upload was rejected before/at storage — uploads disabled (no
     ``uploads_dir``), unknown profile ``kind``, or a disallowed file type.
     Maps to RFC 9457 400."""
 
+    http_status = 400
+    problem_code = "upload_rejected"
+    problem_title = "Upload rejected"
 
-class PayloadTooLargeError(Exception):
+
+class PayloadTooLargeError(ProblemError):
     """An upload exceeded its profile's ``max_size_bytes`` (enforced mid-stream,
     not from a spoofable ``Content-Length``). Maps to RFC 9457 413."""
+
+    http_status = 413
+    problem_code = "payload_too_large"
+    problem_title = "Payload Too Large"
 
     def __init__(self, max_bytes: int) -> None:
         self.max_bytes = max_bytes
         super().__init__(
             f"upload exceeds the {max_bytes}-byte limit for this file type"
         )
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"max_bytes": self.max_bytes}
 
 
 def _problem(
@@ -170,6 +251,21 @@ def _problem(
         status_code=status,
         media_type="application/problem+json",
         headers=headers,
+    )
+
+
+async def problem_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """One handler for every :class:`ProblemError` subclass — registered against
+    the base, so Starlette dispatches each subclass here by MRO. The exception
+    carries its own HTTP mapping (status / code / title / optional context)."""
+    assert isinstance(exc, ProblemError)
+    return _problem(
+        request,
+        status=exc.http_status,
+        code=exc.problem_code,
+        title=exc.problem_title,
+        detail=exc.problem_detail if exc.problem_detail is not None else str(exc),
+        context=exc.problem_context(),
     )
 
 
@@ -214,117 +310,6 @@ async def unresolvable_config_handler(request: Request, exc: Exception) -> JSONR
         code="unresolvable_config",
         title="Project config cannot be applied in v1",
         detail=str(exc),
-    )
-
-
-async def in_flight_config_conflict_handler(
-    request: Request, exc: Exception
-) -> JSONResponse:
-    """``POST /apply`` received a config whose hash differs from the
-    project's currently-in-flight run. Maps to RFC 9457 409 so the
-    client can wait or POST /cancel before retrying — never silently
-    swap snapshots underneath the running orchestrator."""
-    assert isinstance(exc, InFlightConfigConflictError)
-    return _problem(
-        request,
-        status=409,
-        code="in_flight_config_conflict",
-        title="A run with a different config is already in flight",
-        detail=(
-            "An apply is already running or pending for this project "
-            "under a different config_hash. Cancel it via "
-            "POST /api/v1/runs/{id}/cancel or wait for it to terminate "
-            "before retrying."
-        ),
-        context={
-            "in_flight_run_id": exc.in_flight_run_id,
-            "in_flight_config_hash": exc.in_flight_config_hash,
-            "request_config_hash": exc.request_config_hash,
-        },
-    )
-
-
-async def pipeline_running_handler(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, PipelineRunningError)
-    return _problem(
-        request,
-        status=409,
-        code="pipeline_running",
-        title="Pipeline running",
-        detail=str(exc),
-        context={"project_id": exc.project_id},
-    )
-
-
-async def draft_not_found_handler(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, DraftNotFoundError)
-    return _problem(
-        request,
-        status=404,
-        code="no_draft",
-        title="Draft not found",
-        detail=str(exc),
-        context={"project_id": exc.project_id},
-    )
-
-
-async def ingest_required_handler(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, IngestRequiredError)
-    return _problem(
-        request,
-        status=409,
-        code="ingest_required",
-        title="No ingested data to compute indicators against",
-        detail=str(exc),
-        context={"project_id": exc.project_id},
-    )
-
-
-async def no_schedulable_indicators_handler(
-    request: Request, exc: Exception
-) -> JSONResponse:
-    assert isinstance(exc, NoSchedulableIndicatorsError)
-    return _problem(
-        request,
-        status=422,
-        code="no_schedulable_indicators",
-        title="No indicators are schedulable",
-        detail=str(exc),
-        context={"project_id": exc.project_id},
-    )
-
-
-async def region_resolution_handler(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, RegionResolutionError)
-    return _problem(
-        request,
-        status=400,
-        code="region_resolution_failed",
-        title="Region could not be resolved",
-        detail=str(exc),
-    )
-
-
-async def upload_rejected_handler(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, UploadRejectedError)
-    return _problem(
-        request,
-        status=400,
-        code="upload_rejected",
-        title="Upload rejected",
-        detail=str(exc),
-    )
-
-
-async def payload_too_large_handler(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, PayloadTooLargeError)
-    return _problem(
-        request,
-        status=413,
-        code="payload_too_large",
-        title="Payload Too Large",
-        detail=str(exc),
-        context={"max_bytes": exc.max_bytes},
     )
 
 

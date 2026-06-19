@@ -22,6 +22,7 @@ from ghsci.catalog.resolution import resolve_source_selection
 from ghsci.settings.metadata import DatasetMetadata
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.ids import DataSourceId, FeatureTypeId
+from ghsci.storage.interfaces.backend import ProjectBackend
 
 # Citation fallback for derived chain links that have no external upstream
 # attribution (region, network, sample_points, poi, open_space — all produced
@@ -77,7 +78,7 @@ class Provisioned(BaseModel):
 
 def provision_apply(
     project_config: ProjectConfig,
-    project_backend: Any,
+    project_backend: ProjectBackend,
 ) -> Provisioned:
     """Idempotently provision the apply's feature types + sources.
 

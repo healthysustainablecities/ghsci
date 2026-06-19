@@ -25,6 +25,7 @@ from ghsci.orchestration.lineage import (
     LineageEmitter,
     NullLineageEmitter,
     OpenLineageEvent,
+    build_lineage_emitter,
 )
 from ghsci.orchestration.orchestrator import Orchestrator
 from ghsci.orchestration.resolver import (
@@ -50,6 +51,7 @@ __all__ = [
     "TaskStatusEvent",
     "UnresolvableConfigError",
     "build_apply_dag",
+    "build_lineage_emitter",
     "resolve_apply_args",
     "validate_static_apply_config",
 ]

@@ -9,6 +9,7 @@ fire on dispatch terminal. Per-task emission is opt-in (slice
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from uuid import uuid4
 
@@ -17,8 +18,13 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from ghsci.orchestration import FileLineageEmitter, InMemoryLineageEmitter
-from ghsci.storage.memory import MemoryBackend
 from ghsci.testing import make_project_config
+from tests._support.duckdb_backend import duckdb_backend
+
+# A W3C-valid traceparent (32-hex trace-id + 16-hex span-id). The request
+# middleware validates + normalizes the inbound traceparent, regenerating any
+# malformed value — so trace_context propagates verbatim only when well-formed.
+_VALID_TRACEPARENT = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
 
 
 def _payload() -> dict:
@@ -29,8 +35,9 @@ def _payload() -> dict:
 
 
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(create_app(MemoryBackend()))
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    with duckdb_backend(tmp_path) as backend:
+        yield TestClient(create_app(backend))
 
 
 @pytest.mark.e2e
@@ -44,7 +51,7 @@ def test_apply_emits_start_then_complete_lineage_events(
     response = client.post(
         f"/api/v1/projects/{pid}/apply",
         json=_payload(),
-        headers={"Prefer": "wait=10", "traceparent": "00-abc123-def456-01"},
+        headers={"Prefer": "wait=10", "traceparent": _VALID_TRACEPARENT},
     )
     assert response.status_code == 202
     run_id = response.json()["run_id"]
@@ -72,7 +79,7 @@ def test_apply_emits_start_then_complete_lineage_events(
     assert apply_facet["config_snapshot_id"]
 
     parent_facet = start.run["facets"]["parent"]
-    assert parent_facet["trace_context"] == "00-abc123-def456-01"
+    assert parent_facet["trace_context"] == _VALID_TRACEPARENT
 
     # Job naming convention.
     assert start.job["namespace"] == "ghsci"

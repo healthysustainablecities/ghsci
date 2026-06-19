@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -23,22 +24,22 @@ from ghsci.settings import (
     RegionFromPlace,
 )
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
-from ghsci.storage.memory import MemoryBackend
 from ghsci.testing import (
     FakeGeocodingService,
     make_geocode_result,
     make_project_config,
 )
+from tests._support.duckdb_backend import duckdb_backend
 
 
 @pytest.fixture
-def app_and_backend() -> tuple[Any, MemoryBackend]:
-    backend = MemoryBackend()
-    return create_app(backend), backend
+def app_and_backend(tmp_path: Path) -> Iterator[tuple[Any, Any]]:
+    with duckdb_backend(tmp_path) as backend:
+        yield create_app(backend), backend
 
 
 @pytest.fixture
-def client(app_and_backend: tuple[Any, MemoryBackend]) -> TestClient:
+def client(app_and_backend: tuple[Any, Any]) -> TestClient:
     app, _backend = app_and_backend
     return TestClient(app)
 
@@ -79,7 +80,7 @@ def _project_config() -> ProjectConfig:
     )
 
 
-def _seed_current_region(backend: MemoryBackend, project_id: ProjectId) -> None:
+def _seed_current_region(backend: Any, project_id: ProjectId) -> None:
     project_backend = backend.open_project_backend(project_id)
     ftype = project_backend.feature_type.upsert_feature_type(
         type_slug="region", name="Region", geometry_family="polygon"
@@ -316,7 +317,7 @@ def test_region_preview_file_hash_tracks_content_in_unrestricted_mode(
 
 @pytest.mark.e2e
 def test_region_preview_file_hash_tracks_content_in_uploads_mode(
-    app_and_backend: tuple[Any, MemoryBackend], tmp_path: Path
+    app_and_backend: tuple[Any, Any], tmp_path: Path
 ) -> None:
     app, _backend = app_and_backend
     uploads = tmp_path / "uploads"
@@ -446,7 +447,7 @@ def test_region_preview_rejects_unreadable_file_as_region_resolution_error(
 
 @pytest.mark.e2e
 def test_region_preview_respects_uploads_dir_sandbox(
-    app_and_backend: tuple[Any, MemoryBackend], tmp_path: Path
+    app_and_backend: tuple[Any, Any], tmp_path: Path
 ) -> None:
     app, _backend = app_and_backend
     uploads = tmp_path / "uploads"
@@ -468,7 +469,7 @@ def test_region_preview_respects_uploads_dir_sandbox(
 
 @pytest.mark.e2e
 def test_region_preview_uploads_mode_rejects_sidecar_vector_format(
-    app_and_backend: tuple[Any, MemoryBackend], tmp_path: Path
+    app_and_backend: tuple[Any, Any], tmp_path: Path
 ) -> None:
     app, _backend = app_and_backend
     uploads = tmp_path / "uploads"
@@ -491,7 +492,7 @@ def test_region_preview_uploads_mode_rejects_sidecar_vector_format(
 
 @pytest.mark.e2e
 def test_place_resolve_returns_pinned_identity(
-    app_and_backend: tuple[Any, MemoryBackend],
+    app_and_backend: tuple[Any, Any],
 ) -> None:
     app, _backend = app_and_backend
     fake = FakeGeocodingService(
@@ -531,7 +532,7 @@ def test_place_resolve_returns_pinned_identity(
 
 @pytest.mark.e2e
 def test_place_resolve_pinned_lookup_and_error_surface(
-    app_and_backend: tuple[Any, MemoryBackend],
+    app_and_backend: tuple[Any, Any],
 ) -> None:
     from ghsci.geocoding import GeocodingNotFound
 
@@ -562,7 +563,7 @@ def test_place_resolve_pinned_lookup_and_error_surface(
 
 @pytest.mark.e2e
 def test_region_preview_place_uses_geocoder(
-    app_and_backend: tuple[Any, MemoryBackend],
+    app_and_backend: tuple[Any, Any],
 ) -> None:
     app, _backend = app_and_backend
     fake = FakeGeocodingService(make_geocode_result(display_name="Preview Place"))
@@ -596,7 +597,7 @@ def test_region_preview_place_uses_geocoder(
 
 @pytest.mark.e2e
 def test_place_resolve_reuses_app_region_geocoder(
-    app_and_backend: tuple[Any, MemoryBackend], monkeypatch: pytest.MonkeyPatch
+    app_and_backend: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import ghsci.geocoding.nominatim as nominatim
     import ghsci.geocoding.provider as provider
@@ -633,7 +634,7 @@ def test_place_resolve_reuses_app_region_geocoder(
 
 @pytest.mark.e2e
 def test_place_resolve_injected_geocoder_overrides_region_geocoder(
-    app_and_backend: tuple[Any, MemoryBackend],
+    app_and_backend: tuple[Any, Any],
 ) -> None:
     app, _backend = app_and_backend
     singleton = FakeGeocodingService(make_geocode_result(display_name="singleton"))
@@ -681,7 +682,7 @@ def test_place_resolve_malformed_json_returns_problem_json(client: TestClient) -
 
 @pytest.mark.e2e
 def test_project_current_region_get_and_etag(
-    app_and_backend: tuple[Any, MemoryBackend],
+    app_and_backend: tuple[Any, Any],
 ) -> None:
     app, backend = app_and_backend
     project_id = ProjectId(uuid4())
@@ -713,7 +714,7 @@ def test_project_current_region_get_and_etag(
 
 @pytest.mark.e2e
 def test_project_current_region_404_before_region_exists(
-    app_and_backend: tuple[Any, MemoryBackend],
+    app_and_backend: tuple[Any, Any],
 ) -> None:
     app, backend = app_and_backend
     project_id = ProjectId(uuid4())

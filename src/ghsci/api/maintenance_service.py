@@ -9,10 +9,10 @@ backend, which already owns per-project DB + artifact filesystem cleanup (see
 ``DuckdbBackend.delete_project``); ``factory_reset`` here composes the backend
 ``delete_all_projects`` with the cross-project fs clears (the full "factory reset").
 
-Filesystem ops are meaningful only on a real (DuckDB) deployment. MemoryBackend / test
-apps have no ``deployment`` (the apply route reads ``getattr(app.state, "deployment",
-None)``), so every fs function treats ``deployment is None`` as "no roots": usage is
-zero and clears are no-ops rather than crashing.
+Filesystem ops are meaningful only on a real (DuckDB) deployment. A test app with no
+bound deployment has no ``deployment`` (the apply route reads ``getattr(app.state,
+"deployment", None)``), so every fs function treats ``deployment is None`` as "no
+roots": usage is zero and clears are no-ops rather than crashing.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.layer_registry import LAYER_REGISTRY
 from ghsci.settings.deployment import DeploymentConfig
+from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
 
 
 class StorageCategory(BaseModel):
@@ -91,7 +92,8 @@ def _dir_size(path: Path) -> int:
 
 def storage_usage(deployment: DeploymentConfig | None) -> StorageUsage:
     """Disk footprint of every disposable + canonical data category. Returns an
-    empty/zero report when there is no deployment (MemoryBackend / tests)."""
+    empty/zero report when there is no deployment (a test app with no bound
+    deployment)."""
     if deployment is None:
         return StorageUsage(categories=[], total_bytes=0)
     storage = deployment.storage
@@ -221,14 +223,14 @@ def _audit_memory_project(project_backend: Any) -> CuratedIntegrityAudit:
     )
 
 
-def audit_curated_integrity(project_backend: Any) -> CuratedIntegrityAudit:
+def audit_curated_integrity(project_backend: ProjectBackend) -> CuratedIntegrityAudit:
     """Audit canonical dependent rows for one project backend."""
     if hasattr(project_backend, "_con"):
         return _audit_duckdb_project(project_backend)
     return _audit_memory_project(project_backend)
 
 
-def repair_curated_integrity(project_backend: Any) -> CuratedIntegrityAudit:
+def repair_curated_integrity(project_backend: ProjectBackend) -> CuratedIntegrityAudit:
     """Retire invalid current dependent rows, then return a fresh audit.
 
     This intentionally does not guess-remap values. Projects with choropleth
@@ -274,7 +276,7 @@ def clear_scratch(deployment: DeploymentConfig | None) -> None:
     _clear_dir_contents(Path(deployment.storage.data_dir) / "scratch")
 
 
-def factory_reset(backend: Any, deployment: DeploymentConfig | None) -> None:
+def factory_reset(backend: GlobalBackend, deployment: DeploymentConfig | None) -> None:
     """Return the system to first-run state: delete every project (DB tiers +
     per-project dirs, via ``backend.delete_all_projects``) THEN clear the
     cross-project download cache + scratch. ``delete_all_projects`` raises

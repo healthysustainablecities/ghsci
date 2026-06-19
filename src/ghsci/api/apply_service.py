@@ -34,6 +34,7 @@ from ghsci.orchestration.resolver import (
 )
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.project_config import UnknownProjectError
 
 _log = logging.getLogger(__name__)
@@ -112,7 +113,7 @@ def prepare_apply(
     *,
     config: ProjectConfig,
     paths: Any,
-    backend: Any,
+    backend: GlobalBackend,
     repo: Any,
     project_pid: ProjectId,
     force_refresh: bool,
