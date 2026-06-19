@@ -154,6 +154,12 @@ pure domain logic regardless.
 
 ## Recommendations surfaced by the spike (orthogonal — not blocking)
 
+*All three implemented 2026-06-19 (post-migration follow-up): pytest-xdist `-n auto`
+wired into the unit/contract/integration/e2e make targets (test-fast ≈61s→26s); the
+5 stale unmarked tests fixed to their documented default behaviour + gated with
+`pytestmark`; the redundant `INSTALL spatial` removed from `MigrationRunner` on the
+backend path.*
+
 - **Adopt pytest-xdist** (`-n auto`) for test-fast/pre-merge: an unused lever that
   amortizes the per-test DuckDB cost across cores once memory (the serial-cheap path)
   is gone.
