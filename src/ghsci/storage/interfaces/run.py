@@ -22,6 +22,11 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId, ScenarioId
 
+# "analysis" is a legacy run kind, no longer produced (the combined ingest+
+# indicator run was retired for the reconcile-over-two-runs model). It is kept
+# in the Literal + the migration 0005 CHECK constraint only so existing rows
+# from before the change still read. No code path creates it; the analysis-state
+# read-model ignores it. See routes/analysis.py for the current model.
 RunKind = Literal["apply", "partial_apply", "indicator_only", "report_only", "analysis"]
 RunStatus = Literal[
     "pending",

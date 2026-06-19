@@ -4,7 +4,7 @@
 // and the bar can never disagree (same function, same query caches), without a
 // second progress mechanism.
 //
-// - indicator_only / report_only / analysis → "computed indicators": the authoritative
+// - indicator_only / report_only → "computed indicators": the authoritative
 //   read-model count (an indicator is computed per `isComputed`, fed by the live
 //   catalog + the run's task statuses). Denominator = catalog size.
 // - apply / partial_apply → "build steps done": terminal task count / total.
@@ -14,7 +14,7 @@ import type { components } from './schema';
 
 type TaskCounts = components['schemas']['TaskCounts'];
 
-const COMPUTE_KINDS = new Set(['indicator_only', 'report_only', 'analysis']);
+const COMPUTE_KINDS = new Set(['indicator_only', 'report_only']);
 
 export type RunProgressCount = { count: number; total: number };
 

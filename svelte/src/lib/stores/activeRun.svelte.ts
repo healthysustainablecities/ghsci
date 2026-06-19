@@ -56,7 +56,7 @@ export class ActiveRun {
 	/** Human label by run kind (apply rebuilds the map; everything else computes). */
 	get label(): string {
 		if (this.kind === 'apply' || this.kind === 'partial_apply') return 'Building map data';
-		// analysis + indicator_only + report_only all surface as one unified action.
+		// indicator_only + report_only surface as one unified compute action.
 		return 'Computing indicators';
 	}
 
