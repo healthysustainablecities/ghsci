@@ -16,6 +16,8 @@
 	import { activeRun } from '$lib/stores/activeRun.svelte';
 	import { loadLayerVisibility, saveLayerVisibility } from '$lib/stores/exploreLayerVisibility';
 	import { Button } from '$lib/components/ui/button';
+	import { LoadingState } from '$lib/components/ui/loading-state';
+	import { Spinner } from '$lib/components/ui/spinner';
 	import { choroplethScale } from '$lib/choropleth';
 	import {
 		layerGeojsonQuery,
@@ -304,9 +306,7 @@
 	{#if !projectStore.id}
 		<!-- redirecting to the selector -->
 	{:else if manifest.isPending}
-		<div class="text-muted-foreground flex h-full items-center justify-center text-sm">
-			Loading layers…
-		</div>
+		<LoadingState message="Loading layers…" />
 	{:else if manifest.isError}
 		<div class="text-destructive flex h-full items-center justify-center text-sm">
 			Could not load layers. Is the backend running?
@@ -326,9 +326,7 @@
 	{:else if building}
 		<div class="flex h-full flex-col items-center justify-center gap-5 px-6">
 			<div class="flex flex-col items-center gap-2 text-center">
-				<span
-					class="text-muted-foreground h-6 w-6 animate-spin rounded-full border-2 border-current border-t-transparent"
-				></span>
+				<Spinner class="size-6 text-muted-foreground" aria-hidden="true" />
 				<p class="text-foreground text-sm font-medium">
 					Building map data{#if currentStep}&nbsp;— {currentStep}{/if}
 				</p>
@@ -354,9 +352,7 @@
 						>
 							<span class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
 								{#if running}
-									<span
-										class="text-foreground h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
-									></span>
+									<Spinner class="size-3.5 text-foreground" aria-hidden="true" />
 								{:else if failed}
 									<X class="text-destructive size-4" />
 								{:else if done}

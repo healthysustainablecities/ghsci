@@ -24,7 +24,7 @@ from uuid import uuid4
 import duckdb
 
 from ghsci.storage.duckdb._shared import aware as _aware
-from ghsci.storage.duckdb._shared import validate_feature_ids_exist
+from ghsci.storage.duckdb._shared import bulk_insert_arrow, validate_feature_ids_exist
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import DuplicateRunError, NotFoundError
 from ghsci.storage.ids import (
@@ -213,12 +213,12 @@ class DuckdbIndicatorResultRepository:
             # feature / feature_relationship (3-5x at scale). The
             # prior comment about "per-row vs single-VALUES" still
             # applies: this is the next step beyond single-VALUES.
-            import pyarrow as _pa
-
             rs_id = str(result_set_id)
             n = len(materialized)
-            table = _pa.table(
-                {
+            bulk_insert_arrow(
+                self._con,
+                relation="_ires_bulk_insert",
+                columns={
                     "id": [str(uuid4()) for _ in materialized],
                     "result_set_id": [rs_id] * n,
                     "feature_id": [str(r.feature_id) for r in materialized],
@@ -237,16 +237,12 @@ class DuckdbIndicatorResultRepository:
                         json.dumps(r.lineage_json or {}) for r in materialized
                     ],
                     "computed_at": [r.computed_at for r in materialized],
-                }
-            )
-            self._con.register("_ires_bulk_insert", table)
-            try:
-                self._con.execute(
+                },
+                insert_sql=(
                     f"INSERT INTO curated.indicator_result ({_RESULT_COLUMNS}) "
                     f"SELECT {_RESULT_COLUMNS} FROM _ires_bulk_insert"
-                )
-            finally:
-                self._con.unregister("_ires_bulk_insert")
+                ),
+            )
         return len(materialized)
 
     def write_results_and_complete(

@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import shutil
 import threading
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
@@ -82,7 +83,7 @@ class DuckdbProjectBackend:
 
     @classmethod
     def port_names(cls) -> tuple[str, ...]:
-        """v1 per-project port inventory (mirrors MemoryProjectBackend)."""
+        """v1 per-project port inventory."""
         return _PROJECT_PORT_NAMES
 
     def __init__(
@@ -92,6 +93,7 @@ class DuckdbProjectBackend:
     ) -> None:
         self.project_id: ProjectId = project_id
         self._con: duckdb.DuckDBPyConnection = connection
+        from ghsci.storage.catalog_registry import InMemoryDatasetPresetRepository
         from ghsci.storage.duckdb.feature import DuckdbFeatureRepository
         from ghsci.storage.duckdb.feature_relationship import (
             DuckdbFeatureRelationshipRepository,
@@ -116,9 +118,6 @@ class DuckdbProjectBackend:
         from ghsci.storage.duckdb.scenario import DuckdbScenarioRepository
         from ghsci.storage.duckdb.serving import DuckdbServingRepository
         from ghsci.storage.duckdb.source_catalog import DuckdbSourceCatalogRepository
-        from ghsci.storage.memory.dataset_preset import (
-            InMemoryDatasetPresetRepository,
-        )
 
         # dataset_preset reads from the in-process registry on both
         # backends in v1 (Layer A reference; the catalog.dataset_preset
@@ -180,6 +179,15 @@ class DuckdbProjectBackend:
             "relationships": relationships,
         }
 
+    def unit_of_work(self) -> AbstractContextManager[None]:
+        """Application-level Unit of Work over this project DB (delegates to the
+        duckdb ``atomic()`` primitive). Reentrant: nests cleanly under the
+        per-repository ``atomic()`` guards, so a multi-write caller commits
+        all-or-nothing."""
+        from ghsci.storage.duckdb.transactions import atomic
+
+        return atomic(self._con)
+
 
 class DuckdbBackend:
     """Global-tier DuckDB handle.
@@ -220,7 +228,10 @@ class DuckdbBackend:
         # share a connection object (would cause native heap corruption —
         # see ``threadsafe.py`` + the M6 threading caveat below).
         _global_raw = open_connection(global_path, deployment=deployment)
-        MigrationRunner(_global_raw).apply_directory(_GLOBAL_MIGRATIONS)
+        # open_connection already loaded the spatial extension; don't repeat it.
+        MigrationRunner(_global_raw, load_spatial=False).apply_directory(
+            _GLOBAL_MIGRATIONS
+        )
         self._global_con: duckdb.DuckDBPyConnection = cast(
             "duckdb.DuckDBPyConnection", ThreadSafeConnection(_global_raw)
         )
@@ -267,6 +278,13 @@ class DuckdbBackend:
         backend._con.close()  # noqa: SLF001 — internal cleanup
         return True
 
+    def unit_of_work(self) -> AbstractContextManager[None]:
+        """Application-level Unit of Work over the global DB (delegates to the
+        duckdb ``atomic()`` primitive)."""
+        from ghsci.storage.duckdb.transactions import atomic
+
+        return atomic(self._global_con)
+
     def _open_project_backend_locked(
         self, project_id: ProjectId
     ) -> DuckdbProjectBackend:
@@ -276,7 +294,8 @@ class DuckdbBackend:
         # and the orchestrator's writes, so each thread must use its own
         # cursor (see ``threadsafe.py``).
         raw = open_connection(path, deployment=self._deployment)
-        MigrationRunner(raw).apply_directory(_PROJECT_MIGRATIONS)
+        # open_connection already loaded the spatial extension; don't repeat it.
+        MigrationRunner(raw, load_spatial=False).apply_directory(_PROJECT_MIGRATIONS)
         con = cast("duckdb.DuckDBPyConnection", ThreadSafeConnection(raw))
         backend = DuckdbProjectBackend(project_id, con)
         # Per-project ingestion_run / indicator_result_set reconciliation pairs with the

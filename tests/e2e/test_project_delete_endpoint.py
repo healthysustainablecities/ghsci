@@ -1,7 +1,8 @@
-"""Tier 5 — ``DELETE /api/v1/projects/{id}`` route behaviour (MemoryBackend)."""
+"""Tier 5 — ``DELETE /api/v1/projects/{id}`` route behaviour."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -9,52 +10,56 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from ghsci.storage.ids import ProjectId
-from ghsci.storage.memory import MemoryBackend
 from ghsci.testing import make_project_config
+from tests._support.duckdb_backend import duckdb_backend
 
 
 @pytest.mark.e2e
-def test_delete_project_returns_204_and_removes_it() -> None:
-    client = TestClient(create_app(MemoryBackend()))
-    pid = str(uuid4())
-    client.put(
-        f"/api/v1/projects/{pid}/draft", json={"name": "Atlas", "codename": "atlas"}
-    )
-    assert pid in {p["project_id"] for p in client.get("/api/v1/projects").json()}
+def test_delete_project_returns_204_and_removes_it(tmp_path: Path) -> None:
+    with duckdb_backend(tmp_path) as backend:
+        client = TestClient(create_app(backend))
+        pid = str(uuid4())
+        client.put(
+            f"/api/v1/projects/{pid}/draft", json={"name": "Atlas", "codename": "atlas"}
+        )
+        assert pid in {p["project_id"] for p in client.get("/api/v1/projects").json()}
 
-    resp = client.delete(f"/api/v1/projects/{pid}")
-    assert resp.status_code == 204, resp.text
-    assert resp.content == b""
-    assert pid not in {p["project_id"] for p in client.get("/api/v1/projects").json()}
-
-
-@pytest.mark.e2e
-def test_delete_unknown_project_returns_404() -> None:
-    client = TestClient(create_app(MemoryBackend()))
-    resp = client.delete(f"/api/v1/projects/{uuid4()}")
-    assert resp.status_code == 404
-    assert resp.json()["code"] == "not_found"
+        resp = client.delete(f"/api/v1/projects/{pid}")
+        assert resp.status_code == 204, resp.text
+        assert resp.content == b""
+        assert pid not in {
+            p["project_id"] for p in client.get("/api/v1/projects").json()
+        }
 
 
 @pytest.mark.e2e
-def test_delete_in_flight_project_returns_409() -> None:
-    backend = MemoryBackend()
-    client = TestClient(create_app(backend))
-    pid = ProjectId(uuid4())
-    cfg = make_project_config()
-    backend.project_config.save_intent(pid, cfg)
-    snap = backend.project_config.create_snapshot(
-        pid, cfg, source="api", code_version="t"
-    )
-    backend.run.open_run(
-        project_id=pid,
-        config_snapshot_id=snap.id,
-        kind="apply",
-        intent_json={},
-        scenario_id=None,
-        created_by="t",
-        code_version="t",
-    )
-    resp = client.delete(f"/api/v1/projects/{pid}")
-    assert resp.status_code == 409
-    assert resp.json()["code"] == "conflict"
+def test_delete_unknown_project_returns_404(tmp_path: Path) -> None:
+    with duckdb_backend(tmp_path) as backend:
+        client = TestClient(create_app(backend))
+        resp = client.delete(f"/api/v1/projects/{uuid4()}")
+        assert resp.status_code == 404
+        assert resp.json()["code"] == "not_found"
+
+
+@pytest.mark.e2e
+def test_delete_in_flight_project_returns_409(tmp_path: Path) -> None:
+    with duckdb_backend(tmp_path) as backend:
+        client = TestClient(create_app(backend))
+        pid = ProjectId(uuid4())
+        cfg = make_project_config()
+        backend.project_config.save_intent(pid, cfg)
+        snap = backend.project_config.create_snapshot(
+            pid, cfg, source="api", code_version="t"
+        )
+        backend.run.open_run(
+            project_id=pid,
+            config_snapshot_id=snap.id,
+            kind="apply",
+            intent_json={},
+            scenario_id=None,
+            created_by="t",
+            code_version="t",
+        )
+        resp = client.delete(f"/api/v1/projects/{pid}")
+        assert resp.status_code == 409
+        assert resp.json()["code"] == "conflict"

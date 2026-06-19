@@ -38,6 +38,7 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
+from tests._support.duckdb_backend import duckdb_backend
 
 _POLY_WKB_HEX = (
     "0103000000010000000500000000000000000000000000000000000000"
@@ -57,33 +58,11 @@ def _isolate_loaders() -> Iterator[None]:
     loader_registry._loaders.update(saved)  # noqa: SLF001
 
 
-@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
-def project_backend(
-    request: pytest.FixtureRequest, tmp_path: Path
-) -> Iterator[tuple[Any, ProjectId]]:
+@pytest.fixture
+def project_backend(tmp_path: Path) -> Iterator[tuple[Any, ProjectId]]:
     project_id = ProjectId(uuid4())
-    if request.param == "memory":
-        from ghsci.storage.memory import MemoryBackend
-
-        yield MemoryBackend().open_project_backend(project_id), project_id
-    else:
-        from ghsci.settings import DeploymentConfig
-        from ghsci.storage.duckdb import DuckdbBackend
-
-        deployment = DeploymentConfig.model_validate(
-            {
-                "storage": {
-                    "data_dir": str(tmp_path),
-                    "global_db_path": str(tmp_path / "global.duckdb"),
-                    "project_db_dir": str(tmp_path / "projects"),
-                }
-            }
-        )
-        backend = DuckdbBackend(deployment)
-        try:
-            yield backend.open_project_backend(project_id), project_id
-        finally:
-            backend.close()
+    with duckdb_backend(tmp_path) as b:
+        yield b.open_project_backend(project_id), project_id
 
 
 def _seed_feature_type_and_source(

@@ -36,7 +36,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.worker import IndicatorWorker
@@ -61,6 +61,7 @@ from ghsci.storage.ids import (
     ScenarioId,
     TaskId,
 )
+from ghsci.storage.interfaces.backend import ProjectBackend, RunTaskBackend
 from ghsci.storage.interfaces.run import RunRow, RunStatus
 
 _log = logging.getLogger("ghsci.orchestration")
@@ -78,8 +79,8 @@ class Orchestrator:
     def __init__(
         self,
         *,
-        global_backend: Any,
-        project_backend: Any,
+        global_backend: RunTaskBackend,
+        project_backend: ProjectBackend,
         project_id: ProjectId,
         config_snapshot_id: ConfigSnapshotId,
         scratch_dir: Path,
@@ -286,61 +287,45 @@ class Orchestrator:
                 "marking failed best-effort",
                 run_id,
             )
-            error_str = f"dispatch crashed: {type(exc).__name__}: {exc}"
-            try:
-                self._global.run.complete_run(
-                    run_id,
-                    status="failed",
-                    completed_at=datetime.now(UTC),
-                    error=error_str,
-                )
-            except Exception:
-                _log.exception(
-                    "complete_run also failed for run %s after dispatch "
-                    "crash; the row may stay non-terminal until startup "
-                    "reconciliation",
-                    run_id,
-                )
-            try:
-                self._publish_run_status(run_id, "failed")
-            except Exception:
-                _log.debug("publish_run_status post-crash failed", exc_info=True)
-            self._emit_lineage("FAIL", run_id)
-            if self._bus is not None:
-                self._bus.clear_cancellation(run_id)
-            # Return the (presumably failed) row instead of re-raising
-            # so the executor future doesn't store an unhandled
-            # exception that nobody observes. The run row is the
-            # durable record of what happened.
-            crashed_row: RunRow = self._global.run.get(run_id)
-            self._cleanup_terminal_paths()
-            return crashed_row
+            return self._finalize(
+                run_id, "failed", f"dispatch crashed: {type(exc).__name__}: {exc}"
+            )
+        # Explain a failed/partial run from the tasks that actually failed;
+        # succeeded/cancelled carry no error.
+        error = (
+            self._failure_summary()
+            if terminal_status in ("failed", "partial_success")
+            else None
+        )
+        return self._finalize(run_id, terminal_status, error)
 
-        # Codex M6 review #22: the terminal complete_run + cleanup
-        # block sat outside the dispatch crash guard. A failure on
-        # the final repo write left the run ``running``, lineage
-        # silent, and staged paths leaked. Wrap the same way the
-        # crash branch does so any failure here still leaves the
-        # run terminal and cleans up best-effort.
+    def _finalize(self, run_id: RunId, status: RunStatus, error: str | None) -> RunRow:
+        """Drive the run to its terminal state and run the terminal side-effects —
+        the single place the run lifecycle ends, so the three dispatch exit paths
+        (success, dispatch-crash, complete_run-crash) can't drift.
+
+        Persists ``status`` via ``complete_run``; if that write raises it retries
+        once as ``failed`` (Codex M6 review #22 — a failed terminal write must
+        still leave the run terminal). Then, **never re-raising**, it publishes the
+        SSE status, emits lineage, clears the cancellation flag, and unlinks staged
+        paths — each best-effort, because the durable run row is the record of
+        record and an SSE/lineage hiccup must not strand the run. Returns that
+        row."""
         try:
-            result: RunRow = self._global.run.complete_run(
+            self._global.run.complete_run(
                 run_id,
-                status=terminal_status,
+                status=status,
                 completed_at=datetime.now(UTC),
-                # Explain a failed/partial run from the tasks that actually
-                # failed; succeeded/cancelled carry no error.
-                error=(
-                    self._failure_summary()
-                    if terminal_status in ("failed", "partial_success")
-                    else None
-                ),
+                error=error,
             )
         except Exception as exc:
             _log.exception(
-                "complete_run failed for run %s after terminal dispatch; "
-                "marking failed best-effort",
+                "complete_run failed for run %s (status=%s); marking failed "
+                "best-effort",
                 run_id,
+                status,
             )
+            status = "failed"
             try:
                 self._global.run.complete_run(
                     run_id,
@@ -350,43 +335,25 @@ class Orchestrator:
                 )
             except Exception:
                 _log.exception(
-                    "second complete_run also failed for run %s; the row "
-                    "may stay non-terminal until startup reconciliation",
+                    "second complete_run also failed for run %s; the row may "
+                    "stay non-terminal until startup reconciliation",
                     run_id,
                 )
-            try:
-                self._publish_run_status(run_id, "failed")
-            except Exception:
-                _log.debug(
-                    "publish_run_status post complete_run failure", exc_info=True
-                )
-            try:
-                self._emit_lineage("FAIL", run_id)
-            except Exception:
-                _log.debug("lineage emission post complete_run failure", exc_info=True)
-            if self._bus is not None:
-                try:
-                    self._bus.clear_cancellation(run_id)
-                except Exception:
-                    _log.debug("clear_cancellation failed", exc_info=True)
-            self._cleanup_terminal_paths()
-            return cast(RunRow, self._global.run.get(run_id))
-
         try:
-            self._publish_run_status(run_id, terminal_status)
+            self._publish_run_status(run_id, status)
         except Exception:
-            _log.debug("publish_run_status failed", exc_info=True)
+            _log.debug("publish_run_status failed for %s", run_id, exc_info=True)
         try:
-            self._emit_lineage(event_type_for_status(terminal_status), run_id)
+            self._emit_lineage(event_type_for_status(status), run_id)
         except Exception:
-            _log.debug("lineage emission failed", exc_info=True)
+            _log.debug("lineage emission failed for %s", run_id, exc_info=True)
         if self._bus is not None:
             try:
                 self._bus.clear_cancellation(run_id)
             except Exception:
-                _log.debug("clear_cancellation failed", exc_info=True)
+                _log.debug("clear_cancellation failed for %s", run_id, exc_info=True)
         self._cleanup_terminal_paths()
-        return result
+        return self._global.run.get(run_id)
 
     def run(self) -> RunRow:
         """Synchronous shorthand: ``prepare`` then ``dispatch``. Used

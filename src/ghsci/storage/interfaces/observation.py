@@ -103,6 +103,13 @@ class ObservationRepository(Protocol):
         the invariant.
         """
 
+    def retire_current_for_retired_features(self) -> None:
+        """Retire current observations whose feature was retired in the same
+        curated write batch — the apply write path (``apply_curated_write_batch``)
+        calls this between the feature write and the observation write so orphaned
+        observations don't outlive their feature. Idempotent."""
+        ...
+
     def list_current_observations(
         self,
         *,

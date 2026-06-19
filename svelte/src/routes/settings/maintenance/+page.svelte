@@ -9,7 +9,8 @@
 	import ConfirmDialog from '$lib/components/ui/confirm-dialog/ConfirmDialog.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { formatBytes } from '$lib/utils';
-	import { Database, Loader2, RefreshCw, RotateCcw, Trash2 } from '@lucide/svelte';
+	import { Database, RefreshCw, RotateCcw, Trash2 } from '@lucide/svelte';
+	import { Spinner } from '$lib/components/ui/spinner';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { onMount } from 'svelte';
 
@@ -213,7 +214,7 @@
 					<Database class="size-4" /> Storage usage
 				</h3>
 				<Button variant="outline" size="sm" onclick={loadUsage} disabled={usageLoading}>
-					{#if usageLoading}<Loader2 class="size-4 animate-spin" />{:else}<RefreshCw
+					{#if usageLoading}<Spinner class="size-4" aria-hidden="true" />{:else}<RefreshCw
 							class="size-4"
 						/>{/if}
 					Refresh

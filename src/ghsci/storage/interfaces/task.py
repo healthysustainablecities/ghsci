@@ -75,15 +75,16 @@ class TaskWrite(BaseModel):
     status: TaskStatus = "pending"
 
 
-class TaskRepository(Protocol):
-    """Lifecycle for the global ``tasks`` table."""
+class TaskProgressWriter(Protocol):
+    """The task-lifecycle write/read surface the orchestrator drives — a narrow
+    subset of :class:`TaskRepository`. Both the real repository and the worker's
+    in-process ``_TaskNamespace`` stand-in satisfy it structurally, so the
+    orchestrator depends on this minimal contract, not the full repository
+    (Interface Segregation). ``TaskRepository`` inherits it, so these signatures
+    live in one place."""
 
     def bulk_insert_tasks(self, tasks: list[TaskWrite]) -> list[TaskRow]:
         """Persist a batch of pending/ready tasks. Atomic on DuckDB."""
-        ...
-
-    def list_for_run(self, run_id: RunId) -> list[TaskRow]:
-        """All tasks for a run, ordered by ``created_at`` ASC."""
         ...
 
     def get(self, task_id: TaskId) -> TaskRow:
@@ -115,6 +116,14 @@ class TaskRepository(Protocol):
     ) -> None:
         """Bulk-promote pending tasks (called when their predecessors
         all reach ``succeeded``)."""
+        ...
+
+
+class TaskRepository(TaskProgressWriter, Protocol):
+    """Lifecycle for the global ``tasks`` table."""
+
+    def list_for_run(self, run_id: RunId) -> list[TaskRow]:
+        """All tasks for a run, ordered by ``created_at`` ASC."""
         ...
 
     def reconcile_orphaned(self) -> int:

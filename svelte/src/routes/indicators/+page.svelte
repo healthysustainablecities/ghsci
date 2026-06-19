@@ -16,6 +16,9 @@
 	import { groupByFamily } from '$lib/components/indicators/logical';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
 	import { Button } from '$lib/components/ui/button';
+	import { LoadingState } from '$lib/components/ui/loading-state';
+	import { Progress } from '$lib/components/ui/progress';
+	import { Spinner } from '$lib/components/ui/spinner';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { topbar } from '$lib/stores/topbar.svelte';
@@ -291,7 +294,7 @@
 	{/if}
 
 	{#if listing.isPending}
-		<p class="text-muted-foreground text-sm">Loading indicator catalog…</p>
+		<LoadingState size="inline" message="Loading indicator catalog…" />
 	{:else if listing.isError}
 		<p class="text-destructive text-sm">
 			{problemMessage(listing.error, 'Could not load indicators.')}
@@ -306,9 +309,7 @@
 				<div>
 					{#if starting}
 						<div class="flex items-center gap-2">
-							<span
-								class="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
-							></span>
+							<Spinner class="size-4" aria-hidden="true" />
 							<span class="text-lg font-semibold">{activeRun.label}…</span>
 						</div>
 					{:else}
@@ -322,16 +323,7 @@
 					{/if}
 				</div>
 			</div>
-			<div class="bg-muted mt-3 h-2 w-full overflow-hidden rounded-full">
-				{#if starting}
-					<div class="h-full w-1/3 animate-pulse rounded-full bg-emerald-500"></div>
-				{:else}
-					<div
-						class="h-full rounded-full bg-emerald-500 transition-all"
-						style="width: {overallPct}%"
-					></div>
-				{/if}
-			</div>
+			<Progress class="mt-3 h-2" variant="success" value={starting ? null : overallPct} />
 		</div>
 
 		<!-- Family sections -->

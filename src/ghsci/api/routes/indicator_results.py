@@ -27,6 +27,7 @@ from ghsci.api.etag import etagged_json
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.storage.ids import FeatureId, IndicatorResultSetId, ProjectId
+from ghsci.storage.interfaces.backend import ProjectBackend
 
 router = APIRouter(prefix="/api/v1/projects", tags=["indicator-results"])
 
@@ -48,7 +49,7 @@ def delete_indicator_results(project_id: UUID, request: Request) -> Response:
 
 
 def _reporting_scope_feature_ids(
-    project_backend: Any, grain: str
+    project_backend: ProjectBackend, grain: str
 ) -> set[FeatureId] | None:
     """Feature ids publishable for an indicator result grain.
 
@@ -81,7 +82,7 @@ def _reporting_scope_feature_ids(
 def _filter_values_to_reporting_scope(
     values: dict[FeatureId, float | None],
     *,
-    project_backend: Any,
+    project_backend: ProjectBackend,
     grain: str,
 ) -> dict[FeatureId, float | None]:
     allowed = _reporting_scope_feature_ids(project_backend, grain)

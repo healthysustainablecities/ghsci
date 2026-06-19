@@ -4,6 +4,7 @@
 	import { uploadFile, type UploadKind } from '$lib/api/uploads';
 	import { uploadProfilesQuery } from '$lib/api/queries';
 	import FileDropzone from './FileDropzone.svelte';
+	import { Spinner } from '$lib/components/ui/spinner';
 
 	// The reusable "pick/drop a file → get a server path" unit. Composes the
 	// presentational FileDropzone with the upload call and owns the
@@ -97,9 +98,7 @@
 
 	{#if status === 'uploading'}
 		<p class="text-muted-foreground mt-2 flex items-center gap-2 text-sm" aria-live="polite">
-			<span
-				class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
-			></span>
+			<Spinner class="size-3.5" aria-hidden="true" />
 			Uploading {filename}…
 		</p>
 	{/if}

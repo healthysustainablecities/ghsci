@@ -6,18 +6,15 @@ two tiers — one global handle and a per-project handle (one DuckDB file
 per project) for every ``catalog.*`` / ``curated.*`` / ``serving.*``
 table.
 
-M4 wires the DuckDB adapter; ``StorageManager`` selects between
-``MemoryBackend`` (used by tests + early-milestone CI) and
-``DuckdbBackend`` (production v1) based on
-``DeploymentConfig.storage.backend``.
+``StorageManager`` builds the ``DuckdbBackend`` — the single v1 persistence
+implementation (see ``docs/adr/0001-eliminate-in-memory-storage-adapter.md``).
 """
 
 from __future__ import annotations
 
-from typing import Any
-
 from ghsci.settings.deployment import DeploymentConfig, StorageSettings
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
 
 __all__ = ["StorageManager"]
 
@@ -38,27 +35,34 @@ class StorageManager:
         self._deployment: DeploymentConfig = deployment or DeploymentConfig()
         self._settings: StorageSettings = self._deployment.storage
         self._backend_kind: str = backend_kind or self._settings.backend
-        self._global_backend: Any = None
+        self._global_backend: GlobalBackend | None = None
 
     @property
     def backend_kind(self) -> str:
         return self._backend_kind
 
-    def open_global_backend(self) -> Any:
-        """Return the global tier handle (process-singleton)."""
+    def open_global_backend(self) -> GlobalBackend:
+        """Return the global tier handle (process-singleton).
+
+        The assignment of a concrete ``DuckdbBackend`` to a ``GlobalBackend``-typed
+        slot is where ``mypy --strict`` verifies the backend structurally conforms
+        to the port contract.
+        """
 
         if self._global_backend is None:
-            if self._backend_kind == "duckdb":
-                from ghsci.storage.duckdb import DuckdbBackend
+            if self._backend_kind != "duckdb":
+                raise ValueError(
+                    f"unsupported storage backend {self._backend_kind!r}; v1 is "
+                    "DuckDB-only (see docs/adr/"
+                    "0001-eliminate-in-memory-storage-adapter.md)"
+                )
+            from ghsci.storage.duckdb import DuckdbBackend
 
-                self._global_backend = DuckdbBackend(self._deployment)
-            else:
-                from ghsci.storage.memory import MemoryBackend
-
-                self._global_backend = MemoryBackend()
+            self._global_backend = DuckdbBackend(self._deployment)
+        assert self._global_backend is not None  # assigned just above when None
         return self._global_backend
 
-    def open_project_backend(self, project_id: ProjectId) -> Any:
+    def open_project_backend(self, project_id: ProjectId) -> ProjectBackend:
         """Return a per-project handle scoped to ``project_id``.
 
         DuckDB caches one handle per ``project_id`` (single-writer-per-

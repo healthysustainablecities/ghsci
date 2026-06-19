@@ -36,6 +36,7 @@ from ghsci.api.project_db import (
 )
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, ScenarioId
+from ghsci.storage.interfaces.backend import GlobalBackend
 
 router = APIRouter(prefix="/api/v1/projects", tags=["layers"])
 
@@ -62,11 +63,11 @@ def _cache_shape_ok(cached: dict[str, Any]) -> bool:
         return False
 
 
-def _snapshot_hash(backend: Any, snapshot_id: Any) -> str:
+def _snapshot_hash(backend: GlobalBackend, snapshot_id: Any) -> str:
     return str(backend.project_config.get_snapshot(snapshot_id).config_hash)
 
 
-def _built_hash(backend: Any, project_id: ProjectId) -> str | None:
+def _built_hash(backend: GlobalBackend, project_id: ProjectId) -> str | None:
     """``config_hash`` of the config that produced the live data — the latest
     succeeded/partial **ingest** (kind=apply) run's snapshot. ``None`` when
     nothing has been built. Indicator/report runs don't ingest layers, so
@@ -80,7 +81,7 @@ def _built_hash(backend: Any, project_id: ProjectId) -> str | None:
 
 
 def _analysis_data_state(
-    backend: Any, project_id: ProjectId
+    backend: GlobalBackend, project_id: ProjectId
 ) -> tuple[AnalysisStatus, str | None, LastRun | None]:
     """The manifest ``data_state`` IS the ``map_layers`` component of Analysis
     State — one freshness vocabulary across the app, no synonym translation."""

@@ -28,7 +28,7 @@ from __future__ import annotations
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
@@ -39,6 +39,9 @@ from ghsci.storage.ids import (
     ScenarioId,
 )
 from ghsci.storage.interfaces.run import RunStatus
+
+if TYPE_CHECKING:
+    from ghsci.settings.deployment import DeploymentConfig
 
 OpenLineageEventType = Literal["START", "COMPLETE", "FAIL", "ABORT"]
 """Subset of OpenLineage event types relevant to v1 apply runs.
@@ -180,6 +183,53 @@ def event_type_for_status(status: RunStatus) -> OpenLineageEventType:
     return "FAIL"
 
 
+def build_lineage_emitter(
+    deployment: DeploymentConfig, *, strict: bool
+) -> LineageEmitter:
+    """Build the run-lineage emitter from ``deployment.lineage`` — the single
+    source for transport→emitter selection.
+
+    ``strict=True`` (API startup / composition root): fail fast on a misconfig so
+    the operator fixes the deployment before serving — a transport the runtime
+    can't honor raises rather than silently swapping in a buffer that loses events
+    on process exit.
+
+    ``strict=False`` (apply worker subprocess): best-effort — lineage is
+    observability and a misconfig must NOT stop the apply, so any problem falls
+    back to a no-op emitter.
+
+    The two callers deliberately differ on exactly this axis; the transport
+    mapping itself lives here, once."""
+    transport = deployment.lineage.transport
+    if not strict:
+        try:
+            if transport == "file" and deployment.lineage.file_path:
+                return FileLineageEmitter(deployment.lineage.file_path)
+        except Exception:  # noqa: BLE001 - never block the apply on lineage setup
+            return NullLineageEmitter()
+        return NullLineageEmitter()
+    if transport == "file":
+        file_path = deployment.lineage.file_path
+        if file_path is None:
+            raise ValueError(
+                "DeploymentConfig.lineage.transport='file' requires "
+                "DeploymentConfig.lineage.file_path to be set; got None."
+            )
+        return FileLineageEmitter(file_path)
+    if transport == "http":
+        # The HTTP transport (POST events to a Marquez/etc. endpoint) is a v1.x
+        # slice — the field is reserved in the config so operators can opt in
+        # early without us silently routing to an InMemory buffer that loses
+        # events on process exit.
+        raise NotImplementedError(
+            "DeploymentConfig.lineage.transport='http' is not wired in v1; "
+            "use 'file' (default) or wait for the v1.x HTTP emitter."
+        )
+    # Defensive: enum-validated by Pydantic, so unreachable. Keeps mypy + future
+    # enum extensions sound.
+    raise ValueError(f"unknown lineage transport: {transport!r}")
+
+
 __all__ = [
     "FileLineageEmitter",
     "InMemoryLineageEmitter",
@@ -187,6 +237,7 @@ __all__ = [
     "NullLineageEmitter",
     "OpenLineageEvent",
     "OpenLineageEventType",
+    "build_lineage_emitter",
     "event_type_for_status",
     "make_run_event",
 ]

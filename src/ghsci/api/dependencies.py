@@ -54,6 +54,22 @@ def get_deployment(request: Request) -> Any:
 DeploymentDep = Annotated[Any, Depends(get_deployment)]
 
 
+def get_worker_supervisor(request: Request) -> Any:
+    """The ``WorkerSupervisor`` (apply-worker lifecycle owner) off ``app.state``."""
+    return request.app.state.worker_supervisor
+
+
+WorkerSupervisorDep = Annotated[Any, Depends(get_worker_supervisor)]
+
+
+def get_lineage_emitter(request: Request) -> Any:
+    """The OpenLineage emitter off ``app.state``."""
+    return request.app.state.lineage_emitter
+
+
+LineageEmitterDep = Annotated[Any, Depends(get_lineage_emitter)]
+
+
 def load_project_or_404(project_id: UUID, request: Request) -> Any:
     """The project record for ``project_id``, or RFC-9457 404 if absent.
 

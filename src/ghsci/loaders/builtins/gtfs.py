@@ -90,6 +90,11 @@ class GtfsLoaderParams(BaseModel):
     download_url) selected from an aggregator. ``resolve_runtime_params``
     downloads each into ``fetch_cache_dir`` and appends to ``feed_paths``."""
 
+    transitland_api_key: str | None = None
+    """Transitland API key — injected by the resolver from
+    ``DeploymentConfig.gtfs.transitland_api_key`` (the single config source).
+    Required only to fetch Transitland feeds (Mobility Database needs none)."""
+
     fetch_cache_dir: str | None = None
     """Cross-project cache root for fetched feeds — injected by the
     resolver from ``DeploymentConfig.cache.dir_for("gtfs")``. Required
@@ -267,8 +272,6 @@ class GtfsLoader:
         fetch_feeds = params.get("fetch_feeds") or []
         if not fetch_feeds:
             return params
-        import os
-
         from ghsci.loaders.builtins._gtfs_fetch import GtfsFetchSpec, fetch_feed
 
         cache_dir = params.get("fetch_cache_dir")
@@ -277,7 +280,9 @@ class GtfsLoader:
                 "GtfsLoader fetch requires 'fetch_cache_dir' (injected by the "
                 "resolver from DeploymentConfig.cache.dir_for('gtfs')); none provided."
             )
-        api_key = os.environ.get("GHSCI_GTFS__TRANSITLAND_API_KEY")
+        # Injected by the resolver from DeploymentConfig.gtfs.transitland_api_key
+        # (the single config source — no os.environ reach-in here).
+        api_key = params.get("transitland_api_key")
         downloaded: list[str] = []
         for entry in fetch_feeds:
             spec = GtfsFetchSpec.model_validate(entry)
