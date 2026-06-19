@@ -355,7 +355,16 @@ class WorkerSupervisor:
         ``on_done``)."""
         handle = self._spawn(job, backend=backend, bus=bus, on_done=self._forget)
         with self._lock:
-            self._workers[job.run_id] = handle
+            # Completion-before-registration guard: ``spawn_worker`` starts the
+            # reader thread before returning, so a fast worker can fire
+            # ``on_done`` (= ``_forget``) before we reach this line — finding
+            # nothing in the map to forget. ``terminal_status`` is set BEFORE
+            # ``on_done`` runs (both the normal and crash paths), so a handle
+            # that is already terminal must NOT be tracked: registering it would
+            # leave it in the map forever (``is_tracked`` stuck True → project-DB
+            # readers see ``pipeline_running`` after the subprocess is gone).
+            if handle.terminal_status is None:
+                self._workers[job.run_id] = handle
         return handle
 
     def _forget(self, handle: WorkerHandle) -> None:
