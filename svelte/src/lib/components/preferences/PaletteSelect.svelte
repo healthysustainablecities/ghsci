@@ -7,7 +7,11 @@
 	const classes = $derived(prefsStore.prefs.classification.classes);
 </script>
 
-<div role="radiogroup" aria-label="Choropleth palette" class="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+<div
+	role="radiogroup"
+	aria-label="Choropleth palette"
+	class="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3"
+>
 	{#each PALETTES as p (p.id)}
 		{@const active = selected === p.id}
 		{@const swatches = paletteRamp(p.id, classes)}
@@ -36,7 +40,9 @@
 						<span style={`background:${color}`} aria-hidden="true"></span>
 					{/each}
 				</span>
-				<span class="text-muted-foreground flex justify-between text-[9px] leading-none max-sm:hidden">
+				<span
+					class="text-muted-foreground flex justify-between text-[9px] leading-none max-sm:hidden"
+				>
 					<span>Low</span>
 					<span>High</span>
 				</span>

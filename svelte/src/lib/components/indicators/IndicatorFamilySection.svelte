@@ -72,7 +72,9 @@
 								<div class="text-muted-foreground font-mono text-xs">{row.slug}</div>
 							</td>
 							<td class="px-4 py-2">
-								<span class="bg-muted text-muted-foreground rounded px-1.5 py-0.5 font-mono text-xs">
+								<span
+									class="bg-muted text-muted-foreground rounded px-1.5 py-0.5 font-mono text-xs"
+								>
 									{row.result_grain}
 								</span>
 							</td>

@@ -165,7 +165,9 @@ test('fresh → refresh sources is an advanced confirmed apply', async () => {
 	await expect.element(screen.getByTestId('layer-map')).toBeInTheDocument();
 
 	await screen.getByRole('button', { name: /more build actions/i }).click();
-	await expect.element(screen.getByRole('menuitem', { name: /refresh sources and rebuild/i })).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('menuitem', { name: /refresh sources and rebuild/i }))
+		.toBeInTheDocument();
 	await screen.getByRole('menuitem', { name: /refresh sources and rebuild/i }).click();
 	expect(post).not.toHaveBeenCalled();
 
@@ -323,7 +325,10 @@ test('warm project switch clears old layer state and renders the new project map
 			});
 		}
 		if (path.includes('/region'))
-			return Promise.resolve({ data: { bbox: id === 'p2' ? [2, 2, 3, 3] : [0, 0, 1, 1] }, error: undefined });
+			return Promise.resolve({
+				data: { bbox: id === 'p2' ? [2, 2, 3, 3] : [0, 0, 1, 1] },
+				error: undefined
+			});
 		return Promise.resolve({ data: undefined, error: undefined });
 	});
 

@@ -258,38 +258,6 @@ def resolve_indicator_run_args(
     )
 
 
-def resolve_analysis_indicator_run_args(
-    project_config: Any,
-    project_backend: Any,
-    *,
-    loader_classes: list[type],
-    params_by_role: dict[str, dict[str, Any]] | None,
-) -> IndicatorRunArgs:
-    """Resolve indicators for a combined analysis run.
-
-    Unlike ``resolve_indicator_run_args``, this planner can satisfy indicator
-    inputs from loaders scheduled earlier in the same run. That is the key
-    architectural behavior behind the user-facing "Update analysis" action:
-    stale/missing map layers are rebuilt first, then indicators compute without
-    making the user manually run two workflows.
-    """
-    from ghsci.indicators.config import filter_disabled, indicator_params_by_slug
-
-    slugs = _resolve_schedulable_indicator_slugs(
-        loader_classes=loader_classes,
-        project_backend=project_backend,
-        params_by_role=params_by_role,
-        network_mode=project_config.street_network.profile,
-    )
-    slugs = filter_disabled(slugs, project_config)
-    params_by_slug = indicator_params_by_slug(project_config, slugs)
-    return IndicatorRunArgs(
-        indicator_slugs=slugs,
-        network_mode=project_config.street_network.profile,
-        params_by_slug=params_by_slug,
-    )
-
-
 __all__ = [
     "IndicatorRunArgs",
     "resolve_indicator_run_args",

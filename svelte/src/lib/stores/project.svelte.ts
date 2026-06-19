@@ -240,7 +240,10 @@ function codenameToken(value: string): string {
 }
 
 export function projectCodenameFrom(input: ProjectCreateInput): string {
-	const country = input.countryCode.trim().toLowerCase().replace(/[^a-z]/g, '');
+	const country = input.countryCode
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z]/g, '');
 	const year = Number(input.targetYear);
 	return `${country || 'xx'}_${codenameToken(input.name)}_${Number.isFinite(year) ? Math.trunc(year) : 'year'}_prj`;
 }

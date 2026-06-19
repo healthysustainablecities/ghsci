@@ -101,7 +101,11 @@
 			sideOffset={6}
 			class="bg-popover text-popover-foreground z-50 w-[var(--bits-floating-anchor-width)] min-w-[18rem] overflow-hidden rounded-lg border shadow-md outline-none"
 		>
-			<Command.Root class="flex max-h-[22rem] flex-col" label="Choose a country" shouldFilter={false}>
+			<Command.Root
+				class="flex max-h-[22rem] flex-col"
+				label="Choose a country"
+				shouldFilter={false}
+			>
 				<div class="flex items-center gap-2 border-b px-2.5">
 					<Search class="text-muted-foreground size-4 shrink-0" />
 					<Command.Input

@@ -18,11 +18,10 @@ describe('mapCamera', () => {
 
 	it('fits valid bounds with shared defaults and overrides', () => {
 		const fitBounds = vi.fn();
-		const fitted = fitMapToBbox(
-			{ fitBounds } as never,
-			[1, 2, 3, 4],
-			{ maxZoom: 12, duration: 250 }
-		);
+		const fitted = fitMapToBbox({ fitBounds } as never, [1, 2, 3, 4], {
+			maxZoom: 12,
+			duration: 250
+		});
 
 		expect(fitted).toBe(true);
 		expect(fitBounds).toHaveBeenCalledWith(

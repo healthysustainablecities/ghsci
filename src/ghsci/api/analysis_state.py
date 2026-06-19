@@ -58,7 +58,8 @@ class AnalysisFingerprints(BaseModel):
     indicators: str
 
 
-_INGEST_RUN_KINDS = {"apply", "analysis"}
+_INGEST_RUN_KINDS = {"apply"}
+_INDICATOR_RUN_KINDS = {"indicator_only"}
 
 
 def _stable_digest(payload: Any) -> str:
@@ -127,27 +128,22 @@ class AnalysisStateService:
             current = self.compute_fingerprints(config)
 
         if in_flight is not None:
-            analysis_building_layers = (
-                in_flight.kind == "analysis"
-                and "map_layers" in in_flight.intent_json.get("phases", [])
-            )
-            if in_flight.kind in ("apply", "partial_apply") or analysis_building_layers:
+            # An ingest (apply) run is (re)building the map → map layers running.
+            if in_flight.kind in ("apply", "partial_apply"):
                 running = AnalysisComponentState(
                     status="running", run_id=str(in_flight.id)
                 )
                 return AnalysisState(
                     project_id=str(project_id),
                     map_layers=running,
-                    indicators=running
-                    if in_flight.kind == "analysis"
-                    else AnalysisComponentState(status="stale"),
-                    results=running
-                    if in_flight.kind == "analysis"
-                    else AnalysisComponentState(status="stale"),
+                    indicators=AnalysisComponentState(status="stale"),
+                    results=AnalysisComponentState(status="stale"),
                     overall_status="running",
                     reasons=[],
                     active_run_id=str(in_flight.id),
                 )
+            # An indicator_only compute reads the existing (committed) map layers
+            # in-process — the map stays current; only indicators/results run.
             running_indicators = AnalysisComponentState(
                 status="running", run_id=str(in_flight.id)
             )
@@ -186,10 +182,6 @@ class AnalysisStateService:
         for row in self._backend.run.list_for_project(project_id, limit=100):
             if row.kind not in _INGEST_RUN_KINDS:
                 continue
-            if row.kind == "analysis" and "map_layers" not in row.intent_json.get(
-                "phases", []
-            ):
-                continue
             if row.status not in ("succeeded", "partial_success"):
                 continue
             if (
@@ -203,7 +195,7 @@ class AnalysisStateService:
         self, project_id: ProjectId, fingerprint: str | None
     ) -> Any | None:
         for row in self._backend.run.list_for_project(project_id, limit=100):
-            if row.kind not in ("indicator_only", "analysis"):
+            if row.kind not in _INDICATOR_RUN_KINDS:
                 continue
             if row.status not in ("succeeded", "partial_success"):
                 continue
@@ -289,7 +281,7 @@ class AnalysisStateService:
     def _latest_failed_current_run(
         self, project_id: ProjectId, fingerprint: str, *, map_phase: bool
     ) -> Any | None:
-        kinds = _INGEST_RUN_KINDS if map_phase else {"indicator_only", "analysis"}
+        kinds = _INGEST_RUN_KINDS if map_phase else _INDICATOR_RUN_KINDS
         key: Literal["map_layers", "indicators"] = (
             "map_layers" if map_phase else "indicators"
         )

@@ -290,7 +290,6 @@
 			? attrLabel(visibleChoroplethLayer.choropleth_stats.attribute)
 			: ''
 	);
-
 </script>
 
 <svelte:head><title>GHSCI — Explore</title></svelte:head>

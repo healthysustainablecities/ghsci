@@ -133,9 +133,7 @@ export function gtfsFeedsQuery(
 	}));
 }
 
-export async function preflightGtfs(
-	body: GtfsPreflightRequest
-): Promise<GtfsPreflightResponse> {
+export async function preflightGtfs(body: GtfsPreflightRequest): Promise<GtfsPreflightResponse> {
 	const { data, error } = await (api.POST as unknown as RawPost)('/api/v1/gtfs/preflight', {
 		body
 	});
@@ -146,10 +144,9 @@ export async function preflightGtfs(
 export async function discoverVerifiedGtfs(
 	body: GtfsVerifiedDiscoveryRequest
 ): Promise<GtfsVerifiedDiscoveryResponse> {
-	const { data, error } = await (api.POST as unknown as RawPost)(
-		'/api/v1/gtfs/discover-verified',
-		{ body }
-	);
+	const { data, error } = await (api.POST as unknown as RawPost)('/api/v1/gtfs/discover-verified', {
+		body
+	});
 	if (error || !data) throw new Error(problemMessage(error, 'Verified GTFS search failed.'));
 	return data as GtfsVerifiedDiscoveryResponse;
 }
