@@ -27,6 +27,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
+from ghsci.orchestration.lineage import build_lineage_emitter
 from ghsci.storage.interfaces.backend import ProjectBackend
 
 # Exit code when the worker self-terminates after being orphaned (the API parent
@@ -85,21 +86,6 @@ def _install_parent_death_watch() -> None:
     ).start()
 
 
-def _build_lineage(deployment: Any) -> Any:
-    """File lineage emitter from the deployment, falling back to a no-op.
-
-    Lineage is best-effort observability — a misconfig must not stop the apply.
-    """
-    from ghsci.orchestration.lineage import FileLineageEmitter, NullLineageEmitter
-
-    try:
-        if deployment.lineage.transport == "file" and deployment.lineage.file_path:
-            return FileLineageEmitter(deployment.lineage.file_path)
-    except Exception:  # noqa: BLE001 - never block the apply on lineage setup
-        pass
-    return NullLineageEmitter()
-
-
 def _resolve_worker_apply_args(
     deployment: Any, config: Any, project_backend: ProjectBackend, job: Any
 ) -> Any:
@@ -111,7 +97,7 @@ def _resolve_worker_apply_args(
     worker derives it from its own ``deployment`` (a plain ``cache.dir`` subdir —
     no job-schema change), keeping it single-sourced with ``CacheSettings.dir_for``.
     Extracted so the wiring is unit-testable without the full stdin/subprocess
-    harness (cf. ``_build_lineage``).
+    harness (cf. ``build_lineage_emitter``).
     """
     from ghsci.orchestration.resolver import (
         StaticApplyConfigResult,
@@ -289,7 +275,7 @@ def main() -> int:
             # WorkerEventBus is a duck-typed stand-in (publish no-op; is_cancelled
             # reads the SIGTERM flag) — see worker_adapters.
             event_bus=bus,  # type: ignore[arg-type]
-            lineage_emitter=_build_lineage(deployment),
+            lineage_emitter=build_lineage_emitter(deployment, strict=False),
             cleanup_paths_on_terminal=[Path(p) for p in job.staged_paths],
         )
         # prepare() emits tasks_planned + run_running; dispatch() emits per-task +
