@@ -29,8 +29,7 @@
 		value,
 		variant = 'default',
 		...restProps
-	}: WithoutChildrenOrChild<ProgressPrimitive.RootProps> & { variant?: ProgressVariant } =
-		$props();
+	}: WithoutChildrenOrChild<ProgressPrimitive.RootProps> & { variant?: ProgressVariant } = $props();
 
 	// `value == null` (null/undefined) → indeterminate: an animated chip slides across
 	// the track. A number → determinate width via translateX. bits-ui sets the
@@ -45,7 +44,7 @@
 		'bg-muted relative flex h-1 w-full items-center overflow-x-hidden rounded-full',
 		className
 	)}
-	{value}
+	value={indeterminate ? null : value}
 	{max}
 	{...restProps}
 >
