@@ -37,7 +37,7 @@ function manifest(partial: Partial<Manifest>): Manifest {
 		has_data: false,
 		pipeline_running: false,
 		compute_running: false,
-		data_state: 'fresh',
+		data_state: 'current',
 		last_run: null,
 		layers: [],
 		...partial
@@ -242,7 +242,7 @@ test('stale results → redirects to /indicators (results treated as absent)', a
 test('nothing computed → redirects to /indicators', async () => {
 	// No renderable results (fresh ingest, no indicator run): results are not there,
 	// so the route redirects to /indicators (which shows 0/N + Compute).
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [],
 		resultsStatus: 'missing'
 	});
@@ -255,7 +255,7 @@ test('a build/compute in progress → redirects to /indicators', async () => {
 	// While a run is in flight the verdict is not current → Results is unavailable;
 	// /indicators owns the live progress view.
 	wireGet(
-		manifest({ has_data: true, data_state: 'fresh', compute_running: true, layers: [gridLayer] }),
+		manifest({ has_data: true, data_state: 'current', compute_running: true, layers: [gridLayer] }),
 		{ indicators: [densityItem], resultsStatus: 'running' }
 	);
 	render(Harness, { client: new QueryClient() });
@@ -264,7 +264,7 @@ test('a build/compute in progress → redirects to /indicators', async () => {
 });
 
 test('the first computed indicator is auto-selected and offers its export links', async () => {
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
 		values: { c0: 1000, c1: 3000 }
 	});
@@ -287,7 +287,7 @@ test('picking an indicator shows a loading state while values are fetched', asyn
 	const delayedValues = new Promise<Record<string, number>>((resolve) => {
 		resolveValues = resolve;
 	});
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
 		valuesPromiseByRsid: { 'rs-1': delayedValues }
 	});
@@ -311,7 +311,7 @@ test('a recompute repoints the selected metric at the new result_set (no reload 
 	// id; the page must follow it (the values endpoint is keyed by id) instead of
 	// painting the stale result set until a manual reload.
 	const client = new QueryClient();
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem], // result_set_id 'rs-1'
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 }, 'rs-2': { c0: 5, c1: 7 } }
 	});
@@ -323,7 +323,7 @@ test('a recompute repoints the selected metric at the new result_set (no reload 
 
 	// Recompute: same slug, NEW result_set id. Re-wire the listing + invalidate it
 	// (the app-shell completion bridge does this invalidation in production).
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [{ ...densityItem, result_set_id: 'rs-2' }],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 }, 'rs-2': { c0: 5, c1: 7 } }
 	});
@@ -336,7 +336,7 @@ test('a recompute repoints the selected metric at the new result_set (no reload 
 });
 
 test('a sample_point metric defaults the distribution chart to violin', async () => {
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [samplePointItem],
 		valuesByRsid: { 'rs-sp': { c0: 100, c1: 250, c2: 600 } }
 	});
@@ -351,7 +351,7 @@ test('region-grain-only indicators → redirects to /indicators (nothing map-ren
 	// Region-grain (city-mean) indicators aren't map-renderable, and the city summary
 	// was removed from /results — so with no per-feature indicators there is nothing
 	// to show and the route redirects, even though the verdict is current.
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [cityItem]
 	});
 	render(Harness, { client: new QueryClient() });
@@ -360,7 +360,7 @@ test('region-grain-only indicators → redirects to /indicators (nothing map-ren
 });
 
 test('non-selected indicators are not shown until the ⌘K palette is opened', async () => {
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem, samplePointItem],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
 	});
@@ -374,7 +374,7 @@ test('non-selected indicators are not shown until the ⌘K palette is opened', a
 });
 
 test('default metric follows the first visible picker option, not raw API order', async () => {
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [samplePointItem, densityItem],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
 	});
@@ -387,7 +387,7 @@ test('default metric follows the first visible picker option, not raw API order'
 });
 
 test('the metric palette opens, filters by search, and selecting switches the metric', async () => {
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem, samplePointItem],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
 	});

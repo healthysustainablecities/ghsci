@@ -12,10 +12,11 @@ import functools
 import hashlib
 import json
 import logging
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci.api.analysis_state import AnalysisStatus
 from ghsci.api.layer_registry import (
     GEOJSON_MAX_FEATURES,
     LAYER_REGISTRY,
@@ -82,9 +83,6 @@ class LayerManifestEntry(BaseModel):
     tile_url_template: str | None = None
 
 
-DataState = Literal["building", "empty", "incomplete", "stale", "fresh", "failed"]
-
-
 class LastRun(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -111,23 +109,24 @@ class LayersManifestResponse(BaseModel):
     progress and polls until it clears (then layers appear)."""
     compute_running: bool = False
     """True while a NON-ingest run (indicator_only / report_only) holds the
-    project DB. The map data is fresh — only the per-project DB is momentarily
-    locked — so ``data_state`` stays at its real verdict (typically ``fresh``)
+    project DB. The map data is current — only the per-project DB is momentarily
+    locked — so ``data_state`` stays at its real verdict (typically ``current``)
     and the materialized layer list is still served. The Explore UI keeps the
     map and shows a subtle "indicators computing" hint; it must NOT follow this
-    run's steps (that's the apply-only ``building`` path). Orthogonal to
+    run's steps (that's the apply-only ``running`` path). Orthogonal to
     ``pipeline_running`` (mutually exclusive: runs are serialized per project)."""
-    data_state: DataState = "fresh"
-    """Map-freshness verdict, computed server-side; the client renders it and
-    auto-builds only on ``empty``/``stale``:
-    - ``building`` — an apply is in flight;
-    - ``empty`` — config is apply-ready but nothing is built yet;
+    data_state: AnalysisStatus = "current"
+    """Map-freshness verdict (the ``map_layers`` component of Analysis State,
+    surfaced here), computed server-side; the client renders it and auto-builds
+    only on ``missing``/``stale``:
+    - ``running`` — an apply is in flight (the map is being (re)built);
+    - ``missing`` — config is apply-ready but nothing is built yet;
     - ``incomplete`` — the draft config can't be applied (missing/invalid fields);
     - ``stale`` — built data exists but the config changed since it was built;
-    - ``fresh`` — built data reflects the current config;
+    - ``current`` — built data reflects the current config;
     - ``failed`` — the most recent apply of the current config failed."""
     last_run: LastRun | None = None
-    """The in-flight run while ``building``; otherwise the most recent run —
+    """The in-flight run while ``running``; otherwise the most recent run —
     powers the failed-state error text and the building-step display."""
 
 
@@ -238,7 +237,7 @@ def build_layers_manifest(
     project_id: ProjectId,
     scenario_id: ScenarioId | None = None,
     version: str | None = None,
-    data_state: DataState = "fresh",
+    data_state: AnalysisStatus = "current",
     last_run: LastRun | None = None,
 ) -> LayersManifestResponse:
     """Join current feature counts with the layer registry into a manifest.
@@ -330,7 +329,6 @@ def feature_collection(rows: list[Any], *, cap: int) -> LayerFeatureCollection:
 __all__ = [
     "DEFAULT_FEATURE_CAP",
     "ChoroplethStats",
-    "DataState",
     "LastRun",
     "manifest_cache_version",
     "LayerFeatureCollection",

@@ -3,8 +3,8 @@
 The manifest computes freshness server-side from run history + config hashes
 (no project-DB build needed), so these drive run states directly through the
 backend and read the verdict via ``GET …/layers``. Covers the full state
-machine the Explore UI renders: empty / incomplete / fresh / stale / building /
-failed.
+machine the Explore UI renders: missing / incomplete / current / stale /
+running / failed.
 """
 
 from __future__ import annotations
@@ -112,12 +112,12 @@ def _manifest(client: TestClient, pid: ProjectId) -> dict[str, Any]:
 
 
 @pytest.mark.e2e
-def test_empty_when_apply_ready_draft_and_no_runs() -> None:
+def test_missing_when_apply_ready_draft_and_no_runs() -> None:
     client, backend = _client_backend()
     pid = ProjectId(uuid4())
     _save_full_draft(backend, pid, make_project_config())
     body = _manifest(client, pid)
-    assert body["data_state"] == "empty"
+    assert body["data_state"] == "missing"
     assert body["version"] is None
     assert body["last_run"] is None
 
@@ -138,7 +138,7 @@ def test_incomplete_when_draft_not_apply_ready() -> None:
 
 
 @pytest.mark.e2e
-def test_fresh_when_built_config_matches_draft() -> None:
+def test_current_when_built_config_matches_draft() -> None:
     client, backend = _client_backend()
     pid = ProjectId(uuid4())
     cfg = make_project_config()
@@ -146,7 +146,7 @@ def test_fresh_when_built_config_matches_draft() -> None:
     snap = _snapshot(backend, pid, cfg)
     _run(backend, pid, snap.id, "succeeded")
     body = _manifest(client, pid)
-    assert body["data_state"] == "fresh"
+    assert body["data_state"] == "current"
     # version traces the served data to the config that built it.
     assert body["version"].startswith(snap.config_hash)
     assert body["last_run"]["status"] == "succeeded"
@@ -159,27 +159,30 @@ def test_stale_when_draft_diverges_from_built() -> None:
     cfg = make_project_config()
     _save_full_draft(backend, pid, cfg)
     _run(backend, pid, _snapshot(backend, pid, cfg).id, "succeeded")
-    # Edit the draft → a different config hash.
-    _save_full_draft(backend, pid, cfg.model_copy(update={"name": f"{cfg.name} v2"}))
+    # Edit a MAP-affecting field (target_year is part of the map-layers
+    # fingerprint) → the built layers no longer match the draft → stale.
+    _save_full_draft(
+        backend, pid, cfg.model_copy(update={"target_year": cfg.target_year + 1})
+    )
     body = _manifest(client, pid)
     assert body["data_state"] == "stale"
 
 
 @pytest.mark.e2e
-def test_building_while_apply_in_flight() -> None:
+def test_running_while_apply_in_flight() -> None:
     client, backend = _client_backend()
     pid = ProjectId(uuid4())
     cfg = make_project_config()
     _save_full_draft(backend, pid, cfg)
     _run(backend, pid, _snapshot(backend, pid, cfg).id, "pending")
     body = _manifest(client, pid)
-    assert body["data_state"] == "building"
+    assert body["data_state"] == "running"
     assert body["pipeline_running"] is True
     assert body["last_run"]["status"] in ("pending", "running")
 
 
 @pytest.mark.e2e
-def test_failed_indicator_run_leaves_data_state_fresh() -> None:
+def test_failed_indicator_run_leaves_data_state_current() -> None:
     """``data_state`` reflects INGEST freshness only: a newer FAILED
     ``indicator_only`` run must not flip the Explore map to "failed" (the
     ingested layers are intact) nor shadow the build's config hash."""
@@ -191,7 +194,7 @@ def test_failed_indicator_run_leaves_data_state_fresh() -> None:
     _run(backend, pid, snap.id, "succeeded")
     _run(backend, pid, snap.id, "failed", kind="indicator_only")
     body = _manifest(client, pid)
-    assert body["data_state"] == "fresh"
+    assert body["data_state"] == "current"
     assert body["version"].startswith(snap.config_hash)
     assert body["last_run"]["status"] == "succeeded"
 
@@ -206,9 +209,9 @@ def test_succeeded_indicator_run_does_not_mask_stale_ingest() -> None:
     _save_full_draft(backend, pid, cfg)
     snap = _snapshot(backend, pid, cfg)
     _run(backend, pid, snap.id, "succeeded")
-    # Edit the draft → stale; a fresh snapshot of the NEW config used only
+    # A MAP-affecting edit → stale; a fresh snapshot of the NEW config used only
     # by an indicator run must not count as "built".
-    cfg2 = cfg.model_copy(update={"name": f"{cfg.name} v2"})
+    cfg2 = cfg.model_copy(update={"target_year": cfg.target_year + 1})
     _save_full_draft(backend, pid, cfg2)
     snap2 = _snapshot(backend, pid, cfg2)
     _run(backend, pid, snap2.id, "succeeded", kind="indicator_only")
@@ -234,7 +237,7 @@ def test_compute_run_in_flight_is_not_building(kind: str) -> None:
     # A compute run is now in flight (running) on top of the fresh ingest.
     _run(backend, pid, snap.id, "running", kind=kind)
     body = _manifest(client, pid)
-    assert body["data_state"] == "fresh"
+    assert body["data_state"] == "current"
     assert body["pipeline_running"] is False
     assert body["compute_running"] is True
     # last_run is the APPLY run, not the in-flight compute run.
@@ -274,7 +277,7 @@ def test_materialized_manifest_served_during_compute() -> None:
     assert [layer["type_slug"] for layer in body["layers"]] == ["grid_cell"]
     assert body["compute_running"] is True
     assert body["pipeline_running"] is False
-    assert body["data_state"] == "fresh"
+    assert body["data_state"] == "current"
 
 
 @pytest.mark.e2e
@@ -282,10 +285,11 @@ def test_failed_when_current_config_apply_failed() -> None:
     client, backend = _client_backend()
     pid = ProjectId(uuid4())
     cfg = make_project_config()
-    # A prior good build of cfg, then edit + a failed apply of the new config.
+    # A prior good build of cfg, then a MAP-affecting edit + a failed apply of
+    # the new config.
     _save_full_draft(backend, pid, cfg)
     _run(backend, pid, _snapshot(backend, pid, cfg).id, "succeeded")
-    cfg2 = cfg.model_copy(update={"name": f"{cfg.name} v2"})
+    cfg2 = cfg.model_copy(update={"target_year": cfg.target_year + 1})
     _save_full_draft(backend, pid, cfg2)
     _run(backend, pid, _snapshot(backend, pid, cfg2).id, "failed")
     body = _manifest(client, pid)
