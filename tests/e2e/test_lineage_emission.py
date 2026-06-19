@@ -21,6 +21,11 @@ from ghsci.orchestration import FileLineageEmitter, InMemoryLineageEmitter
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
 
+# A W3C-valid traceparent (32-hex trace-id + 16-hex span-id). The request
+# middleware validates + normalizes the inbound traceparent, regenerating any
+# malformed value — so trace_context propagates verbatim only when well-formed.
+_VALID_TRACEPARENT = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+
 
 def _payload() -> dict:
     # Complete, apply-valid config via the shared factory. Loader
@@ -46,7 +51,7 @@ def test_apply_emits_start_then_complete_lineage_events(
     response = client.post(
         f"/api/v1/projects/{pid}/apply",
         json=_payload(),
-        headers={"Prefer": "wait=10", "traceparent": "00-abc123-def456-01"},
+        headers={"Prefer": "wait=10", "traceparent": _VALID_TRACEPARENT},
     )
     assert response.status_code == 202
     run_id = response.json()["run_id"]
@@ -74,7 +79,7 @@ def test_apply_emits_start_then_complete_lineage_events(
     assert apply_facet["config_snapshot_id"]
 
     parent_facet = start.run["facets"]["parent"]
-    assert parent_facet["trace_context"] == "00-abc123-def456-01"
+    assert parent_facet["trace_context"] == _VALID_TRACEPARENT
 
     # Job naming convention.
     assert start.job["namespace"] == "ghsci"
