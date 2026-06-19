@@ -109,8 +109,8 @@ class ExecutorSettings(BaseModel):
 
     Set ``False`` to keep the legacy in-process dispatch — used by tests that
     stub the loader chain in-process (the stub monkeypatch can't cross a process
-    boundary) and only meaningful with a DuckDB deployment (MemoryBackend apps
-    have no deployment and always run in-process)."""
+    boundary) and only meaningful with a bound deployment (a test app with no
+    bound deployment has no deployment and always runs in-process)."""
 
 
 class ServerSettings(BaseModel):

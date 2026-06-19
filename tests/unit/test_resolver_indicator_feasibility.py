@@ -15,6 +15,7 @@ population apply's loader chain.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -24,14 +25,15 @@ from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.orchestration.resolver import _resolve_schedulable_indicator_slugs
 from ghsci.storage.ids import ProjectId
-from ghsci.storage.memory import MemoryBackend
+from tests._support.duckdb_backend import duckdb_backend
 
 
 @pytest.fixture
-def empty_backend() -> Iterator[Any]:
+def empty_backend(tmp_path: Path) -> Iterator[Any]:
     """Fresh project backend with nothing seeded — represents the
     state at the start of a first apply."""
-    yield MemoryBackend().open_project_backend(ProjectId(uuid4()))
+    with duckdb_backend(tmp_path) as _db:
+        yield _db.open_project_backend(ProjectId(uuid4()))
 
 
 def test_population_loader_chain_schedules_only_population_per_sqkm(

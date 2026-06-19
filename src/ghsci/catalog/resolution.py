@@ -98,11 +98,10 @@ def resolve_source_selection(
 
 # ---- Snapshot helpers --------------------------------------------------
 #
-# Both ``InMemoryProjectConfigRepository`` and
 # ``DuckdbProjectConfigRepository`` must produce byte-identical snapshot
-# rows for the same ``ProjectConfig`` (per
-# 02_DATABASE_ARCHITECTURE.md). Centralizing these helpers here removes
-# the parity hazard of two copy-pasted bodies drifting silently.
+# rows for the same ``ProjectConfig`` across processes (per
+# 02_DATABASE_ARCHITECTURE.md). Centralizing these helpers here keeps
+# snapshot hashing in one place so callers cannot drift silently.
 
 
 def hash_project_config(config: ProjectConfig) -> tuple[str, str]:

@@ -9,7 +9,7 @@ so ``mypy --strict`` could not catch a method rename or signature drift on the
 apply path (the highest-traffic write surface).
 
 These Protocols type that contract. They are **structural** (PEP 544): the
-concrete ``MemoryBackend`` / ``DuckdbBackend`` (and any future PostgreSQL
+concrete ``DuckdbBackend`` (and any future PostgreSQL
 adapter) do NOT inherit them — they conform by shape, verified by ``mypy
 --strict`` plus the adapter contract tests. Each repository attribute is typed
 as its existing port Protocol, so the whole handle is a typed composition of the
@@ -92,9 +92,8 @@ class ProjectBackend(Protocol):
         exception (DuckDB). The backend-agnostic transactional seam — multi-write
         application operations (e.g. the resolver's project provisioning) use this
         instead of the duckdb-internal ``atomic()`` primitive it delegates to
-        (which domain code may not import, per 03_STORAGE_ABSTRACTION.md). The
-        in-memory backend groups writes without rollback (statement-atomic dicts);
-        the asymmetry is documented in ``storage/memory/__init__.py``."""
+        (which domain code may not import, per 03_STORAGE_ABSTRACTION.md). DuckDB
+        applies the batch in one transaction (all-or-nothing)."""
         ...
 
 

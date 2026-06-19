@@ -291,8 +291,7 @@ def test_network_loader_reapply_retires_prior_sentinel(
     practice, since ``ctx.work_dir`` is per-run-scoped — counts as
     "content changed", so bulk_insert_features takes the
     retire-then-insert path and assigns a fresh uuid4. That's the
-    architectural contract per
-    src/ghsci/storage/memory/feature.py:114-122. What the test
+    architectural contract for ``bulk_insert_features``. What the test
     asserts is the single-current-row invariant, NOT id stability
     across content-changing re-applies."""
     backend, project_id = project_backend

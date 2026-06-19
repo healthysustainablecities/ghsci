@@ -83,7 +83,7 @@ class DuckdbProjectBackend:
 
     @classmethod
     def port_names(cls) -> tuple[str, ...]:
-        """v1 per-project port inventory (mirrors MemoryProjectBackend)."""
+        """v1 per-project port inventory."""
         return _PROJECT_PORT_NAMES
 
     def __init__(

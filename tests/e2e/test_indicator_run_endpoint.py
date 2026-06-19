@@ -4,7 +4,7 @@ The ingest/indicator pipeline split: apply runs are ingest-only, and this
 endpoint launches the separate ``indicator_only`` run against the last
 successful ingest's snapshot. Loader execution is stubbed (``stub_apply_chain``)
 — the endpoint, planner probes, orchestrator, and IndicatorWorker all run for
-real against the MemoryBackend.
+real against the DuckDB backend.
 """
 
 from __future__ import annotations

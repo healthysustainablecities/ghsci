@@ -15,6 +15,7 @@ Locks the source-handling behaviour of ``resolve_apply_args``:
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -24,17 +25,18 @@ import pytest
 from ghsci.orchestration import resolve_apply_args, validate_static_apply_config
 from ghsci.settings import DatasetMetadata, SourceSelection
 from ghsci.storage.ids import ProjectId
-from ghsci.storage.memory import MemoryBackend
 from ghsci.testing import (
     make_osm_source,
     make_population_source,
     make_project_config,
 )
+from tests._support.duckdb_backend import duckdb_backend
 
 
 @pytest.fixture
-def project_backend() -> Any:
-    return MemoryBackend().open_project_backend(ProjectId(uuid4()))
+def project_backend(tmp_path: Path) -> Iterator[Any]:
+    with duckdb_backend(tmp_path) as _db:
+        yield _db.open_project_backend(ProjectId(uuid4()))
 
 
 def _source_row(project_backend: Any, slot_name: str) -> Any:

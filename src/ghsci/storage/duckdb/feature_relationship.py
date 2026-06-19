@@ -1,6 +1,6 @@
 """DuckDB-backed ``FeatureRelationshipRepository`` with closure maintenance.
 
-Mirrors ``InMemoryFeatureRelationshipRepository`` against DuckDB SQL.
+The ``FeatureRelationshipRepository`` implementation against DuckDB SQL.
 The closure-maintenance algorithm is the architecture doc's four-case
 update; ``bulk_upsert_current_relationships`` wraps the whole
 validate-retire-insert-closure loop in

@@ -6,10 +6,8 @@ two tiers — one global handle and a per-project handle (one DuckDB file
 per project) for every ``catalog.*`` / ``curated.*`` / ``serving.*``
 table.
 
-M4 wires the DuckDB adapter; ``StorageManager`` selects between
-``MemoryBackend`` (used by tests + early-milestone CI) and
-``DuckdbBackend`` (production v1) based on
-``DeploymentConfig.storage.backend``.
+``StorageManager`` builds the ``DuckdbBackend`` — the single v1 persistence
+implementation (see ``docs/adr/0001-eliminate-in-memory-storage-adapter.md``).
 """
 
 from __future__ import annotations
@@ -46,20 +44,21 @@ class StorageManager:
     def open_global_backend(self) -> GlobalBackend:
         """Return the global tier handle (process-singleton).
 
-        The assignment of a concrete ``DuckdbBackend`` / ``MemoryBackend`` to a
-        ``GlobalBackend``-typed slot is where ``mypy --strict`` verifies each
-        backend structurally conforms to the port contract.
+        The assignment of a concrete ``DuckdbBackend`` to a ``GlobalBackend``-typed
+        slot is where ``mypy --strict`` verifies the backend structurally conforms
+        to the port contract.
         """
 
         if self._global_backend is None:
-            if self._backend_kind == "duckdb":
-                from ghsci.storage.duckdb import DuckdbBackend
+            if self._backend_kind != "duckdb":
+                raise ValueError(
+                    f"unsupported storage backend {self._backend_kind!r}; v1 is "
+                    "DuckDB-only (see docs/adr/"
+                    "0001-eliminate-in-memory-storage-adapter.md)"
+                )
+            from ghsci.storage.duckdb import DuckdbBackend
 
-                self._global_backend = DuckdbBackend(self._deployment)
-            else:
-                from ghsci.storage.memory import MemoryBackend
-
-                self._global_backend = MemoryBackend()
+            self._global_backend = DuckdbBackend(self._deployment)
         assert self._global_backend is not None  # assigned just above when None
         return self._global_backend
 
