@@ -352,9 +352,7 @@
 						>
 							<span class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
 								{#if running}
-									<span
-										class="text-foreground h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
-									></span>
+									<Spinner class="size-3.5 text-foreground" aria-hidden="true" />
 								{:else if failed}
 									<X class="text-destructive size-4" />
 								{:else if done}

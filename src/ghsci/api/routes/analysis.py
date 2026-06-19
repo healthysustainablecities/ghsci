@@ -24,7 +24,7 @@ from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.analysis_state import AnalysisState, AnalysisStateService
-from ghsci.api.dependencies import ProjectConfigRepoDep
+from ghsci.api.dependencies import BackendDep, ProjectConfigRepoDep
 from ghsci.api.routes.indicators import run_indicators
 from ghsci.api.routes.projects import apply
 from ghsci.storage.ids import ProjectId, RunId
@@ -58,10 +58,8 @@ class AnalysisRunResponse(BaseModel):
     status_code=status.HTTP_200_OK,
     response_model=AnalysisState,
 )
-def get_analysis_state(project_id: UUID, request: Request) -> AnalysisState:
-    return AnalysisStateService(request.app.state.backend).get_state(
-        ProjectId(project_id)
-    )
+def get_analysis_state(project_id: UUID, backend: BackendDep) -> AnalysisState:
+    return AnalysisStateService(backend).get_state(ProjectId(project_id))
 
 
 @router.post(
@@ -72,6 +70,7 @@ def get_analysis_state(project_id: UUID, request: Request) -> AnalysisState:
 async def run_analysis(
     project_id: UUID,
     repo: ProjectConfigRepoDep,
+    backend: BackendDep,
     request: Request,
 ) -> Response:
     """Reconcile the project toward ``current`` by launching the next run.
@@ -80,7 +79,6 @@ async def run_analysis(
     indicators stale → ``indicator_only`` (in-process, map stays live). Already
     current or config incomplete → launch nothing.
     """
-    backend = request.app.state.backend
     pid = ProjectId(project_id)
     repo.get_project(pid)  # → 404 not_found if absent
 
