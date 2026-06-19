@@ -27,6 +27,8 @@ from ghsci.orchestration.resolver import _resolve_schedulable_indicator_slugs
 from ghsci.storage.ids import ProjectId
 from tests._support.duckdb_backend import duckdb_backend
 
+pytestmark = pytest.mark.unit
+
 
 @pytest.fixture
 def empty_backend(tmp_path: Path) -> Iterator[Any]:
@@ -41,11 +43,12 @@ def test_population_loader_chain_schedules_only_population_per_sqkm(
 ) -> None:
     """The population vertical-slice apply (RegionLoader +
     RasterGridLoader configured for population) produces region +
-    grid_cell features and population_total observations. Only
-    ``population_per_sqkm`` has all its inputs covered; every other indicator
-    requires network / sample_point / poi / open_space / pt_stop data (the
-    accessibility producers + their downstream scores) the population chain
-    doesn't produce.
+    grid_cell features and population_total observations. The two
+    population-density indicators whose only inputs are grid_cell +
+    ``population_total`` are schedulable — ``population_per_sqkm`` and the
+    ``pop_per_sqkm`` covariate; every other indicator requires network /
+    sample_point / poi / open_space / pt_stop data (the accessibility
+    producers + their downstream scores) the population chain doesn't produce.
     """
     # Force builtins to register.
     import ghsci.indicators.builtins  # noqa: F401
@@ -57,7 +60,7 @@ def test_population_loader_chain_schedules_only_population_per_sqkm(
         # tells the planner which observation key the loader will write.
         params_by_role={"raster_grid": {"attribute_key": "population_total"}},
     )
-    assert slugs == ["population_per_sqkm"]
+    assert sorted(slugs) == ["pop_per_sqkm", "population_per_sqkm"]
 
 
 def test_empty_loader_chain_schedules_nothing(empty_backend: Any) -> None:
@@ -256,13 +259,13 @@ def test_filter_returns_topological_order(empty_backend: Any) -> None:
         project_backend=empty_backend,
         params_by_role={"raster_grid": {"attribute_key": "population_total"}},
     )
-    # population_per_sqkm has no IndicatorResultInput dependencies,
-    # so its position is unconstrained. With more loaders in the
-    # chain, this would be the place to assert e.g.
-    # sp_access_pt_any_score appears after sp_access_pt_osm_any_score
-    # and sp_access_pt_gtfs_any_score (composite Family 3.1). The
-    # population chain doesn't exercise that path.
-    assert slugs == ["population_per_sqkm"]
+    # The two population-density directs (population_per_sqkm + the
+    # pop_per_sqkm covariate) have no IndicatorResultInput dependencies, so
+    # their relative order is unconstrained. With more loaders in the chain,
+    # this would be the place to assert e.g. sp_access_pt_any_score appears
+    # after sp_access_pt_osm_any_score and sp_access_pt_gtfs_any_score
+    # (composite Family 3.1). The population chain doesn't exercise that path.
+    assert sorted(slugs) == ["pop_per_sqkm", "population_per_sqkm"]
 
 
 # ---- Optional inputs never block scheduling (IDL ``required`` flag) ---------

@@ -228,7 +228,10 @@ class DuckdbBackend:
         # share a connection object (would cause native heap corruption —
         # see ``threadsafe.py`` + the M6 threading caveat below).
         _global_raw = open_connection(global_path, deployment=deployment)
-        MigrationRunner(_global_raw).apply_directory(_GLOBAL_MIGRATIONS)
+        # open_connection already loaded the spatial extension; don't repeat it.
+        MigrationRunner(_global_raw, load_spatial=False).apply_directory(
+            _GLOBAL_MIGRATIONS
+        )
         self._global_con: duckdb.DuckDBPyConnection = cast(
             "duckdb.DuckDBPyConnection", ThreadSafeConnection(_global_raw)
         )
@@ -291,7 +294,8 @@ class DuckdbBackend:
         # and the orchestrator's writes, so each thread must use its own
         # cursor (see ``threadsafe.py``).
         raw = open_connection(path, deployment=self._deployment)
-        MigrationRunner(raw).apply_directory(_PROJECT_MIGRATIONS)
+        # open_connection already loaded the spatial extension; don't repeat it.
+        MigrationRunner(raw, load_spatial=False).apply_directory(_PROJECT_MIGRATIONS)
         con = cast("duckdb.DuckDBPyConnection", ThreadSafeConnection(raw))
         backend = DuckdbProjectBackend(project_id, con)
         # Per-project ingestion_run / indicator_result_set reconciliation pairs with the
