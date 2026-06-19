@@ -199,7 +199,10 @@ def test_project_db_reads_served_in_process_blocked_by_subprocess(
     # --- A subprocess apply now holds the file read-write (in-flight run + worker
     # entry). Project-DB reads must 409 (DuckDB blocks the cross-process open). ---
     run = _open_apply_run_in_flight(duckdb_backend, pid)
-    app.state.workers[run.id] = object()
+    # Simulate a tracked subprocess worker (the WorkerSupervisor's map is what
+    # project_db_locked checks); a placeholder entry is enough — is_tracked only
+    # tests membership.
+    app.state.worker_supervisor._workers[run.id] = object()  # noqa: SLF001
 
     blocked_region = client.get(f"{base}/region")
     assert blocked_region.status_code == 409, blocked_region.text
@@ -215,6 +218,6 @@ def test_project_db_reads_served_in_process_blocked_by_subprocess(
     assert client.get(f"{base}/layers").status_code == 200
 
     # --- Subprocess exits (mutex handoff back to the API): reads served again. ---
-    del app.state.workers[run.id]
+    del app.state.worker_supervisor._workers[run.id]  # noqa: SLF001
     assert client.get(f"{base}/region").status_code == 200
     assert client.get(f"{base}/layers/grid_cell/geojson").status_code == 200

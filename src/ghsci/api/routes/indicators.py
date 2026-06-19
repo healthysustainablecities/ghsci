@@ -14,8 +14,7 @@ in-flight run for the project is a 409 conflict.
 
 from __future__ import annotations
 
-import logging
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -38,6 +37,7 @@ from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 from ghsci.api.run_launcher import (
     TERMINAL_STATUSES,
     dispatch_and_wait,
+    launch_run,
     parse_wait_seconds,
     resolve_paths,
     should_use_worker,
@@ -47,13 +47,10 @@ from ghsci.indicators import indicator_registry
 from ghsci.orchestration import Orchestrator
 from ghsci.orchestration.resolver import resolve_indicator_run_args
 from ghsci.orchestration.worker_ipc import WorkerJob
-from ghsci.orchestration.worker_runner import spawn_worker
 from ghsci.settings import ProjectConfig
 from ghsci.storage.ids import ProjectId
 
 router = APIRouter(prefix="/api/v1/projects", tags=["indicators"])
-
-_log = logging.getLogger(__name__)
 
 
 class IndicatorRunResponse(BaseModel):
@@ -278,33 +275,11 @@ async def run_indicators(
         # Race loser: someone opened a run between the pre-flight and here.
         return _check_in_flight(run_row)
 
-    def _fail_run(label: str, exc: Exception) -> None:
-        try:
-            backend.run.complete_run(
-                run_row.id,
-                status="failed",
-                completed_at=datetime.now(UTC),
-                error=f"{label}: {type(exc).__name__}: {exc}",
-            )
-        except Exception:
-            _log.warning(
-                "could not mark run %s failed after %s error",
-                run_row.id,
-                label,
-                exc_info=True,
-            )
-
-    # In-process (run_kind=indicator_only) so the API can read the project DB
-    # concurrently (MVCC) — the Explore map stays readable while indicators compute.
     use_worker = should_use_worker(deployment, run_kind="indicator_only")
-    orch: Any = None
-    handle: Any = None
-    if use_worker:
+
+    def _build_job() -> WorkerJob:
         assert deployment is not None
-        # Release the project-DB handle we used for the pre-resolve so the
-        # worker can open it read-write exclusively (DuckDB single-writer).
-        backend.close_project_backend(pid)
-        job = WorkerJob(
+        return WorkerJob(
             run_id=run_row.id,
             project_id=pid,
             config_snapshot_id=snapshot.id,
@@ -317,48 +292,45 @@ async def run_indicators(
             created_by="api",
             trace_context=request.headers.get("traceparent"),
         )
-        workers = request.app.state.workers
 
-        def _drop_worker(_handle: Any, _rid: Any = run_row.id) -> None:
-            workers.pop(_rid, None)
+    def _build_orch() -> tuple[Orchestrator, Any]:
+        # In-process (indicator_only) so the API can read the project DB
+        # concurrently (MVCC) — the Explore map stays readable while indicators
+        # compute. Reuses the project_backend opened for the pre-resolve.
+        orch = Orchestrator(
+            global_backend=backend,
+            project_backend=project_backend,
+            project_id=pid,
+            config_snapshot_id=snapshot.id,
+            scratch_dir=paths.scratch_root,
+            artifact_dir=paths.artifact_root,
+            code_version=code_version(),
+            loader_classes=[],
+            indicator_slugs=ind_args.indicator_slugs,
+            sources={},
+            params_by_role={},
+            params_by_slug=ind_args.params_by_slug,
+            network_mode=ind_args.network_mode,
+            created_by="api",
+            trace_context=request.headers.get("traceparent"),
+            event_bus=request.app.state.event_bus,
+            lineage_emitter=request.app.state.lineage_emitter,
+        )
+        return orch, orch.prepare(run_row=run_row)
 
-        try:
-            handle = spawn_worker(
-                job,
-                backend=backend,
-                bus=request.app.state.event_bus,
-                on_done=_drop_worker,
-            )
-        except Exception as exc:
-            _fail_run("worker_spawn", exc)
-            raise
-        workers[run_row.id] = handle
-    else:
-        try:
-            orch = Orchestrator(
-                global_backend=backend,
-                project_backend=project_backend,
-                project_id=pid,
-                config_snapshot_id=snapshot.id,
-                scratch_dir=paths.scratch_root,
-                artifact_dir=paths.artifact_root,
-                code_version=code_version(),
-                loader_classes=[],
-                indicator_slugs=ind_args.indicator_slugs,
-                sources={},
-                params_by_role={},
-                params_by_slug=ind_args.params_by_slug,
-                network_mode=ind_args.network_mode,
-                created_by="api",
-                trace_context=request.headers.get("traceparent"),
-                event_bus=request.app.state.event_bus,
-                lineage_emitter=request.app.state.lineage_emitter,
-            )
-            final_row = orch.prepare(run_row=run_row)
-        except Exception as exc:
-            _fail_run("indicator_run_setup", exc)
-            raise
-        run_row = final_row
+    # Worker-vs-in-process launch + best-effort fail-marking is shared with the
+    # apply route (run_launcher.launch_run) so the two paths can't drift. An
+    # indicator_only run uses the in-process path (shared API connection) by
+    # default; ``should_use_worker`` returns False for this kind.
+    orch, handle, run_row = launch_run(
+        request=request,
+        backend=backend,
+        run_row=run_row,
+        use_worker=use_worker,
+        project_id=pid,
+        build_job=_build_job,
+        build_orch=_build_orch,
+    )
 
     # ---- Dispatch + optional Prefer: wait (mirrors apply) ----
     wait_s = parse_wait_seconds(request.headers.get("prefer"))
