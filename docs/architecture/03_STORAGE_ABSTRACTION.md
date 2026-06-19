@@ -134,7 +134,7 @@ Responsibilities:
 - Read backend configuration from `DeploymentConfig.storage`.
 - Open the correct backend connection — for the v1 DuckDB backend this includes loading the spatial extension on every connection (`INSTALL spatial; LOAD spatial;`) and applying pragma defaults (`threads`, `memory_limit`). Full DuckDB-specific operational requirements live in [`02_DATABASE_ARCHITECTURE.md`](02_DATABASE_ARCHITECTURE.md), "DuckDB requirements (v1)".
 - Return repository implementations for that backend.
-- Provide transaction scopes (one per logical unit of work; nested transactions are not supported by DuckDB and are not part of the contract). The DuckDB adapter exposes this as `ghsci.storage.duckdb.transactions.atomic(con)` — a context manager that owns the `defensive ROLLBACK / BEGIN / COMMIT / except-ROLLBACK` lifecycle. Multi-statement DuckDB write paths **must** use it; ad-hoc inline `BEGIN`/`COMMIT` is not allowed. The memory backend has no equivalent — its adapters mutate Python dicts (statement-atomic) and the asymmetry is documented in `src/ghsci/storage/memory/__init__.py`. Application-layer FK validation (e.g. `IndicatorResultRepository.write_indicator_results` checking every `feature_id` against `curated.feature`) applies uniformly across both backends, separately from the rollback story.
+- Provide transaction scopes (one per logical unit of work; nested transactions are not supported by DuckDB and are not part of the contract). The DuckDB adapter exposes this as `ghsci.storage.duckdb.transactions.atomic(con)` — a context manager that owns the `defensive ROLLBACK / BEGIN / COMMIT / except-ROLLBACK` lifecycle. Multi-statement DuckDB write paths **must** use it; ad-hoc inline `BEGIN`/`COMMIT` is not allowed. DuckDB is the single v1 adapter (the in-memory adapter was removed — see [`../adr/0001-eliminate-in-memory-storage-adapter.md`](../adr/0001-eliminate-in-memory-storage-adapter.md)), so `atomic()` is the one transaction boundary in the storage layer. Application-layer FK validation (e.g. `IndicatorResultRepository.write_indicator_results` checking every `feature_id` against `curated.feature`) is enforced inside that same `atomic()` block, separately from the rollback story.
 - Hide backend-specific connection classes from application code.
 - Enforce per-project single-writer semantics consistent with DuckDB's MVCC concurrency model — application-level coordination is the orchestrator's responsibility (`apply_concurrency_per_project=1`) but the storage manager refuses to hand out concurrent write sessions for the same project DB.
 
@@ -147,9 +147,9 @@ The canonical data model is logical. Each backend may implement physical details
 Rules:
 
 - Logical table and view names remain stable.
-- Repository behavior must be identical across backends (verified by Tier 3 contract tests parameterized over `[duckdb, memory]` per [`15_TESTING.md`](15_TESTING.md)).
+- Repository behavior is defined by the port contracts, verified by Tier 3 contract tests. v1 ships a single DuckDB adapter, so those tests run against an ephemeral DuckDB (per [`15_TESTING.md`](15_TESTING.md) and [`../adr/0001-eliminate-in-memory-storage-adapter.md`](../adr/0001-eliminate-in-memory-storage-adapter.md)); when a second backend (PostgreSQL) is added it runs the same suite, guaranteeing identical behavior across backends.
 - Backend-specific SQL belongs in backend adapters; lint rejects `import duckdb` outside `src/ghsci/storage/duckdb/`.
-- Tests define behavior contracts once, then run them against each backend implementation.
+- Tests define behavior contracts once against the ports; a future second backend reuses the same suite unchanged.
 - DuckDB migrations are the v1 implementation; the migration policy (forward-only, additive, two migration sets per tier, `_migration` tracking table) is documented in [`02_DATABASE_ARCHITECTURE.md`](02_DATABASE_ARCHITECTURE.md), "Migration posture". PostgreSQL migrations mirror the same policy.
 
 ## Serving views
