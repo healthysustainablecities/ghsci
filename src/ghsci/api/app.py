@@ -65,6 +65,7 @@ from ghsci.api.routes.regions import router as regions_router
 from ghsci.api.routes.runs import project_runs_router, runs_router
 from ghsci.api.routes.system import router as system_router
 from ghsci.api.routes.uploads import router as uploads_router
+from ghsci.observability import configure_logging
 from ghsci.orchestration import (
     InMemoryLineageEmitter,
     OrchestrationEventBus,
@@ -269,6 +270,9 @@ def create_app_from_deployment(
     """
 
     deployment = deployment or DeploymentConfig()
+    # Configure structured logging at the composition root, before anything else,
+    # so even the startup validation below emits correlated records.
+    configure_logging(deployment)
     # Production safety: require ``uploads_dir`` unless the operator
     # has explicitly opted into unrestricted source paths
     # (``allow_unrestricted_uploads=True``). Codex M6 review #15

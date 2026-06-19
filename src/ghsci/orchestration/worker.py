@@ -220,6 +220,24 @@ def main() -> int:
         deployment = DeploymentConfig.model_validate_json(job.deployment_json)
         config = ProjectConfig.model_validate_json(job.config_json)
 
+        # Structured logging + correlation context for the subprocess: every
+        # worker log line carries the originating trace_id (from the launching
+        # request) plus run/project/worker_pid, so a subprocess log can be tied
+        # back to the request that spawned it.
+        from ghsci.observability import (
+            bind_log_context,
+            configure_logging,
+            trace_id_from_traceparent,
+        )
+
+        configure_logging(deployment)
+        bind_log_context(
+            worker_pid=os.getpid(),
+            run_id=job.run_id,
+            project_id=job.project_id,
+            trace_id=trace_id_from_traceparent(job.trace_context),
+        )
+
         from ghsci.storage.duckdb.worker_storage import (
             open_project_backend_standalone,
         )

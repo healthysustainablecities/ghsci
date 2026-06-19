@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { GtfsPreflightResponse } from '$lib/api/gtfs';
+	import { Spinner } from '$lib/components/ui/spinner';
 
 	let {
 		result = null,
@@ -12,8 +13,7 @@
 
 {#if pending}
 	<p class="text-muted-foreground flex items-center gap-2 text-xs">
-		<span class="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent"
-		></span>
+		<Spinner class="size-3" aria-hidden="true" />
 		Checking GTFS...
 	</p>
 {:else if result}
