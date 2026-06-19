@@ -66,11 +66,10 @@ from ghsci.api.routes.runs import project_runs_router, runs_router
 from ghsci.api.routes.system import router as system_router
 from ghsci.api.routes.uploads import router as uploads_router
 from ghsci.orchestration import (
-    FileLineageEmitter,
     InMemoryLineageEmitter,
-    LineageEmitter,
     OrchestrationEventBus,
     UnresolvableConfigError,
+    build_lineage_emitter,
 )
 from ghsci.orchestration.worker_runner import WorkerSupervisor
 from ghsci.settings.deployment import CorsSettings, DeploymentConfig
@@ -331,34 +330,9 @@ def create_app_from_deployment(
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment
     app.state.storage_manager = manager
-    # Production lineage emitter selection. The ``transport`` field
-    # is enum-validated by Pydantic (file | http); we explicitly
-    # handle each case here so a configuration the runtime can't
-    # honor surfaces as an error rather than silently swapping in
-    # an in-memory buffer that loses events on process exit.
-    app.state.lineage_emitter = _build_lineage_emitter(deployment)
+    # Production lineage emitter: strict — a transport the runtime can't honor
+    # fails fast at startup (the apply worker, by contrast, builds it best-effort:
+    # lineage must never stop an apply). Selection lives in
+    # orchestration.lineage.build_lineage_emitter.
+    app.state.lineage_emitter = build_lineage_emitter(deployment, strict=True)
     return app
-
-
-def _build_lineage_emitter(deployment: DeploymentConfig) -> LineageEmitter:
-    transport = deployment.lineage.transport
-    if transport == "file":
-        file_path = deployment.lineage.file_path
-        if file_path is None:
-            raise ValueError(
-                "DeploymentConfig.lineage.transport='file' requires "
-                "DeploymentConfig.lineage.file_path to be set; got None."
-            )
-        return FileLineageEmitter(file_path)
-    if transport == "http":
-        # The HTTP transport (POST events to a Marquez/etc. endpoint)
-        # is a v1.x slice — the field is reserved in the config so
-        # operators can opt in early without us silently routing to
-        # an InMemory buffer that loses events on process exit.
-        raise NotImplementedError(
-            "DeploymentConfig.lineage.transport='http' is not wired in v1; "
-            "use 'file' (default) or wait for the v1.x HTTP emitter."
-        )
-    # Defensive: enum-validated by Pydantic, so unreachable. Keeps
-    # mypy + future enum extensions sound.
-    raise ValueError(f"unknown lineage transport: {transport!r}")
