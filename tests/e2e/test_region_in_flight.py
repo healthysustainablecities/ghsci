@@ -48,7 +48,7 @@ def test_region_blocked_only_while_subprocess_holds_db() -> None:
     # opens the DB and (no region feature) returns a normal 404, NOT 409.
     assert client.get(f"/api/v1/projects/{pid}/region").status_code == 404
     # A subprocess ingest holds the file cross-process → 409 until it exits.
-    client.app.state.workers[run.id] = object()
+    client.app.state.worker_supervisor._workers[run.id] = object()  # noqa: SLF001
     resp = client.get(f"/api/v1/projects/{pid}/region")
     assert resp.status_code == 409, resp.text
     assert resp.json()["code"] == "pipeline_running"

@@ -14,7 +14,6 @@ Two entry points:
 
 from __future__ import annotations
 
-import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -87,6 +86,7 @@ from ghsci.orchestration import (
     OrchestrationEventBus,
     UnresolvableConfigError,
 )
+from ghsci.orchestration.worker_runner import WorkerSupervisor
 from ghsci.settings.deployment import CorsSettings, DeploymentConfig
 from ghsci.settings.serialization import YamlParseError
 from ghsci.storage.errors import NotFoundError, StorageError
@@ -157,10 +157,11 @@ def create_app(
     )
     app.state.backend = backend
     app.state.event_bus = OrchestrationEventBus()
-    # Live apply workers (subprocess path) keyed by run_id, so cancel can signal
-    # the right process and lifespan shutdown can terminate any survivors. Empty
-    # + unused on the in-process path (MemoryBackend / apply_in_subprocess off).
-    app.state.workers = {}
+    # Live apply-worker subprocesses, owned by a WorkerSupervisor keyed by run_id
+    # so cancel can signal the right process and lifespan shutdown can reap any
+    # survivors. Unused on the in-process path (MemoryBackend / apply_in_subprocess
+    # off). Replaces the bare ``app.state.workers`` dict + per-route drop closures.
+    app.state.worker_supervisor = WorkerSupervisor()
     # Default emitter: in-memory (test-friendly, zero filesystem
     # I/O). create_app_from_deployment overwrites with a
     # FileLineageEmitter pointed at DeploymentConfig.lineage.file_path.
@@ -321,19 +322,7 @@ def create_app_from_deployment(
             # fast path for a graceful stop; the watchdog covers crashes/kill -9.
             # The worker treats SIGTERM as a cooperative-cancel request and may not
             # exit, so escalate to SIGKILL after a short grace.
-            handles = list(getattr(_app.state, "workers", {}).values())
-            for handle in handles:
-                try:
-                    handle.terminate()
-                except Exception:  # noqa: BLE001 - best-effort shutdown
-                    pass
-            if handles:
-                time.sleep(0.5)
-                for handle in handles:
-                    try:
-                        handle.kill()
-                    except Exception:  # noqa: BLE001 - best-effort shutdown
-                        pass
+            _app.state.worker_supervisor.shutdown()
             close = getattr(backend, "close", None)
             if callable(close):
                 close()

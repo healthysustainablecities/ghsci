@@ -327,9 +327,7 @@ def cancel_run(run_id: UUID, request: Request) -> CancelResponse:
     # Subprocess apply: SIGTERM the worker, whose handler flips the cancel flag
     # its orchestrator polls between tasks. In-process apply: set the bus flag
     # the in-process orchestrator polls. (Harmless to do both.)
-    handle = getattr(request.app.state, "workers", {}).get(rid)
-    if handle is not None:
-        handle.terminate()
+    request.app.state.worker_supervisor.cancel(rid)
     bus.request_cancel(rid)
     return CancelResponse(run_id=run_id, status="cancellation_requested")
 

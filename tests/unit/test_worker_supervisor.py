@@ -1,0 +1,98 @@
+"""Tier 2 — ``WorkerSupervisor`` map lifecycle (no real subprocesses).
+
+``WorkerSupervisor`` owns the live apply-worker subprocesses keyed by run id. Its
+``spawn`` callable is injectable, so these tests drive the track / forget /
+cancel / shutdown map logic with a fake spawn + fake handles — no subprocess
+machinery, no DuckDB.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from ghsci.orchestration.worker_runner import WorkerSupervisor
+from ghsci.storage.ids import RunId
+
+
+class _FakeHandle:
+    def __init__(self, run_id: RunId) -> None:
+        self.run_id = run_id
+        self.terminated = 0
+        self.killed = 0
+
+    def terminate(self) -> None:
+        self.terminated += 1
+
+    def kill(self) -> None:
+        self.killed += 1
+
+
+class _FakeJob:
+    def __init__(self, run_id: RunId) -> None:
+        self.run_id = run_id
+
+
+def _make() -> tuple[WorkerSupervisor, dict[str, Any]]:
+    """A supervisor whose ``spawn`` returns fake handles; ``cap`` captures the
+    last handle's ``on_done`` so a test can simulate the reader thread firing it."""
+    cap: dict[str, Any] = {}
+
+    def fake_spawn(job: Any, *, backend: Any, bus: Any, on_done: Any) -> _FakeHandle:
+        handle = _FakeHandle(job.run_id)
+        cap["on_done"] = on_done
+        return handle
+
+    return WorkerSupervisor(spawn=fake_spawn), cap
+
+
+@pytest.mark.unit
+def test_spawn_tracks_handle() -> None:
+    sup, _ = _make()
+    rid = RunId(uuid4())
+    handle = sup.spawn(_FakeJob(rid), backend=None, bus=None)
+    assert sup.get(rid) is handle
+
+
+@pytest.mark.unit
+def test_on_done_forgets_matching_handle() -> None:
+    sup, cap = _make()
+    rid = RunId(uuid4())
+    handle = sup.spawn(_FakeJob(rid), backend=None, bus=None)
+    cap["on_done"](handle)  # the reader thread's terminal callback
+    assert sup.get(rid) is None
+
+
+@pytest.mark.unit
+def test_on_done_does_not_evict_a_respawned_run() -> None:
+    """A fast re-spawn of the same run id must survive the OLD worker's terminal
+    callback — the latent race the bare ``workers.pop(rid)`` had."""
+    sup, cap = _make()
+    rid = RunId(uuid4())
+    old = sup.spawn(_FakeJob(rid), backend=None, bus=None)
+    old_on_done = cap["on_done"]
+    new = sup.spawn(_FakeJob(rid), backend=None, bus=None)  # re-spawn, same id
+    old_on_done(old)  # old worker finishes late
+    assert sup.get(rid) is new  # new worker NOT evicted by the old one's callback
+
+
+@pytest.mark.unit
+def test_cancel_terminates_tracked_and_reports_unknown() -> None:
+    sup, _ = _make()
+    rid = RunId(uuid4())
+    handle = sup.spawn(_FakeJob(rid), backend=None, bus=None)
+    assert sup.cancel(rid) is True
+    assert handle.terminated == 1
+    assert sup.cancel(RunId(uuid4())) is False  # unknown run id → no-op
+
+
+@pytest.mark.unit
+def test_shutdown_terminates_then_kills_all() -> None:
+    sup, _ = _make()
+    handles = [
+        sup.spawn(_FakeJob(RunId(uuid4())), backend=None, bus=None) for _ in range(3)
+    ]
+    sup.shutdown(grace_seconds=0.0)
+    assert all(h.terminated == 1 and h.killed == 1 for h in handles)

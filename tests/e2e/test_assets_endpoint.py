@@ -189,7 +189,7 @@ def test_assets_listing_readable_unless_subprocess_holds_db(client: TestClient) 
     # No subprocess holds the DB → readable (200), even with a run in flight.
     assert client.get(f"/api/v1/projects/{pid}/assets").status_code == 200
     # A subprocess ingest holds the file cross-process → 409 until it exits.
-    client.app.state.workers[run.id] = object()
+    client.app.state.worker_supervisor._workers[run.id] = object()  # noqa: SLF001
     blocked = client.get(f"/api/v1/projects/{pid}/assets")
     assert blocked.status_code == 409
     assert blocked.json()["code"] == "pipeline_running"

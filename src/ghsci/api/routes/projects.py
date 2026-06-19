@@ -17,8 +17,7 @@ existing run rather than starting a new one.
 from __future__ import annotations
 
 import json
-import logging
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
@@ -53,6 +52,7 @@ from ghsci.api.pagination import (
 from ghsci.api.run_launcher import (
     TERMINAL_STATUSES,
     dispatch_and_wait,
+    launch_run,
     parse_wait_seconds,
     resolve_paths,
     should_use_worker,
@@ -65,7 +65,6 @@ from ghsci.orchestration import (
     resolve_apply_args,
 )
 from ghsci.orchestration.worker_ipc import WorkerJob
-from ghsci.orchestration.worker_runner import spawn_worker
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
@@ -76,8 +75,6 @@ from ghsci.storage.interfaces.project_config import (
 )
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
-
-_log = logging.getLogger(__name__)
 
 RunStatus = Literal[
     "pending",
@@ -393,43 +390,15 @@ async def apply(
         # ingested project DB.
         backend.project_layers_manifest.delete(project_pid)
 
-        def _fail_run_and_cleanup(label: str, exc: Exception) -> None:
-            """Mark the owned run failed (best-effort) + unlink staged copies when
-            a Phase-5 setup/spawn step raises before dispatch."""
-            try:
-                if run_row is not None:
-                    backend.run.complete_run(
-                        run_row.id,
-                        status="failed",
-                        completed_at=datetime.now(UTC),
-                        error=f"{label}: {type(exc).__name__}: {exc}",
-                    )
-            except Exception:
-                # The run strands ``pending`` until startup reconciliation;
-                # the log line is the operator's only signal in the meantime.
-                _log.warning(
-                    "could not mark run %s failed after %s error",
-                    run_row.id,
-                    label,
-                    exc_info=True,
-                )
-            cleanup_staged(staged_paths)
-
-        # ---- Phase 5: run the apply (subprocess worker, or in-process) ----
-        # was_opened=True: this request owns the new run. Process isolation is
-        # the default for a real DuckDB deployment — the apply's heavy native
-        # stack (DuckDB-spatial/GDAL/GEOS/PROJ/pyrosm/rasterio/Arrow) runs in a
-        # separate process so a crash only fails this run, not the API. The
-        # in-process path (MemoryBackend has no deployment; or the
-        # ``apply_in_subprocess=False`` opt-out used by in-process stub tests)
-        # keeps the legacy ``run_in_executor(orch.dispatch)`` flow.
         use_worker = should_use_worker(deployment, run_kind="apply")
-        if use_worker:
+
+        def _build_job() -> WorkerJob:
+            # Worker path (production default for a real DuckDB deployment): process
+            # isolation for the apply's crash-prone native stack
+            # (DuckDB-spatial/GDAL/GEOS/PROJ/pyrosm/rasterio/Arrow) so a crash fails
+            # only this run, not the API.
             assert deployment is not None
-            # Release any cached project-DB handle so the worker can open the
-            # project DB read-write exclusively (DuckDB is single-writer/file).
-            backend.close_project_backend(project_pid)
-            job = WorkerJob(
+            return WorkerJob(
                 run_id=run_row.id,
                 project_id=project_pid,
                 config_snapshot_id=snapshot.id,
@@ -455,43 +424,21 @@ async def apply(
                 trace_context=request.headers.get("traceparent"),
                 force_refresh=force_refresh,
             )
-            workers = request.app.state.workers
 
-            def _drop_worker(_handle: Any, _rid: Any = run_row.id) -> None:
-                workers.pop(_rid, None)
-
-            try:
-                handle = spawn_worker(
-                    job,
-                    backend=backend,
-                    bus=request.app.state.event_bus,
-                    on_done=_drop_worker,
-                )
-            except Exception as exc:
-                _fail_run_and_cleanup("worker_spawn", exc)
-                raise
-            workers[run_row.id] = handle
-        else:
-            # In-process: open the project backend, resolve, build the DAG, and
-            # mark the run running — then dispatch off the event loop below.
-            # If anything before ``orch.prepare()`` fails, mark the run failed
-            # inline so it doesn't strand pending.
-            try:
-                project_backend = backend.open_project_backend(project_pid)
-                project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-                args = resolve_apply_args(
-                    config,
-                    project_backend,
-                    static_config=static_apply,
-                    population_cache_dir=paths.population_cache_dir,
-                    gtfs_cache_dir=paths.gtfs_cache_dir,
-                )
-            except Exception as exc:
-                _fail_run_and_cleanup("phase5_setup", exc)
-                raise
-            # The orchestrator owns the staged file from this point — it unlinks
-            # it when the run reaches terminal status (Codex M6 review #16).
-            cleanup_paths = [Path(path_str) for path_str in staged_paths]
+        def _build_orch() -> tuple[Orchestrator, Any]:
+            # In-process path: open the project backend, resolve the loader chain,
+            # build the DAG, and mark the run running. The orchestrator owns the
+            # staged file from here — it unlinks it on terminal status (Codex M6
+            # review #16).
+            project_backend = backend.open_project_backend(project_pid)
+            project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+            args = resolve_apply_args(
+                config,
+                project_backend,
+                static_config=static_apply,
+                population_cache_dir=paths.population_cache_dir,
+                gtfs_cache_dir=paths.gtfs_cache_dir,
+            )
             orch = Orchestrator(
                 global_backend=backend,
                 project_backend=project_backend,
@@ -512,10 +459,24 @@ async def apply(
                 trace_context=request.headers.get("traceparent"),
                 event_bus=request.app.state.event_bus,
                 lineage_emitter=request.app.state.lineage_emitter,
-                cleanup_paths_on_terminal=cleanup_paths,
+                cleanup_paths_on_terminal=[Path(p) for p in staged_paths],
                 force_refresh=force_refresh,
             )
-            run_row = orch.prepare(run_row=run_row)
+            return orch, orch.prepare(run_row=run_row)
+
+        # ---- Phase 5: launch (worker or in-process). The branch + best-effort
+        # fail-marking is shared with the indicator-run route via
+        # run_launcher.launch_run so the two paths can never drift. ----
+        orch, handle, run_row = launch_run(
+            request=request,
+            backend=backend,
+            run_row=run_row,
+            use_worker=use_worker,
+            project_id=project_pid,
+            build_job=_build_job,
+            build_orch=_build_orch,
+            cleanup=lambda: cleanup_staged(staged_paths),
+        )
     except Exception:
         if cache_key is not None:
             get_store(request).discard(cache_key)
