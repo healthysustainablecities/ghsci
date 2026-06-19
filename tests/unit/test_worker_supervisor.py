@@ -22,6 +22,7 @@ class _FakeHandle:
         self.run_id = run_id
         self.terminated = 0
         self.killed = 0
+        self.terminal_status: str | None = None
 
     def terminate(self) -> None:
         self.terminated += 1
@@ -76,6 +77,29 @@ def test_on_done_does_not_evict_a_respawned_run() -> None:
     new = sup.spawn(_FakeJob(rid), backend=None, bus=None)  # re-spawn, same id
     old_on_done(old)  # old worker finishes late
     assert sup.get(rid) is new  # new worker NOT evicted by the old one's callback
+
+
+@pytest.mark.unit
+def test_spawn_does_not_track_a_worker_that_already_completed() -> None:
+    """Completion-before-registration race: ``spawn_worker`` starts the reader
+    thread before returning, so a fast worker can fire ``on_done`` (= ``_forget``)
+    before ``spawn`` registers the handle. The handle is terminal by then and
+    must NOT be left tracked — otherwise ``is_tracked`` stays True forever and
+    project-DB readers see ``pipeline_running`` after the subprocess is gone."""
+    cap: dict[str, Any] = {}
+
+    def fast_spawn(job: Any, *, backend: Any, bus: Any, on_done: Any) -> _FakeHandle:
+        handle = _FakeHandle(job.run_id)
+        handle.terminal_status = "completed"  # the reader sets it before on_done
+        on_done(handle)  # reader thread fires the terminal callback BEFORE return
+        cap["on_done"] = on_done
+        return handle
+
+    sup = WorkerSupervisor(spawn=fast_spawn)
+    rid = RunId(uuid4())
+    sup.spawn(_FakeJob(rid), backend=None, bus=None)
+    assert sup.get(rid) is None
+    assert sup.is_tracked(rid) is False
 
 
 @pytest.mark.unit
