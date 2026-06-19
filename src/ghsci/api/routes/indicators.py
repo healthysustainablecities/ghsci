@@ -133,7 +133,6 @@ def list_indicators(
     repo.get_project(pid)  # → 404 not_found if absent
 
     analysis_service = AnalysisStateService(backend)
-    analysis_state = analysis_service.get_state(pid)
     ingest = analysis_service.latest_current_ingestion(pid, fingerprint=None)
     network_mode = "walking"
     if ingest is not None:
@@ -152,9 +151,15 @@ def list_indicators(
     # API connection (MVCC), so we read its committed result-sets as it progresses;
     # only during an apply is status momentarily unknown (the catalog still lists).
     result_sets: dict[str, Any] = {}
-    if analysis_state.indicators.status == "current" and not project_db_locked(
-        request, project_id
-    ):
+    # ``computed`` reflects whether a current succeeded result_set EXISTS for the
+    # indicator (under the last ingest's travel mode) — independent of draft
+    # freshness. (Draft-vs-snapshot staleness is a separate, project-level concern
+    # surfaced by AnalysisStateService; gating ``computed`` on it wrongly read
+    # ``false`` for an apply-only flow that never saved a draft, even though the
+    # result_sets were persisted.) Read whenever there is an ingest to have
+    # computed against and the DB is readable — an ingest subprocess holds the
+    # lock; an in-process compute shares the API connection (MVCC).
+    if ingest is not None and not project_db_locked(request, project_id):
         project_backend = open_project_backend_or_404(request, project_id)
         project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
         # One query over the deduped serving view (was an N+1 per-slug loop) — cheap
