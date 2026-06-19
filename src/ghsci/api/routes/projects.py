@@ -369,7 +369,7 @@ async def apply(
             repo=repo,
             project_pid=project_pid,
             force_refresh=force_refresh,
-            trace_context=request.headers.get("traceparent"),
+            trace_context=request.state.traceparent,
         )
         if isinstance(outcome, ExistingApply):
             return _existing_run_response(outcome.existing_run, outcome.existing_snap)
@@ -421,7 +421,7 @@ async def apply(
                 staged_paths=list(staged_paths),
                 code_version=code_version(),
                 created_by="api",
-                trace_context=request.headers.get("traceparent"),
+                trace_context=request.state.traceparent,
                 force_refresh=force_refresh,
             )
 
@@ -457,7 +457,7 @@ async def apply(
                 params_by_role=args.params_by_role,
                 network_mode=args.network_mode,
                 created_by="api",
-                trace_context=request.headers.get("traceparent"),
+                trace_context=request.state.traceparent,
                 event_bus=request.app.state.event_bus,
                 lineage_emitter=request.app.state.lineage_emitter,
                 cleanup_paths_on_terminal=[Path(p) for p in staged_paths],

@@ -274,7 +274,7 @@ async def run_indicators(
         scenario_id=None,
         created_by="api",
         code_version=code_version(),
-        trace_context=request.headers.get("traceparent"),
+        trace_context=request.state.traceparent,
     )
     if not was_opened:
         # Race loser: someone opened a run between the pre-flight and here.
@@ -295,7 +295,7 @@ async def run_indicators(
             artifact_dir=str(paths.artifact_root),
             code_version=code_version(),
             created_by="api",
-            trace_context=request.headers.get("traceparent"),
+            trace_context=request.state.traceparent,
         )
 
     def _build_orch() -> tuple[Orchestrator, Any]:
@@ -317,7 +317,7 @@ async def run_indicators(
             params_by_slug=ind_args.params_by_slug,
             network_mode=ind_args.network_mode,
             created_by="api",
-            trace_context=request.headers.get("traceparent"),
+            trace_context=request.state.traceparent,
             event_bus=request.app.state.event_bus,
             lineage_emitter=request.app.state.lineage_emitter,
         )
