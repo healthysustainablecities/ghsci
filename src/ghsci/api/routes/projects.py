@@ -438,6 +438,7 @@ async def apply(
                 static_config=static_apply,
                 population_cache_dir=paths.population_cache_dir,
                 gtfs_cache_dir=paths.gtfs_cache_dir,
+                transitland_api_key=paths.transitland_api_key,
             )
             orch = Orchestrator(
                 global_backend=backend,

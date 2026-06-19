@@ -2,6 +2,7 @@
 	import { Trash2 } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
+	import { LoadingState } from '$lib/components/ui/loading-state';
 	import { LAS_PALMAS_CODENAME } from '$lib/stores/project.svelte';
 
 	export type ProjectRow = {
@@ -86,7 +87,7 @@
 	</div>
 
 	{#if status === 'loading'}
-		<p class="text-muted-foreground text-sm">Loading…</p>
+		<LoadingState size="inline" message="Loading…" />
 	{:else if status === 'error'}
 		<p class="text-destructive text-sm">Could not reach the API. Is the backend running?</p>
 	{:else if projects.length === 0}

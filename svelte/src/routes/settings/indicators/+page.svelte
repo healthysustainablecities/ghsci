@@ -7,6 +7,7 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
+	import { LoadingState } from '$lib/components/ui/loading-state';
 	import IndicatorConfigSection from '$lib/components/indicators/IndicatorConfigSection.svelte';
 	import { groupByFamily } from '$lib/components/indicators/logical';
 	import { hasParams } from '$lib/components/indicators/indicatorParams';
@@ -37,7 +38,7 @@
 	{#if !projectStore.id}
 		<p class="text-muted-foreground text-sm">Save the project first to configure indicators.</p>
 	{:else if listing.isLoading}
-		<p class="text-muted-foreground text-sm">Loading indicator catalog…</p>
+		<LoadingState size="inline" message="Loading indicator catalog…" />
 	{:else if listing.isError}
 		<p class="text-destructive text-sm">
 			Could not load the indicator catalog. Run an ingest first, then retry.

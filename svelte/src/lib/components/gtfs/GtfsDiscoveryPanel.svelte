@@ -147,9 +147,7 @@
 						onclick={() => onadd(c)}
 					>
 						{#if pending}
-							<span
-								class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
-							></span>
+							<Spinner class="size-3.5" aria-hidden="true" />
 						{:else}
 							<Plus class="size-4" />
 						{/if}

@@ -7,6 +7,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import FamilyCard from './FamilyCard.svelte';
 	import IndicatorStatusBadge from './IndicatorStatusBadge.svelte';
+	import { Progress } from '$lib/components/ui/progress';
 	import { isComputed, indicatorState, type FamilyGroup } from './logical';
 
 	let {
@@ -43,9 +44,7 @@
 			{computedCount}/{total}
 		</span>
 		<div class="ml-auto flex w-28 items-center">
-			<div class="bg-muted h-1.5 w-full overflow-hidden rounded-full">
-				<div class="h-full rounded-full bg-emerald-500 transition-all" style="width: {pct}%"></div>
-			</div>
+			<Progress value={pct} variant="success" class="h-1.5" />
 		</div>
 	{/snippet}
 
