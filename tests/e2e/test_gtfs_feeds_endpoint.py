@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,7 +11,7 @@ from fastapi.testclient import TestClient
 from ghsci.api import create_app
 from ghsci.loaders.builtins import _gtfs_fetch
 from ghsci.loaders.builtins._gtfs_fetch import GtfsFeedCandidate
-from ghsci.storage.memory import MemoryBackend
+from tests._support.duckdb_backend import duckdb_backend
 
 pytestmark = pytest.mark.e2e
 
@@ -18,9 +19,9 @@ _BBOX = "bbox=-0.5,51.4,0.1,51.6"
 
 
 @pytest.fixture
-def client() -> Iterator[TestClient]:
+def client(tmp_path: Path) -> Iterator[TestClient]:
     # No deployment bound → no Transitland key (the keyless provider still works).
-    with TestClient(create_app(MemoryBackend())) as c:
+    with duckdb_backend(tmp_path) as backend, TestClient(create_app(backend)) as c:
         yield c
 
 
