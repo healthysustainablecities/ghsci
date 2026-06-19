@@ -18,6 +18,7 @@ DuckDB file per project under ``data/projects/<project_id>/project.duckdb``.
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 
 from ghsci.storage.ids import ProjectId
@@ -148,6 +149,14 @@ class MemoryProjectBackend:
             "relationships": relationships,
         }
 
+    def unit_of_work(self) -> AbstractContextManager[None]:
+        """No-op Unit of Work: the in-memory backend mutates dicts
+        (statement-atomic in CPython) and has no rollback — it provides grouping
+        semantics only, not atomicity (the asymmetry with the DuckDB adapter is
+        documented in ``storage/memory/__init__.py``). Present so application
+        code opens a Unit of Work uniformly across backends."""
+        return nullcontext()
+
     @classmethod
     def port_names(cls) -> tuple[str, ...]:
         """v1 per-project port inventory."""
@@ -212,6 +221,11 @@ class MemoryBackend:
         (nothing was closed). The memory backend is only ever used in-process
         (no subprocess apply), so this is never called in practice."""
         return False
+
+    def unit_of_work(self) -> AbstractContextManager[None]:
+        """No-op Unit of Work for the global tier (see
+        ``MemoryProjectBackend.unit_of_work``)."""
+        return nullcontext()
 
     def delete_project(self, project_id: ProjectId) -> None:
         """Delete a project: global rows (tasks → runs → snapshots → project)

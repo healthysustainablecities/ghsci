@@ -77,6 +77,7 @@ def test_global_backend_exposes_global_ports() -> None:
         "delete_all_projects",
         "delete_indicator_results",
         "delete_all_indicator_results",
+        "unit_of_work",
     }
     assert actual == expected, (
         f"global port surface drift; "
@@ -103,7 +104,13 @@ def test_project_backend_exposes_per_project_ports() -> None:
         name
         for name in dir(backend)
         if not name.startswith("_")
-        and name not in {"port_names", "project_id", "apply_curated_write_batch"}
+        and name
+        not in {
+            "port_names",
+            "project_id",
+            "apply_curated_write_batch",
+            "unit_of_work",
+        }
     }
     assert actual == expected, (
         f"per-project port surface drift; "

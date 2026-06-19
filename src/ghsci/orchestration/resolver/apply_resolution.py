@@ -106,7 +106,10 @@ def resolve_apply_args(
             uploads_max_size_bytes=uploads_max_size_bytes,
             staging_dir=staging_dir,
         )
-    provisioned = provision_apply(project_config, project_backend)
+    # Provision the project DB (feature-type + source upserts) as one Unit of
+    # Work so a mid-sequence failure leaves no partial feature-type/source rows.
+    with project_backend.unit_of_work():
+        provisioned = provision_apply(project_config, project_backend)
     return _shape_apply_args(
         project_config,
         provisioned,
