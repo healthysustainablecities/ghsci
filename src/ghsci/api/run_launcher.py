@@ -47,6 +47,7 @@ class ApplyPaths:
     staging_dir: Path | None
     population_cache_dir: Path
     gtfs_cache_dir: Path
+    transitland_api_key: str | None
     cache_root: Path
     scratch_root: Path
     artifact_root: Path
@@ -64,6 +65,7 @@ def resolve_paths(request: Request, project_id: ProjectId) -> ApplyPaths:
             staging_dir=None,
             population_cache_dir=Path("data") / "cache" / "population",
             gtfs_cache_dir=Path("data") / "cache" / "gtfs",
+            transitland_api_key=None,
             cache_root=Path("data") / "cache",
             scratch_root=tmp / "ghsci-scratch",
             artifact_root=tmp / "ghsci-artifacts" / str(project_id),
@@ -75,6 +77,7 @@ def resolve_paths(request: Request, project_id: ProjectId) -> ApplyPaths:
         staging_dir=data_dir / "staging",
         population_cache_dir=deployment.cache.dir_for("population"),
         gtfs_cache_dir=deployment.cache.dir_for("gtfs"),
+        transitland_api_key=deployment.gtfs.transitland_api_key,
         # Cross-project Tier-1 cache root (``cache.dir``); each loader namespaces
         # under it (``cache.dir/osm`` etc.). ``cache.enabled=False`` disables
         # caching globally; loaders fall back to recompute when this is unused.

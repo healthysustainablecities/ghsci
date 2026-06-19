@@ -80,6 +80,7 @@ def resolve_apply_args(
     staging_dir: Any | None = None,
     population_cache_dir: Any | None = None,
     gtfs_cache_dir: Any | None = None,
+    transitland_api_key: str | None = None,
 ) -> ResolvedApplyArgs:
     """Map a project config to orchestrator arguments.
 
@@ -116,6 +117,7 @@ def resolve_apply_args(
         static_config,
         population_cache_dir=population_cache_dir,
         gtfs_cache_dir=gtfs_cache_dir,
+        transitland_api_key=transitland_api_key,
     )
 
 
@@ -126,6 +128,7 @@ def _shape_apply_args(
     *,
     population_cache_dir: Any | None,
     gtfs_cache_dir: Any | None,
+    transitland_api_key: str | None,
 ) -> ResolvedApplyArgs:
     """Pure: ``(config, provisioned ids, canonical params) → ResolvedApplyArgs``."""
     from ghsci.settings.region import RegionFromFile as _RegionFromFile
@@ -246,6 +249,7 @@ def _shape_apply_args(
         loader_classes=loader_classes,
         params_by_role=params_by_role,
         gtfs_cache_dir=gtfs_cache_dir,
+        transitland_api_key=transitland_api_key,
     )
 
     return ResolvedApplyArgs(
@@ -275,6 +279,7 @@ def _shape_osm_chain(
     loader_classes: list[type],
     params_by_role: dict[str, dict[str, Any]],
     gtfs_cache_dir: Any | None = None,
+    transitland_api_key: str | None = None,
 ) -> None:
     """Extend ``loader_classes`` + ``params_by_role`` with the OSM-dependent
     chain (OsmLoader, NetworkLoader, accessibility chain, optional GtfsLoader).
@@ -429,6 +434,7 @@ def _shape_osm_chain(
                 "DeploymentConfig.cache.dir_for('gtfs'). Pass gtfs_cache_dir."
             )
         gtfs_params["fetch_cache_dir"] = str(gtfs_cache_dir)
+        gtfs_params["transitland_api_key"] = transitland_api_key
     # Apply-window knobs from the FIRST entry; entries 2..N must agree.
     for optional_key in _GTFS_APPLY_WINDOW_KNOBS:
         first_value = first.get(optional_key)

@@ -17,6 +17,7 @@
 	import { runProgressCount } from '$lib/api/runProgress';
 	import { formatBytes } from '$lib/utils';
 	import { Button } from '$lib/components/ui/button';
+	import { LoadingState } from '$lib/components/ui/loading-state';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
 
 	// Project-scoped: with no project open, bounce to the selector. Wait for the
@@ -133,7 +134,7 @@
 	{/if}
 
 	{#if assets.isPending}
-		<p class="text-muted-foreground text-sm">Loading the data inventory…</p>
+		<LoadingState size="inline" message="Loading the data inventory…" />
 	{:else if assets.isError}
 		<p class="text-destructive text-sm">
 			{problemMessage(assets.error, 'Could not load the data inventory.')}

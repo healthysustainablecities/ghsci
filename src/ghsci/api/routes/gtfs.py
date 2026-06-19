@@ -6,7 +6,6 @@ not persist configuration and do not replace strict apply-time loader validation
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from tempfile import gettempdir
 from typing import Any
@@ -217,9 +216,10 @@ def _gtfs_cache_dir(request: Request) -> Path:
 
 
 def _gtfs_api_key(request: Request) -> str | None:
+    # All GTFS config flows through DeploymentConfig.gtfs — pydantic-settings reads
+    # GHSCI_GTFS__TRANSITLAND_API_KEY into the typed field; no os.environ reach-in.
     deployment = getattr(request.app.state, "deployment", None)
-    api_key = getattr(getattr(deployment, "gtfs", None), "transitland_api_key", None)
-    return api_key or os.environ.get("GHSCI_GTFS__TRANSITLAND_API_KEY")
+    return getattr(getattr(deployment, "gtfs", None), "transitland_api_key", None)
 
 
 def _verify_candidates(
