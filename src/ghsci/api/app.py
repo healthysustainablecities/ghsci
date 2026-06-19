@@ -24,26 +24,13 @@ from pydantic import ValidationError
 
 from ghsci.api.body import JsonParseError
 from ghsci.api.errors import (
-    DraftNotFoundError,
-    InFlightConfigConflictError,
-    IngestRequiredError,
-    NoSchedulableIndicatorsError,
-    PayloadTooLargeError,
-    PipelineRunningError,
-    RegionResolutionError,
-    UploadRejectedError,
-    draft_not_found_handler,
+    ProblemError,
     idempotency_error_handler,
-    in_flight_config_conflict_handler,
-    ingest_required_handler,
     invalid_cursor_handler,
     json_parse_error_handler,
-    no_schedulable_indicators_handler,
     not_found_handler,
-    payload_too_large_handler,
-    pipeline_running_handler,
+    problem_error_handler,
     project_in_use_handler,
-    region_resolution_handler,
     request_validation_handler,
     storage_error_handler,
     unhandled_exception_handler,
@@ -51,7 +38,6 @@ from ghsci.api.errors import (
     unknown_snapshot_handler,
     unresolvable_config_handler,
     unsupported_cursor_version_handler,
-    upload_rejected_handler,
     validation_handler,
     yaml_parse_error_handler,
 )
@@ -230,18 +216,11 @@ def create_app(
     app.add_exception_handler(UnknownSnapshotError, unknown_snapshot_handler)
     app.add_exception_handler(NotFoundError, not_found_handler)
     app.add_exception_handler(UnresolvableConfigError, unresolvable_config_handler)
-    app.add_exception_handler(
-        InFlightConfigConflictError, in_flight_config_conflict_handler
-    )
-    app.add_exception_handler(RegionResolutionError, region_resolution_handler)
-    app.add_exception_handler(IngestRequiredError, ingest_required_handler)
-    app.add_exception_handler(
-        NoSchedulableIndicatorsError, no_schedulable_indicators_handler
-    )
-    app.add_exception_handler(PipelineRunningError, pipeline_running_handler)
-    app.add_exception_handler(DraftNotFoundError, draft_not_found_handler)
-    app.add_exception_handler(UploadRejectedError, upload_rejected_handler)
-    app.add_exception_handler(PayloadTooLargeError, payload_too_large_handler)
+    # Every app-defined ProblemError subclass shares one handler — each carries
+    # its own status/code/title/context; Starlette dispatches subclasses by MRO
+    # (the specific handlers above + the StorageError/Exception nets below still
+    # win for their own types).
+    app.add_exception_handler(ProblemError, problem_error_handler)
     app.add_exception_handler(ValidationError, validation_handler)
     app.add_exception_handler(RequestValidationError, request_validation_handler)
     app.add_exception_handler(InvalidCursorError, invalid_cursor_handler)
