@@ -8,6 +8,8 @@ guards are exercised over HTTP.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -15,15 +17,17 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from ghsci.storage.ids import IngestionRunId, ProjectId
-from ghsci.storage.memory import MemoryBackend
+from ghsci.storage.interfaces.backend import GlobalBackend
+from tests._support.duckdb_backend import duckdb_backend
 
 
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(create_app(MemoryBackend()))
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    with duckdb_backend(tmp_path) as backend:
+        yield TestClient(create_app(backend))
 
 
-def _seed_project(backend: MemoryBackend, pid: str) -> None:
+def _seed_project(backend: GlobalBackend, pid: str) -> None:
     backend.project_config.save_draft(
         ProjectId(UUID(pid)),
         name="Mini",
@@ -32,7 +36,7 @@ def _seed_project(backend: MemoryBackend, pid: str) -> None:
     )
 
 
-def _seed_assets(backend: MemoryBackend, pid: str) -> dict[str, str]:
+def _seed_assets(backend: GlobalBackend, pid: str) -> dict[str, str]:
     pb = backend.open_project_backend(ProjectId(UUID(pid)))
     src = pb.source_catalog.register_or_get_source(
         slot_name="population",

@@ -9,6 +9,7 @@ fire on dispatch terminal. Per-task emission is opt-in (slice
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from uuid import uuid4
 
@@ -17,8 +18,8 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from ghsci.orchestration import FileLineageEmitter, InMemoryLineageEmitter
-from ghsci.storage.memory import MemoryBackend
 from ghsci.testing import make_project_config
+from tests._support.duckdb_backend import duckdb_backend
 
 
 def _payload() -> dict:
@@ -29,8 +30,9 @@ def _payload() -> dict:
 
 
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(create_app(MemoryBackend()))
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    with duckdb_backend(tmp_path) as backend:
+        yield TestClient(create_app(backend))
 
 
 @pytest.mark.e2e

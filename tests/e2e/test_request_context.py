@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
-from ghsci.storage.memory import MemoryBackend
+from tests._support.duckdb_backend import duckdb_backend
 
 _TRACEPARENT_RE = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
 
 
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(create_app(MemoryBackend()))
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    with duckdb_backend(tmp_path) as backend:
+        yield TestClient(create_app(backend))
 
 
 @pytest.mark.e2e
@@ -67,70 +70,76 @@ def test_request_id_present_on_problem_json_responses(client: TestClient) -> Non
 # ---- F21: body-size limit guard ------------------------------------------
 
 
-def test_oversized_body_rejected_with_413() -> None:
+def test_oversized_body_rejected_with_413(tmp_path: Path) -> None:
     """A request whose Content-Length exceeds the configured limit is
     rejected up front with an RFC 9457 413, before any handler reads it."""
-    app = create_app(MemoryBackend(), max_body_bytes=1024)
-    small_client = TestClient(app)
-    # 2 KB body > 1 KB limit.
-    resp = small_client.post(
-        "/api/v1/config/validate",
-        content=b"x" * 2048,
-        headers={"Content-Type": "application/json"},
-    )
-    assert resp.status_code == 413
-    assert resp.headers["content-type"].startswith("application/problem+json")
-    assert resp.json()["code"] == "payload_too_large"
+    with duckdb_backend(tmp_path) as backend:
+        app = create_app(backend, max_body_bytes=1024)
+        small_client = TestClient(app)
+        # 2 KB body > 1 KB limit.
+        resp = small_client.post(
+            "/api/v1/config/validate",
+            content=b"x" * 2048,
+            headers={"Content-Type": "application/json"},
+        )
+        assert resp.status_code == 413
+        assert resp.headers["content-type"].startswith("application/problem+json")
+        assert resp.json()["code"] == "payload_too_large"
 
 
-def test_within_limit_body_not_rejected_by_size_guard() -> None:
+def test_within_limit_body_not_rejected_by_size_guard(tmp_path: Path) -> None:
     """A body under the limit passes the size guard (the endpoint may still
     400 on content, but NOT 413)."""
-    app = create_app(MemoryBackend(), max_body_bytes=1024 * 1024)
-    ok_client = TestClient(app)
-    resp = ok_client.post(
-        "/api/v1/config/validate",
-        content=b"{}",
-        headers={"Content-Type": "application/json"},
-    )
-    assert resp.status_code != 413
+    with duckdb_backend(tmp_path) as backend:
+        app = create_app(backend, max_body_bytes=1024 * 1024)
+        ok_client = TestClient(app)
+        resp = ok_client.post(
+            "/api/v1/config/validate",
+            content=b"{}",
+            headers={"Content-Type": "application/json"},
+        )
+        assert resp.status_code != 413
 
 
-def test_oversized_streamed_body_without_content_length_rejected() -> None:
+def test_oversized_streamed_body_without_content_length_rejected(
+    tmp_path: Path,
+) -> None:
     """The guard must measure the ACTUAL stream, not trust Content-Length: a
     chunked request (no Content-Length header) that streams past the limit is
     still rejected with 413. (Codex adversarial review: header-only checking
     was bypassable.)"""
-    app = create_app(MemoryBackend(), max_body_bytes=1024)
-    small_client = TestClient(app)
+    with duckdb_backend(tmp_path) as backend:
+        app = create_app(backend, max_body_bytes=1024)
+        small_client = TestClient(app)
 
-    def _stream() -> object:
-        # An iterable body makes httpx use chunked transfer-encoding, so no
-        # Content-Length header is sent.
-        yield b"x" * 2048
+        def _stream() -> object:
+            # An iterable body makes httpx use chunked transfer-encoding, so no
+            # Content-Length header is sent.
+            yield b"x" * 2048
 
-    resp = small_client.post(
-        "/api/v1/config/validate",
-        content=_stream(),
-        headers={"Content-Type": "application/json"},
-    )
-    assert "content-length" not in {k.lower() for k in resp.request.headers}
-    assert resp.status_code == 413
-    assert resp.json()["code"] == "payload_too_large"
+        resp = small_client.post(
+            "/api/v1/config/validate",
+            content=_stream(),
+            headers={"Content-Type": "application/json"},
+        )
+        assert "content-length" not in {k.lower() for k in resp.request.headers}
+        assert resp.status_code == 413
+        assert resp.json()["code"] == "payload_too_large"
 
 
-def test_understated_content_length_still_rejected() -> None:
+def test_understated_content_length_still_rejected(tmp_path: Path) -> None:
     """A client that LIES with a small Content-Length but streams more bytes is
     caught by the receive-stream byte count, not the header."""
-    app = create_app(MemoryBackend(), max_body_bytes=1024)
-    small_client = TestClient(app)
-    # httpx computes a correct Content-Length for a bytes body; the receive
-    # count is what rejects this 2 KB body regardless. (A literally-forged
-    # header isn't expressible via TestClient, but this exercises the same
-    # count-based path.)
-    resp = small_client.post(
-        "/api/v1/config/validate",
-        content=b"y" * 2048,
-        headers={"Content-Type": "application/json"},
-    )
-    assert resp.status_code == 413
+    with duckdb_backend(tmp_path) as backend:
+        app = create_app(backend, max_body_bytes=1024)
+        small_client = TestClient(app)
+        # httpx computes a correct Content-Length for a bytes body; the receive
+        # count is what rejects this 2 KB body regardless. (A literally-forged
+        # header isn't expressible via TestClient, but this exercises the same
+        # count-based path.)
+        resp = small_client.post(
+            "/api/v1/config/validate",
+            content=b"y" * 2048,
+            headers={"Content-Type": "application/json"},
+        )
+        assert resp.status_code == 413
