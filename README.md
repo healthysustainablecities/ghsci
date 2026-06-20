@@ -6,8 +6,6 @@ The software supports comparisons within- and between-cities and across time, be
 
 ## Status: v2 rebuild
 
-This is the **2025+ v2 rebuild** of the GHSCI tool. The legacy v0 codebase has been deleted (find it in the git history of the [legacy repo](https://github.com/healthysustainablecities/global-indicators), or via `git log --before=2026-01-01`).
-
 The v2 implementation is a **working full-stack application**: a FastAPI service with a durable orchestrator (SSE progress streams, lineage emission, cancellation/resume), a complete indicator catalog, and a SvelteKit frontend. The population, OpenStreetMap network, grid, GTFS transit, and accessibility pipelines run end-to-end — from a place-name search to ingested map layers and computed indicators.
 
 ## Architecture (read first)
@@ -42,7 +40,7 @@ npm --prefix svelte install
 make dev
 ```
 
-Open the Vite URL it prints (**http://localhost:5173**). If the landing page renders, search for a city and you have a working install. `Ctrl-C` stops both processes; `make stop` clears any orphaned apply workers.
+Open the Vite URL it prints. If the landing page renders, search for a city and you have a working install. `Ctrl-C` stops both processes; `make stop` clears any orphaned apply workers.
 
 For a built single-origin run and remote/HTTPS deployment (systemd, TLS), see **[`docs/DEPLOY.md`](docs/DEPLOY.md)**.
 
