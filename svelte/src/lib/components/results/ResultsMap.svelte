@@ -39,6 +39,7 @@
 		scale,
 		grain,
 		filterToValues = false,
+		pending = false,
 		metricLabel = 'Value',
 		metricUnit = '',
 		regionBounds = null,
@@ -51,6 +52,9 @@
 		scale: ChoroplethScale;
 		grain: 'grid_cell' | 'sample_point';
 		filterToValues?: boolean;
+		/** A newer metric is loading; dim the choropleth — the previous frame stays
+		 *  painted until the new values arrive, then swaps. */
+		pending?: boolean;
 		metricLabel?: string;
 		metricUnit?: string;
 		/** The UNBUFFERED analysis region's bounds — the map frames exactly the
@@ -136,20 +140,20 @@
 	// feature is always fully opaque. This expression changes on every chart
 	// hover/brush, so it is pushed imperatively into MapLibre below rather than
 	// flowing through Svelte component props.
-	function rangeOpacityExpr(r: ValueRange): ExpressionSpecification {
+	function rangeOpacityExpr(r: ValueRange, dim = 1): ExpressionSpecification {
 		const val: ExpressionSpecification = ['to-number', ['get', ATTR]] as ExpressionSpecification;
 		const inRange: number | ExpressionSpecification = r
 			? ([
 					'case',
 					['all', ['>=', val, r[0]], ['<=', val, r[1]]],
-					0.85,
-					0.1
+					0.85 * dim,
+					0.1 * dim
 				] as unknown as ExpressionSpecification)
-			: 0.85;
+			: 0.85 * dim;
 		return [
 			'case',
 			['boolean', ['feature-state', 'hover'], false],
-			1,
+			dim,
 			inRange
 		] as unknown as ExpressionSpecification;
 	}
@@ -192,7 +196,9 @@
 		if (!map) return;
 		const layerId = grain === 'sample_point' ? `${grain}:circle` : `${grain}:fill`;
 		const prop = grain === 'sample_point' ? 'circle-opacity' : 'fill-opacity';
-		const opacity = rangeOpacityExpr(mapRange);
+		// Dim the whole choropleth while a newer metric loads (we're showing the
+		// previous frame); reading `pending` here re-applies opacity when it flips.
+		const opacity = rangeOpacityExpr(mapRange, pending ? 0.45 : 1);
 		if (map.getLayer(layerId)) {
 			setRangeOpacity(layerId, prop, opacity);
 			return;
