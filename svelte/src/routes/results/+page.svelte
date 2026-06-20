@@ -12,8 +12,10 @@
 	import { goto } from '$app/navigation';
 	import { analysisStateQuery, resultsViewable } from '$lib/api/analysis';
 	import { isRenderableResultItem, projectIndicatorsQuery } from '$lib/api/indicators';
+	import type { IndicatorListItem } from '$lib/api/indicators';
 	import { layerGeojsonQuery, layersManifestQuery } from '$lib/api/layers';
 	import { resultValuesQuery } from '$lib/api/results';
+	import { HeldFrame } from '$lib/async/heldFrame.svelte';
 	import { aoiBounds } from '$lib/components/map/aoi';
 	import { choroplethScale } from '$lib/choropleth';
 	import GraduatedLegend from '$lib/components/explore/GraduatedLegend.svelte';
@@ -68,12 +70,22 @@
 
 	// The map↔chart link + metric selection. Reset when the open project changes.
 	const selection = new ResultsSelection();
+	// The on-screen frame: the last fully-loaded (metric + geometry + values) snapshot,
+	// swapped atomically — one mechanism for every transition (see the sync effect below).
+	type ResultFrame = {
+		item: IndicatorListItem;
+		grain: 'grid_cell' | 'sample_point';
+		geojson: GeoJSON.FeatureCollection;
+		valueById: Record<string, number>;
+	};
+	const view = new HeldFrame<string, ResultFrame>();
 	let lastPid: string | null = null;
 	$effect(() => {
 		const id = projectStore.id;
 		if (id !== lastPid) {
 			lastPid = id;
 			selection.clear();
+			view.reset(); // a new project has different geometry + values — drop the old frame
 		}
 	});
 
@@ -151,31 +163,47 @@
 	);
 	const regionBounds = $derived(aoiBounds(regionLayer.data, false));
 	const valuesQuery = resultValuesQuery(projectId, () => selection.selectedResultSetId);
-	const valuesReady = $derived(
-		!selectedItem ||
-			(!!selection.selectedResultSetId &&
-				valuesQuery.data?.result_set_id === selection.selectedResultSetId)
-	);
-	const geometryReady = $derived(!!geomGeojson.data && !geomGeojson.isPending);
-	const metricLoading = $derived(!!selectedItem && (!valuesReady || !geometryReady));
-
-	// feature_id → value for the selected indicator (the join key the map uses).
-	const valueById = $derived.by<Record<string, number>>(() => {
+	// Commit a new painted frame ONLY when the selected metric is fully ready: its values
+	// (for this result_set) AND its grain's geometry, both settled. Until then `view`
+	// keeps the previous frame on screen, so every switch (same- OR cross-grain) and
+	// recompute swaps atomically in one paint — never blanking. The reusable HeldFrame
+	// controller ($lib/async/heldFrame.svelte.ts) owns this; the map reads only the
+	// committed frame, never in-flight query data.
+	function finiteValues(vals: Record<string, number | null>): Record<string, number> {
 		const out: Record<string, number> = {};
-		if (!selectedItem || valuesQuery.data?.result_set_id !== selection.selectedResultSetId) {
-			return out;
-		}
-		const vals = valuesQuery.data?.values ?? {};
-		for (const [fid, v] of Object.entries(vals)) {
+		for (const [fid, v] of Object.entries(vals ?? {})) {
 			if (typeof v === 'number' && Number.isFinite(v)) out[fid] = v;
 		}
 		return out;
+	}
+	$effect(() => {
+		const rsid = selection.selectedResultSetId;
+		const ready =
+			!!selectedItem &&
+			valuesQuery.data?.result_set_id === rsid &&
+			!!geomGeojson.data &&
+			!geomGeojson.isFetching;
+		view.sync(rsid, ready, () => ({
+			item: selectedItem!,
+			grain,
+			geojson: geomGeojson.data!,
+			valueById: finiteValues(valuesQuery.data!.values)
+		}));
 	});
-	const values = $derived(Object.values(valueById));
+
+	// Map + legend + scale read the COMMITTED frame, so they're always a coherent unit
+	// and swap together; the panel title + picker show the pending selection.
+	const frame = $derived(view.current);
+	const metricLoading = $derived(view.isLoading);
+	const switching = $derived(view.isStale);
+	const values = $derived(frame ? Object.values(frame.valueById) : []);
+	const paintedGrain = $derived<'grid_cell' | 'sample_point'>(frame?.grain ?? grain);
+	const paintedLabel = $derived(frame?.item.name ?? '');
+	const paintedUnit = $derived(frame?.item.unit ?? '');
 
 	// One scale shared by map + legend + chart: the shared client classifier over the
-	// selected indicator's values, honouring the same method + class count + palette
-	// prefs as the Explore map.
+	// PAINTED frame's values, honouring the same method + class count + palette prefs as
+	// the Explore map.
 	const scale = $derived(
 		choroplethScale(
 			values,
@@ -218,24 +246,30 @@
 		<div class="relative min-w-0 flex-1">
 			<ResultsMap
 				projectId={projectStore.id}
-				geojson={geomGeojson.data}
-				{valueById}
+				geojson={frame?.geojson}
+				valueById={frame?.valueById ?? {}}
 				{scale}
-				{grain}
-				filterToValues={!!selectedItem && !metricLoading}
-				{metricLabel}
-				{metricUnit}
+				grain={paintedGrain}
+				filterToValues={!!frame}
+				metricLabel={paintedLabel}
+				metricUnit={paintedUnit}
+				pending={switching}
 				{regionBounds}
 				regionLoading={regionLayer.isPending}
 				{selection}
 			/>
-			<!-- Floating legend over the map (Felt/Kepler style); non-interactive
-						 so it never steals map drags. Frees the panel's vertical space. -->
-			<div
-				class="bg-background/85 pointer-events-none absolute bottom-4 left-4 z-10 w-56 rounded-lg border p-2.5 shadow-md backdrop-blur"
-			>
-				<GraduatedLegend {scale} label={metricLabel} />
-			</div>
+			<!-- Floating legend over the map (Felt/Kepler style); non-interactive so it
+						 never steals map drags. Shown only when a frame is painted; describes that
+						 committed frame (paintedLabel) and dims in sync with the map while a newer
+						 metric is loading. -->
+			{#if frame}
+				<div
+					class="bg-background/85 pointer-events-none absolute bottom-4 left-4 z-10 w-56 rounded-lg border p-2.5 shadow-md backdrop-blur transition-opacity"
+					class:opacity-50={switching}
+				>
+					<GraduatedLegend {scale} label={paintedLabel} />
+				</div>
+			{/if}
 		</div>
 
 		<aside class="bg-background w-[360px] shrink-0 space-y-4 overflow-y-auto border-l p-4">

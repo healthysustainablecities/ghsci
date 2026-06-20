@@ -306,6 +306,57 @@ test('picking an indicator shows a loading state while values are fetched', asyn
 		.not.toBeInTheDocument();
 });
 
+test('switching metrics keeps the previous map frame (dimmed) + shows loading, then swaps atomically', async () => {
+	// Two computed grid_cell metrics. The auto-selected one (intersection_density sorts
+	// first in the catalog family order) loads immediately; the switch TARGET
+	// (population density) is delayed so we can observe the switch window. Regression
+	// for: during a switch the map must NOT blank and the legend must NOT collapse — the
+	// previous frame stays (dimmed) — AND the loading card must still show so the user
+	// always sees a new indicator is loading.
+	const densityItem2: ListItem = {
+		...densityItem,
+		slug: 'intersection_density',
+		name: 'Intersection density',
+		result_set_id: 'rs-2'
+	};
+	let resolvePop: (values: Record<string, number>) => void = () => {};
+	const delayedPop = new Promise<Record<string, number>>((resolve) => {
+		resolvePop = resolve;
+	});
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem, densityItem2],
+		valuesByRsid: { 'rs-2': { c0: 5, c1: 9 } }, // intersection density (auto-selected)
+		valuesPromiseByRsid: { 'rs-1': delayedPop } // population density (switch target)
+	});
+	const screen = render(Harness, { client: new QueryClient() });
+
+	// The auto-selected metric loads and paints (map not dimmed).
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-metric-label', 'Intersection density');
+	await expect.element(map).toHaveAttribute('data-pending', 'false');
+
+	// Switch to the other metric (its values are still loading).
+	await screen.getByTestId('metric-trigger').click();
+	await screen.getByRole('option', { name: /population density/i }).click();
+
+	// Awareness: the loading card is shown during the switch.
+	await expect
+		.element(screen.getByText('Preparing the map, summary and distribution.'))
+		.toBeInTheDocument();
+	// Consistency: the map keeps painting the PREVIOUS metric, dimmed (not blank).
+	await expect.element(map).toHaveAttribute('data-metric-label', 'Intersection density');
+	await expect.element(map).toHaveAttribute('data-pending', 'true');
+	await expect.element(map).toHaveAttribute('data-value-count', '2');
+
+	// Atomic swap once the new values arrive: map flips to the new metric, undimmed.
+	resolvePop({ c0: 1, c1: 2 });
+	await expect.element(map).toHaveAttribute('data-metric-label', 'Population density');
+	await expect.element(map).toHaveAttribute('data-pending', 'false');
+	await expect
+		.element(screen.getByText('Preparing the map, summary and distribution.'))
+		.not.toBeInTheDocument();
+});
+
 test('a recompute repoints the selected metric at the new result_set (no reload needed)', async () => {
 	// Regression: after an indicator recompute the SAME slug gets a NEW result_set
 	// id; the page must follow it (the values endpoint is keyed by id) instead of
