@@ -39,6 +39,7 @@ from ghsci.roi._geometry import geodesic_area_km2
         "population observations divided by the cell's geodesic area."
     ),
     category="population",
+    metric_family="population_density",
     version="1",
     computation_kind="direct",
     result_grain="grid_cell",

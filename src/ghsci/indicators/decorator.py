@@ -58,6 +58,14 @@ class IndicatorSpec(BaseModel):
     name: str
     description: str | None = None
     category: str | None = None
+    metric_family: str | None = None
+    """Optional explicit metric-family id, grouping this slug with its
+    other-grain siblings when there is NO aggregate edge to derive the grouping
+    from — e.g. population density (a direct ``grid_cell`` indicator plus a direct
+    ``region`` indicator that is *not* a rollup of it). Rollup chains derive their
+    family from the aggregate edges (``IndicatorResultInput(grouped_by=…)``) and
+    leave this ``None``. Consumed by the metric-family projection backing ``GET
+    /catalog/metrics``; deliberately NOT written to the catalog manifest."""
     version: str = "1"
     status: IndicatorStatus = "active"
 
@@ -158,6 +166,7 @@ def indicator(
     inputs: dict[str, InputBase],
     description: str | None = None,
     category: str | None = None,
+    metric_family: str | None = None,
     version: str = "1",
     status: IndicatorStatus = "active",
     applies_to: list[str] | None = None,
@@ -195,6 +204,7 @@ def indicator(
                 name=name,
                 description=description,
                 category=category,
+                metric_family=metric_family,
                 version=version,
                 status=status,
                 computation_kind=computation_kind,
