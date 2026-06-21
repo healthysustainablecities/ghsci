@@ -58,6 +58,19 @@ def get_enums(request: Request) -> Response:
     return _etagged(payload.model_dump(mode="json"), request)
 
 
+@router.get("/metrics")
+def list_metrics(request: Request) -> Response:
+    """Indicator catalog projected as **metric families** — one conceptual
+    indicator across its spatial grains (e.g. access to open space at
+    sample_point / grid_cell / region), with the preferred display grain. The
+    consumption view of the rollup model; backs the results explorer's grain
+    selector. Execution still runs per-slug."""
+    from ghsci.indicators.metrics import metric_families
+
+    payload = {"items": [f.model_dump(mode="json") for f in metric_families()]}
+    return _etagged(payload, request)
+
+
 @router.get("/gtfs-feeds")
 def discover_gtfs_feeds(
     request: Request,

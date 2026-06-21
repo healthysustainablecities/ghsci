@@ -87,6 +87,20 @@ These ARE the density producer indicators (roster 0): per-sample-point neighbour
 
 Both have `computation_kind="direct"`, `aggregation_method="mean"`. Inputs: `FeatureInput("network"/"sample_point"/"grid_cell")` + `ObservationInput("population_total","grid_cell")`. The buffer radius + formula + intersection tolerance are per-project `DensityProducerParams` mapped from `project_config.accessibility` via the indicator-parameter channel (see `10_INDICATOR_EXECUTION.md`).
 
+> **Authoring note — rollups are generated.** Families 2-gc, 4, and 5 below are all
+> *rollups*: a coarser-grain indicator is the finer grain **aggregated up** — a
+> *derived indicator* (`grid_cell` = mean of `sample_point`; `region` =
+> population-weighted mean of `grid_cell`). They are no longer hand-authored across
+> three parallel modules. They are **generated from one declared table** —
+> `indicators/builtins/_rollups.py` (`ROLLUPS` → the `@indicator` registry, reusing
+> the existing aggregation kernels + the declarative
+> `IndicatorResultInput(grouped_by=…, aggregation=…)` the worker already executes).
+> The rosters below document the resulting catalog (unchanged slugs/grains/units);
+> the `ROLLUPS` table is the source of truth, and `tests/unit/test_rollup_catalog_snapshot.py`
+> pins the catalog contract byte-for-byte. Direct grid/region indicators that are
+> **not** aggregations (`population_per_sqkm`, `pop_per_sqkm`, the region covariates)
+> stay hand-authored — a rollup changes only the grain, never the quantity.
+
 ## Family 2-gc — Grid-cell densities (2)
 
 `computation_kind="composite"`, `result_grain="grid_cell"`. Per-

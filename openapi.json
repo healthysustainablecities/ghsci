@@ -991,6 +991,26 @@
         }
       }
     },
+    "/api/v1/catalog/metrics": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "List Metrics",
+        "description": "Indicator catalog projected as **metric families** \u2014 one conceptual\nindicator across its spatial grains (e.g. access to open space at\nsample_point / grid_cell / region), with the preferred display grain. The\nconsumption view of the rollup model; backs the results explorer's grain\nselector. Execution still runs per-slug.",
+        "operationId": "list_metrics_api_v1_catalog_metrics_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/catalog/gtfs-feeds": {
       "get": {
         "tags": [

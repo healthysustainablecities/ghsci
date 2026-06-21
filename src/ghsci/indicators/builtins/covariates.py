@@ -104,6 +104,7 @@ def _region_polygon_and_area_km2(region_feat: Any) -> tuple[Any, float]:
         "grid_cell→region containment edge) divided by the region's geodesic area."
     ),
     category="population",
+    metric_family="population_density",
     version="1",
     computation_kind="direct",
     result_grain="region",
