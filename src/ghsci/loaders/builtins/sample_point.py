@@ -67,6 +67,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from shapely.geometry.base import BaseGeometry
 
 from ghsci.loaders.builtins._feature_ids import feature_id_for
+from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
 from ghsci.loaders.types import (
@@ -373,7 +374,7 @@ class SamplePointLoader:
                         # curated layer stored in metric CRS (CLAUDE.md "sample_point
                         # CRS" gotcha). Do NOT reproject to 4326 here; map read paths
                         # transform FROM this CRS via ``_layer_crs.layer_geometry_crs``.
-                        geometry_wkb_hex=shapely.wkb.dumps(sub_point).hex().upper(),
+                        geometry_wkb_hex=wkb_hex(sub_point),
                         name=None,
                         source_record_ref=source_record_ref,
                         attributes_json={
@@ -448,7 +449,7 @@ class SamplePointLoader:
                     type_slug="sample_point",
                     source_id=ctx.source_id,
                     ingestion_run_id=ctx.ingestion_run_id,
-                    geometry_wkb_hex=shapely.wkb.dumps(centroid).hex().upper(),
+                    geometry_wkb_hex=wkb_hex(centroid),
                     name=None,
                     source_record_ref=source_record_ref,
                     attributes_json={

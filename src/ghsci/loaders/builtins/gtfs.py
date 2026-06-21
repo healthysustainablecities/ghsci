@@ -43,6 +43,7 @@ from shapely.geometry.base import BaseGeometry
 
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
+from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.builtins._gtfs_calendar import (
     active_service_ids,
     fill_arrival_departure,
@@ -396,7 +397,7 @@ class GtfsLoader:
                     type_slug="pt_stop",
                     source_id=ctx.source_id,
                     ingestion_run_id=ctx.ingestion_run_id,
-                    geometry_wkb_hex=shapely.wkb.dumps(rec.geometry).hex().upper(),
+                    geometry_wkb_hex=wkb_hex(rec.geometry),
                     name=None,
                     source_record_ref=source_record_ref,
                     attributes_json={
