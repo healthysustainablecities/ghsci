@@ -66,7 +66,7 @@ from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._osm_parquet import iter_osm_rows
 from ghsci.loaders.builtins._yaml_merge import merge_by_id
 from ghsci.loaders.decorator import source_loader
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.taxonomies.id_presets import PresetRegistry, load_preset_registry
 from ghsci.loaders.taxonomies.match_expression import (
     MatchExpression,

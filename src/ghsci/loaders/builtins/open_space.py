@@ -62,7 +62,7 @@ from ghsci.loaders.builtins._geo import reproject
 from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.builtins._osm_parquet import iter_osm_rows
 from ghsci.loaders.decorator import source_loader
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, ExpectationSet, LoaderContext
 from ghsci.roi._geometry import resolve_metric_crs
 from ghsci.storage.ids import FeatureTypeId

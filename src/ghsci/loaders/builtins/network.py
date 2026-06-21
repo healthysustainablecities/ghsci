@@ -131,7 +131,7 @@ from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.builtins.network_profiles import NetworkProfile, resolve_profile
 from ghsci.loaders.decorator import source_loader
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
     ExpectationSet,

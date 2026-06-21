@@ -17,7 +17,7 @@ from typing import Any, Literal
 import shapely.wkb
 from shapely.geometry.base import BaseGeometry
 
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 
 
 def region_feature(

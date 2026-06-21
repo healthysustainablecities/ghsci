@@ -24,7 +24,7 @@ from ghsci.loaders.builtins.raster_grid import (
     RasterGridLoader,
     RasterGridLoaderParams,
 )
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.storage.ids import (
     ConfigSnapshotId,

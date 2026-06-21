@@ -16,7 +16,7 @@ from uuid import uuid4
 import pytest
 
 from ghsci.loaders.builtins.poi import PoiLoader, PoiLoaderParams
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext, StandardizedAsset
 from ghsci.storage.ids import (
     ConfigSnapshotId,

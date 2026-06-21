@@ -44,7 +44,7 @@ from ghsci.loaders.builtins._raster_grid_legacy import (
     emit_reprojected_pixel_grid,
 )
 from ghsci.loaders.decorator import source_loader
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
     ExpectationSet,

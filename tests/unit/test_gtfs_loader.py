@@ -27,7 +27,7 @@ from ghsci.loaders.builtins.gtfs import (
     _feed_has_usable_direction_ids,
     _StopRecord,
 )
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.taxonomies.gtfs_vocab import (
     threshold_class_to_minutes,
     time_window_to_hhmm,

@@ -50,7 +50,7 @@ from ghsci.loaders.builtins._gtfs_calendar import (
     in_window_stop_times,
 )
 from ghsci.loaders.decorator import source_loader
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.taxonomies.gtfs_vocab import (
     NACTOFrequencyClass,
     RouteType,
