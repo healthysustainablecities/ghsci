@@ -35,7 +35,8 @@ from ghsci.loaders import builtins as _builtins  # noqa: E402, F401
 from ghsci.loaders.dag import topological_order
 from ghsci.loaders.decorator import LoaderSpec, source_loader
 from ghsci.loaders.registry import LoaderRegistry, loader_registry
-from ghsci.loaders.runner import LoaderRunner, LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
+from ghsci.loaders.runner import LoaderRunner
 from ghsci.loaders.types import (
     CuratedWriteBatch,
     ExpectationSet,

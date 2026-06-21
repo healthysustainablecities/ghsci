@@ -28,7 +28,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 
 
 def _write_geoparquet(gdf: Any, path: Path) -> None:

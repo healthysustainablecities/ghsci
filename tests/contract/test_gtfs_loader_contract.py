@@ -20,7 +20,7 @@ import shapely.geometry as sg
 import shapely.wkb
 
 from ghsci.loaders.builtins.gtfs import GtfsLoader, GtfsLoaderParams
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.storage.ids import (
     ConfigSnapshotId,
