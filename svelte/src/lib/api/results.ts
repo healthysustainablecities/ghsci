@@ -5,6 +5,7 @@
 import { browser } from '$app/environment';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
+import { queryKeys } from '$lib/api/queryKeys';
 import { unwrap } from '$lib/api/submit';
 import type { components } from '$lib/api/schema';
 
@@ -16,7 +17,7 @@ export type IndicatorValues = components['schemas']['IndicatorValuesResponse'];
  *  Gated on a non-null `resultSetId` so an unselected/uncomputed metric never fetches. */
 export function resultValuesQuery(projectId: () => string, resultSetId: () => string | null) {
 	return createQuery(() => ({
-		queryKey: ['result-values', projectId(), resultSetId()],
+		queryKey: queryKeys.resultValues(projectId(), resultSetId()),
 		enabled: browser && !!projectId() && !!resultSetId(),
 		staleTime: Infinity,
 		queryFn: async () =>

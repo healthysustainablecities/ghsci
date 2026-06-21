@@ -9,6 +9,7 @@
 import { browser } from '$app/environment';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
+import { queryKeys } from '$lib/api/queryKeys';
 import { unwrap } from '$lib/api/submit';
 import type { ProjectDraftConfig } from '$lib/stores/project.svelte';
 
@@ -58,7 +59,7 @@ export async function resolvePlace(place: {
  *  refetch within a session. */
 export function regionPreviewQuery(region: () => RegionInput | null) {
 	return createQuery(() => ({
-		queryKey: ['region-preview', region()],
+		queryKey: queryKeys.regionPreview(region()),
 		enabled: browser && region() != null,
 		staleTime: Infinity,
 		queryFn: () => fetchRegionPreview(region() as RegionInput)
@@ -68,7 +69,7 @@ export function regionPreviewQuery(region: () => RegionInput | null) {
 /** All projects — powers the selector. Short stale time; invalidated on create. */
 export function projectsQuery() {
 	return createQuery(() => ({
-		queryKey: ['projects'],
+		queryKey: queryKeys.projects(),
 		enabled: browser,
 		queryFn: async () => unwrap(await api.GET('/api/v1/projects'))
 	}));
@@ -77,7 +78,7 @@ export function projectsQuery() {
 /** Catalog enums (countries, CRS, …) — rarely change, so cache them long. */
 export function catalogEnumsQuery() {
 	return createQuery(() => ({
-		queryKey: ['catalog', 'enums'],
+		queryKey: queryKeys.catalogEnums(),
 		enabled: browser,
 		staleTime: 60 * 60_000,
 		queryFn: async () => unwrap(await api.GET('/api/v1/catalog/enums'))
@@ -88,7 +89,7 @@ export function catalogEnumsQuery() {
  *  truth `FileUploadField` configures itself from. Changes only on release. */
 export function uploadProfilesQuery() {
 	return createQuery(() => ({
-		queryKey: ['upload-profiles'],
+		queryKey: queryKeys.uploadProfiles(),
 		enabled: browser,
 		staleTime: 60 * 60_000,
 		queryFn: async () => unwrap(await api.GET('/api/v1/uploads/profiles'))
@@ -99,7 +100,7 @@ export function uploadProfilesQuery() {
  *  contract (and the future schema-driven forms'). Changes only on release. */
 export function configSchemaQuery() {
 	return createQuery(() => ({
-		queryKey: ['config', 'schema'],
+		queryKey: queryKeys.configSchema(),
 		enabled: browser,
 		staleTime: 60 * 60_000,
 		queryFn: async () => unwrap(await api.GET('/api/v1/config/schema')) as Record<string, unknown>
