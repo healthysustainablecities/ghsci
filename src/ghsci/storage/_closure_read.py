@@ -7,13 +7,12 @@ Transitive descendants/ancestors are now recomputed on read by walking the
 base ``feature_relationship`` edges, and cycle prevention on write walks the
 same base edges.
 
-Two pure, storage-agnostic helpers shared by both adapters and the scenario
-overlay:
+Two pure, storage-agnostic containment-closure helpers:
 
-* :func:`bfs_closure` — BFS over an effective edge set; the memory baseline
-  reads and the scenario overlay both call it (the duckdb baseline reads use
-  an equivalent recursive CTE in SQL — the adapter-parity test guards that the
-  two implementations agree).
+* :func:`bfs_closure` — BFS over an effective edge set; the scenario overlay
+  calls it to walk the post-delta edges in Python. The duckdb adapter's baseline
+  closure reads use an equivalent recursive CTE in SQL (see
+  ``feature_relationship``); the per-port contract tests cover each path.
 * :func:`assert_acyclic_containment` — walk-up cycle check over the
   one-parent-per-child containment forest, used by both write paths.
 

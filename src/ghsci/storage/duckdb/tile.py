@@ -2,8 +2,8 @@
 
 Extracted from ``DuckdbFeatureRepository``: the ``ST_AsMVT`` / ``ST_AsMVTGeom`` /
 ``ST_TileEnvelope`` tiling SQL is a *serving* concern, distinct from the canonical
-feature read/write path, and is inherently DuckDB-spatial-specific — there is no
-memory twin (the in-memory backend raises ``NotImplementedError`` for tile reads,
+feature read/write path, and is inherently DuckDB-spatial-specific — tiling has no
+backend-neutral form (a future non-spatial backend would implement its own,
 per ``03_STORAGE_ABSTRACTION.md``). The ``FeatureRepository`` composes one
 ``DuckdbTileReader`` and delegates ``read_layer_tile`` to it, so the repository
 contract and the route (``backend.feature.read_layer_tile``) are unchanged while

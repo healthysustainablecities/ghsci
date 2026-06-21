@@ -66,8 +66,8 @@ class StorageManager:
         """Return a per-project handle scoped to ``project_id``.
 
         DuckDB caches one handle per ``project_id`` (single-writer-per-
-        file). The in-memory backend yields a fresh placeholder per
-        call (process-global bookkeeping; no real concurrency to guard).
+        file), so repeated opens of the same project return the same
+        backend instance.
         """
 
         return self.open_global_backend().open_project_backend(project_id)

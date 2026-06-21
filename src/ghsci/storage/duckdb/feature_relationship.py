@@ -625,8 +625,9 @@ class DuckdbFeatureRelationshipRepository:
         over the base containment edges (the materialized closure table was
         removed). ``direction="descendants"`` follows parent→child; the result
         rows report ``source`` as parent. Depth ≤ 2 at single-city scale, so
-        this is sub-millisecond; the adapter-parity test guards that it agrees
-        with the memory backend's shared BFS."""
+        this is sub-millisecond. The equivalent in-Python walk
+        (``_closure_read.bfs_closure``) backs the scenario overlay; the
+        feature-relationship contract tests cover both paths."""
         if direction == "descendants":
             seed_col, step_col, step_join = (
                 "child_feature_id",
