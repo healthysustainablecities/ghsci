@@ -1,0 +1,208 @@
+// Config TYPE definitions for the project store's draft document, extracted from
+// project.svelte.ts so the reactive class file stays focused on coordination.
+// Re-exported wholesale from $lib/stores/project.svelte so existing consumers'
+// imports are unchanged.
+
+/** Outcome of opening/creating a project. A discriminated union so callers can
+ *  branch on success (close the selector) vs. failure (keep it open + show why)
+ *  instead of guessing from swallowed errors. */
+export type ProjectOpenResult = { ok: true } | { ok: false; message: string };
+
+// The current project's draft config — a single runes-backed document, authored
+// incrementally (general + region now; population/OSM later). It is a
+// *partial draft*: persisted permissively to the backend via `PUT …/draft`
+// and only validated as a complete ProjectConfig at apply. See
+// docs/architecture/04_CONFIGURATION_MANAGEMENT.md "Draft vs snapshot".
+//
+// Persistence:
+//   - backend draft → source of truth (survives reload / other machines)
+//   - localStorage  → offline cache (instant paint) + a pointer to the
+//                     current project id (resume-on-open)
+// Writes ship the whole document (PUT-replace); last-write-wins is fine at
+// single-user/single-machine scale (the upgrade is RFC 7386 merge-patch).
+//
+// A `type` (not `interface`) so it gets TypeScript's implicit index signature
+// and stays assignable to the generated `DraftBody` request type (`{ name,
+// codename } & { [key: string]: unknown }`) without casts.
+export type ProjectDraftConfig = {
+	name: string;
+	codename: string;
+	description: string;
+	target_year: number;
+	country?: {
+		code: string;
+	} | null;
+	metric_crs?: {
+		id: string;
+	} | null;
+	region: {
+		kind: 'bounds' | 'place' | 'wkt' | 'geojson' | 'file';
+		// Acquisition buffer in metres (edge-effect mitigation; default 1600 =
+		// legacy, 0 = none). A region property — applies to every kind, and the
+		// backend reads it from here for both the preview halo and apply.
+		buffer_m?: number;
+		bbox?: [number, number, number, number];
+		query?: string;
+		// Place kind: the resolved OSM boundary identity. Apply REQUIRES this pin
+		// (both set) so a `kind="place"` region is reproducible; the region editor
+		// fills it on Update via the place-resolve geocode. `which_result` is an
+		// optional 1-based disambiguator among ranked geocoder matches.
+		osm_type?: 'node' | 'way' | 'relation';
+		osm_id?: number;
+		which_result?: number;
+		wkt?: string;
+		crs?: string;
+		geojson?: unknown;
+		country_code?: string;
+		// Boundary-file kind: the uploaded file's server path. CRS comes from the
+		// file itself / project config — not set per-region here.
+		path?: string;
+		// Provenance/UI only (not forwarded to the loader): the human filename the
+		// user uploaded and its size, so the editor can re-show them after a tab
+		// switch and the snapshot records which file backs the region.
+		original_filename?: string;
+		size_bytes?: number;
+	};
+	sources: {
+		population: {
+			loader: string;
+			preset: string | null;
+			params: Record<string, unknown>;
+		};
+		// OSM is mandatory for apply. The editor can temporarily clear/reseed it
+		// while switching modes; `params` carries ONLY OsmLoaderParams fields (the
+		// loader is extra="forbid"). `aoi_bbox` is deliberately NOT set here —
+		// OsmLoader derives it from the region at apply.
+		osm?: OsmSource | null;
+		// Public transport (optional). Zero or more GTFS feeds; the backend merges
+		// them and applies one shared analysis window. Absent/empty = no transit
+		// layer or transit-access indicators. See GtfsSourceEditor.
+		gtfs?: GtfsSource[];
+	};
+	// How the routable street network is built from OSM (travel-mode profile +
+	// topology). Top-level, typed section — replaces the former
+	// sources.network_overrides dict. Omitted = walking defaults.
+	street_network?: StreetNetwork;
+	// Accessibility-pipeline sections (typed; replace the former
+	// sources.*_overrides dicts). Omitted = backend defaults. No dedicated
+	// editor yet — advanced knobs, edited via YAML; kept here so drafts
+	// round-trip losslessly.
+	sample_points?: SamplePointsCfg;
+	indicators?: IndicatorsCfg;
+	poi?: PoiCfg;
+};
+
+// Internal helper types for ProjectDraftConfig's sections. Only StreetNetwork
+// (and its unions) are exported — StreetNetworkEditor consumes them; the rest
+// have no external consumers.
+export type NetworkProfile = 'walking' | 'cycling' | 'driving';
+export type OriginModel = 'street_sample_points' | 'grid';
+
+interface SamplePointsCfg {
+	interval_m: number;
+	clip_to_grid_cells: boolean;
+}
+// Per-indicator method/parameter config (mirrors backend
+// ``project_config.indicators`` / IndicatorSettings). overrides: {slug: {param:
+// value}} validated against each indicator's schema at apply; disabled: slugs to
+// skip computing (one unified set; no legacy variants).
+export interface IndicatorsCfg {
+	overrides: Record<string, Record<string, unknown>>;
+	disabled: string[];
+}
+interface PoiCfg {
+	who_destinations_path: string | null;
+	layer2_overlay_path: string | null;
+	id_presets_dir: string | null;
+}
+
+export interface StreetNetwork {
+	profile: NetworkProfile;
+	origin_model: OriginModel;
+	simplify: boolean;
+	retain_all: boolean;
+	connection_threshold: number | null;
+	reader: 'pyrosm' | 'overpass';
+}
+
+export type OsmExtractSource = 'any' | 'Geofabrik' | 'BBBike' | 'OSMfr';
+
+export interface OsmMetadata {
+	title: string;
+	attribution: string;
+	license: string;
+	citations: string[];
+	// For an uploaded .pbf, the original filename — persisted as provenance so the
+	// upload field can re-show which file backs the source after a reload (OSM
+	// loader params are extra="forbid", so this rides on the source metadata).
+	short_name?: string;
+}
+
+// OSM provenance is fixed and universal, so the UI supplies it as a constant.
+// Required because `SourceSelection` rejects a preset-less source without
+// metadata (title/attribution/license/citations) — without this an OSM source
+// authored in the UI fails validation at apply. MUST mirror the backend
+// canonical `OSM_DATASET_METADATA` (src/ghsci/settings/metadata.py), which the
+// resolver fallback + test factory share.
+export const OSM_METADATA: OsmMetadata = {
+	title: 'OpenStreetMap',
+	attribution: '© OpenStreetMap contributors',
+	license: 'ODbL',
+	citations: ['OpenStreetMap']
+};
+
+export interface OsmSource {
+	loader: string;
+	preset?: string | null;
+	params: {
+		// Upload mode: the server path of the uploaded .pbf.
+		source_path?: string;
+		// Download mode: which extract provider to auto-fetch from.
+		osm_extract_source?: OsmExtractSource;
+	};
+	metadata: OsmMetadata;
+}
+
+// One GTFS feed's provenance. Mirrors the `DatasetMetadata` subset apply accepts
+// for a preset-less (custom) source — `SourceSelection` requires title +
+// attribution + license + at least one citation. Unlike OSM there's no universal
+// constant: transit provenance is per-operator, supplied per feed by the user.
+export interface GtfsMetadata {
+	title: string;
+	attribution: string;
+	license: string;
+	citations: string[];
+	// The original uploaded filename — persisted so the upload field re-shows
+	// which file backs the feed after a reload (GtfsLoaderParams is extra="forbid",
+	// so this rides on the source metadata).
+	short_name?: string;
+}
+
+// One GTFS feed source selection. `representative_date` (YYYYMMDD) is per-entry
+// in the backend but logically project-wide — the editor writes the same value
+// into every feed so the resolver's "all feeds agree" check passes. `fetch` is
+// the reserved seam for the future Mobility Database service-fetch mode.
+export interface GtfsSource {
+	loader: string;
+	preset?: string | null;
+	params: {
+		source_path?: string;
+		representative_date?: string;
+		time_window?: string;
+		route_types?: number[] | null;
+		agency_ids?: string[] | null;
+		interpolate_stop_times?: boolean;
+		// Service-fetch (Mode B): a feed selected from an aggregator; downloaded at
+		// apply. `provider` is a string here to avoid a store↔api import cycle
+		// (the typed `GtfsProvider` lives in `$lib/api/gtfs`).
+		fetch?: { provider: string; feed_id: string; download_url?: string };
+	};
+	metadata: GtfsMetadata;
+}
+
+export type ProjectCreateInput = {
+	name: string;
+	countryCode: string;
+	targetYear: number | string;
+	description?: string;
+};
