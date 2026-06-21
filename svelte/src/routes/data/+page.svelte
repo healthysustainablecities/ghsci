@@ -9,6 +9,7 @@
 	import { Check, Copy, ExternalLink, RefreshCw } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { problemMessage } from '$lib/api/submit';
+	import { queryKeys } from '$lib/api/queryKeys';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { topbar } from '$lib/stores/topbar.svelte';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
@@ -79,8 +80,8 @@
 		if (!browser) return;
 		if (progressStatus && RUN_TERMINAL.has(progressStatus) && notified !== refreshRunId) {
 			notified = refreshRunId;
-			qc.invalidateQueries({ queryKey: ['project-assets', projectStore.id] });
-			qc.invalidateQueries({ queryKey: ['layers', projectStore.id] });
+			qc.invalidateQueries({ queryKey: queryKeys.projectAssets(projectStore.id) });
+			qc.invalidateQueries({ queryKey: queryKeys.layers(projectStore.id) });
 		}
 	});
 

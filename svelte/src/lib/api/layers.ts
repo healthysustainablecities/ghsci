@@ -4,6 +4,7 @@
 import { browser } from '$app/environment';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
+import { queryKeys } from '$lib/api/queryKeys';
 import { problemMessage, unwrap } from '$lib/api/submit';
 import type { components } from '$lib/api/schema';
 
@@ -22,7 +23,7 @@ export type LayersManifest = components['schemas']['LayersManifestResponse'];
  *  Short stale time; invalidate `['layers', projectId]` after an apply. */
 export function layersManifestQuery(projectId: () => string) {
 	return createQuery(() => ({
-		queryKey: ['layers', projectId()],
+		queryKey: queryKeys.layers(projectId()),
 		enabled: browser && !!projectId(),
 		staleTime: 30_000,
 		// While any run holds the project DB the backend flags it — pipeline_running
@@ -52,7 +53,7 @@ export function layerGeojsonQuery(
 	enabled: () => boolean = () => true
 ) {
 	return createQuery(() => ({
-		queryKey: ['layer-geojson', projectId(), typeSlug()],
+		queryKey: queryKeys.layerGeojson(projectId(), typeSlug()),
 		enabled: browser && !!projectId() && enabled(),
 		staleTime: Infinity,
 		queryFn: async () =>
@@ -95,7 +96,7 @@ export type RunFailure = { step: string; error: string };
  *  active step's label) and `steps` (the full ordered checklist). */
 export function runProgressQuery(runId: () => string | null) {
 	return createQuery(() => ({
-		queryKey: ['run', runId()],
+		queryKey: queryKeys.run(runId()),
 		enabled: browser && !!runId(),
 		refetchInterval: (query) => {
 			const status = query.state.data?.status;
@@ -137,7 +138,7 @@ export function runProgressQuery(runId: () => string | null) {
  *  `runId` is given (the failed run); not polled (the run is terminal). */
 export function runFailuresQuery(runId: () => string | null) {
 	return createQuery(() => ({
-		queryKey: ['run-failures', runId()],
+		queryKey: queryKeys.runFailures(runId()),
 		enabled: browser && !!runId(),
 		staleTime: 60_000,
 		queryFn: async (): Promise<RunFailure[]> => {

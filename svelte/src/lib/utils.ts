@@ -21,6 +21,17 @@ export function formatBytes(size: number | null | undefined): string {
 	return `${value.toFixed(value >= 100 ? 0 : 1)} ${unit}`;
 }
 
+/** Compact number format for axis/legend/badge labels: `1.2M`, `3.4k`, else a
+ *  thousands-grouped integer. The single copy — used by the graduated legend, the
+ *  distribution chart, and the benchmark card. */
+export function compact(n: number): string {
+	if (!Number.isFinite(n)) return '—';
+	const abs = Math.abs(n);
+	if (abs >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+	if (abs >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
+	return Math.round(n).toLocaleString();
+}
+
 export type WithoutChild<T> = T extends { child?: unknown } ? Omit<T, 'child'> : T;
 export type WithoutChildren<T> = T extends { children?: unknown } ? Omit<T, 'children'> : T;
 export type WithoutChildrenOrChild<T> = WithoutChildren<WithoutChild<T>>;

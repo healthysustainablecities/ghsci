@@ -24,7 +24,7 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.indicators import IndicatorWorker, indicator_registry
+from ghsci.indicators import IndicatorWorker, _input_fingerprint, indicator_registry
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     IndicatorContext,
@@ -1020,7 +1020,7 @@ def _register_scenario_aggregators() -> tuple[Any, Any, Any]:
     def grid_mean(
         ctx: IndicatorContext, inputs: dict, params: Any
     ) -> Iterable[IndicatorResultRow]:
-        # Mirrors _grid_mean_kernel: REQUIRES dict[parent, scalar].
+        # Mirrors aggregated_mean_passthrough: REQUIRES dict[parent, scalar].
         for parent_id, val in inputs["vals"].items():
             yield IndicatorResultRow(feature_id=parent_id, value=float(val))
 
@@ -1125,3 +1125,165 @@ def test_family4_5_aggregation_runs_under_scenario(
     # grid0: (4*1 + 6*3) / (1+3) = 5.5 ; grid1: (10*2 + 20*2) / (2+2) = 15.0
     assert w_rows[grids[0].id] == 5.5
     assert w_rows[grids[1].id] == 15.0
+
+
+# ---- 5. cache invalidation: code identity (P0a) + weight lineage (P0b) ----
+
+
+def test_indicator_code_version_is_stable_and_hex() -> None:
+    """P0a: the indicator-package source hash is a stable 64-char hex digest.
+
+    It is ``functools.cache``d, so within one process it is constant — which is
+    what preserves the "same code + same inputs ⇒ same fingerprint ⇒ reuse"
+    contract during a normal run (only a code edit changes it)."""
+    v1 = _input_fingerprint.indicator_code_version()
+    v2 = _input_fingerprint.indicator_code_version()
+    assert v1 == v2
+    assert len(v1) == 64
+    assert all(c in "0123456789abcdef" for c in v1)
+
+
+def test_worker_recomputes_when_indicator_code_version_changes(
+    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P0a regression: a change to indicator code (a kernel or shared-helper
+    edit) must bust the cache even when the inputs and the manual ``version``
+    label are unchanged.
+
+    Before the fix the fingerprint had no code term, so an edited kernel re-run
+    on the same ingested data silently reused the prior (now stale) result_set.
+    """
+    backend, project_id, snap_id = project_backend
+    _, _, _, sps, src_id, run_id = _seed_minimal_project(backend)
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=sps[i].id,
+                attribute_key="metric",
+                value_type="numeric",
+                value_numeric=float(i + 1),
+                source_id=src_id,
+                ingestion_run_id=run_id,
+                valid_from=_now(),
+            )
+            for i in range(4)
+        ]
+    )
+    _register_grouped_aggregate_indicator()
+    backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    worker = IndicatorWorker(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=snap_id,
+        registry=indicator_registry,
+        scratch_dir=Path("/tmp"),
+    )
+
+    rs1 = worker.run_indicator("m10test_sp_metric_fast")
+    # Same code + same inputs → reuse (memoization still works; not over-busted).
+    rs1_again = worker.run_indicator("m10test_sp_metric_fast")
+    assert rs1_again.id == rs1.id
+
+    # Simulate an indicator-code edit: the package source hash changes.
+    monkeypatch.setattr(
+        _input_fingerprint,
+        "indicator_code_version",
+        lambda: "deadbeef" * 8,
+    )
+    rs2 = worker.run_indicator("m10test_sp_metric_fast")
+    assert rs2.id != rs1.id
+    assert rs2.input_fingerprint != rs1.input_fingerprint
+
+
+def test_weighted_mean_fingerprint_changes_when_weights_change(
+    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+) -> None:
+    """P0b regression (HIGH): the weighted-mean SQL pushdown reads the *current*
+    weight observations at compute time, so their lineage must be folded into the
+    fingerprint.
+
+    Before the fix, re-ingesting the weights (population) while the upstream
+    result_set and the containment relationships stayed unchanged silently reused
+    the old weighted result — corrupting the Family-5 population-weighted city
+    KPIs (``pop_walkability``, ``pop_daily_living``, ``pop_pct_access_*``). The
+    symmetric twin of ``..._fingerprint_changes_when_relationships_change``.
+    """
+    backend, project_id, snap_id = project_backend
+    _, _, grids, sps, src_id, run_id = _seed_minimal_project(backend)
+    # metric: grid0 sps[0,1]=4,6 ; grid1 sps[2,3]=10,20
+    # weight (v1): grid0 sps[0,1]=1,3 ; grid1 sps[2,3]=2,2
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=sps[i].id,
+                attribute_key="metric",
+                value_type="numeric",
+                value_numeric=v,
+                source_id=src_id,
+                ingestion_run_id=run_id,
+                valid_from=_now(),
+            )
+            for i, v in enumerate([4.0, 6.0, 10.0, 20.0])
+        ]
+        + [
+            ObservationWrite(
+                feature_id=sps[i].id,
+                attribute_key="weight",
+                value_type="numeric",
+                value_numeric=w,
+                source_id=src_id,
+                ingestion_run_id=run_id,
+                valid_from=_now(),
+            )
+            for i, w in enumerate([1.0, 3.0, 2.0, 2.0])
+        ]
+    )
+    _register_scenario_aggregators()
+    backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    worker = IndicatorWorker(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=snap_id,
+        registry=indicator_registry,
+        scratch_dir=Path("/tmp"),
+    )
+
+    worker.run_indicator("m10test_sp_metric")
+    rs1 = worker.run_indicator("m10test_grid_wmean")
+    # Unchanged weights → reuse (memoization control).
+    rs1_again = worker.run_indicator("m10test_grid_wmean")
+    assert rs1_again.id == rs1.id
+    v1 = {
+        r.feature_id: r.value_numeric
+        for r in backend.indicator_result.list_results(rs1.id)
+    }
+    assert v1[grids[0].id] == 5.5  # (4*1 + 6*3) / (1+3)
+
+    # Re-ingest ONLY the weights (new values, new ingestion run); leave the
+    # upstream m10test_sp_metric result_set + containment untouched.
+    new_run = IngestionRunId(uuid4())
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=sps[i].id,
+                attribute_key="weight",
+                value_type="numeric",
+                value_numeric=w,
+                source_id=src_id,
+                ingestion_run_id=new_run,
+                valid_from=_now(),
+            )
+            for i, w in enumerate([3.0, 1.0, 2.0, 2.0])
+        ]
+    )
+
+    rs2 = worker.run_indicator("m10test_grid_wmean")
+    assert rs2.id != rs1.id
+    assert rs2.input_fingerprint != rs1.input_fingerprint
+    v2 = {
+        r.feature_id: r.value_numeric
+        for r in backend.indicator_result.list_results(rs2.id)
+    }
+    # Recomputed with the new weights: (4*3 + 6*1) / (3+1) = 4.5 (was 5.5).
+    assert v2[grids[0].id] == 4.5

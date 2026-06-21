@@ -7,7 +7,7 @@ Consolidates two things every adapter previously hand-copied:
 * ``validate_feature_ids_exist`` — the in-transaction application-layer FK
   check against ``curated.feature`` (was duplicated in the observation,
   indicator_result and feature_relationship adapters). The shared error
-  message lives in :mod:`ghsci.storage._fk` so both backends agree.
+  message lives in :mod:`ghsci.storage._fk` as the single source of truth.
 """
 
 from __future__ import annotations

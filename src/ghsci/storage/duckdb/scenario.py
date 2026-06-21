@@ -1,8 +1,7 @@
 """DuckDB-backed ``ScenarioRepository``.
 
-Mirrors the in-memory adapter; the immutability check queries
-``curated.indicator_result_set`` directly (slice 7 lands the
-IndicatorResultRepository that creates those rows).
+The immutability check queries ``curated.indicator_result_set`` directly
+(slice 7 landed the IndicatorResultRepository that creates those rows).
 
 Cross-DB references (``project_id``, ``config_snapshot_id``) are
 application-level, not enforced at the DB layer.
@@ -122,7 +121,7 @@ class DuckdbScenarioRepository:
 
             # Front-load the ``ux_scenario_project_name`` UNIQUE so a
             # duplicate name is a typed 409 rather than a raw ConstraintException
-            # 500 (mirrors ``codename_conflict``; parity with the memory adapter).
+            # 500 (mirrors ``codename_conflict``, the same typed-409 pattern).
             name_clash = self._con.execute(
                 "SELECT 1 FROM catalog.scenario "
                 "WHERE project_id = ? AND name = ? LIMIT 1",

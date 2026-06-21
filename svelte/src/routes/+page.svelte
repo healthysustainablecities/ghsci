@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import { goto, replaceState } from '$app/navigation';
 	import { api } from '$lib/api/client';
+	import { queryKeys } from '$lib/api/queryKeys';
 	import { analysisStateQuery, resultsViewable } from '$lib/api/analysis';
 	import { catalogEnumsQuery, regionPreviewQuery, type RegionInput } from '$lib/api/queries';
 	import { layersManifestQuery } from '$lib/api/layers';
@@ -202,7 +203,7 @@
 		selectorError = null;
 		const res = await projectStore.create(input);
 		if (res.ok) {
-			await queryClient.invalidateQueries({ queryKey: ['projects'] });
+			await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
 			browsing = false;
 			await goto('/settings/region?onboarding=1');
 		} else selectorError = res.message;
@@ -214,7 +215,7 @@
 		selectorError = null;
 		const res = await projectStore.ensureExampleProject(existing);
 		if (res.ok) {
-			await queryClient.invalidateQueries({ queryKey: ['projects'] });
+			await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
 			browsing = false;
 		} else selectorError = res.message;
 	}
@@ -230,7 +231,7 @@
 		}
 		// If the deleted project was open, drop back to the selector.
 		if (projectStore.id === id) projectStore.close();
-		await queryClient.invalidateQueries({ queryKey: ['projects'] });
+		await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
 	}
 </script>
 

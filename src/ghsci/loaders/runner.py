@@ -33,7 +33,14 @@ from ghsci._params import validate_params
 from ghsci.loaders.dag import topological_order
 from ghsci.loaders.decorator import LoaderDefinitionError, LoaderSpec
 from ghsci.loaders.registry import LoaderRegistry, LoaderRegistryError
-from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
+from ghsci.loaders.types import (
+    CuratedWriteBatch,
+    DeriveHook,
+    ExternalFileReportsHook,
+    LoaderContext,
+    ResolveRuntimeParamsHook,
+    SourceFingerprintHook,
+)
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -212,7 +219,9 @@ class LoaderRunner:
         # injected-key typo fails loud here rather than passing
         # through silently. No-op for the loaders that don't declare
         # it.
-        resolve_runtime = getattr(cls, "resolve_runtime_params", None)
+        resolve_runtime: ResolveRuntimeParamsHook | None = getattr(
+            cls, "resolve_runtime_params", None
+        )
         if callable(resolve_runtime):
             upstreams_for_hook = {
                 role: results[role] for role in spec.upstream_loaders if role in results
@@ -258,7 +267,9 @@ class LoaderRunner:
         # external content (derived loaders like Region / Grid
         # whose inputs are project_config + upstreams) simply
         # don't declare the method.
-        fingerprint_fn = getattr(cls, "source_fingerprint", None)
+        fingerprint_fn: SourceFingerprintHook | None = getattr(
+            cls, "source_fingerprint", None
+        )
         source_content_sha256 = (
             fingerprint_fn(params) if callable(fingerprint_fn) else None
         )
@@ -433,7 +444,9 @@ class LoaderRunner:
                     "original_name": raw_asset.original_name,
                 },
             )
-        reports_fn = getattr(cls, "external_file_reports", None)
+        reports_fn: ExternalFileReportsHook | None = getattr(
+            cls, "external_file_reports", None
+        )
         if not callable(reports_fn):
             return
         for report in reports_fn(params):
@@ -797,7 +810,7 @@ class LoaderRunner:
         std_asset: Any | None = None
         raw_asset: Any | None = None
         if spec.provider == "derived":
-            derive = getattr(instance, "derive", None)
+            derive: DeriveHook | None = getattr(instance, "derive", None)
             if derive is None:
                 raise LoaderRegistryError(
                     f"derived loader {spec.integration_role!r} must "

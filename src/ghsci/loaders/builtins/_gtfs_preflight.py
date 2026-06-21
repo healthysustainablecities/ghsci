@@ -16,6 +16,11 @@ from zipfile import BadZipFile, ZipFile
 import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
+from ghsci.loaders.builtins._gtfs_calendar import (
+    active_service_ids,
+    fill_arrival_departure,
+    in_window_stop_times,
+)
 from ghsci.loaders.taxonomies.gtfs_vocab import (
     RouteType,
     TCQSMTimeWindow,
@@ -178,19 +183,19 @@ def preflight_gtfs_feed(request: GtfsPreflightRequest) -> GtfsPreflightResult:
     if usable_stops.empty:
         errors.append("No stops have usable WGS84 coordinates.")
 
-    in_window_stop_times = _in_window_stop_times(
+    in_window_st = _in_window_stop_times(
         stop_times,
         active_trips,
         request.time_window,
     )
-    in_window_trip_ids = set(in_window_stop_times["trip_id"].astype(str))
+    in_window_trip_ids = set(in_window_st["trip_id"].astype(str))
     if active_services and active_trips is not None and len(in_window_trip_ids) == 0:
         errors.append(
             f"No trips run inside the {request.time_window} analysis window "
             f"on {request.representative_date}."
         )
 
-    served_stop_ids = set(in_window_stop_times["stop_id"].astype(str))
+    served_stop_ids = set(in_window_st["stop_id"].astype(str))
     usable_stop_ids = set(usable_stops["stop_id"].astype(str))
     served_usable_stop_ids = served_stop_ids & usable_stop_ids
     if in_window_trip_ids and not served_usable_stop_ids:
@@ -200,8 +205,8 @@ def preflight_gtfs_feed(request: GtfsPreflightRequest) -> GtfsPreflightResult:
     usable_stop_ids_in_aoi = set(usable_stops_in_aoi["stop_id"].astype(str))
     served_stop_ids_in_aoi = served_stop_ids & usable_stop_ids_in_aoi
     in_window_trip_ids_in_aoi = set(
-        in_window_stop_times.loc[
-            in_window_stop_times["stop_id"].isin(usable_stop_ids_in_aoi), "trip_id"
+        in_window_st.loc[
+            in_window_st["stop_id"].isin(usable_stop_ids_in_aoi), "trip_id"
         ].astype(str)
     )
     if request.bbox is not None and in_window_trip_ids and not served_stop_ids_in_aoi:
@@ -381,33 +386,12 @@ def _apply_trip_filters(
 
 
 def _active_services(tables: dict[str, pd.DataFrame], yyyymmdd: str) -> set[str]:
-    active: set[str] = set()
-    if "calendar.txt" in tables:
-        cal = tables["calendar.txt"]
-        dt = date(int(yyyymmdd[:4]), int(yyyymmdd[4:6]), int(yyyymmdd[6:8]))
-        weekday_col = [
-            "monday",
-            "tuesday",
-            "wednesday",
-            "thursday",
-            "friday",
-            "saturday",
-            "sunday",
-        ][dt.weekday()]
-        mask = (
-            (cal["start_date"] <= yyyymmdd)
-            & (cal["end_date"] >= yyyymmdd)
-            & (cal[weekday_col] == "1")
-        )
-        active.update(cal.loc[mask, "service_id"].astype(str))
-    if "calendar_dates.txt" in tables:
-        cd = tables["calendar_dates.txt"]
-        day = cd[cd["date"] == yyyymmdd]
-        active.difference_update(
-            day.loc[day["exception_type"] == "2", "service_id"].astype(str)
-        )
-        active.update(day.loc[day["exception_type"] == "1", "service_id"].astype(str))
-    return active
+    """Active service_ids for the date. Delegates to the shared, dtype-agnostic
+    ``active_service_ids`` (which the loader's ``_active_services_fallback`` also
+    uses) so the calendar/calendar_dates semantics live in one place."""
+    return active_service_ids(
+        tables.get("calendar.txt"), tables.get("calendar_dates.txt"), yyyymmdd
+    )
 
 
 def _known_service_ids(tables: dict[str, pd.DataFrame]) -> set[str]:
@@ -420,30 +404,10 @@ def _known_service_ids(tables: dict[str, pd.DataFrame]) -> set[str]:
 
 
 def _fill_time_fallbacks(stop_times: pd.DataFrame) -> pd.DataFrame:
-    stop_times = stop_times.copy()
-    if "arrival_time" not in stop_times.columns:
-        stop_times["arrival_time"] = ""
-    if "departure_time" not in stop_times.columns:
-        stop_times["departure_time"] = ""
-    dep_blank = _blank(stop_times["departure_time"])
-    arr_blank = _blank(stop_times["arrival_time"])
-    stop_times.loc[dep_blank & ~arr_blank, "departure_time"] = stop_times.loc[
-        dep_blank & ~arr_blank, "arrival_time"
-    ]
-    stop_times.loc[arr_blank & ~dep_blank, "arrival_time"] = stop_times.loc[
-        arr_blank & ~dep_blank, "departure_time"
-    ]
-    return stop_times
-
-
-def _in_window_trip_ids(
-    stop_times: pd.DataFrame,
-    active_trips: pd.DataFrame,
-    window: TCQSMTimeWindow,
-) -> set[str]:
-    return set(
-        _in_window_stop_times(stop_times, active_trips, window)["trip_id"].astype(str)
-    )
+    """Arrival/departure fallback. Delegates to the shared
+    ``fill_arrival_departure`` (the loader applies the same fill via
+    ``_fill_arrival_departure_fallback``)."""
+    return fill_arrival_departure(stop_times)
 
 
 def _in_window_stop_times(
@@ -451,23 +415,18 @@ def _in_window_stop_times(
     active_trips: pd.DataFrame,
     window: TCQSMTimeWindow,
 ) -> pd.DataFrame:
+    """Stop_times inside the TCQSM ``window`` for active trips. Delegates to the
+    shared ``in_window_stop_times`` (the loader's
+    ``_compute_in_window_trip_counts`` filters with the same primitive)."""
     if active_trips.empty:
         return stop_times.iloc[0:0].copy()
     start, end = time_window_to_hhmm(window)
-    start_s = _time_to_seconds(start)
-    end_s = _time_to_seconds(end)
-    active_ids = set(active_trips["trip_id"])
-    st = stop_times[stop_times["trip_id"].isin(active_ids)].copy()
-    if st.empty:
-        return st
-    seconds = st["departure_time"].map(_maybe_time_to_seconds)
-    st = st[seconds.notna()]
-    seconds = seconds[seconds.notna()].astype(int)
-    if start_s <= end_s:
-        st = st[(seconds >= start_s) & (seconds < end_s)]
-    else:
-        st = st[(seconds >= start_s) | (seconds < end_s)]
-    return st
+    return in_window_stop_times(
+        stop_times,
+        set(active_trips["trip_id"].astype(str)),
+        start_hhmmss=start,
+        end_hhmmss=end,
+    )
 
 
 def _usable_stops(stops: pd.DataFrame) -> pd.DataFrame:
@@ -648,23 +607,6 @@ def _blank(series: pd.Series[Any] | None) -> pd.Series[Any]:
     if series is None:
         return pd.Series([True])
     return series.astype(str).str.strip().eq("")
-
-
-def _maybe_time_to_seconds(value: object) -> int | None:
-    try:
-        return _time_to_seconds(str(value))
-    except ValueError:
-        return None
-
-
-def _time_to_seconds(value: str) -> int:
-    parts = value.split(":")
-    if len(parts) != 3:
-        raise ValueError(value)
-    h, m, s = (int(p) for p in parts)
-    if m < 0 or m > 59 or s < 0 or s > 59 or h < 0:
-        raise ValueError(value)
-    return h * 3600 + m * 60 + s
 
 
 def _result(

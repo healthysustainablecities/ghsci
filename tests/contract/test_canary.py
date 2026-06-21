@@ -46,9 +46,9 @@ def test_all_per_project_ports_real(backend: Any) -> None:
     project_backend = backend.open_project_backend(ProjectId(uuid4()))
     for port_name in DuckdbProjectBackend.port_names():
         port = getattr(project_backend, port_name)
-        # dataset_preset is the shared registry-backed repo (InMemory*); the rest
+        # dataset_preset is the shared registry-backed repo (Registry*); the rest
         # are Duckdb* adapters. Either way, a real implementation, not a stub.
-        assert type(port).__name__.startswith(("Duckdb", "InMemory")), (
+        assert type(port).__name__.startswith(("Duckdb", "Registry")), (
             f"port {port_name!r} is not backed by a real adapter "
             f"(got {type(port).__name__})"
         )
