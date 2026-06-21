@@ -16,6 +16,7 @@ from uuid import uuid4
 
 import pytest
 
+from ghsci.indicators.builtins._kernels import aggregated_mean_passthrough
 from ghsci.indicators.builtins._params import (
     AccessScoreParams,
     AggregationOutputParams,
@@ -27,7 +28,6 @@ from ghsci.indicators.builtins.composites import (
     sp_daily_living_score,
     sp_walkability_index,
 )
-from ghsci.indicators.builtins.grid_aggregations import _grid_mean_kernel
 
 A, B, C = uuid4(), uuid4(), uuid4()
 
@@ -109,15 +109,19 @@ def test_grid_aggregation_dispatches_percent_vs_fraction() -> None:
     cell = uuid4()
     inputs = {"sp_scores": {cell: 0.5}}
     pct = _values(
-        _grid_mean_kernel(None, inputs, AggregationOutputParams(output="percent"))
+        aggregated_mean_passthrough(
+            None, inputs, AggregationOutputParams(output="percent")
+        )
     )
     assert pct == {cell: 50.0}
 
     frac = _values(
-        _grid_mean_kernel(None, inputs, AggregationOutputParams(output="fraction"))
+        aggregated_mean_passthrough(
+            None, inputs, AggregationOutputParams(output="fraction")
+        )
     )
     assert frac == {cell: 0.5}
 
     # No params (density/walkability slugs) → fraction, no scaling.
-    none_params = _values(_grid_mean_kernel(None, inputs, None))
+    none_params = _values(aggregated_mean_passthrough(None, inputs, None))
     assert none_params == {cell: 0.5}

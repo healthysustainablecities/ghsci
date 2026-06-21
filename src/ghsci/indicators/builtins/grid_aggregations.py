@@ -15,35 +15,17 @@ Adding a new grid-cell aggregation = one manifest tuple row.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from typing import Any
 
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
+from ghsci.indicators.builtins._kernels import aggregated_mean_passthrough
 from ghsci.indicators.builtins._params import AggregationOutputParams
-from ghsci.indicators.idl import (
-    IndicatorContext,
-    IndicatorResultInput,
-    IndicatorResultRow,
-)
+from ghsci.indicators.idl import IndicatorResultInput
 
-
-def _grid_mean_kernel(
-    ctx: IndicatorContext,
-    inputs: dict[str, Any],
-    params: Any,
-) -> Iterable[IndicatorResultRow]:
-    """Shared kernel for every Family-4 indicator: per-group mean
-    of the sample-point upstream's values.
-
-    The worker delivers ``inputs['sp_scores']`` already aggregated as
-    ``dict[parent_feature_id, mean_value]`` via the SQL-pushdown path
-    declared by ``IndicatorResultInput(aggregation='mean')`` below. The
-    ``pct_access_*`` slugs carry ``AggregationOutputParams`` and scale the mean
-    ×100 when ``output="percent"`` (legacy %); the density/walkability slugs have
-    no params (``params is None`` → ``fraction``, no scaling)."""
-    scale = 100.0 if getattr(params, "output", "fraction") == "percent" else 1.0
-    for parent_id, mean_value in inputs["sp_scores"].items():
-        yield IndicatorResultRow(feature_id=parent_id, value=float(mean_value) * scale)
+# Every Family-4 indicator is a per-grid-cell mean of one sample-point upstream,
+# delivered already-aggregated via SQL pushdown — the shared
+# ``aggregated_mean_passthrough`` kernel (in ``_kernels``) emits it, scaling ×100
+# for the ``pct_access_*`` score slugs that carry ``AggregationOutputParams``.
 
 
 # (slug, name, upstream_indicator_slug)
@@ -146,7 +128,7 @@ def _build(row: tuple[str, str, str]) -> tuple[dict[str, Any], KernelBody]:
     # indices — never scaled — so they get no params model.
     if "score" in slug:
         kwargs["parameters"] = AggregationOutputParams
-    return kwargs, _grid_mean_kernel
+    return kwargs, aggregated_mean_passthrough
 
 
 _REGISTERED = register_from_table(_FAMILY_4, _build, module=__name__)

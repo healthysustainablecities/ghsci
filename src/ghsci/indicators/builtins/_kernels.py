@@ -22,7 +22,7 @@ import math
 from collections.abc import Iterable
 from typing import Any
 
-from ghsci.indicators.idl import IndicatorResultRow
+from ghsci.indicators.idl import IndicatorContext, IndicatorResultRow
 
 # ---- Pattern A: binary access score (Family 1 default) -------------
 
@@ -616,7 +616,34 @@ def grouped_population_weighted_mean(
             )
 
 
+def aggregated_mean_passthrough(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: Any,
+) -> Iterable[IndicatorResultRow]:
+    """Grid-cell aggregation passthrough shared by Family 2-gc (density) and
+    Family 4 (access-score / walkability) grid aggregations — emit one row per
+    parent grid_cell.
+
+    The single ``IndicatorResultInput(grouped_by="grid_cell", aggregation="mean")``
+    each indicator declares is delivered by the worker ALREADY reduced to
+    ``dict[parent_feature_id, mean_value]`` via the SQL-pushdown path, so this just
+    re-emits it. (Distinct from :func:`grouped_mean`, which averages a
+    ``dict[parent, list[rows]]`` in Python for the scenario-overlay fallback.) The
+    input is read by value, so the alias (``sp_density`` / ``sp_scores``) is
+    irrelevant — each aggregation indicator declares exactly one upstream.
+
+    When ``params`` carries ``output="percent"`` (the Family-4 ``pct_access_*``
+    score aggregations) the mean is scaled ×100 to the legacy [0, 100] percentage;
+    otherwise it passes through unscaled (density / walkability indices)."""
+    (grouped,) = inputs.values()
+    scale = 100.0 if getattr(params, "output", "fraction") == "percent" else 1.0
+    for parent_id, mean_value in grouped.items():
+        yield IndicatorResultRow(feature_id=parent_id, value=float(mean_value) * scale)
+
+
 __all__ = [
+    "aggregated_mean_passthrough",
     "binary_access_score",
     "element_wise_max",
     "element_wise_weighted_mean",

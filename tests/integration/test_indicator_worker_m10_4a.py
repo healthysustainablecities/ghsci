@@ -1020,7 +1020,7 @@ def _register_scenario_aggregators() -> tuple[Any, Any, Any]:
     def grid_mean(
         ctx: IndicatorContext, inputs: dict, params: Any
     ) -> Iterable[IndicatorResultRow]:
-        # Mirrors _grid_mean_kernel: REQUIRES dict[parent, scalar].
+        # Mirrors aggregated_mean_passthrough: REQUIRES dict[parent, scalar].
         for parent_id, val in inputs["vals"].items():
             yield IndicatorResultRow(feature_id=parent_id, value=float(val))
 
