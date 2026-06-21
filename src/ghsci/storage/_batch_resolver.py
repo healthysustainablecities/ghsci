@@ -7,7 +7,8 @@ an existing row id, use the caller-provided id on first insert, or replace a
 changed current feature with a fresh row id.
 
 This module is the storage-layer identity map between those two worlds. It is
-shared by DuckDB and memory backends so every loader gets the same semantics.
+a backend-neutral SSOT (the duckdb adapter today, plus any future backend) so
+every loader gets the same resolution semantics.
 """
 
 from __future__ import annotations

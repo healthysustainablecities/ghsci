@@ -44,8 +44,13 @@ from ghsci.storage.ids import (
     ScenarioId,
     TaskId,
 )
-from ghsci.storage.interfaces.run import RunKind, RunRow, RunStatus
-from ghsci.storage.interfaces.task import TaskRow, TaskStatus, TaskWrite
+from ghsci.storage.interfaces.run import RunKind, RunProgressWriter, RunRow, RunStatus
+from ghsci.storage.interfaces.task import (
+    TaskProgressWriter,
+    TaskRow,
+    TaskStatus,
+    TaskWrite,
+)
 
 Emit = Callable[[WorkerEvent], None]
 
@@ -204,8 +209,12 @@ class WorkerGlobalBackend:
         self._run = run_row
         self._tasks: dict[TaskId, TaskRow] = {}
         self._emit = emit
-        self.run = _RunNamespace(self)
-        self.task = _TaskNamespace(self)
+        # Typed as the orchestrator-facing progress-writer ports so mypy verifies
+        # these worker stand-ins stay structurally in lockstep with the real
+        # RunRepository / TaskRepository surfaces (a repo signature change now
+        # fails the type-check instead of breaking the apply subprocess at runtime).
+        self.run: RunProgressWriter = _RunNamespace(self)
+        self.task: TaskProgressWriter = _TaskNamespace(self)
 
 
 class WorkerEventBus:

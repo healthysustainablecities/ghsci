@@ -9,12 +9,40 @@ recompute; folding in ``network_mode`` keeps walk/bike/car results distinct.
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Iterator
+from typing import Any, Protocol
 
 from ghsci._hashing import canonical_digest
 from ghsci.indicators._input_resolver import _ResolvedInput
 from ghsci.indicators.decorator import IndicatorSpec
-from ghsci.storage.ids import ScenarioId
+from ghsci.storage.ids import IngestionRunId, ScenarioId
+
+
+class HasLineage(Protocol):
+    """A persisted row whose fingerprint identity is ``(id, ingestion_run_id)``.
+
+    Satisfied by ``FeatureRow`` / ``ObservationRow`` (both carry these fields).
+    ``IndicatorResultRow`` deliberately does NOT (it has no ``id``), so it is
+    fingerprinted via its upstream ``result_set`` identity instead (the
+    ``upstream_result_set`` branch in :func:`compute_input_fingerprint`), never
+    through this per-row path. Typing the row enumeration against this Protocol
+    turns "row type missing a lineage field" from a silent ``("", "")`` collision
+    (→ stale-result reuse) into a ``mypy`` error at the boundary."""
+
+    @property
+    def id(self) -> object: ...
+    @property
+    def ingestion_run_id(self) -> IngestionRunId: ...
+
+
+class HasRelationshipLineage(Protocol):
+    """A relationship row whose fingerprint identity is
+    ``(id, derived_from_ingestion_run_id)`` — satisfied by ``RelationshipRow``."""
+
+    @property
+    def id(self) -> object: ...
+    @property
+    def derived_from_ingestion_run_id(self) -> IngestionRunId: ...
 
 
 def compute_input_fingerprint(
@@ -91,7 +119,7 @@ def compute_input_fingerprint(
     return canonical_digest(payload)
 
 
-def _iter_rows_for_fingerprint(data: Any) -> Any:
+def _iter_rows_for_fingerprint(data: Any) -> Iterator[HasLineage]:
     """Flatten the kernel-facing input shape so the fingerprint sees every row
     exactly once whether it came in as a flat list or a grouped dict.
 
@@ -110,26 +138,20 @@ def _iter_rows_for_fingerprint(data: Any) -> Any:
         yield from data
 
 
-def _relationship_lineage_tuple(rel: Any) -> tuple[str, str]:
+def _relationship_lineage_tuple(rel: HasRelationshipLineage) -> tuple[str, str]:
     """``(relationship_id, derived_from_ingestion_run_id)`` — identity tuple for
-    a ``RelationshipRow`` carrying lineage for the fingerprint."""
-    rid = getattr(rel, "id", None)
-    run_id = getattr(rel, "derived_from_ingestion_run_id", None)
-    return (
-        str(rid) if rid is not None else "",
-        str(run_id) if run_id is not None else "",
-    )
+    a ``RelationshipRow`` carrying lineage for the fingerprint. Both fields are
+    guaranteed by the ``HasRelationshipLineage`` Protocol (previously a silent
+    ``getattr(..., None)`` → ``""`` fallback that could collide on a row type
+    missing the field)."""
+    return (str(rel.id), str(rel.derived_from_ingestion_run_id))
 
 
-def _row_lineage_tuple(row: Any) -> tuple[str, str]:
+def _row_lineage_tuple(row: HasLineage) -> tuple[str, str]:
     """``(row_id, ingestion_run_id)`` — the per-row identity carrying lineage for
-    the fingerprint. Both fields are guaranteed by FeatureRow / ObservationRow."""
-    row_id = getattr(row, "id", None)
-    ingestion_run_id = getattr(row, "ingestion_run_id", None)
-    return (
-        str(row_id) if row_id is not None else "",
-        str(ingestion_run_id) if ingestion_run_id is not None else "",
-    )
+    the fingerprint. Both fields are now guaranteed by the ``HasLineage`` Protocol
+    (typed, replacing a docstring promise + ``getattr(..., None)`` fallback)."""
+    return (str(row.id), str(row.ingestion_run_id))
 
 
 __all__ = ["compute_input_fingerprint"]

@@ -155,8 +155,9 @@ class FeatureRepository(Protocol):
     ) -> list[FeatureCountRow]:
         """Count current features grouped by ``type_slug``.
 
-        Backend-agnostic (no geometry serialization) — implemented on
-        both adapters. Powers the Explore manifest + readiness signal.
+        Backend-agnostic (no geometry serialization) — part of the port
+        contract every backend implements. Powers the Explore manifest +
+        readiness signal.
         """
 
     def list_current_features_geojson(
@@ -173,8 +174,8 @@ class FeatureRepository(Protocol):
         Optional ``bbox`` (minx, miny, maxx, maxy in EPSG:4326) applies an
         intersect filter; ``limit`` is a hard cap (caller surfaces
         truncation). Geometry serialization is DuckDB-native
-        (``ST_AsGeoJSON``); the memory backend (test-only) raises
-        ``NotImplementedError`` — see ``docs/architecture/03_STORAGE_ABSTRACTION.md``.
+        (``ST_AsGeoJSON``); a non-spatial backend would implement its own
+        serialization — see ``docs/architecture/03_STORAGE_ABSTRACTION.md``.
 
         ``include_observations`` merges each named ``curated.observation``
         ``attribute_key``'s current numeric value into the feature's
@@ -205,7 +206,7 @@ class FeatureRepository(Protocol):
         ``include_observations``) so choropleth layers colour by it at any zoom.
 
         DuckDB-native (``ST_AsMVT`` / ``ST_AsMVTGeom`` / ``ST_TileEnvelope``);
-        the memory backend (test-only) raises ``NotImplementedError``. The MVT
+        a non-spatial backend would implement its own tiling. The MVT
         ``source-layer`` name is ``type_slug``. Tiles are baseline-only —
         ``scenario_id`` is accepted for interface symmetry but not overlaid.
         """
