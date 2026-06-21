@@ -60,30 +60,30 @@ def test_apply_emits_start_then_complete_lineage_events(
     events = emitter.events
     assert len(events) >= 2
 
-    types = [e.eventType for e in events]
+    types = [e.eventType.name for e in events]
     assert "START" in types
     assert "COMPLETE" in types
 
-    start = next(e for e in events if e.eventType == "START")
-    complete = next(e for e in events if e.eventType == "COMPLETE")
+    start = next(e for e in events if e.eventType.name == "START")
+    complete = next(e for e in events if e.eventType.name == "COMPLETE")
 
     # Both events refer to the same run.
-    assert start.run["runId"] == run_id
-    assert complete.run["runId"] == run_id
+    assert start.run.runId == run_id
+    assert complete.run.runId == run_id
 
     # Architecture-mandated facets: parent (W3C trace) +
     # ghsci_apply (project + snapshot context).
-    apply_facet = start.run["facets"]["ghsci_apply"]
+    apply_facet = start.run.facets["ghsci_apply"]
     assert apply_facet["project_id"] == pid
     assert apply_facet["scenario_id"] is None
     assert apply_facet["config_snapshot_id"]
 
-    parent_facet = start.run["facets"]["parent"]
+    parent_facet = start.run.facets["parent"]
     assert parent_facet["trace_context"] == _VALID_TRACEPARENT
 
     # Job naming convention.
-    assert start.job["namespace"] == "ghsci"
-    assert start.job["name"] == f"apply.{pid}"
+    assert start.job.namespace == "ghsci"
+    assert start.job.name == f"apply.{pid}"
 
 
 @pytest.mark.e2e
@@ -136,7 +136,7 @@ def test_cancelled_run_emits_abort_event(client: TestClient, tmp_path: Path) -> 
         final = orch.dispatch()
     assert final.status == "cancelled"
 
-    types = [e.eventType for e in emitter.events if e.run["runId"] == str(run_row.id)]
+    types = [e.eventType.name for e in emitter.events if e.run.runId == str(run_row.id)]
     assert types == ["START", "ABORT"]
 
 
@@ -232,22 +232,24 @@ def test_file_lineage_emitter_writes_jsonl(tmp_path: Path) -> None:
     transport without standing up the full FastAPI app."""
     from datetime import UTC, datetime
 
-    from ghsci.orchestration.lineage import OpenLineageEvent
+    from openlineage.client.run import Job, Run, RunEvent, RunState
 
     root = tmp_path / "lineage"
     emitter = FileLineageEmitter(root)
 
     run_id = str(uuid4())
-    e1 = OpenLineageEvent(
-        eventType="START",
-        eventTime=datetime.now(UTC),
-        run={"runId": run_id, "facets": {}},
-        job={"namespace": "ghsci", "name": "apply.x", "facets": {}},
-        producer="ghsci/test",
-    )
-    e2 = e1.model_copy(update={"eventType": "COMPLETE"})
-    emitter.emit(e1)
-    emitter.emit(e2)
+
+    def _event(state: RunState) -> RunEvent:
+        return RunEvent(
+            eventType=state,
+            eventTime=datetime.now(UTC).isoformat(),
+            run=Run(runId=run_id, facets={}),
+            job=Job(namespace="ghsci", name="apply.x", facets={}),
+            producer="ghsci/test",
+        )
+
+    emitter.emit(_event(RunState.START))
+    emitter.emit(_event(RunState.COMPLETE))
 
     target = root / f"{run_id}.jsonl"
     assert target.exists()

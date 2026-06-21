@@ -7,20 +7,23 @@ Per ``12_ORCHESTRATION.md`` "OpenLineage at the run level":
 - Per-task events are opt-in via
   ``DeploymentConfig.lineage.emit_per_task``.
 
-OpenLineage spec is a vendor-neutral JSON schema (events with
-``eventType``, ``eventTime``, ``run.runId``, ``job.namespace``,
-``job.name``, ``inputs``, ``outputs``, ``facets``). Slice 5 ships
-the run-level subset with the architecture's facet conventions:
+Events are the **official** ``openlineage-python`` model (``RunEvent`` / ``Run`` /
+``Job`` / ``RunState``) and are serialized by the official ``Serde`` — so the
+emitted JSON tracks the OpenLineage spec without us hand-pinning ``schemaURL`` or
+facet shapes (the prior hand-rolled Pydantic ``OpenLineageEvent`` was a standing
+spec-drift risk). Architecture-specific run facets ride as plain custom facets,
+which the classic ``Run.facets`` dict accepts directly:
 
-- ``parent`` facet linking the orchestrator run to upstream traces
-  (W3C ``traceparent`` from the originating request).
-- ``ghsci_apply`` facet carrying project_id, config_snapshot_id,
-  scenario_id for downstream catalog lookups.
+- ``parent`` linking the orchestrator run to the originating request's W3C
+  ``traceparent``;
+- ``ghsci_apply`` carrying project_id, config_snapshot_id, scenario_id for
+  downstream catalog lookups.
 
-Transport is pluggable via ``LineageEmitter`` Protocol — production
-uses a JSONL file under ``DeploymentConfig.lineage.file_path``; the
-test fixture uses ``InMemoryLineageEmitter`` for inspectable assertions.
-HTTP transport (POST to a Marquez/etc. endpoint) is a v1.x slice.
+Transport is pluggable via the ``LineageEmitter`` Protocol — production writes one
+JSONL file per run under ``DeploymentConfig.lineage.file_path``; the test fixture
+uses ``InMemoryLineageEmitter`` for inspectable assertions. An HTTP transport
+(POST to a Marquez/etc. endpoint) is now a thin wrapper over the official
+``OpenLineageClient`` + ``HttpTransport`` — reserved as a v1.x slice.
 """
 
 from __future__ import annotations
@@ -28,9 +31,10 @@ from __future__ import annotations
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
-from pydantic import BaseModel, ConfigDict
+from openlineage.client.run import Job, Run, RunEvent, RunState
+from openlineage.client.serde import Serde
 
 from ghsci.storage.ids import (
     ConfigSnapshotId,
@@ -43,42 +47,16 @@ from ghsci.storage.interfaces.run import RunStatus
 if TYPE_CHECKING:
     from ghsci.settings.deployment import DeploymentConfig
 
-OpenLineageEventType = Literal["START", "COMPLETE", "FAIL", "ABORT"]
-"""Subset of OpenLineage event types relevant to v1 apply runs.
-``ABORT`` maps to user-cancelled; ``FAIL`` maps to terminal failure;
-``COMPLETE`` covers ``succeeded`` and ``partial_success``."""
-
 _NAMESPACE = "ghsci"
 """Job namespace for every emitted event. Single-tenant v1; v2
 multi-tenancy would parameterize this per project."""
-
-
-class OpenLineageEvent(BaseModel):
-    """Subset of the OpenLineage 1.0 schema sufficient for run-level
-    tracking. Full ``inputs[]``/``outputs[]`` dataset arrays land
-    when v1.x integrates with Marquez or a similar catalog."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    eventType: OpenLineageEventType
-    eventTime: datetime
-    run: dict[str, Any]
-    """``{"runId": "<uuid>", "facets": {...}}`` per the spec."""
-    job: dict[str, Any]
-    """``{"namespace": "...", "name": "...", "facets": {...}}`` per the spec."""
-    producer: str
-    """URI identifying the emitter — ``ghsci/<code_version>`` per
-    OpenLineage convention."""
-    schemaURL: str = (
-        "https://openlineage.io/spec/1-0-5/OpenLineage.json#/definitions/RunEvent"
-    )
 
 
 class LineageEmitter(Protocol):
     """Pluggable emitter — production wires ``FileLineageEmitter``,
     tests wire ``InMemoryLineageEmitter``."""
 
-    def emit(self, event: OpenLineageEvent) -> None: ...
+    def emit(self, event: RunEvent) -> None: ...
 
 
 class InMemoryLineageEmitter:
@@ -88,15 +66,15 @@ class InMemoryLineageEmitter:
     without conflicting with the test thread that reads."""
 
     def __init__(self) -> None:
-        self._events: list[OpenLineageEvent] = []
+        self._events: list[RunEvent] = []
         self._lock = threading.Lock()
 
-    def emit(self, event: OpenLineageEvent) -> None:
+    def emit(self, event: RunEvent) -> None:
         with self._lock:
             self._events.append(event)
 
     @property
-    def events(self) -> list[OpenLineageEvent]:
+    def events(self) -> list[RunEvent]:
         with self._lock:
             return list(self._events)
 
@@ -104,21 +82,22 @@ class InMemoryLineageEmitter:
 class FileLineageEmitter:
     """Append-only JSONL emitter writing one event per line.
 
-    Per-run isolation: each event lands in
-    ``<file_path>/<run_id>.jsonl``. The root directory is created
-    once at construction; per-emit syscalls are open + write +
-    close (atomic enough at v1's event volume)."""
+    Per-run isolation: each event lands in ``<file_path>/<run_id>.jsonl``. The
+    event is serialized by the official ``Serde`` (the same serializer
+    ``OpenLineageClient`` uses), so the on-disk JSON is exactly what an HTTP /
+    Marquez transport would POST. The root directory is created once at
+    construction; per-emit syscalls are open + write + close (atomic enough at
+    v1's event volume)."""
 
     def __init__(self, root: Path) -> None:
         self._root = root
         self._lock = threading.Lock()
         self._root.mkdir(parents=True, exist_ok=True)
 
-    def emit(self, event: OpenLineageEvent) -> None:
-        run_id = event.run.get("runId", "unknown")
-        target = self._root / f"{run_id}.jsonl"
+    def emit(self, event: RunEvent) -> None:
+        target = self._root / f"{event.run.runId}.jsonl"
         with self._lock, target.open("a") as fp:
-            fp.write(event.model_dump_json() + "\n")
+            fp.write(Serde.to_json(event) + "\n")
 
 
 class NullLineageEmitter:
@@ -126,26 +105,29 @@ class NullLineageEmitter:
     is configured. Keeps the orchestrator's emission code path
     branch-free at the call site."""
 
-    def emit(self, event: OpenLineageEvent) -> None:
+    def emit(self, event: RunEvent) -> None:
         return None
 
 
 def make_run_event(
     *,
-    event_type: OpenLineageEventType,
+    event_type: RunState,
     run_id: RunId,
     project_id: ProjectId,
     config_snapshot_id: ConfigSnapshotId,
     scenario_id: ScenarioId | None,
     code_version: str,
     trace_context: str | None = None,
-) -> OpenLineageEvent:
-    """Build a run-level OpenLineage event with the architecture's
-    standard facets (``parent`` for upstream trace linkage,
-    ``ghsci_apply`` for project + snapshot + scenario context)."""
+) -> RunEvent:
+    """Build a run-level OpenLineage ``RunEvent`` with the architecture's standard
+    facets (``parent`` for upstream trace linkage, ``ghsci_apply`` for project +
+    snapshot + scenario context). Facets are plain custom-facet dicts, which the
+    classic ``Run.facets`` dict carries verbatim; ``Serde`` omits ``None`` values
+    on serialization per the spec, while the in-memory event object keeps them."""
+    producer = f"{_NAMESPACE}/{code_version}"
     facets: dict[str, Any] = {
         "ghsci_apply": {
-            "_producer": f"{_NAMESPACE}/{code_version}",
+            "_producer": producer,
             "_schemaURL": "https://docs.ghsci.org/lineage/ghsci_apply/v1",
             "project_id": str(project_id),
             "config_snapshot_id": str(config_snapshot_id),
@@ -153,34 +135,33 @@ def make_run_event(
         }
     }
     if trace_context is not None:
-        # W3C traceparent → OpenLineage parent facet (simplified;
-        # full schema would parse traceparent into trace_id +
-        # span_id). v1.x can refine.
+        # W3C traceparent → OpenLineage parent facet (simplified; the full schema
+        # would parse traceparent into trace_id + span_id). v1.x can refine.
         facets["parent"] = {
-            "_producer": f"{_NAMESPACE}/{code_version}",
+            "_producer": producer,
             "_schemaURL": "https://openlineage.io/spec/facets/1-0-0/ParentRunFacet.json",
             "trace_context": trace_context,
         }
-    return OpenLineageEvent(
+    return RunEvent(
         eventType=event_type,
-        eventTime=datetime.now(UTC),
-        run={"runId": str(run_id), "facets": facets},
-        job={
-            "namespace": _NAMESPACE,
-            "name": f"apply.{project_id}",
-            "facets": {},
-        },
-        producer=f"{_NAMESPACE}/{code_version}",
+        eventTime=datetime.now(UTC).isoformat(),
+        # ``Run`` validates runId is a UUID — ``RunId`` is one, so ``str()`` is safe.
+        run=Run(runId=str(run_id), facets=facets),
+        job=Job(namespace=_NAMESPACE, name=f"apply.{project_id}", facets={}),
+        producer=producer,
     )
 
 
-def event_type_for_status(status: RunStatus) -> OpenLineageEventType:
-    """Map our run terminal status to OpenLineage's event type."""
+def event_type_for_status(status: RunStatus) -> RunState:
+    """Map our run terminal status to OpenLineage's ``RunState``.
+
+    ``COMPLETE`` covers ``succeeded`` and ``partial_success``; ``cancelled`` maps
+    to ``ABORT``; everything else (terminal failure) maps to ``FAIL``."""
     if status in ("succeeded", "partial_success"):
-        return "COMPLETE"
+        return RunState.COMPLETE
     if status == "cancelled":
-        return "ABORT"
-    return "FAIL"
+        return RunState.ABORT
+    return RunState.FAIL
 
 
 def build_lineage_emitter(
@@ -217,10 +198,10 @@ def build_lineage_emitter(
             )
         return FileLineageEmitter(file_path)
     if transport == "http":
-        # The HTTP transport (POST events to a Marquez/etc. endpoint) is a v1.x
-        # slice — the field is reserved in the config so operators can opt in
-        # early without us silently routing to an InMemory buffer that loses
-        # events on process exit.
+        # The official ``OpenLineageClient`` + ``HttpTransport`` makes this a thin
+        # wrapper (the prior hand-rolled emitter couldn't POST at all); wiring the
+        # endpoint/auth config is a v1.x slice. Until then, refuse loudly rather
+        # than silently buffering to memory (events lost on process exit).
         raise NotImplementedError(
             "DeploymentConfig.lineage.transport='http' is not wired in v1; "
             "use 'file' (default) or wait for the v1.x HTTP emitter."
@@ -235,8 +216,7 @@ __all__ = [
     "InMemoryLineageEmitter",
     "LineageEmitter",
     "NullLineageEmitter",
-    "OpenLineageEvent",
-    "OpenLineageEventType",
+    "RunState",
     "build_lineage_emitter",
     "event_type_for_status",
     "make_run_event",

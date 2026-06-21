@@ -50,6 +50,7 @@ from ghsci.orchestration.events import (
 from ghsci.orchestration.lineage import (
     LineageEmitter,
     NullLineageEmitter,
+    RunState,
     event_type_for_status,
     make_run_event,
 )
@@ -252,7 +253,7 @@ class Orchestrator:
         self._plan = plan
         self._run_id = run_row.id
         self._publish_run_status(running_row.id, "running")
-        self._emit_lineage("START", running_row.id)
+        self._emit_lineage(RunState.START, running_row.id)
         return running_row
 
     def dispatch(self) -> RunRow:
@@ -519,7 +520,7 @@ class Orchestrator:
             except OSError:
                 _log.debug("post-terminal cleanup of %s failed", path, exc_info=True)
 
-    def _emit_lineage(self, event_type: Any, run_id: RunId) -> None:
+    def _emit_lineage(self, event_type: RunState, run_id: RunId) -> None:
         """Emit a run-level OpenLineage event. Lineage is
         observability — emit failures (slow disk, transient network
         error from a future HTTP transport) must NOT propagate up
