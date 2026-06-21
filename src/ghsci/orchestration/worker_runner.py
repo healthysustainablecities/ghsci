@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from ghsci.orchestration.events import publish_run_status, publish_task_transition
+from ghsci.orchestration.run_finalize import finalize_run
 from ghsci.orchestration.worker_ipc import (
     LogEvent,
     RunComplete,
@@ -223,21 +224,27 @@ class WorkerHandle:
         and any non-terminal tasks failed so polling/SSE see a terminal state."""
         err = f"apply worker exited (code={rc}) without a terminal run state"
         now = datetime.now(UTC)
+        # Fail the worker's in-flight tasks (worker-specific); the shared run-end
+        # trio (complete_run → publish → clear cancellation) is delegated below.
         try:
             for task in self._backend.task.list_for_run(self.run_id):
                 if task.status in _NON_TERMINAL_TASK:
                     self._backend.task.complete_task(
                         task.id, status="failed", completed_at=now, error=err
                     )
-            self._backend.run.complete_run(
-                self.run_id, status="failed", completed_at=now, error=err
-            )
-            self.terminal_status = "failed"
-            if self._bus is not None:
-                publish_run_status(self._bus, self.run_id, "failed")
-                self._bus.clear_cancellation(self.run_id)
         except Exception:
-            _log.exception("failed to finalize crashed worker run %s", self.run_id)
+            _log.exception(
+                "failed to fail in-flight tasks for crashed worker run %s",
+                self.run_id,
+            )
+        finalize_run(
+            run_repo=self._backend.run,
+            bus=self._bus,
+            run_id=self.run_id,
+            status="failed",
+            error=err,
+        )
+        self.terminal_status = "failed"
 
 
 def spawn_worker(
