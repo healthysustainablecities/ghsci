@@ -30,7 +30,7 @@ from ghsci.loaders.builtins.raster_grid import (
     RasterGridLoaderParams,
 )
 from ghsci.loaders.builtins.region import RegionLoader, RegionLoaderParams
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.roi import FileSpec
 from ghsci.storage.ids import (

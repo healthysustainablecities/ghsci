@@ -21,7 +21,7 @@ from ghsci.loaders.builtins.sample_point import (
     SamplePointLoader,
     SamplePointLoaderParams,
 )
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.storage.ids import (
     ConfigSnapshotId,
