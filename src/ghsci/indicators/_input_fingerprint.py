@@ -9,13 +9,54 @@ recompute; folding in ``network_mode`` keeps walk/bike/car results distinct.
 
 from __future__ import annotations
 
+import functools
+import hashlib
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any, Protocol
 
 from ghsci._hashing import canonical_digest
 from ghsci.indicators._input_resolver import _ResolvedInput
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.storage.ids import IngestionRunId, ScenarioId
+
+
+@functools.cache
+def indicator_code_version() -> str:
+    """SHA-256 over the source of the whole ``ghsci.indicators`` package.
+
+    Folded into every indicator's ``input_fingerprint`` so that **changing the
+    computation code invalidates the cache** — closing the silent-stale-results
+    hole where editing a kernel formula (or a shared helper) without bumping the
+    manual ``version`` label would reuse the prior result_set unchanged. This is
+    the automatic code-identity term a software-defined-asset engine (Dagster
+    code versions, dbt compiled-SQL diff) treats as non-optional.
+
+    **Why package-wide, not per-kernel ``inspect.getsource(fn)``.** The catalog's
+    formula logic is centralised in shared modules (``builtins/_kernels.py``,
+    ``builtins/_network_io.py``) and most kernels are table-generated thin
+    wrappers (``builtins/_factory.py``), so a per-function source hash would miss
+    the edits that matter most. Hashing the package captures kernel bodies,
+    shared helpers, the resolver, and this fingerprint module alike.
+
+    **Granularity trade-off (intentional).** Any edit under ``ghsci/indicators/``
+    busts every indicator's cache on the next run — but it does *not* change on
+    unrelated deploys (frontend/API edits leave it constant), and in normal
+    operation (no code edits) it is constant so re-running indicators on the same
+    data still hits the cache. Within a single process it is computed once
+    (``functools.cache``), so the "same inputs ⇒ same fingerprint ⇒ reuse"
+    contract holds inside a run. The residual case it does NOT catch — an edit to
+    a shared helper *outside* this package — falls back to the manual ``version``
+    label (the Dagster transitive-helper caveat).
+    """
+    pkg_dir = Path(__file__).resolve().parent
+    digest = hashlib.sha256()
+    for py in sorted(pkg_dir.rglob("*.py")):
+        digest.update(py.relative_to(pkg_dir).as_posix().encode())
+        digest.update(b"\0")
+        digest.update(py.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
 
 
 class HasLineage(Protocol):
@@ -54,15 +95,24 @@ def compute_input_fingerprint(
 ) -> str:
     """SHA-256 fingerprint per ``06_CANONICAL_DATA_MODEL.md`` "input_fingerprint".
 
-    Composition (sorted, canonicalized JSON): slug + version, scenario_id,
-    network_mode, params, and per input alias either the upstream result_set
-    identity, the projected (feature_id, value) items, or the sorted per-row
-    ``(row_id, ingestion_run_id)`` tuples — plus, for grouped inputs, the sorted
-    relationship lineage tuples.
+    Composition (sorted, canonicalized JSON): slug + version + code_version,
+    scenario_id, network_mode, params, and per input alias either the upstream
+    result_set identity, the projected (feature_id, value) items, or the sorted
+    per-row ``(row_id, ingestion_run_id)`` tuples — plus, for grouped inputs, the
+    sorted relationship lineage tuples, and for ``weighted_mean`` inputs the
+    sorted weight-observation lineage tuples.
+
+    ``code_version`` (the hash of the indicator package source) is what makes a
+    kernel/helper edit invalidate the cache; the weight-observation lineage is
+    what makes a population (weight) re-ingest invalidate Family-5 weighted means.
     """
     payload: dict[str, Any] = {
         "slug": spec.slug,
         "version": spec.version,
+        # Automatic code-identity term: a kernel/helper edit changes this, so a
+        # forgotten manual ``version`` bump can no longer silently reuse a stale
+        # result. Constant when no indicator code changed (full reuse preserved).
+        "code_version": indicator_code_version(),
         "scenario_id": str(scenario_id) if scenario_id else None,
         # Travel mode is a run dimension: a network-agnostic indicator (e.g.
         # population_per_sqkm) has identical inputs across modes, so without this
@@ -115,6 +165,15 @@ def compute_input_fingerprint(
             entry["relationships"] = sorted(
                 _relationship_lineage_tuple(r) for r in resolved.relationships
             )
+        if resolved.weight_observations:
+            # weighted_mean reads the *current* weight observations at compute
+            # time (SQL pushdown when scenario_id is None, Python under a
+            # scenario). Fold their lineage in so a weight (population) re-ingest
+            # with an unchanged upstream result_set + containment still forces a
+            # recompute. ObservationRow satisfies HasLineage (id, ingestion_run_id).
+            entry["weights"] = sorted(
+                _row_lineage_tuple(r) for r in resolved.weight_observations
+            )
         payload["inputs"][alias] = entry
     return canonical_digest(payload)
 
@@ -154,4 +213,4 @@ def _row_lineage_tuple(row: HasLineage) -> tuple[str, str]:
     return (str(row.id), str(row.ingestion_run_id))
 
 
-__all__ = ["compute_input_fingerprint"]
+__all__ = ["compute_input_fingerprint", "indicator_code_version"]
