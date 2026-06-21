@@ -432,6 +432,56 @@ test('a multi-grain metric collapses to one entry + a grain selector that switch
 	await expect.element(map).toHaveAttribute('data-metric-label', 'Access to fresh food market');
 });
 
+test('a metric with a region grain shows a city KPI when the City grain is picked', async () => {
+	// "Access to X" at grid_cell + region. The grain selector offers City; picking it
+	// shows the single city value as a KPI and drops the map's data layer (region is
+	// a whole-city number, not a choropleth).
+	const gridAccess: ListItem = {
+		...densityItem,
+		slug: 'pct_access_500m_x_score',
+		name: 'Population-share with sample-point access to X',
+		category: 'aggregation',
+		result_grain: 'grid_cell',
+		result_set_id: 'rs-grid'
+	};
+	const regionAccess: ListItem = {
+		...densityItem,
+		slug: 'pop_pct_access_500m_x_score',
+		name: 'Population-weighted regional access to X',
+		category: 'aggregation',
+		result_grain: 'region',
+		result_set_id: 'rs-region'
+	};
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [gridAccess, regionAccess],
+		families: [
+			{
+				key: 'access_x',
+				name: 'Access to X',
+				category: 'accessibility',
+				default_grain: 'grid_cell',
+				grains: [
+					{ grain: 'grid_cell', slug: 'pct_access_500m_x_score' },
+					{ grain: 'region', slug: 'pop_pct_access_500m_x_score' }
+				]
+			}
+		],
+		valuesByRsid: { 'rs-grid': { c0: 10, c1: 20 }, 'rs-region': { r0: 82 } }
+	});
+	const screen = render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+
+	// Defaults to the choropleth grain (a map with data).
+	await expect.element(map).toHaveAttribute('data-grain', 'grid_cell');
+	await expect.element(map).toHaveAttribute('data-value-count', '2');
+
+	// Switch to the City grain → a KPI with the single city value; the map drops its
+	// data layer (region is not a choropleth).
+	await screen.getByRole('button', { name: 'City' }).click();
+	await expect.element(screen.getByTestId('region-kpi')).toHaveTextContent('82');
+	await expect.element(map).toHaveAttribute('data-value-count', '0');
+});
+
 test('a recompute repoints the selected metric at the new result_set (no reload needed)', async () => {
 	// Regression: after an indicator recompute the SAME slug gets a NEW result_set
 	// id; the page must follow it (the values endpoint is keyed by id) instead of
