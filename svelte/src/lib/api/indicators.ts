@@ -5,6 +5,7 @@
 import { browser } from '$app/environment';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
+import { queryKeys } from '$lib/api/queryKeys';
 import { unwrap } from '$lib/api/submit';
 import { activeRun } from '$lib/stores/activeRun.svelte';
 import type { components } from '$lib/api/schema';
@@ -60,7 +61,7 @@ export function projectIndicatorsQuery(projectId: () => string) {
 			activeRun.running &&
 			(activeRun.kind === 'indicator_only' || activeRun.kind === 'report_only');
 		return {
-			queryKey: ['project-indicators', projectId()],
+			queryKey: queryKeys.projectIndicators(projectId()),
 			enabled: browser && !!projectId(),
 			staleTime: Infinity,
 			// Live-poll only during an in-process compute (MVCC-readable); never during
