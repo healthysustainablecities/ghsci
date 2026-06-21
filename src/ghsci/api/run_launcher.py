@@ -14,12 +14,12 @@ import logging
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from fastapi import Request
 
+from ghsci.orchestration.run_finalize import finalize_run
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
 
@@ -185,23 +185,19 @@ def fail_owned_run(
     """Mark the owned run ``failed`` (best-effort) when a Phase-5 setup/spawn step
     raises before dispatch, so it doesn't strand ``pending`` until startup
     reconciliation; ``cleanup`` (e.g. unlink staged uploads) runs afterward.
-    Shared by both run-launching routes so the failure path can't drift."""
-    try:
-        backend.run.complete_run(
-            run_row.id,
-            status="failed",
-            completed_at=datetime.now(UTC),
-            error=f"{label}: {type(exc).__name__}: {exc}",
-        )
-    except Exception:
-        # The run strands ``pending`` until startup reconciliation; the log line
-        # is the operator's only signal in the meantime.
-        _log.warning(
-            "could not mark run %s failed after %s error",
-            run_row.id,
-            label,
-            exc_info=True,
-        )
+    Shared by both run-launching routes so the failure path can't drift.
+
+    Pre-dispatch, so there is no event bus yet (``bus=None``): :func:`finalize_run`
+    does just the durable best-effort ``complete_run`` here — the same terminal
+    write the orchestrator + worker supervisor use (on failure it strands
+    ``pending`` until startup reconciliation, logged there)."""
+    finalize_run(
+        run_repo=backend.run,
+        bus=None,
+        run_id=run_row.id,
+        status="failed",
+        error=f"{label}: {type(exc).__name__}: {exc}",
+    )
     if cleanup is not None:
         cleanup()
 

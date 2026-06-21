@@ -53,6 +53,7 @@ from ghsci.orchestration.lineage import (
     event_type_for_status,
     make_run_event,
 )
+from ghsci.orchestration.run_finalize import finalize_run
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -300,58 +301,25 @@ class Orchestrator:
         return self._finalize(run_id, terminal_status, error)
 
     def _finalize(self, run_id: RunId, status: RunStatus, error: str | None) -> RunRow:
-        """Drive the run to its terminal state and run the terminal side-effects —
-        the single place the run lifecycle ends, so the three dispatch exit paths
-        (success, dispatch-crash, complete_run-crash) can't drift.
+        """Drive the run to its terminal state and run the terminal side-effects.
 
-        Persists ``status`` via ``complete_run``; if that write raises it retries
-        once as ``failed`` (Codex M6 review #22 — a failed terminal write must
-        still leave the run terminal). Then, **never re-raising**, it publishes the
-        SSE status, emits lineage, clears the cancellation flag, and unlinks staged
-        paths — each best-effort, because the durable run row is the record of
-        record and an SSE/lineage hiccup must not strand the run. Returns that
-        row."""
-        try:
-            self._global.run.complete_run(
-                run_id,
-                status=status,
-                completed_at=datetime.now(UTC),
-                error=error,
-            )
-        except Exception as exc:
-            _log.exception(
-                "complete_run failed for run %s (status=%s); marking failed "
-                "best-effort",
-                run_id,
-                status,
-            )
-            status = "failed"
-            try:
-                self._global.run.complete_run(
-                    run_id,
-                    status="failed",
-                    completed_at=datetime.now(UTC),
-                    error=f"complete_run failed: {type(exc).__name__}: {exc}",
-                )
-            except Exception:
-                _log.exception(
-                    "second complete_run also failed for run %s; the row may "
-                    "stay non-terminal until startup reconciliation",
-                    run_id,
-                )
-        try:
-            self._publish_run_status(run_id, status)
-        except Exception:
-            _log.debug("publish_run_status failed for %s", run_id, exc_info=True)
-        try:
-            self._emit_lineage(event_type_for_status(status), run_id)
-        except Exception:
-            _log.debug("lineage emission failed for %s", run_id, exc_info=True)
-        if self._bus is not None:
-            try:
-                self._bus.clear_cancellation(run_id)
-            except Exception:
-                _log.debug("clear_cancellation failed for %s", run_id, exc_info=True)
+        Delegates the shared best-effort trio (``complete_run`` with retry-as-
+        failed → publish SSE ``run_status`` → emit lineage → clear cancellation) to
+        :func:`finalize_run` — the single source the worker supervisor and the API
+        run-launcher also use, so the run-end sequence can't drift. The
+        orchestrator-specific tail (staged-path cleanup, returning the row) stays
+        here."""
+        finalize_run(
+            run_repo=self._global.run,
+            bus=self._bus,
+            run_id=run_id,
+            status=status,
+            error=error,
+            retry_as_failed=True,
+            emit_lineage=lambda final: self._emit_lineage(
+                event_type_for_status(final), run_id
+            ),
+        )
         self._cleanup_terminal_paths()
         return self._global.run.get(run_id)
 
