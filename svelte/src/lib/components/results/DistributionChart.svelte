@@ -17,6 +17,7 @@
 	import { select } from 'd3-selection';
 	import { colorForValue, type ChoroplethScale } from '$lib/choropleth';
 	import type { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
+	import { compact } from '$lib/utils';
 
 	let {
 		values,
@@ -264,13 +265,6 @@
 				syncingBrush = false;
 			});
 		}
-	}
-
-	function compact(n: number): string {
-		const abs = Math.abs(n);
-		if (abs >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
-		if (abs >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
-		return Math.round(n).toLocaleString();
 	}
 
 	const brush = $derived(selection.brushedRange);

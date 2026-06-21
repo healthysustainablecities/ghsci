@@ -6,6 +6,7 @@
 	import AppTopBar from '$lib/components/nav/AppTopBar.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
+	import { queryKeys } from '$lib/api/queryKeys';
 
 	let { children }: { children: Snippet } = $props();
 
@@ -41,12 +42,12 @@
 		handledFinish = finished.runId;
 		const pid = finished.projectId;
 		for (const key of [
-			['analysis-state', pid],
-			['layers', pid],
-			['layer-geojson', pid],
-			['project-indicators', pid],
-			['result-values', pid],
-			['project-assets', pid]
+			queryKeys.analysisState(pid),
+			queryKeys.layers(pid),
+			queryKeys.layerGeojsonForProject(pid),
+			queryKeys.projectIndicators(pid),
+			queryKeys.resultValuesForProject(pid),
+			queryKeys.projectAssets(pid)
 		]) {
 			// Prefix-match (e.g. ['layer-geojson', pid] covers every grain's 3-element key)
 			// so a finished apply refreshes geometry too, not just the manifest/values.
@@ -72,7 +73,7 @@
 		}
 		if (saved === lastSeenSaved) return;
 		lastSeenSaved = saved;
-		if (pid) void queryClient.invalidateQueries({ queryKey: ['analysis-state', pid] });
+		if (pid) void queryClient.invalidateQueries({ queryKey: queryKeys.analysisState(pid) });
 	});
 </script>
 

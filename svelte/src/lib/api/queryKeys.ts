@@ -29,6 +29,7 @@ export const queryKeys = {
 
 	resultValues: (projectId: string, resultSetId: string | null) =>
 		['result-values', projectId, resultSetId] as const,
+	resultValuesForProject: (projectId: string) => ['result-values', projectId] as const,
 
 	projectIndicators: (projectId: string) => ['project-indicators', projectId] as const,
 	projectIndicatorsAll: () => ['project-indicators'] as const,
