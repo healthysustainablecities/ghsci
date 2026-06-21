@@ -8,6 +8,7 @@
 		resolvePlace,
 		type RegionInput
 	} from '$lib/api/queries';
+	import { queryKeys } from '$lib/api/queryKeys';
 	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
 	import RegionEditor from '$lib/components/region/RegionEditor.svelte';
 	import MapPreview from '$lib/components/widgets/MapPreview.svelte';
@@ -115,7 +116,7 @@
 				// one POST per Update, not two. The derive-country response is a
 				// superset of the display payload, so sharing the entry is safe.
 				const preview = await queryClient.fetchQuery({
-					queryKey: ['region-preview', region],
+					queryKey: queryKeys.regionPreview(region),
 					queryFn: () => fetchRegionPreview(region, { deriveCountryCode: true }),
 					staleTime: 0
 				});

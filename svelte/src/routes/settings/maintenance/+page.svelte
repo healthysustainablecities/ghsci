@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { api } from '$lib/api/client';
+	import { queryKeys } from '$lib/api/queryKeys';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import { layersManifestQuery } from '$lib/api/layers';
 	import type { components } from '$lib/api/schema';
@@ -126,8 +127,8 @@
 					params: { path: { project_id: id } }
 				});
 				if (error) throw new Error(problemMessage(error, 'Could not delete indicator results.'));
-				await queryClient.invalidateQueries({ queryKey: ['project-indicators', id] });
-				await queryClient.invalidateQueries({ queryKey: ['layers', id] });
+				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicators(id) });
+				await queryClient.invalidateQueries({ queryKey: queryKeys.layers(id) });
 				notice = `Indicator results for “${name}” deleted — recompute from the Indicators page.`;
 			}
 		});
@@ -147,9 +148,9 @@
 					params: { path: { project_id: id } }
 				});
 				if (error) throw new Error(problemMessage(error, 'Could not reset the project.'));
-				await queryClient.invalidateQueries({ queryKey: ['projects'] });
-				await queryClient.invalidateQueries({ queryKey: ['project-indicators', id] });
-				await queryClient.invalidateQueries({ queryKey: ['layers', id] });
+				await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
+				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicators(id) });
+				await queryClient.invalidateQueries({ queryKey: queryKeys.layers(id) });
 				notice = `“${name}” data reset — re-apply from Explore to rebuild.`;
 			}
 		});
@@ -164,8 +165,8 @@
 			run: async () => {
 				const { error } = await api.DELETE('/api/v1/system/indicator-results');
 				if (error) throw new Error(problemMessage(error, 'Could not delete indicator results.'));
-				await queryClient.invalidateQueries({ queryKey: ['project-indicators'] });
-				await queryClient.invalidateQueries({ queryKey: ['layers'] });
+				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicatorsAll() });
+				await queryClient.invalidateQueries({ queryKey: queryKeys.layersAll() });
 				notice = 'All indicator results deleted across every project.';
 			}
 		});
@@ -182,7 +183,7 @@
 				const { error } = await api.POST('/api/v1/system/reset');
 				if (error) throw new Error(problemMessage(error, 'Could not complete the factory reset.'));
 				if (projectStore.id) projectStore.close();
-				await queryClient.invalidateQueries({ queryKey: ['projects'] });
+				await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
 				notice = 'System reset to first-run state.';
 			}
 		});
