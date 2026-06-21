@@ -7,6 +7,7 @@
 	// one row per catalog indicator (see $lib/components/indicators/logical.ts).
 	// The catalog is a single unified set — one slug per metric.
 	import { goto } from '$app/navigation';
+	import { toast } from 'svelte-sonner';
 	import { analysisStateQuery, reconcileAnalysis } from '$lib/api/analysis';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import { RUN_TERMINAL, runFailuresQuery, runProgressQuery } from '$lib/api/layers';
@@ -132,9 +133,14 @@
 				awaitingNext = false;
 				return;
 			}
-			const { run_id, run_kind } = data as {
+			const {
+				run_id,
+				run_kind,
+				status: analysisStatus
+			} = data as {
 				run_id: string | null;
 				run_kind: 'apply' | 'indicator_only' | null;
+				status: string;
 			};
 			if (run_id && run_kind) {
 				// Swap the optimistic state for the real run (badge + toast + survives nav).
@@ -142,8 +148,16 @@
 				// An ingest has a follow-up (indicators); a compute is the terminal step.
 				awaitingNext = run_kind === 'apply';
 			} else {
-				activeRun.clear(); // nothing to launch (already current / blocked)
+				// Nothing was launched — roll back the optimistic running state AND tell the
+				// user why. Without this, clicking Compute on an already-current (or
+				// config-incomplete) project read as a dead button: no run, no message.
+				activeRun.clear();
 				awaitingNext = false;
+				if (analysisStatus === 'incomplete') {
+					toast.warning('Finish the project setup before computing indicators.');
+				} else {
+					toast.success('Indicators are already up to date.');
+				}
 			}
 		} finally {
 			posting = false;
