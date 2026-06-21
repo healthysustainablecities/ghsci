@@ -128,6 +128,7 @@ from pydantic import BaseModel, ConfigDict, PositiveInt
 from ghsci.loaders._fingerprint import stream_file_into
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
+from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.builtins.network_profiles import NetworkProfile, resolve_profile
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.runner import LoaderRunResult
@@ -444,7 +445,7 @@ class NetworkLoader:
             type_slug="network",
             source_id=ctx.source_id,
             ingestion_run_id=ctx.ingestion_run_id,
-            geometry_wkb_hex=shapely.wkb.dumps(region_polygon).hex().upper(),
+            geometry_wkb_hex=wkb_hex(region_polygon),
             name=None,
             source_record_ref=source_record_ref,
             attributes_json={
