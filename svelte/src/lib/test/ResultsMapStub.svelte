@@ -5,10 +5,12 @@
 	let {
 		pending = false,
 		metricLabel = '',
+		grain = '',
 		valueById = {}
 	}: {
 		pending?: boolean;
 		metricLabel?: string;
+		grain?: string;
 		valueById?: Record<string, number>;
 	} = $props();
 </script>
@@ -17,5 +19,6 @@
 	data-testid="results-map"
 	data-pending={pending ? 'true' : 'false'}
 	data-metric-label={metricLabel}
+	data-grain={grain}
 	data-value-count={Object.keys(valueById).length}
 ></div>

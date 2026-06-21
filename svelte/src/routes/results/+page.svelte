@@ -13,6 +13,8 @@
 	import { analysisStateQuery, resultsViewable } from '$lib/api/analysis';
 	import { isRenderableResultItem, projectIndicatorsQuery } from '$lib/api/indicators';
 	import type { IndicatorListItem } from '$lib/api/indicators';
+	import { catalogMetricsQuery } from '$lib/api/metrics';
+	import type { MetricFamily } from '$lib/api/metrics';
 	import { layerGeojsonQuery, layersManifestQuery } from '$lib/api/layers';
 	import { resultValuesQuery } from '$lib/api/results';
 	import { HeldFrame } from '$lib/async/heldFrame.svelte';
@@ -46,7 +48,14 @@
 	const projectId = () => projectStore.id;
 	const manifest = layersManifestQuery(projectId);
 	const listing = projectIndicatorsQuery(projectId);
+	const metricsQuery = catalogMetricsQuery();
 	const analysisState = analysisStateQuery(projectId);
+
+	const GRAIN_LABELS: Record<string, string> = {
+		grid_cell: 'Grid',
+		sample_point: 'Sample points',
+		region: 'City'
+	};
 
 	const m = $derived(manifest.data);
 	const gridLayer = $derived(
@@ -89,15 +98,80 @@
 		}
 	});
 
-	// Renderable in the picker: computed, numeric, per-feature (map-able) indicators.
-	// Region-grain (city means) are scorecards, handled in a later slice.
+	// Renderable: computed, numeric, per-feature (map-able) indicators. Region-grain
+	// (city means) are scorecards, handled in a later slice.
 	const renderableItems = $derived((listing.data?.items ?? []).filter(isRenderableResultItem));
-	const firstVisibleMetric = $derived(groupByFamily(renderableItems)[0]?.rows[0] ?? null);
+	const itemBySlug = $derived(new Map(renderableItems.map((it) => [it.slug, it])));
+
+	// Collapse the catalog's per-grain slugs into ONE entry per metric — "access to
+	// open space" is one indicator viewed at grid_cell / sample_point — keeping only
+	// the grains that have a renderable computed result. (A family with no renderable
+	// grain, e.g. region-only covariates, drops out of the picker.) The family
+	// structure comes from the backend /catalog/metrics projection.
+	type GrainOption = { grain: string; item: IndicatorListItem };
+	type RenderableFamily = {
+		key: string;
+		name: string;
+		category: string | null;
+		default_grain: string;
+		options: GrainOption[];
+	};
+	const renderableFamilies = $derived<RenderableFamily[]>(
+		(metricsQuery.data?.items ?? [])
+			.map((f: MetricFamily) => ({
+				key: f.key,
+				name: f.name,
+				category: f.category,
+				default_grain: f.default_grain,
+				options: f.grains
+					.map((g) => ({ grain: g.grain, item: itemBySlug.get(g.slug) }))
+					.filter((o): o is GrainOption => o.item !== undefined)
+			}))
+			.filter((f) => f.options.length > 0)
+	);
+	const familyByKey = $derived(new Map(renderableFamilies.map((f) => [f.key, f])));
+
+	function defaultOption(f: RenderableFamily): GrainOption {
+		return f.options.find((o) => o.grain === f.default_grain) ?? f.options[0];
+	}
+
+	// One synthetic picker row per family: reuse MetricCombobox (it groups by
+	// category + shows name/unit) by passing the default grain's item with the
+	// family id as its slug and the family's clean name. onSelect carries the key.
+	const familyItems = $derived<IndicatorListItem[]>(
+		renderableFamilies.map((f) => ({ ...defaultOption(f).item, slug: f.key, name: f.name }))
+	);
+
+	// selection.selectedSlug is a REAL indicator slug; the active family is the one
+	// whose grains include it (drives the picker label + grain selector).
+	const currentFamily = $derived<RenderableFamily | null>(
+		renderableFamilies.find((f) => f.options.some((o) => o.item.slug === selection.selectedSlug)) ??
+			null
+	);
 	const selectedItem = $derived(
-		selection.selectedSlug
-			? (renderableItems.find((it) => it.slug === selection.selectedSlug) ?? null)
+		selection.selectedSlug ? (itemBySlug.get(selection.selectedSlug) ?? null) : null
+	);
+	// Auto-select the first metric in the picker's DISPLAY order (category rank, then
+	// name — the same groupByFamily ordering MetricCombobox shows), then resolve it to
+	// its default grain's item.
+	const firstFamilyKey = $derived(groupByFamily(familyItems)[0]?.rows[0]?.slug ?? null);
+	const firstMetricItem = $derived(
+		firstFamilyKey && familyByKey.has(firstFamilyKey)
+			? defaultOption(familyByKey.get(firstFamilyKey)!).item
 			: null
 	);
+
+	function selectFamily(key: string | null): void {
+		const fam = key ? familyByKey.get(key) : null;
+		if (fam) {
+			const opt = defaultOption(fam);
+			selection.selectMetric(opt.item.slug, opt.item.result_set_id ?? null);
+		}
+	}
+	function selectGrain(grain: string): void {
+		const opt = currentFamily?.options.find((o) => o.grain === grain);
+		if (opt) selection.selectMetric(opt.item.slug, opt.item.result_set_id ?? null);
+	}
 	// No raw-count default: auto-select the first computed indicator when nothing
 	// valid is selected (also re-selects if the chosen slug vanishes from the list).
 	// AND: when a recompute mints a new result_set id for the SAME selected slug,
@@ -113,7 +187,7 @@
 			}
 			return;
 		}
-		const first = firstVisibleMetric;
+		const first = firstMetricItem;
 		if (first && first.slug !== selection.selectedSlug) {
 			selection.selectMetric(first.slug, first.result_set_id ?? null);
 		}
@@ -198,7 +272,12 @@
 	const switching = $derived(view.isStale);
 	const values = $derived(frame ? Object.values(frame.valueById) : []);
 	const paintedGrain = $derived<'grid_cell' | 'sample_point'>(frame?.grain ?? grain);
-	const paintedLabel = $derived(frame?.item.name ?? '');
+	const paintedLabel = $derived(
+		(frame
+			? (renderableFamilies.find((f) => f.options.some((o) => o.item.slug === frame.item.slug))
+					?.name ?? frame.item.name)
+			: '') || ''
+	);
 	const paintedUnit = $derived(frame?.item.unit ?? '');
 
 	// One scale shared by map + legend + chart: the shared client classifier over the
@@ -212,7 +291,7 @@
 		)
 	);
 
-	const metricLabel = $derived(selectedItem?.name ?? '');
+	const metricLabel = $derived(currentFamily?.name ?? selectedItem?.name ?? '');
 	const metricUnit = $derived(selectedItem?.unit ?? '');
 	const metricCaption = $derived(
 		selectedItem
@@ -273,12 +352,32 @@
 		</div>
 
 		<aside class="bg-background w-[360px] shrink-0 space-y-4 overflow-y-auto border-l p-4">
-			<!-- Compact ⌘K metric selector (replaces the always-expanded list). -->
+			<!-- Compact ⌘K metric selector — one entry per metric (families collapse the
+				 per-grain slugs); the grain selector below switches grain within it. -->
 			<MetricCombobox
-				items={renderableItems}
-				selectedSlug={selection.selectedSlug}
-				onSelect={(slug, rsid) => selection.selectMetric(slug, rsid)}
+				items={familyItems}
+				selectedSlug={currentFamily?.key ?? null}
+				onSelect={(key) => selectFamily(key)}
 			/>
+
+			{#if currentFamily && currentFamily.options.length > 1}
+				<div class="flex gap-0.5 rounded-md border p-0.5" role="group" aria-label="Spatial grain">
+					{#each currentFamily.options as opt (opt.grain)}
+						<button
+							type="button"
+							aria-pressed={selectedItem?.result_grain === opt.grain}
+							class={`flex-1 rounded px-2 py-1 text-xs ${
+								selectedItem?.result_grain === opt.grain
+									? 'bg-accent text-accent-foreground'
+									: 'text-muted-foreground hover:text-foreground'
+							}`}
+							onclick={() => selectGrain(opt.grain)}
+						>
+							{GRAIN_LABELS[opt.grain] ?? opt.grain}
+						</button>
+					{/each}
+				</div>
+			{/if}
 
 			<div class="flex items-start justify-between gap-2">
 				<div>

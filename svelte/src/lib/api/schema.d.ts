@@ -482,6 +482,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/catalog/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Metrics
+         * @description Indicator catalog projected as **metric families** — one conceptual
+         *     indicator across its spatial grains (e.g. access to open space at
+         *     sample_point / grid_cell / region), with the preferred display grain. The
+         *     consumption view of the rollup model; backs the results explorer's grain
+         *     selector. Execution still runs per-slug.
+         */
+        get: operations["list_metrics_api_v1_catalog_metrics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/catalog/gtfs-feeds": {
         parameters: {
             query?: never;
@@ -2590,6 +2614,26 @@ export interface operations {
         };
     };
     get_enums_api_v1_catalog_enums_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    list_metrics_api_v1_catalog_metrics_get: {
         parameters: {
             query?: never;
             header?: never;
