@@ -2,345 +2,58 @@ import { api } from '$lib/api/client';
 import { problemMessage } from '$lib/api/submit';
 import { untrack } from 'svelte';
 
-/** Outcome of opening/creating a project. A discriminated union so callers can
- *  branch on success (close the selector) vs. failure (keep it open + show why)
- *  instead of guessing from swallowed errors. */
-export type ProjectOpenResult = { ok: true } | { ok: false; message: string };
+import {
+	defaultProjectDraft,
+	normalizeCreateInput,
+	projectCodenameFrom,
+	SAVE_DEBOUNCE_MS,
+	slugify
+} from './project/defaults';
+import { fetchExampleDraft } from './project/example';
+import {
+	clearPersistence,
+	readCachedConfig,
+	readPointer,
+	writeCachedConfig,
+	writePointer
+} from './project/persistence';
+import { seedFromLatestSnapshot } from './project/snapshot';
+import type { ProjectCreateInput, ProjectDraftConfig } from './project/types';
 
-// The current project's draft config — a single runes-backed document, authored
-// incrementally (general + region now; population/OSM later). It is a
-// *partial draft*: persisted permissively to the backend via `PUT …/draft`
-// and only validated as a complete ProjectConfig at apply. See
-// docs/architecture/04_CONFIGURATION_MANAGEMENT.md "Draft vs snapshot".
-//
-// Persistence:
-//   - backend draft → source of truth (survives reload / other machines)
-//   - localStorage  → offline cache (instant paint) + a pointer to the
-//                     current project id (resume-on-open)
-// Writes ship the whole document (PUT-replace); last-write-wins is fine at
-// single-user/single-machine scale (the upgrade is RFC 7386 merge-patch).
-//
-// A `type` (not `interface`) so it gets TypeScript's implicit index signature
-// and stays assignable to the generated `DraftBody` request type (`{ name,
-// codename } & { [key: string]: unknown }`) without casts.
-export type ProjectDraftConfig = {
-	name: string;
-	codename: string;
-	description: string;
-	target_year: number;
-	country?: {
-		code: string;
-	} | null;
-	metric_crs?: {
-		id: string;
-	} | null;
-	region: {
-		kind: 'bounds' | 'place' | 'wkt' | 'geojson' | 'file';
-		// Acquisition buffer in metres (edge-effect mitigation; default 1600 =
-		// legacy, 0 = none). A region property — applies to every kind, and the
-		// backend reads it from here for both the preview halo and apply.
-		buffer_m?: number;
-		bbox?: [number, number, number, number];
-		query?: string;
-		// Place kind: the resolved OSM boundary identity. Apply REQUIRES this pin
-		// (both set) so a `kind="place"` region is reproducible; the region editor
-		// fills it on Update via the place-resolve geocode. `which_result` is an
-		// optional 1-based disambiguator among ranked geocoder matches.
-		osm_type?: 'node' | 'way' | 'relation';
-		osm_id?: number;
-		which_result?: number;
-		wkt?: string;
-		crs?: string;
-		geojson?: unknown;
-		country_code?: string;
-		// Boundary-file kind: the uploaded file's server path. CRS comes from the
-		// file itself / project config — not set per-region here.
-		path?: string;
-		// Provenance/UI only (not forwarded to the loader): the human filename the
-		// user uploaded and its size, so the editor can re-show them after a tab
-		// switch and the snapshot records which file backs the region.
-		original_filename?: string;
-		size_bytes?: number;
-	};
-	sources: {
-		population: {
-			loader: string;
-			preset: string | null;
-			params: Record<string, unknown>;
-		};
-		// OSM is mandatory for apply. The editor can temporarily clear/reseed it
-		// while switching modes; `params` carries ONLY OsmLoaderParams fields (the
-		// loader is extra="forbid"). `aoi_bbox` is deliberately NOT set here —
-		// OsmLoader derives it from the region at apply.
-		osm?: OsmSource | null;
-		// Public transport (optional). Zero or more GTFS feeds; the backend merges
-		// them and applies one shared analysis window. Absent/empty = no transit
-		// layer or transit-access indicators. See GtfsSourceEditor.
-		gtfs?: GtfsSource[];
-	};
-	// How the routable street network is built from OSM (travel-mode profile +
-	// topology). Top-level, typed section — replaces the former
-	// sources.network_overrides dict. Omitted = walking defaults.
-	street_network?: StreetNetwork;
-	// Accessibility-pipeline sections (typed; replace the former
-	// sources.*_overrides dicts). Omitted = backend defaults. No dedicated
-	// editor yet — advanced knobs, edited via YAML; kept here so drafts
-	// round-trip losslessly.
-	sample_points?: SamplePointsCfg;
-	indicators?: IndicatorsCfg;
-	poi?: PoiCfg;
-};
+// Config types live in ./project/types; pure helpers in ./project/defaults. Both
+// are re-exported below so the public surface of `$lib/stores/project.svelte` is
+// unchanged for the ~14 consumer files that import from it.
+export type {
+	GtfsMetadata,
+	GtfsSource,
+	IndicatorsCfg,
+	NetworkProfile,
+	OriginModel,
+	OsmExtractSource,
+	OsmMetadata,
+	OsmSource,
+	ProjectCreateInput,
+	ProjectDraftConfig,
+	ProjectOpenResult,
+	StreetNetwork
+} from './project/types';
+export { OSM_METADATA } from './project/types';
+export {
+	defaultProjectDraft,
+	defaultStreetNetwork,
+	LAS_PALMAS_CODENAME,
+	projectCodenameFrom,
+	SAVE_DEBOUNCE_MS
+} from './project/defaults';
 
-// Internal helper types for ProjectDraftConfig's sections. Only StreetNetwork
-// (and its unions) are exported — StreetNetworkEditor consumes them; the rest
-// have no external consumers.
-export type NetworkProfile = 'walking' | 'cycling' | 'driving';
-export type OriginModel = 'street_sample_points' | 'grid';
+import type { ProjectOpenResult } from './project/types';
 
-interface SamplePointsCfg {
-	interval_m: number;
-	clip_to_grid_cells: boolean;
-}
-// Per-indicator method/parameter config (mirrors backend
-// ``project_config.indicators`` / IndicatorSettings). overrides: {slug: {param:
-// value}} validated against each indicator's schema at apply; disabled: slugs to
-// skip computing (one unified set; no legacy variants).
-export interface IndicatorsCfg {
-	overrides: Record<string, Record<string, unknown>>;
-	disabled: string[];
-}
-interface PoiCfg {
-	who_destinations_path: string | null;
-	layer2_overlay_path: string | null;
-	id_presets_dir: string | null;
-}
-
-export interface StreetNetwork {
-	profile: NetworkProfile;
-	origin_model: OriginModel;
-	simplify: boolean;
-	retain_all: boolean;
-	connection_threshold: number | null;
-	reader: 'pyrosm' | 'overpass';
-}
-
-export type OsmExtractSource = 'any' | 'Geofabrik' | 'BBBike' | 'OSMfr';
-
-export interface OsmMetadata {
-	title: string;
-	attribution: string;
-	license: string;
-	citations: string[];
-	// For an uploaded .pbf, the original filename — persisted as provenance so the
-	// upload field can re-show which file backs the source after a reload (OSM
-	// loader params are extra="forbid", so this rides on the source metadata).
-	short_name?: string;
-}
-
-// OSM provenance is fixed and universal, so the UI supplies it as a constant.
-// Required because `SourceSelection` rejects a preset-less source without
-// metadata (title/attribution/license/citations) — without this an OSM source
-// authored in the UI fails validation at apply. MUST mirror the backend
-// canonical `OSM_DATASET_METADATA` (src/ghsci/settings/metadata.py), which the
-// resolver fallback + test factory share.
-export const OSM_METADATA: OsmMetadata = {
-	title: 'OpenStreetMap',
-	attribution: '© OpenStreetMap contributors',
-	license: 'ODbL',
-	citations: ['OpenStreetMap']
-};
-
-export interface OsmSource {
-	loader: string;
-	preset?: string | null;
-	params: {
-		// Upload mode: the server path of the uploaded .pbf.
-		source_path?: string;
-		// Download mode: which extract provider to auto-fetch from.
-		osm_extract_source?: OsmExtractSource;
-	};
-	metadata: OsmMetadata;
-}
-
-// One GTFS feed's provenance. Mirrors the `DatasetMetadata` subset apply accepts
-// for a preset-less (custom) source — `SourceSelection` requires title +
-// attribution + license + at least one citation. Unlike OSM there's no universal
-// constant: transit provenance is per-operator, supplied per feed by the user.
-export interface GtfsMetadata {
-	title: string;
-	attribution: string;
-	license: string;
-	citations: string[];
-	// The original uploaded filename — persisted so the upload field re-shows
-	// which file backs the feed after a reload (GtfsLoaderParams is extra="forbid",
-	// so this rides on the source metadata).
-	short_name?: string;
-}
-
-// One GTFS feed source selection. `representative_date` (YYYYMMDD) is per-entry
-// in the backend but logically project-wide — the editor writes the same value
-// into every feed so the resolver's "all feeds agree" check passes. `fetch` is
-// the reserved seam for the future Mobility Database service-fetch mode.
-export interface GtfsSource {
-	loader: string;
-	preset?: string | null;
-	params: {
-		source_path?: string;
-		representative_date?: string;
-		time_window?: string;
-		route_types?: number[] | null;
-		agency_ids?: string[] | null;
-		interpolate_stop_times?: boolean;
-		// Service-fetch (Mode B): a feed selected from an aggregator; downloaded at
-		// apply. `provider` is a string here to avoid a store↔api import cycle
-		// (the typed `GtfsProvider` lives in `$lib/api/gtfs`).
-		fetch?: { provider: string; feed_id: string; download_url?: string };
-	};
-	metadata: GtfsMetadata;
-}
-
-const ID_KEY = 'ghsci_current_project_id';
-const CACHE_KEY = 'ghsci_current_project';
-/** Exported for the store's tests — the timing assertions must advance fake
- *  timers by exactly this window, not a hardcoded copy that silently drifts. */
-export const SAVE_DEBOUNCE_MS = 1000;
 // Autosave retry: a transient failure (network blip / backend restart / 5xx)
 // retries with capped exponential backoff so the red "Sync error" clears itself
 // once the backend is reachable again. A 4xx (the draft itself is rejected) is
 // NOT retried — the next edit re-attempts it.
 const RETRY_BASE_MS = 2000;
 const RETRY_MAX_MS = 30000;
-
-/** Legacy URL-safe codename from a display name (kept for old string callers). */
-function slugify(name: string): string {
-	return (
-		name
-			.toLowerCase()
-			.replace(/[^a-z0-9]+/g, '-')
-			.replace(/^-+|-+$/g, '') || 'project'
-	);
-}
-
-export type ProjectCreateInput = {
-	name: string;
-	countryCode: string;
-	targetYear: number | string;
-	description?: string;
-};
-
-function codenameToken(value: string): string {
-	const token = value
-		.normalize('NFKD')
-		.replace(/[\u0300-\u036f]/g, '')
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, '_')
-		.replace(/_+/g, '_')
-		.replace(/^_+|_+$/g, '');
-	return token || 'project';
-}
-
-export function projectCodenameFrom(input: ProjectCreateInput): string {
-	const country = input.countryCode
-		.trim()
-		.toLowerCase()
-		.replace(/[^a-z]/g, '');
-	const year = Number(input.targetYear);
-	return `${country || 'xx'}_${codenameToken(input.name)}_${Number.isFinite(year) ? Math.trunc(year) : 'year'}_prj`;
-}
-
-function normalizeCreateInput(input: ProjectCreateInput): ProjectCreateInput {
-	const name = input.name.trim();
-	const countryCode = input.countryCode.trim().toUpperCase();
-	const targetYear = Number(input.targetYear);
-	if (!name) throw new Error('Project name is required.');
-	if (!/^[A-Z]{2}$/.test(countryCode)) throw new Error('Country code must be two letters.');
-	if (!Number.isInteger(targetYear) || targetYear < 1900 || targetYear > 2100) {
-		throw new Error('Target year must be a whole year between 1900 and 2100.');
-	}
-	return {
-		name,
-		countryCode,
-		targetYear,
-		description: input.description?.trim() ?? ''
-	};
-}
-
-/** Codename of the bundled Las Palmas example project (find-or-create key). */
-export const LAS_PALMAS_CODENAME = 'las-palmas-example';
-
-/** Universal source defaults shared by every seed config: a bundled population
- *  auto-fetch preset + a download-mode OSM source. OSM is mandatory (44 of 45 indicators
- *  need it); `aoi_bbox` is NOT set here — OsmLoader derives it from the region
- *  at apply. */
-function defaultDraftSources(): ProjectDraftConfig['sources'] {
-	return {
-		population: {
-			loader: 'raster_grid_loader',
-			preset: 'ghsl_ghs_pop_r2023a',
-			params: { fetch: { provider: 'ghsl' } }
-		},
-		osm: {
-			loader: 'osm_loader',
-			preset: null,
-			params: { osm_extract_source: 'Geofabrik' },
-			metadata: OSM_METADATA
-		}
-	};
-}
-
-/** Default street-network settings (walking; standard simplified routable graph). */
-export function defaultStreetNetwork(): StreetNetwork {
-	return {
-		profile: 'walking',
-		origin_model: 'street_sample_points',
-		simplify: true,
-		retain_all: false,
-		connection_threshold: null,
-		reader: 'overpass'
-	};
-}
-
-/** Backend-matching defaults for the accessibility-pipeline sections, so a new
- *  project's draft serialises them explicitly (= prior dict-default behaviour). */
-function defaultAccessPipeline(): Pick<ProjectDraftConfig, 'sample_points' | 'indicators' | 'poi'> {
-	return {
-		sample_points: { interval_m: 30.0, clip_to_grid_cells: false },
-		// Empty per-indicator config = every indicator on its published defaults.
-		indicators: { overrides: {}, disabled: [] },
-		poi: { who_destinations_path: null, layer2_overlay_path: null, id_presets_dir: null }
-	};
-}
-
-/** A NEW project: neutral identity (overwritten by create()'s name), region
- *  left blank (the user defines the study area), but the universal source
- *  defaults pre-filled so only the project-specific parts need attention. */
-function defaultProjectDraft(): ProjectDraftConfig {
-	return {
-		name: 'Untitled project',
-		codename: 'untitled-project',
-		description: '',
-		target_year: 2026,
-		country: null,
-		metric_crs: null,
-		region: { kind: 'place' },
-		sources: defaultDraftSources(),
-		street_network: defaultStreetNetwork(),
-		...defaultAccessPipeline()
-	};
-}
-
-/** Fetch the canonical Las Palmas example config from the backend — the SINGLE
- *  source of truth (`GET /api/v1/config/example`). The backend builds it from
- *  the typed `ProjectConfig`, so it is always current-schema and the frontend no
- *  longer hand-maintains a duplicate (which is how a removed section like
- *  `open_space` used to linger in persisted example drafts). Merged over the
- *  blank-project defaults defensively. Returns `null` on a transient failure so
- *  the caller can surface a message instead of seeding a half-built example. */
-async function fetchExampleDraft(): Promise<ProjectDraftConfig | null> {
-	const { data, error } = await api.GET('/api/v1/config/example');
-	if (error || !data) return null;
-	return { ...defaultProjectDraft(), ...(data as Partial<ProjectDraftConfig>) };
-}
 
 // Editor → draft write contract. The settings editors deliberately use one of
 // TWO patterns (not three ad-hoc ones), each fit for purpose:
@@ -400,11 +113,11 @@ export class ProjectStore {
 
 		// Resume the last-open project if there is one. No pointer = no
 		// current project → the root route shows the ProjectSelector.
-		const pointer = localStorage.getItem(ID_KEY);
+		const pointer = readPointer();
 		if (pointer) {
 			this.id = pointer;
 			// Instant paint from the offline cache, then let the backend draft win.
-			const cached = localStorage.getItem(CACHE_KEY);
+			const cached = readCachedConfig();
 			if (cached) {
 				try {
 					this.config = { ...defaultProjectDraft(), ...JSON.parse(cached) };
@@ -417,27 +130,6 @@ export class ProjectStore {
 		}
 
 		this.setupAutosave();
-	}
-
-	/** Best-effort write of the latest local state to the offline cache. */
-	private writeCache(json: string): void {
-		try {
-			localStorage.setItem(CACHE_KEY, json);
-		} catch (e) {
-			console.warn('LocalStorage quota exceeded; saving to backend only.', e);
-		}
-	}
-
-	/** Best-effort write of the resume pointer. MUST NOT throw: the backend draft
-	 *  is the source of truth, so a full/blocked localStorage can't be allowed to
-	 *  abort create/adopt before the backend save runs (which would leave a dead
-	 *  pointer to a project that was never persisted → 404s on open). */
-	private writePointer(id: string): void {
-		try {
-			localStorage.setItem(ID_KEY, id);
-		} catch (e) {
-			console.warn('LocalStorage quota exceeded; resume pointer not saved.', e);
-		}
 	}
 
 	/** Cancel any queued/in-flight save (on project switch / forget) so a stale
@@ -457,12 +149,7 @@ export class ProjectStore {
 		this.config = defaultProjectDraft();
 		this.lastSavedJson = JSON.stringify(this.config);
 		this.syncStatus = 'synced';
-		try {
-			localStorage.removeItem(ID_KEY);
-			localStorage.removeItem(CACHE_KEY);
-		} catch {
-			/* best-effort */
-		}
+		clearPersistence();
 	}
 
 	/** Open an existing project (from the selector) and resume it on reload.
@@ -487,7 +174,7 @@ export class ProjectStore {
 			this.hydrating = true; // applyDraft sets config+lastSavedJson atomically → no spurious save
 			try {
 				this.applyDraft(data as Partial<ProjectDraftConfig>);
-				this.writePointer(id);
+				writePointer(id);
 				this.syncStatus = 'synced';
 			} finally {
 				this.hydrating = false;
@@ -601,7 +288,7 @@ export class ProjectStore {
 
 				// Offline cache reflects the latest LOCAL state immediately (the
 				// backend save is what `lastSavedJson` tracks, only on success).
-				this.writeCache(currentJson);
+				writeCachedConfig(currentJson);
 				// Queue a debounced backend save of the latest document.
 				this.pending = { id: this.id, json: currentJson };
 				this.syncStatus = 'saving';
@@ -641,33 +328,6 @@ export class ProjectStore {
 		}
 	}
 
-	/** The project's latest applied config, read from its newest snapshot, or
-	 *  `null` when it has no snapshots. Lets the store hydrate a project that was
-	 *  created via apply/API (a snapshot but no draft) with its REAL config
-	 *  instead of blank defaults. */
-	private async seedFromLatestSnapshot(id: string): Promise<ProjectDraftConfig | null> {
-		const list = await api.GET('/api/v1/projects/{project_id}/snapshots', {
-			params: { path: { project_id: id } }
-		});
-		const items = list.data?.items ?? [];
-		if (items.length === 0) return null; // newest-first; [0] is the latest
-		const detail = await api.GET('/api/v1/projects/{project_id}/snapshots/{snapshot_id}', {
-			params: { path: { project_id: id, snapshot_id: items[0].id } }
-		});
-		// The snapshot-detail body is an untyped dict in the schema; `config_json`
-		// is the serialized ProjectConfig (a JSON string, or already-parsed object).
-		const raw = (detail.data as { config_json?: string | Record<string, unknown> } | undefined)
-			?.config_json;
-		if (!raw) return null;
-		try {
-			const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-			return { ...defaultProjectDraft(), ...(parsed as Partial<ProjectDraftConfig>) };
-		} catch (e) {
-			console.error('Failed to parse snapshot config_json:', e);
-			return null;
-		}
-	}
-
 	/** Merge a fetched draft over defaults and make it the current document +
 	 *  offline cache. The shared success-path of open()/hydrate(); does NOT touch
 	 *  the resume pointer or syncStatus — those differ between the two callers. */
@@ -675,7 +335,7 @@ export class ProjectStore {
 		const merged = { ...defaultProjectDraft(), ...data };
 		this.config = merged;
 		this.lastSavedJson = JSON.stringify(this.config);
-		this.writeCache(this.lastSavedJson);
+		writeCachedConfig(this.lastSavedJson);
 	}
 
 	/** No draft → adopt the project's latest SNAPSHOT (its real last-applied
@@ -687,7 +347,7 @@ export class ProjectStore {
 		id: string,
 		fallback: ProjectDraftConfig | null
 	): Promise<boolean> {
-		const config = (await this.seedFromLatestSnapshot(id)) ?? fallback;
+		const config = (await seedFromLatestSnapshot(id)) ?? fallback;
 		if (config === null) return false;
 		await this.adoptAndSave(config);
 		return true;
@@ -699,8 +359,8 @@ export class ProjectStore {
 	private async adoptAndSave(config: ProjectDraftConfig): Promise<void> {
 		this.config = config;
 		this.lastSavedJson = JSON.stringify(config);
-		this.writePointer(this.id);
-		this.writeCache(this.lastSavedJson);
+		writePointer(this.id);
+		writeCachedConfig(this.lastSavedJson);
 		await this.saveNow();
 	}
 
@@ -710,8 +370,8 @@ export class ProjectStore {
 		this.config = config;
 		this.lastSavedJson = JSON.stringify(config);
 		this.syncStatus = 'synced';
-		this.writePointer(id);
-		this.writeCache(this.lastSavedJson);
+		writePointer(id);
+		writeCachedConfig(this.lastSavedJson);
 	}
 
 	private async saveInitialDraft(
