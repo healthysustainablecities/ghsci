@@ -12,10 +12,12 @@ is decomposed across:
                                metrics; the per-sample-point Dijkstra core that
                                used to live in the AccessibilityLoader)
 - ``access_scores``          — Family 1 (8 sample-point access scores)
-- ``density``                — Family 2-gc (2 grid-cell roll-ups)
 - ``composites``             — Family 3 (pt_any_score, daily_living, walkability_index)
-- ``grid_aggregations``      — Family 4 (grid-cell aggregations) [slice 10.4d]
-- ``city_aggregations``      — Family 5 (city-grain population-weighted) [slice 10.4d]
+- ``_rollups``               — every grid_cell + region rollup (a coarser-grain
+                               indicator = the finer grain aggregated up). One
+                               generated table; supersedes the former Family 2-gc
+                               (``density``), Family 4 (``grid_aggregations``) and
+                               Family 5 (``city_aggregations``) modules.
 - ``covariates``             — region-grain reporting covariates (pop / intersection
                                density + counts)
 - ``population_per_sqkm``    — first canonical reference indicator (M5)
@@ -30,17 +32,14 @@ reporting methodology** (see the param models in ``_params.py`` /
 """
 
 # Import order matters only for clarity — all kernels register
-# independently via @indicator. Family 1 must import before
-# composites that reference it for slug consistency, but the
-# registration itself is order-independent.
+# independently via @indicator, and registration does not require a
+# dependency's slug to pre-exist (the planner resolves edges later).
 from ghsci.indicators.builtins import (  # noqa: F401  (side-effect imports)
+    _rollups,
     access_scores,
     accessibility,
-    city_aggregations,
     composites,
     covariates,
-    density,
-    grid_aggregations,
 )
 from ghsci.indicators.builtins.population_per_sqkm import compute_population_per_sqkm
 

@@ -1,11 +1,11 @@
 """Shared kernel helpers for the v1 builtin indicators.
 
-Per ``docs/architecture/M10_INDICATOR_DESIGN.md`` §5: the 25 catalog
-indicators decompose into seven recurring pure-functional patterns.
+Per ``docs/architecture/M10_INDICATOR_DESIGN.md`` §5: the catalog
+indicators decompose into recurring pure-functional patterns.
 Each pattern is implemented here once; per-indicator decorator
-declarations in ``access_scores.py`` / ``density.py`` /
-``composites.py`` / ``grid_aggregations.py`` / ``city_aggregations.py``
-wire their inputs to the corresponding helper.
+declarations in ``access_scores.py`` / ``composites.py`` and the
+generated rollups in ``_rollups.py`` wire their inputs to the
+corresponding helper.
 
 These helpers are pure: no I/O, no repository access, deterministic
 output for given inputs. Tested in isolation against hand-computed
