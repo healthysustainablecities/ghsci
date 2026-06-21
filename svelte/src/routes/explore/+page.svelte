@@ -10,6 +10,7 @@
 	import { Check, CircleDashed, RotateCw, X } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { triggerProjectApply } from '$lib/api/assets';
+	import { queryKeys } from '$lib/api/queryKeys';
 	import { problemMessage } from '$lib/api/submit';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { topbar } from '$lib/stores/topbar.svelte';
@@ -220,9 +221,9 @@
 		// but a non-null activeRunId from the manifest — it must invalidate too.
 		if (progressTerminal && notified !== activeRunId) {
 			notified = activeRunId;
-			qc.invalidateQueries({ queryKey: ['layers', projectStore.id] });
+			qc.invalidateQueries({ queryKey: queryKeys.layers(projectStore.id) });
 			// Region geometry (and its derived AOI bounds) may have changed.
-			qc.invalidateQueries({ queryKey: ['layer-geojson', projectStore.id] });
+			qc.invalidateQueries({ queryKey: queryKeys.layerGeojsonForProject(projectStore.id) });
 		}
 	});
 
@@ -233,7 +234,7 @@
 	$effect(() => {
 		const running = computeRunning;
 		if (prevComputeRunning && !running) {
-			qc.invalidateQueries({ queryKey: ['layer-geojson', projectStore.id] });
+			qc.invalidateQueries({ queryKey: queryKeys.layerGeojsonForProject(projectStore.id) });
 		}
 		prevComputeRunning = running;
 	});

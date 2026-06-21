@@ -22,31 +22,16 @@ compute contract):
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from typing import Any
 
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
-from ghsci.indicators.idl import (
-    IndicatorContext,
-    IndicatorResultInput,
-    IndicatorResultRow,
-)
+from ghsci.indicators.builtins._kernels import aggregated_mean_passthrough
+from ghsci.indicators.idl import IndicatorResultInput
 
 # ---- Family 2-gc — grid-cell aggregations of Family 2 (Pattern E) --
-
-
-def _grid_aggregation_kernel(
-    ctx: IndicatorContext,
-    inputs: dict[str, Any],
-    params: Any,
-) -> Iterable[IndicatorResultRow]:
-    """Same shape as Family 4 ``local_walkability``: per-grid-cell
-    mean of the sample-point upstream's values. Routed through the
-    SQL-pushdown path declared by ``aggregation='mean'`` on the input;
-    the worker delivers ``inputs['sp_density']`` as
-    ``dict[grid_cell_id, mean_value]``."""
-    for parent_id, mean_value in inputs["sp_density"].items():
-        yield IndicatorResultRow(feature_id=parent_id, value=float(mean_value))
+# Per-grid-cell mean of the sample-point upstream — the same SQL-pushdown
+# passthrough as Family 4, so both families share ``aggregated_mean_passthrough``
+# from ``_kernels`` (one kernel, can't drift).
 
 
 # (slug, name, upstream sample-point indicator slug, unit)
@@ -95,7 +80,7 @@ def _build(row: tuple[str, str, str, str]) -> tuple[dict[str, Any], KernelBody]:
             ),
         },
     )
-    return kwargs, _grid_aggregation_kernel
+    return kwargs, aggregated_mean_passthrough
 
 
 _REGISTERED = register_from_table(_FAMILY_2_GC, _build, module=__name__)

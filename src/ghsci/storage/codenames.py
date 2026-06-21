@@ -2,9 +2,9 @@
 
 ``projects.codename`` is a UNIQUE identity column, but the permissive
 draft autosave must never fail on a collision (several blank projects
-share a default like ``untitled-project``). Both backends therefore
-uniquify with the same suffix rule; keeping the rule here is what makes
-the two adapters provably agree (the prior copies drifted silently).
+share a default like ``untitled-project``). The uniquification rule lives here
+as one backend-neutral source of truth each ``ProjectConfigRepository`` calls,
+rather than re-implemented per adapter (where copies once drifted silently).
 """
 
 from __future__ import annotations

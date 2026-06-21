@@ -1,21 +1,17 @@
 <script lang="ts">
+	import { median } from 'simple-statistics';
+	import { compact } from '$lib/utils';
+
 	// A headline scorecard for one metric: the mean as the hero number, with
 	// median / min / max / count beneath. Stats are computed here from the
-	// per-feature value array the caller passes in — plain JS, no dependency
-	// (Slice 1). Slice 2 adds an inline distribution sparkline; here it's numbers.
+	// per-feature value array the caller passes in — median via `simple-statistics`,
+	// the rest inline. Slice 2 adds an inline distribution sparkline; here it's numbers.
 	let {
 		label,
 		caption = '',
 		unit = '',
 		values
 	}: { label: string; caption?: string; unit?: string; values: number[] } = $props();
-
-	function median(xs: number[]): number {
-		if (xs.length === 0) return NaN;
-		const s = [...xs].sort((a, b) => a - b);
-		const mid = Math.floor(s.length / 2);
-		return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
-	}
 
 	// Finite values only — missing / NaN cells are excluded from the summary.
 	const stats = $derived.by(() => {
@@ -32,15 +28,6 @@
 		}
 		return { n, mean: sum / n, median: median(xs), min, max };
 	});
-
-	// Compact, locale-aware number — matches the legend's style (1.2k / 3.4M / 850).
-	function compact(n: number): string {
-		if (!Number.isFinite(n)) return '—';
-		const abs = Math.abs(n);
-		if (abs >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
-		if (abs >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
-		return Math.round(n).toLocaleString();
-	}
 </script>
 
 <div class="bg-card text-card-foreground rounded-xl border p-5 shadow-sm">

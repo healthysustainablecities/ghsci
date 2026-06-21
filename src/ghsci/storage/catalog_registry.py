@@ -28,7 +28,7 @@ def _to_row(preset: object) -> DatasetPresetRow:
     )
 
 
-class InMemoryDatasetPresetRepository:
+class RegistryDatasetPresetRepository:
     """``DatasetPresetRepository`` reading the in-process Layer-A preset registry."""
 
     def get(self, preset_id: str) -> DatasetPresetRow:
@@ -41,4 +41,4 @@ class InMemoryDatasetPresetRepository:
         return [_to_row(p) for p in preset_registry.list(loader=loader)]
 
 
-__all__ = ["InMemoryDatasetPresetRepository"]
+__all__ = ["RegistryDatasetPresetRepository"]

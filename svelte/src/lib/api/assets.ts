@@ -4,6 +4,7 @@
 import { browser } from '$app/environment';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
+import { queryKeys } from '$lib/api/queryKeys';
 import { unwrap } from '$lib/api/submit';
 import type { components } from '$lib/api/schema';
 
@@ -14,7 +15,7 @@ export type AssetList = components['schemas']['AssetListResponse'];
  *  project DB; invalidate `['project-assets', id]` after a build. */
 export function projectAssetsQuery(projectId: () => string) {
 	return createQuery(() => ({
-		queryKey: ['project-assets', projectId()],
+		queryKey: queryKeys.projectAssets(projectId()),
 		enabled: browser && !!projectId(),
 		staleTime: 30_000,
 		retry: false,

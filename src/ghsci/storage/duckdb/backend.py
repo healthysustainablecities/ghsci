@@ -21,7 +21,7 @@ from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import duckdb
 
@@ -37,6 +37,35 @@ from ghsci.storage.duckdb.task import DuckdbTaskRepository
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import ProjectInUseError
+
+if TYPE_CHECKING:
+    # Port Protocols typed onto the composed-backend attributes below so
+    # ``mypy --strict`` verifies (a) each adapter structurally conforms to its
+    # port and (b) every ``self.<port>.method(...)`` call site. Imported under
+    # TYPE_CHECKING because the concrete adapters are imported lazily inside
+    # ``__init__`` to break an import cycle; the Protocols carry no such cycle
+    # (no ``interfaces/`` module imports ``storage.duckdb``).
+    from ghsci.storage.interfaces import (
+        DatasetPresetRepository,
+        FeatureRelationshipRepository,
+        FeatureRepository,
+        FeatureTypeRepository,
+        FileAssetRepository,
+        IndicatorCatalogRepository,
+        IndicatorResultRepository,
+        IngestionQuarantineRepository,
+        IngestionRunRepository,
+        ObservationRepository,
+        ProjectConfigRepository,
+        ProjectLayersManifestRepository,
+        ReportCatalogRepository,
+        ReportRunRepository,
+        ScenarioRepository,
+        ServingRepository,
+        SourceCatalogRepository,
+    )
+    from ghsci.storage.interfaces.run import RunRepository
+    from ghsci.storage.interfaces.task import TaskRepository
 
 # Migrations ship as package data (per pyproject's
 # tool.setuptools.package-data). Resolve via importlib.resources so the
@@ -93,7 +122,7 @@ class DuckdbProjectBackend:
     ) -> None:
         self.project_id: ProjectId = project_id
         self._con: duckdb.DuckDBPyConnection = connection
-        from ghsci.storage.catalog_registry import InMemoryDatasetPresetRepository
+        from ghsci.storage.catalog_registry import RegistryDatasetPresetRepository
         from ghsci.storage.duckdb.feature import DuckdbFeatureRepository
         from ghsci.storage.duckdb.feature_relationship import (
             DuckdbFeatureRelationshipRepository,
@@ -122,25 +151,43 @@ class DuckdbProjectBackend:
         # dataset_preset reads from the in-process registry on both
         # backends in v1 (Layer A reference; the catalog.dataset_preset
         # DB table is reserved for the future PostgreSQL backend).
-        self.dataset_preset: Any = InMemoryDatasetPresetRepository()
-        self.source_catalog: Any = DuckdbSourceCatalogRepository(connection)
-        self.ingestion_run: Any = DuckdbIngestionRunRepository(connection)
-        self.ingestion_quarantine: Any = DuckdbIngestionQuarantineRepository(connection)
-        self.file_asset: Any = DuckdbFileAssetRepository(connection)
-        self.feature_type: Any = DuckdbFeatureTypeRepository(connection)
-        self.scenario: Any = DuckdbScenarioRepository(connection)
+        self.dataset_preset: DatasetPresetRepository = RegistryDatasetPresetRepository()
+        self.source_catalog: SourceCatalogRepository = DuckdbSourceCatalogRepository(
+            connection
+        )
+        self.ingestion_run: IngestionRunRepository = DuckdbIngestionRunRepository(
+            connection
+        )
+        self.ingestion_quarantine: IngestionQuarantineRepository = (
+            DuckdbIngestionQuarantineRepository(connection)
+        )
+        self.file_asset: FileAssetRepository = DuckdbFileAssetRepository(connection)
+        self.feature_type: FeatureTypeRepository = DuckdbFeatureTypeRepository(
+            connection
+        )
+        self.scenario: ScenarioRepository = DuckdbScenarioRepository(connection)
         # Feature + Observation + FeatureRelationship overlay reads
         # need ScenarioRepository.
-        self.feature: Any = DuckdbFeatureRepository(connection, self.scenario)
-        self.feature_relationship: Any = DuckdbFeatureRelationshipRepository(
+        self.feature: FeatureRepository = DuckdbFeatureRepository(
             connection, self.scenario
         )
-        self.observation: Any = DuckdbObservationRepository(connection, self.scenario)
-        self.indicator_catalog: Any = DuckdbIndicatorCatalogRepository(connection)
-        self.indicator_result: Any = DuckdbIndicatorResultRepository(connection)
-        self.report_catalog: Any = DuckdbReportCatalogRepository(connection)
-        self.report_run: Any = DuckdbReportRunRepository(connection)
-        self.serving: Any = DuckdbServingRepository(
+        self.feature_relationship: FeatureRelationshipRepository = (
+            DuckdbFeatureRelationshipRepository(connection, self.scenario)
+        )
+        self.observation: ObservationRepository = DuckdbObservationRepository(
+            connection, self.scenario
+        )
+        self.indicator_catalog: IndicatorCatalogRepository = (
+            DuckdbIndicatorCatalogRepository(connection)
+        )
+        self.indicator_result: IndicatorResultRepository = (
+            DuckdbIndicatorResultRepository(connection)
+        )
+        self.report_catalog: ReportCatalogRepository = DuckdbReportCatalogRepository(
+            connection
+        )
+        self.report_run: ReportRunRepository = DuckdbReportRunRepository(connection)
+        self.serving: ServingRepository = DuckdbServingRepository(
             connection, feature_repo=self.feature
         )
 
@@ -236,11 +283,13 @@ class DuckdbBackend:
             "duckdb.DuckDBPyConnection", ThreadSafeConnection(_global_raw)
         )
 
-        self.project_config: Any = DuckdbProjectConfigRepository(self._global_con)
-        self.run: Any = DuckdbRunRepository(self._global_con)
-        self.task: Any = DuckdbTaskRepository(self._global_con)
-        self.project_layers_manifest: Any = DuckdbProjectLayersManifestRepository(
+        self.project_config: ProjectConfigRepository = DuckdbProjectConfigRepository(
             self._global_con
+        )
+        self.run: RunRepository = DuckdbRunRepository(self._global_con)
+        self.task: TaskRepository = DuckdbTaskRepository(self._global_con)
+        self.project_layers_manifest: ProjectLayersManifestRepository = (
+            DuckdbProjectLayersManifestRepository(self._global_con)
         )
 
         self._project_backends: dict[ProjectId, DuckdbProjectBackend] = {}
@@ -386,8 +435,8 @@ class DuckdbBackend:
             )
             # Read the row back INSIDE the transaction: if this raises, the
             # whole open rolls back, preserving the contract that a raise
-            # means nothing was inserted (the memory backend returns the row
-            # from open_run directly and has the same all-or-nothing shape).
+            # means nothing was inserted — the all-or-nothing contract any
+            # future second backend must also honor.
             run_row = self.run.get(RunId(run_id))
         return run_row, snapshot, True
 

@@ -85,7 +85,7 @@ class DuckdbFeatureRepository:
     ) -> None:
         self._con = connection
         self._scenarios: ScenarioRepository | None = scenarios
-        # MVT tiling is a serving concern with no memory twin — composed and
+        # MVT tiling is a serving concern with no backend-neutral form — composed and
         # delegated to so this repository stays the canonical feature read/write
         # path. See ``tile.py``.
         self._tiles = DuckdbTileReader(connection)
@@ -635,7 +635,7 @@ class DuckdbFeatureRepository:
         """One MVT for a ``(z, x, y)`` slippy tile, or ``None`` for an empty tile.
 
         Delegated to the composed ``DuckdbTileReader``: the ``ST_AsMVT`` tiling
-        SQL is a serving concern with no memory twin (see ``tile.py`` and the
+        SQL is a serving concern with no backend-neutral form (see ``tile.py`` and the
         ``FeatureRepository`` protocol docstring). The repository keeps the
         ``read_layer_tile`` contract so the route + tests are unchanged."""
         return self._tiles.read_layer_tile(

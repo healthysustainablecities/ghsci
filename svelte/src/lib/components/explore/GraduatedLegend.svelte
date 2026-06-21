@@ -5,16 +5,9 @@
 	// It renders the SAME `ChoroplethScale` the map paints, so the legend always
 	// matches the drawn colours.
 	import type { ChoroplethScale } from '$lib/choropleth';
+	import { compact } from '$lib/utils';
 
 	let { scale, label = '' }: { scale: ChoroplethScale; label?: string } = $props();
-
-	// Compact number for the legend bounds (1.2k / 3.4M / 850).
-	function compact(n: number): string {
-		const abs = Math.abs(n);
-		if (abs >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
-		if (abs >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
-		return Math.round(n).toLocaleString();
-	}
 </script>
 
 <div class="space-y-1">

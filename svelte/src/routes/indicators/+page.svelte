@@ -7,7 +7,8 @@
 	// one row per catalog indicator (see $lib/components/indicators/logical.ts).
 	// The catalog is a single unified set — one slug per metric.
 	import { goto } from '$app/navigation';
-	import { analysisStateQuery, reconcileAnalysis } from '$lib/api/analysis';
+	import { toast } from 'svelte-sonner';
+	import { analysisStateQuery, analysisNeedsUpdate, reconcileAnalysis } from '$lib/api/analysis';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import { RUN_TERMINAL, runFailuresQuery, runProgressQuery } from '$lib/api/layers';
 	import { liveFromSteps, runProgressCount } from '$lib/api/runProgress';
@@ -95,7 +96,7 @@
 	// The in-place pill shows through both phases; activeRun.label adapts the text
 	// ("Building map data" during the ingest, "Computing indicators" during compute).
 	const indicatorComputing = $derived(
-		posting || (activeRun.running && !!activeRun.kind && FOLLOWED.has(activeRun.kind))
+		activeRun.running && !!activeRun.kind && FOLLOWED.has(activeRun.kind)
 	);
 	// The catalog count reflects indicator computation specifically (0/N during an
 	// ingest, which produces no indicator results yet).
@@ -118,11 +119,17 @@
 	// next run (ingest if map layers are stale, else compute) and tells us which kind.
 	async function reconcile() {
 		runError = null;
-		// Flip to the running state SYNCHRONOUSLY, before awaiting the POST — so the
-		// page + badge react on click. Guess the kind from the freshness oracle for an
-		// accurate optimistic label; the server's reply is authoritative (track() below).
-		const optimisticKind = analysis?.map_layers.status === 'current' ? 'indicator_only' : 'apply';
-		activeRun.begin(optimisticKind, projectStore.id);
+		// Go OPTIMISTIC (instant "Computing…" pill, synchronously before the POST) only
+		// when the freshness oracle predicts a run will actually launch. If the project is
+		// already current there is nothing to reconcile — flipping to the pill and snapping
+		// back the instant the server returns "nothing to launch" IS the flicker. So when
+		// nothing is predicted, confirm QUIETLY: `posting` disables the button for the fast
+		// no-op round-trip but no longer drives the pill (only `activeRun` does). The
+		// server's reply is authoritative either way (track()/clear() below).
+		if (analysisNeedsUpdate(analysis)) {
+			const optimisticKind = analysis?.map_layers.status === 'current' ? 'indicator_only' : 'apply';
+			activeRun.begin(optimisticKind, projectStore.id);
+		}
 		posting = true;
 		try {
 			const { data, error } = await reconcileAnalysis(projectStore.id, projectStore.config);
@@ -132,9 +139,14 @@
 				awaitingNext = false;
 				return;
 			}
-			const { run_id, run_kind } = data as {
+			const {
+				run_id,
+				run_kind,
+				status: analysisStatus
+			} = data as {
 				run_id: string | null;
 				run_kind: 'apply' | 'indicator_only' | null;
+				status: string;
 			};
 			if (run_id && run_kind) {
 				// Swap the optimistic state for the real run (badge + toast + survives nav).
@@ -142,8 +154,16 @@
 				// An ingest has a follow-up (indicators); a compute is the terminal step.
 				awaitingNext = run_kind === 'apply';
 			} else {
-				activeRun.clear(); // nothing to launch (already current / blocked)
+				// Nothing was launched — roll back the optimistic running state AND tell the
+				// user why. Without this, clicking Compute on an already-current (or
+				// config-incomplete) project read as a dead button: no run, no message.
+				activeRun.clear();
 				awaitingNext = false;
+				if (analysisStatus === 'incomplete') {
+					toast.warning('Finish the project setup before computing indicators.');
+				} else {
+					toast.success('Indicators are already up to date.');
+				}
 			}
 		} finally {
 			posting = false;

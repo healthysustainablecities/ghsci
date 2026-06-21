@@ -59,8 +59,9 @@ class ProjectBackend(Protocol):
     the curated-write entrypoint (the Unit-of-Work boundary for one loader step).
 
     ``apply_curated_write_batch`` is the transactional write seam — features,
-    observations, and relationships from one step land atomically (DuckDB wraps
-    it in ``atomic()``; the memory backend applies sequentially).
+    observations, and relationships from one step land atomically (the duckdb
+    adapter wraps it in ``atomic()``; any backend applies the batch
+    all-or-nothing).
     """
 
     project_id: ProjectId
@@ -123,7 +124,7 @@ class GlobalBackend(Protocol):
     ``open_apply_atomic`` is the ownership gate (find-in-flight else
     create-snapshot-and-run) folded into one transaction; ``close_project_backend``
     releases a cached per-project handle so the apply subprocess can open the
-    project DB exclusively (a no-op on the in-memory backend).
+    project DB exclusively (DuckDB is single-writer-per-file).
     """
 
     project_config: ProjectConfigRepository
