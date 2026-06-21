@@ -8,7 +8,7 @@
 	// The catalog is a single unified set — one slug per metric.
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
-	import { analysisStateQuery, reconcileAnalysis } from '$lib/api/analysis';
+	import { analysisStateQuery, analysisNeedsUpdate, reconcileAnalysis } from '$lib/api/analysis';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import { RUN_TERMINAL, runFailuresQuery, runProgressQuery } from '$lib/api/layers';
 	import { liveFromSteps, runProgressCount } from '$lib/api/runProgress';
@@ -96,7 +96,7 @@
 	// The in-place pill shows through both phases; activeRun.label adapts the text
 	// ("Building map data" during the ingest, "Computing indicators" during compute).
 	const indicatorComputing = $derived(
-		posting || (activeRun.running && !!activeRun.kind && FOLLOWED.has(activeRun.kind))
+		activeRun.running && !!activeRun.kind && FOLLOWED.has(activeRun.kind)
 	);
 	// The catalog count reflects indicator computation specifically (0/N during an
 	// ingest, which produces no indicator results yet).
@@ -119,11 +119,17 @@
 	// next run (ingest if map layers are stale, else compute) and tells us which kind.
 	async function reconcile() {
 		runError = null;
-		// Flip to the running state SYNCHRONOUSLY, before awaiting the POST — so the
-		// page + badge react on click. Guess the kind from the freshness oracle for an
-		// accurate optimistic label; the server's reply is authoritative (track() below).
-		const optimisticKind = analysis?.map_layers.status === 'current' ? 'indicator_only' : 'apply';
-		activeRun.begin(optimisticKind, projectStore.id);
+		// Go OPTIMISTIC (instant "Computing…" pill, synchronously before the POST) only
+		// when the freshness oracle predicts a run will actually launch. If the project is
+		// already current there is nothing to reconcile — flipping to the pill and snapping
+		// back the instant the server returns "nothing to launch" IS the flicker. So when
+		// nothing is predicted, confirm QUIETLY: `posting` disables the button for the fast
+		// no-op round-trip but no longer drives the pill (only `activeRun` does). The
+		// server's reply is authoritative either way (track()/clear() below).
+		if (analysisNeedsUpdate(analysis)) {
+			const optimisticKind = analysis?.map_layers.status === 'current' ? 'indicator_only' : 'apply';
+			activeRun.begin(optimisticKind, projectStore.id);
+		}
 		posting = true;
 		try {
 			const { data, error } = await reconcileAnalysis(projectStore.id, projectStore.config);
