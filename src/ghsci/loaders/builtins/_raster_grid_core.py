@@ -20,9 +20,9 @@ import math
 from typing import TYPE_CHECKING, Any
 
 import shapely.geometry
-import shapely.wkb
 
 from ghsci.loaders.builtins._feature_ids import feature_id_for
+from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.types import LoaderContext
 from ghsci.roi._geometry import geodesic_area_km2
 from ghsci.storage.ids import FeatureId, FeatureTypeId
@@ -154,7 +154,7 @@ def emit_cell(
         type_slug="grid_cell",
         source_id=ctx.source_id,
         ingestion_run_id=ctx.ingestion_run_id,
-        geometry_wkb_hex=shapely.wkb.dumps(cell_geom_4326).hex().upper(),
+        geometry_wkb_hex=wkb_hex(cell_geom_4326),
         source_record_ref=record_ref,
         attributes_json={
             "row": row,

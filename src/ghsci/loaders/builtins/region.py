@@ -29,11 +29,11 @@ import logging
 from typing import Any
 from uuid import UUID
 
-import shapely.wkb
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from ghsci._hashing import canonical_digest
 from ghsci.geocoding import GeocodingService
+from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.types import (
     CuratedWriteBatch,
@@ -381,7 +381,7 @@ class RegionLoader:
                 type_slug="region",
                 source_id=ctx.source_id,
                 ingestion_run_id=ctx.ingestion_run_id,
-                geometry_wkb_hex=shapely.wkb.dumps(geom).hex().upper(),
+                geometry_wkb_hex=wkb_hex(geom),
                 source_record_ref=record_ref,
                 attributes_json=feat_attrs,
                 # Reuse the run's start time so feature.valid_from matches the
