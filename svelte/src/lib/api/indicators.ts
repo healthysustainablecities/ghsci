@@ -26,6 +26,21 @@ export function isRenderableResultItem(it: IndicatorListItem): boolean {
 	);
 }
 
+/** A computed numeric indicator the Results view can SHOW at some grain — the
+ *  map-renderable grains plus `region` (a city value shown as a KPI, not a
+ *  choropleth). Broader than {@link isRenderableResultItem} (map-only); used to
+ *  build the metric families' grain options so a family's region grain is offered
+ *  in the grain selector. */
+export function isViewableResultItem(it: IndicatorListItem): boolean {
+	return (
+		it.computed &&
+		it.value_type === 'numeric' &&
+		(it.result_grain === 'grid_cell' ||
+			it.result_grain === 'sample_point' ||
+			it.result_grain === 'region')
+	);
+}
+
 /** True when the project has at least one renderable result → the Results view has
  *  content (and its nav entry should be enabled). */
 export function hasViewableResults(items: readonly IndicatorListItem[]): boolean {

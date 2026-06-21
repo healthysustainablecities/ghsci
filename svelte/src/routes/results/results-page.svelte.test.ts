@@ -83,6 +83,16 @@ function wireGet(
 		values?: Record<string, number>;
 		valuesByRsid?: Record<string, Record<string, number>>;
 		valuesPromiseByRsid?: Record<string, Promise<Record<string, number>>>;
+		// Metric families backing /catalog/metrics. Defaults to one singleton family
+		// per indicator (each indicator is its own metric); pass explicitly to group
+		// several grains under one family (exercises the grain selector).
+		families?: {
+			key: string;
+			name: string;
+			category: string | null;
+			default_grain: string;
+			grains: { grain: string; slug: string }[];
+		}[];
 		// The shared staleness verdict. Results are reachable only when 'current';
 		// anything else makes the page redirect to /indicators. Defaults to 'current'.
 		resultsStatus?: string;
@@ -116,6 +126,19 @@ function wireGet(
 				data: { items: opts.indicators ?? [], ingested: true, network_mode: 'walking' },
 				error: undefined
 			});
+		}
+		// Metric families (the consumption projection the picker + grain selector read).
+		if (path.endsWith('/catalog/metrics')) {
+			const families =
+				opts.families ??
+				(opts.indicators ?? []).map((it) => ({
+					key: it.slug as string,
+					name: it.name as string,
+					category: (it.category ?? null) as string | null,
+					default_grain: it.result_grain as string,
+					grains: [{ grain: it.result_grain as string, slug: it.slug as string }]
+				}));
+			return Promise.resolve({ data: { items: families }, error: undefined });
 		}
 		if (path.includes('/values')) {
 			// openapi-fetch passes the path TEMPLATE; the real id is in params.path.
@@ -355,6 +378,108 @@ test('switching metrics keeps the previous map frame (dimmed) + shows loading, t
 	await expect
 		.element(screen.getByText('Preparing the map, summary and distribution.'))
 		.not.toBeInTheDocument();
+});
+
+test('a multi-grain metric collapses to one entry + a grain selector that switches grain', async () => {
+	// "Access to fresh food market" exists at sample_point AND grid_cell. The catalog
+	// projection groups them into one family, so the picker shows ONE entry and a grain
+	// selector switches between them — instead of two confusing per-grain rows.
+	const gridAccess: ListItem = {
+		...densityItem,
+		slug: 'pct_access_500m_fresh_food_market_score',
+		name: 'Population-share with sample-point access to fresh food market',
+		category: 'aggregation',
+		result_grain: 'grid_cell',
+		result_set_id: 'rs-grid'
+	};
+	const spAccess: ListItem = {
+		...densityItem,
+		slug: 'sp_access_fresh_food_market_score',
+		name: 'Sample-point access to fresh food market',
+		category: 'accessibility',
+		result_grain: 'sample_point',
+		result_set_id: 'rs-sp'
+	};
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [gridAccess, spAccess],
+		families: [
+			{
+				key: 'sp_access_fresh_food_market_score',
+				name: 'Access to fresh food market',
+				category: 'accessibility',
+				default_grain: 'grid_cell',
+				grains: [
+					{ grain: 'sample_point', slug: 'sp_access_fresh_food_market_score' },
+					{ grain: 'grid_cell', slug: 'pct_access_500m_fresh_food_market_score' }
+				]
+			}
+		],
+		valuesByRsid: { 'rs-grid': { c0: 10, c1: 20 }, 'rs-sp': { c0: 1, c1: 2, c2: 3 } }
+	});
+	const screen = render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+
+	// One picker entry (the clean family name); defaults to the choropleth grain.
+	await expect.element(map).toHaveAttribute('data-metric-label', 'Access to fresh food market');
+	await expect.element(map).toHaveAttribute('data-grain', 'grid_cell');
+	await expect.element(map).toHaveAttribute('data-value-count', '2');
+
+	// The grain selector switches the rendered grain (re-keys values + geometry),
+	// keeping the same metric.
+	await screen.getByRole('button', { name: 'Sample points' }).click();
+	await expect.element(map).toHaveAttribute('data-grain', 'sample_point');
+	await expect.element(map).toHaveAttribute('data-value-count', '3');
+	await expect.element(map).toHaveAttribute('data-metric-label', 'Access to fresh food market');
+});
+
+test('a metric with a region grain shows a city KPI when the City grain is picked', async () => {
+	// "Access to X" at grid_cell + region. The grain selector offers City; picking it
+	// shows the single city value as a KPI and drops the map's data layer (region is
+	// a whole-city number, not a choropleth).
+	const gridAccess: ListItem = {
+		...densityItem,
+		slug: 'pct_access_500m_x_score',
+		name: 'Population-share with sample-point access to X',
+		category: 'aggregation',
+		result_grain: 'grid_cell',
+		result_set_id: 'rs-grid'
+	};
+	const regionAccess: ListItem = {
+		...densityItem,
+		slug: 'pop_pct_access_500m_x_score',
+		name: 'Population-weighted regional access to X',
+		category: 'aggregation',
+		result_grain: 'region',
+		result_set_id: 'rs-region'
+	};
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [gridAccess, regionAccess],
+		families: [
+			{
+				key: 'access_x',
+				name: 'Access to X',
+				category: 'accessibility',
+				default_grain: 'grid_cell',
+				grains: [
+					{ grain: 'grid_cell', slug: 'pct_access_500m_x_score' },
+					{ grain: 'region', slug: 'pop_pct_access_500m_x_score' }
+				]
+			}
+		],
+		valuesByRsid: { 'rs-grid': { c0: 10, c1: 20 }, 'rs-region': { r0: 82 } }
+	});
+	const screen = render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+
+	// Defaults to the choropleth grain (a map with data).
+	await expect.element(map).toHaveAttribute('data-grain', 'grid_cell');
+	await expect.element(map).toHaveAttribute('data-value-count', '2');
+
+	// Switch to the City grain → a KPI with the single city value; the map drops its
+	// data layer (region is not a choropleth).
+	await screen.getByRole('button', { name: 'City' }).click();
+	await expect.element(screen.getByTestId('region-kpi')).toHaveTextContent('82');
+	await expect.element(map).toHaveAttribute('data-value-count', '0');
 });
 
 test('a recompute repoints the selected metric at the new result_set (no reload needed)', async () => {

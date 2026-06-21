@@ -14,6 +14,7 @@ import type { RegionInput } from '$lib/api/queries';
 export const queryKeys = {
 	projects: () => ['projects'] as const,
 	catalogEnums: () => ['catalog', 'enums'] as const,
+	catalogMetrics: () => ['catalog', 'metrics'] as const,
 	uploadProfiles: () => ['upload-profiles'] as const,
 	configSchema: () => ['config', 'schema'] as const,
 	regionPreview: (region: RegionInput | null) => ['region-preview', region] as const,

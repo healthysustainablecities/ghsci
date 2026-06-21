@@ -11,8 +11,10 @@
 	//
 	import { goto } from '$app/navigation';
 	import { analysisStateQuery, resultsViewable } from '$lib/api/analysis';
-	import { isRenderableResultItem, projectIndicatorsQuery } from '$lib/api/indicators';
+	import { isViewableResultItem, projectIndicatorsQuery } from '$lib/api/indicators';
 	import type { IndicatorListItem } from '$lib/api/indicators';
+	import { catalogMetricsQuery } from '$lib/api/metrics';
+	import type { MetricFamily } from '$lib/api/metrics';
 	import { layerGeojsonQuery, layersManifestQuery } from '$lib/api/layers';
 	import { resultValuesQuery } from '$lib/api/results';
 	import { HeldFrame } from '$lib/async/heldFrame.svelte';
@@ -46,7 +48,14 @@
 	const projectId = () => projectStore.id;
 	const manifest = layersManifestQuery(projectId);
 	const listing = projectIndicatorsQuery(projectId);
+	const metricsQuery = catalogMetricsQuery();
 	const analysisState = analysisStateQuery(projectId);
+
+	const GRAIN_LABELS: Record<string, string> = {
+		grid_cell: 'Grid',
+		sample_point: 'Sample points',
+		region: 'City'
+	};
 
 	const m = $derived(manifest.data);
 	const gridLayer = $derived(
@@ -89,15 +98,81 @@
 		}
 	});
 
-	// Renderable in the picker: computed, numeric, per-feature (map-able) indicators.
-	// Region-grain (city means) are scorecards, handled in a later slice.
-	const renderableItems = $derived((listing.data?.items ?? []).filter(isRenderableResultItem));
-	const firstVisibleMetric = $derived(groupByFamily(renderableItems)[0]?.rows[0] ?? null);
+	// Viewable: computed numeric indicators at any grain the explorer can show —
+	// grid_cell / sample_point (map choropleth/points) or region (a city KPI).
+	const viewableItems = $derived((listing.data?.items ?? []).filter(isViewableResultItem));
+	const itemBySlug = $derived(new Map(viewableItems.map((it) => [it.slug, it])));
+
+	// Collapse the catalog's per-grain slugs into ONE entry per metric — "access to
+	// open space" is one indicator viewed at sample_point / grid_cell / region —
+	// keeping only the grains that have a computed result. The family structure comes
+	// from the backend /catalog/metrics projection. A family is offered only if it
+	// has a MAP grain (grid_cell/sample_point); region then rides along as a KPI grain
+	// in the selector. (Region-ONLY metrics, e.g. covariates, stay out for now.)
+	type GrainOption = { grain: string; item: IndicatorListItem };
+	type RenderableFamily = {
+		key: string;
+		name: string;
+		category: string | null;
+		default_grain: string;
+		options: GrainOption[];
+	};
+	const renderableFamilies = $derived<RenderableFamily[]>(
+		(metricsQuery.data?.items ?? [])
+			.map((f: MetricFamily) => ({
+				key: f.key,
+				name: f.name,
+				category: f.category,
+				default_grain: f.default_grain,
+				options: f.grains
+					.map((g) => ({ grain: g.grain, item: itemBySlug.get(g.slug) }))
+					.filter((o): o is GrainOption => o.item !== undefined)
+			}))
+			.filter((f) => f.options.some((o) => o.grain === 'grid_cell' || o.grain === 'sample_point'))
+	);
+	const familyByKey = $derived(new Map(renderableFamilies.map((f) => [f.key, f])));
+
+	function defaultOption(f: RenderableFamily): GrainOption {
+		return f.options.find((o) => o.grain === f.default_grain) ?? f.options[0];
+	}
+
+	// One synthetic picker row per family: reuse MetricCombobox (it groups by
+	// category + shows name/unit) by passing the default grain's item with the
+	// family id as its slug and the family's clean name. onSelect carries the key.
+	const familyItems = $derived<IndicatorListItem[]>(
+		renderableFamilies.map((f) => ({ ...defaultOption(f).item, slug: f.key, name: f.name }))
+	);
+
+	// selection.selectedSlug is a REAL indicator slug; the active family is the one
+	// whose grains include it (drives the picker label + grain selector).
+	const currentFamily = $derived<RenderableFamily | null>(
+		renderableFamilies.find((f) => f.options.some((o) => o.item.slug === selection.selectedSlug)) ??
+			null
+	);
 	const selectedItem = $derived(
-		selection.selectedSlug
-			? (renderableItems.find((it) => it.slug === selection.selectedSlug) ?? null)
+		selection.selectedSlug ? (itemBySlug.get(selection.selectedSlug) ?? null) : null
+	);
+	// Auto-select the first metric in the picker's DISPLAY order (category rank, then
+	// name — the same groupByFamily ordering MetricCombobox shows), then resolve it to
+	// its default grain's item.
+	const firstFamilyKey = $derived(groupByFamily(familyItems)[0]?.rows[0]?.slug ?? null);
+	const firstMetricItem = $derived(
+		firstFamilyKey && familyByKey.has(firstFamilyKey)
+			? defaultOption(familyByKey.get(firstFamilyKey)!).item
 			: null
 	);
+
+	function selectFamily(key: string | null): void {
+		const fam = key ? familyByKey.get(key) : null;
+		if (fam) {
+			const opt = defaultOption(fam);
+			selection.selectMetric(opt.item.slug, opt.item.result_set_id ?? null);
+		}
+	}
+	function selectGrain(grain: string): void {
+		const opt = currentFamily?.options.find((o) => o.grain === grain);
+		if (opt) selection.selectMetric(opt.item.slug, opt.item.result_set_id ?? null);
+	}
 	// No raw-count default: auto-select the first computed indicator when nothing
 	// valid is selected (also re-selects if the chosen slug vanishes from the list).
 	// AND: when a recompute mints a new result_set id for the SAME selected slug,
@@ -113,7 +188,7 @@
 			}
 			return;
 		}
-		const first = firstVisibleMetric;
+		const first = firstMetricItem;
 		if (first && first.slug !== selection.selectedSlug) {
 			selection.selectMetric(first.slug, first.result_set_id ?? null);
 		}
@@ -122,6 +197,8 @@
 	const grain = $derived<'grid_cell' | 'sample_point'>(
 		selectedItem?.result_grain === 'sample_point' ? 'sample_point' : 'grid_cell'
 	);
+	// Region grain is a whole-city KPI, not a map layer — branch the render + panel.
+	const isRegion = $derived(selectedItem?.result_grain === 'region');
 
 	// Default the distribution chart per grain (violin reads dense per-point
 	// metrics better than bars); re-defaults on a grain change, the toggle overrides.
@@ -150,7 +227,7 @@
 	const geomGeojson = layerGeojsonQuery(
 		projectId,
 		() => grain,
-		() => ready
+		() => ready && !isRegion
 	);
 
 	// The map frames the UNBUFFERED analysis region. Derive its bounds from the
@@ -176,9 +253,34 @@
 		}
 		return out;
 	}
+
+	// Region (city KPI) path: the SAME values endpoint (keyed by result_set), shown
+	// as a single number instead of a map frame. One region feature → one value;
+	// multiple → their mean (a reasonable city summary). Its own loading flag, since
+	// the frame pipeline (and its `metricLoading`) doesn't run for region.
+	const regionReady = $derived(
+		isRegion &&
+			!!selectedItem &&
+			valuesQuery.data?.result_set_id === selection.selectedResultSetId &&
+			!valuesQuery.isFetching
+	);
+	const regionValueList = $derived(
+		regionReady ? Object.values(finiteValues(valuesQuery.data!.values)) : []
+	);
+	const regionValue = $derived(
+		regionValueList.length
+			? regionValueList.reduce((a, b) => a + b, 0) / regionValueList.length
+			: null
+	);
+	const regionLoadingState = $derived(isRegion && !regionReady);
+	function formatKpi(v: number | null): string {
+		return v === null ? '—' : v.toLocaleString(undefined, { maximumFractionDigits: 2 });
+	}
+
 	$effect(() => {
 		const rsid = selection.selectedResultSetId;
 		const ready =
+			!isRegion &&
 			!!selectedItem &&
 			valuesQuery.data?.result_set_id === rsid &&
 			!!geomGeojson.data &&
@@ -198,7 +300,12 @@
 	const switching = $derived(view.isStale);
 	const values = $derived(frame ? Object.values(frame.valueById) : []);
 	const paintedGrain = $derived<'grid_cell' | 'sample_point'>(frame?.grain ?? grain);
-	const paintedLabel = $derived(frame?.item.name ?? '');
+	const paintedLabel = $derived(
+		(frame
+			? (renderableFamilies.find((f) => f.options.some((o) => o.item.slug === frame.item.slug))
+					?.name ?? frame.item.name)
+			: '') || ''
+	);
 	const paintedUnit = $derived(frame?.item.unit ?? '');
 
 	// One scale shared by map + legend + chart: the shared client classifier over the
@@ -212,12 +319,14 @@
 		)
 	);
 
-	const metricLabel = $derived(selectedItem?.name ?? '');
+	const metricLabel = $derived(currentFamily?.name ?? selectedItem?.name ?? '');
 	const metricUnit = $derived(selectedItem?.unit ?? '');
 	const metricCaption = $derived(
-		selectedItem
-			? `per ${grain.replace('_', ' ')}${selectedItem.unit ? ` · ${selectedItem.unit}` : ''}`
-			: ''
+		!selectedItem
+			? ''
+			: isRegion
+				? `whole city${selectedItem.unit ? ` · ${selectedItem.unit}` : ''}`
+				: `per ${grain.replace('_', ' ')}${selectedItem.unit ? ` · ${selectedItem.unit}` : ''}`
 	);
 </script>
 
@@ -246,14 +355,14 @@
 		<div class="relative min-w-0 flex-1">
 			<ResultsMap
 				projectId={projectStore.id}
-				geojson={frame?.geojson}
-				valueById={frame?.valueById ?? {}}
+				geojson={isRegion ? undefined : frame?.geojson}
+				valueById={isRegion ? {} : (frame?.valueById ?? {})}
 				{scale}
 				grain={paintedGrain}
-				filterToValues={!!frame}
-				metricLabel={paintedLabel}
+				filterToValues={!isRegion && !!frame}
+				metricLabel={isRegion ? metricLabel : paintedLabel}
 				metricUnit={paintedUnit}
-				pending={switching}
+				pending={isRegion ? false : switching}
 				{regionBounds}
 				regionLoading={regionLayer.isPending}
 				{selection}
@@ -262,7 +371,7 @@
 						 never steals map drags. Shown only when a frame is painted; describes that
 						 committed frame (paintedLabel) and dims in sync with the map while a newer
 						 metric is loading. -->
-			{#if frame}
+			{#if frame && !isRegion}
 				<div
 					class="bg-background/85 pointer-events-none absolute bottom-4 left-4 z-10 w-56 rounded-lg border p-2.5 shadow-md backdrop-blur transition-opacity"
 					class:opacity-50={switching}
@@ -273,12 +382,32 @@
 		</div>
 
 		<aside class="bg-background w-[360px] shrink-0 space-y-4 overflow-y-auto border-l p-4">
-			<!-- Compact ⌘K metric selector (replaces the always-expanded list). -->
+			<!-- Compact ⌘K metric selector — one entry per metric (families collapse the
+				 per-grain slugs); the grain selector below switches grain within it. -->
 			<MetricCombobox
-				items={renderableItems}
-				selectedSlug={selection.selectedSlug}
-				onSelect={(slug, rsid) => selection.selectMetric(slug, rsid)}
+				items={familyItems}
+				selectedSlug={currentFamily?.key ?? null}
+				onSelect={(key) => selectFamily(key)}
 			/>
+
+			{#if currentFamily && currentFamily.options.length > 1}
+				<div class="flex gap-0.5 rounded-md border p-0.5" role="group" aria-label="Spatial grain">
+					{#each currentFamily.options as opt (opt.grain)}
+						<button
+							type="button"
+							aria-pressed={selectedItem?.result_grain === opt.grain}
+							class={`flex-1 rounded px-2 py-1 text-xs ${
+								selectedItem?.result_grain === opt.grain
+									? 'bg-accent text-accent-foreground'
+									: 'text-muted-foreground hover:text-foreground'
+							}`}
+							onclick={() => selectGrain(opt.grain)}
+						>
+							{GRAIN_LABELS[opt.grain] ?? opt.grain}
+						</button>
+					{/each}
+				</div>
+			{/if}
 
 			<div class="flex items-start justify-between gap-2">
 				<div>
@@ -287,117 +416,145 @@
 				</div>
 			</div>
 
-			{#if metricLoading}
-				<div
-					role="status"
-					aria-live="polite"
-					class="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
-				>
-					<div class="flex items-center gap-2">
-						<Spinner class="text-primary size-4" aria-hidden="true" />
-						<div>
-							<p class="text-sm font-medium">Loading</p>
-							<p class="text-muted-foreground text-xs">
-								Preparing the map, summary and distribution.
-							</p>
+			{#if isRegion}
+				<!-- Region grain: a single whole-city value as a KPI (no choropleth/chart). -->
+				{#if regionLoadingState}
+					<div
+						role="status"
+						aria-live="polite"
+						class="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
+					>
+						<div class="flex items-center gap-2">
+							<Spinner class="text-primary size-4" aria-hidden="true" />
+							<p class="text-sm font-medium">Loading the city value…</p>
 						</div>
+						<Skeleton class="mt-4 h-9 w-24" />
 					</div>
-					<div class="mt-4 space-y-2">
-						<Skeleton class="h-7 w-28" />
-						<div class="grid grid-cols-4 gap-2">
-							<Skeleton class="h-10" />
-							<Skeleton class="h-10" />
-							<Skeleton class="h-10" />
-							<Skeleton class="h-10" />
-						</div>
+				{:else}
+					<div
+						data-testid="region-kpi"
+						class="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
+					>
+						<p class="text-3xl font-semibold tabular-nums">{formatKpi(regionValue)}</p>
+						<p class="text-muted-foreground mt-1 text-xs">{metricCaption}</p>
 					</div>
-				</div>
-				<section class="space-y-1.5">
-					<div class="flex items-center justify-between">
-						<h3 class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
-							Distribution
-						</h3>
-					</div>
-					<div class="rounded-lg border p-3">
-						<div class="flex h-32 items-end gap-1">
-							<Skeleton class="h-16 flex-1 rounded-sm" />
-							<Skeleton class="h-24 flex-1 rounded-sm" />
-							<Skeleton class="h-20 flex-1 rounded-sm" />
-							<Skeleton class="h-12 flex-1 rounded-sm" />
-							<Skeleton class="h-8 flex-1 rounded-sm" />
-							<Skeleton class="h-5 flex-1 rounded-sm" />
-						</div>
-					</div>
-				</section>
+				{/if}
+				{#if selection.selectedResultSetId && !regionLoadingState}
+					<ExportMenu projectId={projectStore.id} resultSetId={selection.selectedResultSetId} />
+				{/if}
 			{:else}
-				<BenchmarkCard label={metricLabel} caption={metricCaption} unit={metricUnit} {values} />
-			{/if}
-
-			{#if selectedItem && selection.selectedResultSetId && !metricLoading}
-				<ExportMenu projectId={projectStore.id} resultSetId={selection.selectedResultSetId} />
-			{/if}
-
-			{#if !metricLoading}
-				<section class="space-y-1.5">
-					<div class="flex items-center justify-between gap-2">
-						<h3 class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
-							Distribution
-						</h3>
-						<div class="flex items-center gap-1">
-							<div class="flex gap-0.5 rounded-md border p-0.5">
-								{#each CHART_KINDS as opt (opt.k)}
-									<button
-										type="button"
-										aria-pressed={chartKind === opt.k}
-										class={`rounded px-1.5 py-0.5 text-[10px] ${
-											chartKind === opt.k
-												? 'bg-accent text-accent-foreground'
-												: 'text-muted-foreground hover:text-foreground'
-										}`}
-										onclick={() => selection.setChartKind(opt.k)}
-									>
-										{opt.label}
-									</button>
-								{/each}
+				{#if metricLoading}
+					<div
+						role="status"
+						aria-live="polite"
+						class="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
+					>
+						<div class="flex items-center gap-2">
+							<Spinner class="text-primary size-4" aria-hidden="true" />
+							<div>
+								<p class="text-sm font-medium">Loading</p>
+								<p class="text-muted-foreground text-xs">
+									Preparing the map, summary and distribution.
+								</p>
 							</div>
-							<div class="flex gap-0.5 rounded-md border p-0.5">
-								{#each AXIS_SCALES as opt (opt.k)}
-									<button
-										type="button"
-										aria-pressed={axisScale === opt.k}
-										class={`rounded px-1.5 py-0.5 text-[10px] ${
-											axisScale === opt.k
-												? 'bg-accent text-accent-foreground'
-												: 'text-muted-foreground hover:text-foreground'
-										}`}
-										onclick={() => selection.setAxisScale(opt.k)}
-									>
-										{opt.label}
-									</button>
-								{/each}
+						</div>
+						<div class="mt-4 space-y-2">
+							<Skeleton class="h-7 w-28" />
+							<div class="grid grid-cols-4 gap-2">
+								<Skeleton class="h-10" />
+								<Skeleton class="h-10" />
+								<Skeleton class="h-10" />
+								<Skeleton class="h-10" />
 							</div>
-							<input
-								type="number"
-								min="8"
-								max="80"
-								step="1"
-								value={binCount}
-								aria-label="Distribution classes"
-								class="border-input bg-input/30 h-6 w-12 rounded border px-1 text-right text-[10px] tabular-nums"
-								onchange={(e) =>
-									selection.setBinCount(Number((e.currentTarget as HTMLInputElement).value))}
-							/>
 						</div>
 					</div>
-					<DistributionChart
-						{values}
-						{scale}
-						{selection}
-						kind={chartKind}
-						bins={binCount}
-						{axisScale}
-					/>
-				</section>
+					<section class="space-y-1.5">
+						<div class="flex items-center justify-between">
+							<h3 class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
+								Distribution
+							</h3>
+						</div>
+						<div class="rounded-lg border p-3">
+							<div class="flex h-32 items-end gap-1">
+								<Skeleton class="h-16 flex-1 rounded-sm" />
+								<Skeleton class="h-24 flex-1 rounded-sm" />
+								<Skeleton class="h-20 flex-1 rounded-sm" />
+								<Skeleton class="h-12 flex-1 rounded-sm" />
+								<Skeleton class="h-8 flex-1 rounded-sm" />
+								<Skeleton class="h-5 flex-1 rounded-sm" />
+							</div>
+						</div>
+					</section>
+				{:else}
+					<BenchmarkCard label={metricLabel} caption={metricCaption} unit={metricUnit} {values} />
+				{/if}
+
+				{#if selectedItem && selection.selectedResultSetId && !metricLoading}
+					<ExportMenu projectId={projectStore.id} resultSetId={selection.selectedResultSetId} />
+				{/if}
+
+				{#if !metricLoading}
+					<section class="space-y-1.5">
+						<div class="flex items-center justify-between gap-2">
+							<h3 class="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
+								Distribution
+							</h3>
+							<div class="flex items-center gap-1">
+								<div class="flex gap-0.5 rounded-md border p-0.5">
+									{#each CHART_KINDS as opt (opt.k)}
+										<button
+											type="button"
+											aria-pressed={chartKind === opt.k}
+											class={`rounded px-1.5 py-0.5 text-[10px] ${
+												chartKind === opt.k
+													? 'bg-accent text-accent-foreground'
+													: 'text-muted-foreground hover:text-foreground'
+											}`}
+											onclick={() => selection.setChartKind(opt.k)}
+										>
+											{opt.label}
+										</button>
+									{/each}
+								</div>
+								<div class="flex gap-0.5 rounded-md border p-0.5">
+									{#each AXIS_SCALES as opt (opt.k)}
+										<button
+											type="button"
+											aria-pressed={axisScale === opt.k}
+											class={`rounded px-1.5 py-0.5 text-[10px] ${
+												axisScale === opt.k
+													? 'bg-accent text-accent-foreground'
+													: 'text-muted-foreground hover:text-foreground'
+											}`}
+											onclick={() => selection.setAxisScale(opt.k)}
+										>
+											{opt.label}
+										</button>
+									{/each}
+								</div>
+								<input
+									type="number"
+									min="8"
+									max="80"
+									step="1"
+									value={binCount}
+									aria-label="Distribution classes"
+									class="border-input bg-input/30 h-6 w-12 rounded border px-1 text-right text-[10px] tabular-nums"
+									onchange={(e) =>
+										selection.setBinCount(Number((e.currentTarget as HTMLInputElement).value))}
+								/>
+							</div>
+						</div>
+						<DistributionChart
+							{values}
+							{scale}
+							{selection}
+							kind={chartKind}
+							bins={binCount}
+							{axisScale}
+						/>
+					</section>
+				{/if}
 			{/if}
 		</aside>
 	</div>

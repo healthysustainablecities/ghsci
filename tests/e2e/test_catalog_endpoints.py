@@ -68,3 +68,26 @@ def test_loaders_endpoint_lists_registered_loaders(client: TestClient) -> None:
     assert response.status_code == 200
     slugs = {item["slug"] for item in response.json()["items"]}
     assert {"raster_grid_loader", "osm_loader", "gtfs_loader"} <= slugs
+
+
+@pytest.mark.e2e
+def test_metrics_endpoint_lists_metric_families(client: TestClient) -> None:
+    response = client.get("/api/v1/catalog/metrics")
+    assert response.status_code == 200
+    families = {item["key"]: item for item in response.json()["items"]}
+
+    # An access metric spans three grains and defaults to the choropleth grain.
+    access = families["sp_access_fresh_food_market_score"]
+    assert access["default_grain"] == "grid_cell"
+    assert [(g["grain"], g["slug"]) for g in access["grains"]] == [
+        ("sample_point", "sp_access_fresh_food_market_score"),
+        ("grid_cell", "pct_access_500m_fresh_food_market_score"),
+        ("region", "pop_pct_access_500m_fresh_food_market_score"),
+    ]
+    # Population density groups two direct grains via its explicit tag.
+    assert [g["grain"] for g in families["population_density"]["grains"]] == [
+        "grid_cell",
+        "region",
+    ]
+    assert response.headers["cache-control"] == "public, max-age=300, must-revalidate"
+    assert response.headers["etag"].startswith('"')
