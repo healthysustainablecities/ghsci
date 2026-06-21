@@ -72,6 +72,19 @@ def _default_grain(grains: list[str]) -> str:
     return max(grains, key=lambda g: _GRAIN_ORDER.get(g, -1))
 
 
+def _family_name(base_name: str) -> str:
+    """A grain-neutral family name from the finest member's name. The base of a
+    rollup chain is a sample_point indicator whose name is prefixed "Sample-point "
+    (e.g. "Sample-point access to fresh food market"); strip it so the family reads
+    as the concept ("Access to fresh food market"). Names without the prefix
+    (distances, population density) pass through unchanged."""
+    prefix = "sample-point "
+    if base_name.lower().startswith(prefix):
+        stripped = base_name[len(prefix) :]
+        return stripped[:1].upper() + stripped[1:] if stripped else base_name
+    return base_name
+
+
 def metric_families() -> list[MetricFamily]:
     """Project the registry into metric families, sorted by ``key``."""
     specs = {s.slug: s for s in indicator_registry.all_specs()}
@@ -102,7 +115,7 @@ def metric_families() -> list[MetricFamily]:
         families.append(
             MetricFamily(
                 key=key,
-                name=base.name,
+                name=_family_name(base.name),
                 category=base.category,
                 default_grain=_default_grain([specs[s].result_grain for s in ordered]),
                 grains=[
