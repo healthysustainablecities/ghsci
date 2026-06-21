@@ -24,7 +24,6 @@ from ghsci.orchestration.lineage import (
     InMemoryLineageEmitter,
     LineageEmitter,
     NullLineageEmitter,
-    OpenLineageEvent,
     build_lineage_emitter,
 )
 from ghsci.orchestration.orchestrator import Orchestrator
@@ -42,7 +41,6 @@ __all__ = [
     "InMemoryLineageEmitter",
     "LineageEmitter",
     "NullLineageEmitter",
-    "OpenLineageEvent",
     "Orchestrator",
     "OrchestrationEventBus",
     "ResolvedApplyArgs",
