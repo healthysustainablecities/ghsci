@@ -1,11 +1,26 @@
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
+import { paraglideVitePlugin } from '@inlang/paraglide-js';
 import { playwright } from '@vitest/browser-playwright';
 import devtoolsJson from 'vite-plugin-devtools-json';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
-	plugins: [tailwindcss(), sveltekit(), devtoolsJson()],
+	plugins: [
+		// i18n: compile inlang messages → $lib/paraglide on dev/build. Locale is
+		// resolved client-side (localStorage → cookie → baseLocale) — no URL
+		// strategy and no server reroute hook, which a client-only SPA (ssr=false)
+		// could not run anyway. Add a 2nd locale by dropping messages/<locale>.json
+		// and listing it in project.inlang/settings.json.
+		paraglideVitePlugin({
+			project: './project.inlang',
+			outdir: './src/lib/paraglide',
+			strategy: ['localStorage', 'cookie', 'baseLocale']
+		}),
+		tailwindcss(),
+		sveltekit(),
+		devtoolsJson()
+	],
 	server: {
 		// GHSCI gets its own fixed dev port so it never collides with another
 		// project's dev server (which defaults to Vite's 5173). `strictPort` makes
