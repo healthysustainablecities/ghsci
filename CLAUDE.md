@@ -15,7 +15,7 @@ GHSCI (Global Healthy and Sustainable City Indicators) is a 2025+ rebuild of the
 The full target architecture lives in [`docs/architecture/`](docs/architecture/) — 20 numbered docs read in order, plus working references:
 
 1. `01_TERMINOLOGY.md` — shared vocabulary
-2. `02_DATABASE_ARCHITECTURE.md` — global orchestration DB + per-project spatial DB; **DuckDB ≥ 1.1 with spatial extension**
+2. `02_DATABASE_ARCHITECTURE.md` — global orchestration DB + per-project spatial DB; **DuckDB ≥ 1.5.0 with spatial extension**
 3. `03_STORAGE_ABSTRACTION.md` — repository ports + adapter pattern
 4. `04_CONFIGURATION_MANAGEMENT.md` — `ProjectConfig` (Layer B) + `DeploymentConfig` (Layer A); `SourceSelection` + `DatasetMetadata` + `dataset_preset` model
 5. `05_DATA_PIPELINE.md` — Raw / Standardized / Curated / Serving zones; loader contract; tooling
@@ -49,7 +49,7 @@ Plus working references:
 
 ## Common commands
 
-### Backend (Python 3.12+; DuckDB ≥ 1.1)
+### Backend (Python 3.12+; DuckDB ≥ 1.5.0)
 
 ```bash
 make install-dev      # = pip install -e .[test]
@@ -98,7 +98,7 @@ npm run build
 ### Fixed design constraints
 
 - **DuckDB-first in v1**, with PostgreSQL/PostGIS as a forward constraint: application code depends on **repository interfaces** (per `03_STORAGE_ABSTRACTION.md`), never on DuckDB SQL directly.
-- **DuckDB ≥ 1.1 with spatial extension mandatory** (per `02_DATABASE_ARCHITECTURE.md`). The `StorageManager` loads `INSTALL spatial; LOAD spatial;` on every connection.
+- **DuckDB ≥ 1.5.0 with spatial extension mandatory** (per `02_DATABASE_ARCHITECTURE.md`). The `StorageManager` loads `INSTALL spatial; LOAD spatial;` on every connection.
 - **Two database tiers**: a global orchestration DuckDB (projects, immutable config snapshots, runs, tasks) and a per-project spatial DuckDB (sources, ingestion runs, features, observations, indicator results, scenarios, reports).
 - **Cross-DB references are application-level, not DB-enforced FKs.** Commit-order policy + startup reconciliation per `02_DATABASE_ARCHITECTURE.md` "Cross-DB references and transaction policy".
 - **Config is a typed first-class interface**: `ProjectConfig` (user intent) + `DeploymentConfig` (operator knobs); both Pydantic v2 strict mode (`extra="forbid"`).

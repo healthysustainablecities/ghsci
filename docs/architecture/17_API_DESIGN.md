@@ -101,6 +101,7 @@ GET    /api/v1/catalog/enums
 GET    /api/v1/catalog/loaders
 GET    /api/v1/catalog/presets
 GET    /api/v1/catalog/gtfs-feeds                     # GTFS feed discovery for the AOI
+GET    /api/v1/catalog/metrics                        # indicator catalog as metric families across grains
 ```
 
 **Planned (not yet routed)** — kept as the target-design inventory:
@@ -705,13 +706,14 @@ the unpark target. See `14_SCENARIO_ARCHITECTURE.md` "Status".
 
 All read-only. ETag + `Cache-Control: public, max-age=300, must-revalidate` (catalog values change only at app release). Owner: [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md), "App catalog API endpoints (Layer A2)".
 
-> **Status (v1).** The catalog router (`src/ghsci/api/routes/catalog.py`) currently implements **`/api/v1/catalog/loaders`, `/api/v1/catalog/presets`, `/api/v1/catalog/enums`, and `/api/v1/catalog/gtfs-feeds`**. The `/catalog/indicators`, `/catalog/indicators/{slug}`, `/catalog/reports`, `/catalog/feature-types`, and `/catalog/data-sources` rows below (and their top-level `/api/v1/indicators*` etc. aliases) are the **target** surface — not yet implemented.
+> **Status (v1).** The catalog router (`src/ghsci/api/routes/catalog.py`) currently implements **`/api/v1/catalog/loaders`, `/api/v1/catalog/presets`, `/api/v1/catalog/enums`, `/api/v1/catalog/gtfs-feeds`, and `/api/v1/catalog/metrics`**. The `/catalog/indicators`, `/catalog/indicators/{slug}`, `/catalog/reports`, `/catalog/feature-types`, and `/catalog/data-sources` rows below (and their top-level `/api/v1/indicators*` etc. aliases) are the **target** surface — not yet implemented.
 
 | Method | Path | Returns | Notes |
 |---|---|---|---|
 | `GET` | `/api/v1/catalog/indicators` | List of `IndicatorDefinition` (filterable by `category`, `result_grain`, `computation_kind`) | Aliases `/api/v1/indicators` for backwards compatibility within v1; the `/catalog/` namespace is the canonical form. |
 | `GET` | `/api/v1/catalog/indicators/{slug}` | Full `IndicatorDefinition` incl. typed inputs, parameter JSON Schema, materializations, dependencies | Aliases `/api/v1/indicators/{slug}`. |
 | `GET` | `/api/v1/catalog/loaders` | List of `LoaderSpec` (filterable by `family`, `provider`) | |
+| `GET` | `/api/v1/catalog/metrics` | List of `MetricFamily` — one conceptual metric across its spatial grains (sample_point / grid_cell / region), each with a preferred display grain | **Implemented.** Consumption view of the `_rollups` model; backs the results explorer's family-picker + grain selector. |
 | `GET` | `/api/v1/catalog/reports` | List of `ReportSpec` | Aliases `/api/v1/reports`. |
 | `GET` | `/api/v1/catalog/feature-types` | List of registered `feature_type` slugs with `parent_type_slug` | Aliases `/api/v1/feature-types`. |
 | `GET` | `/api/v1/catalog/data-sources` | List of registered `data_source` providers (incl. bundled reference benchmarks) | Aliases `/api/v1/data-sources`. |

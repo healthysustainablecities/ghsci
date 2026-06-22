@@ -15,7 +15,7 @@ The full target architecture is in [`docs/architecture/`](docs/architecture/) �
 ## Prerequisites
 
 - **Python 3.12+**
-- **DuckDB ≥ 1.1** with the spatial extension (auto-installed at runtime)
+- **DuckDB ≥ 1.5.0** (≠ 1.5.3) with the spatial extension (auto-installed at runtime)
 - **Node.js 20+** (for the SvelteKit frontend)
 
 ## Quick start
