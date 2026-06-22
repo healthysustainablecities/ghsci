@@ -144,6 +144,19 @@ test('"New project…" routes to project creation', async () => {
 	expect(goto).toHaveBeenCalledWith('/?new-project');
 });
 
+test('"Close project" clears the open project and returns to the selector', async () => {
+	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	await screen.getByRole('button', { name: /alpha city/i }).click();
+	await expect
+		.element(screen.getByRole('menuitem', { name: /close project/i }))
+		.toBeInTheDocument();
+	await screen.getByRole('menuitem', { name: /close project/i }).click();
+	// close() drops the open project (+ its resume pointer); the home route then
+	// shows the selector because projectStore.id is empty.
+	expect(projectStore.id).toBe('');
+	expect(goto).toHaveBeenCalledWith('/');
+});
+
 test('a registered page-action snippet renders in the bar', async () => {
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(screen.getByRole('button', { name: /compute/i })).toBeInTheDocument();

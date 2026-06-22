@@ -8,7 +8,7 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { DropdownMenu } from 'bits-ui';
-	import { ChevronDown, FolderOpen, Plus, SlidersHorizontal } from '@lucide/svelte';
+	import { ChevronDown, FolderOpen, Plus, SlidersHorizontal, X } from '@lucide/svelte';
 	import { cn } from '$lib/utils';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { projectsQuery } from '$lib/api/queries';
@@ -20,6 +20,7 @@
 	import { topbar } from '$lib/stores/topbar.svelte';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
+	import HelpMenu from '$lib/components/nav/HelpMenu.svelte';
 	import { StatusPill } from '$lib/components/ui/status-pill';
 
 	type ProjectRow = { project_id: string; codename: string; name: string; created_at: string };
@@ -136,6 +137,17 @@
 						<Plus class="size-3.5" />
 						<span>New project…</span>
 					</DropdownMenu.Item>
+					<DropdownMenu.Separator class="bg-border my-1 h-px" />
+					<DropdownMenu.Item
+						onSelect={() => {
+							projectStore.close();
+							goto('/');
+						}}
+						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+					>
+						<X class="size-3.5" />
+						<span>Close project</span>
+					</DropdownMenu.Item>
 				</DropdownMenu.Content>
 			</DropdownMenu.Portal>
 		</DropdownMenu.Root>
@@ -172,9 +184,12 @@
 				{/if}
 			{/each}
 		</nav>
+	{/if}
 
-		<!-- Right cluster: in-flight run badge + per-page action slot + global controls -->
-		<div class="ml-auto flex items-center gap-3">
+	<!-- Right cluster: Help is always reachable (even with no project open); the
+		 run badge + page-action slot + sync controls show only with a project. -->
+	<div class="ml-auto flex items-center gap-3">
+		{#if projectStore.id}
 			{#if showRunBadge}
 				<!-- Same pill the owning page shows inline (RunIndicator), so navigating
 					 mid-run never changes the indicator's appearance. Shown on routes that
@@ -203,8 +218,9 @@
 				<SlidersHorizontal class="size-4" />
 			</a>
 			<StatusPill variant={syncVariant} label={syncLabel} />
-		</div>
-	{/if}
+		{/if}
+		<HelpMenu />
+	</div>
 </header>
 
 <!-- Shared inner content for a section item — same markup whether it renders as a

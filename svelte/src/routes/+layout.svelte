@@ -4,6 +4,8 @@
 	import { QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
 	import { Toaster } from '$lib/components/ui/sonner';
 	import AppTopBar from '$lib/components/nav/AppTopBar.svelte';
+	import WelcomeDialog from '$lib/components/onboarding/WelcomeDialog.svelte';
+	import { onboardingStore } from '$lib/stores/onboarding.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
 	import { queryKeys } from '$lib/api/queryKeys';
@@ -75,6 +77,13 @@
 		lastSeenSaved = saved;
 		if (pid) void queryClient.invalidateQueries({ queryKey: queryKeys.analysisState(pid) });
 	});
+
+	// First-run welcome: open while the flag is unset (the dialog sets it on
+	// close). Help → "Getting started" clears the flag, which reopens it here.
+	let welcomeOpen = $state(false);
+	$effect(() => {
+		if (!onboardingStore.welcomeSeen) welcomeOpen = true;
+	});
 </script>
 
 <QueryClientProvider client={queryClient}>
@@ -88,5 +97,6 @@
 			{@render children()}
 		</div>
 	</div>
+	<WelcomeDialog bind:open={welcomeOpen} />
 	<Toaster position="bottom-right" closeButton />
 </QueryClientProvider>
