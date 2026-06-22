@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type * as GeoJSON from 'geojson';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import {
