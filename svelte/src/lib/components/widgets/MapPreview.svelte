@@ -8,6 +8,7 @@
 	import { MapCamera } from '$lib/components/map/mapCamera.svelte';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { cn } from '$lib/utils';
+	import type * as GeoJSON from 'geojson';
 	import type { GeoJSONSource, Map as MlMap } from 'maplibre-gl';
 	import { onMount } from 'svelte';
 

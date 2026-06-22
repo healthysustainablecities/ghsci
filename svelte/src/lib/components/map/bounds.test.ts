@@ -1,3 +1,4 @@
+import type * as GeoJSON from 'geojson';
 import { describe, expect, it } from 'vitest';
 import { featureCollectionBounds } from './bounds';
 

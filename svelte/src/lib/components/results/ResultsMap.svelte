@@ -6,6 +6,7 @@
 	// (FillLayer), sample_point grain as graduated dots (CircleLayer) — sharing the
 	// ONE ChoroplethScale the legend + histogram use. Reuses the shared basemap, the
 	// AOI region depiction, and the choropleth colour expressions from paint.ts.
+	import type * as GeoJSON from 'geojson';
 	import type {
 		Map as MlMap,
 		MapLayerMouseEvent,
