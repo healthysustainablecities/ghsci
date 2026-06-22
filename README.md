@@ -6,9 +6,7 @@ The software supports comparisons within- and between-cities and across time, be
 
 ## Status: v2 rebuild
 
-This is the **2025+ v2 rebuild** of the GHSCI tool. The legacy v0 codebase has been deleted (find it in the git history of the [legacy repo](https://github.com/healthysustainablecities/global-indicators), or via `git log --before=2026-01-01`).
-
-The v2 implementation is a **working full-stack application**: a FastAPI service with a durable orchestrator (SSE progress streams, lineage emission, cancellation/resume), a complete indicator catalog, and a SvelteKit frontend. The population, OpenStreetMap network, grid, and accessibility pipelines run end-to-end — from a place-name search to ingested map layers and computed indicators.
+The v2 implementation is a **working full-stack application**: a FastAPI service with a durable orchestrator (SSE progress streams, lineage emission, cancellation/resume), a complete indicator catalog, and a SvelteKit frontend. The population, OpenStreetMap network, grid, GTFS transit, and accessibility pipelines run end-to-end — from a place-name search to ingested map layers and computed indicators.
 
 ## Architecture (read first)
 
@@ -17,7 +15,7 @@ The full target architecture is in [`docs/architecture/`](docs/architecture/) �
 ## Prerequisites
 
 - **Python 3.12+**
-- **DuckDB ≥ 1.1** with the spatial extension (auto-installed at runtime)
+- **DuckDB ≥ 1.5.0** (≠ 1.5.3) with the spatial extension (auto-installed at runtime)
 - **Node.js 20+** (for the SvelteKit frontend)
 
 ## Quick start
@@ -42,7 +40,7 @@ npm --prefix svelte install
 make dev
 ```
 
-Open the Vite URL it prints (**http://localhost:5173**). If the landing page renders, search for a city and you have a working install. `Ctrl-C` stops both processes; `make stop` clears any orphaned apply workers.
+Open the Vite URL it prints. If the landing page renders, search for a city and you have a working install. `Ctrl-C` stops both processes; `make stop` clears any orphaned apply workers.
 
 For a built single-origin run and remote/HTTPS deployment (systemd, TLS), see **[`docs/DEPLOY.md`](docs/DEPLOY.md)**.
 
@@ -64,7 +62,7 @@ For heavier geocoding set your own Nominatim `User-Agent` with a real contact �
 ## Common commands
 
 ```bash
-make help             # list every target
+make help             # list test & quality targets
 make dev              # API + Vite dev server (fast inner loop)
 make run              # built single-origin run (cd svelte && npm run build first)
 make stop             # stop the dev/run stack + orphaned apply workers
@@ -103,7 +101,7 @@ npm run build
 ## Implementation posture
 
 1. **Greenfield structure, ported algorithms.** Modules and contracts are written fresh; algorithm content (OSM tag rules, accessibility math, indicator formulas) is ported from the legacy reference and validated against it (see `tests/parity/`).
-2. **No parallel-run / no backward compatibility.** The legacy v0 code has been deleted; there is no fallback path. Where a modern and a legacy formula must coexist, they are different indicator slugs.
+2. **No parallel-run / no backward compatibility.** The legacy v0 code has been deleted; there is no fallback path. The indicator catalog is one unified set — where a metric can be computed the legacy or the modern way, that choice is a per-slug parameter (defaulted to the published methodology), not a separate slug.
 3. **Tests with the code, not after.** Tier 1+2+3 are mandatory in the same PR as features; Tier 4+5 gate releases.
 4. **DuckDB-first, storage-abstracted.** Application code depends on repository interfaces, never on DuckDB SQL directly, keeping PostgreSQL/PostGIS as a forward constraint.
 

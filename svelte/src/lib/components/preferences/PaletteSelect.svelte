@@ -1,34 +1,55 @@
 <script lang="ts">
-	// The choropleth palette picker: a radio list of the offered palettes, each row
-	// showing the palette name + a gradient preview of its ramp so they can be
-	// compared at a glance. Writes straight to the preferences store, which persists
-	// to localStorage and drives every choropleth (Explore + Results) live.
-	import { prefsStore } from '$lib/stores/preferences.svelte';
-	import { PALETTES } from '$lib/components/explore/palettes';
 	import { Check } from '@lucide/svelte';
+	import { prefsStore } from '$lib/stores/preferences.svelte';
+	import { PALETTES, paletteRamp } from '$lib/components/explore/palettes';
 
 	const selected = $derived(prefsStore.prefs.palette);
+	const classes = $derived(prefsStore.prefs.classification.classes);
 </script>
 
-<div role="radiogroup" aria-label="Choropleth palette" class="space-y-1">
+<div
+	role="radiogroup"
+	aria-label="Choropleth palette"
+	class="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3"
+>
 	{#each PALETTES as p (p.id)}
 		{@const active = selected === p.id}
+		{@const swatches = paletteRamp(p.id, classes)}
 		<button
 			type="button"
 			role="radio"
 			aria-checked={active}
 			data-testid={`palette-${p.id}`}
-			class={`flex w-full items-center gap-3 rounded-lg border px-2.5 py-1.5 text-left text-sm ${
-				active ? 'border-ring bg-accent' : 'hover:bg-muted border-transparent'
+			class={`grid w-full grid-cols-[minmax(5.5rem,1fr)_minmax(5rem,8rem)_1.25rem] items-center gap-2 rounded-md border px-2 py-1.5 text-left transition-colors ${
+				active
+					? 'border-ring bg-accent text-accent-foreground'
+					: 'border-input bg-background hover:bg-muted/60'
 			}`}
 			onclick={() => prefsStore.setPalette(p.id)}
 		>
-			<span
-				class="h-3 w-20 shrink-0 rounded-sm border"
-				style={`background:linear-gradient(to right, ${p.ramp.join(',')})`}
-			></span>
-			<span class="flex-1 truncate">{p.label}</span>
-			{#if active}<Check class="text-foreground size-3.5 shrink-0" />{/if}
+			<span class="min-w-0">
+				<span class="block truncate text-xs font-medium">{p.label}</span>
+			</span>
+			<span class="min-w-0 space-y-1">
+				<span
+					data-testid={`palette-${p.id}-swatches`}
+					class="grid h-3 overflow-hidden rounded-sm border"
+					style={`grid-template-columns: repeat(${swatches.length}, minmax(0, 1fr));`}
+				>
+					{#each swatches as color, i (`${p.id}-${i}`)}
+						<span style={`background:${color}`} aria-hidden="true"></span>
+					{/each}
+				</span>
+				<span
+					class="text-muted-foreground flex justify-between text-[9px] leading-none max-sm:hidden"
+				>
+					<span>Low</span>
+					<span>High</span>
+				</span>
+			</span>
+			<span class="flex h-4 w-4 items-center justify-center justify-self-end">
+				{#if active}<Check class="size-3.5" />{/if}
+			</span>
 		</button>
 	{/each}
 </div>

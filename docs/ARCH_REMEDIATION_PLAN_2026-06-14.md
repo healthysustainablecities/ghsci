@@ -1,5 +1,11 @@
 # GHSCI Remediation Roadmap — Refactors First, Then Launch
 
+> **Historical snapshot (2026-06-14).** Some premises here are since superseded —
+> in particular the `__legacy` "parity contract, never unified" items: the
+> indicator catalog was later **unified into one parameterized 52-slug set with
+> no `__legacy` twins** (the legacy↔modern method is now a per-slug parameter
+> defaulted to the published methodology). See [`architecture/11_INDICATOR_CATALOG.md`](architecture/11_INDICATOR_CATALOG.md).
+
 ## 0. Changelog vs prior version (final review)
 
 This is the **final revised** roadmap after an independent adjudication that verified every load-bearing premise against the real code, workflows, and arch docs. The structure is unchanged (exec summary, guardrails, phased tables, sketches, gotchas, watchlist, DoD, punch-list); the substantive changes are:

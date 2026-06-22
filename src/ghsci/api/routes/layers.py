@@ -17,26 +17,26 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import ValidationError
 
+from ghsci.api.analysis_state import AnalysisStateService, AnalysisStatus
 from ghsci.api.errors import PipelineRunningError
 from ghsci.api.etag import etagged_json
 from ghsci.api.layer_registry import LAYER_REGISTRY
 from ghsci.api.layers_service import (
     DEFAULT_FEATURE_CAP,
-    DataState,
     LastRun,
     LayersManifestResponse,
     build_layers_manifest,
     feature_collection,
+    manifest_cache_version,
 )
 from ghsci.api.project_db import (
     in_flight_run,
     open_project_backend_or_404,
     project_db_locked,
 )
-from ghsci.catalog.resolution import hash_project_config
-from ghsci.settings import ProjectConfig
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, ScenarioId
+from ghsci.storage.interfaces.backend import GlobalBackend
 
 router = APIRouter(prefix="/api/v1/projects", tags=["layers"])
 
@@ -47,73 +47,53 @@ def _last_run_payload(row: Any) -> LastRun:
     return LastRun(run_id=str(row.id), status=row.status, error=row.error)
 
 
-def _snapshot_hash(backend: Any, snapshot_id: Any) -> str:
+def _cache_shape_ok(cached: dict[str, Any]) -> bool:
+    """Secondary self-healing guard: a cached blob is only served if it still
+    validates against the CURRENT ``LayersManifestResponse`` schema. The PRIMARY
+    invalidation is the schema fingerprint in the cache version
+    (`manifest_cache_version`), which proactively rebuilds on any structural change —
+    including ADDED optional fields, which this validate-on-read can't catch (a
+    missing optional defaults to None and passes). This stays as a cheap backstop for
+    a genuinely malformed stored blob (the run-state fields are overwritten per
+    response, so validating the stored blob as-is is sufficient)."""
+    try:
+        LayersManifestResponse.model_validate(cached)
+        return True
+    except ValidationError:
+        return False
+
+
+def _snapshot_hash(backend: GlobalBackend, snapshot_id: Any) -> str:
     return str(backend.project_config.get_snapshot(snapshot_id).config_hash)
 
 
-def _built_hash(backend: Any, project_id: ProjectId) -> str | None:
+def _built_hash(backend: GlobalBackend, project_id: ProjectId) -> str | None:
     """``config_hash`` of the config that produced the live data — the latest
     succeeded/partial **ingest** (kind=apply) run's snapshot. ``None`` when
     nothing has been built. Indicator/report runs don't ingest layers, so
     they never count as "the build"."""
-    succeeded = backend.run.latest_succeeded(project_id, kind="apply")
+    succeeded = AnalysisStateService(backend).latest_current_ingestion(
+        project_id, fingerprint=None
+    )
     if succeeded is None:
         return None
     return _snapshot_hash(backend, succeeded.config_snapshot_id)
 
 
-def _current_config_hash(
-    backend: Any, project_id: ProjectId, built_hash: str | None
-) -> str | None:
-    """Hash of the user's *current intent*. The draft is permissive, so it must
-    validate into a full ``ProjectConfig`` before it can be hashed the same way
-    the snapshot was (``model_dump_json(by_alias=True)`` → SHA-256). No draft →
-    there is no pending edit, so the current intent is whatever built the live
-    data. Returns ``None`` when the draft can't be applied (missing/invalid)."""
-    draft = backend.project_config.get_draft(project_id)
-    if draft is None:
-        return built_hash
-    try:
-        config = ProjectConfig.model_validate(draft)
-    except ValidationError:
-        return None
-    _, digest = hash_project_config(config)
-    return digest
-
-
-def _freshness(
-    backend: Any, project_id: ProjectId
-) -> tuple[DataState, str | None, LastRun | None]:
-    """Decide map freshness from run history + config hashes alone (no
-    project-DB read). The single source of truth for ``data_state`` — the client
-    just renders it and auto-builds only on ``empty``/``stale``. By construction
-    it can't loop: once a run exists for the current config, the state leaves
-    {empty, stale} (→ building/fresh/failed)."""
+def _analysis_data_state(
+    backend: GlobalBackend, project_id: ProjectId
+) -> tuple[AnalysisStatus, str | None, LastRun | None]:
+    """The manifest ``data_state`` IS the ``map_layers`` component of Analysis
+    State — one freshness vocabulary across the app, no synonym translation."""
     built_hash = _built_hash(backend, project_id)
-    current_hash = _current_config_hash(backend, project_id, built_hash)
-    # Kind-filtered: data_state is about INGEST freshness. A failed
-    # indicator_only run must not flip the Explore map to "failed" when the
-    # ingested layers themselves are fresh.
-    runs = backend.run.list_for_project(project_id, limit=1, kind="apply")
-    latest = runs[0] if runs else None
+    analysis_state = AnalysisStateService(backend).get_state(project_id)
+    latest = None
+    for row in backend.run.list_for_project(project_id, limit=50):
+        if row.kind in ("apply", "partial_apply"):
+            latest = row
+            break
     last_run = _last_run_payload(latest) if latest is not None else None
-
-    state: DataState
-    if current_hash is None:
-        state = "incomplete"
-    elif current_hash == built_hash:
-        state = "fresh"
-    elif (
-        latest is not None
-        and latest.status in ("failed", "cancelled")
-        and _snapshot_hash(backend, latest.config_snapshot_id) == current_hash
-    ):
-        # We already tried the current config and it failed — surface the failure
-        # instead of auto-rebuilding in a loop.
-        state = "failed"
-    else:
-        state = "stale" if built_hash is not None else "empty"
-    return state, built_hash, last_run
+    return analysis_state.map_layers.status, built_hash, last_run
 
 
 @router.get(
@@ -135,14 +115,15 @@ def get_layers_manifest(
     # A non-ingest run (indicator_only/report_only) also locks the DB but does
     # NOT rebuild the map — it's handled below as compute_running, NOT building.
     if in_flight is not None and in_flight.kind in ("apply", "partial_apply"):
+        built = _built_hash(backend, pid)
         manifest = LayersManifestResponse(
             project_id=str(project_id),
             scenario_id=str(scenario_id) if scenario_id is not None else None,
-            version=_built_hash(backend, pid),
+            version=manifest_cache_version(built) if built is not None else None,
             has_data=False,
             layers=[],
             pipeline_running=True,
-            data_state="building",
+            data_state="running",
             last_run=_last_run_payload(in_flight),
         )
         return etagged_json(
@@ -154,7 +135,12 @@ def get_layers_manifest(
     # No apply rebuilding the map. A non-ingest run may still hold the project DB
     # (compute_running). Freshness is decided from the global DB alone (lock-free).
     compute_running = in_flight is not None
-    data_state, version, last_run = _freshness(backend, pid)
+    data_state, built_hash, last_run = _analysis_data_state(backend, pid)
+    # The exposed + cache version folds the manifest STRUCTURE fingerprint into the
+    # data version, so a manifest-shape change (e.g. adding choropleth_stats)
+    # invalidates stale cached rows even when the config — and thus config_hash — is
+    # unchanged. Analysis State owns the data-state verdict.
+    version = manifest_cache_version(built_hash) if built_hash is not None else None
     last_run_json = last_run.model_dump(mode="json") if last_run is not None else None
 
     # Fast path — serve the MATERIALIZED manifest from the global DB without
@@ -164,7 +150,11 @@ def get_layers_manifest(
     # fresh and overwrite whatever was stored at build time.
     if scenario_id is None and version is not None:
         cached = backend.project_layers_manifest.get(pid)
-        if cached is not None and cached.get("version") == version:
+        if (
+            cached is not None
+            and cached.get("version") == version
+            and _cache_shape_ok(cached)
+        ):
             payload = {
                 **cached,
                 "data_state": data_state,

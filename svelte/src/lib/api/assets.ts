@@ -4,6 +4,7 @@
 import { browser } from '$app/environment';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
+import { queryKeys } from '$lib/api/queryKeys';
 import { unwrap } from '$lib/api/submit';
 import type { components } from '$lib/api/schema';
 
@@ -14,7 +15,7 @@ export type AssetList = components['schemas']['AssetListResponse'];
  *  project DB; invalidate `['project-assets', id]` after a build. */
 export function projectAssetsQuery(projectId: () => string) {
 	return createQuery(() => ({
-		queryKey: ['project-assets', projectId()],
+		queryKey: queryKeys.projectAssets(projectId()),
 		enabled: browser && !!projectId(),
 		staleTime: 30_000,
 		retry: false,
@@ -27,13 +28,23 @@ export function projectAssetsQuery(projectId: () => string) {
 	}));
 }
 
+/** Launch the project apply pipeline. `refresh=true` forces a re-download /
+ *  re-compute of cached external sources before rebuilding derived map data. */
+export async function triggerProjectApply(
+	projectId: string,
+	config: unknown,
+	options: { refresh?: boolean } = {}
+) {
+	return api.POST('/api/v1/projects/{project_id}/apply', {
+		params: { path: { project_id: projectId }, query: { refresh: options.refresh ?? false } },
+		body: config as never
+	});
+}
+
 /** Launch a 'refresh sources' rebuild (`POST /apply?refresh=true`): re-download
  *  / re-compute every cached source for this project, pulling the latest upstream
  *  snapshot (e.g. the current OSM/Overpass extract). Returns the raw response so
  *  callers can branch on errors / read the run_id. */
 export async function triggerRefreshSources(projectId: string, config: unknown) {
-	return api.POST('/api/v1/projects/{project_id}/apply', {
-		params: { path: { project_id: projectId }, query: { refresh: true } },
-		body: config as never
-	});
+	return triggerProjectApply(projectId, config, { refresh: true });
 }

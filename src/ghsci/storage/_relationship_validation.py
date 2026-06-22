@@ -1,13 +1,14 @@
 """Pure, storage-agnostic validators for ``FeatureRelationship`` writes.
 
-Single source of truth for the per-kind and self-loop invariants, shared by
-the memory and duckdb adapters (they were byte-for-byte duplicated before).
+Single source of truth for the per-kind and self-loop invariants — a
+backend-neutral home (the duckdb adapter today, plus any future backend) rather
+than re-implemented per adapter, where they were once byte-for-byte duplicated.
 These are pure functions over a :class:`RelationshipWrite` — no storage access
-— so they live outside either adapter.
+— so they live outside any adapter.
 
-Cycle detection is intentionally **not** here: it reads adapter-specific state
-(a SQL closure query in duckdb vs an in-memory walk in the memory backend) and
-stays per-adapter as ``_reject_cycle``.
+Cycle detection is intentionally **not** here: it reads backend-specific state
+(a SQL closure query in the duckdb adapter; the scenario overlay walks edges in
+Python) and stays at the call site as ``_reject_cycle``.
 """
 
 from __future__ import annotations

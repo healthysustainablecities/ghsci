@@ -26,6 +26,7 @@ from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.loaders.builtins.osm import OsmLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
+from tests._support.duckdb_backend import duckdb_backend
 from tests.fixtures.osm_fixtures import write_tiny_pbf
 
 
@@ -33,52 +34,51 @@ from tests.fixtures.osm_fixtures import write_tiny_pbf
 def project_apply(
     tmp_path: Path,
 ) -> Iterator[tuple[Any, ProjectId, ConfigSnapshotId, dict[str, Any]]]:
-    from ghsci.storage.memory import MemoryBackend
-
     project_id = ProjectId(uuid4())
     snapshot_id = ConfigSnapshotId(uuid4())
-    backend = MemoryBackend().open_project_backend(project_id)
+    with duckdb_backend(tmp_path) as _db:
+        backend = _db.open_project_backend(project_id)
 
-    region_ftype = backend.feature_type.upsert_feature_type(
-        type_slug="region", name="Region", geometry_family="polygon"
-    )
-    region_src = backend.source_catalog.register_or_get_source(
-        slot_name="region",
-        provider="custom",
-        storage_type="vector",
-        integration_role="region",
-        loader="region",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "x",
-            "attribution": "x",
-            "license": "CC0-1.0",
-            "citations": ["x"],
-        },
-    )
-    osm_src = backend.source_catalog.register_or_get_source(
-        slot_name="osm",
-        provider="OpenStreetMap",
-        storage_type="vector",
-        integration_role="osm",
-        loader="osm",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "OpenStreetMap",
-            "attribution": "© OpenStreetMap contributors",
-            "license": "ODbL-1.0",
-            "citations": ["https://www.openstreetmap.org"],
-        },
-    )
+        region_ftype = backend.feature_type.upsert_feature_type(
+            type_slug="region", name="Region", geometry_family="polygon"
+        )
+        region_src = backend.source_catalog.register_or_get_source(
+            slot_name="region",
+            provider="custom",
+            storage_type="vector",
+            integration_role="region",
+            loader="region",
+            upstream_version="v1",
+            preset_id=None,
+            citation={
+                "title": "x",
+                "attribution": "x",
+                "license": "CC0-1.0",
+                "citations": ["x"],
+            },
+        )
+        osm_src = backend.source_catalog.register_or_get_source(
+            slot_name="osm",
+            provider="OpenStreetMap",
+            storage_type="vector",
+            integration_role="osm",
+            loader="osm",
+            upstream_version="v1",
+            preset_id=None,
+            citation={
+                "title": "OpenStreetMap",
+                "attribution": "© OpenStreetMap contributors",
+                "license": "ODbL-1.0",
+                "citations": ["https://www.openstreetmap.org"],
+            },
+        )
 
-    seeded = {
-        "region_src": region_src.id,
-        "region_ftype": region_ftype.id,
-        "osm_src": osm_src.id,
-    }
-    yield backend, project_id, snapshot_id, seeded
+        seeded = {
+            "region_src": region_src.id,
+            "region_ftype": region_ftype.id,
+            "osm_src": osm_src.id,
+        }
+        yield backend, project_id, snapshot_id, seeded
 
 
 @pytest.mark.integration

@@ -82,6 +82,14 @@ class FeatureRelationshipRepository(Protocol):
         (checked by walking the base containment edges).
         """
 
+    def retire_current_for_retired_features(self) -> None:
+        """Retire current relationships whose parent/child feature was retired in
+        the same curated write batch — the apply write path
+        (``apply_curated_write_batch``) calls this between the feature write and
+        the relationship write so orphaned edges don't outlive their endpoints.
+        Idempotent."""
+        ...
+
     def list_children_of(
         self,
         parent_feature_id: FeatureId,

@@ -36,7 +36,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.worker import IndicatorWorker
@@ -50,9 +50,11 @@ from ghsci.orchestration.events import (
 from ghsci.orchestration.lineage import (
     LineageEmitter,
     NullLineageEmitter,
+    RunState,
     event_type_for_status,
     make_run_event,
 )
+from ghsci.orchestration.run_finalize import finalize_run
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -61,6 +63,7 @@ from ghsci.storage.ids import (
     ScenarioId,
     TaskId,
 )
+from ghsci.storage.interfaces.backend import ProjectBackend, RunTaskBackend
 from ghsci.storage.interfaces.run import RunRow, RunStatus
 
 _log = logging.getLogger("ghsci.orchestration")
@@ -78,8 +81,8 @@ class Orchestrator:
     def __init__(
         self,
         *,
-        global_backend: Any,
-        project_backend: Any,
+        global_backend: RunTaskBackend,
+        project_backend: ProjectBackend,
         project_id: ProjectId,
         config_snapshot_id: ConfigSnapshotId,
         scratch_dir: Path,
@@ -250,7 +253,7 @@ class Orchestrator:
         self._plan = plan
         self._run_id = run_row.id
         self._publish_run_status(running_row.id, "running")
-        self._emit_lineage("START", running_row.id)
+        self._emit_lineage(RunState.START, running_row.id)
         return running_row
 
     def dispatch(self) -> RunRow:
@@ -286,107 +289,40 @@ class Orchestrator:
                 "marking failed best-effort",
                 run_id,
             )
-            error_str = f"dispatch crashed: {type(exc).__name__}: {exc}"
-            try:
-                self._global.run.complete_run(
-                    run_id,
-                    status="failed",
-                    completed_at=datetime.now(UTC),
-                    error=error_str,
-                )
-            except Exception:
-                _log.exception(
-                    "complete_run also failed for run %s after dispatch "
-                    "crash; the row may stay non-terminal until startup "
-                    "reconciliation",
-                    run_id,
-                )
-            try:
-                self._publish_run_status(run_id, "failed")
-            except Exception:
-                _log.debug("publish_run_status post-crash failed", exc_info=True)
-            self._emit_lineage("FAIL", run_id)
-            if self._bus is not None:
-                self._bus.clear_cancellation(run_id)
-            # Return the (presumably failed) row instead of re-raising
-            # so the executor future doesn't store an unhandled
-            # exception that nobody observes. The run row is the
-            # durable record of what happened.
-            crashed_row: RunRow = self._global.run.get(run_id)
-            self._cleanup_terminal_paths()
-            return crashed_row
-
-        # Codex M6 review #22: the terminal complete_run + cleanup
-        # block sat outside the dispatch crash guard. A failure on
-        # the final repo write left the run ``running``, lineage
-        # silent, and staged paths leaked. Wrap the same way the
-        # crash branch does so any failure here still leaves the
-        # run terminal and cleans up best-effort.
-        try:
-            result: RunRow = self._global.run.complete_run(
-                run_id,
-                status=terminal_status,
-                completed_at=datetime.now(UTC),
-                # Explain a failed/partial run from the tasks that actually
-                # failed; succeeded/cancelled carry no error.
-                error=(
-                    self._failure_summary()
-                    if terminal_status in ("failed", "partial_success")
-                    else None
-                ),
+            return self._finalize(
+                run_id, "failed", f"dispatch crashed: {type(exc).__name__}: {exc}"
             )
-        except Exception as exc:
-            _log.exception(
-                "complete_run failed for run %s after terminal dispatch; "
-                "marking failed best-effort",
-                run_id,
-            )
-            try:
-                self._global.run.complete_run(
-                    run_id,
-                    status="failed",
-                    completed_at=datetime.now(UTC),
-                    error=f"complete_run failed: {type(exc).__name__}: {exc}",
-                )
-            except Exception:
-                _log.exception(
-                    "second complete_run also failed for run %s; the row "
-                    "may stay non-terminal until startup reconciliation",
-                    run_id,
-                )
-            try:
-                self._publish_run_status(run_id, "failed")
-            except Exception:
-                _log.debug(
-                    "publish_run_status post complete_run failure", exc_info=True
-                )
-            try:
-                self._emit_lineage("FAIL", run_id)
-            except Exception:
-                _log.debug("lineage emission post complete_run failure", exc_info=True)
-            if self._bus is not None:
-                try:
-                    self._bus.clear_cancellation(run_id)
-                except Exception:
-                    _log.debug("clear_cancellation failed", exc_info=True)
-            self._cleanup_terminal_paths()
-            return cast(RunRow, self._global.run.get(run_id))
+        # Explain a failed/partial run from the tasks that actually failed;
+        # succeeded/cancelled carry no error.
+        error = (
+            self._failure_summary()
+            if terminal_status in ("failed", "partial_success")
+            else None
+        )
+        return self._finalize(run_id, terminal_status, error)
 
-        try:
-            self._publish_run_status(run_id, terminal_status)
-        except Exception:
-            _log.debug("publish_run_status failed", exc_info=True)
-        try:
-            self._emit_lineage(event_type_for_status(terminal_status), run_id)
-        except Exception:
-            _log.debug("lineage emission failed", exc_info=True)
-        if self._bus is not None:
-            try:
-                self._bus.clear_cancellation(run_id)
-            except Exception:
-                _log.debug("clear_cancellation failed", exc_info=True)
+    def _finalize(self, run_id: RunId, status: RunStatus, error: str | None) -> RunRow:
+        """Drive the run to its terminal state and run the terminal side-effects.
+
+        Delegates the shared best-effort trio (``complete_run`` with retry-as-
+        failed → publish SSE ``run_status`` → emit lineage → clear cancellation) to
+        :func:`finalize_run` — the single source the worker supervisor and the API
+        run-launcher also use, so the run-end sequence can't drift. The
+        orchestrator-specific tail (staged-path cleanup, returning the row) stays
+        here."""
+        finalize_run(
+            run_repo=self._global.run,
+            bus=self._bus,
+            run_id=run_id,
+            status=status,
+            error=error,
+            retry_as_failed=True,
+            emit_lineage=lambda final: self._emit_lineage(
+                event_type_for_status(final), run_id
+            ),
+        )
         self._cleanup_terminal_paths()
-        return result
+        return self._global.run.get(run_id)
 
     def run(self) -> RunRow:
         """Synchronous shorthand: ``prepare`` then ``dispatch``. Used
@@ -584,7 +520,7 @@ class Orchestrator:
             except OSError:
                 _log.debug("post-terminal cleanup of %s failed", path, exc_info=True)
 
-    def _emit_lineage(self, event_type: Any, run_id: RunId) -> None:
+    def _emit_lineage(self, event_type: RunState, run_id: RunId) -> None:
         """Emit a run-level OpenLineage event. Lineage is
         observability — emit failures (slow disk, transient network
         error from a future HTTP transport) must NOT propagate up

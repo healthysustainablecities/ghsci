@@ -45,7 +45,7 @@ from ghsci.loaders.builtins._geo import reproject
 from ghsci.loaders.builtins.open_space import OpenSpaceLoader, OpenSpaceLoaderParams
 from ghsci.loaders.builtins.osm import OsmLoader, OsmLoaderParams
 from ghsci.loaders.decorator import LoaderSpec
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext, RawAsset
 from ghsci.roi._geometry import buffer_polygon, coerce_to_polygonal
 from ghsci.storage.ids import (

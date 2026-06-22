@@ -3,7 +3,8 @@
 	// colour carry it; an sr-only label + title keep it accessible and testable).
 	// `state` is resolved upstream by indicatorState() so the badge and the counts
 	// stay in lockstep. `prefix` labels the icon in parity-compare mode.
-	import { Check, Loader2, Clock, CircleX, CircleDashed } from '@lucide/svelte';
+	import { Check, Clock, CircleX, CircleDashed } from '@lucide/svelte';
+	import { Spinner } from '$lib/components/ui/spinner';
 	import { cn } from '$lib/utils';
 	import type { IndicatorState } from './logical';
 
@@ -30,7 +31,7 @@
 		{#if state === 'computed'}
 			<Check class="size-4" />
 		{:else if state === 'running'}
-			<Loader2 class="size-4 animate-spin" />
+			<Spinner class="size-4" aria-hidden="true" />
 		{:else if state === 'pending'}
 			<Clock class="size-4" />
 		{:else if state === 'failed'}

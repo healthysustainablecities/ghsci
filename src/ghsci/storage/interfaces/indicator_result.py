@@ -181,6 +181,22 @@ class IndicatorResultRepository(Protocol):
         result_set exists yet — the caller then knows the upstream has not run.
         """
 
+    def current_succeeded_sets_by_slug(
+        self,
+        *,
+        network_mode: str,
+        scenario_id: ScenarioId | None = None,
+    ) -> dict[str, IndicatorResultSetRow]:
+        """The *current* succeeded result set for every indicator slug, keyed by
+        slug, for ``(network_mode, scenario_id)`` — the authoritative "which
+        indicators are computed" read-model in **one** query (over the deduped
+        ``serving.indicator_result_set_v``, which holds ≤1 current row per
+        slug/scenario/mode). Replaces the per-slug
+        ``find_current_succeeded_result_set`` loop in ``GET /indicators`` so the
+        endpoint is cheap enough to poll live during a run; the frontend derives
+        the computed count from the resulting per-item ``computed`` flags."""
+        ...
+
     def reconcile_orphaned(self) -> int:
         """Flip every ``running`` indicator_result_set to ``failed``.
 
@@ -221,9 +237,9 @@ class IndicatorResultRepository(Protocol):
         ``include_nulls=False`` (default): rows with
         ``value_numeric IS NULL`` are omitted from the result.
         ``include_nulls=True``: NULL rows included with value ``None`` —
-        Family 1 ``__legacy`` consumers need this to detect an all-null
-        upstream column (e.g. every ``sp_distance_pt_stop_m`` row null in a
-        no-GTFS project) and propagate it as missing data rather than 0.
+        the Family 1 access scores use this so an origin that can't reach its
+        destination arrives as ``None`` and is scored 0 (counted in the grid
+        mean) rather than dropped by the NULL filter.
 
         Mirrors ``ObservationRepository.list_current_values`` —
         cProfile evidence on ``sp_daily_living_score`` (medium scale,

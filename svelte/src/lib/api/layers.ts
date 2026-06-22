@@ -5,28 +5,26 @@ import type * as GeoJSON from 'geojson';
 import { browser } from '$app/environment';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
+import { queryKeys } from '$lib/api/queryKeys';
 import { problemMessage, unwrap } from '$lib/api/submit';
 import type { components } from '$lib/api/schema';
 
 // These mirror the backend response models 1:1, so source them from the generated
 // OpenAPI client (`components['schemas']`) rather than re-declaring them — that way
 // they can't silently drift from the API. Field-level semantics live on the Pydantic
-// models in `api/layers_service.py`; the choropleth scale is computed server-side so
-// every tile + the legend share the same class breaks.
-export type ChoroplethMeta = components['schemas']['ChoroplethMeta'];
+// models in `api/layers_service.py`. A layer entry carries only `choropleth_attribute`
+// (which attribute it's a choropleth on); CLASSIFICATION is owned by the frontend
+// (`$lib/choropleth`), computed client-side from the per-feature values.
 export type LayerManifestEntry = components['schemas']['LayerManifestEntry'];
 export type LayerTransport = LayerManifestEntry['transport'];
 export type LastRun = components['schemas']['LastRun'];
 export type LayersManifest = components['schemas']['LayersManifestResponse'];
-/** Server-computed map-freshness verdict; the Explore state machine renders off
- *  this and auto-builds only on `empty`/`stale`. */
-export type DataState = LayersManifest['data_state'];
 
 /** The Explore layer manifest: which layers exist, how to fetch + style each.
  *  Short stale time; invalidate `['layers', projectId]` after an apply. */
 export function layersManifestQuery(projectId: () => string) {
 	return createQuery(() => ({
-		queryKey: ['layers', projectId()],
+		queryKey: queryKeys.layers(projectId()),
 		enabled: browser && !!projectId(),
 		staleTime: 30_000,
 		// While any run holds the project DB the backend flags it — pipeline_running
@@ -44,26 +42,6 @@ export function layersManifestQuery(projectId: () => string) {
 	}));
 }
 
-/** The project region's bbox (geometry omitted) — drives the map's initial fit. */
-export function regionBboxQuery(projectId: () => string) {
-	return createQuery(() => ({
-		queryKey: ['region-bbox', projectId()],
-		enabled: browser && !!projectId(),
-		staleTime: Infinity,
-		queryFn: async () => {
-			const region = unwrap(
-				await api.GET('/api/v1/projects/{project_id}/region', {
-					params: {
-						path: { project_id: projectId() },
-						query: { include_geometry: false }
-					}
-				})
-			) as { bbox: [number, number, number, number] };
-			return region.bbox;
-		}
-	}));
-}
-
 /** One layer's features as a GeoJSON FeatureCollection. `staleTime: Infinity` —
  *  curated geometry is immutable until the next apply (which bumps the manifest
  *  query key). Mounted only while the layer is visible → lazy by construction.
@@ -76,7 +54,7 @@ export function layerGeojsonQuery(
 	enabled: () => boolean = () => true
 ) {
 	return createQuery(() => ({
-		queryKey: ['layer-geojson', projectId(), typeSlug()],
+		queryKey: queryKeys.layerGeojson(projectId(), typeSlug()),
 		enabled: browser && !!projectId() && enabled(),
 		staleTime: Infinity,
 		queryFn: async () =>
@@ -119,7 +97,7 @@ export type RunFailure = { step: string; error: string };
  *  active step's label) and `steps` (the full ordered checklist). */
 export function runProgressQuery(runId: () => string | null) {
 	return createQuery(() => ({
-		queryKey: ['run', runId()],
+		queryKey: queryKeys.run(runId()),
 		enabled: browser && !!runId(),
 		refetchInterval: (query) => {
 			const status = query.state.data?.status;
@@ -161,7 +139,7 @@ export function runProgressQuery(runId: () => string | null) {
  *  `runId` is given (the failed run); not polled (the run is terminal). */
 export function runFailuresQuery(runId: () => string | null) {
 	return createQuery(() => ({
-		queryKey: ['run-failures', runId()],
+		queryKey: queryKeys.runFailures(runId()),
 		enabled: browser && !!runId(),
 		staleTime: 60_000,
 		queryFn: async (): Promise<RunFailure[]> => {

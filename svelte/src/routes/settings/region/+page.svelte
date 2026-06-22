@@ -3,16 +3,19 @@
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import {
+		catalogEnumsQuery,
 		regionPreviewQuery,
 		fetchRegionPreview,
 		resolvePlace,
 		type RegionInput
 	} from '$lib/api/queries';
+	import { queryKeys } from '$lib/api/queryKeys';
 	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
 	import RegionEditor from '$lib/components/region/RegionEditor.svelte';
 	import MapPreview from '$lib/components/widgets/MapPreview.svelte';
 	import { StatusPill } from '$lib/components/ui/status-pill';
 	import { cn } from '$lib/utils';
+	import * as m from '$lib/paraglide/messages';
 
 	// A region is complete enough to preview only once it has the data its kind
 	// needs — so a fresh (empty) project doesn't auto-fire a failing preview.
@@ -43,6 +46,12 @@
 	);
 
 	const queryClient = useQueryClient();
+	const enumsQuery = catalogEnumsQuery();
+	const countries = $derived(
+		((enumsQuery.data as { countries?: { code: string; name: string }[] } | undefined)?.countries ??
+			[]) as { code: string; name: string }[]
+	);
+	const projectCountryCode = $derived(projectStore.config.country?.code ?? '');
 	let validating = $state(false);
 	let attemptError = $state<string | null>(null);
 	// `dirty` = the editor has user edits not yet applied. Set on every edit,
@@ -109,7 +118,7 @@
 				// one POST per Update, not two. The derive-country response is a
 				// superset of the display payload, so sharing the entry is safe.
 				const preview = await queryClient.fetchQuery({
-					queryKey: ['region-preview', region],
+					queryKey: queryKeys.regionPreview(region),
 					queryFn: () => fetchRegionPreview(region, { deriveCountryCode: true }),
 					staleTime: 0
 				});
@@ -163,13 +172,19 @@
 	const fmt = (n: number, d = 4) => n.toFixed(d);
 </script>
 
-<ConfigSection title="Region" description="Define the study area and preview it on the map.">
+<ConfigSection
+	title="Region"
+	description="Define the study area and preview it on the map."
+	hint={m.hint_region()}
+>
 	<div class={cn('grid gap-6', showMapColumn && 'lg:grid-cols-2')}>
 		<div class="space-y-6">
 			<RegionEditor
 				onupdate={(region) => commitRegion(region)}
 				onedit={() => (dirty = true)}
 				busy={loading}
+				{countries}
+				defaultCountryCode={projectCountryCode}
 			/>
 
 			<StatusPill variant={status.variant} label={status.label} />

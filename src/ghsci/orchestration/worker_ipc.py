@@ -54,11 +54,9 @@ class WorkerJob(BaseModel):
     project_id: ProjectId
     config_snapshot_id: ConfigSnapshotId
     run_kind: Literal["apply", "indicator_only"] = "apply"
-    """Which pipeline this job runs: ``apply`` = the ingest loader chain
-    (resolved via ``resolve_apply_args``); ``indicator_only`` = indicator
-    computation against already-ingested project state (resolved via
-    ``resolve_indicator_run_args``; the staging/canonical-params fields
-    below are unused)."""
+    """Which pipeline this job runs: ``apply`` = the ingest loader chain,
+    ``indicator_only`` = indicator computation against already-ingested
+    project state."""
     config_json: str
     deployment_json: str
     canonical_pop_params: dict[str, Any] | None = None

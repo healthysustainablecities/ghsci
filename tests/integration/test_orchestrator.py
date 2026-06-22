@@ -20,6 +20,7 @@ from ghsci.orchestration import Orchestrator
 from ghsci.settings import ProjectConfig, RegionFromBounds
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_population_source, make_project_config
+from tests._support.duckdb_backend import duckdb_backend
 from tests._support.real_chain import (
     build_real_orchestrator,
     seed_real_chain_backend,
@@ -27,36 +28,12 @@ from tests._support.real_chain import (
 )
 
 
-@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
-def backends(
-    request: pytest.FixtureRequest, tmp_path: Path
-) -> Iterator[tuple[Any, Any, ProjectId]]:
+@pytest.fixture
+def backends(tmp_path: Path) -> Iterator[tuple[Any, Any, ProjectId]]:
     project_id = ProjectId(uuid4())
-    if request.param == "memory":
-        from ghsci.storage.memory import MemoryBackend
-
-        global_backend: Any = MemoryBackend()
+    with duckdb_backend(tmp_path) as global_backend:
         project_backend = global_backend.open_project_backend(project_id)
         yield global_backend, project_backend, project_id
-    else:
-        from ghsci.settings import DeploymentConfig
-        from ghsci.storage.duckdb import DuckdbBackend
-
-        deployment = DeploymentConfig.model_validate(
-            {
-                "storage": {
-                    "data_dir": str(tmp_path),
-                    "global_db_path": str(tmp_path / "global.duckdb"),
-                    "project_db_dir": str(tmp_path / "projects"),
-                }
-            }
-        )
-        ddb = DuckdbBackend(deployment)
-        try:
-            project_backend = ddb.open_project_backend(project_id)
-            yield ddb, project_backend, project_id
-        finally:
-            ddb.close()
 
 
 def _project_config() -> ProjectConfig:

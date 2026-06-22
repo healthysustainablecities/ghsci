@@ -22,11 +22,11 @@ import { projectStore } from '$lib/stores/project.svelte';
 beforeEach(() => {
 	localStorage.clear();
 	projectStore.id = 'p-test';
-	// Seed default: raster_grid + GHS-POP preset, no raster file yet.
+	// Seed default: raster_grid + GHSL auto-fetch.
 	projectStore.config.sources.population = {
 		loader: 'raster_grid_loader',
-		preset: 'ghs_pop_2023a',
-		params: {}
+		preset: 'ghsl_ghs_pop_r2023a',
+		params: { fetch: { provider: 'ghsl' } }
 	};
 });
 
@@ -34,9 +34,10 @@ function mount() {
 	return render(Harness, { client: new QueryClient() });
 }
 
-test('shows the dropzone when no raster is configured', async () => {
+test('defaults to GHSL download mode', async () => {
 	const screen = mount();
-	await expect.element(screen.getByText(/population raster \(geotiff\)/i)).toBeInTheDocument();
+	await expect.element(screen.getByLabelText('Source')).toHaveValue('ghsl');
+	await expect.element(screen.getByText(/GHSL GHS-POP 3 arc-second/i)).toBeInTheDocument();
 });
 
 test('a configured uploaded raster re-shows its filename after reload', async () => {

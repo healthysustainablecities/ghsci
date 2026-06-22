@@ -115,7 +115,8 @@ registry error):
 toggle, because the WHO destinations overlay is itself the modern
 destination model used by the Family 1 accessibility indicators.
 Legacy parity for POI-driven indicators is handled at the indicator
-layer via `__legacy` slugs rather than in the loader. The
+layer via the published-default scoring parameters (one unified slug per
+metric), not in the loader. The
 `layer2_overlay_path` mechanism lets operators reproduce a
 city-specific destination set additively without mutating the
 packaged file.

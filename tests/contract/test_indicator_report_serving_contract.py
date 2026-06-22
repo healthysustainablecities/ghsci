@@ -53,6 +53,7 @@ from ghsci.storage.interfaces.report import (
     ReportDefinitionRow,
 )
 from ghsci.storage.interfaces.scenario import ScenarioDelta
+from tests._support.duckdb_backend import duckdb_backend
 
 _POLY_WKB_HEX = (
     "0103000000010000000500000000000000000000000000000000000000"
@@ -61,31 +62,10 @@ _POLY_WKB_HEX = (
 )
 
 
-@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
-def project_backend(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Any]:
-    kind: str = request.param
-    if kind == "memory":
-        from ghsci.storage.memory import MemoryBackend
-
-        yield MemoryBackend().open_project_backend(ProjectId(uuid4()))
-    else:
-        from ghsci.settings import DeploymentConfig
-        from ghsci.storage.duckdb import DuckdbBackend
-
-        deployment = DeploymentConfig.model_validate(
-            {
-                "storage": {
-                    "data_dir": str(tmp_path),
-                    "global_db_path": str(tmp_path / "global.duckdb"),
-                    "project_db_dir": str(tmp_path / "projects"),
-                }
-            }
-        )
-        backend = DuckdbBackend(deployment)
-        try:
-            yield backend.open_project_backend(ProjectId(uuid4()))
-        finally:
-            backend.close()
+@pytest.fixture
+def project_backend(tmp_path: Path) -> Iterator[Any]:
+    with duckdb_backend(tmp_path) as b:
+        yield b.open_project_backend(ProjectId(uuid4()))
 
 
 def _def(slug: str, *, status: str = "active") -> IndicatorDefinitionRow:
@@ -848,3 +828,30 @@ def test_delete_all_indicator_results(project_backend: Any) -> None:
     assert len(project_backend.feature.list_current_features()) == 1
     # Idempotent: a second call is a no-op.
     assert repo.delete_all() == 0
+
+
+@pytest.mark.contract
+def test_current_succeeded_sets_by_slug(project_backend: Any) -> None:
+    """The batch read-model behind GET /indicators: current succeeded set per
+    slug, keyed by slug, filtered by network_mode, excluding non-succeeded.
+    Parity across both adapters (one query in duckdb)."""
+    from datetime import UTC, datetime
+
+    _seed_indicator(project_backend)
+    repo = project_backend.indicator_result
+
+    walk = _open_set(project_backend, mode="walking", fp="a")
+    repo.complete_result_set(
+        walk.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+    # A cycling set left RUNNING — must NOT count as computed for cycling.
+    _open_set(project_backend, mode="cycling", fp="b")
+
+    walking = repo.current_succeeded_sets_by_slug(network_mode="walking")
+    assert set(walking) == {"pop_per_sqkm"}
+    assert walking["pop_per_sqkm"].id == walk.id
+
+    # Cycling has only a running set → no current succeeded.
+    assert repo.current_succeeded_sets_by_slug(network_mode="cycling") == {}
+    # A mode with nothing at all → empty.
+    assert repo.current_succeeded_sets_by_slug(network_mode="driving") == {}

@@ -26,7 +26,8 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.storage.errors import NotFoundError
+from ghsci.loaders.types import CuratedWriteBatch
+from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -36,34 +37,15 @@ from ghsci.storage.ids import (
     ProjectId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
+from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
+from tests._support.duckdb_backend import duckdb_backend
 
 
-@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
-def project_backend(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Any]:
-    kind: str = request.param
-    if kind == "memory":
-        from ghsci.storage.memory import MemoryBackend
-
-        yield MemoryBackend().open_project_backend(ProjectId(uuid4()))
-    else:
-        from ghsci.settings import DeploymentConfig
-        from ghsci.storage.duckdb import DuckdbBackend
-
-        deployment = DeploymentConfig.model_validate(
-            {
-                "storage": {
-                    "data_dir": str(tmp_path),
-                    "global_db_path": str(tmp_path / "global.duckdb"),
-                    "project_db_dir": str(tmp_path / "projects"),
-                }
-            }
-        )
-        backend = DuckdbBackend(deployment)
-        try:
-            yield backend.open_project_backend(ProjectId(uuid4()))
-        finally:
-            backend.close()
+@pytest.fixture
+def project_backend(tmp_path: Path) -> Iterator[Any]:
+    with duckdb_backend(tmp_path) as b:
+        yield b.open_project_backend(ProjectId(uuid4()))
 
 
 # A unit-square polygon in EPSG:4326 — minimum valid WKB for a polygon.
@@ -116,6 +98,23 @@ def _feature_write(
         source_record_ref=record_ref,
         valid_from=datetime.now(UTC),
     )
+
+
+def _feature_write_with_id(
+    *,
+    ftype_id: FeatureTypeId,
+    src_id: DataSourceId,
+    run_id: IngestionRunId,
+    feature_id: FeatureId,
+    record_ref: str,
+    attrs: dict[str, object],
+) -> FeatureWrite:
+    return _feature_write(
+        ftype_id=ftype_id,
+        src_id=src_id,
+        run_id=run_id,
+        record_ref=record_ref,
+    ).model_copy(update={"id": feature_id, "attributes_json": attrs})
 
 
 def _obs_write(
@@ -465,6 +464,150 @@ def test_indicator_read_excludes_observations_on_retired_features(
         feature_type_slug="grid_cell",
     )
     assert values == {feat_b.id: 2.0}
+
+
+@pytest.mark.contract
+def test_apply_batch_remaps_observations_to_replaced_feature(
+    project_backend: Any,
+) -> None:
+    """Batch-level identity map: observations follow replacement feature ids.
+
+    A loader may reuse the same provisional deterministic id for a logical
+    feature. When changed feature content forces retire-then-insert, the storage
+    batch boundary must attach the new observation to the actual current row id
+    and retire the old observation on the retired feature.
+    """
+    ftype, src, run = _seed(project_backend)
+    provisional = FeatureId(uuid4())
+
+    first_feature = _feature_write_with_id(
+        ftype_id=ftype,
+        src_id=src,
+        run_id=run,
+        feature_id=provisional,
+        record_ref="px_1_1",
+        attrs={"version": 1},
+    )
+    project_backend.apply_curated_write_batch(
+        CuratedWriteBatch(
+            features=[first_feature],
+            observations=[
+                _obs_write(
+                    feature_id=provisional,
+                    src_id=src,
+                    run_id=run,
+                    value_numeric=1.0,
+                )
+            ],
+        )
+    )
+
+    run2 = IngestionRunId(uuid4())
+    second_feature = _feature_write_with_id(
+        ftype_id=ftype,
+        src_id=src,
+        run_id=run2,
+        feature_id=provisional,
+        record_ref="px_1_1",
+        attrs={"version": 2},
+    )
+    applied = project_backend.apply_curated_write_batch(
+        CuratedWriteBatch(
+            features=[second_feature],
+            observations=[
+                _obs_write(
+                    feature_id=provisional,
+                    src_id=src,
+                    run_id=run2,
+                    value_numeric=2.0,
+                )
+            ],
+        )
+    )
+    [current_feature] = applied["features"]
+    assert current_feature.id != provisional
+
+    values = project_backend.observation.list_current_values(
+        attribute_key="population_total", feature_type_slug="grid_cell"
+    )
+    assert values == {current_feature.id: 2.0}
+    assert project_backend.observation.list_for_feature(provisional) == []
+
+
+@pytest.mark.contract
+def test_apply_batch_remaps_relationship_endpoints_to_replaced_features(
+    project_backend: Any,
+) -> None:
+    """Batch-level identity map remaps both parent and child endpoints."""
+    ftype, src, run = _seed(project_backend)
+    parent_provisional = FeatureId(uuid4())
+    child_provisional = FeatureId(uuid4())
+
+    def batch(run_id: IngestionRunId, version: int) -> CuratedWriteBatch:
+        parent = _feature_write_with_id(
+            ftype_id=ftype,
+            src_id=src,
+            run_id=run_id,
+            feature_id=parent_provisional,
+            record_ref="parent",
+            attrs={"version": version},
+        )
+        child = _feature_write_with_id(
+            ftype_id=ftype,
+            src_id=src,
+            run_id=run_id,
+            feature_id=child_provisional,
+            record_ref="child",
+            attrs={"version": version},
+        )
+        return CuratedWriteBatch(
+            features=[parent, child],
+            relationships=[
+                RelationshipWrite(
+                    parent_feature_id=parent_provisional,
+                    child_feature_id=child_provisional,
+                    relationship_kind="spatial_containment",
+                    derived_from_ingestion_run_id=run_id,
+                    valid_from=datetime.now(UTC),
+                )
+            ],
+        )
+
+    project_backend.apply_curated_write_batch(batch(run, 1))
+
+    run2 = IngestionRunId(uuid4())
+    applied = project_backend.apply_curated_write_batch(batch(run2, 2))
+    by_ref = {row.source_record_ref: row for row in applied["features"]}
+    current_parent = by_ref["parent"]
+    current_child = by_ref["child"]
+    assert current_parent.id != parent_provisional
+    assert current_child.id != child_provisional
+
+    rel = project_backend.feature_relationship.list_parent_of(
+        current_child.id, relationship_kind="spatial_containment"
+    )
+    assert rel is not None
+    assert rel.parent_feature_id == current_parent.id
+    assert rel.child_feature_id == current_child.id
+
+
+@pytest.mark.contract
+def test_direct_observation_write_to_retired_feature_fails(
+    project_backend: Any,
+) -> None:
+    ftype, src, run = _seed(project_backend)
+    [old_feature] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref="a")]
+    )
+    run2 = IngestionRunId(uuid4())
+    project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run2, record_ref="b")]
+    )
+
+    with pytest.raises(PreconditionFailedError):
+        project_backend.observation.bulk_upsert_current_observations(
+            [_obs_write(feature_id=old_feature.id, src_id=src, run_id=run2)]
+        )
 
 
 @pytest.mark.contract

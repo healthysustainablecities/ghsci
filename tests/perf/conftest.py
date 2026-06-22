@@ -7,11 +7,9 @@ pytest invocation. We never re-seed between indicators — each
 ``indicator_result_set`` rows; subsequent composites pick those up
 through the worker's natural dependency resolution.
 
-Backend is DuckDB-exclusive (no MemoryBackend parameterisation):
-the indicator-result lookups against MemoryBackend are O(N) scans
-and the per-benchmark wall-clock cost we measure must reflect the
-realistic production path. MemoryBackend's perf is an open finding
-documented in CLAUDE.md.
+Backend is DuckDB — the single v1 persistence implementation — so the
+per-benchmark wall-clock cost we measure reflects the realistic production
+path.
 
 The fixture scale is operator-controlled via the ``GHSCI_BENCH_SCALE``
 env var: ``small`` (default, ~200 cells, ~5s seed), ``medium``

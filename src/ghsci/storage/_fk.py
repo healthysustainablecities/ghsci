@@ -7,9 +7,9 @@ The SQL FKs on ``curated.observation.feature_id``,
 0006 / 0003), so referential integrity against ``curated.feature`` is
 enforced in the application layer instead.
 
-Both the DuckDB and memory adapters perform that check and raise the *same*
-error. This module is the single source of that error message so the two
-backends stay provably in lockstep (the same rationale as
+The duckdb adapter performs that check and raises this error. This module is the
+single source of that error message — a backend-neutral SSOT every adapter
+(duckdb today, any future backend) shares (the same rationale as
 ``codenames.free_codename`` and ``scenario_overlay``).
 """
 
@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ghsci.storage.errors import NotFoundError
+from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 
 
 def unknown_feature_ids_error(entity: str, missing: set[Any]) -> NotFoundError:
@@ -32,4 +32,14 @@ def unknown_feature_ids_error(entity: str, missing: set[Any]) -> NotFoundError:
     return NotFoundError(
         f"{entity} references {len(missing)} unknown feature_id(s); "
         f"first: {next(iter(missing))!r}",
+    )
+
+
+def inactive_feature_ids_error(
+    entity: str, inactive: set[Any]
+) -> PreconditionFailedError:
+    """Build the error raised when current rows reference retired features."""
+    return PreconditionFailedError(
+        f"{entity} references {len(inactive)} non-current feature_id(s); "
+        f"first: {next(iter(inactive))!r}",
     )

@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict
 from ghsci.loaders.builtins._population_fetch import _download_to_cache
 
 GtfsProvider = Literal["mobilitydatabase", "transitland"]
+GtfsCandidateMatchQuality = Literal["verified", "weak_metadata", "rejected"]
 
 _MOBILITYDB_FEEDS_CSV = "https://files.mobilitydatabase.org/feeds_v2.csv"
 _TRANSITLAND_BASE = "https://api.transit.land/api/v2/rest"
@@ -69,6 +70,8 @@ class GtfsFeedCandidate(BaseModel):
     license: str | None = None
     download_url: str | None = None
     """Keyless direct download when the provider exposes one (MobilityData)."""
+    match_quality: GtfsCandidateMatchQuality | None = None
+    rejection_reason: str | None = None
 
 
 def _bbox_intersects(a: Bbox, b: Bbox) -> bool:

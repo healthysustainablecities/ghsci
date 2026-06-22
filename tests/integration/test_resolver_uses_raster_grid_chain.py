@@ -53,21 +53,20 @@ from ghsci.testing import (
     make_population_source,
     make_project_config,
 )
+from tests._support.duckdb_backend import duckdb_backend
 
 
 @pytest.fixture
 def project_backend(
     tmp_path: Path,
 ) -> Iterator[tuple[Any, Any, ProjectId, ConfigSnapshotId]]:
-    """Memory backend for fast resolver-shape assertions."""
-    from ghsci.storage.memory import MemoryBackend
-
+    """Real ephemeral DuckDB backend for resolver-shape assertions."""
     project_id = ProjectId(uuid4())
     snapshot_id = ConfigSnapshotId(uuid4())
-    backend = MemoryBackend()
-    pb = backend.open_project_backend(project_id)
-    pb.indicator_catalog.sync(indicator_registry.to_manifest())
-    yield backend, pb, project_id, snapshot_id
+    with duckdb_backend(tmp_path) as backend:
+        pb = backend.open_project_backend(project_id)
+        pb.indicator_catalog.sync(indicator_registry.to_manifest())
+        yield backend, pb, project_id, snapshot_id
 
 
 def _make_synthetic_cog(path: Path) -> None:

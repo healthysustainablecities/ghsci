@@ -15,8 +15,9 @@ Deltas are applied in **root-to-leaf** chain order so a leaf scenario
 supersedes its ancestors.
 
 This module is backend-agnostic: it consumes a ``ScenarioRepository``
-(any implementation) and rows already fetched from baseline. Both
-in-memory and DuckDB feature/observation repositories call into here.
+(any implementation) and rows already fetched from baseline. The DuckDB
+feature/observation repositories call into here (and any future backend's
+would too).
 """
 
 from __future__ import annotations

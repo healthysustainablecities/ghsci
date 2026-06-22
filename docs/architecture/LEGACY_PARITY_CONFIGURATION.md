@@ -273,7 +273,7 @@ service period `20230405..20230605`). Use a typical midweek date.
 spanning ~12 OSM tag keys with dozens of value exclusions
 (`/global-indicators/process/configuration/templates/osm_open_space.yml`).
 v2 currently uses a simpler tag predicate. On Las Palmas this gives ~+22%
-on `pop_pct_access_500m_public_open_space_any_score__legacy`.
+on `pop_pct_access_500m_public_open_space_any_score`.
 
 Future config knob (TBD): `open_space.tag_predicates`
 accepting the same multi-key dictionary legacy uses, applied in the

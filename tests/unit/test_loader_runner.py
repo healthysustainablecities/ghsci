@@ -1,4 +1,4 @@
-"""Tier 2 — LoaderRunner unit tests (MemoryBackend).
+"""Tier 2 — LoaderRunner unit tests (DuckDB backend).
 
 Covers two runner contracts that the Tier-3 contract suite
 (``tests/contract/test_loader_runner_contract.py``) doesn't reach:
@@ -33,7 +33,7 @@ from ghsci.loaders.decorator import LoaderDefinitionError
 from ghsci.loaders.registry import LoaderRegistryError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 from ghsci.storage.interfaces.feature import FeatureWrite
-from ghsci.storage.memory import MemoryBackend
+from tests._support.duckdb_backend import duckdb_backend
 
 _POLY_WKB_HEX = (
     "0103000000010000000500000000000000000000000000000000000000"
@@ -54,9 +54,10 @@ def _isolate_loaders() -> Iterator[None]:
 
 
 @pytest.fixture
-def project_backend() -> tuple[Any, ProjectId]:
+def project_backend(tmp_path: Path) -> Iterator[tuple[Any, ProjectId]]:
     project_id = ProjectId(uuid4())
-    return MemoryBackend().open_project_backend(project_id), project_id
+    with duckdb_backend(tmp_path) as _db:
+        yield _db.open_project_backend(project_id), project_id
 
 
 def _seed_feature_type_and_source(

@@ -108,6 +108,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/curated-integrity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Audit Project Curated Integrity
+         * @description Audit current curated dependent rows for one project.
+         *
+         *     This is the production diagnostic for stale canonical attachments: current
+         *     observations on retired features, current relationships with retired
+         *     endpoints, and choropleth layers whose current features lack current values.
+         */
+        get: operations["audit_project_curated_integrity_api_v1_projects__project_id__curated_integrity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/curated-integrity/repair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Repair Project Curated Integrity
+         * @description Retire invalid current dependent rows and invalidate layer cache.
+         *
+         *     The repair is intentionally conservative: it does not guess-remap values.
+         *     Affected projects should be re-applied afterwards so loaders re-emit
+         *     authoritative observations against current feature row IDs.
+         */
+        post: operations["repair_project_curated_integrity_api_v1_projects__project_id__curated_integrity_repair_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/apply": {
         parameters: {
             query?: never;
@@ -434,6 +482,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/catalog/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Metrics
+         * @description Indicator catalog projected as **metric families** — one conceptual
+         *     indicator across its spatial grains (e.g. access to open space at
+         *     sample_point / grid_cell / region), with the preferred display grain. The
+         *     consumption view of the rollup model; backs the results explorer's grain
+         *     selector. Execution still runs per-slug.
+         */
+        get: operations["list_metrics_api_v1_catalog_metrics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/catalog/gtfs-feeds": {
         parameters: {
             query?: never;
@@ -542,6 +614,46 @@ export interface paths {
         get: operations["example_config_api_v1_config_example_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/gtfs/preflight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preflight Gtfs
+         * @description Check whether a GTFS feed is usable by GHSCI for a date/window.
+         */
+        post: operations["preflight_gtfs_api_v1_gtfs_preflight_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/gtfs/discover-verified": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Discover Verified Gtfs
+         * @description Find GTFS candidates and only return feeds proven usable for this AOI.
+         */
+        post: operations["discover_verified_gtfs_api_v1_gtfs_discover_verified_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -743,6 +855,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/analysis/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Analysis State */
+        get: operations["get_analysis_state_api_v1_projects__project_id__analysis_state_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/analysis/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Analysis
+         * @description Reconcile the project toward ``current`` by launching the next run.
+         *
+         *     Map layers stale/missing → ``apply`` (worker, build page). Otherwise, only
+         *     indicators stale → ``indicator_only`` (in-process, map stays live). Already
+         *     current or config incomplete → launch nothing.
+         */
+        post: operations["run_analysis_api_v1_projects__project_id__analysis_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/layers": {
         parameters: {
             query?: never;
@@ -906,6 +1059,56 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AnalysisComponentState */
+        AnalysisComponentState: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
+            /** Run Id */
+            run_id?: string | null;
+            /**
+             * Reason Codes
+             * @default []
+             */
+            reason_codes: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "previous_run_failed")[];
+        };
+        /** AnalysisRunResponse */
+        AnalysisRunResponse: {
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /** Run Id */
+            run_id?: string | null;
+            /** Run Kind */
+            run_kind?: string | null;
+            /** Status */
+            status: string;
+            state: components["schemas"]["AnalysisState"];
+        };
+        /** AnalysisState */
+        AnalysisState: {
+            /** Project Id */
+            project_id: string;
+            map_layers: components["schemas"]["AnalysisComponentState"];
+            indicators: components["schemas"]["AnalysisComponentState"];
+            results: components["schemas"]["AnalysisComponentState"];
+            /**
+             * Overall Status
+             * @enum {string}
+             */
+            overall_status: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
+            /**
+             * Reasons
+             * @default []
+             */
+            reasons: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "previous_run_failed")[];
+            /** Active Run Id */
+            active_run_id?: string | null;
+        };
         /** ApplyResponse */
         ApplyResponse: {
             /**
@@ -1017,24 +1220,55 @@ export interface components {
             status: "cancellation_requested" | "already_terminal";
         };
         /**
-         * ChoroplethMeta
-         * @description Graduated-colour scale for a choropleth layer, computed server-side once so
-         *     every tile + the legend share the SAME class breaks (per-tile MVT can't derive
-         *     global quantiles). The frontend maps ``breaks`` → ramp colours.
-         *
-         *     ``breaks`` are the interior quantile boundaries (``len == classes - 1``,
-         *     strictly increasing); ``min``/``max`` bound the legend. Colours are a frontend
-         *     concern (the ramp lives there), so they're intentionally not carried here.
+         * ChoroplethCoverageIssue
+         * @description One choropleth layer's missing-value count.
          */
-        ChoroplethMeta: {
+        ChoroplethCoverageIssue: {
+            /** Type Slug */
+            type_slug: string;
+            /** Attribute Key */
+            attribute_key: string;
+            /** Current Features */
+            current_features: number;
+            /** Features Missing Current Value */
+            features_missing_current_value: number;
+        };
+        /**
+         * ChoroplethStats
+         * @description The DATA summary a choropleth layer needs for CLIENT-SIDE classification — the
+         *     global value distribution the frontend can't derive from vector tiles (which are
+         *     viewport subsets). This is the tilestats-in-TileJSON pattern: a compact summary
+         *     rides the manifest (the TileJSON-equivalent), fetched once + cached, so geojson
+         *     and MVT layers classify identically.
+         *
+         *     ``percentiles`` is an evenly-spaced quantile array (0%,1%,…,100% → 101 points): a
+         *     fixed-size sorted resample of the distribution that serves every classification
+         *     method client-side — ``min``/``max`` for equal-interval, interpolation for
+         *     quantile, a faithful input for ckmeans natural breaks — regardless of feature
+         *     count. It is DATA, not a classification DECISION: the frontend still picks the
+         *     method, class count, and ramp and computes the breaks.
+         */
+        ChoroplethStats: {
             /** Attribute */
             attribute: string;
-            /** Breaks */
-            breaks: number[];
             /** Min */
             min: number;
             /** Max */
             max: number;
+            /** Percentiles */
+            percentiles: number[];
+        };
+        /**
+         * CuratedIntegrityAudit
+         * @description Canonical dependent-row integrity report for one project backend.
+         */
+        CuratedIntegrityAudit: {
+            /** Current Observations On Retired Features */
+            current_observations_on_retired_features: number;
+            /** Current Relationships With Retired Endpoints */
+            current_relationships_with_retired_endpoints: number;
+            /** Choropleth Coverage */
+            choropleth_coverage: components["schemas"]["ChoroplethCoverageIssue"][];
         };
         /** CurrentRegionResponse */
         CurrentRegionResponse: {
@@ -1104,6 +1338,74 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** GtfsPreflightBody */
+        GtfsPreflightBody: {
+            /** Source Path */
+            source_path?: string | null;
+            /** Fetch */
+            fetch?: {
+                [key: string]: unknown;
+            } | null;
+            /** Representative Date */
+            representative_date: string;
+            /**
+             * Time Window
+             * @default weekday_am_peak
+             * @enum {string}
+             */
+            time_window: "weekday_am_peak" | "weekday_midday" | "weekday_pm_peak" | "weekday_evening" | "weekday_night" | "saturday_daytime" | "sunday_daytime";
+            /** Route Types */
+            route_types?: (0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 11 | 12)[] | null;
+            /** Agency Ids */
+            agency_ids?: string[] | null;
+            /**
+             * Interpolate Stop Times
+             * @default false
+             */
+            interpolate_stop_times: boolean;
+            /** Bbox */
+            bbox?: [
+                number,
+                number,
+                number,
+                number
+            ] | null;
+        };
+        /** GtfsVerifiedDiscoveryBody */
+        GtfsVerifiedDiscoveryBody: {
+            /**
+             * Provider
+             * @default mobilitydatabase
+             * @enum {string}
+             */
+            provider: "mobilitydatabase" | "transitland";
+            /** Bbox */
+            bbox: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Representative Date */
+            representative_date: string;
+            /**
+             * Time Window
+             * @default weekday_am_peak
+             * @enum {string}
+             */
+            time_window: "weekday_am_peak" | "weekday_midday" | "weekday_pm_peak" | "weekday_evening" | "weekday_night" | "saturday_daytime" | "sunday_daytime";
+            /** Country Code */
+            country_code?: string | null;
+            /** Route Types */
+            route_types?: (0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 11 | 12)[] | null;
+            /** Agency Ids */
+            agency_ids?: string[] | null;
+            /**
+             * Interpolate Stop Times
+             * @default false
+             */
+            interpolate_stop_times: boolean;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1114,10 +1416,11 @@ export interface components {
          * @description One catalog indicator + its computed status for this project.
          *
          *     Carries the indicator's ``parameters_schema`` (JSON Schema from its Pydantic
-         *     parameter model) and modern↔``__legacy`` pairing so the web UI can render a
-         *     per-indicator config form and a variant toggle. The current per-project
-         *     override/disabled *values* are NOT here — the UI reads those from its own
-         *     project draft (``config.indicators``).
+         *     parameter model) so the web UI can render a per-indicator config form. The
+         *     catalog is a single unified set — the legacy/modern method choice is a
+         *     *parameter* on each slug, not a separate ``__legacy`` twin. The current
+         *     per-project override/disabled *values* are NOT here — the UI reads those from
+         *     its own project draft (``config.indicators``).
          */
         IndicatorListItem: {
             /** Slug */
@@ -1143,13 +1446,6 @@ export interface components {
             parameters_schema: {
                 [key: string]: unknown;
             };
-            /**
-             * Is Legacy
-             * @default false
-             */
-            is_legacy: boolean;
-            /** Variant Slug */
-            variant_slug?: string | null;
             /** Computed */
             computed: boolean;
             /** Result Set Id */
@@ -1245,7 +1541,9 @@ export interface components {
             default_visible: boolean;
             /** Scenario Aware */
             scenario_aware: boolean;
-            choropleth?: components["schemas"]["ChoroplethMeta"] | null;
+            /** Choropleth Attribute */
+            choropleth_attribute?: string | null;
+            choropleth_stats?: components["schemas"]["ChoroplethStats"] | null;
             /** Geojson Url */
             geojson_url?: string | null;
             /** Tile Url Template */
@@ -1275,10 +1573,10 @@ export interface components {
             compute_running: boolean;
             /**
              * Data State
-             * @default fresh
+             * @default current
              * @enum {string}
              */
-            data_state: "building" | "empty" | "incomplete" | "stale" | "fresh" | "failed";
+            data_state: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
             last_run?: components["schemas"]["LastRun"] | null;
         };
         /** PageEnvelope[RunResponse] */
@@ -1808,6 +2106,68 @@ export interface operations {
             };
         };
     };
+    audit_project_curated_integrity_api_v1_projects__project_id__curated_integrity_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CuratedIntegrityAudit"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    repair_project_curated_integrity_api_v1_projects__project_id__curated_integrity_repair_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CuratedIntegrityAudit"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     apply_api_v1_projects__project_id__apply_post: {
         parameters: {
             query?: {
@@ -2273,6 +2633,26 @@ export interface operations {
             };
         };
     };
+    list_metrics_api_v1_catalog_metrics_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     discover_gtfs_feeds_api_v1_catalog_gtfs_feeds_get: {
         parameters: {
             query: {
@@ -2382,6 +2762,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    preflight_gtfs_api_v1_gtfs_preflight_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GtfsPreflightBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discover_verified_gtfs_api_v1_gtfs_discover_verified_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GtfsVerifiedDiscoveryBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -2623,6 +3069,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssetListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_analysis_state_api_v1_projects__project_id__analysis_state_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_analysis_api_v1_projects__project_id__analysis_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisRunResponse"];
                 };
             };
             /** @description Validation Error */

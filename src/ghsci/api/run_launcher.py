@@ -10,24 +10,28 @@ this module owns the shared launch mechanics.
 from __future__ import annotations
 
 import asyncio
+import logging
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from fastapi import Request
 
+from ghsci.orchestration.run_finalize import finalize_run
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.backend import GlobalBackend
 
-TERMINAL_STATUSES = frozenset({"succeeded", "partial_success", "failed", "cancelled"})
+_log = logging.getLogger("ghsci.api.run_launcher")
 
 
 @dataclass(frozen=True)
 class ApplyPaths:
     """Every deployment-derived filesystem location the apply/indicator path
-    needs, resolved once per request. With no deployment bound (MemoryBackend /
-    tests that wire a backend directly via ``create_app(backend)``), the OS
-    tempdir stands in and uploads/staging are disabled.
+    needs, resolved once per request. With no deployment bound (a test app that
+    wires a backend directly via ``create_app(backend)`` without a deployment),
+    the OS tempdir stands in and uploads/staging are disabled.
 
     - ``scratch_root``: parent under which the orchestrator materializes a
       per-run scratch subdirectory inside ``prepare()``. No filesystem I/O here.
@@ -43,6 +47,7 @@ class ApplyPaths:
     staging_dir: Path | None
     population_cache_dir: Path
     gtfs_cache_dir: Path
+    transitland_api_key: str | None
     cache_root: Path
     scratch_root: Path
     artifact_root: Path
@@ -60,6 +65,7 @@ def resolve_paths(request: Request, project_id: ProjectId) -> ApplyPaths:
             staging_dir=None,
             population_cache_dir=Path("data") / "cache" / "population",
             gtfs_cache_dir=Path("data") / "cache" / "gtfs",
+            transitland_api_key=None,
             cache_root=Path("data") / "cache",
             scratch_root=tmp / "ghsci-scratch",
             artifact_root=tmp / "ghsci-artifacts" / str(project_id),
@@ -71,6 +77,7 @@ def resolve_paths(request: Request, project_id: ProjectId) -> ApplyPaths:
         staging_dir=data_dir / "staging",
         population_cache_dir=deployment.cache.dir_for("population"),
         gtfs_cache_dir=deployment.cache.dir_for("gtfs"),
+        transitland_api_key=deployment.gtfs.transitland_api_key,
         # Cross-project Tier-1 cache root (``cache.dir``); each loader namespaces
         # under it (``cache.dir/osm`` etc.). ``cache.enabled=False`` disables
         # caching globally; loaders fall back to recompute when this is unused.
@@ -100,8 +107,9 @@ def should_use_worker(deployment: Any, *, run_kind: str = "apply") -> bool:
       map stays fully readable while indicators compute (they don't touch geometry).
       The compute (rustworkx/numpy) is far less crash-prone than ingest.
 
-    The in-process path is also the TEST/DEV seam — MemoryBackend apps have no
-    deployment, and loader-chain-stub tests set ``apply_in_subprocess=False``."""
+    The in-process path is also the TEST/DEV seam — a test app with no bound
+    deployment has no deployment, and loader-chain-stub tests set
+    ``apply_in_subprocess=False``."""
     if deployment is None or not deployment.executor.apply_in_subprocess:
         return False
     return run_kind in ("apply", "partial_apply")
@@ -128,7 +136,7 @@ async def dispatch_and_wait(
     use_worker: bool,
     handle: Any,
     orch: Any,
-    backend: Any,
+    backend: GlobalBackend,
     wait_s: float,
 ) -> str:
     """Dispatch the prepared run off the event loop and optionally block up to
@@ -166,10 +174,85 @@ async def dispatch_and_wait(
     return final_status
 
 
+def fail_owned_run(
+    backend: GlobalBackend,
+    run_row: Any,
+    label: str,
+    exc: Exception,
+    *,
+    cleanup: Callable[[], None] | None = None,
+) -> None:
+    """Mark the owned run ``failed`` (best-effort) when a Phase-5 setup/spawn step
+    raises before dispatch, so it doesn't strand ``pending`` until startup
+    reconciliation; ``cleanup`` (e.g. unlink staged uploads) runs afterward.
+    Shared by both run-launching routes so the failure path can't drift.
+
+    Pre-dispatch, so there is no event bus yet (``bus=None``): :func:`finalize_run`
+    does just the durable best-effort ``complete_run`` here — the same terminal
+    write the orchestrator + worker supervisor use (on failure it strands
+    ``pending`` until startup reconciliation, logged there)."""
+    finalize_run(
+        run_repo=backend.run,
+        bus=None,
+        run_id=run_row.id,
+        status="failed",
+        error=f"{label}: {type(exc).__name__}: {exc}",
+    )
+    if cleanup is not None:
+        cleanup()
+
+
+def launch_run(
+    *,
+    request: Request,
+    backend: GlobalBackend,
+    run_row: Any,
+    use_worker: bool,
+    project_id: ProjectId,
+    build_job: Callable[[], Any],
+    build_orch: Callable[[], tuple[Any, Any]],
+    cleanup: Callable[[], None] | None = None,
+) -> tuple[Any, Any, Any]:
+    """Shared launch tail for the apply + indicator-run routes, so the two paths
+    can never drift.
+
+    Either spawns + tracks a crash-isolated worker (``use_worker``) or builds +
+    prepares an in-process ``Orchestrator``; on a setup/spawn failure it marks the
+    owned run failed (best-effort, then ``cleanup``) and re-raises. Returns
+    ``(orch, handle, run_row)`` for :func:`dispatch_and_wait` — exactly one of
+    ``orch`` / ``handle`` is non-``None``; ``run_row`` is the (in-process:
+    prepared) row.
+
+    The route supplies the kind-specific thunks: ``build_job`` returns the
+    ``WorkerJob`` (worker path); ``build_orch`` opens/resolves then builds +
+    ``prepare``s the ``Orchestrator``, returning ``(orch, prepared_run_row)``
+    (in-process path). The worker handle-release, supervisor spawn, and
+    best-effort failure marking are identical and owned here."""
+    if use_worker:
+        # Release any cached project-DB handle so the worker can open the project
+        # DB read-write exclusively (DuckDB is single-writer/file).
+        backend.close_project_backend(project_id)
+        try:
+            handle = request.app.state.worker_supervisor.spawn(
+                build_job(), backend=backend, bus=request.app.state.event_bus
+            )
+        except Exception as exc:
+            fail_owned_run(backend, run_row, "worker_spawn", exc, cleanup=cleanup)
+            raise
+        return None, handle, run_row
+    try:
+        orch, run_row = build_orch()
+    except Exception as exc:
+        fail_owned_run(backend, run_row, "phase5_setup", exc, cleanup=cleanup)
+        raise
+    return orch, None, run_row
+
+
 __all__ = [
-    "TERMINAL_STATUSES",
     "ApplyPaths",
     "dispatch_and_wait",
+    "fail_owned_run",
+    "launch_run",
     "parse_wait_seconds",
     "resolve_paths",
     "should_use_worker",

@@ -203,6 +203,94 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/curated-integrity": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Audit Project Curated Integrity",
+        "description": "Audit current curated dependent rows for one project.\n\nThis is the production diagnostic for stale canonical attachments: current\nobservations on retired features, current relationships with retired\nendpoints, and choropleth layers whose current features lack current values.",
+        "operationId": "audit_project_curated_integrity_api_v1_projects__project_id__curated_integrity_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CuratedIntegrityAudit"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/curated-integrity/repair": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Repair Project Curated Integrity",
+        "description": "Retire invalid current dependent rows and invalidate layer cache.\n\nThe repair is intentionally conservative: it does not guess-remap values.\nAffected projects should be re-applied afterwards so loaders re-emit\nauthoritative observations against current feature row IDs.",
+        "operationId": "repair_project_curated_integrity_api_v1_projects__project_id__curated_integrity_repair_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CuratedIntegrityAudit"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/apply": {
       "post": {
         "tags": [
@@ -903,6 +991,26 @@
         }
       }
     },
+    "/api/v1/catalog/metrics": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "List Metrics",
+        "description": "Indicator catalog projected as **metric families** \u2014 one conceptual\nindicator across its spatial grains (e.g. access to open space at\nsample_point / grid_cell / region), with the preferred display grain. The\nconsumption view of the rollup model; backs the results explorer's grain\nselector. Execution still runs per-slug.",
+        "operationId": "list_metrics_api_v1_catalog_metrics_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/catalog/gtfs-feeds": {
       "get": {
         "tags": [
@@ -1030,6 +1138,90 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/gtfs/preflight": {
+      "post": {
+        "tags": [
+          "gtfs"
+        ],
+        "summary": "Preflight Gtfs",
+        "description": "Check whether a GTFS feed is usable by GHSCI for a date/window.",
+        "operationId": "preflight_gtfs_api_v1_gtfs_preflight_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GtfsPreflightBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Preflight Gtfs Api V1 Gtfs Preflight Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/gtfs/discover-verified": {
+      "post": {
+        "tags": [
+          "gtfs"
+        ],
+        "summary": "Discover Verified Gtfs",
+        "description": "Find GTFS candidates and only return feeds proven usable for this AOI.",
+        "operationId": "discover_verified_gtfs_api_v1_gtfs_discover_verified_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GtfsVerifiedDiscoveryBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Discover Verified Gtfs Api V1 Gtfs Discover Verified Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }
@@ -1438,6 +1630,93 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/analysis/state": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "Get Analysis State",
+        "operationId": "get_analysis_state_api_v1_projects__project_id__analysis_state_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/analysis/run": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "Run Analysis",
+        "description": "Reconcile the project toward ``current`` by launching the next run.\n\nMap layers stale/missing \u2192 ``apply`` (worker, build page). Otherwise, only\nindicators stale \u2192 ``indicator_only`` (in-process, map stays live). Already\ncurrent or config incomplete \u2192 launch nothing.",
+        "operationId": "run_analysis_api_v1_projects__project_id__analysis_run_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisRunResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/layers": {
       "get": {
         "tags": [
@@ -1761,6 +2040,170 @@
   },
   "components": {
     "schemas": {
+      "AnalysisComponentState": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "current",
+              "stale",
+              "running",
+              "failed",
+              "incomplete"
+            ],
+            "title": "Status"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "reason_codes": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "missing_map_layers",
+                "missing_indicator_results",
+                "settings_changed",
+                "region_changed",
+                "population_source_changed",
+                "indicator_settings_changed",
+                "previous_run_failed"
+              ]
+            },
+            "type": "array",
+            "title": "Reason Codes",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "AnalysisComponentState"
+      },
+      "AnalysisRunResponse": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Project Id"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "run_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Kind"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AnalysisState"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "status",
+          "state"
+        ],
+        "title": "AnalysisRunResponse"
+      },
+      "AnalysisState": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "map_layers": {
+            "$ref": "#/components/schemas/AnalysisComponentState"
+          },
+          "indicators": {
+            "$ref": "#/components/schemas/AnalysisComponentState"
+          },
+          "results": {
+            "$ref": "#/components/schemas/AnalysisComponentState"
+          },
+          "overall_status": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "current",
+              "stale",
+              "running",
+              "failed",
+              "incomplete"
+            ],
+            "title": "Overall Status"
+          },
+          "reasons": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "missing_map_layers",
+                "missing_indicator_results",
+                "settings_changed",
+                "region_changed",
+                "population_source_changed",
+                "indicator_settings_changed",
+                "previous_run_failed"
+              ]
+            },
+            "type": "array",
+            "title": "Reasons",
+            "default": []
+          },
+          "active_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Run Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "map_layers",
+          "indicators",
+          "results",
+          "overall_status"
+        ],
+        "title": "AnalysisState"
+      },
       "ApplyResponse": {
         "properties": {
           "project_id": {
@@ -2021,18 +2464,41 @@
         "title": "CancelResponse",
         "description": "``POST /runs/{id}/cancel`` 202 body."
       },
-      "ChoroplethMeta": {
+      "ChoroplethCoverageIssue": {
+        "properties": {
+          "type_slug": {
+            "type": "string",
+            "title": "Type Slug"
+          },
+          "attribute_key": {
+            "type": "string",
+            "title": "Attribute Key"
+          },
+          "current_features": {
+            "type": "integer",
+            "title": "Current Features"
+          },
+          "features_missing_current_value": {
+            "type": "integer",
+            "title": "Features Missing Current Value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type_slug",
+          "attribute_key",
+          "current_features",
+          "features_missing_current_value"
+        ],
+        "title": "ChoroplethCoverageIssue",
+        "description": "One choropleth layer's missing-value count."
+      },
+      "ChoroplethStats": {
         "properties": {
           "attribute": {
             "type": "string",
             "title": "Attribute"
-          },
-          "breaks": {
-            "items": {
-              "type": "number"
-            },
-            "type": "array",
-            "title": "Breaks"
           },
           "min": {
             "type": "number",
@@ -2041,18 +2507,53 @@
           "max": {
             "type": "number",
             "title": "Max"
+          },
+          "percentiles": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Percentiles"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "attribute",
-          "breaks",
           "min",
-          "max"
+          "max",
+          "percentiles"
         ],
-        "title": "ChoroplethMeta",
-        "description": "Graduated-colour scale for a choropleth layer, computed server-side once so\nevery tile + the legend share the SAME class breaks (per-tile MVT can't derive\nglobal quantiles). The frontend maps ``breaks`` \u2192 ramp colours.\n\n``breaks`` are the interior quantile boundaries (``len == classes - 1``,\nstrictly increasing); ``min``/``max`` bound the legend. Colours are a frontend\nconcern (the ramp lives there), so they're intentionally not carried here."
+        "title": "ChoroplethStats",
+        "description": "The DATA summary a choropleth layer needs for CLIENT-SIDE classification \u2014 the\nglobal value distribution the frontend can't derive from vector tiles (which are\nviewport subsets). This is the tilestats-in-TileJSON pattern: a compact summary\nrides the manifest (the TileJSON-equivalent), fetched once + cached, so geojson\nand MVT layers classify identically.\n\n``percentiles`` is an evenly-spaced quantile array (0%,1%,\u2026,100% \u2192 101 points): a\nfixed-size sorted resample of the distribution that serves every classification\nmethod client-side \u2014 ``min``/``max`` for equal-interval, interpolation for\nquantile, a faithful input for ckmeans natural breaks \u2014 regardless of feature\ncount. It is DATA, not a classification DECISION: the frontend still picks the\nmethod, class count, and ramp and computes the breaks."
+      },
+      "CuratedIntegrityAudit": {
+        "properties": {
+          "current_observations_on_retired_features": {
+            "type": "integer",
+            "title": "Current Observations On Retired Features"
+          },
+          "current_relationships_with_retired_endpoints": {
+            "type": "integer",
+            "title": "Current Relationships With Retired Endpoints"
+          },
+          "choropleth_coverage": {
+            "items": {
+              "$ref": "#/components/schemas/ChoroplethCoverageIssue"
+            },
+            "type": "array",
+            "title": "Choropleth Coverage"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "current_observations_on_retired_features",
+          "current_relationships_with_retired_endpoints",
+          "choropleth_coverage"
+        ],
+        "title": "CuratedIntegrityAudit",
+        "description": "Canonical dependent-row integrity report for one project backend."
       },
       "CurrentRegionResponse": {
         "properties": {
@@ -2209,6 +2710,243 @@
         "title": "DraftBody",
         "description": "Permissive validation for ``PUT \u2026/draft``. The draft is a\nwork-in-progress, possibly-incomplete config (see\n``04_CONFIGURATION_MANAGEMENT.md`` \"Draft vs snapshot\"), so the\nonly hard requirement is the identity needed for the ``projects``\nrow; every other section is optional and passes through via\n``extra=\"allow\"``. Full ``ProjectConfig`` validation is deferred\nto apply."
       },
+      "GtfsPreflightBody": {
+        "properties": {
+          "source_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Path"
+          },
+          "fetch": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetch"
+          },
+          "representative_date": {
+            "type": "string",
+            "title": "Representative Date"
+          },
+          "time_window": {
+            "type": "string",
+            "enum": [
+              "weekday_am_peak",
+              "weekday_midday",
+              "weekday_pm_peak",
+              "weekday_evening",
+              "weekday_night",
+              "saturday_daytime",
+              "sunday_daytime"
+            ],
+            "title": "Time Window",
+            "default": "weekday_am_peak"
+          },
+          "route_types": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    11,
+                    12
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route Types"
+          },
+          "agency_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agency Ids"
+          },
+          "interpolate_stop_times": {
+            "type": "boolean",
+            "title": "Interpolate Stop Times",
+            "default": false
+          },
+          "bbox": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 4,
+                "minItems": 4
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "representative_date"
+        ],
+        "title": "GtfsPreflightBody"
+      },
+      "GtfsVerifiedDiscoveryBody": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "mobilitydatabase",
+              "transitland"
+            ],
+            "title": "Provider",
+            "default": "mobilitydatabase"
+          },
+          "bbox": {
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array",
+            "maxItems": 4,
+            "minItems": 4,
+            "title": "Bbox"
+          },
+          "representative_date": {
+            "type": "string",
+            "title": "Representative Date"
+          },
+          "time_window": {
+            "type": "string",
+            "enum": [
+              "weekday_am_peak",
+              "weekday_midday",
+              "weekday_pm_peak",
+              "weekday_evening",
+              "weekday_night",
+              "saturday_daytime",
+              "sunday_daytime"
+            ],
+            "title": "Time Window",
+            "default": "weekday_am_peak"
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "route_types": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer",
+                  "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    11,
+                    12
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route Types"
+          },
+          "agency_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agency Ids"
+          },
+          "interpolate_stop_times": {
+            "type": "boolean",
+            "title": "Interpolate Stop Times",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "bbox",
+          "representative_date"
+        ],
+        "title": "GtfsVerifiedDiscoveryBody"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -2283,22 +3021,6 @@
             "title": "Parameters Schema",
             "default": {}
           },
-          "is_legacy": {
-            "type": "boolean",
-            "title": "Is Legacy",
-            "default": false
-          },
-          "variant_slug": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Variant Slug"
-          },
           "computed": {
             "type": "boolean",
             "title": "Computed"
@@ -2350,7 +3072,7 @@
           "computed"
         ],
         "title": "IndicatorListItem",
-        "description": "One catalog indicator + its computed status for this project.\n\nCarries the indicator's ``parameters_schema`` (JSON Schema from its Pydantic\nparameter model) and modern\u2194``__legacy`` pairing so the web UI can render a\nper-indicator config form and a variant toggle. The current per-project\noverride/disabled *values* are NOT here \u2014 the UI reads those from its own\nproject draft (``config.indicators``)."
+        "description": "One catalog indicator + its computed status for this project.\n\nCarries the indicator's ``parameters_schema`` (JSON Schema from its Pydantic\nparameter model) so the web UI can render a per-indicator config form. The\ncatalog is a single unified set \u2014 the legacy/modern method choice is a\n*parameter* on each slug, not a separate ``__legacy`` twin. The current\nper-project override/disabled *values* are NOT here \u2014 the UI reads those from\nits own project draft (``config.indicators``)."
       },
       "IndicatorListResponse": {
         "properties": {
@@ -2538,10 +3260,21 @@
             "type": "boolean",
             "title": "Scenario Aware"
           },
-          "choropleth": {
+          "choropleth_attribute": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ChoroplethMeta"
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choropleth Attribute"
+          },
+          "choropleth_stats": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChoroplethStats"
               },
               {
                 "type": "null"
@@ -2640,15 +3373,15 @@
           "data_state": {
             "type": "string",
             "enum": [
-              "building",
-              "empty",
-              "incomplete",
+              "missing",
+              "current",
               "stale",
-              "fresh",
-              "failed"
+              "running",
+              "failed",
+              "incomplete"
             ],
             "title": "Data State",
-            "default": "fresh"
+            "default": "current"
           },
           "last_run": {
             "anyOf": [

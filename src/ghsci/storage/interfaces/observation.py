@@ -103,6 +103,13 @@ class ObservationRepository(Protocol):
         the invariant.
         """
 
+    def retire_current_for_retired_features(self) -> None:
+        """Retire current observations whose feature was retired in the same
+        curated write batch — the apply write path (``apply_curated_write_batch``)
+        calls this between the feature write and the observation write so orphaned
+        observations don't outlive their feature. Idempotent."""
+        ...
+
     def list_current_observations(
         self,
         *,
@@ -135,8 +142,9 @@ class ObservationRepository(Protocol):
         ``include_nulls=False`` (default): observations with
         ``value_numeric IS NULL`` are omitted from the result.
         ``include_nulls=True``: NULL observations included with value
-        ``None`` — Family 1 ``__legacy`` variants need this to detect
-        all-null columns.
+        ``None`` — the Family 1 access scores use this so an origin with no
+        reachable destination arrives as ``None`` and is scored 0 (rather than
+        dropped).
         """
 
     def list_for_feature(

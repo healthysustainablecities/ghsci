@@ -19,7 +19,6 @@ from ghsci.indicators.builtins._kernels import (
     element_wise_weighted_mean,
     grouped_mean,
     grouped_population_weighted_mean,
-    passthrough_obs,
     soft_threshold_score,
     z_score_sum_against_benchmark,
 )
@@ -101,30 +100,6 @@ def test_soft_threshold_finite_negative_distance_returns_zero() -> None:
     assert soft_threshold_score(-100.0, threshold_m=500, slope=5.0) == 0.0
     # Boundary: 0.0 is still valid (peak access).
     assert soft_threshold_score(0.0, threshold_m=500, slope=5.0) > 0.99
-
-
-# ---- passthrough_obs (Pattern B) ------------------------------------
-
-
-def test_passthrough_obs_emits_one_row_per_observation() -> None:
-    obs = [
-        _Row(feature_id=_fid("a"), value_numeric=10.0),
-        _Row(feature_id=_fid("b"), value_numeric=20.5),
-    ]
-    rows = list(passthrough_obs(obs))
-    assert len(rows) == 2
-    assert rows[0].value == 10.0
-    assert rows[1].value == 20.5
-
-
-def test_passthrough_obs_skips_none_values() -> None:
-    obs = [
-        _Row(feature_id=_fid("a"), value_numeric=None),
-        _Row(feature_id=_fid("b"), value_numeric=5.0),
-    ]
-    rows = list(passthrough_obs(obs))
-    assert len(rows) == 1
-    assert rows[0].feature_id == _fid("b")
 
 
 # ---- element_wise_max (Pattern C-max) -------------------------------
@@ -420,17 +395,6 @@ def test_grouped_pop_weighted_skips_zero_total_weight_groups() -> None:
 
 
 # ---- numeric corruption guards (NaN / Inf / negative weight) -------
-
-
-def test_passthrough_skips_nan_and_inf() -> None:
-    obs = [
-        _Row(_fid("a"), float("nan")),
-        _Row(_fid("b"), float("inf")),
-        _Row(_fid("c"), 5.0),
-    ]
-    rows = list(passthrough_obs(obs))
-    assert len(rows) == 1
-    assert rows[0].feature_id == _fid("c")
 
 
 def test_grouped_mean_skips_nan_and_inf_values() -> None:

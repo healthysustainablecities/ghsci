@@ -1,6 +1,6 @@
 """DuckDB-backed ``FeatureRelationshipRepository`` with closure maintenance.
 
-Mirrors ``InMemoryFeatureRelationshipRepository`` against DuckDB SQL.
+The ``FeatureRelationshipRepository`` implementation against DuckDB SQL.
 The closure-maintenance algorithm is the architecture doc's four-case
 update; ``bulk_upsert_current_relationships`` wraps the whole
 validate-retire-insert-closure loop in
@@ -25,7 +25,7 @@ import duckdb
 from ghsci.storage._closure_read import Direction, assert_acyclic_containment
 from ghsci.storage._relationship_validation import reject_self_loop, validate_kind
 from ghsci.storage.duckdb._shared import aware as _aware
-from ghsci.storage.duckdb._shared import validate_feature_ids_exist
+from ghsci.storage.duckdb._shared import bulk_insert_arrow, validate_feature_ids_current
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.ids import (
     FeatureId,
@@ -173,6 +173,19 @@ class DuckdbFeatureRelationshipRepository:
         by_id = {str(r[0]): r for r in rows}
         return [_row_from_tuple(by_id[i]) for i in inserted_ids]
 
+    def retire_current_for_retired_features(self) -> None:
+        """Retire current baseline relationships with retired endpoints."""
+        self._con.execute(
+            "UPDATE curated.feature_relationship "
+            "SET valid_to = ?, is_current = FALSE "
+            "WHERE is_current = TRUE AND scenario_id IS NULL "
+            "AND (parent_feature_id NOT IN "
+            "       (SELECT id FROM curated.feature WHERE is_current = TRUE) "
+            "     OR child_feature_id NOT IN "
+            "       (SELECT id FROM curated.feature WHERE is_current = TRUE))",
+            [datetime.now(UTC)],
+        )
+
     # ---- Bulk transitive (containment) path ------------------------
     #
     # The per-write loop (cycle-check + retire-existing + insert +
@@ -261,11 +274,11 @@ class DuckdbFeatureRelationshipRepository:
         # recompute over these base edges via a recursive CTE.
         new_ids = [str(uuid4()) for _ in writes]
         if writes:
-            import pyarrow as _pa
-
             n = len(writes)
-            table = _pa.table(
-                {
+            bulk_insert_arrow(
+                self._con,
+                relation="_rel_bulk_insert",
+                columns={
                     "id": new_ids,
                     "parent_feature_id": [str(w.parent_feature_id) for w in writes],
                     "child_feature_id": [str(w.child_feature_id) for w in writes],
@@ -284,16 +297,12 @@ class DuckdbFeatureRelationshipRepository:
                     "valid_to": [None] * n,
                     "is_current": [True] * n,
                     "created_at": [now] * n,
-                }
-            )
-            self._con.register("_rel_bulk_insert", table)
-            try:
-                self._con.execute(
+                },
+                insert_sql=(
                     f"INSERT INTO curated.feature_relationship ({_REL_COLUMNS}) "
                     f"SELECT {_REL_COLUMNS} FROM _rel_bulk_insert"
-                )
-            finally:
-                self._con.unregister("_rel_bulk_insert")
+                ),
+            )
 
         return new_ids
 
@@ -385,11 +394,11 @@ class DuckdbFeatureRelationshipRepository:
         # Bulk INSERT — vectorized Arrow ingestion.
         new_ids = [str(uuid4()) for _ in writes]
         if writes:
-            import pyarrow as _pa
-
             n = len(writes)
-            table = _pa.table(
-                {
+            bulk_insert_arrow(
+                self._con,
+                relation="_rel_slow_bulk_insert",
+                columns={
                     "id": new_ids,
                     "parent_feature_id": [str(w.parent_feature_id) for w in writes],
                     "child_feature_id": [str(w.child_feature_id) for w in writes],
@@ -408,16 +417,12 @@ class DuckdbFeatureRelationshipRepository:
                     "valid_to": [None] * n,
                     "is_current": [True] * n,
                     "created_at": [now] * n,
-                }
-            )
-            self._con.register("_rel_slow_bulk_insert", table)
-            try:
-                self._con.execute(
+                },
+                insert_sql=(
                     f"INSERT INTO curated.feature_relationship ({_REL_COLUMNS}) "
                     f"SELECT {_REL_COLUMNS} FROM _rel_slow_bulk_insert"
-                )
-            finally:
-                self._con.unregister("_rel_slow_bulk_insert")
+                ),
+            )
         return new_ids
 
     # ---- Validation -------------------------------------------------
@@ -429,7 +434,7 @@ class DuckdbFeatureRelationshipRepository:
         for w in writes:
             distinct.add(str(w.parent_feature_id))
             distinct.add(str(w.child_feature_id))
-        validate_feature_ids_exist(self._con, distinct, entity="feature_relationship")
+        validate_feature_ids_current(self._con, distinct, entity="feature_relationship")
 
     # ---- Retirement -------------------------------------------------
 
@@ -620,8 +625,9 @@ class DuckdbFeatureRelationshipRepository:
         over the base containment edges (the materialized closure table was
         removed). ``direction="descendants"`` follows parent→child; the result
         rows report ``source`` as parent. Depth ≤ 2 at single-city scale, so
-        this is sub-millisecond; the adapter-parity test guards that it agrees
-        with the memory backend's shared BFS."""
+        this is sub-millisecond. The equivalent in-Python walk
+        (``_closure_read.bfs_closure``) backs the scenario overlay; the
+        feature-relationship contract tests cover both paths."""
         if direction == "descendants":
             seed_col, step_col, step_join = (
                 "child_feature_id",

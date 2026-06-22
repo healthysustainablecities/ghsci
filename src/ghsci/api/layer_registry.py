@@ -68,7 +68,7 @@ LAYER_REGISTRY: dict[str, LayerStyle] = {
     # Only the region is shown by default; every other layer is opt-in via the
     # Explore legend (a fresh map opens clean — just the study-area boundary).
     "grid_cell": LayerStyle(
-        name="Grid cells",
+        name="Population",
         render_as="fill",
         color="#6366f1",
         z_index=20,

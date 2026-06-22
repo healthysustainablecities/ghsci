@@ -51,7 +51,7 @@ function manifest(partial: Partial<Manifest>): Manifest {
 		has_data: false,
 		pipeline_running: false,
 		compute_running: false,
-		data_state: 'fresh',
+		data_state: 'current',
 		last_run: null,
 		layers: [],
 		...partial
@@ -60,7 +60,7 @@ function manifest(partial: Partial<Manifest>): Manifest {
 
 const sampleLayer = {
 	type_slug: 'grid_cell',
-	name: 'Grid',
+	name: 'Population',
 	transport: 'geojson',
 	count: 1,
 	render_as: 'fill',
@@ -70,6 +70,13 @@ const sampleLayer = {
 	cluster: false,
 	default_visible: true,
 	scenario_aware: false,
+	choropleth_attribute: 'population_total',
+	choropleth_stats: {
+		attribute: 'population_total',
+		min: 1,
+		max: 12,
+		percentiles: [1, 4, 8, 12]
+	},
 	geojson_url: '/x',
 	tile_url_template: null
 };
@@ -109,7 +116,7 @@ beforeEach(() => {
 });
 
 test('empty → auto-applies exactly once on open', async () => {
-	wireGet(manifest({ data_state: 'empty' }));
+	wireGet(manifest({ data_state: 'missing' }));
 	render(Harness, { client: new QueryClient() });
 	await expect.poll(() => post.mock.calls.length).toBe(1);
 	// Settle: the once-guard + the succeeded run must not produce a second apply.
@@ -124,13 +131,54 @@ test('stale → auto-rebuilds once', async () => {
 	await expect.poll(() => post.mock.calls.length).toBe(1);
 });
 
-test('fresh → no auto-apply; map shown; Rebuild triggers apply', async () => {
-	wireGet(manifest({ data_state: 'fresh', has_data: true, version: 'h1', layers: [sampleLayer] }));
+test('fresh → no auto-apply; map shown; Rebuild map triggers cached apply', async () => {
+	wireGet(
+		manifest({ data_state: 'current', has_data: true, version: 'h1', layers: [sampleLayer] })
+	);
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('layer-map')).toBeInTheDocument();
+	await expect.element(screen.getByTestId('explore-map-status')).toBeInTheDocument();
+	await expect.element(screen.getByTestId('explore-floating-legend')).toBeInTheDocument();
+	await expect.element(screen.getByText('Population')).toBeInTheDocument();
 	expect(post).not.toHaveBeenCalled();
-	await screen.getByRole('button', { name: /rebuild/i }).click();
+	await screen.getByRole('button', { name: /rebuild map/i }).click();
 	await expect.poll(() => post.mock.calls.length).toBe(1);
+	expect(post.mock.calls[0][1].params.query.refresh).toBe(false);
+});
+
+test('fresh → hidden population layer hides the floating legend but keeps status', async () => {
+	wireGet(
+		manifest({
+			data_state: 'current',
+			has_data: true,
+			version: 'h1',
+			layers: [{ ...sampleLayer, default_visible: false }]
+		})
+	);
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('layer-map')).toBeInTheDocument();
+	await expect.element(screen.getByTestId('explore-map-status')).toBeInTheDocument();
+	expect(document.querySelector('[data-testid="explore-floating-legend"]')).toBeNull();
+});
+
+test('fresh → refresh sources is an advanced confirmed apply', async () => {
+	wireGet(
+		manifest({ data_state: 'current', has_data: true, version: 'h1', layers: [sampleLayer] })
+	);
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('layer-map')).toBeInTheDocument();
+
+	await screen.getByRole('button', { name: /more build actions/i }).click();
+	await expect
+		.element(screen.getByRole('menuitem', { name: /refresh sources and rebuild/i }))
+		.toBeInTheDocument();
+	await screen.getByRole('menuitem', { name: /refresh sources and rebuild/i }).click();
+	expect(post).not.toHaveBeenCalled();
+
+	await expect.element(screen.getByText(/this rebuild may take longer/i)).toBeInTheDocument();
+	await screen.getByRole('button', { name: /refresh and rebuild/i }).click();
+	await expect.poll(() => post.mock.calls.length).toBe(1);
+	expect(post.mock.calls[0][1].params.query.refresh).toBe(true);
 });
 
 test('failed → no auto-apply; Retry triggers apply', async () => {
@@ -195,7 +243,7 @@ test('building → renders the per-step checklist with labels + descriptions', a
 		if (path.endsWith('/layers'))
 			return Promise.resolve({
 				data: manifest({
-					data_state: 'building',
+					data_state: 'running',
 					pipeline_running: true,
 					last_run: { run_id: 'r1', status: 'running', error: null }
 				}),
@@ -245,7 +293,7 @@ test('compute_running → Explore just shows the map (no overlay, no build steps
 	// which is suppressed on this route anyway).
 	wireGet(
 		manifest({
-			data_state: 'fresh',
+			data_state: 'current',
 			has_data: true,
 			version: 'h1',
 			layers: [sampleLayer],
@@ -261,4 +309,41 @@ test('compute_running → Explore just shows the map (no overlay, no build steps
 	expect(screen.getByText(/building map data/i).query()).toBeNull();
 	await new Promise((r) => setTimeout(r, 60));
 	expect(post).not.toHaveBeenCalled();
+});
+
+test('warm project switch clears old layer state and renders the new project map version', async () => {
+	const p1Layer = { ...sampleLayer, count: 1, geojson_url: '/p1-grid' };
+	const p2Layer = { ...sampleLayer, count: 2, geojson_url: '/p2-grid' };
+	get.mockImplementation((path: string, opts?: { params?: { path?: { project_id?: string } } }) => {
+		const id = opts?.params?.path?.project_id ?? projectStore.id;
+		if (path.endsWith('/layers')) {
+			return Promise.resolve({
+				data: manifest({
+					project_id: id,
+					data_state: 'current',
+					has_data: true,
+					version: id === 'p2' ? 'h2' : 'h1',
+					layers: [id === 'p2' ? p2Layer : p1Layer]
+				}),
+				error: undefined
+			});
+		}
+		if (path.includes('/region'))
+			return Promise.resolve({
+				data: { bbox: id === 'p2' ? [2, 2, 3, 3] : [0, 0, 1, 1] },
+				error: undefined
+			});
+		return Promise.resolve({ data: undefined, error: undefined });
+	});
+
+	const screen = render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('layer-map')).toHaveAttribute('data-project', 'p1');
+	await expect.element(screen.getByTestId('layer-map')).toHaveAttribute('data-version', 'h1');
+	await expect.element(screen.getByTestId('layer-map')).toHaveAttribute('data-layers', '1');
+
+	projectStore.id = 'p2';
+
+	await expect.element(screen.getByTestId('layer-map')).toHaveAttribute('data-project', 'p2');
+	await expect.element(screen.getByTestId('layer-map')).toHaveAttribute('data-version', 'h2');
+	await expect.element(screen.getByTestId('layer-map')).toHaveAttribute('data-layers', '1');
 });

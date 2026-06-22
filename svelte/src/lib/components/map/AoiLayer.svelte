@@ -14,7 +14,9 @@
 		aoiRegionLinePaint
 	} from '$lib/components/map/aoi';
 
-	let { projectId }: { projectId: string } = $props();
+	// `showBuffer` toggles the dashed acquisition halo. Explore draws it (default);
+	// Results frames + draws the real analysis boundary only.
+	let { projectId, showBuffer = true }: { projectId: string; showBuffer?: boolean } = $props();
 
 	const features = layerGeojsonQuery(
 		() => projectId,
@@ -38,10 +40,12 @@
 			paint={aoiRegionLinePaint(zoomScaling)}
 		/>
 		<!-- Buffer halo: dashed, lighter, non-interactive. -->
-		<LineLayer
-			id="region:buffer"
-			filter={AOI_BUFFER_FILTER}
-			paint={aoiBufferLinePaint(zoomScaling)}
-		/>
+		{#if showBuffer}
+			<LineLayer
+				id="region:buffer"
+				filter={AOI_BUFFER_FILTER}
+				paint={aoiBufferLinePaint(zoomScaling)}
+			/>
+		{/if}
 	</GeoJSONSource>
 {/if}

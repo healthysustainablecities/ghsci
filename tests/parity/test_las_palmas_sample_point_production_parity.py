@@ -126,9 +126,9 @@ def test_per_category_access_rate_matches_legacy(
 ) -> None:
     """Fraction of sample points with a destination within 500 m — the
     network-robust headline of access parity (it's what flows to the binary
-    ``sp_access_*_score__legacy``). Compared distributionally (the point sets
-    differ in size); within 10 percentage points per category after the
-    region-boundary fix (measured −2.7..−7.1 pp)."""
+    ``sp_access_*_score`` under the default ``scoring="binary"``). Compared
+    distributionally (the point sets differ in size); within 10 percentage points
+    per category after the region-boundary fix (measured −2.7..−7.1 pp)."""
     import numpy as np
 
     ours = produced_metrics

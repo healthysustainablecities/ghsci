@@ -22,12 +22,10 @@ type Item = {
 	result_set_id: string | null;
 	completed_at: string | null;
 	network_mode: string | null;
-	is_legacy: boolean;
-	variant_slug: string | null;
 	parameters_schema: Record<string, unknown>;
 };
 
-// A parametrised modern indicator paired with its legacy twin.
+// A single parametrised indicator (the unified catalog has no legacy twins).
 function items(): Item[] {
 	const schema = {
 		properties: {
@@ -45,22 +43,6 @@ function items(): Item[] {
 			result_set_id: null,
 			completed_at: null,
 			network_mode: null,
-			is_legacy: false,
-			variant_slug: 'sp_access_market_score__legacy',
-			parameters_schema: schema
-		},
-		{
-			slug: 'sp_access_market_score__legacy',
-			name: 'Market access (legacy)',
-			category: 'accessibility',
-			result_grain: 'sample_point',
-			unit: 'score_0_1',
-			computed: false,
-			result_set_id: null,
-			completed_at: null,
-			network_mode: null,
-			is_legacy: true,
-			variant_slug: 'sp_access_market_score',
 			parameters_schema: schema
 		}
 	];
@@ -85,13 +67,11 @@ beforeEach(() => {
 	projectStore.config = { ...projectStore.config, indicators: { overrides: {}, disabled: [] } };
 });
 
-test('groups configurable indicators by family; legacy twin is merged into one row', async () => {
+test('groups configurable indicators by family; one row per indicator', async () => {
 	wireGet(items());
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText('Accessibility')).toBeInTheDocument();
 	await expect.element(screen.getByText('Market access')).toBeInTheDocument();
-	// The __legacy slug does not get its own row.
-	expect(screen.getByText('Market access (legacy)').query()).toBeNull();
 });
 
 test('expanding a row reveals its parameter form; editing a number writes an override', async () => {
@@ -116,16 +96,16 @@ test('the row compute checkbox toggles the indicator in config.indicators.disabl
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText('Market access')).toBeInTheDocument();
 	// Collapsed → the row's compute control is the only checkbox (the number param
-	// is a spinbutton, the page toggle is a switch).
+	// is a spinbutton).
 	await screen.getByRole('checkbox').click();
 	await expect
 		.poll(() => projectStore.config.indicators?.disabled)
 		.toContain('sp_access_market_score');
 });
 
-test('an indicator with no parameters renders a plain, non-expandable row', async () => {
-	// Configurable only via its variant pairing, with an empty parameter schema —
-	// nothing to edit, so the row must not be a collapsible toggle button.
+test('an indicator with no parameters is not listed (nothing to configure)', async () => {
+	// The settings page lists only indicators you can change — i.e. those with
+	// parameters. A no-parameter indicator has no configurable surface here.
 	wireGet([
 		{
 			slug: 'sp_walk_index',
@@ -137,22 +117,12 @@ test('an indicator with no parameters renders a plain, non-expandable row', asyn
 			result_set_id: null,
 			completed_at: null,
 			network_mode: null,
-			is_legacy: false,
-			variant_slug: 'sp_walk_index__legacy',
 			parameters_schema: {}
 		}
 	]);
 	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText('Walk index')).toBeInTheDocument();
-	// No expand toggle for the row (the family card header is the only button).
-	expect(screen.getByRole('button', { name: /walk index/i }).query()).toBeNull();
-});
-
-test('Configure legacy variants reveals the legacy variant form', async () => {
-	wireGet(items());
-	const screen = render(Harness, { client: new QueryClient() });
-	// Only the page-level toggle exists before any row is expanded.
-	await screen.getByRole('switch').click();
-	await screen.getByRole('button', { name: /market access/i }).click();
-	await expect.element(screen.getByText('Legacy variant', { exact: true })).toBeInTheDocument();
+	await expect
+		.element(screen.getByText('No configurable indicators in the catalog.'))
+		.toBeInTheDocument();
+	expect(screen.getByText('Walk index').query()).toBeNull();
 });

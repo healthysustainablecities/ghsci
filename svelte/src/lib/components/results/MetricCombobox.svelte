@@ -1,13 +1,13 @@
 <script lang="ts">
 	// A ⌘K-style metric selector for the Results explorer. A Popover-anchored
 	// Command palette: the trigger shows the active metric; opening reveals a
-	// searchable, family-grouped list (reusing the catalog's logical-pair merge +
-	// family grouping + icons). Selecting a row switches the map + chart to that
-	// indicator (onSelect(slug, result_set_id)). Region-grain (city-mean) indicators
-	// are excluded by the caller (they render as scorecards).
+	// searchable, family-grouped list (reusing the catalog's family grouping +
+	// icons). Selecting a row switches the map + chart to that indicator
+	// (onSelect(slug, result_set_id)). Region-grain (city-mean) indicators are
+	// excluded by the caller (they render as scorecards).
 	import type { Component } from 'svelte';
 	import type { IndicatorListItem } from '$lib/api/indicators';
-	import { buildLogicalIndicators, groupByFamily } from '$lib/components/indicators/logical';
+	import { groupByFamily } from '$lib/components/indicators/logical';
 	import { Command, Popover } from 'bits-ui';
 	import { Search, ChevronsUpDown } from '@lucide/svelte';
 
@@ -23,14 +23,13 @@
 
 	let open = $state(false);
 
-	const groups = $derived(groupByFamily(buildLogicalIndicators(items)));
+	const groups = $derived(groupByFamily(items));
 
 	// The trigger face label — mirrors the page's metricLabel resolution but kept
 	// local so the {items, selectedSlug, onSelect} contract stays identical to the
 	// former MetricPicker (no extra prop threaded in).
 	const activeLabel = $derived.by(() => {
-		for (const g of groups)
-			for (const r of g.rows) if (r.primary.slug === selectedSlug) return r.primary.name;
+		for (const g of groups) for (const r of g.rows) if (r.slug === selectedSlug) return r.name;
 		return 'Select a metric';
 	});
 
@@ -96,18 +95,16 @@
 								{g.label}
 							</Command.GroupHeading>
 							<Command.GroupItems>
-								{#each g.rows as r (r.key)}
+								{#each g.rows as r (r.slug)}
 									<Command.Item
-										value={r.primary.name}
-										keywords={[g.label, r.primary.unit ?? '']}
-										onSelect={() => choose(r.primary.slug, r.primary.result_set_id ?? null)}
+										value={r.name}
+										keywords={[g.label, r.unit ?? '']}
+										onSelect={() => choose(r.slug, r.result_set_id ?? null)}
 										class="data-selected:bg-accent data-selected:text-accent-foreground flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm"
 									>
-										<span class="truncate">{r.primary.name}</span>
-										{#if r.primary.unit}
-											<span class="text-muted-foreground shrink-0 text-[10px]"
-												>{r.primary.unit}</span
-											>
+										<span class="truncate">{r.name}</span>
+										{#if r.unit}
+											<span class="text-muted-foreground shrink-0 text-[10px]">{r.unit}</span>
 										{/if}
 									</Command.Item>
 								{/each}

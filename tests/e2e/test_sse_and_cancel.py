@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,8 +23,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
-from ghsci.storage.memory import MemoryBackend
 from ghsci.testing import make_project_config
+from tests._support.duckdb_backend import duckdb_backend
 from tests._support.stub_chain import STUB_LOADER_COUNT
 
 
@@ -34,8 +35,9 @@ def _payload() -> dict:
 
 
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(create_app(MemoryBackend()))
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    with duckdb_backend(tmp_path) as backend:
+        yield TestClient(create_app(backend))
 
 
 def _parse_sse_events(text: str) -> list[tuple[str, dict]]:

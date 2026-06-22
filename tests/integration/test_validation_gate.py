@@ -22,35 +22,14 @@ from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.storage.errors import ExpectationSuiteFailed
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
+from tests._support.duckdb_backend import duckdb_backend
 
 
-@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
-def project_backend(
-    request: pytest.FixtureRequest, tmp_path: Path
-) -> Iterator[tuple[Any, ProjectId]]:
+@pytest.fixture
+def project_backend(tmp_path: Path) -> Iterator[tuple[Any, ProjectId]]:
     project_id = ProjectId(uuid4())
-    if request.param == "memory":
-        from ghsci.storage.memory import MemoryBackend
-
-        yield MemoryBackend().open_project_backend(project_id), project_id
-    else:
-        from ghsci.settings import DeploymentConfig
-        from ghsci.storage.duckdb import DuckdbBackend
-
-        deployment = DeploymentConfig.model_validate(
-            {
-                "storage": {
-                    "data_dir": str(tmp_path),
-                    "global_db_path": str(tmp_path / "global.duckdb"),
-                    "project_db_dir": str(tmp_path / "projects"),
-                }
-            }
-        )
-        backend = DuckdbBackend(deployment)
-        try:
-            yield backend.open_project_backend(project_id), project_id
-        finally:
-            backend.close()
+    with duckdb_backend(tmp_path) as backend:
+        yield backend.open_project_backend(project_id), project_id
 
 
 def _seed(backend: Any) -> dict[str, Any]:

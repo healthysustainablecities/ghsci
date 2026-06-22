@@ -17,8 +17,7 @@ existing run rather than starting a new one.
 from __future__ import annotations
 
 import json
-import logging
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
@@ -40,14 +39,19 @@ from ghsci.api.idempotency import (
     get_store,
     validate_key,
 )
+from ghsci.api.maintenance_service import (
+    CuratedIntegrityAudit,
+    audit_curated_integrity,
+    repair_curated_integrity,
+)
 from ghsci.api.pagination import (
     PageEnvelope,
     decode_cursor,
     encode_cursor,
 )
 from ghsci.api.run_launcher import (
-    TERMINAL_STATUSES,
     dispatch_and_wait,
+    launch_run,
     parse_wait_seconds,
     resolve_paths,
     should_use_worker,
@@ -60,18 +64,17 @@ from ghsci.orchestration import (
     resolve_apply_args,
 )
 from ghsci.orchestration.worker_ipc import WorkerJob
-from ghsci.orchestration.worker_runner import spawn_worker
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (
     ConfigSnapshot,
+    ProjectInUseError,
     ProjectRecord,
     UnknownSnapshotError,
 )
+from ghsci.storage.interfaces.run import TERMINAL_RUN_STATUSES
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
-
-_log = logging.getLogger(__name__)
 
 RunStatus = Literal[
     "pending",
@@ -202,6 +205,56 @@ def reset_project(project_id: UUID, request: Request) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.get(
+    "/{project_id}/curated-integrity",
+    status_code=status.HTTP_200_OK,
+    response_model=CuratedIntegrityAudit,
+)
+def audit_project_curated_integrity(
+    project_id: UUID, request: Request
+) -> CuratedIntegrityAudit:
+    """Audit current curated dependent rows for one project.
+
+    This is the production diagnostic for stale canonical attachments: current
+    observations on retired features, current relationships with retired
+    endpoints, and choropleth layers whose current features lack current values.
+    """
+    backend = request.app.state.backend
+    pid = ProjectId(project_id)
+    backend.project_config.get_project(pid)
+    in_flight = backend.run.find_in_flight(pid, scenario_id=None)
+    if in_flight is not None:
+        raise ProjectInUseError(str(pid))
+    project_backend = backend.open_project_backend(pid)
+    return audit_curated_integrity(project_backend)
+
+
+@router.post(
+    "/{project_id}/curated-integrity/repair",
+    status_code=status.HTTP_200_OK,
+    response_model=CuratedIntegrityAudit,
+)
+def repair_project_curated_integrity(
+    project_id: UUID, request: Request
+) -> CuratedIntegrityAudit:
+    """Retire invalid current dependent rows and invalidate layer cache.
+
+    The repair is intentionally conservative: it does not guess-remap values.
+    Affected projects should be re-applied afterwards so loaders re-emit
+    authoritative observations against current feature row IDs.
+    """
+    backend = request.app.state.backend
+    pid = ProjectId(project_id)
+    backend.project_config.get_project(pid)
+    in_flight = backend.run.find_in_flight(pid, scenario_id=None)
+    if in_flight is not None:
+        raise ProjectInUseError(str(pid))
+    project_backend = backend.open_project_backend(pid)
+    audit = repair_curated_integrity(project_backend)
+    backend.project_layers_manifest.delete(pid)
+    return audit
+
+
 def _build_apply_payload(
     snapshot: ConfigSnapshot, run_id: UUID, run_status: str
 ) -> dict[str, object]:
@@ -316,7 +369,7 @@ async def apply(
             repo=repo,
             project_pid=project_pid,
             force_refresh=force_refresh,
-            trace_context=request.headers.get("traceparent"),
+            trace_context=request.state.traceparent,
         )
         if isinstance(outcome, ExistingApply):
             return _existing_run_response(outcome.existing_run, outcome.existing_snap)
@@ -330,43 +383,22 @@ async def apply(
         canonical_region_params = static_apply.canonical_region_params
         canonical_gtfs_params = static_apply.canonical_gtfs_params
 
-        def _fail_run_and_cleanup(label: str, exc: Exception) -> None:
-            """Mark the owned run failed (best-effort) + unlink staged copies when
-            a Phase-5 setup/spawn step raises before dispatch."""
-            try:
-                if run_row is not None:
-                    backend.run.complete_run(
-                        run_row.id,
-                        status="failed",
-                        completed_at=datetime.now(UTC),
-                        error=f"{label}: {type(exc).__name__}: {exc}",
-                    )
-            except Exception:
-                # The run strands ``pending`` until startup reconciliation;
-                # the log line is the operator's only signal in the meantime.
-                _log.warning(
-                    "could not mark run %s failed after %s error",
-                    run_row.id,
-                    label,
-                    exc_info=True,
-                )
-            cleanup_staged(staged_paths)
+        # A successful refresh can change source bytes while the ProjectConfig
+        # hash stays identical, so manifest_cache_version(config_hash) would not
+        # move. Drop any materialized Explore manifest as soon as this apply owns
+        # the project; the next /layers read will rebuild from the freshly
+        # ingested project DB.
+        backend.project_layers_manifest.delete(project_pid)
 
-        # ---- Phase 5: run the apply (subprocess worker, or in-process) ----
-        # was_opened=True: this request owns the new run. Process isolation is
-        # the default for a real DuckDB deployment — the apply's heavy native
-        # stack (DuckDB-spatial/GDAL/GEOS/PROJ/pyrosm/rasterio/Arrow) runs in a
-        # separate process so a crash only fails this run, not the API. The
-        # in-process path (MemoryBackend has no deployment; or the
-        # ``apply_in_subprocess=False`` opt-out used by in-process stub tests)
-        # keeps the legacy ``run_in_executor(orch.dispatch)`` flow.
         use_worker = should_use_worker(deployment, run_kind="apply")
-        if use_worker:
+
+        def _build_job() -> WorkerJob:
+            # Worker path (production default for a real DuckDB deployment): process
+            # isolation for the apply's crash-prone native stack
+            # (DuckDB-spatial/GDAL/GEOS/PROJ/pyrosm/rasterio/Arrow) so a crash fails
+            # only this run, not the API.
             assert deployment is not None
-            # Release any cached project-DB handle so the worker can open the
-            # project DB read-write exclusively (DuckDB is single-writer/file).
-            backend.close_project_backend(project_pid)
-            job = WorkerJob(
+            return WorkerJob(
                 run_id=run_row.id,
                 project_id=project_pid,
                 config_snapshot_id=snapshot.id,
@@ -389,46 +421,25 @@ async def apply(
                 staged_paths=list(staged_paths),
                 code_version=code_version(),
                 created_by="api",
-                trace_context=request.headers.get("traceparent"),
+                trace_context=request.state.traceparent,
                 force_refresh=force_refresh,
             )
-            workers = request.app.state.workers
 
-            def _drop_worker(_handle: Any, _rid: Any = run_row.id) -> None:
-                workers.pop(_rid, None)
-
-            try:
-                handle = spawn_worker(
-                    job,
-                    backend=backend,
-                    bus=request.app.state.event_bus,
-                    on_done=_drop_worker,
-                )
-            except Exception as exc:
-                _fail_run_and_cleanup("worker_spawn", exc)
-                raise
-            workers[run_row.id] = handle
-        else:
-            # In-process: open the project backend, resolve, build the DAG, and
-            # mark the run running — then dispatch off the event loop below.
-            # If anything before ``orch.prepare()`` fails, mark the run failed
-            # inline so it doesn't strand pending.
-            try:
-                project_backend = backend.open_project_backend(project_pid)
-                project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
-                args = resolve_apply_args(
-                    config,
-                    project_backend,
-                    static_config=static_apply,
-                    population_cache_dir=paths.population_cache_dir,
-                    gtfs_cache_dir=paths.gtfs_cache_dir,
-                )
-            except Exception as exc:
-                _fail_run_and_cleanup("phase5_setup", exc)
-                raise
-            # The orchestrator owns the staged file from this point — it unlinks
-            # it when the run reaches terminal status (Codex M6 review #16).
-            cleanup_paths = [Path(path_str) for path_str in staged_paths]
+        def _build_orch() -> tuple[Orchestrator, Any]:
+            # In-process path: open the project backend, resolve the loader chain,
+            # build the DAG, and mark the run running. The orchestrator owns the
+            # staged file from here — it unlinks it on terminal status (Codex M6
+            # review #16).
+            project_backend = backend.open_project_backend(project_pid)
+            project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+            args = resolve_apply_args(
+                config,
+                project_backend,
+                static_config=static_apply,
+                population_cache_dir=paths.population_cache_dir,
+                gtfs_cache_dir=paths.gtfs_cache_dir,
+                transitland_api_key=paths.transitland_api_key,
+            )
             orch = Orchestrator(
                 global_backend=backend,
                 project_backend=project_backend,
@@ -446,13 +457,27 @@ async def apply(
                 params_by_role=args.params_by_role,
                 network_mode=args.network_mode,
                 created_by="api",
-                trace_context=request.headers.get("traceparent"),
+                trace_context=request.state.traceparent,
                 event_bus=request.app.state.event_bus,
                 lineage_emitter=request.app.state.lineage_emitter,
-                cleanup_paths_on_terminal=cleanup_paths,
+                cleanup_paths_on_terminal=[Path(p) for p in staged_paths],
                 force_refresh=force_refresh,
             )
-            run_row = orch.prepare(run_row=run_row)
+            return orch, orch.prepare(run_row=run_row)
+
+        # ---- Phase 5: launch (worker or in-process). The branch + best-effort
+        # fail-marking is shared with the indicator-run route via
+        # run_launcher.launch_run so the two paths can never drift. ----
+        orch, handle, run_row = launch_run(
+            request=request,
+            backend=backend,
+            run_row=run_row,
+            use_worker=use_worker,
+            project_id=project_pid,
+            build_job=_build_job,
+            build_orch=_build_orch,
+            cleanup=lambda: cleanup_staged(staged_paths),
+        )
     except Exception:
         if cache_key is not None:
             get_store(request).discard(cache_key)
@@ -481,7 +506,7 @@ async def apply(
     # Only claim the preference was honored when the run actually reached a
     # terminal status within the window — a timed-out wait can leave the
     # status "pending" (worker path) as well as "running" (RFC 7240).
-    if wait_s > 0 and final_status in TERMINAL_STATUSES:
+    if wait_s > 0 and final_status in TERMINAL_RUN_STATUSES:
         headers["Preference-Applied"] = f"wait={int(wait_s)}"
 
     response = Response(

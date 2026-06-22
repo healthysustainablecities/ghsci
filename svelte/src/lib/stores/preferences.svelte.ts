@@ -25,6 +25,7 @@ const PREFS_KEY = 'ghsci_map_prefs';
 interface LegacyPrefs {
 	zoomScaling?: boolean;
 	palette?: string;
+	classification?: MapPrefs['classification'];
 	layerColors?: Record<string, string>;
 	layers?: Record<string, LayerStyleOverride>;
 }
@@ -43,6 +44,7 @@ function migrate(parsed: LegacyPrefs): MapPrefs {
 	return {
 		zoomScaling: parsed.zoomScaling ?? DEFAULT_PREFS.zoomScaling,
 		palette: parsed.palette ?? DEFAULT_PREFS.palette,
+		classification: parsed.classification ?? DEFAULT_PREFS.classification,
 		layers
 	};
 }
@@ -75,6 +77,14 @@ export class PreferencesStore {
 	/** Set the choropleth colour palette id (see `palettes.ts`). */
 	setPalette(id: string): void {
 		this.prefs.palette = id;
+		this.persist();
+	}
+
+	/** Patch the global choropleth classification (method and/or class count).
+	 *  Applies to every choropleth (Explore + Results) unless a per-layer override
+	 *  narrows it; classification is computed client-side, so this repaints live. */
+	setClassification(patch: Partial<MapPrefs['classification']>): void {
+		this.prefs.classification = { ...this.prefs.classification, ...patch };
 		this.persist();
 	}
 

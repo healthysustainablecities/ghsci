@@ -1,0 +1,122 @@
+// Pure codename + default-factory helpers for the project store, extracted from
+// project.svelte.ts so the reactive class stays a thin coordinator. Everything
+// here is pure (no reactive state, no I/O) and individually re-exported from
+// $lib/stores/project.svelte so existing consumers' imports are unchanged.
+
+import { OSM_METADATA } from './types';
+import type { ProjectCreateInput, ProjectDraftConfig, StreetNetwork } from './types';
+
+/** Exported for the store's tests — the timing assertions must advance fake
+ *  timers by exactly this window, not a hardcoded copy that silently drifts. */
+export const SAVE_DEBOUNCE_MS = 1000;
+
+/** Codename of the bundled Las Palmas example project (find-or-create key). */
+export const LAS_PALMAS_CODENAME = 'las-palmas-example';
+
+/** Legacy URL-safe codename from a display name (kept for old string callers). */
+export function slugify(name: string): string {
+	return (
+		name
+			.toLowerCase()
+			.replace(/[^a-z0-9]+/g, '-')
+			.replace(/^-+|-+$/g, '') || 'project'
+	);
+}
+
+export function codenameToken(value: string): string {
+	const token = value
+		.normalize('NFKD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, '_')
+		.replace(/_+/g, '_')
+		.replace(/^_+|_+$/g, '');
+	return token || 'project';
+}
+
+export function projectCodenameFrom(input: ProjectCreateInput): string {
+	const country = input.countryCode
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z]/g, '');
+	const year = Number(input.targetYear);
+	return `${country || 'xx'}_${codenameToken(input.name)}_${Number.isFinite(year) ? Math.trunc(year) : 'year'}_prj`;
+}
+
+export function normalizeCreateInput(input: ProjectCreateInput): ProjectCreateInput {
+	const name = input.name.trim();
+	const countryCode = input.countryCode.trim().toUpperCase();
+	const targetYear = Number(input.targetYear);
+	if (!name) throw new Error('Project name is required.');
+	if (!/^[A-Z]{2}$/.test(countryCode)) throw new Error('Country code must be two letters.');
+	if (!Number.isInteger(targetYear) || targetYear < 1900 || targetYear > 2100) {
+		throw new Error('Target year must be a whole year between 1900 and 2100.');
+	}
+	return {
+		name,
+		countryCode,
+		targetYear,
+		description: input.description?.trim() ?? ''
+	};
+}
+
+/** Universal source defaults shared by every seed config: a bundled population
+ *  auto-fetch preset + a download-mode OSM source. OSM is mandatory (44 of 45 indicators
+ *  need it); `aoi_bbox` is NOT set here — OsmLoader derives it from the region
+ *  at apply. */
+function defaultDraftSources(): ProjectDraftConfig['sources'] {
+	return {
+		population: {
+			loader: 'raster_grid_loader',
+			preset: 'ghsl_ghs_pop_r2023a',
+			params: { fetch: { provider: 'ghsl' } }
+		},
+		osm: {
+			loader: 'osm_loader',
+			preset: null,
+			params: { osm_extract_source: 'Geofabrik' },
+			metadata: OSM_METADATA
+		}
+	};
+}
+
+/** Default street-network settings (walking; standard simplified routable graph). */
+export function defaultStreetNetwork(): StreetNetwork {
+	return {
+		profile: 'walking',
+		origin_model: 'street_sample_points',
+		simplify: true,
+		retain_all: false,
+		connection_threshold: null,
+		reader: 'overpass'
+	};
+}
+
+/** Backend-matching defaults for the accessibility-pipeline sections, so a new
+ *  project's draft serialises them explicitly (= prior dict-default behaviour). */
+function defaultAccessPipeline(): Pick<ProjectDraftConfig, 'sample_points' | 'indicators' | 'poi'> {
+	return {
+		sample_points: { interval_m: 30.0, clip_to_grid_cells: false },
+		// Empty per-indicator config = every indicator on its published defaults.
+		indicators: { overrides: {}, disabled: [] },
+		poi: { who_destinations_path: null, layer2_overlay_path: null, id_presets_dir: null }
+	};
+}
+
+/** A NEW project: neutral identity (overwritten by create()'s name), region
+ *  left blank (the user defines the study area), but the universal source
+ *  defaults pre-filled so only the project-specific parts need attention. */
+export function defaultProjectDraft(): ProjectDraftConfig {
+	return {
+		name: 'Untitled project',
+		codename: 'untitled-project',
+		description: '',
+		target_year: 2026,
+		country: null,
+		metric_crs: null,
+		region: { kind: 'place' },
+		sources: defaultDraftSources(),
+		street_network: defaultStreetNetwork(),
+		...defaultAccessPipeline()
+	};
+}

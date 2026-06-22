@@ -38,6 +38,57 @@ function seededFeed(over: Partial<GtfsSource> = {}): GtfsSource {
 	};
 }
 
+function preflightSummary(overrides = {}) {
+	return {
+		feed_title: 'TfL',
+		agency_names: ['TfL'],
+		service_start_date: '20240101',
+		service_end_date: '20241231',
+		active_service_count: 1,
+		active_trip_count: 12,
+		in_window_trip_count: 12,
+		stop_count: 3,
+		usable_stop_count: 3,
+		usable_stop_count_in_aoi: 3,
+		served_stop_count: 3,
+		served_stop_count_in_aoi: 3,
+		in_window_trip_count_in_aoi: 12,
+		route_types: [3],
+		agencies: ['TfL'],
+		direction_split_usable: true,
+		...overrides
+	};
+}
+
+function verifiedDiscoveryResponse(overrides = {}) {
+	return {
+		provider: 'mobilitydatabase',
+		feeds: [
+			{
+				id: 'tfl',
+				provider: 'mobilitydatabase',
+				name: 'TfL',
+				operator: 'Transport for London',
+				location: 'London · GB',
+				license: 'CC-BY-4.0',
+				download_url: 'https://x/tfl/latest.zip',
+				match_quality: 'verified',
+				preflight: {
+					status: 'ok',
+					errors: [],
+					warnings: [],
+					suggested_dates: [],
+					summary: preflightSummary()
+				}
+			}
+		],
+		rejected_count: 2,
+		rejection_reasons: { 'provider bbox appears malformed': 2 },
+		rejected: [],
+		...overrides
+	};
+}
+
 beforeEach(() => {
 	localStorage.clear();
 	get.mockReset();
@@ -50,29 +101,28 @@ beforeEach(() => {
 			});
 		if (path.endsWith('/region'))
 			return Promise.resolve({ data: { bbox: [-0.5, 51.4, 0.1, 51.6] }, error: undefined });
-		if (path.endsWith('/gtfs-feeds'))
+		return Promise.resolve({ data: undefined, error: undefined });
+	});
+	post.mockImplementation((path: string) => {
+		if (path.endsWith('/uploads'))
+			return Promise.resolve({
+				data: { path: '/uploads/x.zip', filename: 'tfl-gtfs.zip', size_bytes: 4 },
+				error: undefined
+			});
+		if (path.endsWith('/gtfs/preflight'))
 			return Promise.resolve({
 				data: {
-					provider: 'mobilitydatabase',
-					feeds: [
-						{
-							id: 'tfl',
-							provider: 'mobilitydatabase',
-							name: 'TfL',
-							operator: 'Transport for London',
-							location: 'London · GB',
-							license: 'CC-BY-4.0',
-							download_url: 'https://x/tfl/latest.zip'
-						}
-					]
+					status: 'ok',
+					errors: [],
+					warnings: [],
+					suggested_dates: [],
+					summary: preflightSummary()
 				},
 				error: undefined
 			});
+		if (path.endsWith('/gtfs/discover-verified'))
+			return Promise.resolve({ data: verifiedDiscoveryResponse(), error: undefined });
 		return Promise.resolve({ data: undefined, error: undefined });
-	});
-	post.mockResolvedValue({
-		data: { path: '/uploads/x.zip', filename: 'tfl-gtfs.zip', size_bytes: 4 },
-		error: undefined
 	});
 	projectStore.id = 'p-test';
 	// A configured (draft) region so fetch mode can derive a bbox without an apply.
@@ -85,14 +135,43 @@ function mount() {
 	return render(Harness, { client: new QueryClient() });
 }
 
+test('GTFS settings order matches convention: source before service date', () => {
+	mount();
+	const source = document.querySelector('#gtfs-mode');
+	const date = document.querySelector('#gtfs-date');
+	expect(source).toBeTruthy();
+	expect(date).toBeTruthy();
+	const position = source!.compareDocumentPosition(date!);
+	expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 test('GTFS starts empty and valid (no feeds, no blank entry)', () => {
 	mount();
 	expect(gtfs()).toEqual([]);
 });
 
+test('configured feeds preflight on page load with date and bbox', async () => {
+	projectStore.config.sources.gtfs = [
+		seededFeed({ params: { source_path: '/uploads/a.zip', representative_date: '20240515' } })
+	];
+
+	mount();
+
+	await expect
+		.poll(() => post.mock.calls.filter(([path]) => String(path).endsWith('/gtfs/preflight')).length)
+		.toBe(1);
+	const [, request] = post.mock.calls.find(([path]) => String(path).endsWith('/gtfs/preflight'))!;
+	expect(request.body).toMatchObject({
+		source_path: '/uploads/a.zip',
+		representative_date: '20240515',
+		bbox: [-0.5, 51.4, 0.1, 51.6]
+	});
+});
+
 test('uploading a feed appends a COMPLETE entry — non-empty provenance, so the draft validates', async () => {
 	const screen = mount();
 	expect(gtfs()).toEqual([]);
+	await screen.getByLabelText('Source', { exact: true }).selectOptions('upload');
 	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
 	// Drive the dropzone's hidden file input (the upload network call is mocked).
 	const input = document.querySelector('input[type="file"]') as HTMLInputElement;
@@ -115,7 +194,8 @@ test('uploading a feed appends a COMPLETE entry — non-empty provenance, so the
 });
 
 test('uploading a feed without editing the date uses today as the default', async () => {
-	mount();
+	const screen = mount();
+	await screen.getByLabelText('Source', { exact: true }).selectOptions('upload');
 	const input = document.querySelector('input[type="file"]') as HTMLInputElement;
 	const file = new File([new Uint8Array([80, 75, 3, 4])], 'tfl-gtfs.zip', {
 		type: 'application/zip'
@@ -130,6 +210,7 @@ test('uploading a feed without editing the date uses today as the default', asyn
 test('editing provenance updates the feed metadata', async () => {
 	projectStore.config.sources.gtfs = [seededFeed()];
 	const screen = mount();
+	await screen.getByText('Edit metadata').click();
 	await screen.getByLabelText('Feed name').fill('London');
 	await expect.poll(() => gtfs()?.[0]?.metadata.title).toBe('London');
 });
@@ -145,6 +226,50 @@ test('the shared service date writes YYYYMMDD into every feed', async () => {
 	expect(gtfs()![1].params.representative_date).toBe('20240515');
 });
 
+test('date change rechecks feeds and stale preflight response does not overwrite current status', async () => {
+	projectStore.config.sources.gtfs = [
+		seededFeed({ params: { source_path: '/uploads/a.zip', representative_date: '20240515' } })
+	];
+	let resolveFirst: (value: unknown) => void = () => {};
+	post.mockImplementation(
+		(path: string, opts: { body?: { representative_date?: string } } = {}) => {
+			if (path.endsWith('/gtfs/preflight') && opts.body?.representative_date === '20240515') {
+				return new Promise((resolve) => {
+					resolveFirst = resolve;
+				});
+			}
+			if (path.endsWith('/gtfs/preflight'))
+				return Promise.resolve({
+					data: {
+						status: 'ok',
+						errors: [],
+						warnings: [],
+						suggested_dates: [],
+						summary: preflightSummary({ served_stop_count_in_aoi: 7 })
+					},
+					error: undefined
+				});
+			return Promise.resolve({ data: undefined, error: undefined });
+		}
+	);
+
+	const screen = mount();
+	await screen.getByLabelText(/representative service date/i).fill('2024-05-16');
+	resolveFirst({
+		data: {
+			status: 'error',
+			errors: ['Old date failed.'],
+			warnings: [],
+			suggested_dates: [],
+			summary: preflightSummary({ served_stop_count_in_aoi: 0 })
+		},
+		error: undefined
+	});
+
+	await expect.element(screen.getByText(/Ready/i)).toBeInTheDocument();
+	expect(document.body.textContent).not.toContain('Old date failed.');
+});
+
 test('Remove deletes the feed', async () => {
 	projectStore.config.sources.gtfs = [seededFeed()];
 	const screen = mount();
@@ -155,9 +280,18 @@ test('Remove deletes the feed', async () => {
 test('Fetch mode lists region feeds; Add writes a complete fetch entry', async () => {
 	const screen = mount();
 	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
-	await screen.getByRole('combobox', { name: 'Source' }).selectOptions('fetch');
-	// The region bbox resolves and the discovery endpoint returns a candidate.
+	await screen.getByLabelText('Source', { exact: true }).selectOptions('fetch');
+	await screen.getByRole('button', { name: /find verified feeds/i }).click();
 	await expect.element(screen.getByText('TfL')).toBeInTheDocument();
+	const [, request] = post.mock.calls.find(([path]) =>
+		String(path).endsWith('/gtfs/discover-verified')
+	)!;
+	expect(request.body).toMatchObject({
+		provider: 'mobilitydatabase',
+		representative_date: '20240515',
+		bbox: [-0.5, 51.4, 0.1, 51.6]
+	});
+	await expect.element(screen.getByText(/rejected candidates/i)).toBeInTheDocument();
 	await screen.getByRole('button', { name: /^add$/i }).click();
 	await expect.poll(() => gtfs()?.length).toBe(1);
 	const f = gtfs()![0];
@@ -172,4 +306,151 @@ test('Fetch mode lists region feeds; Add writes a complete fetch entry', async (
 	expect(f.metadata.attribution).toBeTruthy();
 	expect(f.metadata.license).toBeTruthy();
 	expect(f.metadata.citations.length).toBeGreaterThan(0);
+});
+
+test('configured feed metadata is readable and collapsed by default', async () => {
+	projectStore.config.sources.gtfs = [
+		seededFeed({
+			metadata: {
+				title: 'Gruppo Torinese Trasporti',
+				attribution: 'Gruppo Torinese Trasporti',
+				license: 'https://www.gtt.to.it/gtt_gtfs_license_with_a_long_url',
+				citations: ['Agliè · Piemont · IT']
+			}
+		})
+	];
+	const screen = mount();
+
+	await expect
+		.poll(() => document.body.textContent?.includes('Gruppo Torinese Trasporti'))
+		.toBe(true);
+	await expect
+		.element(screen.getByText('https://www.gtt.to.it/gtt_gtfs_license_with_a_long_url'))
+		.toBeInTheDocument();
+	await expect.element(screen.getByText('Edit metadata')).toBeInTheDocument();
+	expect((document.querySelector('details') as HTMLDetailsElement | null)?.open).toBe(false);
+});
+
+test('candidate row shows pending state and prevents duplicate add', async () => {
+	let resolveDiscovery: (value: unknown) => void = () => {};
+	post.mockImplementation((path: string) => {
+		if (path.endsWith('/gtfs/discover-verified')) {
+			return new Promise((resolve) => {
+				resolveDiscovery = resolve;
+			});
+		}
+		return Promise.resolve({ data: undefined, error: undefined });
+	});
+	const screen = mount();
+	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
+	await screen.getByLabelText('Source', { exact: true }).selectOptions('fetch');
+	await screen.getByRole('button', { name: /find verified feeds/i }).click();
+	await expect.element(screen.getByRole('button', { name: /verifying feeds/i })).toBeDisabled();
+	resolveDiscovery({ data: verifiedDiscoveryResponse(), error: undefined });
+	await expect.element(screen.getByText('TfL')).toBeInTheDocument();
+	const add = screen.getByRole('button', { name: /^add$/i });
+	await add.click();
+	await expect.poll(() => gtfs()?.length).toBe(1);
+	await screen.getByRole('button', { name: /added/i }).click({ force: true });
+	await expect.poll(() => gtfs()?.length).toBe(1);
+});
+
+test('hard-error preflight blocks uploaded feed', async () => {
+	post.mockImplementation((path: string) => {
+		if (path.endsWith('/uploads'))
+			return Promise.resolve({
+				data: { path: '/uploads/x.zip', filename: 'bad.zip', size_bytes: 4 },
+				error: undefined
+			});
+		if (path.endsWith('/gtfs/preflight'))
+			return Promise.resolve({
+				data: {
+					status: 'error',
+					errors: ['No GTFS services are active on 20240515.'],
+					warnings: [],
+					suggested_dates: ['20240516'],
+					summary: preflightSummary({
+						agency_names: [],
+						active_service_count: 0,
+						active_trip_count: 0,
+						in_window_trip_count: 0,
+						stop_count: 0,
+						usable_stop_count: 0,
+						usable_stop_count_in_aoi: 0,
+						served_stop_count: 0,
+						served_stop_count_in_aoi: 0,
+						in_window_trip_count_in_aoi: 0,
+						route_types: [],
+						agencies: [],
+						direction_split_usable: false
+					})
+				},
+				error: undefined
+			});
+		return Promise.resolve({ data: undefined, error: undefined });
+	});
+	const screen = mount();
+	await screen.getByLabelText('Source', { exact: true }).selectOptions('upload');
+	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
+	const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+	const file = new File([new Uint8Array([80, 75, 3, 4])], 'bad.zip', {
+		type: 'application/zip'
+	});
+	Object.defineProperty(input, 'files', { value: [file], configurable: true });
+	input.dispatchEvent(new Event('change', { bubbles: true }));
+
+	await expect.element(screen.getByText(/No GTFS services are active/i)).toBeInTheDocument();
+	expect(gtfs()).toEqual([]);
+});
+
+test('warning preflight allows feed and displays warning state', async () => {
+	post.mockImplementation((path: string) => {
+		if (path.endsWith('/uploads'))
+			return Promise.resolve({
+				data: { path: '/uploads/x.zip', filename: 'warn.zip', size_bytes: 4 },
+				error: undefined
+			});
+		if (path.endsWith('/gtfs/preflight'))
+			return Promise.resolve({
+				data: {
+					status: 'warning',
+					errors: [],
+					warnings: ['Active trips have no usable direction_id values.'],
+					suggested_dates: [],
+					summary: preflightSummary({
+						feed_title: 'Warning Feed',
+						agency_names: ['Agency'],
+						active_service_count: 1,
+						active_trip_count: 4,
+						in_window_trip_count: 4,
+						stop_count: 2,
+						usable_stop_count: 2,
+						usable_stop_count_in_aoi: 2,
+						served_stop_count: 2,
+						served_stop_count_in_aoi: 2,
+						in_window_trip_count_in_aoi: 4,
+						route_types: [3],
+						agencies: ['Agency'],
+						direction_split_usable: false
+					})
+				},
+				error: undefined
+			});
+		return Promise.resolve({ data: undefined, error: undefined });
+	});
+	const screen = mount();
+	await screen.getByLabelText('Source', { exact: true }).selectOptions('upload');
+	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
+	const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+	const file = new File([new Uint8Array([80, 75, 3, 4])], 'warn.zip', {
+		type: 'application/zip'
+	});
+	Object.defineProperty(input, 'files', { value: [file], configurable: true });
+	input.dispatchEvent(new Event('change', { bubbles: true }));
+
+	await expect.poll(() => gtfs()?.length).toBe(1);
+	await expect.poll(() => document.body.textContent?.includes('Warnings')).toBe(true);
+	await expect
+		.poll(() => document.body.textContent?.includes('Active trips have no usable direction_id'))
+		.toBe(true);
 });

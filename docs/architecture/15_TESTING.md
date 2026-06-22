@@ -9,7 +9,7 @@ Industry-standard pattern (dbt, Dagster, Airflow, OMOP analytical platforms): da
 ```mermaid
 flowchart TD
     a["Tier 1: Decorator tests<br/>(metadata + sync validation)"] --> b["Tier 2: Kernel unit tests<br/>(no DB, fabricated typed inputs)"]
-    b --> c["Tier 3: Repository contract tests<br/>(parameterized over backends)"]
+    b --> c["Tier 3: Repository contract tests<br/>(ephemeral DuckDB)"]
     c --> d["Tier 4: Loader integration tests<br/>(against real Standardized assets)"]
     d --> e["Tier 5: Apply smoke tests<br/>(end-to-end vertical slice)"]
     e --> f["Tier 6: Data-quality / expectation tests<br/>(continuous, post-apply)"]
@@ -54,12 +54,12 @@ Each tier has a clear cost/benefit and a clear bug class it catches. Higher tier
 
 - For each repository port (`FeatureRepository`, `ObservationRepository`, `IndicatorResultRepository`, etc.) define a single contract test suite.
 - The suite exercises every method's contract: round-trip writes/reads, current-row uniqueness invariants, idempotency guards, cycle rejection, scenario-aware reads (active in v1), error contracts.
-- Suite runs **once per registered backend**: against DuckDB in v1; against PostgreSQL when added in v2; against MemoryBackend for tests that don't need a real DB.
+- Suite runs **once per registered backend**: against DuckDB in v1; against PostgreSQL when added in v2. v1 ships a single adapter, so today the suite runs against a real, ephemeral temp-file DuckDB (the in-memory fake was removed — see [`../adr/0001-eliminate-in-memory-storage-adapter.md`](../adr/0001-eliminate-in-memory-storage-adapter.md)).
 
 **Conventions:**
 
 - One `tests/contract/test_<port>_contract.py` file per port.
-- Each test parameterized over `backend in [duckdb, memory]`.
+- Each test builds its backend through the shared ephemeral-DuckDB helper (`tests/_support/duckdb_backend.py`): a function-scoped, temp-file `DuckdbBackend`, closed on exit. When PostgreSQL is added the suite parameterizes over both.
 - Tests are SQL-agnostic — they use only repository methods.
 
 **Cost:** medium. Run in CI. Catches the highest-impact bugs (silent backend divergence) at the earliest possible point.
@@ -129,7 +129,7 @@ Every kernel test asserts that running the kernel twice with the same inputs pro
 
 ### No mocks of canonical state
 
-Repository ports may have a `MemoryBackend` for tests that don't need DuckDB, but **kernels never receive mocked repositories** — kernels never receive repositories at all. The `Inputs` object is fabricated directly.
+Tests that need canonical state use a real, ephemeral DuckDB (not a hand-rolled fake — see [`../adr/0001-eliminate-in-memory-storage-adapter.md`](../adr/0001-eliminate-in-memory-storage-adapter.md)), but **kernels never receive mocked repositories** — kernels never receive repositories at all. The `Inputs` object is fabricated directly.
 
 This means we don't need mock libraries for kernel tests. Tests stay fast and easy to read.
 
@@ -146,7 +146,7 @@ The architecture tier model defines six discrete bug classes; the **mandatory fl
 
 - **Tier 1 (decorator)** — every shipped `@indicator`, `@source_loader`, `@report` lands with its decorator/sync test. Trivial to write; catches the largest class of registration bugs at zero CI cost.
 - **Tier 2 (kernel-only unit)** — every shipped kernel lands with at least one happy-path + one edge-case test against fabricated typed `Inputs`. ≤ 100 ms each; runs on every commit.
-- **Tier 3 (repository contract)** — every new repository-port method lands with a contract test parameterized over `[duckdb, memory]`. Both backends pass before merge.
+- **Tier 3 (repository contract)** — every new repository-port method lands with a contract test that runs against the ephemeral DuckDB backend. It passes before merge.
 
 **Recommended (run, but do not block individual PR merge):**
 

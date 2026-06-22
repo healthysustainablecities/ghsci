@@ -8,15 +8,19 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { DropdownMenu } from 'bits-ui';
-	import { ChevronDown, SlidersHorizontal } from '@lucide/svelte';
+	import { ChevronDown, FolderOpen, Plus, SlidersHorizontal, X } from '@lucide/svelte';
 	import { cn } from '$lib/utils';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { projectsQuery } from '$lib/api/queries';
-	import { projectIndicatorsQuery, hasViewableResults } from '$lib/api/indicators';
+	import { projectIndicatorsQuery } from '$lib/api/indicators';
+	import { analysisStateQuery, resultsViewable } from '$lib/api/analysis';
+	import { runProgressQuery } from '$lib/api/layers';
+	import { runProgressCount, liveFromSteps } from '$lib/api/runProgress';
 	import { navSections, isActive, type NavSection } from '$lib/nav/sections';
 	import { topbar } from '$lib/stores/topbar.svelte';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
+	import HelpMenu from '$lib/components/nav/HelpMenu.svelte';
 	import { StatusPill } from '$lib/components/ui/status-pill';
 
 	type ProjectRow = { project_id: string; codename: string; name: string; created_at: string };
@@ -24,14 +28,16 @@
 	const projects = projectsQuery();
 	const rows = $derived((projects.data ?? []) as ProjectRow[]);
 
-	// Gate the Results section: it's only useful once at least one renderable
-	// indicator result exists (otherwise it just opens an empty page). Reuses the
-	// SAME cached query (key ['project-indicators', id]) the Dashboard / Results /
-	// Indicators pages already populate — TanStack dedups by key, so the bar is
-	// another reader, not a new fetch. It re-keys on project switch, and the
-	// +layout completion bridge invalidates it when a compute finishes (auto-unlock).
+	// Gate the Results section: available ONLY when a current indicator run produced
+	// renderable results (stale/missing/running → locked; the route also redirects).
+	// Reuses the SAME cached queries (['project-indicators', id] + ['analysis-state',
+	// id]) the Dashboard / Results / Indicators pages already populate — TanStack
+	// dedups by key, so the bar is another reader, not a new fetch. Re-keys on
+	// project switch; the +layout bridges invalidate analysis-state on settings save
+	// (auto-lock when stale) and both on run completion (auto-unlock when current).
 	const indicators = projectIndicatorsQuery(() => projectStore.id);
-	const resultsReady = $derived(hasViewableResults(indicators.data?.items ?? []));
+	const analysis = analysisStateQuery(() => projectStore.id);
+	const resultsReady = $derived(resultsViewable(indicators.data?.items ?? [], analysis.data));
 
 	// Mirror the settings layout's sync mapping (one sync indicator app-wide).
 	const syncVariant = $derived(
@@ -57,17 +63,33 @@
 		await projectStore.open(p.project_id, { name: p.name, codename: p.codename });
 	}
 
-	// The page that OWNS the running run shows its own inline progress (the Compute /
-	// Refresh button, or Explore's building view), so the global badge would be a
+	// The page that OWNS the running run shows its own inline progress (the update /
+	// refresh button, or Explore's building view), so the global badge would be a
 	// duplicate there — show it only on OTHER routes (cross-route tracking).
 	const RUN_OWNER_ROUTES: Record<string, string[]> = {
 		indicator_only: ['/indicators'],
+		analysis: ['/indicators', '/results'],
 		report_only: ['/indicators'],
 		apply: ['/explore', '/data'],
 		partial_apply: ['/explore', '/data']
 	};
 	const showRunBadge = $derived(
 		activeRun.running && !(RUN_OWNER_ROUTES[activeRun.kind ?? ''] ?? []).includes(page.url.pathname)
+	);
+
+	// Badge progress via the SAME shared definition the owning pages use — the
+	// authoritative read-model (`indicators`, polled live during a compute) for
+	// indicator runs, task steps for applies. So the badge can never disagree with
+	// the page's bar.
+	const runProgress = runProgressQuery(() => activeRun.runId);
+	const badgeProgress = $derived(
+		runProgressCount({
+			kind: activeRun.kind,
+			items: indicators.data?.items ?? [],
+			live: liveFromSteps(runProgress.data?.steps),
+			taskCounts: runProgress.data?.task_counts,
+			running: activeRun.running
+		})
 	);
 </script>
 
@@ -98,15 +120,33 @@
 							)}
 						>
 							<span class="truncate">{p.name}</span>
-							<span class="text-muted-foreground truncate font-mono text-[10px]">{p.codename}</span>
 						</DropdownMenu.Item>
 					{/each}
 					<DropdownMenu.Separator class="bg-border my-1 h-px" />
 					<DropdownMenu.Item
 						onSelect={() => goto('/?projects')}
-						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground cursor-pointer rounded-md px-2 py-1.5 text-sm"
+						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
 					>
-						All projects…
+						<FolderOpen class="size-3.5" />
+						<span>Switch project…</span>
+					</DropdownMenu.Item>
+					<DropdownMenu.Item
+						onSelect={() => goto('/?new-project')}
+						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+					>
+						<Plus class="size-3.5" />
+						<span>New project…</span>
+					</DropdownMenu.Item>
+					<DropdownMenu.Separator class="bg-border my-1 h-px" />
+					<DropdownMenu.Item
+						onSelect={() => {
+							projectStore.close();
+							goto('/');
+						}}
+						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+					>
+						<X class="size-3.5" />
+						<span>Close project</span>
 					</DropdownMenu.Item>
 				</DropdownMenu.Content>
 			</DropdownMenu.Portal>
@@ -144,17 +184,20 @@
 				{/if}
 			{/each}
 		</nav>
+	{/if}
 
-		<!-- Right cluster: in-flight run badge + per-page action slot + global controls -->
-		<div class="ml-auto flex items-center gap-3">
+	<!-- Right cluster: Help is always reachable (even with no project open); the
+		 run badge + page-action slot + sync controls show only with a project. -->
+	<div class="ml-auto flex items-center gap-3">
+		{#if projectStore.id}
 			{#if showRunBadge}
 				<!-- Same pill the owning page shows inline (RunIndicator), so navigating
 					 mid-run never changes the indicator's appearance. Shown on routes that
 					 DON'T own the run so the background job is followable from anywhere. -->
 				<RunIndicator
 					label={activeRun.label}
-					done={activeRun.done}
-					total={activeRun.total}
+					done={badgeProgress.count}
+					total={badgeProgress.total}
 					data-testid="run-badge"
 					title="A computation is running in the background — click to view progress"
 					onclick={() =>
@@ -175,8 +218,9 @@
 				<SlidersHorizontal class="size-4" />
 			</a>
 			<StatusPill variant={syncVariant} label={syncLabel} />
-		</div>
-	{/if}
+		{/if}
+		<HelpMenu />
+	</div>
 </header>
 
 <!-- Shared inner content for a section item — same markup whether it renders as a

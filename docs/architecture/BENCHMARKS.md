@@ -109,11 +109,10 @@ density observations.
 
 ## Backend choice
 
-DuckDB-exclusive. MemoryBackend's `list_current_observations` is an
-O(N) scan over the entire observation dict (no `feature_type_slug`
-filtering — the parameter is `del`d on line 109 of
-`src/ghsci/storage/memory/observation.py`); production uses DuckDB,
-benchmarks should reflect production.
+DuckDB-exclusive. DuckDB is the single v1 persistence implementation
+(the in-memory test adapter was removed — see
+`docs/adr/0001-eliminate-in-memory-storage-adapter.md`) and is what
+production runs, so benchmarks reflect production by construction.
 
 ## Baseline numbers (post-fix, May 2026)
 

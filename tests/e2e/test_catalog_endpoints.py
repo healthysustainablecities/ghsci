@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
-from ghsci.storage.memory import MemoryBackend
+from tests._support.duckdb_backend import duckdb_backend
 
 
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(create_app(MemoryBackend()))
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    with duckdb_backend(tmp_path) as backend:
+        yield TestClient(create_app(backend))
 
 
 @pytest.mark.e2e
@@ -22,6 +26,8 @@ def test_enums_endpoint_returns_static_vocabularies(client: TestClient) -> None:
     assert "spatial_containment" in body["relationship_kinds"]
     assert "annual" in body["update_frequencies"]
     assert any(c["code"] == "AU" for c in body["countries"])
+    assert any(c["code"] == "IT" and c["name"] == "Italy" for c in body["countries"])
+    assert len(body["countries"]) > 150
     assert any(crs["id"] == "EPSG:4326" for crs in body["crs"])
     assert response.headers["cache-control"] == ("public, max-age=300, must-revalidate")
     assert response.headers["etag"].startswith('"')
@@ -62,3 +68,26 @@ def test_loaders_endpoint_lists_registered_loaders(client: TestClient) -> None:
     assert response.status_code == 200
     slugs = {item["slug"] for item in response.json()["items"]}
     assert {"raster_grid_loader", "osm_loader", "gtfs_loader"} <= slugs
+
+
+@pytest.mark.e2e
+def test_metrics_endpoint_lists_metric_families(client: TestClient) -> None:
+    response = client.get("/api/v1/catalog/metrics")
+    assert response.status_code == 200
+    families = {item["key"]: item for item in response.json()["items"]}
+
+    # An access metric spans three grains and defaults to the choropleth grain.
+    access = families["sp_access_fresh_food_market_score"]
+    assert access["default_grain"] == "grid_cell"
+    assert [(g["grain"], g["slug"]) for g in access["grains"]] == [
+        ("sample_point", "sp_access_fresh_food_market_score"),
+        ("grid_cell", "pct_access_500m_fresh_food_market_score"),
+        ("region", "pop_pct_access_500m_fresh_food_market_score"),
+    ]
+    # Population density groups two direct grains via its explicit tag.
+    assert [g["grain"] for g in families["population_density"]["grains"]] == [
+        "grid_cell",
+        "region",
+    ]
+    assert response.headers["cache-control"] == "public, max-age=300, must-revalidate"
+    assert response.headers["etag"].startswith('"')

@@ -9,13 +9,16 @@
 	import { Check, Copy, ExternalLink, RefreshCw } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { problemMessage } from '$lib/api/submit';
+	import { queryKeys } from '$lib/api/queryKeys';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { topbar } from '$lib/stores/topbar.svelte';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
 	import { projectAssetsQuery, triggerRefreshSources } from '$lib/api/assets';
 	import { runProgressQuery, RUN_TERMINAL } from '$lib/api/layers';
+	import { runProgressCount } from '$lib/api/runProgress';
 	import { formatBytes } from '$lib/utils';
 	import { Button } from '$lib/components/ui/button';
+	import { LoadingState } from '$lib/components/ui/loading-state';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
 
 	// Project-scoped: with no project open, bounce to the selector. Wait for the
@@ -47,6 +50,10 @@
 	const refreshing = $derived(
 		posting || (!!refreshRunId && !(progressStatus && RUN_TERMINAL.has(progressStatus)))
 	);
+	// Apply pill via the shared definition (build steps done / total).
+	const applyProgress = $derived(
+		runProgressCount({ kind: activeRun.kind, taskCounts: progress.data?.task_counts })
+	);
 
 	async function refreshSources() {
 		refreshError = null;
@@ -73,8 +80,8 @@
 		if (!browser) return;
 		if (progressStatus && RUN_TERMINAL.has(progressStatus) && notified !== refreshRunId) {
 			notified = refreshRunId;
-			qc.invalidateQueries({ queryKey: ['project-assets', projectStore.id] });
-			qc.invalidateQueries({ queryKey: ['layers', projectStore.id] });
+			qc.invalidateQueries({ queryKey: queryKeys.projectAssets(projectStore.id) });
+			qc.invalidateQueries({ queryKey: queryKeys.layers(projectStore.id) });
 		}
 	});
 
@@ -97,7 +104,7 @@
 	{#if refreshing}
 		<!-- Same pill as the global badge (RunIndicator) so the indicator looks
 			 identical here and on every other route; the badge is suppressed here. -->
-		<RunIndicator label={activeRun.label} done={activeRun.done} total={activeRun.total} />
+		<RunIndicator label={activeRun.label} done={applyProgress.count} total={applyProgress.total} />
 	{:else}
 		<Button
 			variant="outline"
@@ -128,7 +135,7 @@
 	{/if}
 
 	{#if assets.isPending}
-		<p class="text-muted-foreground text-sm">Loading the data inventory…</p>
+		<LoadingState size="inline" message="Loading the data inventory…" />
 	{:else if assets.isError}
 		<p class="text-destructive text-sm">
 			{problemMessage(assets.error, 'Could not load the data inventory.')}

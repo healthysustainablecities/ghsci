@@ -18,6 +18,8 @@ import pytest
 
 from ghsci.indicators import indicator_registry
 
+pytestmark = pytest.mark.unit
+
 
 @pytest.fixture(autouse=True)
 def _restore_indicator_registry() -> Iterator[None]:
@@ -48,13 +50,13 @@ def _all_slugs() -> set[str]:
     indicator_registry._kernels.clear()  # noqa: SLF001
     import importlib
 
+    import ghsci.indicators.builtins._rollups as rollups
     import ghsci.indicators.builtins.access_scores as access_scores
     import ghsci.indicators.builtins.accessibility as accessibility
     import ghsci.indicators.builtins.composites as composites
-    import ghsci.indicators.builtins.density as density
     import ghsci.indicators.builtins.population_per_sqkm as population
 
-    for module in (accessibility, access_scores, density, composites, population):
+    for module in (accessibility, access_scores, composites, rollups, population):
         importlib.reload(module)
     return {s.slug for s in indicator_registry.all_specs()}
 
@@ -104,12 +106,15 @@ def test_family_3_registers_three_composites() -> None:
 
 
 def test_total_v1_indicator_count_after_accessibility_producers() -> None:
-    """24 = population_per_sqkm (1) + accessibility producers (8 distance +
-    2 sample-point density = 10) + Family 1 access scores (8) + Family 2-gc
-    grid roll-ups (2) + Family 3 composites (3). Family 4/5 + legacy land via
-    the other modules (not reloaded here)."""
+    """48 = population_per_sqkm (1) + accessibility producers (8 distance +
+    2 sample-point density = 10) + Family 1 access scores (8) + Family 3
+    composites (3) + every grid/region rollup (26). The former Family 2-gc/4/5
+    modules are now one generated ``_rollups`` table, so importing it brings all
+    26 rollups at once (the old 2-gc-only intermediate count is unreconstructable).
+    The 4 region covariates aren't reloaded here → 48; the full catalog is 52
+    (see ``test_indicator_covariates`` + ``test_rollup_catalog_snapshot``)."""
     slugs = _all_slugs()
-    assert len(slugs) == 24
+    assert len(slugs) == 48
 
 
 # ---- kernel-shape sanity (no worker plumbing) -----------------------
@@ -132,10 +137,11 @@ def test_family_1_kernel_yields_score_per_observation() -> None:
     }
     rows = list(kernel(None, inputs, params))
     assert len(rows) == 3
-    # d=0 → ~1.0; d=500 (threshold) → 0.5; d=1000 → ~0.007.
-    assert rows[0].value > 0.99
-    assert rows[1].value == pytest.approx(0.5)
-    assert rows[2].value < 0.01
+    # Default scoring="binary", threshold_m=500 (legacy v0 parity): 1 if
+    # d ≤ 500 else 0. (soft_threshold is opt-in; see AccessScoreParams.)
+    assert rows[0].value == pytest.approx(1.0)  # d=0
+    assert rows[1].value == pytest.approx(1.0)  # d=500 (== threshold, ≤)
+    assert rows[2].value == pytest.approx(0.0)  # d=1000
 
 
 def test_family_3_pt_any_takes_max_of_osm_and_gtfs() -> None:
@@ -149,11 +155,11 @@ def test_family_3_pt_any_takes_max_of_osm_and_gtfs() -> None:
     assert rows[0].value == 0.8
 
 
-def test_family_3_daily_living_uses_default_equal_weights() -> None:
+def test_family_3_daily_living_default_sum_of_three_components() -> None:
     _all_slugs()
     kernel = indicator_registry.get("sp_daily_living_score")
     spec = kernel.__indicator_spec__  # type: ignore[attr-defined]
-    params = spec.parameters_model()
+    params = spec.parameters_model()  # default formula="sum" (published v0 method)
     inputs = {
         "fresh_food_market": [_Row(_fid("sp"), 1.0)],
         "convenience": [_Row(_fid("sp"), 0.0)],
@@ -161,8 +167,9 @@ def test_family_3_daily_living_uses_default_equal_weights() -> None:
         "public_open_space_any": [_Row(_fid("sp"), 0.0)],
     }
     rows = list(kernel(None, inputs, params))
-    # weighted mean = (0.25 * 1 + 0.25 * 0 + 0.25 * 1 + 0.25 * 0) / 1.0 = 0.5
-    assert rows[0].value == pytest.approx(0.5)
+    # "sum" default: fresh_food_market + convenience + pt_any = 1 + 0 + 1 = 2
+    # (public_open_space_any + weights are ignored under "sum"; range 0–3).
+    assert rows[0].value == pytest.approx(2.0)
 
 
 def test_family_3_walkability_uses_component_aliases_default() -> None:
@@ -172,7 +179,9 @@ def test_family_3_walkability_uses_component_aliases_default() -> None:
     _all_slugs()
     kernel = indicator_registry.get("sp_walkability_index")
     spec = kernel.__indicator_spec__  # type: ignore[attr-defined]
-    params = spec.parameters_model()
+    # reference="benchmark": z vs the supplied 25-city reference (the default
+    # "within_city" would z a single point against its own mean/sd → 0).
+    params = spec.parameters_model(reference="benchmark")
     inputs = {
         "pop_density": [_Row(_fid("sp"), 12.0)],
         "intersection_density": [_Row(_fid("sp"), 140.0)],

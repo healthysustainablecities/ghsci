@@ -7,8 +7,10 @@ params validation, the feature-emission shape, and the
 
 from __future__ import annotations
 
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -22,9 +24,10 @@ from ghsci.loaders.builtins.gtfs import (
     GtfsExpectations,
     GtfsLoader,
     GtfsLoaderParams,
+    _feed_has_usable_direction_ids,
     _StopRecord,
 )
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.taxonomies.gtfs_vocab import (
     threshold_class_to_minutes,
     time_window_to_hhmm,
@@ -395,6 +398,170 @@ def test_expectations_default_min_features_zero() -> None:
     expects 0. Real-city applies tighten via project config."""
     e = GtfsExpectations()
     assert e.expected_min_features == 0
+
+
+# ---------------------------------------------------------------------
+# direction_id fallback for messy real-world feeds.
+# ---------------------------------------------------------------------
+
+
+class _DirectionFeed:
+    def __init__(
+        self, direction_values: list[Any], active_services: list[str] | None = None
+    ) -> None:
+        import pandas as pd
+
+        self.trips = pd.DataFrame(
+            {
+                "service_id": ["svc"] * len(direction_values),
+                "trip_id": [f"t{i}" for i in range(len(direction_values))],
+                "route_id": ["r"] * len(direction_values),
+                "direction_id": direction_values,
+            }
+        )
+        self._active_services = (
+            active_services if active_services is not None else ["svc"]
+        )
+
+    def get_active_services(self, date: str) -> list[str]:
+        return self._active_services
+
+
+@pytest.mark.unit
+def test_feed_has_usable_direction_ids_requires_non_blank_active_values() -> None:
+    import pandas as pd
+
+    feed = _DirectionFeed([None, pd.NA, ""])
+    assert _feed_has_usable_direction_ids(feed, "20240117") is False
+
+    feed = _DirectionFeed([None, "1"])
+    assert _feed_has_usable_direction_ids(feed, "20240117") is True
+
+    feed = _DirectionFeed(["1"], active_services=[])
+    assert _feed_has_usable_direction_ids(feed, "20240117") is False
+
+
+@pytest.mark.unit
+def test_feed_has_usable_direction_ids_handles_missing_column() -> None:
+    import pandas as pd
+
+    feed = SimpleNamespace(
+        trips=pd.DataFrame(
+            {"service_id": ["svc"], "trip_id": ["t1"], "route_id": ["r"]}
+        ),
+        get_active_services=lambda date: ["svc"],
+    )
+    assert _feed_has_usable_direction_ids(feed, "20240117") is False
+
+
+@pytest.mark.unit
+def test_compute_one_feed_falls_back_when_direction_ids_all_null(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import pandas as pd
+
+    class _StatsFeed(_DirectionFeed):
+        def __init__(self, direction_values: list[Any]) -> None:
+            super().__init__(direction_values)
+            self.routes = pd.DataFrame(
+                {"route_id": ["r"], "route_type": [3], "agency_id": ["agency_1"]}
+            )
+            self.stop_times = pd.DataFrame(
+                {
+                    "trip_id": ["t0"],
+                    "stop_id": ["S1"],
+                    "stop_sequence": [1],
+                    "arrival_time": ["08:00:00"],
+                    "departure_time": ["08:00:00"],
+                }
+            )
+            self.stops = pd.DataFrame(
+                {"stop_id": ["S1"], "stop_lon": [12.5], "stop_lat": [45.0]}
+            )
+            self.split_args: list[bool] = []
+
+        def compute_stop_stats(self, **kwargs: Any) -> Any:
+            self.split_args.append(kwargs["split_directions"])
+            return pd.DataFrame({"stop_id": ["S1"], "mean_headway": [10.0]})
+
+    feed = _StatsFeed([None])
+    monkeypatch.setitem(
+        sys.modules,
+        "gtfs_kit",
+        SimpleNamespace(read_feed=lambda path, dist_units: feed),
+    )
+
+    params = GtfsLoaderParams(
+        feature_type_id=str(uuid4()),
+        feed_paths=[str(tmp_path / "feed_a.zip")],
+        representative_date="20240117",
+    )
+    records = list(
+        GtfsLoader()._compute_one_feed(
+            feed_path=tmp_path / "feed_a.zip",
+            params=params,
+            region_polygon=sg.box(12.0, 44.5, 13.0, 45.5),
+        )
+    )
+
+    assert feed.split_args == [False]
+    assert records[0].split_directions is False
+
+
+@pytest.mark.unit
+def test_compute_one_feed_keeps_direction_split_when_direction_ids_exist(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import pandas as pd
+
+    class _StatsFeed(_DirectionFeed):
+        def __init__(self) -> None:
+            super().__init__(["0"])
+            self.routes = pd.DataFrame(
+                {"route_id": ["r"], "route_type": [3], "agency_id": ["agency_1"]}
+            )
+            self.stop_times = pd.DataFrame(
+                {
+                    "trip_id": ["t0"],
+                    "stop_id": ["S1"],
+                    "stop_sequence": [1],
+                    "arrival_time": ["08:00:00"],
+                    "departure_time": ["08:00:00"],
+                }
+            )
+            self.stops = pd.DataFrame(
+                {"stop_id": ["S1"], "stop_lon": [12.5], "stop_lat": [45.0]}
+            )
+            self.split_args: list[bool] = []
+
+        def compute_stop_stats(self, **kwargs: Any) -> Any:
+            self.split_args.append(kwargs["split_directions"])
+            return pd.DataFrame(
+                {"stop_id": ["S1"], "direction_id": ["0"], "mean_headway": [10.0]}
+            )
+
+    feed = _StatsFeed()
+    monkeypatch.setitem(
+        sys.modules,
+        "gtfs_kit",
+        SimpleNamespace(read_feed=lambda path, dist_units: feed),
+    )
+
+    params = GtfsLoaderParams(
+        feature_type_id=str(uuid4()),
+        feed_paths=[str(tmp_path / "feed_a.zip")],
+        representative_date="20240117",
+    )
+    records = list(
+        GtfsLoader()._compute_one_feed(
+            feed_path=tmp_path / "feed_a.zip",
+            params=params,
+            region_polygon=sg.box(12.0, 44.5, 13.0, 45.5),
+        )
+    )
+
+    assert feed.split_args == [True]
+    assert records[0].split_directions is True
 
 
 # ---------------------------------------------------------------------

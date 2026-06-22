@@ -25,7 +25,7 @@ from ghsci.loaders.builtins.network import (
     NetworkLoader,
     NetworkLoaderParams,
 )
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext, RawAsset
 from ghsci.storage.errors import ExpectationSuiteFailed
 from ghsci.storage.ids import (

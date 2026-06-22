@@ -45,17 +45,22 @@ help:
 test-decorator:
 	$(PY) -m pytest -q -m decorator tests/decorator
 
+# -n auto parallelizes across cores (pytest-xdist), amortizing the per-test
+# ephemeral-DuckDB setup. Each test gets a unique tmp_path and workers are
+# separate processes, so temp-file backends + module-global registries are
+# isolated. (test-decorator stays serial — too small to beat worker startup;
+# test-perf stays serial — benchmarks need timing isolation.)
 test-unit:
-	$(PY) -m pytest -q -m unit tests/unit
+	$(PY) -m pytest -q -n auto -m unit tests/unit
 
 test-contract:
-	$(PY) -m pytest -q -m contract tests/contract
+	$(PY) -m pytest -q -n auto -m contract tests/contract
 
 test-integration:
-	$(PY) -m pytest -q -m integration tests/integration
+	$(PY) -m pytest -q -n auto -m integration tests/integration
 
 test-e2e:
-	$(PY) -m pytest -q -m e2e tests/e2e
+	$(PY) -m pytest -q -n auto -m e2e tests/e2e
 
 test-perf:
 	@mkdir -p reports/benchmarks
@@ -161,7 +166,7 @@ stop:
 
 # Dump the OpenAPI contract to ./openapi.json (no server; reproducible).
 dump-openapi:
-	.venv/bin/python -c "import json,sys; from ghsci.api.app import create_app; from ghsci.storage.memory import MemoryBackend; sys.stdout.write(json.dumps(create_app(MemoryBackend()).openapi(), indent=2)+chr(10))" > openapi.json
+	.venv/bin/python -c "import json,sys,tempfile; from ghsci.api.app import create_app; from ghsci.settings import DeploymentConfig; from ghsci.storage.duckdb import DuckdbBackend; _d=tempfile.mkdtemp(); _dep=DeploymentConfig.model_validate({'storage':{'data_dir':_d,'global_db_path':_d+'/g.duckdb','project_db_dir':_d+'/p'}}); sys.stdout.write(json.dumps(create_app(DuckdbBackend(_dep)).openapi(), indent=2)+chr(10))" > openapi.json
 
 # Regenerate the committed contract + the frontend typed client from it.
 generate-api: dump-openapi

@@ -4,8 +4,11 @@
 	import { QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
 	import { Toaster } from '$lib/components/ui/sonner';
 	import AppTopBar from '$lib/components/nav/AppTopBar.svelte';
+	import WelcomeDialog from '$lib/components/onboarding/WelcomeDialog.svelte';
+	import { onboardingStore } from '$lib/stores/onboarding.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
+	import { queryKeys } from '$lib/api/queryKeys';
 
 	let { children }: { children: Snippet } = $props();
 
@@ -41,17 +44,45 @@
 		handledFinish = finished.runId;
 		const pid = finished.projectId;
 		for (const key of [
-			['layers', pid],
-			['layer-geojson', pid],
-			['project-indicators', pid],
-			['result-values', pid],
-			['region-bbox', pid],
-			['project-assets', pid]
+			queryKeys.analysisState(pid),
+			queryKeys.layers(pid),
+			queryKeys.layerGeojsonForProject(pid),
+			queryKeys.projectIndicators(pid),
+			queryKeys.resultValuesForProject(pid),
+			queryKeys.projectAssets(pid)
 		]) {
 			// Prefix-match (e.g. ['layer-geojson', pid] covers every grain's 3-element key)
 			// so a finished apply refreshes geometry too, not just the manifest/values.
 			void queryClient.invalidateQueries({ queryKey: key });
 		}
+	});
+
+	// When the draft is saved (settings changed), the computed RESULTS don't change
+	// — they just become stale. So refresh ONLY the shared staleness verdict
+	// (analysis-state), the single oracle every result page derives its "stale"
+	// presentation from. We deliberately do NOT invalidate result/layer caches
+	// here: pages keep showing prior values under a "needs updating" banner until a
+	// run actually recomputes them (that's what the run-finish effect above is for).
+	// `lastSavedJson` advances only on a successful PUT …/draft, so this is already
+	// debounced; the sentinel skips the initial/hydrate value.
+	let lastSeenSaved: string | null = null;
+	$effect(() => {
+		const saved = projectStore.lastSavedJson;
+		const pid = projectStore.id;
+		if (lastSeenSaved === null) {
+			lastSeenSaved = saved;
+			return;
+		}
+		if (saved === lastSeenSaved) return;
+		lastSeenSaved = saved;
+		if (pid) void queryClient.invalidateQueries({ queryKey: queryKeys.analysisState(pid) });
+	});
+
+	// First-run welcome: open while the flag is unset (the dialog sets it on
+	// close). Help → "Getting started" clears the flag, which reopens it here.
+	let welcomeOpen = $state(false);
+	$effect(() => {
+		if (!onboardingStore.welcomeSeen) welcomeOpen = true;
 	});
 </script>
 
@@ -60,11 +91,12 @@
 		 wrapper is `flex-1 min-h-0 overflow-auto` so full-viewport map pages (root
 		 `h-full`) fill exactly with no page scroll, while tall pages scroll inside
 		 it — the bar stays pinned either way (the `min-h-0` is load-bearing). -->
-	<div class="flex h-screen flex-col">
+	<div class="bg-background fixed inset-0 flex flex-col overflow-hidden">
 		<AppTopBar />
-		<div class="min-h-0 flex-1 overflow-auto">
+		<div class="min-h-0 flex-1 overflow-auto overscroll-contain">
 			{@render children()}
 		</div>
 	</div>
+	<WelcomeDialog bind:open={welcomeOpen} />
 	<Toaster position="bottom-right" closeButton />
 </QueryClientProvider>

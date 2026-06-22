@@ -29,3 +29,12 @@ test('marks the active palette and selecting another writes it to the store', as
 		.element(screen.getByTestId(`palette-${DEFAULT_PALETTE_ID}`))
 		.toHaveAttribute('aria-checked', 'false');
 });
+
+test('renders palette previews as discrete class swatches', async () => {
+	const screen = render(PaletteSelect);
+	const swatches = screen.getByTestId(`palette-${DEFAULT_PALETTE_ID}-swatches`);
+	const el = swatches.element();
+
+	expect(el.getAttribute('style')).toContain('repeat(7,');
+	expect(el.querySelectorAll('span')).toHaveLength(7);
+});

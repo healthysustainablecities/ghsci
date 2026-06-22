@@ -1,11 +1,11 @@
 """Shared kernel helpers for the v1 builtin indicators.
 
-Per ``docs/architecture/M10_INDICATOR_DESIGN.md`` §5: the 25 catalog
-indicators decompose into seven recurring pure-functional patterns.
+Per ``docs/architecture/M10_INDICATOR_DESIGN.md`` §5: the catalog
+indicators decompose into recurring pure-functional patterns.
 Each pattern is implemented here once; per-indicator decorator
-declarations in ``access_scores.py`` / ``density.py`` /
-``composites.py`` / ``grid_aggregations.py`` / ``city_aggregations.py``
-wire their inputs to the corresponding helper.
+declarations in ``access_scores.py`` / ``composites.py`` and the
+generated rollups in ``_rollups.py`` wire their inputs to the
+corresponding helper.
 
 These helpers are pure: no I/O, no repository access, deterministic
 output for given inputs. Tested in isolation against hand-computed
@@ -22,9 +22,9 @@ import math
 from collections.abc import Iterable
 from typing import Any
 
-from ghsci.indicators.idl import IndicatorResultRow
+from ghsci.indicators.idl import IndicatorContext, IndicatorResultRow
 
-# ---- Pattern A-legacy: binary access score (Family 1 __legacy) ------
+# ---- Pattern A: binary access score (Family 1 default) -------------
 
 
 def binary_access_score(
@@ -45,8 +45,8 @@ def binary_access_score(
     Same numeric-corruption guards as ``soft_threshold_score``:
     None / non-finite / negative distance → 0.0.
 
-    8 callers (Family 1 ``__legacy``: every sample-point access
-    score).
+    8 callers (Family 1: every sample-point access score, under the
+    default ``scoring="binary"`` branch).
     """
     if distance_m is None:
         return 0.0
@@ -101,38 +101,6 @@ def soft_threshold_score(
     return 1.0 / (1.0 + math.exp(exponent))
 
 
-# ---- Pattern B: pass-through observation (Family 2 + Family 2-gc) ---
-
-
-def passthrough_obs(
-    obs_iter: Iterable[Any],
-) -> Iterable[IndicatorResultRow]:
-    """Emit one ``IndicatorResultRow`` per observation, copying
-    ``value_numeric`` through unchanged.
-
-    Skips rows where ``value_numeric is None`` or non-finite
-    (NaN/Inf). Non-finite upstream values are treated as data
-    corruption — passing them through would poison aggregations
-    downstream — so they're dropped silently here. Authors who need
-    non-finite handling should declare an explicit ``quality_flag``
-    in a custom kernel.
-
-    Grain-agnostic: works for sample_point pass-through (Family 2)
-    AND grid_cell pass-through (Family 2-gc). 4 callers.
-    """
-    for obs in obs_iter:
-        v = obs.value_numeric
-        if v is None:
-            continue
-        fv = float(v)
-        if not math.isfinite(fv):
-            continue
-        yield IndicatorResultRow(
-            feature_id=obs.feature_id,
-            value=fv,
-        )
-
-
 # ---- Pattern C: element-wise composition (Family 3.1, 3.2) ---------
 
 
@@ -182,8 +150,8 @@ def sum_components(
     """Per ``feature_id`` present in EVERY input alias, emit
     ``sum(values)`` across aliases.
 
-    Used by Family 3.2 ``sp_daily_living_score__legacy``: the
-    legacy formula sums three binary access scores
+    Used by Family 3.2 ``sp_daily_living_score`` under its default
+    ``formula="sum"``: sums three binary access scores
     (fresh_food_market + convenience + pt_any), range 0–3.
 
     Same alignment rule as ``element_wise_weighted_mean``: features
@@ -269,7 +237,7 @@ def element_wise_weighted_mean(
         )
 
 
-# ---- Pattern D-legacy: within-city z-score sum (Family 3.3 __legacy) -
+# ---- Pattern D: within-city z-score sum (Family 3.3 default) -------
 
 
 def within_city_z_sum(
@@ -308,11 +276,11 @@ def within_city_z_sum(
       emitted (sum of empty = 0.0, matching pandas default).
 
     This is intentionally permissive — legacy pandas was
-    permissive. v2's modern variant
-    (``z_score_sum_against_benchmark``) keeps fail-loud semantics
-    for the modern indicator.
+    permissive. The opt-in benchmark branch
+    (``z_score_sum_against_benchmark``) keeps fail-loud semantics.
 
-    1 caller: Family 3.3 ``sp_walkability_index__legacy``.
+    1 caller: Family 3.3 ``sp_walkability_index`` under its default
+    ``reference="within_city"``.
     """
     if not component_aliases:
         raise ValueError("within_city_z_sum: component_aliases must not be empty")
@@ -648,13 +616,39 @@ def grouped_population_weighted_mean(
             )
 
 
+def aggregated_mean_passthrough(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: Any,
+) -> Iterable[IndicatorResultRow]:
+    """Grid-cell aggregation passthrough shared by Family 2-gc (density) and
+    Family 4 (access-score / walkability) grid aggregations — emit one row per
+    parent grid_cell.
+
+    The single ``IndicatorResultInput(grouped_by="grid_cell", aggregation="mean")``
+    each indicator declares is delivered by the worker ALREADY reduced to
+    ``dict[parent_feature_id, mean_value]`` via the SQL-pushdown path, so this just
+    re-emits it. (Distinct from :func:`grouped_mean`, which averages a
+    ``dict[parent, list[rows]]`` in Python for the scenario-overlay fallback.) The
+    input is read by value, so the alias (``sp_density`` / ``sp_scores``) is
+    irrelevant — each aggregation indicator declares exactly one upstream.
+
+    When ``params`` carries ``output="percent"`` (the Family-4 ``pct_access_*``
+    score aggregations) the mean is scaled ×100 to the legacy [0, 100] percentage;
+    otherwise it passes through unscaled (density / walkability indices)."""
+    (grouped,) = inputs.values()
+    scale = 100.0 if getattr(params, "output", "fraction") == "percent" else 1.0
+    for parent_id, mean_value in grouped.items():
+        yield IndicatorResultRow(feature_id=parent_id, value=float(mean_value) * scale)
+
+
 __all__ = [
+    "aggregated_mean_passthrough",
     "binary_access_score",
     "element_wise_max",
     "element_wise_weighted_mean",
     "grouped_mean",
     "grouped_population_weighted_mean",
-    "passthrough_obs",
     "soft_threshold_score",
     "sum_components",
     "within_city_z_sum",

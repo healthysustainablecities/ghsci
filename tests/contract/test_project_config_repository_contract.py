@@ -1,8 +1,7 @@
 """Tier 3 — ``ProjectConfigRepository`` contract test.
 
-Parameterized over ``[memory, duckdb]`` per ``15_TESTING.md``. M1 shipped
-the memory implementation; M4's DuckDB adapter activates the duckdb
-parameter — both backends now run identical assertions.
+Exercises the DuckDB adapter — the single v1 persistence implementation
+(see ``docs/adr/0001-eliminate-in-memory-storage-adapter.md``).
 """
 
 from __future__ import annotations
@@ -26,35 +25,13 @@ from ghsci.storage.interfaces.project_config import (
     UnknownSnapshotError,
 )
 from ghsci.testing import make_population_source, make_project_config
+from tests._support.duckdb_backend import duckdb_backend
 
 
-@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
-def repo(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Any]:
-    kind: str = request.param
-    if kind == "memory":
-        from ghsci.storage.memory import MemoryBackend
-
-        yield MemoryBackend().project_config
-    elif kind == "duckdb":
-        from ghsci.settings import DeploymentConfig
-        from ghsci.storage.duckdb import DuckdbBackend
-
-        deployment = DeploymentConfig.model_validate(
-            {
-                "storage": {
-                    "data_dir": str(tmp_path),
-                    "global_db_path": str(tmp_path / "global.duckdb"),
-                    "project_db_dir": str(tmp_path / "projects"),
-                }
-            }
-        )
-        backend = DuckdbBackend(deployment)
-        try:
-            yield backend.project_config
-        finally:
-            backend.close()
-    else:  # pragma: no cover
-        raise AssertionError(f"unknown backend: {kind}")
+@pytest.fixture
+def repo(tmp_path: Path) -> Iterator[Any]:
+    with duckdb_backend(tmp_path) as backend:
+        yield backend.project_config
 
 
 def _config(codename: str = "atlas") -> ProjectConfig:
@@ -242,13 +219,13 @@ def test_save_draft_uniquifies_default_codename_on_insert(repo: Any) -> None:
     r3 = repo.save_draft(p3, name="C", codename="untitled-project", config={})
 
     assert r1.codename == "untitled-project"
-    assert r2.codename == "untitled-project-2"
-    assert r3.codename == "untitled-project-3"
+    assert r2.codename == "untitled-project_2"
+    assert r3.codename == "untitled-project_3"
     # All three rows exist and persisted (no silent drop).
     assert {repo.get_project(p).codename for p in (p1, p2, p3)} == {
         "untitled-project",
-        "untitled-project-2",
-        "untitled-project-3",
+        "untitled-project_2",
+        "untitled-project_3",
     }
 
 
