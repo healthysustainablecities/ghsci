@@ -15,6 +15,8 @@
 	import ProjectRegionPreview from '$lib/components/project/home/ProjectRegionPreview.svelte';
 	import ProjectStatusCards from '$lib/components/project/home/ProjectStatusCards.svelte';
 	import ProjectSelector from '$lib/components/project/ProjectSelector.svelte';
+	import GettingStartedChecklist from '$lib/components/onboarding/GettingStartedChecklist.svelte';
+	import { computeSignals } from '$lib/onboarding/signals';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
 	import { getProjectReadiness } from '$lib/settings/readiness';
 	import { projectStore, type ProjectCreateInput } from '$lib/stores/project.svelte';
@@ -65,6 +67,17 @@
 
 	const cfg = $derived(projectStore.config);
 	const readiness = $derived(getProjectReadiness(cfg));
+	// Onboarding checklist signals — pure compute over already-resolved query
+	// state (R2); reactivity flows through this $derived, not from inside the
+	// pure selector.
+	const onboardingSignals = $derived(
+		computeSignals({
+			config: cfg,
+			analysis: analysisState.data,
+			indicators: listing.data?.items,
+			loading: analysisState.isLoading
+		})
+	);
 	const m = $derived(manifest.data);
 	const analysis = $derived(analysisState.data);
 	// Count computed indicators (one row per catalog item).
@@ -284,6 +297,8 @@
 		</div>
 
 		<ProjectStatusCards {mapStatus} {indicatorStatus} />
+
+		<GettingStartedChecklist signals={onboardingSignals} />
 	</main>
 {/if}
 

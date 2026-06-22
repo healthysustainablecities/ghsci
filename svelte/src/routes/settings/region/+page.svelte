@@ -14,6 +14,7 @@
 	import MapPreview from '$lib/components/widgets/MapPreview.svelte';
 	import { StatusPill } from '$lib/components/ui/status-pill';
 	import { cn } from '$lib/utils';
+	import * as m from '$lib/paraglide/messages';
 
 	// A region is complete enough to preview only once it has the data its kind
 	// needs — so a fresh (empty) project doesn't auto-fire a failing preview.
@@ -170,7 +171,11 @@
 	const fmt = (n: number, d = 4) => n.toFixed(d);
 </script>
 
-<ConfigSection title="Region" description="Define the study area and preview it on the map.">
+<ConfigSection
+	title="Region"
+	description="Define the study area and preview it on the map."
+	hint={m.hint_region()}
+>
 	<div class={cn('grid gap-6', showMapColumn && 'lg:grid-cols-2')}>
 		<div class="space-y-6">
 			<RegionEditor
