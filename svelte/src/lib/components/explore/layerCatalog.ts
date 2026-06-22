@@ -8,14 +8,9 @@
 // (src/ghsci/api/layer_registry.py). Keep them in sync if a layer's registry color
 // changes (the registry changes only on release). Sizes/opacities are a frontend
 // display concern and live only here.
-import {
-	choroplethFillPaint,
-	choroplethScaleFromMeta,
-	circlePaint,
-	fillPaint,
-	linePaint
-} from './paint';
+import { choroplethFillPaint, circlePaint, fillPaint, linePaint } from './paint';
 import { paletteRamp } from './palettes';
+import { choroplethScale, type Classification } from '$lib/choropleth';
 import type { LayerStyleOverride, MapPrefs, RenderKind, ResolvedLayerStyle } from './paint';
 import type { LayerManifestEntry } from '$lib/api/layers';
 import { fmt, type TooltipDescriptor } from '$lib/components/map/tooltip';
@@ -28,7 +23,7 @@ export interface LayerCatalogEntry {
 	color: string;
 	/** Default size in px — line width / fill-border width / point radius. */
 	size: number;
-	/** Default alpha for fill & circle layers (omitted for line layers). */
+	/** Default alpha. Omitted entries fall back to fully opaque. */
 	opacity?: number;
 	/** Hover tooltip — PRESENT ⇒ the layer shows a metadata tooltip; ABSENT ⇒
 	 *  highlight-only (e.g. grid cells, sample points, network edges have no
@@ -67,12 +62,12 @@ export const LAYER_CATALOG: LayerCatalogEntry[] = [
 			]
 		}
 	},
-	// Grid cells are a population choropleth (not a flat overlay), so the fill is
-	// near-opaque — a low overlay opacity would wash the colour ramp out. Highlight-
-	// only (no tooltip).
+	// Population is backed by the grid_cell feature type and rendered as a
+	// choropleth, so the fill is near-opaque — a low overlay opacity would wash the
+	// colour ramp out. Highlight-only (no tooltip).
 	{
 		slug: 'grid_cell',
-		name: 'Grid cells',
+		name: 'Population',
 		renderAs: 'fill',
 		color: '#6366f1',
 		size: 1,
@@ -151,12 +146,12 @@ export const CATALOG_BY_SLUG: Record<string, LayerCatalogEntry> = Object.fromEnt
 export function tooltipFor(layer: LayerManifestEntry): TooltipDescriptor | null {
 	const staticTip = CATALOG_BY_SLUG[layer.type_slug]?.tooltip;
 	if (staticTip) return staticTip;
-	if (layer.choropleth) {
+	if (layer.choropleth_attribute) {
 		return {
 			fields: [
 				{
-					key: layer.choropleth.attribute,
-					label: attrLabel(layer.choropleth.attribute),
+					key: layer.choropleth_attribute,
+					label: attrLabel(layer.choropleth_attribute),
 					format: fmt.count,
 					placeholder: 'No data'
 				}
@@ -164,6 +159,13 @@ export function tooltipFor(layer: LayerManifestEntry): TooltipDescriptor | null 
 		};
 	}
 	return null;
+}
+
+/** The effective classification for a layer = the global default merged with any
+ *  per-layer override (a sparse `{method?, classes?}`). The single resolver shared
+ *  by the map paint + the legend so they classify identically. */
+export function resolveClassification(slug: string, prefs: MapPrefs): Classification {
+	return { ...prefs.classification, ...(prefs.layers[slug]?.classification ?? {}) };
 }
 
 /** Generic fallbacks for a slug not in the catalog (e.g. a future manifest layer),
@@ -193,21 +195,30 @@ export function resolveLayerStyle(
 /** Resolve every MapLibre paint object a layer needs, in one place — the SINGLE
  *  paint-derivation shared by `GeoJsonLayer` and `MvtLayer` (both transports paint
  *  identically; only the source differs). Returns the flat `fill`/`line`/`circle`
- *  paints plus, when the layer declares choropleth metadata, a `choropleth`
- *  `{ fill, outline }` built from the SAME server scale the legend renders.
- *  Reading `prefs` here keeps it reactive at the call site (a pref change diffs +
- *  re-applies live). Lives in layerCatalog (not paint.ts) so it can use
- *  `resolveLayerStyle` without a paint↔catalog import cycle. */
-export function layerPaint(layer: LayerManifestEntry, prefs: MapPrefs) {
+ *  paints plus, when the layer declares a `choropleth_attribute`, a `choropleth`
+ *  `{ fill, outline }`.
+ *
+ *  Classification is CLIENT-SIDE: the caller passes the layer's per-feature `values`
+ *  (from the loaded GeoJSON) and this builds the scale from them with the layer's
+ *  effective classification (method + class count) and palette — the SAME scale the
+ *  legend renders. No server breaks: a viz change repaints live with no round-trip.
+ *  Reading `prefs` here keeps it reactive at the call site. Lives in layerCatalog
+ *  (not paint.ts) so it can use `resolveLayerStyle` without a paint↔catalog cycle. */
+export function layerPaint(layer: LayerManifestEntry, prefs: MapPrefs, values: number[] = []) {
 	const style = resolveLayerStyle(layer.type_slug, layer.color, prefs);
+	const attr = layer.choropleth_attribute;
 	return {
 		fill: fillPaint(style, prefs.zoomScaling),
 		line: linePaint(style, prefs.zoomScaling),
 		circle: circlePaint(style, prefs.zoomScaling),
-		choropleth: layer.choropleth
+		choropleth: attr
 			? choroplethFillPaint(
-					layer.choropleth.attribute,
-					choroplethScaleFromMeta(layer.choropleth, paletteRamp(prefs.palette)),
+					attr,
+					choroplethScale(
+						values,
+						resolveClassification(layer.type_slug, prefs),
+						paletteRamp(prefs.palette, resolveClassification(layer.type_slug, prefs).classes)
+					),
 					style.opacity,
 					prefs.zoomScaling
 				)

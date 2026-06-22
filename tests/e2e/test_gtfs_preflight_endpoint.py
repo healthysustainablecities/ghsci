@@ -1,0 +1,300 @@
+"""Tier 5 — GTFS preflight endpoint."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+from zipfile import ZipFile
+
+import pytest
+from fastapi.testclient import TestClient
+
+from ghsci.api import create_app
+from ghsci.loaders.builtins import _gtfs_fetch
+from ghsci.loaders.builtins._gtfs_fetch import GtfsFeedCandidate, GtfsFetchSpec
+from ghsci.settings import DeploymentConfig
+from tests._support.duckdb_backend import duckdb_backend
+
+pytestmark = pytest.mark.e2e
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    with duckdb_backend(tmp_path) as backend, TestClient(create_app(backend)) as c:
+        yield c
+
+
+def _write_feed(path: Path, *, stop_lat: float = 45.0, stop_lon: float = 7.0) -> None:
+    files = {
+        "agency.txt": (
+            "agency_id,agency_name,agency_url,agency_timezone\n"
+            "a,Transit Agency,https://example.test,Europe/Rome\n"
+        ),
+        "stops.txt": f"stop_id,stop_name,stop_lat,stop_lon\ns1,Main,{stop_lat},{stop_lon}\n",
+        "routes.txt": "route_id,agency_id,route_short_name,route_type\nr1,a,1,3\n",
+        "trips.txt": "route_id,service_id,trip_id,direction_id\nr1,wk,t1,\n",
+        "stop_times.txt": (
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
+            "t1,07:00:00,07:00:00,s1,1\n"
+        ),
+        "calendar.txt": (
+            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n"
+            "wk,1,1,1,1,1,0,0,20240101,20241231\n"
+        ),
+    }
+    with ZipFile(path, "w") as zf:
+        for name, text in files.items():
+            zf.writestr(name, text)
+
+
+def test_preflight_uploaded_source_path(client: TestClient, tmp_path: Path) -> None:
+    feed = tmp_path / "feed.zip"
+    _write_feed(feed)
+
+    resp = client.post(
+        "/api/v1/gtfs/preflight",
+        json={
+            "source_path": str(feed),
+            "representative_date": "20240117",
+            "bbox": [6.9, 44.9, 7.1, 45.1],
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "warning"
+    assert body["summary"]["in_window_trip_count"] == 1
+    assert body["summary"]["served_stop_count_in_aoi"] == 1
+    assert any("direction_id" in warning for warning in body["warnings"])
+
+
+def test_preflight_uploaded_source_path_outside_aoi(
+    client: TestClient, tmp_path: Path
+) -> None:
+    feed = tmp_path / "feed.zip"
+    _write_feed(feed)
+
+    resp = client.post(
+        "/api/v1/gtfs/preflight",
+        json={
+            "source_path": str(feed),
+            "representative_date": "20240117",
+            "bbox": [-1.0, 50.0, 0.0, 51.0],
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "error"
+    assert body["summary"]["served_stop_count_in_aoi"] == 0
+    assert any("project area" in error for error in body["errors"])
+
+
+def test_preflight_requires_one_target(client: TestClient) -> None:
+    resp = client.post(
+        "/api/v1/gtfs/preflight",
+        json={"representative_date": "20240117"},
+    )
+
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["code"] == "invalid_gtfs_preflight_target"
+
+
+def test_preflight_fetch_spec_uses_fetcher(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    feed = tmp_path / "feed.zip"
+    _write_feed(feed)
+
+    def fake_fetch(*args: object, **kwargs: object) -> Path:
+        return feed
+
+    monkeypatch.setattr(_gtfs_fetch, "fetch_feed", fake_fetch)
+    resp = client.post(
+        "/api/v1/gtfs/preflight",
+        json={
+            "fetch": {
+                "provider": "mobilitydatabase",
+                "feed_id": "mdb-1",
+                "download_url": "https://example.test/feed.zip",
+            },
+            "representative_date": "20240117",
+            "bbox": [6.9, 44.9, 7.1, 45.1],
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["summary"]["stop_count"] == 1
+
+
+def test_preflight_source_path_respects_uploads_dir_sandbox(
+    client: TestClient, tmp_path: Path
+) -> None:
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    outside = tmp_path / "outside.zip"
+    _write_feed(outside)
+    client.app.state.deployment = DeploymentConfig.model_validate(
+        {"storage": {"uploads_dir": str(uploads)}}
+    )
+
+    resp = client.post(
+        "/api/v1/gtfs/preflight",
+        json={"source_path": str(outside), "representative_date": "20240117"},
+    )
+
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["code"] == "invalid_gtfs_preflight_request"
+    assert "uploaded GTFS file" in resp.json()["detail"]
+
+
+def test_preflight_provider_error_does_not_leak_api_key(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GHSCI_GTFS__TRANSITLAND_API_KEY", "super-secret-key")
+
+    def fake_fetch(*args: object, **kwargs: object) -> Path:
+        raise RuntimeError("download failed with super-secret-key")
+
+    monkeypatch.setattr(_gtfs_fetch, "fetch_feed", fake_fetch)
+    resp = client.post(
+        "/api/v1/gtfs/preflight",
+        json={
+            "fetch": {"provider": "transitland", "feed_id": "feed-1"},
+            "representative_date": "20240117",
+        },
+    )
+
+    assert resp.status_code == 502, resp.text
+    assert "super-secret-key" not in resp.text
+
+
+def test_verified_discovery_rejects_malformed_german_bbox_and_returns_local_feed(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    local_feed = tmp_path / "gtt.zip"
+    _write_feed(local_feed, stop_lat=45.07, stop_lon=7.68)
+
+    def fake_discover(*args: object, **kwargs: object) -> list[GtfsFeedCandidate]:
+        return [
+            GtfsFeedCandidate(
+                id="mdb-769",
+                provider="mobilitydatabase",
+                name="German weak feed",
+                operator="bodo Verkehrsverbund",
+                location="Landkreis Ravensburg · Baden-Württemberg · DE",
+                bbox=(0.0, 0.0, 21.2676592, 52.5070226),
+                download_url="https://example.test/de.zip",
+            ),
+            GtfsFeedCandidate(
+                id="mdb-2687",
+                provider="mobilitydatabase",
+                name="Gruppo Torinese Trasporti",
+                operator="GTT",
+                location="Agliè · Piemont · IT",
+                bbox=(7.14396, 44.3852, 8.45961, 45.55424),
+                download_url="https://example.test/gtt.zip",
+            ),
+        ]
+
+    def fake_fetch(spec: GtfsFetchSpec, *args: object, **kwargs: object) -> Path:
+        assert spec.feed_id == "mdb-2687"
+        return local_feed
+
+    monkeypatch.setattr(_gtfs_fetch, "discover_feeds", fake_discover)
+    monkeypatch.setattr(_gtfs_fetch, "fetch_feed", fake_fetch)
+
+    resp = client.post(
+        "/api/v1/gtfs/discover-verified",
+        json={
+            "provider": "mobilitydatabase",
+            "bbox": [7.57, 45.0, 7.78, 45.15],
+            "representative_date": "20240117",
+            "country_code": "IT",
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert [feed["id"] for feed in body["feeds"]] == ["mdb-2687"]
+    assert body["feeds"][0]["preflight"]["summary"]["served_stop_count_in_aoi"] == 1
+    assert body["rejected_count"] == 1
+    assert body["rejection_reasons"]["provider bbox appears malformed"] == 1
+
+
+def test_verified_discovery_rejects_candidate_without_served_stops_in_aoi(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside_feed = tmp_path / "outside.zip"
+    _write_feed(outside_feed, stop_lat=46.0, stop_lon=9.0)
+
+    monkeypatch.setattr(
+        _gtfs_fetch,
+        "discover_feeds",
+        lambda *args, **kwargs: [
+            GtfsFeedCandidate(
+                id="outside",
+                provider="mobilitydatabase",
+                name="Outside feed",
+                operator="Outside",
+                location="Outside · IT",
+                bbox=(7.0, 44.0, 9.5, 46.5),
+                download_url="https://example.test/outside.zip",
+            )
+        ],
+    )
+    monkeypatch.setattr(_gtfs_fetch, "fetch_feed", lambda *args, **kwargs: outside_feed)
+
+    resp = client.post(
+        "/api/v1/gtfs/discover-verified",
+        json={
+            "provider": "mobilitydatabase",
+            "bbox": [7.57, 45.0, 7.78, 45.15],
+            "representative_date": "20240117",
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["feeds"] == []
+    assert body["rejected_count"] == 1
+    assert "project area" in body["rejected"][0]["rejection_reason"]
+
+
+def test_verified_discovery_allows_country_mismatch_when_preflight_proves_aoi_service(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    feed = tmp_path / "cross_border.zip"
+    _write_feed(feed, stop_lat=45.07, stop_lon=7.68)
+
+    monkeypatch.setattr(
+        _gtfs_fetch,
+        "discover_feeds",
+        lambda *args, **kwargs: [
+            GtfsFeedCandidate(
+                id="cross-border",
+                provider="mobilitydatabase",
+                name="Cross-border service",
+                operator="Cross-border",
+                location="Nearby · DE",
+                bbox=(7.55, 45.0, 7.8, 45.2),
+                download_url="https://example.test/cross.zip",
+            )
+        ],
+    )
+    monkeypatch.setattr(_gtfs_fetch, "fetch_feed", lambda *args, **kwargs: feed)
+
+    resp = client.post(
+        "/api/v1/gtfs/discover-verified",
+        json={
+            "provider": "mobilitydatabase",
+            "bbox": [7.57, 45.0, 7.78, 45.15],
+            "representative_date": "20240117",
+            "country_code": "IT",
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert [feed["id"] for feed in body["feeds"]] == ["cross-border"]
+    assert body["feeds"][0]["match_quality"] == "weak_metadata"

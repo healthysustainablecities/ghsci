@@ -11,7 +11,7 @@ produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: GtfsLoaderParams
 parameters_fields:
-  [agency_ids, feature_type_id, feed_paths, fetch_cache_dir, fetch_feeds, interpolate_stop_times, legacy_no_direction_split, region_record_ref, representative_date, route_types, source_record_ref_prefix, threshold_class, time_window]
+  [agency_ids, feature_type_id, feed_paths, fetch_cache_dir, fetch_feeds, interpolate_stop_times, legacy_no_direction_split, region_record_ref, representative_date, route_types, source_record_ref_prefix, threshold_class, time_window, transitland_api_key]
 expectation_set: GtfsExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships, suite_failure_threshold]
@@ -55,6 +55,7 @@ time windows, NACTO frequency thresholds, GTFS route_types) pinned in
 | `feed_paths` | `list[str]` | `[]` | one of † | Local GTFS `.zip` paths (uploads). Multi-feed regions merge at the feature level via `stop_id` namespacing, not spatial proximity. † At least one of `feed_paths` or `fetch_feeds` must be non-empty. |
 | `fetch_feeds` | `list[dict]` | `[]` | one of † | Mode B (service-fetch): per-feed `GtfsFetchSpec` dicts (provider + feed_id + download_url) selected from an aggregator. `resolve_runtime_params` downloads each into `fetch_cache_dir` and appends its local path to `feed_paths` before `source_fingerprint` runs — so `derive` then sees uploads and fetched feeds uniformly. |
 | `fetch_cache_dir` | `str \| None` | `None` | when `fetch_feeds` set | Cross-project cache root for fetched feeds, injected by the resolver from `DeploymentConfig.cache.dir_for("gtfs")`. |
+| `transitland_api_key` | `str \| None` | `None` | Transitland feeds only | Transitland API key, injected by the resolver from `DeploymentConfig.gtfs.transitland_api_key` (the single config source). Mobility Database feeds need none. |
 | `representative_date` | `str` | — | always | `YYYYMMDD` service day for the headway computation. No auto-pick — the loader fails loud if the feed doesn't run on this date. |
 | `time_window` | `TCQSMTimeWindow` | `weekday_am_peak` | — | TCQSM time-of-day bucket. Default matches the legacy GHSCI v0 paper window (weekday AM peak 07:00-10:00). |
 | `threshold_class` | `NACTOFrequencyClass` | `frequent_20` | — | NACTO frequency-class threshold; stops with `headway_min` ≤ this pass the indicator gate. `frequent_30` gives bit-exact Boeing & Higgs (2022) parity. |

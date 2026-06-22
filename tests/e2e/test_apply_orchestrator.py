@@ -8,6 +8,7 @@ returns ``run_id`` so clients can poll without re-issuing apply.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,8 +17,8 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from ghsci.settings import RegionFromBounds
-from ghsci.storage.memory import MemoryBackend
 from ghsci.testing import make_population_source, make_project_config
+from tests._support.duckdb_backend import duckdb_backend
 from tests._support.stub_chain import STUB_LOADER_COUNT
 
 
@@ -46,8 +47,9 @@ def _payload(csv_path: Path | None = None) -> dict:
 
 
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(create_app(MemoryBackend()))
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    with duckdb_backend(tmp_path) as backend:
+        yield TestClient(create_app(backend))
 
 
 @pytest.mark.e2e
@@ -1897,7 +1899,9 @@ def test_rename_request_rejected_400_before_any_db_mutation(
 
 
 @pytest.mark.e2e
-def test_concurrent_first_apply_only_one_winner_writes_project_intent() -> None:
+def test_concurrent_first_apply_only_one_winner_writes_project_intent(
+    tmp_path: Path,
+) -> None:
     """Regression (Codex M6 review #25, finding 2): under
     concurrent first applies for the SAME ``project_id``, only
     the gate winner may write the project row. Pre-fix, the API
@@ -1914,54 +1918,53 @@ def test_concurrent_first_apply_only_one_winner_writes_project_intent() -> None:
 
     from ghsci.settings import ProjectConfig
     from ghsci.storage.ids import ProjectId
-    from ghsci.storage.memory import MemoryBackend
 
-    backend = MemoryBackend()
-    project_pid = ProjectId(uuid4())
+    with duckdb_backend(tmp_path) as backend:
+        project_pid = ProjectId(uuid4())
 
-    def _cfg(codename: str, name: str) -> ProjectConfig:
-        return make_project_config(name=name, codename=codename)
+        def _cfg(codename: str, name: str) -> ProjectConfig:
+            return make_project_config(name=name, codename=codename)
 
-    n = 8
-    barrier = threading.Barrier(n)
-    results: list[tuple[str, bool]] = []
-    results_lock = threading.Lock()
+        n = 8
+        barrier = threading.Barrier(n)
+        results: list[tuple[str, bool]] = []
+        results_lock = threading.Lock()
 
-    def _race(idx: int) -> None:
-        cfg = _cfg(codename=f"r{idx}", name=f"R{idx}")
-        barrier.wait()
-        _, _, was_opened = backend.open_apply_atomic(
-            project_pid,
-            cfg,
-            intent_json={"source": "test", "identity_hash": f"id-{idx}"},
-            scenario_id=None,
-            created_by="test",
-            code_version="t",
-            trace_context=None,
+        def _race(idx: int) -> None:
+            cfg = _cfg(codename=f"r{idx}", name=f"R{idx}")
+            barrier.wait()
+            _, _, was_opened = backend.open_apply_atomic(
+                project_pid,
+                cfg,
+                intent_json={"source": "test", "identity_hash": f"id-{idx}"},
+                scenario_id=None,
+                created_by="test",
+                code_version="t",
+                trace_context=None,
+            )
+            with results_lock:
+                results.append((cfg.codename, was_opened))
+
+        threads = [threading.Thread(target=_race, args=(i,)) for i in range(n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5.0)
+        assert all(not t.is_alive() for t in threads), "open_apply_atomic deadlocked"
+
+        winners = [c for (c, won) in results if won]
+        assert len(winners) == 1, f"expected exactly one winner, got {winners}"
+        winner_codename = winners[0]
+
+        persisted = backend.project_config.get_project(project_pid)
+        assert persisted.codename == winner_codename, (
+            f"project intent does not match the gate winner: "
+            f"persisted={persisted.codename!r} winner={winner_codename!r}"
         )
-        with results_lock:
-            results.append((cfg.codename, was_opened))
-
-    threads = [threading.Thread(target=_race, args=(i,)) for i in range(n)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(timeout=5.0)
-    assert all(not t.is_alive() for t in threads), "open_apply_atomic deadlocked"
-
-    winners = [c for (c, won) in results if won]
-    assert len(winners) == 1, f"expected exactly one winner, got {winners}"
-    winner_codename = winners[0]
-
-    persisted = backend.project_config.get_project(project_pid)
-    assert persisted.codename == winner_codename, (
-        f"project intent does not match the gate winner: "
-        f"persisted={persisted.codename!r} winner={winner_codename!r}"
-    )
 
 
 @pytest.mark.e2e
-def test_open_apply_atomic_winner_path_does_not_deadlock() -> None:
+def test_open_apply_atomic_winner_path_does_not_deadlock(tmp_path: Path) -> None:
     """Regression (Codex M6 review #24): the winner path calls
     ``self.run.open_run`` from inside ``self.run._lock``. With a
     plain ``threading.Lock`` and any future re-entry on that lock
@@ -1975,36 +1978,35 @@ def test_open_apply_atomic_winner_path_does_not_deadlock() -> None:
     import threading
 
     from ghsci.storage.ids import ProjectId
-    from ghsci.storage.memory import MemoryBackend
 
-    backend = MemoryBackend()
-    project_pid = ProjectId(uuid4())
-    cfg = make_project_config()
-    backend.project_config.save_intent(project_pid, cfg)
+    with duckdb_backend(tmp_path) as backend:
+        project_pid = ProjectId(uuid4())
+        cfg = make_project_config()
+        backend.project_config.save_intent(project_pid, cfg)
 
-    result: dict[str, object] = {}
+        result: dict[str, object] = {}
 
-    def _winner_call() -> None:
-        run_row, snapshot, was_opened = backend.open_apply_atomic(
-            project_pid,
-            cfg,
-            intent_json={"source": "test", "identity_hash": "h"},
-            scenario_id=None,
-            created_by="test",
-            code_version="t",
-            trace_context=None,
-        )
-        result["was_opened"] = was_opened
-        result["run_id"] = run_row.id
-        result["snapshot_id"] = snapshot.id
+        def _winner_call() -> None:
+            run_row, snapshot, was_opened = backend.open_apply_atomic(
+                project_pid,
+                cfg,
+                intent_json={"source": "test", "identity_hash": "h"},
+                scenario_id=None,
+                created_by="test",
+                code_version="t",
+                trace_context=None,
+            )
+            result["was_opened"] = was_opened
+            result["run_id"] = run_row.id
+            result["snapshot_id"] = snapshot.id
 
-    t = threading.Thread(target=_winner_call)
-    t.start()
-    t.join(timeout=2.0)
-    assert not t.is_alive(), "open_apply_atomic deadlocked on the winner path"
-    assert result.get("was_opened") is True
-    assert result.get("run_id") is not None
-    assert result.get("snapshot_id") is not None
+        t = threading.Thread(target=_winner_call)
+        t.start()
+        t.join(timeout=2.0)
+        assert not t.is_alive(), "open_apply_atomic deadlocked on the winner path"
+        assert result.get("was_opened") is True
+        assert result.get("run_id") is not None
+        assert result.get("snapshot_id") is not None
 
 
 @pytest.mark.e2e

@@ -6,7 +6,8 @@
 	//
 	// It is the brush/hover surface of the map↔chart link (shared `selection`):
 	//   • hover a bar → selection.hoverRange  → map dims cells outside that bin
-	//   • drag a range → selection.brushedRange → map dims cells outside the range
+	//   • drag a range → local chart preview, then selection.brushedRange on release
+	//     → map dims cells outside the committed range
 	//   • selection.hoveredValue (from a map cell) → that value's bar gets an accent
 	// Range selection is handled by d3-brush, so users can drag, resize, and move
 	// the selected range with the standard D3 interaction model.
@@ -14,15 +15,15 @@
 	import { brushX, type D3BrushEvent, type BrushBehavior } from 'd3-brush';
 	import { scaleLinear, scaleLog } from 'd3-scale';
 	import { select } from 'd3-selection';
-	import { colorForValue, type ChoroplethScale } from '$lib/components/explore/paint';
+	import { colorForValue, type ChoroplethScale } from '$lib/choropleth';
 	import type { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
+	import { compact } from '$lib/utils';
 
 	let {
 		values,
 		scale,
 		selection,
 		kind = 'hist',
-		compareValues = [],
 		height = 132,
 		bins: binCount = 28,
 		axisScale = 'linear'
@@ -31,15 +32,13 @@
 		scale: ChoroplethScale;
 		selection: ResultsSelection;
 		kind?: 'hist' | 'violin';
-		/** Optional second distribution (the legacy-v0 twin) overlaid as a step
-		 *  outline for parity comparison. Same bins + scale as the bars. */
-		compareValues?: number[];
 		height?: number;
 		bins?: number;
 		axisScale?: 'linear' | 'log';
 	} = $props();
 
 	const MARGIN = { top: 16, right: 6, bottom: 20, left: 6 };
+	type ValueRange = [number, number] | null;
 
 	let width = $state(0);
 	const innerW = $derived(Math.max(0, width - MARGIN.left - MARGIN.right));
@@ -69,38 +68,15 @@
 	const brushHeight = $derived(Math.max(1, brushBottom - brushTop));
 
 	const bars = $derived.by(() => {
-		const finite = values.filter((v) => Number.isFinite(v));
-		if (innerW <= 0 || finite.length === 0) return [];
-		return bin().domain(domain).thresholds(x.ticks(binCount))(finite);
+		if (innerW <= 0 || finiteValues.length === 0) return [];
+		return bin().domain(domain).thresholds(x.ticks(binCount))(finiteValues);
 	});
-	// Legacy-twin bins (same domain + threshold count) for the parity overlay.
-	const compareBars = $derived.by(() => {
-		const finite = compareValues.filter((v) => Number.isFinite(v));
-		if (innerW <= 0 || finite.length === 0) return [];
-		return bin().domain(domain).thresholds(x.ticks(binCount))(finite);
-	});
-	// Shared y so the two series are comparable on one axis.
-	const yMax = $derived(
-		Math.max(d3max(bars, (b) => b.length) ?? 0, d3max(compareBars, (b) => b.length) ?? 0)
-	);
+	const yMax = $derived(d3max(bars, (b) => b.length) ?? 0);
 	const y = $derived(
 		scaleLinear()
 			.domain([0, yMax || 1])
 			.range([innerH, 0])
 	);
-	// Step-outline path tracing the legacy bins' tops (drawn over the modern bars).
-	const comparePath = $derived.by(() => {
-		if (compareBars.length === 0) return '';
-		let d = '';
-		for (const b of compareBars) {
-			const x0 = x(b.x0 ?? 0);
-			const x1 = x(b.x1 ?? 0);
-			const yy = y(b.length);
-			d += d === '' ? `M${x0},${yy}` : ` L${x0},${yy}`;
-			d += ` L${x1},${yy}`;
-		}
-		return d;
-	});
 
 	// Violin view: mirrored density from the same bins as the histogram. This keeps
 	// the distribution shape readable for dense sample-point metrics without
@@ -142,9 +118,39 @@
 		return { area: `${top} ${bottom} Z`, lineTop: top, lineBottom };
 	});
 
-	// A bin overlaps the active range (sticky brush ⊕ hover preview)?
+	let brushing = $state(false);
+	let draftBrushRange = $state<ValueRange>(null);
+	let draftHoverRange = $state<ValueRange>(null);
+	let hoverCommitTimer: ReturnType<typeof setTimeout> | null = null;
+	const HOVER_MAP_SETTLE_MS = 75;
+	const displayRange = $derived(
+		brushing ? draftBrushRange : (draftHoverRange ?? selection.activeRange)
+	);
+	const sameRange = (a: ValueRange, b: ValueRange) =>
+		(a === null && b === null) || (!!a && !!b && a[0] === b[0] && a[1] === b[1]);
+
+	function commitHoverRange(r: ValueRange) {
+		if (hoverCommitTimer) clearTimeout(hoverCommitTimer);
+		hoverCommitTimer = setTimeout(() => {
+			hoverCommitTimer = null;
+			selection.setHoverRange(r);
+		}, HOVER_MAP_SETTLE_MS);
+	}
+
+	function clearHoverCommit() {
+		if (hoverCommitTimer) clearTimeout(hoverCommitTimer);
+		hoverCommitTimer = null;
+	}
+
+	function clearDraftRanges() {
+		draftBrushRange = null;
+		draftHoverRange = null;
+		clearHoverCommit();
+	}
+
+	// A bin overlaps the displayed range (local brush preview ⊕ committed range)?
 	function inActive(x0: number, x1: number): boolean {
-		const r = selection.activeRange;
+		const r = displayRange;
 		return !r || (x1 > r[0] && x0 < r[1]);
 	}
 	// The bar that holds the value the user is hovering on the MAP gets an accent.
@@ -152,23 +158,18 @@
 		const v = selection.hoveredValue;
 		return v != null && v >= x0 && v < x1;
 	}
-	const active = $derived(selection.activeRange);
-
 	// --- D3 brush: select, resize, and move a value range ----------------------
 	let brushEl = $state<SVGGElement>();
 	let brushBehavior = $state<BrushBehavior<unknown> | null>(null);
 	let syncingBrush = false;
-	let brushing = false;
 
-	function rangeFromBrush(
-		selectionPx: D3BrushEvent<unknown>['selection']
-	): [number, number] | null {
+	function rangeFromBrush(selectionPx: D3BrushEvent<unknown>['selection']): ValueRange {
 		if (!selectionPx || !Array.isArray(selectionPx)) return null;
 		const [a, b] = selectionPx as [number, number];
 		if (Math.abs(b - a) < 4) return null;
 		return [x.invert(Math.min(a, b)), x.invert(Math.max(a, b))];
 	}
-	function binEdgesAt(px: number): [number, number] | null {
+	function binEdgesAt(px: number): ValueRange {
 		const v = x.invert(px);
 		const b = bars.find((d) => v >= (d.x0 ?? 0) && v <= (d.x1 ?? 0));
 		return b ? [b.x0 ?? 0, b.x1 ?? 0] : null;
@@ -179,20 +180,39 @@
 	}
 	function onBrushHover(e: MouseEvent) {
 		if (e.buttons !== 0 || selection.brushedRange !== null) return;
-		selection.setHoverRange(binEdgesAt(localBrushX(e)));
+		const range = binEdgesAt(localBrushX(e));
+		if (sameRange(draftHoverRange, range)) return;
+		draftHoverRange = range;
+		commitHoverRange(range);
 	}
 	function onBrushLeave(e: MouseEvent) {
-		if (e.buttons === 0 && selection.brushedRange === null) selection.setHoverRange(null);
+		if (e.buttons !== 0 || selection.brushedRange !== null) return;
+		draftHoverRange = null;
+		clearHoverCommit();
+		selection.setHoverRange(null);
+	}
+
+	function previewBrush(event: D3BrushEvent<unknown>) {
+		brushing = true;
+		draftBrushRange = rangeFromBrush(event.selection);
+		draftHoverRange = null;
+		clearHoverCommit();
+		selection.setHoverRange(null);
+	}
+	function onBrushStart(event: D3BrushEvent<unknown>) {
+		if (syncingBrush) return;
+		previewBrush(event);
 	}
 	function onBrush(event: D3BrushEvent<unknown>) {
 		if (syncingBrush) return;
-		selection.setBrush(rangeFromBrush(event.selection));
-		selection.setHoverRange(null);
+		previewBrush(event);
 	}
 	function onBrushEnd(event: D3BrushEvent<unknown>) {
 		if (syncingBrush) return;
-		selection.setBrush(rangeFromBrush(event.selection));
+		const committedRange = rangeFromBrush(event.selection);
+		selection.setBrush(committedRange);
 		selection.setHoverRange(null);
+		clearDraftRanges();
 		brushing = false;
 	}
 	$effect(() => {
@@ -202,9 +222,7 @@
 				[0.5, brushTop],
 				[Math.max(0.5, innerW - 0.5), brushBottom]
 			])
-			.on('start', () => {
-				brushing = true;
-			})
+			.on('start', onBrushStart)
 			.on('brush', onBrush)
 			.on('end', onBrushEnd);
 		brushBehavior = behavior;
@@ -217,6 +235,7 @@
 			.attr('width', 18);
 		return () => {
 			g.on('.brush', null);
+			clearHoverCommit();
 			brushBehavior = null;
 		};
 	});
@@ -237,6 +256,8 @@
 	function clearBrush() {
 		selection.setBrush(null);
 		selection.setHoverRange(null);
+		clearDraftRanges();
+		brushing = false;
 		if (brushEl && brushBehavior) {
 			syncingBrush = true;
 			select<SVGGElement, unknown>(brushEl).call(brushBehavior.move, null);
@@ -246,16 +267,9 @@
 		}
 	}
 
-	function compact(n: number): string {
-		const abs = Math.abs(n);
-		if (abs >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
-		if (abs >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
-		return Math.round(n).toLocaleString();
-	}
-
 	const brush = $derived(selection.brushedRange);
 	const activeLabel = $derived.by(() => {
-		const r = selection.activeRange;
+		const r = displayRange;
 		if (!r || innerW <= 0) return null;
 		const lo = Math.max(domain[0], Math.min(r[0], r[1]));
 		const hi = Math.min(domain[1], Math.max(r[0], r[1]));
@@ -303,17 +317,13 @@
 							stroke-width="1.5"
 						/>
 					{/each}
-					<!-- Legacy-v0 twin distribution, as a step outline over the bars. -->
-					{#if comparePath}
-						<path d={comparePath} fill="none" stroke="#dc2626" stroke-width="1.5" opacity="0.9" />
-					{/if}
 				{/if}
 
 				<!-- Hover preview band (the sticky selection itself is rendered by d3-brush
 					 with move/resize handles). -->
-				{#if active && !brush}
-					{@const lo = Math.max(domain[0], active[0])}
-					{@const hi = Math.min(domain[1], active[1])}
+				{#if displayRange && !brush && !brushing}
+					{@const lo = Math.max(domain[0], displayRange[0])}
+					{@const hi = Math.min(domain[1], displayRange[1])}
 					{@const bx0 = Math.round(x(lo)) + 0.5}
 					{@const bx1 = Math.round(x(hi)) + 0.5}
 					{@const bw = Math.max(1, bx1 - bx0)}

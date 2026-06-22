@@ -19,7 +19,7 @@ import shapely.geometry as sg
 import shapely.wkb
 
 from ghsci.loaders.builtins.open_space import OpenSpaceLoader, OpenSpaceLoaderParams
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext, StandardizedAsset
 from ghsci.storage.ids import (
     ConfigSnapshotId,
@@ -28,35 +28,14 @@ from ghsci.storage.ids import (
     ProjectId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
+from tests._support.duckdb_backend import duckdb_backend
 
 
-@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
-def project_backend(
-    request: pytest.FixtureRequest, tmp_path: Path
-) -> Iterator[tuple[Any, ProjectId]]:
+@pytest.fixture
+def project_backend(tmp_path: Path) -> Iterator[tuple[Any, ProjectId]]:
     project_id = ProjectId(uuid4())
-    if request.param == "memory":
-        from ghsci.storage.memory import MemoryBackend
-
-        yield MemoryBackend().open_project_backend(project_id), project_id
-    else:
-        from ghsci.settings import DeploymentConfig
-        from ghsci.storage.duckdb import DuckdbBackend
-
-        deployment = DeploymentConfig.model_validate(
-            {
-                "storage": {
-                    "data_dir": str(tmp_path / "data"),
-                    "global_db_path": str(tmp_path / "data" / "global.duckdb"),
-                    "project_db_dir": str(tmp_path / "data" / "projects"),
-                }
-            }
-        )
-        backend = DuckdbBackend(deployment)
-        try:
-            yield backend.open_project_backend(project_id), project_id
-        finally:
-            backend.close()
+    with duckdb_backend(tmp_path) as b:
+        yield b.open_project_backend(project_id), project_id
 
 
 # Polygons placed at a real lon/lat (Las Palmas-ish: ~-15.4, 28.1) so the

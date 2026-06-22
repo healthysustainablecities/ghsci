@@ -47,7 +47,6 @@ from ghsci.settings.metadata import DatasetMetadata
 from ghsci.settings.region import RegionFromFile
 from ghsci.storage.duckdb import DuckdbBackend
 from ghsci.storage.ids import ProjectId, RunId
-from ghsci.storage.memory import MemoryBackend
 
 _LEGACY_CODE = Path("/Users/rschifan/Desktop/projects/global-indicators")
 _DATA = _LEGACY_CODE / "process/data"
@@ -69,29 +68,15 @@ _SANITY_SLUGS = [
 
 def _indicator_mode() -> str:
     # Default to "all" since the DuckDB backend has indexed lookups
-    # and the 45-indicator sweep is tractable. MemoryBackend's O(N)
-    # scan per query made "sanity" the only viable iteration mode
-    # before M10.7-round-6.
+    # and the 45-indicator sweep is tractable.
     return os.environ.get("GHSCI_RUN_INDICATORS", "all")
 
 
-def _backend_choice() -> str:
-    """``GHSCI_BACKEND={duckdb,memory}`` — defaults to duckdb because
-    MemoryBackend's list_current_observations is O(N) scan per query
-    and the 45-indicator sweep is ~30x slower under it. memory mode
-    is retained for unit-test parity."""
-    return os.environ.get("GHSCI_BACKEND", "duckdb")
-
-
 def _open_backend(project_id: ProjectId) -> tuple[object, object]:
-    """Construct the chosen backend and open the project. Returns
-    (backend, project_backend). DuckDB mode points at a per-script
-    state dir under _REPORT_DIR/_db so re-runs reset by deleting
+    """Construct the DuckDB backend (the single v1 persistence implementation)
+    and open the project. Returns (backend, project_backend). Points at a
+    per-script state dir under _REPORT_DIR/_db so re-runs reset by deleting
     that dir."""
-    if _backend_choice() == "memory":
-        backend = MemoryBackend()
-        pb = backend.open_project_backend(project_id)
-        return backend, pb
     db_dir = _REPORT_DIR / "_db"
     db_dir.mkdir(parents=True, exist_ok=True)
     deployment = DeploymentConfig.model_validate(
@@ -260,7 +245,7 @@ def main() -> None:
 
     project_id = ProjectId(uuid4())
     backend, pb = _open_backend(project_id)
-    print(f"Backend: {_backend_choice()}")
+    print("Backend: duckdb")
     try:
         pb.indicator_catalog.sync(indicator_registry.to_manifest())
 
@@ -463,9 +448,9 @@ def main() -> None:
         print(f"  count:                  {len(pop_obs):,}")
         print(f"  total (sum of pixels):  {pop_total:,}")
 
-        # Indicator compute is gated by ``--indicators`` because running
-        # 45 indicators sequentially against MemoryBackend (no indexes,
-        # O(N) scans) takes ~45 minutes on a Las-Palmas-sized region.
+        # Indicator compute is gated by ``--indicators`` because running the
+        # full 45-indicator sweep sequentially on a Las-Palmas-sized region is
+        # heavy (multi-source Dijkstra + per-feature aggregation).
         # The full sweep belongs in M10.7.6; iteration during M10.7.2/.3
         # uses a representative subset (--indicators=sanity) to verify the
         # loader chain wiring without paying that cost.

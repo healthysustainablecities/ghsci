@@ -1,0 +1,356 @@
+"""Ingestion-run bookkeeping for the loader runner.
+
+The :class:`~ghsci.loaders.runner.LoaderRunner` delegates its
+ingestion-run lifecycle and raw-zone provenance bookkeeping here so the
+runner itself stays a thin orchestrator over cohesive, unit-testable
+collaborators:
+
+- :func:`ingestion_idempotency_key` — the pure hash over the dimensions
+  that uniquely identify a loader's output (the Tier-2 artifact-cache
+  key and the ``catalog.ingestion_run`` idempotency key).
+- :class:`IngestionRunLifecycle` — open / reuse-on-collision / complete a
+  ``catalog.ingestion_run`` row.
+- :class:`RawAssetRecorder` — register raw-zone ``catalog.file_asset``
+  rows for the external files a loader read/fetched.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from ghsci._hashing import tagged_digest
+from ghsci.loaders.decorator import LoaderSpec
+from ghsci.loaders.types import ExternalFileReportsHook
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    DataSourceId,
+    IngestionRunId,
+    ProjectId,
+    RunId,
+)
+
+
+def ingestion_idempotency_key(
+    *,
+    project_id: ProjectId,
+    source_id: DataSourceId,
+    code_version: str,
+    spec: LoaderSpec,
+    params: dict[str, Any],
+    upstream_ingestion_run_ids: list[str],
+    source_content_sha256: str | None,
+    salt: str | None = None,
+) -> str:
+    """Hash the full set of dimensions that uniquely identify the
+    loader's output: project + source + transformation steps +
+    code version + **validated loader params**.
+
+    ``params`` is included because user-controlled inputs (region
+    bbox, grid cell_size_deg, population source_path/year, etc.)
+    flow through ``params_by_role`` and govern the canonical
+    rows the loader produces. Excluding them would let an apply
+    with a *different* config silently reuse the prior
+    succeeded ingestion_run, leaving lineage rows that claim the
+    new run used the old logical inputs (caught by the M6
+    Codex adversarial review).
+
+    ``upstream_ingestion_run_ids`` is included because a
+    downstream loader's output depends on its upstreams' output
+    even when the loader's own params are constant. Region's
+    bbox change → fresh region ingestion_run → grid loader's
+    OWN params unchanged but its INPUT (the region polygon)
+    changed → grid's idempotency_key must differ to avoid
+    reusing the prior grid ingestion_run for a different
+    tessellation. (Also caught by the M6 Codex review.)
+
+    ``orchestrator_run_id`` is intentionally NOT part of the
+    key — different orchestrator runs with the same logical
+    inputs should collide so the second one short-circuits on
+    the first's succeeded row.
+
+    Params are serialized via ``json.dumps(..., sort_keys=True,
+    default=str)`` so dict ordering doesn't perturb the hash and
+    non-JSON types (Path, UUID, tuple) round-trip stably. The
+    runner already ran ``_validate_params`` (Pydantic
+    round-trip) before this point, so ``params`` is the
+    canonical model_dump form.
+
+    ``source_path`` is excluded from the hash because the API
+    stages every uploaded file into a fresh temp path per
+    request (TOCTOU defense), so identical applies of the same
+    bytes would otherwise get distinct keys and never reuse
+    the prior succeeded ingestion_run. Logical content identity
+    is already covered by ``source_content_sha256``; the staged
+    path is purely an execution/read detail. (Codex M6 review
+    #18.)"""
+    params_for_key = {k: v for k, v in params.items() if k != "source_path"}
+    # Hash the (tag, *fields) tuple via canonical JSON: embedding the params
+    # dict + id lists directly (rather than a "|"-joined string) keeps field
+    # boundaries unambiguous, so a params value containing the old "|"
+    # separator can't collide with a different field split. ``salt`` is empty
+    # for the normal stable key; a force-refresh apply passes the run id so
+    # the key is unique and a fresh ingestion_run always opens.
+    return tagged_digest(
+        "ingestion_run",
+        str(project_id),
+        str(source_id),
+        spec.integration_role,
+        spec.transformation_steps,
+        code_version,
+        params_for_key,
+        upstream_ingestion_run_ids,
+        source_content_sha256 or "",
+        salt or "",
+    )
+
+
+class IngestionRunLifecycle:
+    """Open / reuse / complete a ``catalog.ingestion_run`` row.
+
+    Owns the runner's ingestion-run bookkeeping for one project apply:
+    the deterministic-key open, the reuse-on-collision read-back, and the
+    terminal ``complete``. Constructed once per :class:`LoaderRunner` with
+    the project-level identity the key derivation and the row writes need.
+    """
+
+    def __init__(
+        self,
+        *,
+        backend: Any,
+        project_id: ProjectId,
+        code_version: str,
+        orchestrator_run_id: RunId,
+        config_snapshot_id: ConfigSnapshotId,
+    ) -> None:
+        self._backend = backend
+        self._project_id = project_id
+        self._code_version = code_version
+        self._orchestrator_run_id = orchestrator_run_id
+        self._config_snapshot_id = config_snapshot_id
+
+    def open_or_reuse(
+        self,
+        *,
+        spec: LoaderSpec,
+        source_id: DataSourceId,
+        params: dict[str, Any],
+        upstream_ingestion_run_ids: list[str],
+        source_content_sha256: str | None,
+        force_fresh: bool = False,
+    ) -> tuple[Any, bool]:
+        """Open a fresh ingestion_run, or reuse a prior succeeded one
+        with the same deterministic idempotency_key. Returns
+        ``(row, reused)``.
+
+        Lineage interpretation (slice 4 design choice): one
+        ingestion_run row represents the *latest state* of a logical
+        ``(project, source, transformation_steps)`` input, not a
+        per-apply audit log. Re-applying re-runs the loader's data
+        path (canonical writes are idempotent on source_record_ref +
+        retire-then-insert), and the new rows tag the SAME
+        ingestion_run_id. Historical canonical rows
+        (``is_current=False``) tagged with the same ingestion_run
+        therefore reflect that input's history over time.
+
+        **Known stale cross-link**: the reused row's
+        ``orchestrator_run_id`` still points at the *first*
+        orchestrator run that created it. Tasks across subsequent
+        runs share the same ``ingestion_run_id`` (correct) but that
+        ingestion_run's back-reference to ``orchestrator_run_id`` is
+        not updated (consistent with the latest-state-of-a-logical-
+        input model: the row pre-dates the new run). Consumers that
+        traverse ``ingestion_run.orchestrator_run_id`` for lineage
+        should resolve via ``tasks.ingestion_run_id`` from a known
+        run instead. Issuing an ``UPDATE orchestrator_run_id`` on
+        reuse would lose the original lineage; resolving this for
+        real needs a separate ``ingestion_run_attempt`` table, which
+        is a v1.x slice.
+
+        Skipping the data path entirely (true architecture-aligned
+        reuse) is a v1.x slice — needs per-loader DB read-back so
+        downstream loaders still get their upstream LoaderRunResult.
+
+        ``force_fresh`` (the per-apply 'refresh sources' intent) salts the
+        idempotency key with the orchestrator run id so it can never collide
+        with a prior succeeded row — a fresh ingestion_run always opens, so a
+        deliberate refresh re-ingests under new lineage (pairing with the
+        artifact cache's ``force`` bust to pull the latest upstream snapshot).
+
+        On ``running`` collision the underlying repo raises
+        ``DuplicateIngestionError`` and we propagate (single-process
+        v1 should never see a concurrent in-flight loader for the
+        same key)."""
+        from ghsci.storage.errors import DuplicateIngestionError
+
+        salt = str(self._orchestrator_run_id) if force_fresh else None
+        try:
+            return (
+                self._open(
+                    spec=spec,
+                    source_id=source_id,
+                    params=params,
+                    upstream_ingestion_run_ids=upstream_ingestion_run_ids,
+                    source_content_sha256=source_content_sha256,
+                    salt=salt,
+                ),
+                False,
+            )
+        except DuplicateIngestionError:
+            existing = self._backend.ingestion_run.find_by_idempotency_key(
+                ingestion_idempotency_key(
+                    project_id=self._project_id,
+                    source_id=source_id,
+                    code_version=self._code_version,
+                    spec=spec,
+                    params=params,
+                    upstream_ingestion_run_ids=upstream_ingestion_run_ids,
+                    source_content_sha256=source_content_sha256,
+                    salt=salt,
+                )
+            )
+            if existing is None or existing.status != "succeeded":
+                raise
+            return existing, True
+
+    def _open(
+        self,
+        *,
+        spec: LoaderSpec,
+        source_id: DataSourceId,
+        params: dict[str, Any],
+        upstream_ingestion_run_ids: list[str],
+        source_content_sha256: str | None,
+        salt: str | None = None,
+    ) -> Any:
+        # One ingestion_run per loader invocation in slice 2; slice 5
+        # refines this to one per transformation_step.
+        #
+        # Deterministic idempotency_key per ``06_CANONICAL_DATA_MODEL.md``
+        # "Ingestion idempotency": the key derives from the inputs
+        # that uniquely identify a successful run's outputs, so a
+        # re-run with identical inputs hits the existing succeeded
+        # row (architecture's resume-after-failure model — claim 15
+        # in 19_POPULATION_VERTICAL_SLICE.md).
+        idempotency_key = ingestion_idempotency_key(
+            project_id=self._project_id,
+            source_id=source_id,
+            code_version=self._code_version,
+            spec=spec,
+            params=params,
+            upstream_ingestion_run_ids=upstream_ingestion_run_ids,
+            source_content_sha256=source_content_sha256,
+            salt=salt,
+        )
+        return self._backend.ingestion_run.start_ingestion_run(
+            source_id=source_id,
+            orchestrator="loader_runner",
+            orchestrator_run_id=self._orchestrator_run_id,
+            transformation_step="|".join(spec.transformation_steps),
+            code_version=self._code_version,
+            idempotency_key=idempotency_key,
+            source_content_sha256=source_content_sha256,
+            # Persist the validated params alongside the ingestion_run so
+            # operators can see exactly what inputs produced this row
+            # (and so a follow-up audit can verify the key derivation).
+            parameters_json=params,
+            config_snapshot_id=self._config_snapshot_id,
+        )
+
+    def complete(self, run_id: IngestionRunId, *, status: str) -> None:
+        self._backend.ingestion_run.complete_ingestion_run(
+            run_id,
+            status=status,
+            completed_at=datetime.now(UTC),
+        )
+
+
+class RawAssetRecorder:
+    """Register raw-zone ``catalog.file_asset`` provenance rows.
+
+    Owns the runner's raw-zone inventory write: for one loader, register
+    the external files it read/fetched so the Data page can show what the
+    project was built from. Constructed once per :class:`LoaderRunner`.
+    """
+
+    def __init__(self, *, backend: Any) -> None:
+        self._backend = backend
+
+    def record(
+        self,
+        cls: type,
+        *,
+        params: dict[str, Any],
+        source_id: DataSourceId,
+        ingestion_run_id: Any,
+        raw_asset: Any | None,
+    ) -> None:
+        """Register raw-zone ``catalog.file_asset`` rows for this loader's
+        external inputs (the project's raw-data inventory).
+
+        Two sources, matching the loader taxonomy:
+        - External-fetch loaders (OsmLoader) hand back a ``RawAsset`` —
+          register it directly (sha256 already computed by the fetch).
+        - Derived loaders that read external files declare the optional
+          ``external_file_reports(params)`` classmethod (RasterGrid, Gtfs,
+          Region ``kind="file"``); each reported file is streamed-hashed +
+          stat'ed here. Called with the post-``resolve_runtime_params``
+          params so Mode-B population reports the downloaded clip.
+
+        Registration is idempotent on ``storage_uri`` (repository contract),
+        so durable cache paths dedupe across applies. Runs inside the
+        loader's try-block, before the ingestion_run completes — a failed
+        inventory write fails the task rather than silently dropping
+        provenance.
+        """
+        from ghsci.loaders._fingerprint import stream_file_into
+
+        repo = self._backend.file_asset
+        if raw_asset is not None:
+            path = Path(raw_asset.path)
+            fmt = (
+                raw_asset.metadata_json.get("format")
+                or path.suffix.lstrip(".").lower()
+                or "bin"
+            )
+            repo.register_file_asset(
+                source_id=raw_asset.source_id,
+                ingestion_run_id=raw_asset.ingestion_run_id,
+                zone="raw",
+                storage_uri=str(path),
+                format=str(fmt),
+                sha256=raw_asset.content_sha256,
+                size_bytes=path.stat().st_size if path.is_file() else None,
+                metadata_json={
+                    **raw_asset.metadata_json,
+                    "original_name": raw_asset.original_name,
+                },
+            )
+        reports_fn: ExternalFileReportsHook | None = getattr(
+            cls, "external_file_reports", None
+        )
+        if not callable(reports_fn):
+            return
+        for report in reports_fn(params):
+            path = Path(report.path)
+            digest = hashlib.sha256()
+            stream_file_into(digest, path)
+            repo.register_file_asset(
+                source_id=source_id,
+                ingestion_run_id=ingestion_run_id,
+                zone="raw",
+                storage_uri=str(path),
+                format=report.format,
+                sha256=digest.hexdigest(),
+                size_bytes=path.stat().st_size,
+                metadata_json={**report.metadata_json, "original_name": path.name},
+            )
+
+
+__all__ = [
+    "IngestionRunLifecycle",
+    "RawAssetRecorder",
+    "ingestion_idempotency_key",
+]

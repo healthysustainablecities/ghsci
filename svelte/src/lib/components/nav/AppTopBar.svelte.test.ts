@@ -2,14 +2,15 @@ import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { QueryClient } from '@tanstack/svelte-query';
 
-// The bar calls projectsQuery() → api.GET('/api/v1/projects'); goto() for "All
-// projects…"; and reads page.url.pathname for the active highlight.
-const { get, goto, pageState } = vi.hoisted(() => ({
+// The bar calls projectsQuery() → api.GET('/api/v1/projects'); goto() for project
+// management actions; and reads page.url.pathname for the active highlight.
+const { get, put, goto, pageState } = vi.hoisted(() => ({
 	get: vi.fn(),
+	put: vi.fn(),
 	goto: vi.fn(),
 	pageState: { url: { pathname: '/indicators' } }
 }));
-vi.mock('$lib/api/client', () => ({ api: { GET: get } }));
+vi.mock('$lib/api/client', () => ({ api: { GET: get, PUT: put } }));
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/state', () => ({ page: pageState }));
 
@@ -32,18 +33,37 @@ const RENDERABLE_ITEM = {
 };
 // Mutable per-test seed for the indicators listing, which drives the Results gate.
 let indicatorItems: Array<Record<string, unknown>> = [];
+// The shared staleness verdict — Results is gated on current AND renderable.
+let resultsStatus = 'current';
 
 beforeEach(() => {
 	get.mockReset();
+	put.mockReset();
 	goto.mockReset();
+	put.mockResolvedValue({ error: undefined, response: { status: 200 } });
 	indicatorItems = [{ ...RENDERABLE_ITEM }];
-	// URL-aware: projectsQuery hits /projects, the new Results gate hits the
-	// indicators listing. Both return the openapi-fetch `{ data, error }` shape.
+	resultsStatus = 'current';
+	// URL-aware: projectsQuery hits /projects; the Results gate reads BOTH the
+	// indicators listing (renderable?) and analysis-state (current?). All return the
+	// openapi-fetch `{ data, error }` shape.
 	get.mockImplementation((url: string) => {
 		if (url === '/api/v1/projects') return Promise.resolve({ data: PROJECTS, error: undefined });
 		if (url === '/api/v1/projects/{project_id}/indicators')
 			return Promise.resolve({
 				data: { items: indicatorItems, ingested: true },
+				error: undefined
+			});
+		if (url === '/api/v1/projects/{project_id}/analysis/state')
+			return Promise.resolve({
+				data: {
+					project_id: 'p1',
+					map_layers: { status: 'current', run_id: null, reason_codes: [] },
+					indicators: { status: resultsStatus, run_id: null, reason_codes: [] },
+					results: { status: resultsStatus, run_id: null, reason_codes: [] },
+					overall_status: resultsStatus,
+					reasons: [],
+					active_run_id: null
+				},
 				error: undefined
 			});
 		return Promise.resolve({ data: undefined, error: undefined });
@@ -80,6 +100,15 @@ test('Results is disabled (not a link) until indicators are ready', async () => 
 	expect(screen.getByRole('link', { name: 'Results' }).query()).toBeNull();
 });
 
+test('Results is disabled when results are stale, even with a computed item cached', async () => {
+	// Settings changed → the verdict is stale → Results is unavailable (treated as
+	// absent) despite the cached computed indicator.
+	resultsStatus = 'stale';
+	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	await expect.element(screen.getByTitle('Compute indicators to view results')).toBeInTheDocument();
+	expect(screen.getByRole('link', { name: 'Results' }).query()).toBeNull();
+});
+
 test('highlights the active section via aria-current (mocked pathname /indicators)', async () => {
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await expect
@@ -94,13 +123,38 @@ test('the project switcher opens and lists the other projects', async () => {
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: /alpha city/i }).click();
 	await expect.element(screen.getByText('Beta City')).toBeInTheDocument();
+	await expect.element(screen.getByText(/^beta$/i)).not.toBeInTheDocument();
 });
 
-test('"All projects…" routes to the project manager', async () => {
+test('project menu exposes explicit switch and create actions', async () => {
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: /alpha city/i }).click();
-	await screen.getByRole('menuitem', { name: /all projects/i }).click();
+	await expect
+		.element(screen.getByRole('menuitem', { name: /switch project/i }))
+		.toBeInTheDocument();
+	await expect.element(screen.getByRole('menuitem', { name: /new project/i })).toBeInTheDocument();
+	await screen.getByRole('menuitem', { name: /switch project/i }).click();
 	expect(goto).toHaveBeenCalledWith('/?projects');
+});
+
+test('"New project…" routes to project creation', async () => {
+	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	await screen.getByRole('button', { name: /alpha city/i }).click();
+	await screen.getByRole('menuitem', { name: /new project/i }).click();
+	expect(goto).toHaveBeenCalledWith('/?new-project');
+});
+
+test('"Close project" clears the open project and returns to the selector', async () => {
+	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	await screen.getByRole('button', { name: /alpha city/i }).click();
+	await expect
+		.element(screen.getByRole('menuitem', { name: /close project/i }))
+		.toBeInTheDocument();
+	await screen.getByRole('menuitem', { name: /close project/i }).click();
+	// close() drops the open project (+ its resume pointer); the home route then
+	// shows the selector because projectStore.id is empty.
+	expect(projectStore.id).toBe('');
+	expect(goto).toHaveBeenCalledWith('/');
 });
 
 test('a registered page-action snippet renders in the bar', async () => {
@@ -120,16 +174,6 @@ test('a run in flight shows the badge on a route that does NOT own it', async ()
 	activeRun.runId = 'r1';
 	activeRun.kind = 'indicator_only';
 	activeRun.status = 'running';
-	activeRun.counts = {
-		total: 5,
-		pending: 3,
-		ready: 0,
-		running: 0,
-		succeeded: 2,
-		failed: 0,
-		skipped: 0,
-		cancelled: 0
-	};
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('run-badge')).toBeInTheDocument();
 });

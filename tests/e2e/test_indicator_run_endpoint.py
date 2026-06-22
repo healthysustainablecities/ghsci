@@ -4,13 +4,15 @@ The ingest/indicator pipeline split: apply runs are ingest-only, and this
 endpoint launches the separate ``indicator_only`` run against the last
 successful ingest's snapshot. Loader execution is stubbed (``stub_apply_chain``)
 — the endpoint, planner probes, orchestrator, and IndicatorWorker all run for
-real against the MemoryBackend.
+real against the DuckDB backend.
 """
 
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -21,9 +23,10 @@ from ghsci.api import create_app
 from ghsci.api.routes.indicators import _indicator_identity
 from ghsci.settings import RegionFromBounds
 from ghsci.storage.ids import IngestionRunId, ProjectId
+from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.observation import ObservationWrite
-from ghsci.storage.memory import MemoryBackend
 from ghsci.testing import make_project_config
+from tests._support.duckdb_backend import duckdb_backend
 
 
 def _payload() -> dict:
@@ -36,8 +39,9 @@ def _payload() -> dict:
 
 
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(create_app(MemoryBackend()))
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    with duckdb_backend(tmp_path) as backend:
+        yield TestClient(create_app(backend))
 
 
 def _ingest(client: TestClient, pid: str) -> dict[str, Any]:
@@ -54,7 +58,7 @@ def _ingest(client: TestClient, pid: str) -> dict[str, Any]:
 
 
 def _seed_population_observations(
-    backend: MemoryBackend, pid: str, stub_state: dict[str, Any]
+    backend: GlobalBackend, pid: str, stub_state: dict[str, Any]
 ) -> None:
     """Attach ``population_total`` observations to the stub-ingested grid
     cells so ``population_per_sqkm`` becomes schedulable — the stub loaders
@@ -272,18 +276,15 @@ def test_indicator_listing_reflects_computed_status(
 
     # Per-indicator config surface for the web UI: parameter schema. A distance
     # producer carries a non-empty JSON schema with its known knobs. The
-    # indicator set is now unified — there are no ``__legacy`` twins, so every
-    # slug reports is_legacy=False / variant_slug=None (the pairing plumbing is
-    # removed entirely in a later phase).
+    # indicator set is unified — one slug per metric, no ``__legacy`` twins and
+    # no is_legacy/variant_slug pairing fields.
     dist = by_slug["sp_distance_fresh_food_market_m"]
-    assert dist["is_legacy"] is False
-    assert dist["variant_slug"] is None
+    assert "is_legacy" not in dist
+    assert "variant_slug" not in dist
     schema_props = dist["parameters_schema"].get("properties", {})
     assert "accessibility_distance_m" in schema_props
     assert "sample_point_snap" in schema_props
-    score = by_slug["sp_access_fresh_food_market_score"]
-    assert score["is_legacy"] is False
-    assert score["variant_slug"] is None
+    assert "sp_access_fresh_food_market_score" in by_slug
     assert "sp_access_fresh_food_market_score__legacy" not in by_slug
 
     run = client.post(

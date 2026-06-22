@@ -1,6 +1,24 @@
 <script lang="ts">
-	// Test stub for ResultsMap — no MapLibre/WebGL. Accepts (and ignores) any props.
-	const props = $props();
+	// Test stub for ResultsMap — no MapLibre/WebGL. Exposes the few props the
+	// keep-previous/dim behaviour test asserts (the PAINTED metric label and whether it's
+	// dimmed) as data attributes; any other props are accepted + ignored.
+	let {
+		pending = false,
+		metricLabel = '',
+		grain = '',
+		valueById = {}
+	}: {
+		pending?: boolean;
+		metricLabel?: string;
+		grain?: string;
+		valueById?: Record<string, number>;
+	} = $props();
 </script>
 
-<div data-testid="results-map" data-attr={(props as { attr?: string }).attr ?? ''}></div>
+<div
+	data-testid="results-map"
+	data-pending={pending ? 'true' : 'false'}
+	data-metric-label={metricLabel}
+	data-grain={grain}
+	data-value-count={Object.keys(valueById).length}
+></div>

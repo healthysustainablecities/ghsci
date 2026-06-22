@@ -1,17 +1,15 @@
 """Tier-3 contract for ``IndicatorResultRepository.aggregate_by_parent``.
 
-Parameterised over MemoryBackend + DuckdbBackend so the SQL-pushdown
-in DuckDB and the in-Python equivalent in Memory produce identical
-results. The method is the Slice-2 SQL-pushdown that replaces the
+Runs against the DuckDB backend — the single v1 persistence
+implementation. The method is the Slice-2 SQL-pushdown that replaces the
 worker's row-materialisation grouping path for Family 4 / Family 2-gc
 indicators.
 
 Profile evidence (see ``reports/profiles/local_nh_population_density.md``):
 the materialisation path costs ~960ms on Las-Palmas-scale data —
 80%+ on UUID + Pydantic + JSON for every row, even though the
-kernel math is < 2%. This contract pins both the math correctness and
-the both-backends parity that lets us benchmark before/after via
-``make test-perf``.
+kernel math is < 2%. This contract pins the math correctness of the
+SQL-pushdown that lets us benchmark before/after via ``make test-perf``.
 """
 
 from __future__ import annotations
@@ -36,6 +34,7 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from ghsci.storage.interfaces.observation import ValueType  # noqa: F401
+from tests._support.duckdb_backend import duckdb_backend
 
 _NOW = datetime.now(UTC)
 # WKB(1 1) — a simple POINT(0 0); good enough for relationship contracts.
@@ -51,31 +50,10 @@ _BOX_WKB = (
 )
 
 
-@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
-def project_backend(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Any]:
-    kind: str = request.param
-    if kind == "memory":
-        from ghsci.storage.memory import MemoryBackend
-
-        yield MemoryBackend().open_project_backend(ProjectId(uuid4()))
-    else:
-        from ghsci.settings import DeploymentConfig
-        from ghsci.storage.duckdb import DuckdbBackend
-
-        deployment = DeploymentConfig.model_validate(
-            {
-                "storage": {
-                    "data_dir": str(tmp_path),
-                    "global_db_path": str(tmp_path / "global.duckdb"),
-                    "project_db_dir": str(tmp_path / "projects"),
-                }
-            }
-        )
-        backend = DuckdbBackend(deployment)
-        try:
-            yield backend.open_project_backend(ProjectId(uuid4()))
-        finally:
-            backend.close()
+@pytest.fixture
+def project_backend(tmp_path: Path) -> Iterator[Any]:
+    with duckdb_backend(tmp_path) as b:
+        yield b.open_project_backend(ProjectId(uuid4()))
 
 
 def _sync_upstream_indicator(pb: Any) -> None:

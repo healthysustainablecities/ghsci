@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
-from ghsci.storage.memory import MemoryBackend
 from ghsci.testing import make_project_config
+from tests._support.duckdb_backend import duckdb_backend
 
 
 def _payload(year: int = 2024) -> dict:
@@ -24,8 +26,9 @@ _KEY_B = "018f0c20-1234-7c5e-8aaa-1d2c3a4b5c6d"
 
 
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(create_app(MemoryBackend()))
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    with duckdb_backend(tmp_path) as backend:
+        yield TestClient(create_app(backend))
 
 
 @pytest.mark.e2e

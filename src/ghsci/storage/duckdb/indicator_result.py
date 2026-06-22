@@ -24,7 +24,7 @@ from uuid import uuid4
 import duckdb
 
 from ghsci.storage.duckdb._shared import aware as _aware
-from ghsci.storage.duckdb._shared import validate_feature_ids_exist
+from ghsci.storage.duckdb._shared import bulk_insert_arrow, validate_feature_ids_exist
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import DuplicateRunError, NotFoundError
 from ghsci.storage.ids import (
@@ -213,12 +213,12 @@ class DuckdbIndicatorResultRepository:
             # feature / feature_relationship (3-5x at scale). The
             # prior comment about "per-row vs single-VALUES" still
             # applies: this is the next step beyond single-VALUES.
-            import pyarrow as _pa
-
             rs_id = str(result_set_id)
             n = len(materialized)
-            table = _pa.table(
-                {
+            bulk_insert_arrow(
+                self._con,
+                relation="_ires_bulk_insert",
+                columns={
                     "id": [str(uuid4()) for _ in materialized],
                     "result_set_id": [rs_id] * n,
                     "feature_id": [str(r.feature_id) for r in materialized],
@@ -237,16 +237,12 @@ class DuckdbIndicatorResultRepository:
                         json.dumps(r.lineage_json or {}) for r in materialized
                     ],
                     "computed_at": [r.computed_at for r in materialized],
-                }
-            )
-            self._con.register("_ires_bulk_insert", table)
-            try:
-                self._con.execute(
+                },
+                insert_sql=(
                     f"INSERT INTO curated.indicator_result ({_RESULT_COLUMNS}) "
                     f"SELECT {_RESULT_COLUMNS} FROM _ires_bulk_insert"
-                )
-            finally:
-                self._con.unregister("_ires_bulk_insert")
+                ),
+            )
         return len(materialized)
 
     def write_results_and_complete(
@@ -349,6 +345,23 @@ class DuckdbIndicatorResultRepository:
             [indicator_slug, *scen_params, network_mode],
         ).fetchone()
         return _set_from_row(row) if row is not None else None
+
+    def current_succeeded_sets_by_slug(
+        self,
+        *,
+        network_mode: str,
+        scenario_id: ScenarioId | None = None,
+    ) -> dict[str, IndicatorResultSetRow]:
+        # One query over the deduped serving view (status='succeeded', current per
+        # slug/scenario/mode) — no per-slug loop.
+        scen_clause, scen_params = _scenario_predicate(scenario_id)
+        rows = self._con.execute(
+            f"SELECT {_SET_COLUMNS} FROM serving.indicator_result_set_v "
+            f"WHERE {scen_clause} AND network_mode IS NOT DISTINCT FROM ?",
+            [*scen_params, network_mode],
+        ).fetchall()
+        sets = [_set_from_row(r) for r in rows]
+        return {s.indicator_slug: s for s in sets}
 
     def reconcile_orphaned(self) -> int:
         count_row = self._con.execute(

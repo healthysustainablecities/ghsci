@@ -67,8 +67,9 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from shapely.geometry.base import BaseGeometry
 
 from ghsci.loaders.builtins._feature_ids import feature_id_for
+from ghsci.loaders.builtins._geometry import wkb_hex
 from ghsci.loaders.decorator import source_loader
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
     ExpectationSet,
@@ -160,9 +161,9 @@ class SamplePointLoaderParams(BaseModel):
 
     Without this clip, suburban sample points get density
     observations alongside urban ones. The within-city z-score
-    standardisation in ``sp_walkability_index__legacy`` then mixes
-    urban and suburban distributions, dragging the urban-area
-    z-scores up by 100+ %.
+    standardisation in ``sp_walkability_index`` (default
+    ``reference="within_city"``) then mixes urban and suburban
+    distributions, dragging the urban-area z-scores up by 100+ %.
 
     Set ``True`` to drop sample points without grid_cell coverage —
     matches legacy v0 behaviour where sample points stayed inside
@@ -373,7 +374,7 @@ class SamplePointLoader:
                         # curated layer stored in metric CRS (CLAUDE.md "sample_point
                         # CRS" gotcha). Do NOT reproject to 4326 here; map read paths
                         # transform FROM this CRS via ``_layer_crs.layer_geometry_crs``.
-                        geometry_wkb_hex=shapely.wkb.dumps(sub_point).hex().upper(),
+                        geometry_wkb_hex=wkb_hex(sub_point),
                         name=None,
                         source_record_ref=source_record_ref,
                         attributes_json={
@@ -448,7 +449,7 @@ class SamplePointLoader:
                     type_slug="sample_point",
                     source_id=ctx.source_id,
                     ingestion_run_id=ctx.ingestion_run_id,
-                    geometry_wkb_hex=shapely.wkb.dumps(centroid).hex().upper(),
+                    geometry_wkb_hex=wkb_hex(centroid),
                     name=None,
                     source_record_ref=source_record_ref,
                     attributes_json={

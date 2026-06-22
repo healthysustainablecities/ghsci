@@ -1,17 +1,22 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { InlineMessage } from '$lib/components/ui/inline-message';
+	import { HelpHint } from '$lib/components/ui/help-hint';
 
 	// Shared chrome for every Settings section: title/description + a consistent
 	// RFC-9457 error banner. Each section provides only its editor body — the
-	// layout + error display are written once here.
+	// layout + error display are written once here. An optional `hint` renders a
+	// contextual help popover beside the title (just-in-time guidance).
 	let {
 		title,
 		description,
+		hint,
 		error = null,
 		children
 	}: {
 		title: string;
 		description?: string;
+		hint?: string;
 		error?: string | null;
 		children: Snippet;
 	} = $props();
@@ -19,19 +24,19 @@
 
 <section class="space-y-6">
 	<header>
-		<h1 class="text-2xl font-semibold tracking-tight">{title}</h1>
+		<div class="flex items-center gap-1.5">
+			<h1 class="text-2xl font-semibold tracking-tight">{title}</h1>
+			{#if hint}
+				<HelpHint content={hint} {title} />
+			{/if}
+		</div>
 		{#if description}
 			<p class="text-muted-foreground mt-1 text-sm">{description}</p>
 		{/if}
 	</header>
 
 	{#if error}
-		<div
-			role="alert"
-			class="border-destructive/40 bg-destructive/10 text-destructive rounded-md border px-4 py-3 text-sm"
-		>
-			{error}
-		</div>
+		<InlineMessage variant="error" title="Settings error" description={error} />
 	{/if}
 
 	{@render children()}

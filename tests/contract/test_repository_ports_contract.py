@@ -1,6 +1,7 @@
-"""Tier 3 — per-port × per-method × per-backend contract harness.
+"""Tier 3 — per-port × per-method contract harness.
 
-Parameterized over ``[memory, duckdb]`` per the M2 architecture rule.
+Exercises the DuckDB backend — the single v1 persistence implementation
+(``docs/adr/0001-eliminate-in-memory-storage-adapter.md``).
 The 16 v1 repository ports split into two tiers per
 ``02_DATABASE_ARCHITECTURE.md``:
 
@@ -19,6 +20,8 @@ adapters as of M4 slice 7.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -43,6 +46,7 @@ from ghsci.storage.interfaces import (
     ServingRepository,
     SourceCatalogRepository,
 )
+from tests._support.duckdb_backend import duckdb_backend
 
 GLOBAL_PORT_PROTOCOLS: dict[str, type] = {
     "project_config": ProjectConfigRepository,
@@ -87,58 +91,16 @@ def _per_method_params(
     ]
 
 
-@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
-def global_backend(request: pytest.FixtureRequest) -> Any:
-    if request.param == "memory":
-        from ghsci.storage.memory import MemoryBackend
-
-        yield MemoryBackend()
-    else:
-        from ghsci.settings import DeploymentConfig
-        from ghsci.storage.duckdb import DuckdbBackend
-
-        tmp_path = request.getfixturevalue("tmp_path")
-        deployment = DeploymentConfig.model_validate(
-            {
-                "storage": {
-                    "data_dir": str(tmp_path),
-                    "global_db_path": str(tmp_path / "global.duckdb"),
-                    "project_db_dir": str(tmp_path / "projects"),
-                }
-            }
-        )
-        b = DuckdbBackend(deployment)
-        try:
-            yield b
-        finally:
-            b.close()
+@pytest.fixture
+def global_backend(tmp_path: Path) -> Iterator[Any]:
+    with duckdb_backend(tmp_path) as b:
+        yield b
 
 
-@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
-def project_backend(request: pytest.FixtureRequest) -> Any:
-    if request.param == "memory":
-        from ghsci.storage.memory import MemoryBackend
-
-        yield MemoryBackend().open_project_backend(ProjectId(uuid4()))
-    else:
-        from ghsci.settings import DeploymentConfig
-        from ghsci.storage.duckdb import DuckdbBackend
-
-        tmp_path = request.getfixturevalue("tmp_path")
-        deployment = DeploymentConfig.model_validate(
-            {
-                "storage": {
-                    "data_dir": str(tmp_path),
-                    "global_db_path": str(tmp_path / "global.duckdb"),
-                    "project_db_dir": str(tmp_path / "projects"),
-                }
-            }
-        )
-        b = DuckdbBackend(deployment)
-        try:
-            yield b.open_project_backend(ProjectId(uuid4()))
-        finally:
-            b.close()
+@pytest.fixture
+def project_backend(tmp_path: Path) -> Iterator[Any]:
+    with duckdb_backend(tmp_path) as b:
+        yield b.open_project_backend(ProjectId(uuid4()))
 
 
 # --- Surface checks (one assertion per Protocol method) -------------
@@ -170,10 +132,8 @@ def test_project_port_method_is_exposed(
 
 
 @pytest.mark.contract
-def test_repo_rejects_undeclared_method_names() -> None:
+def test_repo_rejects_undeclared_method_names(project_backend: Any) -> None:
     """A name not on the Protocol must raise ``AttributeError``."""
-    from ghsci.storage.memory import MemoryBackend
-
-    repo = MemoryBackend().open_project_backend(ProjectId(uuid4())).feature
+    repo = project_backend.feature
     with pytest.raises(AttributeError):
         repo.completely_made_up_method_xyz  # noqa: B018 — explicit attribute access

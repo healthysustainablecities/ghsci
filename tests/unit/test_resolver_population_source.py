@@ -3,11 +3,14 @@ example's apply-readiness (it auto-fetches population, no upload)."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from ghsci.orchestration import validate_static_apply_config
 from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.testing.factories import make_population_source, make_project_config
+from tests._support.duckdb_backend import duckdb_backend
 
 
 @pytest.mark.unit
@@ -38,7 +41,7 @@ def test_population_without_source_or_fetch_is_rejected() -> None:
 
 
 @pytest.mark.unit
-def test_auto_fetch_without_cache_dir_fails_loud() -> None:
+def test_auto_fetch_without_cache_dir_fails_loud(tmp_path: Path) -> None:
     """An auto-fetch population source resolved WITHOUT ``population_cache_dir``
     must fail loud at resolve time with a clear wiring-error message — not skip
     the ``fetch_cache_dir`` injection and surface a confusing "none provided"
@@ -49,7 +52,6 @@ def test_auto_fetch_without_cache_dir_fails_loud() -> None:
 
     from ghsci.orchestration import resolve_apply_args
     from ghsci.storage.ids import ProjectId
-    from ghsci.storage.memory import MemoryBackend
 
     cfg = make_project_config(
         population=make_population_source(
@@ -57,6 +59,7 @@ def test_auto_fetch_without_cache_dir_fails_loud() -> None:
             params={"fetch": {"provider": "ghsl"}},
         )
     )
-    pb = MemoryBackend().open_project_backend(ProjectId(uuid4()))
-    with pytest.raises(UnresolvableConfigError, match="population_cache_dir"):
-        resolve_apply_args(cfg, pb)  # no population_cache_dir → must raise
+    with duckdb_backend(tmp_path) as _db:
+        pb = _db.open_project_backend(ProjectId(uuid4()))
+        with pytest.raises(UnresolvableConfigError, match="population_cache_dir"):
+            resolve_apply_args(cfg, pb)  # no population_cache_dir → must raise

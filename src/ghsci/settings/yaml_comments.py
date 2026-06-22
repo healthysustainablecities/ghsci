@@ -24,7 +24,7 @@ from __future__ import annotations
 CONFIG_YAML_COMMENTS: dict[str, str] = {
     # --- Identity -----------------------------------------------------------
     "name": "Human-readable project name.",
-    "codename": "URL-safe id (lowercase letters, digits, hyphens).",
+    "codename": "Project id (lowercase letters, digits, underscores or hyphens).",
     "description": "Optional free-text description.",
     # --- Region -------------------------------------------------------------
     "region": "Study area. Set 'kind', then the matching field below.",
@@ -64,8 +64,8 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     "poi": "Per-project POI (destination) taxonomy overlays.",
     # --- Per-indicator method/parameter config (separate from loader sections) -
     "indicators": "Per-indicator method/parameter config (overrides + disabled).",
-    "indicators.overrides": "Per-slug param overrides {slug: {param: value}}; modern defaults if omitted.",
-    "indicators.disabled": "Indicator slugs to skip (pick modern vs __legacy variant).",
+    "indicators.overrides": "Per-slug param overrides {slug: {param: value}}; published defaults if omitted.",
+    "indicators.disabled": "Indicator slugs to skip computing (one unified set; no legacy variants).",
     # --- Street network -----------------------------------------------------
     "street_network": (
         "How the routable street network is built from OSM "

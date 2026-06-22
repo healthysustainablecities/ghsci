@@ -35,8 +35,6 @@ type Listing = {
 		result_set_id: string | null;
 		completed_at: string | null;
 		network_mode: string | null;
-		is_legacy?: boolean;
-		variant_slug?: string | null;
 	}>;
 	ingested: boolean;
 	network_mode: string;
@@ -64,9 +62,14 @@ function listing(partial: Partial<Listing> = {}): Listing {
 }
 
 // Route api.GET by path; runs resolve as already-succeeded so polling settles.
-function wireGet(body: Listing) {
+// `analysisState` is the shared staleness oracle; default undefined → the page
+// treats nothing as stale (existing tests). Pass a partial state to exercise the
+// stale-reset presentation.
+function wireGet(body: Listing, analysisState?: unknown) {
 	get.mockImplementation((path: string) => {
 		if (path.endsWith('/indicators')) return Promise.resolve({ data: body, error: undefined });
+		if (path.endsWith('/analysis/state'))
+			return Promise.resolve({ data: analysisState, error: undefined });
 		if (path.includes('/tasks')) return Promise.resolve({ data: { items: [] }, error: undefined });
 		if (path.includes('/runs/'))
 			return Promise.resolve({
@@ -86,13 +89,15 @@ beforeEach(() => {
 	activeRun.lastFinished = null; // clear() preserves it by design; reset for isolation
 	get.mockReset();
 	post.mockReset();
+	// The reconcile endpoint returns the single next run it launched + its kind.
+	// Default: map layers current → it launches an indicator_only compute.
 	post.mockResolvedValue({
 		data: {
 			run_id: 'r1',
 			project_id: 'p1',
-			snapshot_id: 's1',
+			run_kind: 'indicator_only',
 			status: 'pending',
-			indicator_count: 1
+			state: null
 		},
 		error: undefined,
 		response: { status: 202 }
@@ -140,61 +145,83 @@ test('renders the catalog with computed badges and the summary count', async () 
 	expect(post).not.toHaveBeenCalled();
 });
 
-test('a modern↔legacy pair renders as one logical row with a legacy badge', async () => {
-	wireGet(
-		listing({
-			items: [
-				{
-					slug: 'sp_access_market_score',
-					name: 'Market access',
-					category: 'accessibility',
-					result_grain: 'sample_point',
-					unit: 'score_0_1',
-					computed: true,
-					result_set_id: 'rs1',
-					completed_at: '2026-06-12T10:00:00Z',
-					network_mode: 'walking',
-					is_legacy: false,
-					variant_slug: 'sp_access_market_score__legacy'
-				},
-				{
-					slug: 'sp_access_market_score__legacy',
-					name: 'Market access (legacy)',
-					category: 'accessibility',
-					result_grain: 'sample_point',
-					unit: 'score_0_1',
-					computed: false,
-					result_set_id: null,
-					completed_at: null,
-					network_mode: null,
-					is_legacy: true,
-					variant_slug: 'sp_access_market_score'
-				}
-			]
-		})
-	);
-	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText('/ 1 indicators computed')).toBeInTheDocument();
-	// Family cards are expanded by default — the pair collapses to ONE row keyed by
-	// the modern slug; the legacy name never gets its own row, counted once.
-	await expect.element(screen.getByText('Market access')).toBeInTheDocument();
-	expect(screen.getByText('Market access (legacy)').query()).toBeNull();
-	// A faint "legacy" badge signals the twin exists (parity comparison lives in Results).
-	await expect.element(screen.getByText('legacy', { exact: true })).toBeInTheDocument();
-});
-
-test('Compute button POSTs the run and hands it to the global tracker', async () => {
+test('Compute indicators button reconciles and hands the run to the global tracker', async () => {
 	wireGet(listing());
 	const screen = render(Harness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: /compute indicators/i }).click();
 	await expect.poll(() => post.mock.calls.length).toBe(1);
-	expect(post.mock.calls[0][0]).toBe('/api/v1/projects/{project_id}/indicators/run');
-	// The run is tracked globally (survives navigation); the returned run_id is now
-	// the activeRun's. Completion-driven invalidation lives in the app shell.
+	expect(post.mock.calls[0][0]).toBe('/api/v1/projects/{project_id}/analysis/run');
+	// The reconciler launched an indicator_only run; it's tracked globally under that
+	// kind (survives navigation). Completion-driven invalidation lives in the app shell.
 	await expect.poll(() => activeRun.runId).toBe('r1');
-	// The SAME button stays in place and transitions to "Computing…" (no disappearing);
-	// the global badge is suppressed on this route, so there's no duplicate.
-	await expect.element(screen.getByRole('button', { name: /computing/i })).toBeInTheDocument();
+	await expect.poll(() => activeRun.kind).toBe('indicator_only');
+	// The SAME pill stays in place and transitions to the live "Computing indicators"
+	// run indicator; the global badge is suppressed on this route, so no duplicate.
+	await expect
+		.element(screen.getByRole('button', { name: /computing indicators/i }))
+		.toBeInTheDocument();
+});
+
+test('when map layers are stale, Compute runs the ingest then auto-advances to indicators', async () => {
+	// Reconcile launches the single next run: an ingest first (map_layers stale).
+	// When that apply succeeds, the client advances ONCE more — the server then
+	// launches the indicator compute. This is the apply→indicators convergence.
+	const staleState = {
+		project_id: 'p1',
+		map_layers: { status: 'stale', run_id: null, reason_codes: ['region_changed'] },
+		indicators: { status: 'stale', run_id: null, reason_codes: [] },
+		results: { status: 'stale', run_id: null, reason_codes: [] },
+		overall_status: 'stale',
+		reasons: [],
+		active_run_id: null
+	};
+	get.mockImplementation((path: string) => {
+		if (path.endsWith('/indicators')) return Promise.resolve({ data: listing(), error: undefined });
+		if (path.endsWith('/analysis/state'))
+			return Promise.resolve({ data: staleState, error: undefined });
+		if (path.includes('/tasks')) return Promise.resolve({ data: { items: [] }, error: undefined });
+		// The followed apply run polls as already succeeded → drives the auto-advance.
+		if (path.includes('/runs/'))
+			return Promise.resolve({
+				data: {
+					status: 'succeeded',
+					task_counts: { total: 1, succeeded: 1, failed: 0, skipped: 0, cancelled: 0 }
+				},
+				error: undefined
+			});
+		return Promise.resolve({ data: undefined, error: undefined });
+	});
+	// First reconcile → ingest (apply); second → compute (indicator_only).
+	post
+		.mockResolvedValueOnce({
+			data: {
+				run_id: 'apply-1',
+				project_id: 'p1',
+				run_kind: 'apply',
+				status: 'pending',
+				state: null
+			},
+			error: undefined,
+			response: { status: 202 }
+		})
+		.mockResolvedValueOnce({
+			data: {
+				run_id: 'ind-1',
+				project_id: 'p1',
+				run_kind: 'indicator_only',
+				status: 'pending',
+				state: null
+			},
+			error: undefined,
+			response: { status: 202 }
+		});
+
+	const screen = render(Harness, { client: new QueryClient() });
+	await screen.getByRole('button', { name: /compute indicators/i }).click();
+	// Two reconcile calls: the ingest, then (after it succeeds) the indicator compute.
+	await expect.poll(() => post.mock.calls.length).toBe(2);
+	await expect.poll(() => activeRun.runId).toBe('ind-1');
+	await expect.poll(() => activeRun.kind).toBe('indicator_only');
 });
 
 test('live run progress flips a row to Computed before the listing refetches', async () => {
@@ -290,10 +317,72 @@ test('a re-run resets a previously-computed row to pending until this run recomp
 	await expect.element(screen.getByText('Pending')).toBeInTheDocument();
 });
 
-test('not ingested → prompt to build from Explore instead of the summary', async () => {
-	wireGet(listing({ ingested: false, items: [] }));
+test('catalog always renders even before anything is ingested (0/N, no Explore gate)', async () => {
+	// The list is the registered-indicator catalog — always available. A fresh
+	// project simply reads 0/N with the Compute action; no dead-end Explore prompt.
+	wireGet(
+		listing({
+			ingested: false,
+			items: [
+				{
+					slug: 'population_per_sqkm',
+					name: 'Population density',
+					category: null,
+					result_grain: 'grid_cell',
+					unit: 'people_per_km2',
+					computed: false,
+					result_set_id: null,
+					completed_at: null,
+					network_mode: null
+				}
+			]
+		})
+	);
 	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText(/nothing has been ingested yet/i)).toBeInTheDocument();
+	await expect.element(screen.getByText('/ 1 indicators computed')).toBeInTheDocument();
+	await expect.element(screen.getByText('Population density')).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('button', { name: /compute indicators/i }))
+		.toBeInTheDocument();
+	expect(screen.getByText(/nothing has been ingested yet/i).query()).toBeNull();
+});
+
+test('stale settings reset computed status to 0/N (derived from analysis-state)', async () => {
+	// The cached listing still says computed (prior run), but the shared verdict is
+	// stale → the page presents every row as not-computed (0/N, no timestamp) without
+	// touching the cache. Mirrors how Results derives its banner from analysis-state.
+	wireGet(
+		listing({
+			items: [
+				{
+					slug: 'population_per_sqkm',
+					name: 'Population density',
+					category: null,
+					result_grain: 'grid_cell',
+					unit: 'people_per_km2',
+					computed: true,
+					result_set_id: 'rs1',
+					completed_at: '2026-06-12T10:00:00Z',
+					network_mode: 'walking'
+				}
+			]
+		}),
+		{
+			project_id: 'p1',
+			map_layers: { status: 'current', run_id: null, reason_codes: [] },
+			indicators: { status: 'stale', run_id: null, reason_codes: ['indicator_settings_changed'] },
+			results: { status: 'stale', run_id: null, reason_codes: [] },
+			overall_status: 'stale',
+			reasons: [],
+			active_run_id: null
+		}
+	);
+	const screen = render(Harness, { client: new QueryClient() });
+	// Reset: count is 0/1 and the row reads "Not computed" despite the stale cache.
+	await expect.element(screen.getByText('/ 1 indicators computed')).toBeInTheDocument();
+	await expect.element(screen.getByText('Not computed')).toBeInTheDocument();
+	await expect.element(screen.getByText(/indicators need updating/i)).toBeInTheDocument();
+	expect(screen.getByText('Computed', { exact: true }).query()).toBeNull();
 });
 
 test('a failed trigger surfaces the problem message', async () => {

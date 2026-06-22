@@ -2,10 +2,10 @@ import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { QueryClient } from '@tanstack/svelte-query';
 
-// Controllable GET (hoisted so the mock factory can see it).
-const { get } = vi.hoisted(() => ({ get: vi.fn() }));
+// Controllable GET/POST (hoisted so the mock factory can see it).
+const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('$lib/api/client', () => ({
-	api: { GET: get, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
+	api: { GET: get, POST: post, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
 }));
 const { goto } = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$app/navigation', () => ({ goto }));
@@ -37,17 +37,18 @@ function manifest(partial: Partial<Manifest>): Manifest {
 		has_data: false,
 		pipeline_running: false,
 		compute_running: false,
-		data_state: 'fresh',
+		data_state: 'current',
 		last_run: null,
 		layers: [],
 		...partial
 	};
 }
 
-// A grid_cell layer with server choropleth metadata (population_total).
+// A grid_cell choropleth layer (classification is client-side; the manifest just
+// flags the attribute).
 const gridLayer = {
 	type_slug: 'grid_cell',
-	name: 'Grid cells',
+	name: 'Population',
 	transport: 'geojson',
 	count: 3,
 	render_as: 'fill',
@@ -57,7 +58,7 @@ const gridLayer = {
 	cluster: false,
 	default_visible: true,
 	scenario_aware: false,
-	choropleth: { attribute: 'population_total', breaks: [150, 250], min: 100, max: 300 },
+	choropleth_attribute: 'population_total',
 	geojson_url: '/x',
 	tile_url_template: null
 };
@@ -82,13 +83,42 @@ function wireGet(
 		values?: Record<string, number>;
 		valuesByRsid?: Record<string, Record<string, number>>;
 		valuesPromiseByRsid?: Record<string, Promise<Record<string, number>>>;
+		// Metric families backing /catalog/metrics. Defaults to one singleton family
+		// per indicator (each indicator is its own metric); pass explicitly to group
+		// several grains under one family (exercises the grain selector).
+		families?: {
+			key: string;
+			name: string;
+			category: string | null;
+			default_grain: string;
+			grains: { grain: string; slug: string }[];
+		}[];
+		// The shared staleness verdict. Results are reachable only when 'current';
+		// anything else makes the page redirect to /indicators. Defaults to 'current'.
+		resultsStatus?: string;
 	} = {}
 ) {
+	const resultsStatus = opts.resultsStatus ?? 'current';
 	get.mockImplementation((path: string, init?: { params?: { path?: Record<string, string> } }) => {
 		if (path.endsWith('/layers')) {
 			return opts.layersError
 				? Promise.resolve({ data: undefined, error: { detail: 'boom' }, response: { status: 500 } })
 				: Promise.resolve({ data: m, error: undefined });
+		}
+		if (path.endsWith('/analysis/state')) {
+			const comp = (status: string) => ({ status, run_id: null, reason_codes: [] });
+			return Promise.resolve({
+				data: {
+					project_id: 'p1',
+					map_layers: comp(resultsStatus === 'current' ? 'current' : 'stale'),
+					indicators: comp(resultsStatus),
+					results: comp(resultsStatus),
+					overall_status: resultsStatus,
+					reasons: [],
+					active_run_id: null
+				},
+				error: undefined
+			});
 		}
 		// The indicator catalog+status listing (NOT the /indicator-results values path).
 		if (path.endsWith('/indicators')) {
@@ -96,6 +126,19 @@ function wireGet(
 				data: { items: opts.indicators ?? [], ingested: true, network_mode: 'walking' },
 				error: undefined
 			});
+		}
+		// Metric families (the consumption projection the picker + grain selector read).
+		if (path.endsWith('/catalog/metrics')) {
+			const families =
+				opts.families ??
+				(opts.indicators ?? []).map((it) => ({
+					key: it.slug as string,
+					name: it.name as string,
+					category: (it.category ?? null) as string | null,
+					default_grain: it.result_grain as string,
+					grains: [{ grain: it.result_grain as string, slug: it.slug as string }]
+				}));
+			return Promise.resolve({ data: { items: families }, error: undefined });
 		}
 		if (path.includes('/values')) {
 			// openapi-fetch passes the path TEMPLATE; the real id is in params.path.
@@ -132,8 +175,6 @@ const densityItem: ListItem = {
 	value_type: 'numeric',
 	unit: '/km²',
 	parameters_schema: {},
-	is_legacy: false,
-	variant_slug: null,
 	computed: true,
 	result_set_id: 'rs-1',
 	completed_at: '2026-06-15T00:00:00Z',
@@ -151,39 +192,10 @@ const samplePointItem: ListItem = {
 	value_type: 'numeric',
 	unit: 'm',
 	parameters_schema: {},
-	is_legacy: false,
-	variant_slug: null,
 	computed: true,
 	result_set_id: 'rs-sp',
 	completed_at: '2026-06-15T00:00:00Z',
 	network_mode: 'walking'
-};
-
-/** A modern indicator + its computed legacy-v0 twin (a parity pair). */
-const modernPairItem: ListItem = {
-	slug: 'sp_daily_living_score',
-	name: 'Daily living score',
-	description: null,
-	category: 'walkability',
-	result_grain: 'sample_point',
-	computation_kind: 'composite',
-	value_type: 'numeric',
-	unit: 'score',
-	parameters_schema: {},
-	is_legacy: false,
-	variant_slug: 'sp_daily_living_score__legacy',
-	computed: true,
-	result_set_id: 'rs-modern',
-	completed_at: '2026-06-15T00:00:00Z',
-	network_mode: 'walking'
-};
-const legacyPairItem: ListItem = {
-	...modernPairItem,
-	slug: 'sp_daily_living_score__legacy',
-	name: 'Daily living score (legacy)',
-	is_legacy: true,
-	variant_slug: 'sp_daily_living_score',
-	result_set_id: 'rs-legacy'
 };
 
 /** A computed, numeric, region-grain (Family-5 city mean) indicator. */
@@ -197,8 +209,6 @@ const cityItem: ListItem = {
 	value_type: 'numeric',
 	unit: 'score',
 	parameters_schema: {},
-	is_legacy: false,
-	variant_slug: null,
 	computed: true,
 	result_set_id: 'rs-city',
 	completed_at: '2026-06-15T00:00:00Z',
@@ -208,6 +218,18 @@ const cityItem: ListItem = {
 beforeEach(() => {
 	localStorage.clear();
 	get.mockReset();
+	post.mockReset();
+	post.mockResolvedValue({
+		data: {
+			project_id: 'p1',
+			snapshot_id: 's1',
+			run_id: 'r1',
+			status: 'pending',
+			indicator_count: 1
+		},
+		error: undefined,
+		response: { status: 202 }
+	});
 	goto.mockReset();
 	projectStore.id = 'p1';
 	projectStore.config = { ...projectStore.config, name: 'Test City' };
@@ -227,46 +249,45 @@ test('manifest error → shows a load-failure message', async () => {
 	await expect.element(screen.getByText(/could not load results/i)).toBeInTheDocument();
 });
 
-test('pipeline running → shows a building state', async () => {
-	wireGet(manifest({ pipeline_running: true, data_state: 'building' }));
-	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText(/building the project data/i)).toBeInTheDocument();
+test('stale results → redirects to /indicators (results treated as absent)', async () => {
+	// Settings changed after these results were computed: the verdict is no longer
+	// current, so Results is unavailable and the route bounces to /indicators — no
+	// "not current" banner, no lingering stale values.
+	wireGet(manifest({ has_data: true, data_state: 'stale', layers: [gridLayer] }), {
+		indicators: [densityItem], // cache still says computed, but the verdict is stale
+		resultsStatus: 'stale'
+	});
+	render(Harness, { client: new QueryClient() });
+	await expect.poll(() => goto.mock.calls.length).toBeGreaterThan(0);
+	expect(goto.mock.calls[0][0]).toBe('/indicators');
 });
 
-test('no data built → prompts to open Explore', async () => {
-	wireGet(manifest({ has_data: false, data_state: 'empty' }));
-	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText(/no data has been built/i)).toBeInTheDocument();
-	await expect.element(screen.getByRole('link', { name: /open explore/i })).toBeInTheDocument();
+test('nothing computed → redirects to /indicators', async () => {
+	// No renderable results (fresh ingest, no indicator run): results are not there,
+	// so the route redirects to /indicators (which shows 0/N + Compute).
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [],
+		resultsStatus: 'missing'
+	});
+	render(Harness, { client: new QueryClient() });
+	await expect.poll(() => goto.mock.calls.length).toBeGreaterThan(0);
+	expect(goto.mock.calls[0][0]).toBe('/indicators');
 });
 
-test('failed build → points the user at Explore', async () => {
+test('a build/compute in progress → redirects to /indicators', async () => {
+	// While a run is in flight the verdict is not current → Results is unavailable;
+	// /indicators owns the live progress view.
 	wireGet(
-		manifest({
-			has_data: false,
-			data_state: 'failed',
-			last_run: { run_id: 'r0', status: 'failed', error: 'boom' }
-		})
+		manifest({ has_data: true, data_state: 'current', compute_running: true, layers: [gridLayer] }),
+		{ indicators: [densityItem], resultsStatus: 'running' }
 	);
-	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText(/last data build failed/i)).toBeInTheDocument();
-});
-
-test('ready but nothing computed → prompts to compute indicators', async () => {
-	// No raw population-count fallback layer: with the data ingested but no indicators
-	// computed, the page prompts to compute them rather than showing a count map.
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }));
-	const screen = render(Harness, { client: new QueryClient() });
-	await expect
-		.element(screen.getByText(/no indicators have been computed yet/i))
-		.toBeInTheDocument();
-	await expect
-		.element(screen.getByRole('link', { name: /compute indicators/i }))
-		.toBeInTheDocument();
+	render(Harness, { client: new QueryClient() });
+	await expect.poll(() => goto.mock.calls.length).toBeGreaterThan(0);
+	expect(goto.mock.calls[0][0]).toBe('/indicators');
 });
 
 test('the first computed indicator is auto-selected and offers its export links', async () => {
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
 		values: { c0: 1000, c1: 3000 }
 	});
@@ -289,7 +310,7 @@ test('picking an indicator shows a loading state while values are fetched', asyn
 	const delayedValues = new Promise<Record<string, number>>((resolve) => {
 		resolveValues = resolve;
 	});
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
 		valuesPromiseByRsid: { 'rs-1': delayedValues }
 	});
@@ -297,12 +318,168 @@ test('picking an indicator shows a loading state while values are fetched', asyn
 	await screen.getByTestId('metric-trigger').click();
 	await screen.getByRole('option', { name: /population density/i }).click();
 
-	await expect.element(screen.getByText('Loading indicator values')).toBeInTheDocument();
-	await expect.element(screen.getByText('Joining values to the result layer…')).toBeInTheDocument();
+	await expect
+		.element(screen.getByText('Preparing the map, summary and distribution.'))
+		.toBeInTheDocument();
 
 	resolveValues({ c0: 1000, c1: 3000 });
 	await expect.element(screen.getByRole('link', { name: 'CSV' })).toBeInTheDocument();
-	await expect.element(screen.getByText('Loading indicator values')).not.toBeInTheDocument();
+	await expect
+		.element(screen.getByText('Preparing the map, summary and distribution.'))
+		.not.toBeInTheDocument();
+});
+
+test('switching metrics keeps the previous map frame (dimmed) + shows loading, then swaps atomically', async () => {
+	// Two computed grid_cell metrics. The auto-selected one (intersection_density sorts
+	// first in the catalog family order) loads immediately; the switch TARGET
+	// (population density) is delayed so we can observe the switch window. Regression
+	// for: during a switch the map must NOT blank and the legend must NOT collapse — the
+	// previous frame stays (dimmed) — AND the loading card must still show so the user
+	// always sees a new indicator is loading.
+	const densityItem2: ListItem = {
+		...densityItem,
+		slug: 'intersection_density',
+		name: 'Intersection density',
+		result_set_id: 'rs-2'
+	};
+	let resolvePop: (values: Record<string, number>) => void = () => {};
+	const delayedPop = new Promise<Record<string, number>>((resolve) => {
+		resolvePop = resolve;
+	});
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem, densityItem2],
+		valuesByRsid: { 'rs-2': { c0: 5, c1: 9 } }, // intersection density (auto-selected)
+		valuesPromiseByRsid: { 'rs-1': delayedPop } // population density (switch target)
+	});
+	const screen = render(Harness, { client: new QueryClient() });
+
+	// The auto-selected metric loads and paints (map not dimmed).
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-metric-label', 'Intersection density');
+	await expect.element(map).toHaveAttribute('data-pending', 'false');
+
+	// Switch to the other metric (its values are still loading).
+	await screen.getByTestId('metric-trigger').click();
+	await screen.getByRole('option', { name: /population density/i }).click();
+
+	// Awareness: the loading card is shown during the switch.
+	await expect
+		.element(screen.getByText('Preparing the map, summary and distribution.'))
+		.toBeInTheDocument();
+	// Consistency: the map keeps painting the PREVIOUS metric, dimmed (not blank).
+	await expect.element(map).toHaveAttribute('data-metric-label', 'Intersection density');
+	await expect.element(map).toHaveAttribute('data-pending', 'true');
+	await expect.element(map).toHaveAttribute('data-value-count', '2');
+
+	// Atomic swap once the new values arrive: map flips to the new metric, undimmed.
+	resolvePop({ c0: 1, c1: 2 });
+	await expect.element(map).toHaveAttribute('data-metric-label', 'Population density');
+	await expect.element(map).toHaveAttribute('data-pending', 'false');
+	await expect
+		.element(screen.getByText('Preparing the map, summary and distribution.'))
+		.not.toBeInTheDocument();
+});
+
+test('a multi-grain metric collapses to one entry + a grain selector that switches grain', async () => {
+	// "Access to fresh food market" exists at sample_point AND grid_cell. The catalog
+	// projection groups them into one family, so the picker shows ONE entry and a grain
+	// selector switches between them — instead of two confusing per-grain rows.
+	const gridAccess: ListItem = {
+		...densityItem,
+		slug: 'pct_access_500m_fresh_food_market_score',
+		name: 'Population-share with sample-point access to fresh food market',
+		category: 'aggregation',
+		result_grain: 'grid_cell',
+		result_set_id: 'rs-grid'
+	};
+	const spAccess: ListItem = {
+		...densityItem,
+		slug: 'sp_access_fresh_food_market_score',
+		name: 'Sample-point access to fresh food market',
+		category: 'accessibility',
+		result_grain: 'sample_point',
+		result_set_id: 'rs-sp'
+	};
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [gridAccess, spAccess],
+		families: [
+			{
+				key: 'sp_access_fresh_food_market_score',
+				name: 'Access to fresh food market',
+				category: 'accessibility',
+				default_grain: 'grid_cell',
+				grains: [
+					{ grain: 'sample_point', slug: 'sp_access_fresh_food_market_score' },
+					{ grain: 'grid_cell', slug: 'pct_access_500m_fresh_food_market_score' }
+				]
+			}
+		],
+		valuesByRsid: { 'rs-grid': { c0: 10, c1: 20 }, 'rs-sp': { c0: 1, c1: 2, c2: 3 } }
+	});
+	const screen = render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+
+	// One picker entry (the clean family name); defaults to the choropleth grain.
+	await expect.element(map).toHaveAttribute('data-metric-label', 'Access to fresh food market');
+	await expect.element(map).toHaveAttribute('data-grain', 'grid_cell');
+	await expect.element(map).toHaveAttribute('data-value-count', '2');
+
+	// The grain selector switches the rendered grain (re-keys values + geometry),
+	// keeping the same metric.
+	await screen.getByRole('button', { name: 'Sample points' }).click();
+	await expect.element(map).toHaveAttribute('data-grain', 'sample_point');
+	await expect.element(map).toHaveAttribute('data-value-count', '3');
+	await expect.element(map).toHaveAttribute('data-metric-label', 'Access to fresh food market');
+});
+
+test('a metric with a region grain shows a city KPI when the City grain is picked', async () => {
+	// "Access to X" at grid_cell + region. The grain selector offers City; picking it
+	// shows the single city value as a KPI and drops the map's data layer (region is
+	// a whole-city number, not a choropleth).
+	const gridAccess: ListItem = {
+		...densityItem,
+		slug: 'pct_access_500m_x_score',
+		name: 'Population-share with sample-point access to X',
+		category: 'aggregation',
+		result_grain: 'grid_cell',
+		result_set_id: 'rs-grid'
+	};
+	const regionAccess: ListItem = {
+		...densityItem,
+		slug: 'pop_pct_access_500m_x_score',
+		name: 'Population-weighted regional access to X',
+		category: 'aggregation',
+		result_grain: 'region',
+		result_set_id: 'rs-region'
+	};
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [gridAccess, regionAccess],
+		families: [
+			{
+				key: 'access_x',
+				name: 'Access to X',
+				category: 'accessibility',
+				default_grain: 'grid_cell',
+				grains: [
+					{ grain: 'grid_cell', slug: 'pct_access_500m_x_score' },
+					{ grain: 'region', slug: 'pop_pct_access_500m_x_score' }
+				]
+			}
+		],
+		valuesByRsid: { 'rs-grid': { c0: 10, c1: 20 }, 'rs-region': { r0: 82 } }
+	});
+	const screen = render(Harness, { client: new QueryClient() });
+	const map = screen.getByTestId('results-map');
+
+	// Defaults to the choropleth grain (a map with data).
+	await expect.element(map).toHaveAttribute('data-grain', 'grid_cell');
+	await expect.element(map).toHaveAttribute('data-value-count', '2');
+
+	// Switch to the City grain → a KPI with the single city value; the map drops its
+	// data layer (region is not a choropleth).
+	await screen.getByRole('button', { name: 'City' }).click();
+	await expect.element(screen.getByTestId('region-kpi')).toHaveTextContent('82');
+	await expect.element(map).toHaveAttribute('data-value-count', '0');
 });
 
 test('a recompute repoints the selected metric at the new result_set (no reload needed)', async () => {
@@ -310,7 +487,7 @@ test('a recompute repoints the selected metric at the new result_set (no reload 
 	// id; the page must follow it (the values endpoint is keyed by id) instead of
 	// painting the stale result set until a manual reload.
 	const client = new QueryClient();
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem], // result_set_id 'rs-1'
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 }, 'rs-2': { c0: 5, c1: 7 } }
 	});
@@ -322,7 +499,7 @@ test('a recompute repoints the selected metric at the new result_set (no reload 
 
 	// Recompute: same slug, NEW result_set id. Re-wire the listing + invalidate it
 	// (the app-shell completion bridge does this invalidation in production).
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [{ ...densityItem, result_set_id: 'rs-2' }],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 }, 'rs-2': { c0: 5, c1: 7 } }
 	});
@@ -334,39 +511,8 @@ test('a recompute repoints the selected metric at the new result_set (no reload 
 		.toHaveAttribute('href', '/api/v1/projects/p1/indicator-results/rs-2/export?format=csv');
 });
 
-test('a recompute over existing results keeps the results + flags them as recomputing', async () => {
-	// During a recompute the page must not present the stale values as current: it
-	// shows the existing results (no duplicate full-page spinner — the badge has that)
-	// with a "recomputing" banner; the values refresh on completion.
-	wireGet(
-		manifest({ has_data: true, data_state: 'fresh', compute_running: true, layers: [gridLayer] }),
-		{ indicators: [densityItem], valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } } }
-	);
-	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText(/recomputing indicators/i)).toBeInTheDocument();
-	// The selected metric still renders (results stay visible, not a blocking notice).
-	await expect
-		.element(screen.getByRole('heading', { name: 'Population density' }))
-		.toBeInTheDocument();
-});
-
-test('a first compute (nothing computed yet) shows a computing message, not the run prompt', async () => {
-	// During a compute the global top-bar badge shows progress; the page must NOT
-	// duplicate it with a full-page spinner, and must not mislead with "run compute".
-	wireGet(
-		manifest({ has_data: true, data_state: 'fresh', compute_running: true, layers: [gridLayer] }),
-		{
-			indicators: []
-		}
-	);
-	const screen = render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByText(/your indicators are computing/i)).toBeInTheDocument();
-	// No duplicate "Compute indicators" call-to-action while it's already running.
-	expect(screen.getByRole('link', { name: /compute indicators/i }).elements()).toHaveLength(0);
-});
-
 test('a sample_point metric defaults the distribution chart to violin', async () => {
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [samplePointItem],
 		valuesByRsid: { 'rs-sp': { c0: 100, c1: 250, c2: 600 } }
 	});
@@ -377,38 +523,20 @@ test('a sample_point metric defaults the distribution chart to violin', async ()
 		.toHaveAttribute('aria-pressed', 'true');
 });
 
-test('comparing legacy shows modern vs legacy-v0 means', async () => {
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
-		indicators: [modernPairItem, legacyPairItem],
-		valuesByRsid: {
-			'rs-modern': { c0: 0.8, c1: 0.6 },
-			'rs-legacy': { c0: 0.5, c1: 0.5 }
-		}
-	});
-	const screen = render(Harness, { client: new QueryClient() });
-	// The modern↔legacy pair is one renderable row, auto-selected. A computed legacy
-	// twin exists → the compare toggle appears; turn it on.
-	await screen.getByRole('switch').click();
-	await expect.element(screen.getByText('Legacy v0', { exact: true })).toBeInTheDocument();
-	// Modern mean (0.8, 0.6) = 0.70; legacy mean (0.5, 0.5) = 0.50.
-	await expect.element(screen.getByText('0.70')).toBeInTheDocument();
-	await expect.element(screen.getByText('0.50')).toBeInTheDocument();
-});
-
-test('region-grain-only indicators → the compute prompt (no map-renderable metric)', async () => {
+test('region-grain-only indicators → redirects to /indicators (nothing map-renderable)', async () => {
 	// Region-grain (city-mean) indicators aren't map-renderable, and the city summary
-	// was removed from /results — so with no per-feature indicators the page prompts.
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+	// was removed from /results — so with no per-feature indicators there is nothing
+	// to show and the route redirects, even though the verdict is current.
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [cityItem]
 	});
-	const screen = render(Harness, { client: new QueryClient() });
-	await expect
-		.element(screen.getByText(/no indicators have been computed yet/i))
-		.toBeInTheDocument();
+	render(Harness, { client: new QueryClient() });
+	await expect.poll(() => goto.mock.calls.length).toBeGreaterThan(0);
+	expect(goto.mock.calls[0][0]).toBe('/indicators');
 });
 
 test('non-selected indicators are not shown until the ⌘K palette is opened', async () => {
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem, samplePointItem],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
 	});
@@ -421,8 +549,21 @@ test('non-selected indicators are not shown until the ⌘K palette is opened', a
 	expect(screen.getByText(/distance to fresh food/i).elements()).toHaveLength(0);
 });
 
+test('default metric follows the first visible picker option, not raw API order', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [samplePointItem, densityItem],
+		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
+	});
+	const screen = render(Harness, { client: new QueryClient() });
+
+	await expect
+		.element(screen.getByRole('heading', { name: 'Population density' }))
+		.toBeInTheDocument();
+	expect(screen.getByText(/distance to fresh food/i).elements()).toHaveLength(0);
+});
+
 test('the metric palette opens, filters by search, and selecting switches the metric', async () => {
-	wireGet(manifest({ has_data: true, data_state: 'fresh', layers: [gridLayer] }), {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem, samplePointItem],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
 	});

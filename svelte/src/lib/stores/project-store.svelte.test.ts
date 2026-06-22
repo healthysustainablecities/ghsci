@@ -8,7 +8,12 @@ vi.mock('$lib/api/client', () => ({
 }));
 
 import { flushSync } from 'svelte';
-import { projectStore, ProjectStore, SAVE_DEBOUNCE_MS } from './project.svelte';
+import {
+	projectCodenameFrom,
+	projectStore,
+	ProjectStore,
+	SAVE_DEBOUNCE_MS
+} from './project.svelte';
 
 // The canonical example the backend serves from GET /api/v1/config/example — the
 // single source of truth the "Open example" flow seeds from. A complete,
@@ -124,6 +129,33 @@ describe('ProjectStore autosave resilience', () => {
 		expect(projectStore.id).toBe('');
 		expect(projectStore.config.name).toBe('Untitled project');
 		expect(localStorage.getItem('ghsci_current_project_id')).toBeNull();
+	});
+
+	it('create() seeds country, target year, region country bias and generated codename', async () => {
+		put.mockResolvedValue({ error: undefined, response: { status: 200 } });
+
+		const res = await projectStore.create({
+			name: 'Turin Mobility',
+			countryCode: 'IT',
+			targetYear: 2026
+		});
+
+		expect(res).toEqual({ ok: true });
+		expect(projectStore.config.codename).toBe('it_turin_mobility_2026_prj');
+		expect(projectStore.config.country).toEqual({ code: 'IT' });
+		expect(projectStore.config.region).toMatchObject({ kind: 'place', country_code: 'IT' });
+		expect(projectStore.config.target_year).toBe(2026);
+		expect(put.mock.calls[0][1].body.codename).toBe('it_turin_mobility_2026_prj');
+	});
+
+	it('projectCodenameFrom normalizes names into the required underscore format', () => {
+		expect(
+			projectCodenameFrom({
+				name: ' São Paulo Mobility ',
+				countryCode: 'BR',
+				targetYear: 2040
+			})
+		).toBe('br_sao_paulo_mobility_2040_prj');
 	});
 
 	it('ensureExampleProject() failure returns {ok:false} and does not create a local-only example', async () => {

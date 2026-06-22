@@ -34,6 +34,16 @@ class _ResolvedInput:
     included in the fingerprint payload so a scenario that mutates only
     containment forces a recompute.
 
+    ``weight_observations`` carries the weight observation rows behind a
+    ``weighted_mean`` aggregation (Family-5 population weighting). The kernel
+    never sees them (it receives the pre-aggregated ``dict[parent, float]``), but
+    they MUST flow into the fingerprint: the weighted-mean SQL pushdown reads the
+    *current* weight observations at compute time, so without their lineage a
+    population re-ingest that leaves the upstream result_set + containment
+    unchanged would silently reuse a stale weighted result. Symmetric to
+    ``relationships`` — an external input to the aggregation that is not the
+    upstream result_set.
+
     ``upstream_result_set`` carries the upstream's result_set row (for
     ``IndicatorResultInput`` only) so its ``id``/``input_fingerprint`` flow into
     the downstream fingerprint.
@@ -41,6 +51,7 @@ class _ResolvedInput:
 
     data: Any
     relationships: list[Any] = field(default_factory=list)
+    weight_observations: list[Any] = field(default_factory=list)
     upstream_result_set: Any | None = None
 
 
@@ -188,6 +199,7 @@ class InputResolver:
                         child_type_slug=child_type_slug,
                         parent_type_slug=input_obj.grouped_by,
                     )
+                    weight_obs_rows: list[Any] = []
                     if input_obj.aggregation == "weighted_mean":
                         # Slice 3: Family 5 weighted mean. The weight comes from a
                         # sibling ObservationInput named via weight_input.
@@ -221,6 +233,18 @@ class InputResolver:
                                 weight_feature_type_slug=weight_obs.feature_type_slug,
                             )
                         )
+                        # The pushdown reads the *current* weight observations
+                        # inside SQL; capture their lineage so a population
+                        # re-ingest (new ingestion_run_id) invalidates this
+                        # cache even when the upstream result_set + containment
+                        # are unchanged. Kernel never sees these rows.
+                        weight_obs_rows = (
+                            self._backend.observation.list_current_observations(
+                                attribute_key=weight_obs.attribute_key,
+                                feature_type_slug=weight_obs.feature_type_slug,
+                                scenario_id=scenario_id,
+                            )
+                        )
                     else:
                         agg_map = self._backend.indicator_result.aggregate_by_parent(
                             upstream_rs.id,
@@ -233,14 +257,17 @@ class InputResolver:
                         scenario_id=scenario_id,
                     )
                     # The fingerprint contribution for the pushdown path is the
-                    # upstream result_set's identity plus the effective
-                    # child→parent relationship lineage. Without the
-                    # relationships, baseline grouped aggregations could reuse a
-                    # stale cached result after containment changed but upstream
-                    # values stayed unchanged.
+                    # upstream result_set's identity, the effective child→parent
+                    # relationship lineage, AND (for weighted_mean) the weight
+                    # observation lineage. Without the relationships, a containment
+                    # change with unchanged upstream values could reuse a stale
+                    # result; without the weight lineage, a weight (population)
+                    # change with unchanged upstream values + containment could do
+                    # the same.
                     out[alias] = _ResolvedInput(
                         data=agg_map,
                         relationships=relationships,
+                        weight_observations=weight_obs_rows,
                         upstream_result_set=upstream_rs,
                     )
                     continue
@@ -271,15 +298,17 @@ class InputResolver:
                         parent_type_slug=input_obj.grouped_by,
                         scenario_id=scenario_id,
                     )
+                    agg_data, weight_obs_rows = self._aggregate_grouped_python(
+                        spec=spec,
+                        alias=alias,
+                        input_obj=input_obj,
+                        value_grouped=value_grouped,
+                        scenario_id=scenario_id,
+                    )
                     out[alias] = _ResolvedInput(
-                        data=self._aggregate_grouped_python(
-                            spec=spec,
-                            alias=alias,
-                            input_obj=input_obj,
-                            value_grouped=value_grouped,
-                            scenario_id=scenario_id,
-                        ),
+                        data=agg_data,
                         relationships=relationships,
+                        weight_observations=weight_obs_rows,
                         upstream_result_set=upstream_rs,
                     )
                     continue
@@ -348,7 +377,7 @@ class InputResolver:
         input_obj: IndicatorResultInput,
         value_grouped: dict[Any, list[Any]],
         scenario_id: ScenarioId | None,
-    ) -> dict[Any, float]:
+    ) -> tuple[dict[Any, float], list[Any]]:
         """Collapse ``dict[parent, list[row]]`` to ``dict[parent, float]`` for
         the scenario path, reusing the same aggregation kernels the Family-4/5
         indicators are built on so baseline (SQL pushdown) and scenario (Python)
@@ -358,6 +387,11 @@ class InputResolver:
         ``weight_input`` observations (scenario-overlaid), groups them by the same
         parent, and population-weights value by weight aligned on child
         feature_id.
+
+        Returns ``(aggregated, weight_rows)`` — ``weight_rows`` is the
+        scenario-overlaid weight observations used (empty for ``mean``) so the
+        caller can fold their lineage into the fingerprint, exactly as the
+        baseline pushdown path does.
         """
         from ghsci.indicators.builtins._kernels import (
             grouped_mean,
@@ -394,17 +428,23 @@ class InputResolver:
                 parent_type_slug=input_obj.grouped_by,  # type: ignore[arg-type]
                 scenario_id=scenario_id,
             )
-            return {
-                row.feature_id: cast(float, row.value)
-                for row in grouped_population_weighted_mean(
-                    value_grouped, weight_grouped
-                )
-            }
+            return (
+                {
+                    row.feature_id: cast(float, row.value)
+                    for row in grouped_population_weighted_mean(
+                        value_grouped, weight_grouped
+                    )
+                },
+                weight_rows,
+            )
         # ``mean`` (the only other aggregation Family-4 / Family-2-gc use).
-        return {
-            row.feature_id: cast(float, row.value)
-            for row in grouped_mean(value_grouped)
-        }
+        return (
+            {
+                row.feature_id: cast(float, row.value)
+                for row in grouped_mean(value_grouped)
+            },
+            [],
+        )
 
     def _lookup_indicator_result_grain(self, slug: str) -> str:
         """Return the ``result_grain`` (which is the child feature_type_slug for

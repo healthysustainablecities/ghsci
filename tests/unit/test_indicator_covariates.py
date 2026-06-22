@@ -108,22 +108,18 @@ def _network_sentinel(graph: Any, tmp_path: Path) -> FeatureRow:
 
 def _all_specs() -> list[Any]:
     indicator_registry._kernels.clear()  # noqa: SLF001
+    import ghsci.indicators.builtins._rollups as rollups
     import ghsci.indicators.builtins.access_scores as access_scores
     import ghsci.indicators.builtins.accessibility as accessibility
-    import ghsci.indicators.builtins.city_aggregations as city_aggs
     import ghsci.indicators.builtins.composites as composites
     import ghsci.indicators.builtins.covariates as covariates
-    import ghsci.indicators.builtins.density as density
-    import ghsci.indicators.builtins.grid_aggregations as grid_aggs
     import ghsci.indicators.builtins.population_per_sqkm as population
 
     for module in (
         accessibility,
         access_scores,
-        density,
         composites,
-        grid_aggs,
-        city_aggs,
+        rollups,
         covariates,
         population,
     ):

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
@@ -213,11 +213,93 @@ class ExpectationSet(BaseModel):
     relationship rows. ``0`` (default) skips the check."""
 
 
+# ---------------------------------------------------------------------------
+# Optional loader hooks (the loader-author contract, in one declarative place).
+#
+# The runner probes each via ``getattr(cls, "<name>", None)`` — every hook is
+# INDIVIDUALLY OPTIONAL — and these Protocols type the probe results at the call
+# site (``runner.py``) so a signature drift is a type error, and give loader
+# authors one place to read the contract instead of the runner internals.
+# ---------------------------------------------------------------------------
+
+
+class ResolveRuntimeParamsHook(Protocol):
+    """Optional loader classmethod: inject runtime-derived params (e.g. an AOI
+    bbox or a fetched ``source_path``) once upstreams resolve, BEFORE the source
+    fingerprint + idempotency key. Must return params that still satisfy the
+    spec's ``parameters_model`` — the runner re-validates the return immediately,
+    so an injected-key typo fails loud there."""
+
+    def __call__(
+        self,
+        params: dict[str, Any],
+        upstreams: dict[str, Any],
+        *,
+        force_refresh: bool = False,
+    ) -> dict[str, Any]: ...
+
+
+class SourceFingerprintHook(Protocol):
+    """Optional loader classmethod: a content hash of any external input the
+    loader reads. MUST return a non-empty hash or raise — NEVER ``None`` for
+    "missing/unreadable", which would collapse the idempotency key to params-only
+    and silently reuse a stale succeeded ingestion_run. Derived loaders with no
+    external content omit it."""
+
+    def __call__(self, params: dict[str, Any]) -> str: ...
+
+
+class ExternalFileReportsHook(Protocol):
+    """Optional loader classmethod: declare external files the loader reads (which
+    have no ``RawAsset``) so the runner hashes + registers a raw-zone
+    ``catalog.file_asset`` row per file. See :class:`ExternalFileReport`."""
+
+    def __call__(self, params: dict[str, Any]) -> list[ExternalFileReport]: ...
+
+
+class DeriveHook(Protocol):
+    """The derived-loader entry point (instance method): turn the resolved
+    :class:`LoaderContext` + upstream results into a :class:`CuratedWriteBatch`.
+    Loaders with ``provider="derived"`` implement this; external-fetch loaders use
+    the ``raw_fetch`` → ``standardize`` → ``to_curated`` chain instead."""
+
+    def __call__(
+        self, ctx: LoaderContext, upstreams: dict[str, Any]
+    ) -> CuratedWriteBatch: ...
+
+
+class LoaderHooks(Protocol):
+    """The full optional-hook surface a loader class MAY implement — the single
+    declarative home for the contract previously discoverable only by reading
+    ``runner.py`` internals.
+
+    Every hook is INDIVIDUALLY OPTIONAL (the runner probes each via ``getattr``),
+    so no real loader satisfies this whole Protocol; type-check a loader against a
+    specific hook using the per-hook Protocols above. This umbrella documents the
+    surface in one place.
+
+    Residual gap (intentional): a *misspelled* hook name still silently no-ops —
+    intrinsic to optional duck-typed hooks, not statically catchable without
+    explicit per-loader opt-in. The per-hook Protocols give the runner's call
+    sites static checking; a correctly-named hook that drifts in signature is
+    caught wherever a loader is checked against the matching Protocol."""
+
+    resolve_runtime_params: ResolveRuntimeParamsHook
+    source_fingerprint: SourceFingerprintHook
+    external_file_reports: ExternalFileReportsHook
+    derive: DeriveHook
+
+
 __all__ = [
     "CuratedWriteBatch",
+    "DeriveHook",
     "ExpectationSet",
     "ExternalFileReport",
+    "ExternalFileReportsHook",
     "LoaderContext",
+    "LoaderHooks",
     "RawAsset",
+    "ResolveRuntimeParamsHook",
+    "SourceFingerprintHook",
     "StandardizedAsset",
 ]

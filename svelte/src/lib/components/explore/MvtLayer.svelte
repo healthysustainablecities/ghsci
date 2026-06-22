@@ -25,10 +25,13 @@
 			: []
 	);
 
-	// Same shared `layerPaint` builder as GeoJsonLayer (the tile bakes each
-	// feature's choropleth value in under `attribute`, so the identical derivation
-	// works for both transports). Reading the reactive store keeps it live.
-	const paint = $derived(layerPaint(layer, prefsStore.prefs));
+	// Same shared `layerPaint` builder as GeoJsonLayer. MVT tiles bake each feature's
+	// choropleth value in under `attribute` for the `step` paint, but a tile is a
+	// viewport SUBSET — so classification breaks come from the layer's global value
+	// summary on the manifest (`choropleth_stats.percentiles`), exactly as for the
+	// geojson transport. Reading the reactive store keeps it live.
+	const values = $derived(layer.choropleth_stats?.percentiles ?? []);
+	const paint = $derived(layerPaint(layer, prefsStore.prefs, values));
 </script>
 
 {#if layer.tile_url_template}

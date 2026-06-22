@@ -7,26 +7,37 @@
 	// renders it and fires the build. No manual "Apply" button.
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
-	import { Check, CircleDashed, RefreshCw, RotateCw, X } from '@lucide/svelte';
+	import { Check, CircleDashed, RotateCw, X } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
-	import { api } from '$lib/api/client';
+	import { triggerProjectApply } from '$lib/api/assets';
+	import { queryKeys } from '$lib/api/queryKeys';
 	import { problemMessage } from '$lib/api/submit';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { topbar } from '$lib/stores/topbar.svelte';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
 	import { loadLayerVisibility, saveLayerVisibility } from '$lib/stores/exploreLayerVisibility';
 	import { Button } from '$lib/components/ui/button';
+	import { LoadingState } from '$lib/components/ui/loading-state';
+	import { Spinner } from '$lib/components/ui/spinner';
+	import { choroplethScale } from '$lib/choropleth';
 	import {
+		layerGeojsonQuery,
 		layersManifestQuery,
-		regionBboxQuery,
 		runProgressQuery,
 		runFailuresQuery,
 		RUN_TERMINAL,
 		type LayerManifestEntry
 	} from '$lib/api/layers';
+	import { aoiBounds } from '$lib/components/map/aoi';
+	import { runProgressCount } from '$lib/api/runProgress';
+	import BuildActions from '$lib/components/explore/BuildActions.svelte';
 	import { stepDescription } from '$lib/components/explore/pipelineSteps';
+	import GraduatedLegend from '$lib/components/explore/GraduatedLegend.svelte';
 	import LayerMap from '$lib/components/explore/LayerMap.svelte';
 	import LayerPanel from '$lib/components/explore/LayerPanel.svelte';
+	import { paletteRamp } from '$lib/components/explore/palettes';
+	import { attrLabel, resolveClassification } from '$lib/components/explore/layerCatalog';
+	import { prefsStore } from '$lib/stores/preferences.svelte';
 
 	// Task statuses that count as "this step is finished".
 	const STEP_DONE = new Set(['succeeded', 'failed', 'skipped', 'cancelled']);
@@ -49,7 +60,15 @@
 
 	const projectId = () => projectStore.id;
 	const manifest = layersManifestQuery(projectId);
-	const region = regionBboxQuery(projectId);
+	// The map frames the BUFFERED footprint (Explore draws the buffer halo).
+	// Derive its bounds from the same `region` GeoJSON the AOI layer draws (shared
+	// TanStack key → one fetch), gated until the project has built data.
+	const regionLayer = layerGeojsonQuery(
+		projectId,
+		() => 'region',
+		() => !!manifest.data?.has_data
+	);
+	const regionBbox = $derived(aoiBounds(regionLayer.data, true));
 	const qc = useQueryClient();
 
 	// --- apply trigger + run progress -------------------------------------
@@ -69,7 +88,7 @@
 	// While building, follow the in-flight run — ours if we started it, else the
 	// one the manifest reports (a build kicked off elsewhere).
 	const activeRunId = $derived(
-		runId ?? (dataState === 'building' ? (m?.last_run?.run_id ?? null) : null)
+		runId ?? (dataState === 'running' ? (m?.last_run?.run_id ?? null) : null)
 	);
 	const progress = runProgressQuery(() => activeRunId);
 	const progressStatus = $derived(progress.data?.status ?? null);
@@ -78,12 +97,12 @@
 	const currentStep = $derived(progress.data?.currentStep ?? null);
 	// Ordered per-step checklist (region → … → accessibility) for the build view.
 	const steps = $derived(progress.data?.steps ?? []);
-	const doneCount = $derived(
-		counts ? counts.succeeded + counts.failed + counts.skipped + counts.cancelled : 0
-	);
+	// Build progress via the shared definition (apply → terminal task steps).
+	const applyProgress = $derived(runProgressCount({ kind: 'apply', taskCounts: counts }));
+	const doneCount = $derived(applyProgress.count);
 	// Total to show: prefer the run's planned task count; fall back to the steps
 	// we can see (the task list lands a beat after the run row).
-	const totalSteps = $derived(counts?.total ?? steps.length);
+	const totalSteps = $derived(counts ? applyProgress.total : steps.length);
 
 	// On a failed build, fetch the failing steps so the UI can name which step
 	// failed and why (only the last run, only in the failed state — not polled).
@@ -122,7 +141,7 @@
 			!applyError &&
 			(posting ||
 				(!!runId && !progressTerminal) ||
-				['building', 'empty', 'stale'].includes(dataState ?? ''))
+				['running', 'missing', 'stale'].includes(dataState ?? ''))
 	);
 
 	// A non-ingest run (indicators/report) holds the project DB. It doesn't touch the
@@ -140,10 +159,13 @@
 		runId = null;
 		posting = true;
 		try {
-			const { data, error, response } = await api.POST('/api/v1/projects/{project_id}/apply', {
-				params: { path: { project_id: projectStore.id }, query: { refresh } },
-				body: projectStore.config as never
-			});
+			const { data, error, response } = await triggerProjectApply(
+				projectStore.id,
+				projectStore.config,
+				{
+					refresh
+				}
+			);
 			if (error || !data) {
 				if (response?.status === 400) incompleteMsg = problemMessage(error);
 				else applyError = problemMessage(error);
@@ -165,6 +187,8 @@
 		const id = projectStore.id;
 		if (id === lastProjectId) return;
 		lastProjectId = id;
+		layers = [];
+		seededKey = null;
 		runId = null;
 		posting = false;
 		applyError = null;
@@ -179,7 +203,7 @@
 	$effect(() => {
 		if (!browser || !m || manifest.isError) return;
 		if (
-			(dataState === 'empty' || dataState === 'stale') &&
+			(dataState === 'missing' || dataState === 'stale') &&
 			!autoFired &&
 			!posting &&
 			runId === null
@@ -197,8 +221,9 @@
 		// but a non-null activeRunId from the manifest — it must invalidate too.
 		if (progressTerminal && notified !== activeRunId) {
 			notified = activeRunId;
-			qc.invalidateQueries({ queryKey: ['layers', projectStore.id] });
-			qc.invalidateQueries({ queryKey: ['region-bbox', projectStore.id] });
+			qc.invalidateQueries({ queryKey: queryKeys.layers(projectStore.id) });
+			// Region geometry (and its derived AOI bounds) may have changed.
+			qc.invalidateQueries({ queryKey: queryKeys.layerGeojsonForProject(projectStore.id) });
 		}
 	});
 
@@ -209,8 +234,7 @@
 	$effect(() => {
 		const running = computeRunning;
 		if (prevComputeRunning && !running) {
-			qc.invalidateQueries({ queryKey: ['layer-geojson', projectStore.id] });
-			qc.invalidateQueries({ queryKey: ['region-bbox', projectStore.id] });
+			qc.invalidateQueries({ queryKey: queryKeys.layerGeojsonForProject(projectStore.id) });
 		}
 		prevComputeRunning = running;
 	});
@@ -247,40 +271,45 @@
 		if (!m || layers.length === 0 || seededKey !== `${projectStore.id}:${m.version}`) return;
 		saveLayerVisibility(projectStore.id, snapshot);
 	});
+
+	const visibleLayerCount = $derived(layers.filter((layer) => layer.visible).length);
+	const visibleChoroplethLayer = $derived(
+		layers.find((layer) => layer.visible && layer.choropleth_attribute && layer.choropleth_stats) ??
+			null
+	);
+	const visibleChoroplethScale = $derived.by(() => {
+		const layer = visibleChoroplethLayer;
+		const stats = layer?.choropleth_stats;
+		if (!layer || !stats) return null;
+		const classification = resolveClassification(layer.type_slug, prefsStore.prefs);
+		return choroplethScale(
+			stats.percentiles,
+			classification,
+			paletteRamp(prefsStore.prefs.palette, classification.classes)
+		);
+	});
+	const visibleChoroplethLabel = $derived(
+		visibleChoroplethLayer?.choropleth_stats
+			? attrLabel(visibleChoroplethLayer.choropleth_stats.attribute)
+			: ''
+	);
 </script>
 
 <svelte:head><title>GHSCI — Explore</title></svelte:head>
 
 {#snippet pageActions()}
 	{#if m?.has_data && !building}
-		<Button
-			variant="outline"
-			size="sm"
-			class="gap-1.5"
-			onclick={() => triggerApply()}
-			title="Re-run the pipeline with the current configuration (reuses cached sources)"
-		>
-			<RotateCw class="size-3.5" /> Rebuild
-		</Button>
-		<Button
-			variant="ghost"
-			size="sm"
-			class="gap-1.5"
-			onclick={() => triggerApply(true)}
-			title="Rebuild and re-download/re-compute every source (pull the latest upstream snapshot)"
-		>
-			<RefreshCw class="size-3.5" /> Fresh data
-		</Button>
+		<span data-tour="explore-build" class="contents">
+			<BuildActions onRebuild={() => triggerApply()} onRefreshSources={() => triggerApply(true)} />
+		</span>
 	{/if}
 {/snippet}
 
-<div class="relative h-full">
+<div class="relative h-full" data-tour="explore-map">
 	{#if !projectStore.id}
 		<!-- redirecting to the selector -->
 	{:else if manifest.isPending}
-		<div class="text-muted-foreground flex h-full items-center justify-center text-sm">
-			Loading layers…
-		</div>
+		<LoadingState message="Loading layers…" />
 	{:else if manifest.isError}
 		<div class="text-destructive flex h-full items-center justify-center text-sm">
 			Could not load layers. Is the backend running?
@@ -300,9 +329,7 @@
 	{:else if building}
 		<div class="flex h-full flex-col items-center justify-center gap-5 px-6">
 			<div class="flex flex-col items-center gap-2 text-center">
-				<span
-					class="text-muted-foreground h-6 w-6 animate-spin rounded-full border-2 border-current border-t-transparent"
-				></span>
+				<Spinner class="size-6 text-muted-foreground" aria-hidden="true" />
 				<p class="text-foreground text-sm font-medium">
 					Building map data{#if currentStep}&nbsp;— {currentStep}{/if}
 				</p>
@@ -328,9 +355,7 @@
 						>
 							<span class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
 								{#if running}
-									<span
-										class="text-foreground h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
-									></span>
+									<Spinner class="size-3.5 text-foreground" aria-hidden="true" />
 								{:else if failed}
 									<X class="text-destructive size-4" />
 								{:else if done}
@@ -399,13 +424,39 @@
 		<!-- Indicator computation does NOT touch the map (it reads the same ingested
 			 layers), so Explore just shows the map during a compute. The top-bar badge
 			 is the sole indicator that indicators are running in the background. -->
-		<LayerMap
-			projectId={projectStore.id}
-			{layers}
-			bbox={region.data ?? null}
-			version={m?.version ?? null}
-		/>
-		<LayerPanel {layers} />
+		{#key `${projectStore.id}:${m?.version ?? 'unversioned'}`}
+			<LayerMap
+				projectId={projectStore.id}
+				{layers}
+				bbox={regionBbox}
+				regionLoading={regionLayer.isPending}
+				version={m?.version ?? null}
+			/>
+		{/key}
+		{#if layers.length > 0}
+			<div data-tour="explore-layers" class="contents">
+				<LayerPanel {layers} />
+			</div>
+			<div
+				class="pointer-events-none absolute top-4 left-4 z-10 flex items-center gap-2 rounded-lg border border-white/15 bg-zinc-950/82 px-3 py-2 text-[11px] font-medium text-white/70 shadow-lg shadow-black/20 backdrop-blur"
+				data-testid="explore-map-status"
+			>
+				<span class="inline-flex items-center gap-1.5 text-emerald-300">
+					<span class="size-1.5 rounded-full bg-emerald-300"></span>
+					Fresh
+				</span>
+				<span class="h-3 w-px bg-white/15"></span>
+				<span class="tabular-nums">{visibleLayerCount}/{layers.length} layers</span>
+			</div>
+			{#if visibleChoroplethScale}
+				<div
+					class="pointer-events-none absolute bottom-4 left-4 z-10 w-56 rounded-lg border border-white/15 bg-zinc-950/82 p-3 text-white shadow-lg shadow-black/20 backdrop-blur"
+					data-testid="explore-floating-legend"
+				>
+					<GraduatedLegend scale={visibleChoroplethScale} label={visibleChoroplethLabel} />
+				</div>
+			{/if}
+		{/if}
 	{:else}
 		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
 			<p class="text-muted-foreground max-w-md text-sm">

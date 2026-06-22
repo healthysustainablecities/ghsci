@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { api } from '$lib/api/client';
+	import { queryKeys } from '$lib/api/queryKeys';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import { layersManifestQuery } from '$lib/api/layers';
 	import type { components } from '$lib/api/schema';
@@ -9,7 +10,8 @@
 	import ConfirmDialog from '$lib/components/ui/confirm-dialog/ConfirmDialog.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { formatBytes } from '$lib/utils';
-	import { Database, Loader2, RefreshCw, RotateCcw, Trash2 } from '@lucide/svelte';
+	import { Database, RefreshCw, RotateCcw, Trash2 } from '@lucide/svelte';
+	import { Spinner } from '$lib/components/ui/spinner';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { onMount } from 'svelte';
 
@@ -125,8 +127,8 @@
 					params: { path: { project_id: id } }
 				});
 				if (error) throw new Error(problemMessage(error, 'Could not delete indicator results.'));
-				await queryClient.invalidateQueries({ queryKey: ['project-indicators', id] });
-				await queryClient.invalidateQueries({ queryKey: ['layers', id] });
+				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicators(id) });
+				await queryClient.invalidateQueries({ queryKey: queryKeys.layers(id) });
 				notice = `Indicator results for “${name}” deleted — recompute from the Indicators page.`;
 			}
 		});
@@ -146,9 +148,9 @@
 					params: { path: { project_id: id } }
 				});
 				if (error) throw new Error(problemMessage(error, 'Could not reset the project.'));
-				await queryClient.invalidateQueries({ queryKey: ['projects'] });
-				await queryClient.invalidateQueries({ queryKey: ['project-indicators', id] });
-				await queryClient.invalidateQueries({ queryKey: ['layers', id] });
+				await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
+				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicators(id) });
+				await queryClient.invalidateQueries({ queryKey: queryKeys.layers(id) });
 				notice = `“${name}” data reset — re-apply from Explore to rebuild.`;
 			}
 		});
@@ -163,8 +165,8 @@
 			run: async () => {
 				const { error } = await api.DELETE('/api/v1/system/indicator-results');
 				if (error) throw new Error(problemMessage(error, 'Could not delete indicator results.'));
-				await queryClient.invalidateQueries({ queryKey: ['project-indicators'] });
-				await queryClient.invalidateQueries({ queryKey: ['layers'] });
+				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicatorsAll() });
+				await queryClient.invalidateQueries({ queryKey: queryKeys.layersAll() });
 				notice = 'All indicator results deleted across every project.';
 			}
 		});
@@ -181,7 +183,7 @@
 				const { error } = await api.POST('/api/v1/system/reset');
 				if (error) throw new Error(problemMessage(error, 'Could not complete the factory reset.'));
 				if (projectStore.id) projectStore.close();
-				await queryClient.invalidateQueries({ queryKey: ['projects'] });
+				await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
 				notice = 'System reset to first-run state.';
 			}
 		});
@@ -213,7 +215,7 @@
 					<Database class="size-4" /> Storage usage
 				</h3>
 				<Button variant="outline" size="sm" onclick={loadUsage} disabled={usageLoading}>
-					{#if usageLoading}<Loader2 class="size-4 animate-spin" />{:else}<RefreshCw
+					{#if usageLoading}<Spinner class="size-4" aria-hidden="true" />{:else}<RefreshCw
 							class="size-4"
 						/>{/if}
 					Refresh

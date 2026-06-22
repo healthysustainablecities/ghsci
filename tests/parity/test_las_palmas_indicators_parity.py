@@ -1,7 +1,8 @@
 """M10.6.4 — Las Palmas legacy indicator-formula parity.
 
 Three layered probes that feed legacy reference values into our
-``__legacy`` kernels and verify the outputs match legacy's
+published-default kernels (``binary_access_score`` / ``sum_components`` /
+``within_city_z_sum`` / grouped means) and verify the outputs match legacy's
 published numbers EXACTLY.
 
 This isolates **formula parity** (kernel correctness) from
@@ -260,7 +261,7 @@ def test_grouped_mean_x100_matches_legacy_pct_access(
     """Family 4: feed legacy SP-level binary access scores grouped
     by grid_id, run ``grouped_mean × 100``, and verify against
     legacy's ``pct_access_500m_*_score`` columns. Tests the
-    Family-4 ``__legacy`` formula `pct = mean(SP_scores) × 100`."""
+    Family-4 published formula `pct = mean(SP_scores) × 100`."""
     from ghsci.indicators.builtins._kernels import grouped_mean
 
     sp = legacy_sample_points

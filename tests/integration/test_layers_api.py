@@ -1,8 +1,7 @@
 """Tier 4 — Explore layers HTTP surface (manifest + GeoJSON).
 
-Manifest is exercised over the memory backend (count is backend-agnostic);
-the GeoJSON endpoint is exercised over DuckDB (``ST_AsGeoJSON`` is DuckDB-native,
-the memory double raises ``NotImplementedError``).
+Exercised over a real ephemeral DuckDB backend — the single v1 persistence
+implementation (see ``docs/adr/0001-eliminate-in-memory-storage-adapter.md``).
 """
 
 from __future__ import annotations
@@ -26,6 +25,7 @@ from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
 from ghsci.storage.ids import DataSourceId, FeatureTypeId, IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.testing import make_project_config
+from tests._support.duckdb_backend import duckdb_backend
 
 # VALID unit-square POLYGON((0 0,1 0,1 1,0 1,0 0)) — MVT (ST_AsMVTGeom) validates
 # rings, so the self-crossing shared fixture constant can't be used here.
@@ -108,41 +108,38 @@ def _seed_features(backend: Any, project_id: ProjectId) -> None:
 
 
 @pytest.mark.integration
-def test_layers_manifest_shape_and_etag() -> None:
-    from ghsci.storage.memory import MemoryBackend
+def test_layers_manifest_shape_and_etag(tmp_path: Path) -> None:
+    with duckdb_backend(tmp_path) as backend:
+        app = create_app(backend)
+        pid = ProjectId(uuid4())
+        backend.project_config.save_intent(pid, _config())
+        _seed_features(backend, pid)
+        client = TestClient(app)
 
-    backend = MemoryBackend()
-    app = create_app(backend)
-    pid = ProjectId(uuid4())
-    backend.project_config.save_intent(pid, _config())
-    _seed_features(backend, pid)
-    client = TestClient(app)
+        resp = client.get(f"/api/v1/projects/{pid}/layers")
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["has_data"] is True
+        by_slug = {layer["type_slug"]: layer for layer in body["layers"]}
+        assert set(by_slug) == {"region", "grid_cell"}
+        assert by_slug["grid_cell"]["transport"] == "geojson"
+        assert by_slug["grid_cell"]["count"] == 2
+        assert by_slug["grid_cell"]["geojson_url"].endswith("/layers/grid_cell/geojson")
 
-    resp = client.get(f"/api/v1/projects/{pid}/layers")
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["has_data"] is True
-    by_slug = {layer["type_slug"]: layer for layer in body["layers"]}
-    assert set(by_slug) == {"region", "grid_cell"}
-    assert by_slug["grid_cell"]["transport"] == "geojson"
-    assert by_slug["grid_cell"]["count"] == 2
-    assert by_slug["grid_cell"]["geojson_url"].endswith("/layers/grid_cell/geojson")
-
-    etag = resp.headers["etag"]
-    cached = client.get(
-        f"/api/v1/projects/{pid}/layers", headers={"If-None-Match": etag}
-    )
-    assert cached.status_code == 304
+        etag = resp.headers["etag"]
+        cached = client.get(
+            f"/api/v1/projects/{pid}/layers", headers={"If-None-Match": etag}
+        )
+        assert cached.status_code == 304
 
 
 @pytest.mark.integration
-def test_layers_manifest_unknown_project_404() -> None:
-    from ghsci.storage.memory import MemoryBackend
-
-    client = TestClient(create_app(MemoryBackend()))
-    resp = client.get(f"/api/v1/projects/{uuid4()}/layers")
-    assert resp.status_code == 404
-    assert resp.json()["code"] == "not_found"
+def test_layers_manifest_unknown_project_404(tmp_path: Path) -> None:
+    with duckdb_backend(tmp_path) as backend:
+        client = TestClient(create_app(backend))
+        resp = client.get(f"/api/v1/projects/{uuid4()}/layers")
+        assert resp.status_code == 404
+        assert resp.json()["code"] == "not_found"
 
 
 @pytest.mark.integration

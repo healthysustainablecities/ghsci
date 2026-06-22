@@ -1,0 +1,140 @@
+<script lang="ts">
+	import { Check, ChevronsUpDown, Search } from '@lucide/svelte';
+	import { Command, Popover } from 'bits-ui';
+	import { cn } from '$lib/utils';
+
+	export type CountryOption = {
+		code: string;
+		name: string;
+	};
+
+	let {
+		id,
+		value = $bindable(''),
+		countries = [],
+		placeholder = 'Select country',
+		disabled = false,
+		required = false,
+		onchange,
+		class: className
+	}: {
+		id?: string;
+		value?: string;
+		countries?: CountryOption[];
+		placeholder?: string;
+		disabled?: boolean;
+		required?: boolean;
+		onchange?: (code: string) => void;
+		class?: string;
+	} = $props();
+
+	let open = $state(false);
+	let search = $state('');
+
+	const normalizedValue = $derived(value.trim().toUpperCase());
+	const sortedCountries = $derived(
+		[...countries].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+	);
+	const selectedCountry = $derived(
+		sortedCountries.find((country) => country.code.toUpperCase() === normalizedValue)
+	);
+	const filteredCountries = $derived(
+		sortedCountries
+			.map((country) => ({ country, score: countrySearchScore(country, search) }))
+			.filter((item) => item.score > 0)
+			.sort((a, b) => b.score - a.score || a.country.name.localeCompare(b.country.name))
+			.map((item) => item.country)
+	);
+
+	function choose(code: string): void {
+		value = code.toUpperCase();
+		onchange?.(value);
+		open = false;
+	}
+
+	function countrySearchScore(country: CountryOption, rawSearch: string): number {
+		const query = rawSearch.trim().toLowerCase();
+		if (!query) return 1;
+
+		const countryCode = country.code.toLowerCase();
+		const countryName = country.name.toLowerCase();
+		const nameWords = countryName.split(/[\s,.'()-]+/).filter(Boolean);
+
+		if (countryCode === query) return 100;
+		if (countryCode.startsWith(query)) return 90;
+		if (countryName === query) return 80;
+		if (countryName.startsWith(query)) return 70;
+		if (nameWords.some((part) => part.startsWith(query))) return 60;
+		if (query.length > 2 && countryName.includes(query)) return 40;
+		return 0;
+	}
+</script>
+
+<Popover.Root bind:open>
+	<Popover.Trigger
+		{id}
+		{disabled}
+		aria-required={required}
+		aria-label="Country code"
+		data-slot="country-code-combobox"
+		class={cn(
+			'border-input bg-background hover:bg-accent/40 focus-visible:border-ring focus-visible:ring-ring/50 dark:bg-input/30 dark:hover:bg-input/50 flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-left text-sm outline-none transition-colors focus-visible:ring-3 disabled:pointer-events-none disabled:opacity-50',
+			className
+		)}
+	>
+		<span class="min-w-0 truncate">
+			{#if selectedCountry}
+				<span class="font-mono">{selectedCountry.code}</span>
+				<span class="text-muted-foreground"> · {selectedCountry.name}</span>
+			{:else if normalizedValue}
+				<span class="font-mono">{normalizedValue}</span>
+			{:else}
+				<span class="text-muted-foreground">{placeholder}</span>
+			{/if}
+		</span>
+		<ChevronsUpDown class="text-muted-foreground size-3.5 shrink-0" />
+	</Popover.Trigger>
+
+	<Popover.Portal>
+		<Popover.Content
+			align="start"
+			sideOffset={6}
+			class="bg-popover text-popover-foreground z-50 w-[var(--bits-floating-anchor-width)] min-w-[18rem] overflow-hidden rounded-lg border shadow-md outline-none"
+		>
+			<Command.Root
+				class="flex max-h-[22rem] flex-col"
+				label="Choose a country"
+				shouldFilter={false}
+			>
+				<div class="flex items-center gap-2 border-b px-2.5">
+					<Search class="text-muted-foreground size-4 shrink-0" />
+					<Command.Input
+						bind:value={search}
+						placeholder="Search country or code..."
+						class="placeholder:text-muted-foreground h-9 w-full bg-transparent text-sm outline-none"
+					/>
+				</div>
+
+				<Command.List class="overflow-y-auto p-1">
+					{#if filteredCountries.length === 0}
+						<p class="text-muted-foreground px-2 py-4 text-center text-xs">No country matches.</p>
+					{:else}
+						{#each filteredCountries as country (country.code)}
+							<Command.Item
+								value={`${country.code} ${country.name}`}
+								onSelect={() => choose(country.code)}
+								class="data-selected:bg-accent data-selected:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+							>
+								<span class="w-8 shrink-0 font-mono text-xs">{country.code}</span>
+								<span class="min-w-0 flex-1 truncate">{country.name}</span>
+								{#if normalizedValue === country.code.toUpperCase()}
+									<Check class="size-4 shrink-0" />
+								{/if}
+							</Command.Item>
+						{/each}
+					{/if}
+				</Command.List>
+			</Command.Root>
+		</Popover.Content>
+	</Popover.Portal>
+</Popover.Root>

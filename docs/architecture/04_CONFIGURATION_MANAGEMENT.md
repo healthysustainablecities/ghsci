@@ -117,6 +117,7 @@ All read-only. ETag + `Cache-Control: public, max-age=300, must-revalidate` per 
 | `/catalog/feature-types` | M5+ | Empty until loaders register feature types. |
 | `/catalog/data-sources` | M5+ | Empty until first apply produces `catalog.data_source` rows. |
 | `/catalog/loader-configs` | M5+ | Empty until loaders register bundled config assets. |
+| `/catalog/metrics` | rollup model (post-M10) | Indicators projected as **metric families** across grains (sample_point / grid_cell / region) — the consumption view of the `_rollups` model; backs the results explorer's grain selector. |
 
 | Endpoint | Returns |
 |---|---|
@@ -130,6 +131,7 @@ All read-only. ETag + `Cache-Control: public, max-age=300, must-revalidate` per 
 | `GET /api/v1/catalog/presets` | Catalog-shipped datasets users may select via `SourceSelection.preset`. Each entry: `id`, `loader`, `default_params` (loader-specific dict), `metadata` (full `DatasetMetadata`: title, citations, attribution, license, methodology_url, coverage_temporal, coverage_spatial, upstream_version, source_url, update_frequency). Includes population presets — uploaded GHS-POP (`ghs_pop_2023a`) plus the auto-fetch datasets `worldpop_r2025a` and `ghsl_ghs_pop_r2023a` (whose `default_params` carry a `fetch` spec the loader downloads for the AOI at apply) — default OSM extracts, default urban-region (GHS-UCDB), 25-city walkability benchmark, etc. Filterable by `loader`. |
 | `GET /api/v1/catalog/data-sources` | Currently-registered `catalog.data_source` rows visible across projects (read-only summary; includes bundled and custom). Distinct from `presets` (which is the *catalog of selectable templates*); this is the *registry of what has actually been used*. |
 | `GET /api/v1/catalog/loader-configs` | Bundled loader-config assets: `id`, `loader_provider`, `loader_integration_role`, `kind` (e.g. `osm_destination_definitions`, `osm_open_space_rules`), `version`, `path` for download, `sha256`. |
+| `GET /api/v1/catalog/metrics` | The indicator catalog grouped into **metric families**: each family is one conceptual metric with its per-grain member slugs (sample_point / grid_cell / region) and a preferred display grain. Backs the results explorer's family-picker + grain selector. |
 
 ### Layer B in detail
 

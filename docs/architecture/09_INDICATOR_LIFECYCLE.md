@@ -16,7 +16,7 @@ stateDiagram-v2
 
 `status` is a label carried on the `@indicator` spec (`IndicatorStatus = Literal["active", "deprecated", "experimental"]`, default `"active"`), upserted into `indicator_definition.status` by catalog sync. State definitions:
 
-- `active` — default. Present in the registry and synced to the catalog; available for planning, execution, and UI selection. Catalog reads filter `WHERE status='active'` (`storage/duckdb/indicator_catalog.py`). All 53 v1 builtins are `active`.
+- `active` — default. Present in the registry and synced to the catalog; available for planning, execution, and UI selection. Catalog reads filter `WHERE status='active'` (`storage/duckdb/indicator_catalog.py`). All 52 v1 builtins are `active`.
 - `experimental` — registered but not production-ready; synced to the catalog but excluded from `active`-only reads.
 - `deprecated` — superseded slug, kept for historical reads.
 

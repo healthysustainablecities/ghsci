@@ -5,15 +5,14 @@ This is a **separate config surface** from the loader/pipeline sections
 *loaders*, whereas the knobs here are per *indicator* (each indicator declares
 its own Pydantic ``parameters`` model — see ``@indicator(parameters=...)``).
 
-Wherever v2's indicator computation can diverge from legacy GHSCI v0, the choice
-is selectable here:
-
-- **Internal-method switches** — same indicator, different algorithm (e.g.
-  ``density_formula``, ``sample_point_snap``) — are parameter ``overrides``.
-- **Different-output variants** — a different formula/value-range lives under a
-  separate ``__legacy`` slug (the "different formula → different slug" rule); the
-  switch is ``disabled`` (variant selection: turn the modern slug off to keep
-  only its ``__legacy`` counterpart, or vice versa).
+The indicator set is unified — **one slug per metric**. Wherever v2's
+computation can diverge from the published GHSCI methodology (binary vs
+soft-threshold access, sum vs weighted-mean daily-living, within-city vs
+benchmark walkability, percent vs fraction, ``density_formula``,
+``sample_point_snap`` …) the choice is a **parameter ``override``** on that slug.
+Defaults reproduce the published methodology; the modern alternatives are opt-in
+override values. ``disabled`` simply skips a slug entirely (it is not a
+variant selector — there are no ``__legacy`` twins).
 
 Permissive by design at authoring time (the draft stores partial config); each
 override is validated against the target indicator's parameter schema at apply /
@@ -38,16 +37,15 @@ class IndicatorSettings(BaseModel):
     overrides: dict[str, dict[str, Any]] = Field(default_factory=dict)
     """Per-indicator parameter overrides, keyed by indicator slug:
     ``{slug: {param: value}}``. Each value overrides that indicator's parameter
-    defaults; unspecified params keep their (modern) defaults. Validated against
-    the indicator's parameter schema at apply (an unknown slug, unknown param, or
-    bad value fails there). Example — match legacy for a distance producer:
-    ``{"sp_distance_fresh_food_market_m": {"accessibility_distance_m": 500,
-    "sample_point_snap": "two_node_interpolation"}}``. See the indicator catalog
+    defaults; unspecified params keep their (published) defaults. Validated
+    against the indicator's parameter schema at apply (an unknown slug, unknown
+    param, or bad value fails there). Example — opt into the modern soft-threshold
+    score and nearest-node snap: ``{"sp_access_fresh_food_market_score":
+    {"scoring": "soft_threshold"}, "sp_distance_fresh_food_market_m":
+    {"sample_point_snap": "nearest_node"}}``. See the indicator catalog
     (``GET /catalog/indicators``) for each slug's schema + options."""
 
     disabled: list[str] = Field(default_factory=list)
-    """Indicator slugs to NOT compute (variant selection). Use to choose between
-    a modern indicator and its ``__legacy`` counterpart — e.g. disable
-    ``sp_access_fresh_food_market_score`` to keep only the binary
-    ``sp_access_fresh_food_market_score__legacy``. A disabled slug (and anything
-    that depends only on it) is dropped from the schedulable set."""
+    """Indicator slugs to NOT compute. A disabled slug (and anything that depends
+    only on it) is dropped from the schedulable set. (Not a variant selector —
+    the catalog is one unified set with no ``__legacy`` twins.)"""

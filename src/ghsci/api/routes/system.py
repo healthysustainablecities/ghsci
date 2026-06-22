@@ -21,18 +21,19 @@ from fastapi import APIRouter, Request, Response, status
 
 from ghsci.api import maintenance_service
 from ghsci.api.maintenance_service import StorageUsage
+from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.project_config import ProjectInUseError
 
 router = APIRouter(prefix="/api/v1/system", tags=["system"])
 
 
 def _deployment(request: Request) -> Any:
-    # MemoryBackend / test apps have no deployment — the service treats None as
-    # "no filesystem roots" (zero usage / no-op clears).
+    # A test app with no bound deployment has no deployment — the service treats
+    # None as "no filesystem roots" (zero usage / no-op clears).
     return getattr(request.app.state, "deployment", None)
 
 
-def _guard_no_runs_in_flight(backend: Any) -> None:
+def _guard_no_runs_in_flight(backend: GlobalBackend) -> None:
     """Raise ``ProjectInUseError`` (→ 409) if any run is in flight, so a
     system-wide cleanup never runs concurrently with an apply/indicator run."""
     inflight = backend.run.find_any_in_flight()

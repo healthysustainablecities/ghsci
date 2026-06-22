@@ -3,13 +3,29 @@
 	// the same props so mocking it in component tests is warning-free.
 	let {
 		geometry = null,
+		regionGeometry = null,
+		bufferGeometry = null,
 		bbox = null,
-		loading = false
+		loading = false,
+		attribution = 'default',
+		interactive = true,
+		class: className = ''
 	}: {
 		geometry?: unknown;
+		regionGeometry?: unknown;
+		bufferGeometry?: unknown;
 		bbox?: unknown;
 		loading?: boolean;
+		attribution?: string;
+		interactive?: boolean;
+		class?: string;
 	} = $props();
 </script>
 
-<div data-testid="map-stub" data-state={`${loading}-${geometry != null}-${bbox != null}`}></div>
+<div
+	data-testid="map-stub"
+	data-state={`${loading}-${(geometry ?? regionGeometry) != null}-${bufferGeometry != null}-${bbox != null}`}
+	data-attribution={attribution}
+	data-interactive={interactive}
+	class={className}
+></div>

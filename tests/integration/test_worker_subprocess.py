@@ -20,8 +20,8 @@ from ghsci.orchestration.worker_ipc import WorkerJob
 from ghsci.orchestration.worker_runner import spawn_worker
 from ghsci.settings import DeploymentConfig, RegionFromBounds
 from ghsci.storage.ids import ProjectId
-from ghsci.storage.memory import MemoryBackend
 from ghsci.testing import make_population_source, make_project_config
+from tests._support.duckdb_backend import duckdb_backend
 
 pytestmark = pytest.mark.integration
 
@@ -41,7 +41,7 @@ def _job(run_id: Any, pid: ProjectId, tmp_path: Path) -> WorkerJob:
     )
 
 
-def _open_run(backend: MemoryBackend, pid: ProjectId) -> Any:
+def _open_run(backend: Any, pid: ProjectId) -> Any:
     cfg = make_project_config(
         name="sub",
         codename="sub",
@@ -69,35 +69,35 @@ def _open_run(backend: MemoryBackend, pid: ProjectId) -> Any:
 def test_spawn_worker_success_applies_events_in_separate_process(
     tmp_path: Path,
 ) -> None:
-    backend = MemoryBackend()
-    pid = ProjectId(uuid4())
-    run = _open_run(backend, pid)
+    with duckdb_backend(tmp_path / "api") as backend:
+        pid = ProjectId(uuid4())
+        run = _open_run(backend, pid)
 
-    handle = spawn_worker(
-        _job(run.id, pid, tmp_path), backend=backend, bus=None, _argv=_FAKE_WORKER
-    )
-    assert handle.wait(timeout=30), "worker did not reach terminal in time"
-    assert handle.terminal_status == "succeeded"
-    # Ran in a DIFFERENT process.
-    assert handle.pid != 0
-    # The reader materialized the worker's events into the real global backend.
-    assert backend.run.get(run.id).status == "succeeded"
-    tasks = backend.task.list_for_run(run.id)
-    assert len(tasks) == 1 and tasks[0].status == "succeeded"
+        handle = spawn_worker(
+            _job(run.id, pid, tmp_path), backend=backend, bus=None, _argv=_FAKE_WORKER
+        )
+        assert handle.wait(timeout=30), "worker did not reach terminal in time"
+        assert handle.terminal_status == "succeeded"
+        # Ran in a DIFFERENT process.
+        assert handle.pid != 0
+        # The reader materialized the worker's events into the real global backend.
+        assert backend.run.get(run.id).status == "succeeded"
+        tasks = backend.task.list_for_run(run.id)
+        assert len(tasks) == 1 and tasks[0].status == "succeeded"
 
 
 @pytest.mark.integration
 def test_spawn_worker_crash_marks_run_failed(tmp_path: Path, monkeypatch: Any) -> None:
-    backend = MemoryBackend()
-    pid = ProjectId(uuid4())
-    run = _open_run(backend, pid)
+    with duckdb_backend(tmp_path / "api") as backend:
+        pid = ProjectId(uuid4())
+        run = _open_run(backend, pid)
 
-    monkeypatch.setenv("GHSCI_FAKE_WORKER_MODE", "crash")
-    handle = spawn_worker(
-        _job(run.id, pid, tmp_path), backend=backend, bus=None, _argv=_FAKE_WORKER
-    )
-    assert handle.wait(timeout=30)
-    # A worker that died without a terminal event must leave the run failed,
-    # not stranded running — so the API never blocks subsequent applies.
-    assert handle.terminal_status == "failed"
-    assert backend.run.get(run.id).status == "failed"
+        monkeypatch.setenv("GHSCI_FAKE_WORKER_MODE", "crash")
+        handle = spawn_worker(
+            _job(run.id, pid, tmp_path), backend=backend, bus=None, _argv=_FAKE_WORKER
+        )
+        assert handle.wait(timeout=30)
+        # A worker that died without a terminal event must leave the run failed,
+        # not stranded running — so the API never blocks subsequent applies.
+        assert handle.terminal_status == "failed"
+        assert backend.run.get(run.id).status == "failed"

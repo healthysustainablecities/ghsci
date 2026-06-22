@@ -6,7 +6,6 @@
 	// (FillLayer), sample_point grain as graduated dots (CircleLayer) — sharing the
 	// ONE ChoroplethScale the legend + histogram use. Reuses the shared basemap, the
 	// AOI region depiction, and the choropleth colour expressions from paint.ts.
-	import 'maplibre-gl/dist/maplibre-gl.css';
 	import type * as GeoJSON from 'geojson';
 	import type {
 		Map as MlMap,
@@ -17,7 +16,6 @@
 		CircleLayerSpecification
 	} from 'maplibre-gl';
 	import {
-		MapLibre,
 		GeoJSONSource,
 		FillLayer,
 		LineLayer,
@@ -25,14 +23,11 @@
 		FeatureState,
 		Popup
 	} from 'svelte-maplibre-gl';
-	import { BASEMAP_STYLE_URL } from '$lib/components/map/basemap';
-	import { featureCollectionBounds } from '$lib/components/map/bounds';
+	import BaseMap from '$lib/components/map/BaseMap.svelte';
+	import type { MapBbox } from '$lib/components/map/mapCamera';
 	import AoiLayer from '$lib/components/map/AoiLayer.svelte';
-	import {
-		choroplethFillPaint,
-		choroplethCirclePaint,
-		type ChoroplethScale
-	} from '$lib/components/explore/paint';
+	import { choroplethFillPaint, choroplethCirclePaint } from '$lib/components/explore/paint';
+	import { type ChoroplethScale } from '$lib/choropleth';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import type { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 	import FeatureTooltip from '$lib/components/map/FeatureTooltip.svelte';
@@ -45,9 +40,11 @@
 		scale,
 		grain,
 		filterToValues = false,
+		pending = false,
 		metricLabel = 'Value',
 		metricUnit = '',
-		bbox = null,
+		regionBounds = null,
+		regionLoading = false,
 		selection
 	}: {
 		projectId: string;
@@ -56,38 +53,28 @@
 		scale: ChoroplethScale;
 		grain: 'grid_cell' | 'sample_point';
 		filterToValues?: boolean;
+		/** A newer metric is loading; dim the choropleth — the previous frame stays
+		 *  painted until the new values arrive, then swaps. */
+		pending?: boolean;
 		metricLabel?: string;
 		metricUnit?: string;
-		bbox?: [number, number, number, number] | null;
+		/** The UNBUFFERED analysis region's bounds — the map frames exactly the
+		 *  region it depicts (single stable target, so metric/grain switches never
+		 *  move the camera). */
+		regionBounds?: MapBbox | null;
+		/** The region geometry is still being fetched (gates the reveal fallback). */
+		regionLoading?: boolean;
 		selection: ResultsSelection;
 	} = $props();
 
 	const ATTR = '__value';
+	const NO_PAINT_TRANSITION = { duration: 0, delay: 0 };
+	type ValueRange = [number, number] | null;
+
 	let map = $state<MlMap>();
 	let hoveredId = $state<string | number | undefined>(undefined);
 	let hoveredLngLat = $state<LngLatLike | null>(null);
 	let hoveredProps = $state<FeatureProps | null>(null);
-
-	// Fit the camera ONCE, preferring the rendered DATA extent over the region
-	// bbox: for large metros the study region spans far beyond the populated
-	// cells, so a region-bbox fit leaves the data clustered in a corner. We fit
-	// to the feature bounds as soon as the geometry loads (region bbox as the
-	// fallback when geometry is empty/absent). The early-return without setting
-	// `fitted` lets the effect re-run when `geojson` arrives, still firing once.
-	let fitted = false;
-	$effect(() => {
-		if (!map || fitted) return;
-		const target = featureCollectionBounds(filterToValues ? joined : geojson) ?? bbox;
-		if (!target) return;
-		map.fitBounds(
-			[
-				[target[0], target[1]],
-				[target[2], target[3]]
-			],
-			{ padding: 40, maxZoom: 14, animate: false }
-		);
-		fitted = true;
-	});
 
 	// Join the per-feature values onto the geometry: each feature gets a `__value`
 	// property (omitted when absent → the paint's no-data branch). Rebuilt only when
@@ -122,22 +109,18 @@
 	const zoomScaling = $derived(prefsStore.prefs.zoomScaling);
 
 	// PERF + UX: the active range changes on every pointer move, and a data-driven
-	// opacity repaints the whole layer on each change. The map tracks a value-deduped
-	// copy of the range (`mapRange`); the chart keeps reading the live range so it
-	// stays instant. How we apply it depends on the gesture:
-	//   • brush DRAG wants live feedback → rAF-throttle (≤ one repaint/frame);
-	//   • bar HOVER must NOT animate through every bar the cursor sweeps over → we
-	//     DEBOUNCE it so the map only snaps to the value the cursor SETTLES on (the
-	//     last one), skipping all intermediate hovered values;
-	//   • clearing (mouseleave → null) applies promptly via rAF.
-	let mapRange = $state<[number, number] | null>(null);
-	let pendingRange: [number, number] | null = null;
+	// opacity repaints the whole layer on each change. The map keeps a latest-only
+	// copy of the range (`mapRange`) that is flushed once per animation frame; the
+	// chart keeps reading the live range so it stays instant. Cancelling the pending
+	// frame on every newer change means fast hover/brush gestures never paint stale
+	// intermediate bins after the cursor has already moved on.
+	let mapRange = $state<ValueRange>(null);
+	let pendingRange: ValueRange = null;
 	let rafId = 0;
-	let hoverTimer: ReturnType<typeof setTimeout> | null = null;
-	const HOVER_SETTLE_MS = 70;
-	const sameRange = (a: [number, number] | null, b: [number, number] | null) =>
+	const sameRange = (a: ValueRange, b: ValueRange) =>
 		(a === null && b === null) || (!!a && !!b && a[0] === b[0] && a[1] === b[1]);
 	const flushRange = () => {
+		rafId = 0;
 		if (!sameRange(pendingRange, mapRange)) {
 			mapRange = pendingRange ? [pendingRange[0], pendingRange[1]] : null;
 		}
@@ -145,50 +128,45 @@
 
 	$effect(() => {
 		const range = selection.activeRange;
-		const brushing = selection.brushedRange !== null;
 		pendingRange = range;
 		// Any newer change supersedes a pending apply — only the latest wins.
 		if (rafId) cancelAnimationFrame(rafId);
-		if (hoverTimer) clearTimeout(hoverTimer);
-		rafId = 0;
-		hoverTimer = null;
-		if (brushing || range === null) {
-			rafId = requestAnimationFrame(() => {
-				rafId = 0;
-				flushRange();
-			});
-		} else {
-			hoverTimer = setTimeout(() => {
-				hoverTimer = null;
-				flushRange();
-			}, HOVER_SETTLE_MS);
-		}
+		rafId = requestAnimationFrame(flushRange);
 	});
 	$effect(() => () => {
 		if (rafId) cancelAnimationFrame(rafId);
-		if (hoverTimer) clearTimeout(hoverTimer);
 	});
 
 	// fill/circle opacity: dim cells outside the active value range; a hovered
 	// feature is always fully opaque. This expression changes on every chart
 	// hover/brush, so it is pushed imperatively into MapLibre below rather than
 	// flowing through Svelte component props.
-	function rangeOpacityExpr(r: [number, number] | null): ExpressionSpecification {
+	function rangeOpacityExpr(r: ValueRange, dim = 1): ExpressionSpecification {
 		const val: ExpressionSpecification = ['to-number', ['get', ATTR]] as ExpressionSpecification;
 		const inRange: number | ExpressionSpecification = r
 			? ([
 					'case',
 					['all', ['>=', val, r[0]], ['<=', val, r[1]]],
-					0.85,
-					0.1
+					0.85 * dim,
+					0.1 * dim
 				] as unknown as ExpressionSpecification)
-			: 0.85;
+			: 0.85 * dim;
 		return [
 			'case',
 			['boolean', ['feature-state', 'hover'], false],
-			1,
+			dim,
 			inRange
 		] as unknown as ExpressionSpecification;
+	}
+
+	function setRangeOpacity(
+		layerId: string,
+		prop: 'circle-opacity' | 'fill-opacity',
+		opacity: ExpressionSpecification
+	): void {
+		if (!map?.getLayer(layerId)) return;
+		map.setPaintProperty(layerId, `${prop}-transition`, NO_PAINT_TRANSITION);
+		map.setPaintProperty(layerId, prop, opacity);
 	}
 
 	const fillBase = $derived(choroplethFillPaint(ATTR, scale, 0.85, zoomScaling));
@@ -219,13 +197,15 @@
 		if (!map) return;
 		const layerId = grain === 'sample_point' ? `${grain}:circle` : `${grain}:fill`;
 		const prop = grain === 'sample_point' ? 'circle-opacity' : 'fill-opacity';
-		const opacity = rangeOpacityExpr(mapRange);
+		// Dim the whole choropleth while a newer metric loads (we're showing the
+		// previous frame); reading `pending` here re-applies opacity when it flips.
+		const opacity = rangeOpacityExpr(mapRange, pending ? 0.45 : 1);
 		if (map.getLayer(layerId)) {
-			map.setPaintProperty(layerId, prop, opacity);
+			setRangeOpacity(layerId, prop, opacity);
 			return;
 		}
 		const id = requestAnimationFrame(() => {
-			if (map?.getLayer(layerId)) map.setPaintProperty(layerId, prop, opacity);
+			setRangeOpacity(layerId, prop, opacity);
 		});
 		return () => cancelAnimationFrame(id);
 	});
@@ -249,13 +229,15 @@
 	}
 </script>
 
-<MapLibre
+<BaseMap
 	bind:map
-	style={BASEMAP_STYLE_URL}
-	class="h-full w-full"
-	center={[0, 20]}
-	zoom={1}
-	onerror={(e) => console.error('Map error:', e.error)}
+	contentBounds={regionBounds}
+	autoFit
+	reveal
+	fitKey={projectId}
+	loading={regionLoading}
+	showFitControl
+	showStyleControl
 >
 	{#if joined && hasValues}
 		<!-- promoteId='_id' makes the feature uuid the MapLibre feature id so the
@@ -280,8 +262,9 @@
 		</GeoJSONSource>
 	{/if}
 
-	<!-- Region boundary (canonical AOI depiction). -->
-	<AoiLayer {projectId} />
+	<!-- Region boundary only (no buffer halo on Results — we frame + draw the
+		 unbuffered analysis region). -->
+	<AoiLayer {projectId} showBuffer={false} />
 
 	{#if hoveredId != null}
 		{#key `${grain}:${hoveredId}`}
@@ -303,21 +286,4 @@
 			/>
 		</Popup>
 	{/if}
-</MapLibre>
-
-<style>
-	:global(.ghsci-tooltip-popup) {
-		pointer-events: none;
-	}
-
-	:global(.ghsci-tooltip-popup .maplibregl-popup-content) {
-		background: transparent;
-		padding: 0;
-		border-radius: 0;
-		box-shadow: none;
-	}
-
-	:global(.ghsci-tooltip-popup .maplibregl-popup-tip) {
-		display: none;
-	}
-</style>
+</BaseMap>

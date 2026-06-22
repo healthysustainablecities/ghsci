@@ -99,7 +99,8 @@ def test_load_legacy_sample_points_has_expected_shape(legacy_sample_points):
 def test_load_legacy_sample_points_uses_binary_access_scores(legacy_sample_points):
     """Reconfirm the audit: legacy access scores are binary (0/1).
     This is the single most important fact about legacy parity —
-    if it ever changes the entire __legacy catalog needs revisiting."""
+    if it ever changes, the published ``binary`` access-score default needs
+    revisiting."""
     df = legacy_sample_points
     for col in (
         "sp_access_fresh_food_market_score",

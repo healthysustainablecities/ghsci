@@ -62,15 +62,13 @@ class ObservationInput(_InputCommon):
     ``"values_with_nulls"``: same path but includes feature_ids whose
     observation is null; kernel receives ``dict[FeatureId, float | None]``.
 
-    The second mode exists for Family 1 ``__legacy`` indicators that
-    need column-level null detection (if EVERY observation for a city
-    is null — e.g. no GTFS feed — emit ``score=None / quality_flag='null'``
-    rather than 0). The modern Family 1 variants use ``"values"`` because
-    soft-threshold scoring naturally lands at 0 for null distance.
+    The Family 1 access scores use ``"values_with_nulls"`` so an origin that
+    exists but can't reach the destination arrives as ``None`` and is scored 0
+    (the "unify on 0" rule), counted in the grid mean — rather than being dropped
+    by the NULL filter and silently excluded.
 
-    Skipping Pydantic row construction cut Family 1 modern wall-clock
-    by ~70% (Slice 9 evidence); the same applies to legacy with the
-    null-aware variant."""
+    Skipping Pydantic row construction cut Family 1 wall-clock by ~70%
+    (Slice 9 evidence); the null-aware variant keeps that win."""
 
 
 class IndicatorResultInput(_InputCommon):
@@ -120,10 +118,9 @@ class IndicatorResultInput(_InputCommon):
 
     ``"values_with_nulls"``: same path but includes feature_ids whose
     upstream result is null; kernel receives ``dict[FeatureId, float | None]``.
-    Mirrors ``ObservationInput`` — the Family 1 ``__legacy`` access scores
-    need column-level null detection (an all-null upstream distance column,
-    e.g. ``sp_distance_pt_stop_m`` in a no-GTFS project, must propagate as
-    missing data, not 0).
+    Mirrors ``ObservationInput`` — the Family 1 access scores use it so an origin
+    that can't reach its destination arrives as ``None`` and is scored 0 (counted
+    in the grid mean) rather than dropped by the NULL filter.
 
     Same motivation as Slice 9 on ObservationInput: Family 3
     composites (``sp_daily_living_score``, ``sp_walkability_index``,

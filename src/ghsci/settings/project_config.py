@@ -23,7 +23,7 @@ from ghsci.settings.region import RegionDefinition
 from ghsci.settings.sources import ProjectSources
 from ghsci.settings.street_network import StreetNetworkConfig
 
-_CODENAME_RE = re.compile(r"^[a-z][a-z0-9-]*[a-z0-9]$|^[a-z]$")
+_CODENAME_RE = re.compile(r"^[a-z][a-z0-9_-]*[a-z0-9]$|^[a-z]$")
 
 
 class CRSReference(BaseModel):
@@ -137,6 +137,6 @@ class ProjectConfig(BaseModel):
         if not _CODENAME_RE.fullmatch(value):
             raise ValueError(
                 "codename must be lowercase, start with a letter, and "
-                "contain only [a-z0-9-]"
+                "contain only [a-z0-9_-]"
             )
         return value

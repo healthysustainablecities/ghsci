@@ -31,85 +31,63 @@ from ghsci.loaders import LoaderRunner, loader_registry
 from ghsci.loaders.builtins.osm import OsmLoader
 from ghsci.loaders.builtins.region import RegionLoader
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
+from tests._support.duckdb_backend import duckdb_backend
 from tests.fixtures.osm_fixtures import write_tiny_pbf as _write_tiny_pbf
 
 
-@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
+@pytest.fixture
 def project_apply(
-    request: pytest.FixtureRequest, tmp_path: Path
+    tmp_path: Path,
 ) -> Iterator[tuple[Any, ProjectId, ConfigSnapshotId, dict[str, Any], Path]]:
     """Spin up a project backend with an osm-source row pre-seeded.
     Returns the runner-ready (backend, project_id, snapshot_id,
     seeded sources, pbf_path) tuple."""
     project_id = ProjectId(uuid4())
     snapshot_id = ConfigSnapshotId(uuid4())
-    if request.param == "memory":
-        from ghsci.storage.memory import MemoryBackend
-
-        backend = MemoryBackend().open_project_backend(project_id)
-        ddb = None
-    else:
-        from ghsci.settings import DeploymentConfig
-        from ghsci.storage.duckdb import DuckdbBackend
-
-        deployment = DeploymentConfig.model_validate(
-            {
-                "storage": {
-                    "data_dir": str(tmp_path),
-                    "global_db_path": str(tmp_path / "global.duckdb"),
-                    "project_db_dir": str(tmp_path / "projects"),
-                }
-            }
-        )
-        ddb = DuckdbBackend(deployment)
+    with duckdb_backend(tmp_path) as ddb:
         backend = ddb.open_project_backend(project_id)
+        region_ftype = backend.feature_type.upsert_feature_type(
+            type_slug="region", name="Region", geometry_family="polygon"
+        )
+        region_src = backend.source_catalog.register_or_get_source(
+            slot_name="region",
+            provider="custom",
+            storage_type="vector",
+            integration_role="region",
+            loader="region",
+            upstream_version="v1",
+            preset_id=None,
+            citation={
+                "title": "x",
+                "attribution": "x",
+                "license": "CC0-1.0",
+                "citations": ["x"],
+            },
+        )
+        osm_src = backend.source_catalog.register_or_get_source(
+            slot_name="osm",
+            provider="OpenStreetMap",
+            storage_type="vector",
+            integration_role="osm",
+            loader="osm",
+            upstream_version="v1",
+            preset_id=None,
+            citation={
+                "title": "OpenStreetMap",
+                "attribution": "© OpenStreetMap contributors",
+                "license": "ODbL-1.0",
+                "citations": ["https://www.openstreetmap.org"],
+            },
+        )
+        pbf_path = tmp_path / "tiny.osm.pbf"
+        _write_tiny_pbf(pbf_path)
 
-    region_ftype = backend.feature_type.upsert_feature_type(
-        type_slug="region", name="Region", geometry_family="polygon"
-    )
-    region_src = backend.source_catalog.register_or_get_source(
-        slot_name="region",
-        provider="custom",
-        storage_type="vector",
-        integration_role="region",
-        loader="region",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "x",
-            "attribution": "x",
-            "license": "CC0-1.0",
-            "citations": ["x"],
-        },
-    )
-    osm_src = backend.source_catalog.register_or_get_source(
-        slot_name="osm",
-        provider="OpenStreetMap",
-        storage_type="vector",
-        integration_role="osm",
-        loader="osm",
-        upstream_version="v1",
-        preset_id=None,
-        citation={
-            "title": "OpenStreetMap",
-            "attribution": "© OpenStreetMap contributors",
-            "license": "ODbL-1.0",
-            "citations": ["https://www.openstreetmap.org"],
-        },
-    )
-    pbf_path = tmp_path / "tiny.osm.pbf"
-    _write_tiny_pbf(pbf_path)
-
-    seeded = {
-        "region_src": region_src.id,
-        "region_ftype": region_ftype.id,
-        "osm_src": osm_src.id,
-    }
-    try:
+        seeded = {
+            "region_src": region_src.id,
+            "region_ftype": region_ftype.id,
+            "osm_src": osm_src.id,
+        }
         yield backend, project_id, snapshot_id, seeded, pbf_path
-    finally:
-        if ddb is not None:
-            ddb.close()
 
 
 @pytest.mark.contract

@@ -30,6 +30,7 @@ Workflow (linear, no cascade):
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -42,8 +43,14 @@ from shapely.geometry.base import BaseGeometry
 
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
+from ghsci.loaders.builtins._geometry import wkb_hex
+from ghsci.loaders.builtins._gtfs_calendar import (
+    active_service_ids,
+    fill_arrival_departure,
+    in_window_stop_times,
+)
 from ghsci.loaders.decorator import source_loader
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.taxonomies.gtfs_vocab import (
     NACTOFrequencyClass,
     RouteType,
@@ -59,6 +66,8 @@ from ghsci.loaders.types import (
 )
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
+
+_LOG = logging.getLogger("ghsci.loaders.gtfs")
 
 # ---------------------------------------------------------------------
 # Loader params + expectations.
@@ -86,6 +95,11 @@ class GtfsLoaderParams(BaseModel):
     """Mode B: per-feed ``GtfsFetchSpec`` dicts (provider + feed_id +
     download_url) selected from an aggregator. ``resolve_runtime_params``
     downloads each into ``fetch_cache_dir`` and appends to ``feed_paths``."""
+
+    transitland_api_key: str | None = None
+    """Transitland API key — injected by the resolver from
+    ``DeploymentConfig.gtfs.transitland_api_key`` (the single config source).
+    Required only to fetch Transitland feeds (Mobility Database needs none)."""
 
     fetch_cache_dir: str | None = None
     """Cross-project cache root for fetched feeds — injected by the
@@ -187,6 +201,7 @@ class _StopRecord(BaseModel):
     route_types: list[int]
     agency_ids: list[str]
     interpolated: bool
+    split_directions: bool | None = None
 
 
 def _stop_record_to_json(rec: _StopRecord) -> dict[str, Any]:
@@ -202,6 +217,7 @@ def _stop_record_to_json(rec: _StopRecord) -> dict[str, Any]:
         "route_types": rec.route_types,
         "agency_ids": rec.agency_ids,
         "interpolated": rec.interpolated,
+        "split_directions": rec.split_directions,
     }
 
 
@@ -217,6 +233,7 @@ def _stop_record_from_json(d: dict[str, Any]) -> _StopRecord:
         route_types=d["route_types"],
         agency_ids=d["agency_ids"],
         interpolated=d["interpolated"],
+        split_directions=d.get("split_directions"),
     )
 
 
@@ -261,8 +278,6 @@ class GtfsLoader:
         fetch_feeds = params.get("fetch_feeds") or []
         if not fetch_feeds:
             return params
-        import os
-
         from ghsci.loaders.builtins._gtfs_fetch import GtfsFetchSpec, fetch_feed
 
         cache_dir = params.get("fetch_cache_dir")
@@ -271,7 +286,9 @@ class GtfsLoader:
                 "GtfsLoader fetch requires 'fetch_cache_dir' (injected by the "
                 "resolver from DeploymentConfig.cache.dir_for('gtfs')); none provided."
             )
-        api_key = os.environ.get("GHSCI_GTFS__TRANSITLAND_API_KEY")
+        # Injected by the resolver from DeploymentConfig.gtfs.transitland_api_key
+        # (the single config source — no os.environ reach-in here).
+        api_key = params.get("transitland_api_key")
         downloaded: list[str] = []
         for entry in fetch_feeds:
             spec = GtfsFetchSpec.model_validate(entry)
@@ -380,7 +397,7 @@ class GtfsLoader:
                     type_slug="pt_stop",
                     source_id=ctx.source_id,
                     ingestion_run_id=ctx.ingestion_run_id,
-                    geometry_wkb_hex=shapely.wkb.dumps(rec.geometry).hex().upper(),
+                    geometry_wkb_hex=wkb_hex(rec.geometry),
                     name=None,
                     source_record_ref=source_record_ref,
                     attributes_json={
@@ -402,7 +419,11 @@ class GtfsLoader:
                             rec.headway_min is not None
                             and rec.headway_min <= threshold_min
                         ),
-                        "split_directions": not params.legacy_no_direction_split,
+                        "split_directions": (
+                            rec.split_directions
+                            if rec.split_directions is not None
+                            else not params.legacy_no_direction_split
+                        ),
                     },
                     valid_from=ctx.started_at,
                 )
@@ -467,12 +488,23 @@ class GtfsLoader:
 
         # Headway computation.
         time_start, time_end = time_window_to_hhmm(params.time_window)
+        split_directions = (
+            not params.legacy_no_direction_split
+            and _feed_has_usable_direction_ids(feed, params.representative_date)
+        )
+        if not params.legacy_no_direction_split and not split_directions:
+            _LOG.warning(
+                "GTFS feed %s has no usable direction_id values for %s; "
+                "computing stop headways without direction split.",
+                feed_path,
+                params.representative_date,
+            )
         try:
             stats = feed.compute_stop_stats(
                 dates=[params.representative_date],
                 headway_start_time=time_start,
                 headway_end_time=time_end,
-                split_directions=not params.legacy_no_direction_split,
+                split_directions=split_directions,
             )
         except Exception as exc:
             raise ValueError(
@@ -485,7 +517,7 @@ class GtfsLoader:
         # Per-direction split → aggregate mean_headway to one row per
         # stop by taking MIN across directions (Conveyal R5 /
         # OpenTripPlanner convention).
-        if not params.legacy_no_direction_split and "direction_id" in stats.columns:
+        if split_directions and "direction_id" in stats.columns:
             stats = stats.groupby("stop_id", as_index=False).agg(
                 mean_headway=("mean_headway", "min"),
             )
@@ -560,7 +592,35 @@ class GtfsLoader:
                 route_types=sorted(meta["route_types"]),
                 agency_ids=sorted(meta["agency_ids"]),
                 interpolated=interpolated,
+                split_directions=split_directions,
             )
+
+
+def _feed_has_usable_direction_ids(feed: Any, representative_date: str) -> bool:
+    """Whether ``compute_stop_stats(split_directions=True)`` is safe.
+
+    Real-world GTFS feeds often omit ``direction_id`` or leave it blank for every
+    active trip. gtfs-kit raises in that case, but the feed is still useful for
+    stop/headway inventory without direction splitting.
+    """
+    trips = getattr(feed, "trips", None)
+    if trips is None or trips.empty or "direction_id" not in trips.columns:
+        return False
+
+    relevant = trips
+    if "service_id" in trips.columns:
+        try:
+            active_services = feed.get_active_services(representative_date)
+        except Exception:
+            active_services = _active_services_fallback(feed, representative_date)
+        if active_services is None or len(active_services) == 0:
+            return False
+        relevant = trips[trips["service_id"].isin(active_services)]
+        if relevant.empty:
+            return False
+
+    values = relevant["direction_id"].dropna().astype(str).str.strip()
+    return bool(values.ne("").any())
 
 
 def _fill_arrival_departure_fallback(feed: Any) -> Any:
@@ -583,38 +643,14 @@ def _fill_arrival_departure_fallback(feed: Any) -> Any:
     st = getattr(feed, "stop_times", None)
     if st is None or st.empty:
         return feed
-    has_arrival = "arrival_time" in st.columns
-    has_departure = "departure_time" in st.columns
-    # Codex M9 round-5 #1 (MEDIUM): real-world feeds sometimes drop
-    # one of the optional time columns entirely (schema drift on
-    # older or hand-curated feeds). Guard column-existence before
-    # indexing — without this, ``st["arrival_time"]`` raises
-    # KeyError and turns a degraded feed into a hard import
-    # failure instead of degrading gracefully.
-    if not has_arrival and not has_departure:
-        # Truly malformed feed (no time columns at all). Let
-        # downstream gtfs-kit raise its own error rather than
-        # synthesizing values.
+    filled = fill_arrival_departure(st)
+    if filled is st:
+        # The shared primitive returns the input unchanged only when both time
+        # columns are absent (truly malformed — let downstream gtfs-kit raise);
+        # leave the feed as-is in that case.
         return feed
-    new_st = st.copy()
-    if has_arrival and has_departure:
-        if (
-            not new_st["arrival_time"].isna().any()
-            and not new_st["departure_time"].isna().any()
-        ):
-            return feed  # nothing to fill
-        new_st["departure_time"] = new_st["departure_time"].fillna(
-            new_st["arrival_time"]
-        )
-        new_st["arrival_time"] = new_st["arrival_time"].fillna(new_st["departure_time"])
-    elif has_arrival:
-        # departure_time column missing → mirror arrival_time into it.
-        new_st["departure_time"] = new_st["arrival_time"]
-    else:
-        # arrival_time column missing → mirror departure_time into it.
-        new_st["arrival_time"] = new_st["departure_time"]
     new_feed = feed.copy()
-    new_feed.stop_times = new_st
+    new_feed.stop_times = filled
     return new_feed
 
 
@@ -640,39 +676,28 @@ def _compute_in_window_trip_counts(
     comparing in seconds (not lexicographically) stays correct for both
     >24h times and feeds that omit zero-padding ("9:30:00").
     """
-    import pandas as pd
-
     try:
         active_services = feed.get_active_services(representative_date)
     except Exception:
-        # Fallback: union calendar + calendar_dates manually.
+        # Fallback: union calendar + calendar_dates manually (shared primitive).
         active_services = _active_services_fallback(feed, representative_date)
     if active_services is None or len(active_services) == 0:
         return {}
-    trips_today = feed.trips[feed.trips["service_id"].isin(active_services)]
+    active = {str(s) for s in active_services}
+    trips_today = feed.trips[feed.trips["service_id"].astype(str).isin(active)]
     if trips_today.empty:
         return {}
-    st = feed.stop_times[feed.stop_times["trip_id"].isin(trips_today["trip_id"])]
-    if st.empty:
-        return {}
-    # GTFS spec: ``departure_time`` and ``arrival_time`` are equivalent
-    # fallbacks for each other when one is missing. The window
-    # filter must respect that or it silently drops stops where the
-    # feed populated ``arrival_time`` but left ``departure_time``
-    # blank (legitimate per spec; common in older feeds). Codex
-    # M9 round-3 #1 (MEDIUM): the prior version filtered only on
-    # ``departure_time`` and would have under-reported transit
-    # inventory on such feeds. ``compute_stop_stats`` already does
-    # the right thing internally; this helper must match.
-    effective_time = st["departure_time"].fillna(st["arrival_time"])
-    # Compare as seconds-since-midnight rather than as strings: a feed with
-    # non-zero-padded times ("9:30:00") sorts lexicographically wrong against
-    # a padded window bound ("10:00:00"). ``pd.to_timedelta`` also handles
-    # GTFS >24h times ("25:00:00").
-    eff_secs = pd.to_timedelta(effective_time, errors="coerce").dt.total_seconds()
-    start_secs = pd.to_timedelta(time_start).total_seconds()
-    end_secs = pd.to_timedelta(time_end).total_seconds()
-    in_window = st[(eff_secs >= start_secs) & (eff_secs < end_secs)]
+    # The active-trips + effective-time window filter (with the spec's
+    # arrival/departure fallback, compared as seconds-since-midnight so GTFS >24h
+    # and non-zero-padded times work) is the shared ``in_window_stop_times``
+    # primitive the preflight also uses — so the served-stop count, which gates
+    # this helper, can't drift between the two.
+    in_window = in_window_stop_times(
+        feed.stop_times,
+        set(trips_today["trip_id"].astype(str)),
+        start_hhmmss=time_start,
+        end_hhmmss=time_end,
+    )
     if in_window.empty:
         return {}
     counts = in_window.groupby("stop_id").size()
@@ -681,33 +706,17 @@ def _compute_in_window_trip_counts(
 
 def _active_services_fallback(feed: Any, date: str) -> list[str]:
     """Compute active service_ids on ``date`` (YYYYMMDD) when
-    ``feed.get_active_services`` isn't available. Honors both
-    ``calendar.txt`` (weekday flags + start_date/end_date range)
-    and ``calendar_dates.txt`` (date-specific add/remove via
-    exception_type 1/2)."""
-    from datetime import datetime
-
-    services: set[str] = set()
-    target = datetime.strptime(date, "%Y%m%d")
-    weekday = target.strftime("%A").lower()
-    cal = getattr(feed, "calendar", None)
-    if cal is not None and not cal.empty and weekday in cal.columns:
-        active = cal[
-            (cal[weekday] == 1)
-            & (cal["start_date"].astype(str) <= date)
-            & (cal["end_date"].astype(str) >= date)
-        ]
-        services.update(active["service_id"].astype(str).tolist())
-    cal_dates = getattr(feed, "calendar_dates", None)
-    if cal_dates is not None and not cal_dates.empty:
-        on_date = cal_dates[cal_dates["date"].astype(str) == date]
-        for _, row in on_date.iterrows():
-            sid = str(row["service_id"])
-            if int(row["exception_type"]) == 1:
-                services.add(sid)
-            elif int(row["exception_type"]) == 2:
-                services.discard(sid)
-    return list(services)
+    ``feed.get_active_services`` isn't available. Delegates to the shared,
+    dtype-agnostic ``active_service_ids`` (the preflight uses the same primitive),
+    which honors ``calendar.txt`` (weekday flags + start/end range) and
+    ``calendar_dates.txt`` (exception_type 1 = add / 2 = remove)."""
+    return list(
+        active_service_ids(
+            getattr(feed, "calendar", None),
+            getattr(feed, "calendar_dates", None),
+            date,
+        )
+    )
 
 
 def _interpolate_stop_times(feed: Any) -> tuple[Any, bool]:

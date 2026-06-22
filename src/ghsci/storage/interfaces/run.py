@@ -22,7 +22,12 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId, ScenarioId
 
-RunKind = Literal["apply", "partial_apply", "indicator_only", "report_only"]
+# "analysis" is a legacy run kind, no longer produced (the combined ingest+
+# indicator run was retired for the reconcile-over-two-runs model). It is kept
+# in the Literal + the migration 0005 CHECK constraint only so existing rows
+# from before the change still read. No code path creates it; the analysis-state
+# read-model ignores it. See routes/analysis.py for the current model.
+RunKind = Literal["apply", "partial_apply", "indicator_only", "report_only", "analysis"]
 RunStatus = Literal[
     "pending",
     "running",
@@ -31,6 +36,13 @@ RunStatus = Literal[
     "failed",
     "cancelled",
 ]
+
+TERMINAL_RUN_STATUSES: frozenset[RunStatus] = frozenset(
+    {"succeeded", "partial_success", "failed", "cancelled"}
+)
+"""The run statuses that are terminal (no further transitions) — the single source
+for "is this run done": the API (``Prefer: wait`` honored-check, SSE close, cancel
+already-terminal short-circuit) and the frontend's ``RUN_TERMINAL`` mirror it."""
 
 
 class RunRow(BaseModel):
@@ -54,8 +66,13 @@ class RunRow(BaseModel):
     created_at: datetime
 
 
-class RunRepository(Protocol):
-    """Lifecycle for the global ``runs`` table."""
+class RunProgressWriter(Protocol):
+    """The run-lifecycle write/read surface the orchestrator drives — a narrow
+    subset of :class:`RunRepository`. Both the real repository and the worker's
+    in-process ``_RunNamespace`` stand-in (which mirrors run rows while emitting
+    IPC events) satisfy it structurally, so the orchestrator depends on this
+    minimal contract, not the full global repository (Interface Segregation).
+    ``RunRepository`` inherits it, so these signatures live in one place."""
 
     def open_run(
         self,
@@ -71,6 +88,25 @@ class RunRepository(Protocol):
     ) -> RunRow:
         """Create a ``pending`` run row and return it."""
         ...
+
+    def mark_run_running(self, run_id: RunId, *, started_at: datetime) -> RunRow: ...
+
+    def complete_run(
+        self,
+        run_id: RunId,
+        *,
+        status: RunStatus,
+        completed_at: datetime,
+        error: str | None = None,
+    ) -> RunRow: ...
+
+    def get(self, run_id: RunId) -> RunRow:
+        """Return one row; raise ``NotFoundError`` on miss."""
+        ...
+
+
+class RunRepository(RunProgressWriter, Protocol):
+    """Lifecycle for the global ``runs`` table."""
 
     def open_run_if_none_in_flight(
         self,
@@ -99,21 +135,6 @@ class RunRepository(Protocol):
         sequence relying on single-process-single-event-loop
         invariants that wouldn't hold under multi-worker uvicorn
         or v2 PostgreSQL."""
-        ...
-
-    def mark_run_running(self, run_id: RunId, *, started_at: datetime) -> RunRow: ...
-
-    def complete_run(
-        self,
-        run_id: RunId,
-        *,
-        status: RunStatus,
-        completed_at: datetime,
-        error: str | None = None,
-    ) -> RunRow: ...
-
-    def get(self, run_id: RunId) -> RunRow:
-        """Return one row; raise ``NotFoundError`` on miss."""
         ...
 
     def find_in_flight(

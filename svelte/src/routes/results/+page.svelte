@@ -9,27 +9,32 @@
 	// sample_point dots), with the scale computed client-side from those values.
 	// With nothing computed yet, the page prompts to compute indicators.
 	//
-	// Building data is owned by Explore (this page never triggers an apply).
 	import { goto } from '$app/navigation';
-	import { projectStore } from '$lib/stores/project.svelte';
-	import { layersManifestQuery, regionBboxQuery, layerGeojsonQuery } from '$lib/api/layers';
-	import { projectIndicatorsQuery, isRenderableResultItem } from '$lib/api/indicators';
+	import { analysisStateQuery, resultsViewable } from '$lib/api/analysis';
+	import { isViewableResultItem, projectIndicatorsQuery } from '$lib/api/indicators';
+	import type { IndicatorListItem } from '$lib/api/indicators';
+	import { catalogMetricsQuery } from '$lib/api/metrics';
+	import type { MetricFamily } from '$lib/api/metrics';
+	import { layerGeojsonQuery, layersManifestQuery } from '$lib/api/layers';
 	import { resultValuesQuery } from '$lib/api/results';
-	import { choroplethScaleFromValues } from '$lib/components/explore/paint';
-	import { paletteRamp } from '$lib/components/explore/palettes';
-	import { prefsStore } from '$lib/stores/preferences.svelte';
-	import { topbar } from '$lib/stores/topbar.svelte';
-	import { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { Switch } from '$lib/components/ui/switch';
-	import { Map as MapIcon, Calculator } from '@lucide/svelte';
-	import ResultsMap from '$lib/components/results/ResultsMap.svelte';
-	import DistributionChart from '$lib/components/results/DistributionChart.svelte';
+	import { HeldFrame } from '$lib/async/heldFrame.svelte';
+	import { aoiBounds } from '$lib/components/map/aoi';
+	import { choroplethScale } from '$lib/choropleth';
 	import GraduatedLegend from '$lib/components/explore/GraduatedLegend.svelte';
+	import { paletteRamp } from '$lib/components/explore/palettes';
+	import { groupByFamily } from '$lib/components/indicators/logical';
 	import BenchmarkCard from '$lib/components/results/BenchmarkCard.svelte';
-	import MetricCombobox from '$lib/components/results/MetricCombobox.svelte';
-	import ParityCompare from '$lib/components/results/ParityCompare.svelte';
+	import DistributionChart from '$lib/components/results/DistributionChart.svelte';
 	import ExportMenu from '$lib/components/results/ExportMenu.svelte';
+	import MetricCombobox from '$lib/components/results/MetricCombobox.svelte';
+	import ResultsMap from '$lib/components/results/ResultsMap.svelte';
+	import { LoadingState } from '$lib/components/ui/loading-state';
+	import { Skeleton } from '$lib/components/ui/skeleton';
+	import { Spinner } from '$lib/components/ui/spinner';
+	import { prefsStore } from '$lib/stores/preferences.svelte';
+	import { projectStore } from '$lib/stores/project.svelte';
+	import { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
+	import { topbar } from '$lib/stores/topbar.svelte';
 
 	$effect(() => {
 		if (!projectStore.resuming && !projectStore.id) goto('/');
@@ -42,39 +47,132 @@
 
 	const projectId = () => projectStore.id;
 	const manifest = layersManifestQuery(projectId);
-	const region = regionBboxQuery(projectId);
 	const listing = projectIndicatorsQuery(projectId);
+	const metricsQuery = catalogMetricsQuery();
+	const analysisState = analysisStateQuery(projectId);
+
+	const GRAIN_LABELS: Record<string, string> = {
+		grid_cell: 'Grid',
+		sample_point: 'Sample points',
+		region: 'City'
+	};
 
 	const m = $derived(manifest.data);
-	const dataState = $derived(m?.data_state ?? null);
 	const gridLayer = $derived(
-		m?.layers.find((l) => l.type_slug === 'grid_cell' && l.choropleth) ?? null
+		m?.layers.find((l) => l.type_slug === 'grid_cell' && l.choropleth_attribute) ?? null
 	);
 	const ready = $derived(!!m?.has_data && !!gridLayer);
-	const building = $derived(!!m?.pipeline_running);
-	// An indicator/report run holds the project DB: result values 409 until it
-	// finishes, so show a "computing" notice rather than a half-loaded view.
-	const computeRunning = $derived(!!m?.compute_running);
+	const analysis = $derived(analysisState.data);
+
+	// Results exist ONLY when a current indicator run produced renderable values.
+	// Stale/missing/in-progress → results are not there: leave for /indicators
+	// (which shows 0/N + Compute). Same predicate the nav gate uses, so a manual
+	// /results URL can't linger on absent or out-of-date results.
+	const viewable = $derived(resultsViewable(listing.data?.items ?? [], analysis));
+	$effect(() => {
+		if (projectStore.resuming || !projectStore.id) return;
+		// Decide only once the verdict + catalog have resolved (avoid a premature
+		// bounce on first paint before the queries land).
+		if (manifest.isPending || listing.isPending || analysisState.isPending) return;
+		if (!viewable) goto('/indicators');
+	});
 
 	// The map↔chart link + metric selection. Reset when the open project changes.
 	const selection = new ResultsSelection();
+	// The on-screen frame: the last fully-loaded (metric + geometry + values) snapshot,
+	// swapped atomically — one mechanism for every transition (see the sync effect below).
+	type ResultFrame = {
+		item: IndicatorListItem;
+		grain: 'grid_cell' | 'sample_point';
+		geojson: GeoJSON.FeatureCollection;
+		valueById: Record<string, number>;
+	};
+	const view = new HeldFrame<string, ResultFrame>();
 	let lastPid: string | null = null;
 	$effect(() => {
 		const id = projectStore.id;
 		if (id !== lastPid) {
 			lastPid = id;
 			selection.clear();
+			view.reset(); // a new project has different geometry + values — drop the old frame
 		}
 	});
 
-	// Renderable in the picker: computed, numeric, per-feature (map-able) indicators.
-	// Region-grain (city means) are scorecards, handled in a later slice.
-	const renderableItems = $derived((listing.data?.items ?? []).filter(isRenderableResultItem));
+	// Viewable: computed numeric indicators at any grain the explorer can show —
+	// grid_cell / sample_point (map choropleth/points) or region (a city KPI).
+	const viewableItems = $derived((listing.data?.items ?? []).filter(isViewableResultItem));
+	const itemBySlug = $derived(new Map(viewableItems.map((it) => [it.slug, it])));
+
+	// Collapse the catalog's per-grain slugs into ONE entry per metric — "access to
+	// open space" is one indicator viewed at sample_point / grid_cell / region —
+	// keeping only the grains that have a computed result. The family structure comes
+	// from the backend /catalog/metrics projection. A family is offered only if it
+	// has a MAP grain (grid_cell/sample_point); region then rides along as a KPI grain
+	// in the selector. (Region-ONLY metrics, e.g. covariates, stay out for now.)
+	type GrainOption = { grain: string; item: IndicatorListItem };
+	type RenderableFamily = {
+		key: string;
+		name: string;
+		category: string | null;
+		default_grain: string;
+		options: GrainOption[];
+	};
+	const renderableFamilies = $derived<RenderableFamily[]>(
+		(metricsQuery.data?.items ?? [])
+			.map((f: MetricFamily) => ({
+				key: f.key,
+				name: f.name,
+				category: f.category,
+				default_grain: f.default_grain,
+				options: f.grains
+					.map((g) => ({ grain: g.grain, item: itemBySlug.get(g.slug) }))
+					.filter((o): o is GrainOption => o.item !== undefined)
+			}))
+			.filter((f) => f.options.some((o) => o.grain === 'grid_cell' || o.grain === 'sample_point'))
+	);
+	const familyByKey = $derived(new Map(renderableFamilies.map((f) => [f.key, f])));
+
+	function defaultOption(f: RenderableFamily): GrainOption {
+		return f.options.find((o) => o.grain === f.default_grain) ?? f.options[0];
+	}
+
+	// One synthetic picker row per family: reuse MetricCombobox (it groups by
+	// category + shows name/unit) by passing the default grain's item with the
+	// family id as its slug and the family's clean name. onSelect carries the key.
+	const familyItems = $derived<IndicatorListItem[]>(
+		renderableFamilies.map((f) => ({ ...defaultOption(f).item, slug: f.key, name: f.name }))
+	);
+
+	// selection.selectedSlug is a REAL indicator slug; the active family is the one
+	// whose grains include it (drives the picker label + grain selector).
+	const currentFamily = $derived<RenderableFamily | null>(
+		renderableFamilies.find((f) => f.options.some((o) => o.item.slug === selection.selectedSlug)) ??
+			null
+	);
 	const selectedItem = $derived(
-		selection.selectedSlug
-			? (renderableItems.find((it) => it.slug === selection.selectedSlug) ?? null)
+		selection.selectedSlug ? (itemBySlug.get(selection.selectedSlug) ?? null) : null
+	);
+	// Auto-select the first metric in the picker's DISPLAY order (category rank, then
+	// name — the same groupByFamily ordering MetricCombobox shows), then resolve it to
+	// its default grain's item.
+	const firstFamilyKey = $derived(groupByFamily(familyItems)[0]?.rows[0]?.slug ?? null);
+	const firstMetricItem = $derived(
+		firstFamilyKey && familyByKey.has(firstFamilyKey)
+			? defaultOption(familyByKey.get(firstFamilyKey)!).item
 			: null
 	);
+
+	function selectFamily(key: string | null): void {
+		const fam = key ? familyByKey.get(key) : null;
+		if (fam) {
+			const opt = defaultOption(fam);
+			selection.selectMetric(opt.item.slug, opt.item.result_set_id ?? null);
+		}
+	}
+	function selectGrain(grain: string): void {
+		const opt = currentFamily?.options.find((o) => o.grain === grain);
+		if (opt) selection.selectMetric(opt.item.slug, opt.item.result_set_id ?? null);
+	}
 	// No raw-count default: auto-select the first computed indicator when nothing
 	// valid is selected (also re-selects if the chosen slug vanishes from the list).
 	// AND: when a recompute mints a new result_set id for the SAME selected slug,
@@ -90,7 +188,7 @@
 			}
 			return;
 		}
-		const first = renderableItems[0];
+		const first = firstMetricItem;
 		if (first && first.slug !== selection.selectedSlug) {
 			selection.selectMetric(first.slug, first.result_set_id ?? null);
 		}
@@ -99,16 +197,8 @@
 	const grain = $derived<'grid_cell' | 'sample_point'>(
 		selectedItem?.result_grain === 'sample_point' ? 'sample_point' : 'grid_cell'
 	);
-
-	// The selected (modern) metric's computed legacy-v0 twin, if any → parity compare.
-	const legacyTwin = $derived.by(() => {
-		const it = selectedItem;
-		if (!it || it.is_legacy || !it.variant_slug) return null;
-		const twin = (listing.data?.items ?? []).find((t) => t.slug === it.variant_slug);
-		return twin && twin.computed && twin.result_set_id ? twin : null;
-	});
-	const canCompare = $derived(!!legacyTwin);
-	const compareOn = $derived(selection.compareLegacy && canCompare);
+	// Region grain is a whole-city KPI, not a map layer — branch the render + panel.
+	const isRegion = $derived(selectedItem?.result_grain === 'region');
 
 	// Default the distribution chart per grain (violin reads dense per-point
 	// metrics better than bars); re-defaults on a grain change, the toggle overrides.
@@ -137,53 +227,106 @@
 	const geomGeojson = layerGeojsonQuery(
 		projectId,
 		() => grain,
+		() => ready && !isRegion
+	);
+
+	// The map frames the UNBUFFERED analysis region. Derive its bounds from the
+	// same `region` GeoJSON the AOI layer draws (shared TanStack key → one fetch),
+	// filtered to the real boundary (no buffer halo on Results).
+	const regionLayer = layerGeojsonQuery(
+		projectId,
+		() => 'region',
 		() => ready
 	);
+	const regionBounds = $derived(aoiBounds(regionLayer.data, false));
 	const valuesQuery = resultValuesQuery(projectId, () => selection.selectedResultSetId);
-	// The legacy twin's values (only fetched while comparing).
-	const legacyValuesQuery = resultValuesQuery(projectId, () =>
-		compareOn ? (legacyTwin?.result_set_id ?? null) : null
-	);
-	const legacyValues = $derived.by<number[]>(() => {
-		const vals = legacyValuesQuery.data?.values ?? {};
-		return Object.values(vals).filter(
-			(v): v is number => typeof v === 'number' && Number.isFinite(v)
-		);
-	});
-	const valuesReady = $derived(
-		!selectedItem ||
-			(!!selection.selectedResultSetId &&
-				valuesQuery.data?.result_set_id === selection.selectedResultSetId)
-	);
-	const geometryReady = $derived(!!geomGeojson.data && !geomGeojson.isPending);
-	const metricLoading = $derived(!!selectedItem && (!valuesReady || !geometryReady));
-
-	// feature_id → value for the selected indicator (the join key the map uses).
-	const valueById = $derived.by<Record<string, number>>(() => {
+	// Commit a new painted frame ONLY when the selected metric is fully ready: its values
+	// (for this result_set) AND its grain's geometry, both settled. Until then `view`
+	// keeps the previous frame on screen, so every switch (same- OR cross-grain) and
+	// recompute swaps atomically in one paint — never blanking. The reusable HeldFrame
+	// controller ($lib/async/heldFrame.svelte.ts) owns this; the map reads only the
+	// committed frame, never in-flight query data.
+	function finiteValues(vals: Record<string, number | null>): Record<string, number> {
 		const out: Record<string, number> = {};
-		if (!selectedItem || valuesQuery.data?.result_set_id !== selection.selectedResultSetId) {
-			return out;
-		}
-		const vals = valuesQuery.data?.values ?? {};
-		for (const [fid, v] of Object.entries(vals)) {
+		for (const [fid, v] of Object.entries(vals ?? {})) {
 			if (typeof v === 'number' && Number.isFinite(v)) out[fid] = v;
 		}
 		return out;
-	});
-	const values = $derived(Object.values(valueById));
+	}
 
-	// One scale shared by map + legend + chart: client quantile breaks over the
-	// selected indicator's values.
+	// Region (city KPI) path: the SAME values endpoint (keyed by result_set), shown
+	// as a single number instead of a map frame. One region feature → one value;
+	// multiple → their mean (a reasonable city summary). Its own loading flag, since
+	// the frame pipeline (and its `metricLoading`) doesn't run for region.
+	const regionReady = $derived(
+		isRegion &&
+			!!selectedItem &&
+			valuesQuery.data?.result_set_id === selection.selectedResultSetId &&
+			!valuesQuery.isFetching
+	);
+	const regionValueList = $derived(
+		regionReady ? Object.values(finiteValues(valuesQuery.data!.values)) : []
+	);
+	const regionValue = $derived(
+		regionValueList.length
+			? regionValueList.reduce((a, b) => a + b, 0) / regionValueList.length
+			: null
+	);
+	const regionLoadingState = $derived(isRegion && !regionReady);
+	function formatKpi(v: number | null): string {
+		return v === null ? '—' : v.toLocaleString(undefined, { maximumFractionDigits: 2 });
+	}
+
+	$effect(() => {
+		const rsid = selection.selectedResultSetId;
+		const ready =
+			!isRegion &&
+			!!selectedItem &&
+			valuesQuery.data?.result_set_id === rsid &&
+			!!geomGeojson.data &&
+			!geomGeojson.isFetching;
+		view.sync(rsid, ready, () => ({
+			item: selectedItem!,
+			grain,
+			geojson: geomGeojson.data!,
+			valueById: finiteValues(valuesQuery.data!.values)
+		}));
+	});
+
+	// Map + legend + scale read the COMMITTED frame, so they're always a coherent unit
+	// and swap together; the panel title + picker show the pending selection.
+	const frame = $derived(view.current);
+	const metricLoading = $derived(view.isLoading);
+	const switching = $derived(view.isStale);
+	const values = $derived(frame ? Object.values(frame.valueById) : []);
+	const paintedGrain = $derived<'grid_cell' | 'sample_point'>(frame?.grain ?? grain);
+	const paintedLabel = $derived(
+		(frame
+			? (renderableFamilies.find((f) => f.options.some((o) => o.item.slug === frame.item.slug))
+					?.name ?? frame.item.name)
+			: '') || ''
+	);
+	const paintedUnit = $derived(frame?.item.unit ?? '');
+
+	// One scale shared by map + legend + chart: the shared client classifier over the
+	// PAINTED frame's values, honouring the same method + class count + palette prefs as
+	// the Explore map.
 	const scale = $derived(
-		choroplethScaleFromValues(values, undefined, paletteRamp(prefsStore.prefs.palette))
+		choroplethScale(
+			values,
+			prefsStore.prefs.classification,
+			paletteRamp(prefsStore.prefs.palette, prefsStore.prefs.classification.classes)
+		)
 	);
 
-	const metricLabel = $derived(selectedItem?.name ?? '');
+	const metricLabel = $derived(currentFamily?.name ?? selectedItem?.name ?? '');
 	const metricUnit = $derived(selectedItem?.unit ?? '');
 	const metricCaption = $derived(
-		selectedItem
-			? `per ${grain.replace('_', ' ')}${selectedItem.unit ? ` · ${selectedItem.unit}` : ''}`
-			: ''
+		!selectedItem
+			? ''
+			: isRegion
+				? `whole city${selectedItem.unit ? ` · ${selectedItem.unit}` : ''}`
+				: `per ${grain.replace('_', ' ')}${selectedItem.unit ? ` · ${selectedItem.unit}` : ''}`
 	);
 </script>
 
@@ -192,148 +335,114 @@
 <div class="relative h-full">
 	{#if !projectStore.id}
 		<!-- redirecting to the selector -->
-	{:else if manifest.isPending}
-		<div class="text-muted-foreground flex h-full items-center justify-center text-sm">
-			Loading results…
-		</div>
+	{:else if manifest.isPending || listing.isPending || analysisState.isPending}
+		<LoadingState message="Loading results…" />
 	{:else if manifest.isError}
 		<div class="text-destructive flex h-full items-center justify-center text-sm">
 			Could not load results. Is the backend running?
 		</div>
-	{:else if building}
-		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-			<span
-				class="text-muted-foreground h-6 w-6 animate-spin rounded-full border-2 border-current border-t-transparent"
-			></span>
-			<p class="text-foreground text-sm font-medium">Building the project data…</p>
-			<p class="text-muted-foreground text-xs">This view updates automatically when it finishes.</p>
-		</div>
-	{:else if !ready}
-		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-			<p class="text-muted-foreground max-w-md text-sm">
-				{#if dataState === 'failed'}
-					The last data build failed. Open Explore to see why and rebuild.
-				{:else}
-					No data has been built for this project yet. Open Explore to build the map layers, then
-					come back to explore the results.
-				{/if}
-			</p>
-			<Button href="/explore" variant="default" class="gap-2">
-				<MapIcon class="size-4" /> Open Explore
-			</Button>
-		</div>
-	{:else if listing.isPending}
-		<div class="text-muted-foreground flex h-full items-center justify-center text-sm">
-			Loading indicators…
-		</div>
-	{:else if renderableItems.length === 0}
-		<div class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-			{#if computeRunning}
-				<!-- A compute is in flight (the top-bar badge shows live progress); the
-					 first results will land here automatically — no duplicate spinner. -->
-				<p class="text-muted-foreground max-w-md text-sm">
-					Your indicators are computing — results will appear here automatically when they finish.
-				</p>
-			{:else}
-				<p class="text-muted-foreground max-w-md text-sm">
-					No indicators have been computed yet. Run
-					<span class="text-foreground font-medium">Compute indicators</span> to explore density, accessibility
-					and walkability here.
-				</p>
-				<Button href="/indicators" variant="default" class="gap-2">
-					<Calculator class="size-4" /> Compute indicators
-				</Button>
+	{:else if viewable}
+		{@render resultsView()}
+	{:else}
+		<!-- Not current → results are treated as absent; the effect above redirects
+			 to /indicators (which shows 0/N + the Compute action). -->
+	{/if}
+</div>
+
+{#snippet resultsView()}
+	<!-- Hybrid layout: linked map on the left, results panel on the right. -->
+	<div class="flex h-full">
+		<div class="relative min-w-0 flex-1">
+			<ResultsMap
+				projectId={projectStore.id}
+				geojson={isRegion ? undefined : frame?.geojson}
+				valueById={isRegion ? {} : (frame?.valueById ?? {})}
+				{scale}
+				grain={paintedGrain}
+				filterToValues={!isRegion && !!frame}
+				metricLabel={isRegion ? metricLabel : paintedLabel}
+				metricUnit={paintedUnit}
+				pending={isRegion ? false : switching}
+				{regionBounds}
+				regionLoading={regionLayer.isPending}
+				{selection}
+			/>
+			<!-- Floating legend over the map (Felt/Kepler style); non-interactive so it
+						 never steals map drags. Shown only when a frame is painted; describes that
+						 committed frame (paintedLabel) and dims in sync with the map while a newer
+						 metric is loading. -->
+			{#if frame && !isRegion}
+				<div
+					class="bg-background/85 pointer-events-none absolute bottom-4 left-4 z-10 w-56 rounded-lg border p-2.5 shadow-md backdrop-blur transition-opacity"
+					class:opacity-50={switching}
+				>
+					<GraduatedLegend {scale} label={paintedLabel} />
+				</div>
 			{/if}
 		</div>
-	{:else}
-		<!-- Hybrid layout: linked map on the left, results panel on the right. -->
-		<div class="flex h-full">
-			<div class="relative min-w-0 flex-1">
-				<ResultsMap
-					projectId={projectStore.id}
-					geojson={geomGeojson.data}
-					{valueById}
-					{scale}
-					{grain}
-					filterToValues={!!selectedItem && !metricLoading}
-					{metricLabel}
-					{metricUnit}
-					bbox={region.data ?? null}
-					{selection}
-				/>
-				{#if metricLoading}
-					<div
-						class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-background/10 backdrop-blur-[1px]"
-					>
-						<div
-							role="status"
-							aria-live="polite"
-							class="bg-background/90 text-foreground w-64 rounded-lg border p-3 shadow-lg backdrop-blur"
+
+		<aside class="bg-background w-[360px] shrink-0 space-y-4 overflow-y-auto border-l p-4">
+			<!-- Compact ⌘K metric selector — one entry per metric (families collapse the
+				 per-grain slugs); the grain selector below switches grain within it. -->
+			<MetricCombobox
+				items={familyItems}
+				selectedSlug={currentFamily?.key ?? null}
+				onSelect={(key) => selectFamily(key)}
+			/>
+
+			{#if currentFamily && currentFamily.options.length > 1}
+				<div class="flex gap-0.5 rounded-md border p-0.5" role="group" aria-label="Spatial grain">
+					{#each currentFamily.options as opt (opt.grain)}
+						<button
+							type="button"
+							aria-pressed={selectedItem?.result_grain === opt.grain}
+							class={`flex-1 rounded px-2 py-1 text-xs ${
+								selectedItem?.result_grain === opt.grain
+									? 'bg-accent text-accent-foreground'
+									: 'text-muted-foreground hover:text-foreground'
+							}`}
+							onclick={() => selectGrain(opt.grain)}
 						>
-							<div class="flex items-center gap-2">
-								<span
-									class="text-primary h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
-								></span>
-								<div>
-									<p class="text-xs font-medium">Loading indicator</p>
-									<p class="text-muted-foreground text-[10px]">
-										Joining values to the result layer…
-									</p>
-								</div>
-							</div>
-							<div class="bg-muted mt-3 h-1 overflow-hidden rounded-full">
-								<div class="bg-primary/70 h-full w-1/2 animate-pulse rounded-full"></div>
-							</div>
-						</div>
-					</div>
-				{/if}
-				<!-- Floating legend over the map (Felt/Kepler style); non-interactive
-						 so it never steals map drags. Frees the panel's vertical space. -->
-				<div
-					class="bg-background/85 pointer-events-none absolute bottom-4 left-4 z-10 w-56 rounded-lg border p-2.5 shadow-md backdrop-blur"
-				>
-					<GraduatedLegend {scale} label={metricLabel} />
+							{GRAIN_LABELS[opt.grain] ?? opt.grain}
+						</button>
+					{/each}
+				</div>
+			{/if}
+
+			<div class="flex items-start justify-between gap-2">
+				<div>
+					<h2 class="text-sm font-semibold">{metricLabel}</h2>
+					<p class="text-muted-foreground text-xs">{metricCaption}</p>
 				</div>
 			</div>
 
-			<aside class="bg-background w-[360px] shrink-0 space-y-4 overflow-y-auto border-l p-4">
-				{#if computeRunning}
-					<!-- A recompute is in flight: the values below are the LAST results until
-						 it finishes (the top-bar badge shows live progress). Flag it so the
-						 numbers aren't read as already-current. -->
+			{#if isRegion}
+				<!-- Region grain: a single whole-city value as a KPI (no choropleth/chart). -->
+				{#if regionLoadingState}
 					<div
 						role="status"
-						class="border-primary/30 bg-primary/5 text-muted-foreground flex items-center gap-2 rounded-md border px-3 py-2 text-xs"
+						aria-live="polite"
+						class="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
 					>
-						<span
-							class="text-primary h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
-						></span>
-						Recomputing indicators — values update automatically when it finishes.
+						<div class="flex items-center gap-2">
+							<Spinner class="text-primary size-4" aria-hidden="true" />
+							<p class="text-sm font-medium">Loading the city value…</p>
+						</div>
+						<Skeleton class="mt-4 h-9 w-24" />
+					</div>
+				{:else}
+					<div
+						data-testid="region-kpi"
+						class="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
+					>
+						<p class="text-3xl font-semibold tabular-nums">{formatKpi(regionValue)}</p>
+						<p class="text-muted-foreground mt-1 text-xs">{metricCaption}</p>
 					</div>
 				{/if}
-				<!-- Compact ⌘K metric selector (replaces the always-expanded list). -->
-				<MetricCombobox
-					items={renderableItems}
-					selectedSlug={selection.selectedSlug}
-					onSelect={(slug, rsid) => selection.selectMetric(slug, rsid)}
-				/>
-
-				<div class="flex items-start justify-between gap-2">
-					<div>
-						<h2 class="text-sm font-semibold">{metricLabel}</h2>
-						<p class="text-muted-foreground text-xs">{metricCaption}</p>
-					</div>
-					{#if canCompare}
-						<label class="flex shrink-0 items-center gap-1.5 text-[11px]">
-							<span class="text-muted-foreground">Legacy</span>
-							<Switch
-								checked={selection.compareLegacy}
-								onCheckedChange={(v) => selection.setCompareLegacy(v)}
-							/>
-						</label>
-					{/if}
-				</div>
-
+				{#if selection.selectedResultSetId && !regionLoadingState}
+					<ExportMenu projectId={projectStore.id} resultSetId={selection.selectedResultSetId} />
+				{/if}
+			{:else}
 				{#if metricLoading}
 					<div
 						role="status"
@@ -341,23 +450,21 @@
 						class="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
 					>
 						<div class="flex items-center gap-2">
-							<span
-								class="text-primary h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
-							></span>
+							<Spinner class="text-primary size-4" aria-hidden="true" />
 							<div>
-								<p class="text-sm font-medium">Loading indicator values</p>
+								<p class="text-sm font-medium">Loading</p>
 								<p class="text-muted-foreground text-xs">
 									Preparing the map, summary and distribution.
 								</p>
 							</div>
 						</div>
 						<div class="mt-4 space-y-2">
-							<div class="bg-muted h-7 w-28 animate-pulse rounded"></div>
+							<Skeleton class="h-7 w-28" />
 							<div class="grid grid-cols-4 gap-2">
-								<div class="bg-muted h-10 animate-pulse rounded"></div>
-								<div class="bg-muted h-10 animate-pulse rounded"></div>
-								<div class="bg-muted h-10 animate-pulse rounded"></div>
-								<div class="bg-muted h-10 animate-pulse rounded"></div>
+								<Skeleton class="h-10" />
+								<Skeleton class="h-10" />
+								<Skeleton class="h-10" />
+								<Skeleton class="h-10" />
 							</div>
 						</div>
 					</div>
@@ -369,17 +476,15 @@
 						</div>
 						<div class="rounded-lg border p-3">
 							<div class="flex h-32 items-end gap-1">
-								<div class="bg-muted h-16 flex-1 animate-pulse rounded-sm"></div>
-								<div class="bg-muted h-24 flex-1 animate-pulse rounded-sm"></div>
-								<div class="bg-muted h-20 flex-1 animate-pulse rounded-sm"></div>
-								<div class="bg-muted h-12 flex-1 animate-pulse rounded-sm"></div>
-								<div class="bg-muted h-8 flex-1 animate-pulse rounded-sm"></div>
-								<div class="bg-muted h-5 flex-1 animate-pulse rounded-sm"></div>
+								<Skeleton class="h-16 flex-1 rounded-sm" />
+								<Skeleton class="h-24 flex-1 rounded-sm" />
+								<Skeleton class="h-20 flex-1 rounded-sm" />
+								<Skeleton class="h-12 flex-1 rounded-sm" />
+								<Skeleton class="h-8 flex-1 rounded-sm" />
+								<Skeleton class="h-5 flex-1 rounded-sm" />
 							</div>
 						</div>
 					</section>
-				{:else if compareOn}
-					<ParityCompare modernValues={values} {legacyValues} unit={metricUnit} />
 				{:else}
 					<BenchmarkCard label={metricLabel} caption={metricCaption} unit={metricUnit} {values} />
 				{/if}
@@ -395,24 +500,22 @@
 								Distribution
 							</h3>
 							<div class="flex items-center gap-1">
-								{#if !compareOn}
-									<div class="flex gap-0.5 rounded-md border p-0.5">
-										{#each CHART_KINDS as opt (opt.k)}
-											<button
-												type="button"
-												aria-pressed={chartKind === opt.k}
-												class={`rounded px-1.5 py-0.5 text-[10px] ${
-													chartKind === opt.k
-														? 'bg-accent text-accent-foreground'
-														: 'text-muted-foreground hover:text-foreground'
-												}`}
-												onclick={() => selection.setChartKind(opt.k)}
-											>
-												{opt.label}
-											</button>
-										{/each}
-									</div>
-								{/if}
+								<div class="flex gap-0.5 rounded-md border p-0.5">
+									{#each CHART_KINDS as opt (opt.k)}
+										<button
+											type="button"
+											aria-pressed={chartKind === opt.k}
+											class={`rounded px-1.5 py-0.5 text-[10px] ${
+												chartKind === opt.k
+													? 'bg-accent text-accent-foreground'
+													: 'text-muted-foreground hover:text-foreground'
+											}`}
+											onclick={() => selection.setChartKind(opt.k)}
+										>
+											{opt.label}
+										</button>
+									{/each}
+								</div>
 								<div class="flex gap-0.5 rounded-md border p-0.5">
 									{#each AXIS_SCALES as opt (opt.k)}
 										<button
@@ -446,19 +549,13 @@
 							{values}
 							{scale}
 							{selection}
-							kind={compareOn ? 'hist' : chartKind}
-							compareValues={compareOn ? legacyValues : []}
+							kind={chartKind}
 							bins={binCount}
 							{axisScale}
 						/>
-						{#if compareOn}
-							<p class="text-muted-foreground text-[10px]">
-								<span class="text-[#dc2626]">▬</span> legacy v0 distribution
-							</p>
-						{/if}
 					</section>
 				{/if}
-			</aside>
-		</div>
-	{/if}
-</div>
+			{/if}
+		</aside>
+	</div>
+{/snippet}

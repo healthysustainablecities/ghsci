@@ -1,0 +1,3466 @@
+{
+  "defs": {
+    "intersection_count": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "urban_form",
+      "computation_kind": "direct",
+      "description": "Count of street intersections (consolidated at the legacy 12 m tolerance by default) within the unbuffered analysis region.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional intersection count",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Tolerance for the region intersection covariates.\n\n``intersection_count_tolerance_m`` matches the density producer's default\n(legacy ``network.intersection_tolerance`` = 12 m \u2192 ``ox.consolidate_\nintersections`` clusters), so the covariate count matches the published\nreference. ``None`` (opt-in) counts every degree\u22653 node.",
+        "properties": {
+          "intersection_count_tolerance_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 12.0,
+            "title": "Intersection Count Tolerance M"
+          }
+        },
+        "title": "IntersectionCountParams",
+        "type": "object"
+      },
+      "result_grain": "region",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "intersections_per_sqkm": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "urban_form",
+      "computation_kind": "direct",
+      "description": "Street-intersection density per km\u00b2 within the unbuffered analysis region: intersection count / region geodesic area.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional intersection density",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Tolerance for the region intersection covariates.\n\n``intersection_count_tolerance_m`` matches the density producer's default\n(legacy ``network.intersection_tolerance`` = 12 m \u2192 ``ox.consolidate_\nintersections`` clusters), so the covariate count matches the published\nreference. ``None`` (opt-in) counts every degree\u22653 node.",
+        "properties": {
+          "intersection_count_tolerance_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 12.0,
+            "title": "Intersection Count Tolerance M"
+          }
+        },
+        "title": "IntersectionCountParams",
+        "type": "object"
+      },
+      "result_grain": "region",
+      "status": "active",
+      "unit": "intersections_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "local_daily_living": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Mean of upstream 'sp_daily_living_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid-cell mean daily living score",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "index",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "local_nh_intersection_density": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "density",
+      "computation_kind": "composite",
+      "description": "Grid-cell mean of upstream 'sp_local_nh_avg_intersection_density' sample-point results, grouped via direct parent containment (sample_point.parent_type_slug='grid_cell').",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid-cell mean local-neighbourhood intersection density",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "intersections_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "local_nh_population_density": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "density",
+      "computation_kind": "composite",
+      "description": "Grid-cell mean of upstream 'sp_local_nh_avg_pop_density' sample-point results, grouped via direct parent containment (sample_point.parent_type_slug='grid_cell').",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid-cell mean local-neighbourhood population density",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "people_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "local_walkability": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Mean of upstream 'sp_walkability_index' sample-point results, grouped to grid_cell via direct parent containment.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid-cell mean walkability index",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "index",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pct_access_500m_convenience_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Mean of upstream 'sp_access_convenience_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-share with sample-point access to convenience store",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Output scaling for the grid + city accessibility aggregations\n(``pct_access_*`` / ``pop_pct_access_*``).\n\n``output`` selects the units: ``\"percent\"`` (the **published GHSCI / legacy\nv0 convention**, the default \u2014 the grouped mean \u00d7 100, in [0, 100]) or\n``\"fraction\"`` (the grouped mean in [0, 1] \u2014 opt-in). Density and\nwalkability aggregations do NOT carry this param (they are unbounded\nindices, never scaled).",
+        "properties": {
+          "output": {
+            "default": "percent",
+            "enum": [
+              "percent",
+              "fraction"
+            ],
+            "title": "Output",
+            "type": "string"
+          }
+        },
+        "title": "AggregationOutputParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pct_access_500m_fresh_food_market_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Mean of upstream 'sp_access_fresh_food_market_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-share with sample-point access to fresh food market",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Output scaling for the grid + city accessibility aggregations\n(``pct_access_*`` / ``pop_pct_access_*``).\n\n``output`` selects the units: ``\"percent\"`` (the **published GHSCI / legacy\nv0 convention**, the default \u2014 the grouped mean \u00d7 100, in [0, 100]) or\n``\"fraction\"`` (the grouped mean in [0, 1] \u2014 opt-in). Density and\nwalkability aggregations do NOT carry this param (they are unbounded\nindices, never scaled).",
+        "properties": {
+          "output": {
+            "default": "percent",
+            "enum": [
+              "percent",
+              "fraction"
+            ],
+            "title": "Output",
+            "type": "string"
+          }
+        },
+        "title": "AggregationOutputParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pct_access_500m_pt_any_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Mean of upstream 'sp_access_pt_any_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-share with sample-point access to public transport",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Output scaling for the grid + city accessibility aggregations\n(``pct_access_*`` / ``pop_pct_access_*``).\n\n``output`` selects the units: ``\"percent\"`` (the **published GHSCI / legacy\nv0 convention**, the default \u2014 the grouped mean \u00d7 100, in [0, 100]) or\n``\"fraction\"`` (the grouped mean in [0, 1] \u2014 opt-in). Density and\nwalkability aggregations do NOT carry this param (they are unbounded\nindices, never scaled).",
+        "properties": {
+          "output": {
+            "default": "percent",
+            "enum": [
+              "percent",
+              "fraction"
+            ],
+            "title": "Output",
+            "type": "string"
+          }
+        },
+        "title": "AggregationOutputParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pct_access_500m_pt_gtfs_any_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Mean of upstream 'sp_access_pt_gtfs_any_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-share with sample-point access to public transport (GTFS)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Output scaling for the grid + city accessibility aggregations\n(``pct_access_*`` / ``pop_pct_access_*``).\n\n``output`` selects the units: ``\"percent\"`` (the **published GHSCI / legacy\nv0 convention**, the default \u2014 the grouped mean \u00d7 100, in [0, 100]) or\n``\"fraction\"`` (the grouped mean in [0, 1] \u2014 opt-in). Density and\nwalkability aggregations do NOT carry this param (they are unbounded\nindices, never scaled).",
+        "properties": {
+          "output": {
+            "default": "percent",
+            "enum": [
+              "percent",
+              "fraction"
+            ],
+            "title": "Output",
+            "type": "string"
+          }
+        },
+        "title": "AggregationOutputParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pct_access_500m_pt_gtfs_freq_20_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Mean of upstream 'sp_access_pt_gtfs_freq_20_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-share with sample-point access to PT (GTFS, headway <=20min)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Output scaling for the grid + city accessibility aggregations\n(``pct_access_*`` / ``pop_pct_access_*``).\n\n``output`` selects the units: ``\"percent\"`` (the **published GHSCI / legacy\nv0 convention**, the default \u2014 the grouped mean \u00d7 100, in [0, 100]) or\n``\"fraction\"`` (the grouped mean in [0, 1] \u2014 opt-in). Density and\nwalkability aggregations do NOT carry this param (they are unbounded\nindices, never scaled).",
+        "properties": {
+          "output": {
+            "default": "percent",
+            "enum": [
+              "percent",
+              "fraction"
+            ],
+            "title": "Output",
+            "type": "string"
+          }
+        },
+        "title": "AggregationOutputParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pct_access_500m_pt_gtfs_freq_30_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Mean of upstream 'sp_access_pt_gtfs_freq_30_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-share with sample-point access to PT (GTFS, headway <=30min)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Output scaling for the grid + city accessibility aggregations\n(``pct_access_*`` / ``pop_pct_access_*``).\n\n``output`` selects the units: ``\"percent\"`` (the **published GHSCI / legacy\nv0 convention**, the default \u2014 the grouped mean \u00d7 100, in [0, 100]) or\n``\"fraction\"`` (the grouped mean in [0, 1] \u2014 opt-in). Density and\nwalkability aggregations do NOT carry this param (they are unbounded\nindices, never scaled).",
+        "properties": {
+          "output": {
+            "default": "percent",
+            "enum": [
+              "percent",
+              "fraction"
+            ],
+            "title": "Output",
+            "type": "string"
+          }
+        },
+        "title": "AggregationOutputParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pct_access_500m_pt_osm_any_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Mean of upstream 'sp_access_pt_osm_any_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-share with sample-point access to public transport (OSM)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Output scaling for the grid + city accessibility aggregations\n(``pct_access_*`` / ``pop_pct_access_*``).\n\n``output`` selects the units: ``\"percent\"`` (the **published GHSCI / legacy\nv0 convention**, the default \u2014 the grouped mean \u00d7 100, in [0, 100]) or\n``\"fraction\"`` (the grouped mean in [0, 1] \u2014 opt-in). Density and\nwalkability aggregations do NOT carry this param (they are unbounded\nindices, never scaled).",
+        "properties": {
+          "output": {
+            "default": "percent",
+            "enum": [
+              "percent",
+              "fraction"
+            ],
+            "title": "Output",
+            "type": "string"
+          }
+        },
+        "title": "AggregationOutputParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pct_access_500m_public_open_space_any_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Mean of upstream 'sp_access_public_open_space_any_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-share with sample-point access to public open space",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Output scaling for the grid + city accessibility aggregations\n(``pct_access_*`` / ``pop_pct_access_*``).\n\n``output`` selects the units: ``\"percent\"`` (the **published GHSCI / legacy\nv0 convention**, the default \u2014 the grouped mean \u00d7 100, in [0, 100]) or\n``\"fraction\"`` (the grouped mean in [0, 1] \u2014 opt-in). Density and\nwalkability aggregations do NOT carry this param (they are unbounded\nindices, never scaled).",
+        "properties": {
+          "output": {
+            "default": "percent",
+            "enum": [
+              "percent",
+              "fraction"
+            ],
+            "title": "Output",
+            "type": "string"
+          }
+        },
+        "title": "AggregationOutputParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pct_access_500m_public_open_space_large_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Mean of upstream 'sp_access_public_open_space_large_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-share with sample-point access to large public open space",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Output scaling for the grid + city accessibility aggregations\n(``pct_access_*`` / ``pop_pct_access_*``).\n\n``output`` selects the units: ``\"percent\"`` (the **published GHSCI / legacy\nv0 convention**, the default \u2014 the grouped mean \u00d7 100, in [0, 100]) or\n``\"fraction\"`` (the grouped mean in [0, 1] \u2014 opt-in). Density and\nwalkability aggregations do NOT carry this param (they are unbounded\nindices, never scaled).",
+        "properties": {
+          "output": {
+            "default": "percent",
+            "enum": [
+              "percent",
+              "fraction"
+            ],
+            "title": "Output",
+            "type": "string"
+          }
+        },
+        "title": "AggregationOutputParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pop_daily_living": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'local_daily_living', weighted by grid-cell 'population_total' observations.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional daily living score",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "index",
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pop_nh_intersection_density": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'local_nh_intersection_density', weighted by grid-cell 'population_total' observations.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional neighbourhood intersection density",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "intersections_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pop_nh_pop_density": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'local_nh_population_density', weighted by grid-cell 'population_total' observations.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional neighbourhood population density",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "people_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pop_pct_access_500m_convenience_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_convenience_score', weighted by grid-cell 'population_total' observations.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to convenience store",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pop_pct_access_500m_fresh_food_market_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_fresh_food_market_score', weighted by grid-cell 'population_total' observations.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to fresh food market",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pop_pct_access_500m_pt_any_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_any_score', weighted by grid-cell 'population_total' observations.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to public transport",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pop_pct_access_500m_pt_gtfs_any_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_gtfs_any_score', weighted by grid-cell 'population_total' observations.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to public transport (GTFS)",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pop_pct_access_500m_pt_gtfs_freq_20_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_gtfs_freq_20_score', weighted by grid-cell 'population_total' observations.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to PT (GTFS, headway <=20min)",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pop_pct_access_500m_pt_gtfs_freq_30_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_gtfs_freq_30_score', weighted by grid-cell 'population_total' observations.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to PT (GTFS, headway <=30min)",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pop_pct_access_500m_pt_osm_any_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_pt_osm_any_score', weighted by grid-cell 'population_total' observations.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to public transport (OSM)",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pop_pct_access_500m_public_open_space_any_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_public_open_space_any_score', weighted by grid-cell 'population_total' observations.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to public open space",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pop_pct_access_500m_public_open_space_large_score": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'pct_access_500m_public_open_space_large_score', weighted by grid-cell 'population_total' observations.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional access to large public open space",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pop_per_sqkm": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "population",
+      "computation_kind": "direct",
+      "description": "Analysis-region population density in people/km\u00b2: the sum of grid-cell population_total observations (grouped to the region via the unbuffered grid_cell\u2192region containment edge) divided by the region's geodesic area.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional population density",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "people_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pop_walkability": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'local_walkability', weighted by grid-cell 'population_total' observations.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population-weighted regional walkability",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "index",
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "population_per_sqkm": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "population",
+      "computation_kind": "direct",
+      "description": "Population density per grid cell in people/km\u00b2; population observations divided by the cell's geodesic area.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population per square km",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "people_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_access_convenience_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "composite",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_convenience_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point access to convenience store",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "properties": {
+          "scoring": {
+            "default": "binary",
+            "enum": [
+              "binary",
+              "soft_threshold"
+            ],
+            "title": "Scoring",
+            "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
+          }
+        },
+        "title": "AccessScoreParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "score_0_1",
+      "valid_max": 1.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_access_fresh_food_market_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "composite",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_fresh_food_market_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point access to fresh food market",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "properties": {
+          "scoring": {
+            "default": "binary",
+            "enum": [
+              "binary",
+              "soft_threshold"
+            ],
+            "title": "Scoring",
+            "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
+          }
+        },
+        "title": "AccessScoreParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "score_0_1",
+      "valid_max": 1.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_access_pt_any_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "composite",
+      "description": "Composite indicator: per-sample-point max of OSM-PT and GTFS-PT access scores. Captures whichever source rates the stop higher (a sample point counts as accessible if either source has a stop within the threshold).",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point access to public transport (any source)",
+      "parameters_json": {},
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "score_0_1",
+      "valid_max": 1.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_access_pt_gtfs_any_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "composite",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_stop_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point access to public transport (GTFS, any frequency)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "properties": {
+          "scoring": {
+            "default": "binary",
+            "enum": [
+              "binary",
+              "soft_threshold"
+            ],
+            "title": "Scoring",
+            "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
+          }
+        },
+        "title": "AccessScoreParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "score_0_1",
+      "valid_max": 1.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_access_pt_gtfs_freq_20_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "composite",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_stop_headway_le_20_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point access to public transport (GTFS, headway <=20min)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "properties": {
+          "scoring": {
+            "default": "binary",
+            "enum": [
+              "binary",
+              "soft_threshold"
+            ],
+            "title": "Scoring",
+            "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
+          }
+        },
+        "title": "AccessScoreParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "score_0_1",
+      "valid_max": 1.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_access_pt_gtfs_freq_30_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "composite",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_stop_headway_le_30_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point access to public transport (GTFS, headway <=30min)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "properties": {
+          "scoring": {
+            "default": "binary",
+            "enum": [
+              "binary",
+              "soft_threshold"
+            ],
+            "title": "Scoring",
+            "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
+          }
+        },
+        "title": "AccessScoreParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "score_0_1",
+      "valid_max": 1.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_access_pt_osm_any_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "composite",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_public_transport_osm_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point access to public transport (OSM)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "properties": {
+          "scoring": {
+            "default": "binary",
+            "enum": [
+              "binary",
+              "soft_threshold"
+            ],
+            "title": "Scoring",
+            "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
+          }
+        },
+        "title": "AccessScoreParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "score_0_1",
+      "valid_max": 1.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_access_public_open_space_any_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "composite",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_public_open_space_any_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point access to public open space (any size)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "properties": {
+          "scoring": {
+            "default": "binary",
+            "enum": [
+              "binary",
+              "soft_threshold"
+            ],
+            "title": "Scoring",
+            "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
+          }
+        },
+        "title": "AccessScoreParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "score_0_1",
+      "valid_max": 1.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_access_public_open_space_large_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "composite",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_public_open_space_large_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point access to public open space (>=1.5 ha)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "properties": {
+          "scoring": {
+            "default": "binary",
+            "enum": [
+              "binary",
+              "soft_threshold"
+            ],
+            "title": "Scoring",
+            "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
+          }
+        },
+        "title": "AccessScoreParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "score_0_1",
+      "valid_max": 1.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_daily_living_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "composite",
+      "description": "Daily-living composite. Published default ``sum`` of three binary components (fresh_food_market + convenience + pt_any), range 0\u20133. ``weighted_mean`` (opt-in) is the weighted mean of four components incl. public_open_space_any; default weights equal (0.25 each), rebalanced per-project via DailyLivingParams.weights.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point daily living score",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Daily-living composite parameters (Family 3.2).\n\n``formula`` selects the method: ``\"sum\"`` (the **published GHSCI / legacy v0\nmethod**, the default \u2014 unweighted sum of three binary components:\nfresh_food_market + convenience + pt_any, range 0\u20133; ``weights`` +\n``public_open_space_any`` are ignored under ``sum``) or ``\"weighted_mean\"``\n(weighted mean of the four components in ``weights``, range [0, 1] \u2014\nopt-in).\n\nUnder ``weighted_mean``, ``weights`` defaults to equal weights across the\nfour components; operators rebalance per-project. All weights must be\nnon-negative; the kernel rejects sum<=0.",
+        "properties": {
+          "formula": {
+            "default": "sum",
+            "enum": [
+              "sum",
+              "weighted_mean"
+            ],
+            "title": "Formula",
+            "type": "string"
+          },
+          "weights": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Weights",
+            "type": "object"
+          }
+        },
+        "title": "DailyLivingParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "count_0_to_3",
+      "valid_max": 3.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_distance_convenience_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Per-sample-point network distance (m) to the nearest 'convenience' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Distance to nearest convenience store",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "sample_point_snap": {
+            "default": "two_node_interpolation",
+            "enum": [
+              "nearest_node",
+              "two_node_interpolation"
+            ],
+            "title": "Sample Point Snap",
+            "type": "string"
+          }
+        },
+        "title": "DistanceProducerParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_distance_fresh_food_market_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Per-sample-point network distance (m) to the nearest 'fresh_food_market' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Distance to nearest fresh food market",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "sample_point_snap": {
+            "default": "two_node_interpolation",
+            "enum": [
+              "nearest_node",
+              "two_node_interpolation"
+            ],
+            "title": "Sample Point Snap",
+            "type": "string"
+          }
+        },
+        "title": "DistanceProducerParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_distance_pt_stop_headway_le_20_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Per-sample-point network distance (m) to the nearest '20' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Distance to nearest transit stop (GTFS, headway <=20min)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "sample_point_snap": {
+            "default": "two_node_interpolation",
+            "enum": [
+              "nearest_node",
+              "two_node_interpolation"
+            ],
+            "title": "Sample Point Snap",
+            "type": "string"
+          }
+        },
+        "title": "DistanceProducerParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_distance_pt_stop_headway_le_30_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Per-sample-point network distance (m) to the nearest '30' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Distance to nearest transit stop (GTFS, headway <=30min)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "sample_point_snap": {
+            "default": "two_node_interpolation",
+            "enum": [
+              "nearest_node",
+              "two_node_interpolation"
+            ],
+            "title": "Sample Point Snap",
+            "type": "string"
+          }
+        },
+        "title": "DistanceProducerParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_distance_pt_stop_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Per-sample-point network distance (m) to the nearest 'pt_stop' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Distance to nearest transit stop (GTFS)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "sample_point_snap": {
+            "default": "two_node_interpolation",
+            "enum": [
+              "nearest_node",
+              "two_node_interpolation"
+            ],
+            "title": "Sample Point Snap",
+            "type": "string"
+          }
+        },
+        "title": "DistanceProducerParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_distance_public_open_space_any_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Per-sample-point network distance (m) to the nearest 'open_space' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Distance to nearest public open space (any size)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "sample_point_snap": {
+            "default": "two_node_interpolation",
+            "enum": [
+              "nearest_node",
+              "two_node_interpolation"
+            ],
+            "title": "Sample Point Snap",
+            "type": "string"
+          }
+        },
+        "title": "DistanceProducerParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_distance_public_open_space_large_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Per-sample-point network distance (m) to the nearest '1.5' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Distance to nearest public open space (>=1.5 ha)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "sample_point_snap": {
+            "default": "two_node_interpolation",
+            "enum": [
+              "nearest_node",
+              "two_node_interpolation"
+            ],
+            "title": "Sample Point Snap",
+            "type": "string"
+          }
+        },
+        "title": "DistanceProducerParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_distance_public_transport_osm_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Per-sample-point network distance (m) to the nearest 'pt_any' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Distance to nearest public transport (OSM)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "sample_point_snap": {
+            "default": "two_node_interpolation",
+            "enum": [
+              "nearest_node",
+              "two_node_interpolation"
+            ],
+            "title": "Sample Point Snap",
+            "type": "string"
+          }
+        },
+        "title": "DistanceProducerParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_local_nh_avg_intersection_density": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "density",
+      "computation_kind": "direct",
+      "description": "Per-sample-point neighbourhood intersection density within the configured network buffer, computed by bounded Dijkstra over the pedestrian network. Consumed by the Family-2-gc grid roll-up and Family-3 walkability composite.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point local neighbourhood average intersection density",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Network-buffer density knobs (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
+        "properties": {
+          "density_buffer_m": {
+            "default": 1000.0,
+            "exclusiveMinimum": 0,
+            "title": "Density Buffer M",
+            "type": "number"
+          },
+          "density_formula": {
+            "default": "unique_cell_mean",
+            "enum": [
+              "network_buffer_sum",
+              "unique_cell_mean"
+            ],
+            "title": "Density Formula",
+            "type": "string"
+          },
+          "intersection_count_tolerance_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 12.0,
+            "title": "Intersection Count Tolerance M"
+          },
+          "sample_point_snap": {
+            "default": "two_node_interpolation",
+            "enum": [
+              "nearest_node",
+              "two_node_interpolation"
+            ],
+            "title": "Sample Point Snap",
+            "type": "string"
+          }
+        },
+        "title": "DensityProducerParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "intersections_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_local_nh_avg_pop_density": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "density",
+      "computation_kind": "direct",
+      "description": "Per-sample-point neighbourhood population density within the configured network buffer, computed by bounded Dijkstra over the pedestrian network. Consumed by the Family-2-gc grid roll-up and Family-3 walkability composite.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point local neighbourhood average population density",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Network-buffer density knobs (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
+        "properties": {
+          "density_buffer_m": {
+            "default": 1000.0,
+            "exclusiveMinimum": 0,
+            "title": "Density Buffer M",
+            "type": "number"
+          },
+          "density_formula": {
+            "default": "unique_cell_mean",
+            "enum": [
+              "network_buffer_sum",
+              "unique_cell_mean"
+            ],
+            "title": "Density Formula",
+            "type": "string"
+          },
+          "intersection_count_tolerance_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 12.0,
+            "title": "Intersection Count Tolerance M"
+          },
+          "sample_point_snap": {
+            "default": "two_node_interpolation",
+            "enum": [
+              "nearest_node",
+              "two_node_interpolation"
+            ],
+            "title": "Sample Point Snap",
+            "type": "string"
+          }
+        },
+        "title": "DensityProducerParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "people_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_walkability_index": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "Sum of z-scores of three components (pop_density + intersection_density + daily_living). Published default ``within_city``: z vs THIS city's own sample-point mean/sd. ``benchmark`` (opt-in): z vs the bundled 25-city Liu et al. (Lancet Global Health 2022) reference, read as observations on a singleton 'benchmark' feature.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point walkability index (z-score sum)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Walkability z-score-sum parameters (Family 3.3).\n\n``component_aliases`` is the explicit boundary between catalog\ncomponent names (matching the keys inside the benchmark\nobservation's ``value_json`` \u2014 e.g. \"pop_density\") and the\nper-decorator input aliases (carrying the kernel's\nIndicatorResultInput rows). The kernel reads benchmark stats\nby component name and reads values from\n``input_rows_by_alias[component_aliases[component]]``.\n\nDefaults match the legacy GHSCI v0 walkability index components:\n``pop_density``, ``intersection_density``, ``daily_living``;\neach maps to its same-named decorator alias.\n\n``reference`` selects the z-score reference: ``\"within_city\"`` (the\n**published GHSCI / legacy v0 method**, the default \u2014 z vs THIS city's own\nsample-point mean/sd; no benchmark observation read) or ``\"benchmark\"`` (z\nvs the bundled 25-city Liu et al. benchmark observation, enabling cross-city\ncomparison \u2014 opt-in).",
+        "properties": {
+          "component_aliases": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Component Aliases",
+            "type": "object"
+          },
+          "reference": {
+            "default": "within_city",
+            "enum": [
+              "within_city",
+              "benchmark"
+            ],
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "title": "WalkabilityParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": null,
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "urban_sample_point_count": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "urban_form",
+      "computation_kind": "direct",
+      "description": "Number of sample-point origins inside the unbuffered analysis region (legacy ``urban_sample_points``). Sample points generated across the buffered extent are clipped to the analysis region here.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Urban sample point count",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    }
+  },
+  "deps": {
+    "local_daily_living": [
+      {
+        "dependency_role": "sp_scores",
+        "depends_on_slug": "sp_daily_living_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "local_nh_intersection_density": [
+      {
+        "dependency_role": "sp_density",
+        "depends_on_slug": "sp_local_nh_avg_intersection_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "local_nh_population_density": [
+      {
+        "dependency_role": "sp_density",
+        "depends_on_slug": "sp_local_nh_avg_pop_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "local_walkability": [
+      {
+        "dependency_role": "sp_scores",
+        "depends_on_slug": "sp_walkability_index",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pct_access_500m_convenience_score": [
+      {
+        "dependency_role": "sp_scores",
+        "depends_on_slug": "sp_access_convenience_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pct_access_500m_fresh_food_market_score": [
+      {
+        "dependency_role": "sp_scores",
+        "depends_on_slug": "sp_access_fresh_food_market_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pct_access_500m_pt_any_score": [
+      {
+        "dependency_role": "sp_scores",
+        "depends_on_slug": "sp_access_pt_any_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pct_access_500m_pt_gtfs_any_score": [
+      {
+        "dependency_role": "sp_scores",
+        "depends_on_slug": "sp_access_pt_gtfs_any_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pct_access_500m_pt_gtfs_freq_20_score": [
+      {
+        "dependency_role": "sp_scores",
+        "depends_on_slug": "sp_access_pt_gtfs_freq_20_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pct_access_500m_pt_gtfs_freq_30_score": [
+      {
+        "dependency_role": "sp_scores",
+        "depends_on_slug": "sp_access_pt_gtfs_freq_30_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pct_access_500m_pt_osm_any_score": [
+      {
+        "dependency_role": "sp_scores",
+        "depends_on_slug": "sp_access_pt_osm_any_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pct_access_500m_public_open_space_any_score": [
+      {
+        "dependency_role": "sp_scores",
+        "depends_on_slug": "sp_access_public_open_space_any_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pct_access_500m_public_open_space_large_score": [
+      {
+        "dependency_role": "sp_scores",
+        "depends_on_slug": "sp_access_public_open_space_large_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pop_daily_living": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "local_daily_living",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pop_nh_intersection_density": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "local_nh_intersection_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pop_nh_pop_density": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "local_nh_population_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pop_pct_access_500m_convenience_score": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "pct_access_500m_convenience_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pop_pct_access_500m_fresh_food_market_score": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "pct_access_500m_fresh_food_market_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pop_pct_access_500m_pt_any_score": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "pct_access_500m_pt_any_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pop_pct_access_500m_pt_gtfs_any_score": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "pct_access_500m_pt_gtfs_any_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pop_pct_access_500m_pt_gtfs_freq_20_score": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "pct_access_500m_pt_gtfs_freq_20_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pop_pct_access_500m_pt_gtfs_freq_30_score": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "pct_access_500m_pt_gtfs_freq_30_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pop_pct_access_500m_pt_osm_any_score": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "pct_access_500m_pt_osm_any_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pop_pct_access_500m_public_open_space_any_score": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "pct_access_500m_public_open_space_any_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pop_pct_access_500m_public_open_space_large_score": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "pct_access_500m_public_open_space_large_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pop_walkability": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "local_walkability",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "sp_access_convenience_score": [
+      {
+        "dependency_role": "distance_m",
+        "depends_on_slug": "sp_distance_convenience_m",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "sp_access_fresh_food_market_score": [
+      {
+        "dependency_role": "distance_m",
+        "depends_on_slug": "sp_distance_fresh_food_market_m",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "sp_access_pt_any_score": [
+      {
+        "dependency_role": "gtfs",
+        "depends_on_slug": "sp_access_pt_gtfs_any_score",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "osm",
+        "depends_on_slug": "sp_access_pt_osm_any_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "sp_access_pt_gtfs_any_score": [
+      {
+        "dependency_role": "distance_m",
+        "depends_on_slug": "sp_distance_pt_stop_m",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "sp_access_pt_gtfs_freq_20_score": [
+      {
+        "dependency_role": "distance_m",
+        "depends_on_slug": "sp_distance_pt_stop_headway_le_20_m",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "sp_access_pt_gtfs_freq_30_score": [
+      {
+        "dependency_role": "distance_m",
+        "depends_on_slug": "sp_distance_pt_stop_headway_le_30_m",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "sp_access_pt_osm_any_score": [
+      {
+        "dependency_role": "distance_m",
+        "depends_on_slug": "sp_distance_public_transport_osm_m",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "sp_access_public_open_space_any_score": [
+      {
+        "dependency_role": "distance_m",
+        "depends_on_slug": "sp_distance_public_open_space_any_m",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "sp_access_public_open_space_large_score": [
+      {
+        "dependency_role": "distance_m",
+        "depends_on_slug": "sp_distance_public_open_space_large_m",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "sp_daily_living_score": [
+      {
+        "dependency_role": "convenience",
+        "depends_on_slug": "sp_access_convenience_score",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "fresh_food_market",
+        "depends_on_slug": "sp_access_fresh_food_market_score",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "pt_any",
+        "depends_on_slug": "sp_access_pt_any_score",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "public_open_space_any",
+        "depends_on_slug": "sp_access_public_open_space_any_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "sp_walkability_index": [
+      {
+        "dependency_role": "daily_living",
+        "depends_on_slug": "sp_daily_living_score",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "intersection_density",
+        "depends_on_slug": "sp_local_nh_avg_intersection_density",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "pop_density",
+        "depends_on_slug": "sp_local_nh_avg_pop_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ]
+  },
+  "inputs": {
+    "intersection_count": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "region",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "intersections_per_sqkm": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "region",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "local_daily_living": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_daily_living_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "sp_scores",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "local_nh_intersection_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_local_nh_avg_intersection_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "sp_density",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "local_nh_population_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_local_nh_avg_pop_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "sp_density",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "local_walkability": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_walkability_index",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "sp_scores",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pct_access_500m_convenience_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_convenience_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "sp_scores",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pct_access_500m_fresh_food_market_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_fresh_food_market_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "sp_scores",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pct_access_500m_pt_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_pt_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "sp_scores",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pct_access_500m_pt_gtfs_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_pt_gtfs_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "sp_scores",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pct_access_500m_pt_gtfs_freq_20_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_pt_gtfs_freq_20_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "sp_scores",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pct_access_500m_pt_gtfs_freq_30_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_pt_gtfs_freq_30_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "sp_scores",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pct_access_500m_pt_osm_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_pt_osm_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "sp_scores",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pct_access_500m_public_open_space_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_public_open_space_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "sp_scores",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pct_access_500m_public_open_space_large_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_public_open_space_large_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "sp_scores",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pop_daily_living": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_daily_living",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pop_nh_intersection_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_nh_intersection_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pop_nh_pop_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_nh_population_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pop_pct_access_500m_convenience_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_convenience_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pop_pct_access_500m_fresh_food_market_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_fresh_food_market_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pop_pct_access_500m_pt_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_pt_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pop_pct_access_500m_pt_gtfs_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_pt_gtfs_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pop_pct_access_500m_pt_gtfs_freq_20_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_pt_gtfs_freq_20_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pop_pct_access_500m_pt_gtfs_freq_30_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_pt_gtfs_freq_30_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pop_pct_access_500m_pt_osm_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_pt_osm_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pop_pct_access_500m_public_open_space_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_public_open_space_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pop_pct_access_500m_public_open_space_large_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_public_open_space_large_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pop_per_sqkm": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "pop",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "region",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pop_walkability": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_walkability",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "population_per_sqkm": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "pop",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      }
+    ],
+    "sp_access_convenience_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_distance_convenience_m",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "distance_m",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_access_fresh_food_market_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_distance_fresh_food_market_m",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "distance_m",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_access_pt_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_pt_gtfs_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "gtfs",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": false
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_pt_osm_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "osm",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_access_pt_gtfs_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_distance_pt_stop_m",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "distance_m",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_access_pt_gtfs_freq_20_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_distance_pt_stop_headway_le_20_m",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "distance_m",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_access_pt_gtfs_freq_30_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_distance_pt_stop_headway_le_30_m",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "distance_m",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_access_pt_osm_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_distance_public_transport_osm_m",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "distance_m",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_access_public_open_space_any_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_distance_public_open_space_any_m",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "distance_m",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_access_public_open_space_large_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_distance_public_open_space_large_m",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "distance_m",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_daily_living_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_convenience_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "convenience",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_fresh_food_market_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "fresh_food_market",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_pt_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "pt_any",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_public_open_space_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "public_open_space_any",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_distance_convenience_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_distance_fresh_food_market_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_distance_pt_stop_headway_le_20_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "pt_stop",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_distance_pt_stop_headway_le_30_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "pt_stop",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_distance_pt_stop_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "pt_stop",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_distance_public_open_space_any_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "open_space",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_distance_public_open_space_large_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "open_space",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_distance_public_transport_osm_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_local_nh_avg_intersection_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "pop",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_local_nh_avg_pop_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "pop",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_walkability_index": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "benchmark",
+        "filters_json": {},
+        "input_alias": "benchmark",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "walkability_z_reference",
+        "required": false
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_daily_living_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "daily_living",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_local_nh_avg_intersection_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "intersection_density",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_local_nh_avg_pop_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "pop_density",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "urban_sample_point_count": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "region",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ]
+  }
+}

@@ -3,8 +3,8 @@
 Two entry points:
 
 - ``create_app(backend, *, cors=None)`` — explicit backend; used by
-  tests (which pass ``MemoryBackend()``) and by anywhere that needs
-  fine control over the storage handle.
+  tests that pass a backend without a deployment, and by anywhere that
+  needs fine control over the storage handle.
 - ``create_app_from_deployment(deployment=None)`` — production path.
   Constructs a ``StorageManager``, opens the global backend
   (``DuckdbBackend`` when ``DeploymentConfig.storage.backend ==
@@ -14,10 +14,8 @@ Two entry points:
 
 from __future__ import annotations
 
-import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -26,26 +24,13 @@ from pydantic import ValidationError
 
 from ghsci.api.body import JsonParseError
 from ghsci.api.errors import (
-    DraftNotFoundError,
-    InFlightConfigConflictError,
-    IngestRequiredError,
-    NoSchedulableIndicatorsError,
-    PayloadTooLargeError,
-    PipelineRunningError,
-    RegionResolutionError,
-    UploadRejectedError,
-    draft_not_found_handler,
+    ProblemError,
     idempotency_error_handler,
-    in_flight_config_conflict_handler,
-    ingest_required_handler,
     invalid_cursor_handler,
     json_parse_error_handler,
-    no_schedulable_indicators_handler,
     not_found_handler,
-    payload_too_large_handler,
-    pipeline_running_handler,
+    problem_error_handler,
     project_in_use_handler,
-    region_resolution_handler,
     request_validation_handler,
     storage_error_handler,
     unhandled_exception_handler,
@@ -53,7 +38,6 @@ from ghsci.api.errors import (
     unknown_snapshot_handler,
     unresolvable_config_handler,
     unsupported_cursor_version_handler,
-    upload_rejected_handler,
     validation_handler,
     yaml_parse_error_handler,
 )
@@ -67,9 +51,11 @@ from ghsci.api.pagination import (
     InvalidCursorError,
     UnsupportedCursorVersionError,
 )
+from ghsci.api.routes.analysis import router as analysis_router
 from ghsci.api.routes.assets import router as assets_router
 from ghsci.api.routes.catalog import router as catalog_router
 from ghsci.api.routes.config import router as config_router
+from ghsci.api.routes.gtfs import router as gtfs_router
 from ghsci.api.routes.indicator_results import router as indicator_results_router
 from ghsci.api.routes.indicators import router as indicators_router
 from ghsci.api.routes.layers import router as layers_router
@@ -79,16 +65,18 @@ from ghsci.api.routes.regions import router as regions_router
 from ghsci.api.routes.runs import project_runs_router, runs_router
 from ghsci.api.routes.system import router as system_router
 from ghsci.api.routes.uploads import router as uploads_router
+from ghsci.observability import configure_logging
 from ghsci.orchestration import (
-    FileLineageEmitter,
     InMemoryLineageEmitter,
-    LineageEmitter,
     OrchestrationEventBus,
     UnresolvableConfigError,
+    build_lineage_emitter,
 )
+from ghsci.orchestration.worker_runner import WorkerSupervisor
 from ghsci.settings.deployment import CorsSettings, DeploymentConfig
 from ghsci.settings.serialization import YamlParseError
 from ghsci.storage.errors import NotFoundError, StorageError
+from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.project_config import (
     ProjectInUseError,
     UnknownProjectError,
@@ -128,7 +116,7 @@ _DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024  # matches ServerSettings default (10
 
 
 def create_app(
-    backend: Any,
+    backend: GlobalBackend,
     *,
     cors: CorsSettings | None = None,
     reconcile_at_startup: bool = True,
@@ -155,10 +143,12 @@ def create_app(
     )
     app.state.backend = backend
     app.state.event_bus = OrchestrationEventBus()
-    # Live apply workers (subprocess path) keyed by run_id, so cancel can signal
-    # the right process and lifespan shutdown can terminate any survivors. Empty
-    # + unused on the in-process path (MemoryBackend / apply_in_subprocess off).
-    app.state.workers = {}
+    # Live apply-worker subprocesses, owned by a WorkerSupervisor keyed by run_id
+    # so cancel can signal the right process and lifespan shutdown can reap any
+    # survivors. Unused on the in-process path (a test app with no bound
+    # deployment / apply_in_subprocess off). Replaces the bare
+    # ``app.state.workers`` dict + per-route drop closures.
+    app.state.worker_supervisor = WorkerSupervisor()
     # Default emitter: in-memory (test-friendly, zero filesystem
     # I/O). create_app_from_deployment overwrites with a
     # FileLineageEmitter pointed at DeploymentConfig.lineage.file_path.
@@ -227,18 +217,11 @@ def create_app(
     app.add_exception_handler(UnknownSnapshotError, unknown_snapshot_handler)
     app.add_exception_handler(NotFoundError, not_found_handler)
     app.add_exception_handler(UnresolvableConfigError, unresolvable_config_handler)
-    app.add_exception_handler(
-        InFlightConfigConflictError, in_flight_config_conflict_handler
-    )
-    app.add_exception_handler(RegionResolutionError, region_resolution_handler)
-    app.add_exception_handler(IngestRequiredError, ingest_required_handler)
-    app.add_exception_handler(
-        NoSchedulableIndicatorsError, no_schedulable_indicators_handler
-    )
-    app.add_exception_handler(PipelineRunningError, pipeline_running_handler)
-    app.add_exception_handler(DraftNotFoundError, draft_not_found_handler)
-    app.add_exception_handler(UploadRejectedError, upload_rejected_handler)
-    app.add_exception_handler(PayloadTooLargeError, payload_too_large_handler)
+    # Every app-defined ProblemError subclass shares one handler — each carries
+    # its own status/code/title/context; Starlette dispatches subclasses by MRO
+    # (the specific handlers above + the StorageError/Exception nets below still
+    # win for their own types).
+    app.add_exception_handler(ProblemError, problem_error_handler)
     app.add_exception_handler(ValidationError, validation_handler)
     app.add_exception_handler(RequestValidationError, request_validation_handler)
     app.add_exception_handler(InvalidCursorError, invalid_cursor_handler)
@@ -262,10 +245,12 @@ def create_app(
     app.include_router(project_runs_router)
     app.include_router(catalog_router)
     app.include_router(config_router)
+    app.include_router(gtfs_router)
     app.include_router(uploads_router)
     app.include_router(indicators_router)
     app.include_router(indicator_results_router)
     app.include_router(assets_router)
+    app.include_router(analysis_router)
     app.include_router(layers_router)
     app.include_router(system_router)
     return app
@@ -285,6 +270,9 @@ def create_app_from_deployment(
     """
 
     deployment = deployment or DeploymentConfig()
+    # Configure structured logging at the composition root, before anything else,
+    # so even the startup validation below emits correlated records.
+    configure_logging(deployment)
     # Production safety: require ``uploads_dir`` unless the operator
     # has explicitly opted into unrestricted source paths
     # (``allow_unrestricted_uploads=True``). Codex M6 review #15
@@ -317,19 +305,7 @@ def create_app_from_deployment(
             # fast path for a graceful stop; the watchdog covers crashes/kill -9.
             # The worker treats SIGTERM as a cooperative-cancel request and may not
             # exit, so escalate to SIGKILL after a short grace.
-            handles = list(getattr(_app.state, "workers", {}).values())
-            for handle in handles:
-                try:
-                    handle.terminate()
-                except Exception:  # noqa: BLE001 - best-effort shutdown
-                    pass
-            if handles:
-                time.sleep(0.5)
-                for handle in handles:
-                    try:
-                        handle.kill()
-                    except Exception:  # noqa: BLE001 - best-effort shutdown
-                        pass
+            _app.state.worker_supervisor.shutdown()
             close = getattr(backend, "close", None)
             if callable(close):
                 close()
@@ -359,34 +335,9 @@ def create_app_from_deployment(
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment
     app.state.storage_manager = manager
-    # Production lineage emitter selection. The ``transport`` field
-    # is enum-validated by Pydantic (file | http); we explicitly
-    # handle each case here so a configuration the runtime can't
-    # honor surfaces as an error rather than silently swapping in
-    # an in-memory buffer that loses events on process exit.
-    app.state.lineage_emitter = _build_lineage_emitter(deployment)
+    # Production lineage emitter: strict — a transport the runtime can't honor
+    # fails fast at startup (the apply worker, by contrast, builds it best-effort:
+    # lineage must never stop an apply). Selection lives in
+    # orchestration.lineage.build_lineage_emitter.
+    app.state.lineage_emitter = build_lineage_emitter(deployment, strict=True)
     return app
-
-
-def _build_lineage_emitter(deployment: DeploymentConfig) -> LineageEmitter:
-    transport = deployment.lineage.transport
-    if transport == "file":
-        file_path = deployment.lineage.file_path
-        if file_path is None:
-            raise ValueError(
-                "DeploymentConfig.lineage.transport='file' requires "
-                "DeploymentConfig.lineage.file_path to be set; got None."
-            )
-        return FileLineageEmitter(file_path)
-    if transport == "http":
-        # The HTTP transport (POST events to a Marquez/etc. endpoint)
-        # is a v1.x slice — the field is reserved in the config so
-        # operators can opt in early without us silently routing to
-        # an InMemory buffer that loses events on process exit.
-        raise NotImplementedError(
-            "DeploymentConfig.lineage.transport='http' is not wired in v1; "
-            "use 'file' (default) or wait for the v1.x HTTP emitter."
-        )
-    # Defensive: enum-validated by Pydantic, so unreachable. Keeps
-    # mypy + future enum extensions sound.
-    raise ValueError(f"unknown lineage transport: {transport!r}")

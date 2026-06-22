@@ -45,7 +45,7 @@ from ghsci.loaders._fingerprint import stream_file_into
 from ghsci.loaders.builtins._region_geometry import region_aoi_bbox
 from ghsci.loaders.crs import crs_equals
 from ghsci.loaders.decorator import source_loader
-from ghsci.loaders.runner import LoaderRunResult
+from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
     CuratedWriteBatch,
     ExpectationSet,

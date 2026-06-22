@@ -2,6 +2,10 @@
 
 **Date:** 2026-06-14 · **Scope:** whole `src/ghsci/` tree (~29k LOC) · **Posture:** propose-only.
 
+> **Historical snapshot.** Item 12's "Modern/`__legacy` indicator split" is since
+> superseded — the catalog was unified into one parameterized 52-slug set with no
+> `__legacy` twins. See [`architecture/11_INDICATOR_CATALOG.md`](architecture/11_INDICATOR_CATALOG.md).
+
 This review prioritizes ruthlessly: a handful of high-leverage themes over a long
 nitpick list. Severity legend — **High** = architectural risk / should fix;
 **Medium** = clear improvement; **Low** = polish. Findings verified against code,

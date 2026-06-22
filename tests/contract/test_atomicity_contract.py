@@ -10,11 +10,6 @@ Regression tests for the Codex adversarial review findings on M4:
 * IndicatorResult must reject feature_ids that don't exist in
   curated.feature (the SQL FK was dropped because DuckDB v1.x can't
   UPDATE FK-referenced parents; replaced by application-layer check).
-
-Memory backend skips the failures it cannot reproduce — invalid WKB
-has no analog (no parser), and the value-column-union check is
-enforced by Pydantic at construction time, before the bulk method is
-even called.
 """
 
 from __future__ import annotations
@@ -53,6 +48,7 @@ from ghsci.storage.interfaces.indicator_catalog import (
 )
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
 from ghsci.storage.interfaces.observation import ObservationWrite
+from tests._support.duckdb_backend import duckdb_backend
 
 _POLY_WKB_HEX = (
     "0103000000010000000500000000000000000000000000000000000000"
@@ -61,33 +57,52 @@ _POLY_WKB_HEX = (
 )
 
 
-@pytest.fixture(params=["memory", "duckdb"], ids=["memory", "duckdb"])
-def project_backend(
-    request: pytest.FixtureRequest, tmp_path: Path
-) -> Iterator[tuple[Any, str]]:
-    kind: str = request.param
-    if kind == "memory":
-        from ghsci.storage.memory import MemoryBackend
+@pytest.fixture
+def project_backend(tmp_path: Path) -> Iterator[Any]:
+    with duckdb_backend(tmp_path) as b:
+        yield b.open_project_backend(ProjectId(uuid4()))
 
-        yield MemoryBackend().open_project_backend(ProjectId(uuid4())), kind
-    else:
-        from ghsci.settings import DeploymentConfig
-        from ghsci.storage.duckdb import DuckdbBackend
 
-        deployment = DeploymentConfig.model_validate(
-            {
-                "storage": {
-                    "data_dir": str(tmp_path),
-                    "global_db_path": str(tmp_path / "global.duckdb"),
-                    "project_db_dir": str(tmp_path / "projects"),
-                }
-            }
+@pytest.mark.contract
+def test_unit_of_work_commits_multiple_writes(
+    project_backend: Any,
+) -> None:
+    """A multi-write sequence inside ``unit_of_work()`` commits as one unit —
+    after the block every write is visible (both backends). This is the
+    backend-agnostic transactional seam the resolver's provisioning uses."""
+    backend = project_backend
+    with backend.unit_of_work():
+        backend.feature_type.upsert_feature_type(
+            type_slug="uow_a", name="A", geometry_family="point"
         )
-        backend = DuckdbBackend(deployment)
-        try:
-            yield backend.open_project_backend(ProjectId(uuid4())), kind
-        finally:
-            backend.close()
+        backend.feature_type.upsert_feature_type(
+            type_slug="uow_b", name="B", geometry_family="point"
+        )
+    slugs = {ft.type_slug for ft in backend.feature_type.list()}
+    assert {"uow_a", "uow_b"} <= slugs
+
+
+@pytest.mark.contract
+def test_unit_of_work_rolls_back_on_error(
+    project_backend: Any,
+) -> None:
+    """An exception inside ``unit_of_work()`` rolls back every write in the block
+    (DuckDB) — the reentrant ``atomic()`` defers the commit to the outermost
+    boundary."""
+    backend = project_backend
+
+    class _Boom(RuntimeError):
+        pass
+
+    with pytest.raises(_Boom):  # noqa: PT012 — assert rollback after the block
+        with backend.unit_of_work():
+            backend.feature_type.upsert_feature_type(
+                type_slug="uow_rollback", name="R", geometry_family="point"
+            )
+            raise _Boom
+
+    with pytest.raises(NotFoundError):
+        backend.feature_type.get_by_slug("uow_rollback")
 
 
 def _seed_ftype_src(
@@ -158,12 +173,9 @@ def _obs(
 
 @pytest.mark.contract
 def test_feature_bulk_insert_rolls_back_on_invalid_wkb(
-    project_backend: tuple[Any, str],
+    project_backend: Any,
 ) -> None:
-    backend, kind = project_backend
-    if kind == "memory":
-        pytest.skip("memory backend has no WKB parser; failure mode N/A")
-
+    backend = project_backend
     ftype, src, run = _seed_ftype_src(backend)
     [orig] = backend.feature.bulk_insert_features([_feat(ftype, src, run)])
     assert orig.is_current is True
@@ -185,15 +197,9 @@ def test_feature_bulk_insert_rolls_back_on_invalid_wkb(
 
 @pytest.mark.contract
 def test_observation_bulk_upsert_rolls_back_on_value_constraint(
-    project_backend: tuple[Any, str],
+    project_backend: Any,
 ) -> None:
-    backend, kind = project_backend
-    if kind == "memory":
-        pytest.skip(
-            "memory backend rejects bad ObservationWrite at Pydantic "
-            "construction; no mid-batch failure to test"
-        )
-
+    backend = project_backend
     ftype, src, run = _seed_ftype_src(backend)
     [feat] = backend.feature.bulk_insert_features([_feat(ftype, src, run)])
     [orig] = backend.observation.bulk_upsert_current_observations(
@@ -233,19 +239,12 @@ def test_observation_bulk_upsert_rolls_back_on_value_constraint(
 
 @pytest.mark.contract
 def test_relationship_write_rolls_back_closure_on_cycle_in_batch(
-    project_backend: tuple[Any, str],
+    project_backend: Any,
 ) -> None:
     """Batch contains a valid edge (X→Y) followed by a cycle-forming
     edge (B→A) given baseline A→B. The cycle check on the second item
     must roll back the X→Y insert that just landed."""
-    backend, kind = project_backend
-    if kind == "memory":
-        pytest.skip(
-            "rollback semantics are duckdb-specific; the in-memory "
-            "backend mutates dicts directly and would need deepcopy-"
-            "based rollback (out of scope per plan, see "
-            "src/ghsci/storage/memory/__init__.py docstring)"
-        )
+    backend = project_backend
     ftype, src, run = _seed_ftype_src(backend)
     [a, b, x, y] = backend.feature.bulk_insert_features(
         [_feat(ftype, src, run, ref=ref) for ref in ("a", "b", "x", "y")]
@@ -325,7 +324,7 @@ def _seed_indicator(backend: Any) -> None:
 
 @pytest.mark.contract
 def test_indicator_catalog_resyncs_after_results_recorded(
-    project_backend: tuple[Any, str],
+    project_backend: Any,
 ) -> None:
     """Re-syncing the indicator catalog after at least one
     ``indicator_result_set`` references a definition must succeed.
@@ -335,7 +334,7 @@ def test_indicator_catalog_resyncs_after_results_recorded(
     blocks DELETE on the parent). New implementation upserts via
     ON CONFLICT.
     """
-    backend, _ = project_backend
+    backend = project_backend
     _seed_indicator(backend)
     ftype, src, run = _seed_ftype_src(backend)
     [feat] = backend.feature.bulk_insert_features([_feat(ftype, src, run)])
@@ -393,14 +392,14 @@ def test_indicator_catalog_resyncs_after_results_recorded(
 
 @pytest.mark.contract
 def test_report_catalog_resyncs_after_runs_recorded(
-    project_backend: tuple[Any, str],
+    project_backend: Any,
 ) -> None:
     """Re-syncing the report catalog after a report_run references a
     definition must succeed (same DuckDB FK restriction as
     indicator_catalog)."""
     from ghsci.storage.interfaces.report import ReportDefinitionRow
 
-    backend, _ = project_backend
+    backend = project_backend
     backend.report_catalog.sync(
         [
             ReportDefinitionRow(
@@ -442,7 +441,7 @@ def test_report_catalog_resyncs_after_runs_recorded(
 
 @pytest.mark.contract
 def test_closure_cross_product_retires_on_edge_removal(
-    project_backend: tuple[Any, str],
+    project_backend: Any,
 ) -> None:
     """Cross-product closure rows produced by inserting a "bridge"
     edge B→C between two existing chains (A→B and C→D) must retire
@@ -454,7 +453,7 @@ def test_closure_cross_product_retires_on_edge_removal(
     the (A, D) closure row by adjacent (B, C), leaving stale
     descendants/ancestors visible after retirement.
     """
-    backend, _ = project_backend
+    backend = project_backend
     ftype, src, run = _seed_ftype_src(backend)
     [a, b, c, d] = backend.feature.bulk_insert_features(
         [_feat(ftype, src, run, ref=ref) for ref in ("a", "b", "c", "d")]
@@ -540,7 +539,7 @@ def test_closure_cross_product_retires_on_edge_removal(
 
 @pytest.mark.contract
 def test_nested_atomic_rolls_back_outer_on_inner_raise(
-    project_backend: tuple[Any, str],
+    project_backend: Any,
 ) -> None:
     """Reentrant atomic(): an exception inside an inner atomic() block
     must propagate and roll back the OUTER transaction's writes too.
@@ -549,9 +548,7 @@ def test_nested_atomic_rolls_back_outer_on_inner_raise(
     atomic() was "must not nest"; now nesting is supported, so a
     failing inner block must still rollback everything since the
     outer enter."""
-    backend, kind = project_backend
-    if kind == "memory":
-        pytest.skip("rollback semantics are duckdb-specific")
+    backend = project_backend
 
     from ghsci.storage.duckdb.transactions import atomic
 
@@ -595,19 +592,13 @@ def test_nested_atomic_rolls_back_outer_on_inner_raise(
 
 @pytest.mark.contract
 def test_apply_curated_write_batch_atomic_across_lists(
-    project_backend: tuple[Any, str],
+    project_backend: Any,
 ) -> None:
     """apply_curated_write_batch wraps features+observations+
     relationships in one outer atomic on DuckDB; a failure in the
     relationships pass must roll back the features and observations
     that landed earlier in the batch."""
-    backend, kind = project_backend
-    if kind == "memory":
-        pytest.skip(
-            "memory backend has no transactional rollback — "
-            "the asymmetry is documented in src/ghsci/storage/memory/"
-            "__init__.py"
-        )
+    backend = project_backend
 
     from ghsci.loaders.types import CuratedWriteBatch
     from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
@@ -643,7 +634,7 @@ def test_apply_curated_write_batch_atomic_across_lists(
 
 @pytest.mark.contract
 def test_relationship_rejects_unknown_feature_id(
-    project_backend: tuple[Any, str],
+    project_backend: Any,
 ) -> None:
     """``bulk_upsert_current_relationships`` mirrors
     ``write_indicator_results``: parent/child feature_ids must exist
@@ -653,7 +644,7 @@ def test_relationship_rejects_unknown_feature_id(
     from ghsci.storage.errors import NotFoundError
     from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 
-    backend, _ = project_backend
+    backend = project_backend
     ftype, src, run = _seed_ftype_src(backend)
     [feat] = backend.feature.bulk_insert_features([_feat(ftype, src, run)])
 
@@ -678,7 +669,7 @@ def test_relationship_rejects_unknown_feature_id(
 
 @pytest.mark.contract
 def test_feature_bulk_insert_rejects_duplicate_caller_ids(
-    project_backend: tuple[Any, str],
+    project_backend: Any,
 ) -> None:
     """A caller-provided FeatureWrite.id must be unique within one
     batch. DuckDB would reject mid-batch with a PK ConstraintException
@@ -687,7 +678,7 @@ def test_feature_bulk_insert_rejects_duplicate_caller_ids(
     raise PreconditionFailedError before any state mutation."""
     from ghsci.storage.errors import PreconditionFailedError
 
-    backend, _ = project_backend
+    backend = project_backend
     ftype, src, run = _seed_ftype_src(backend)
 
     duplicate_id = FeatureId(uuid4())
@@ -705,9 +696,9 @@ def test_feature_bulk_insert_rejects_duplicate_caller_ids(
 
 @pytest.mark.contract
 def test_indicator_results_reject_unknown_feature_id(
-    project_backend: tuple[Any, str],
+    project_backend: Any,
 ) -> None:
-    backend, _ = project_backend
+    backend = project_backend
     _seed_indicator(backend)
     rs = backend.indicator_result.open_result_set(
         indicator_slug="pop_per_sqkm",

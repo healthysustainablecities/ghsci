@@ -1,10 +1,9 @@
 // Compute the lng/lat bounding box of a GeoJSON FeatureCollection in a single
-// pass over every coordinate. The Results map uses this to fit the view to the
-// RENDERED DATA extent (grid_cell polygons / sample_point dots) instead of the
-// whole study-region bbox — for large metros the populated data clusters in a
-// corner of the region, so a region-bbox fit decentres it. One coordinate pass
-// over ~41k sample points is cheap (a few hundred-thousand comparisons, no
-// allocation). Pure module — unit-tested directly (see bounds.test.ts).
+// pass over every coordinate. `aoiBounds` (map/aoi) uses this to frame a map to
+// the region polygon it depicts (buffered or unbuffered). One coordinate pass
+// over a region's rings — or ~41k sample points — is cheap (a few
+// hundred-thousand comparisons, no allocation). Pure module — unit-tested
+// directly (see bounds.test.ts).
 
 import type * as GeoJSON from 'geojson';
 
