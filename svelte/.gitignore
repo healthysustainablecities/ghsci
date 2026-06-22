@@ -21,3 +21,8 @@ Thumbs.db
 # Vite
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+
+# Paraglide i18n output (generated; recompiled by the Vite plugin / `paraglide-js compile`)
+/src/lib/paraglide/
+/project.inlang/.meta.json
+/project.inlang/README.md

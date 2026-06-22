@@ -299,11 +299,13 @@
 
 {#snippet pageActions()}
 	{#if m?.has_data && !building}
-		<BuildActions onRebuild={() => triggerApply()} onRefreshSources={() => triggerApply(true)} />
+		<span data-tour="explore-build" class="contents">
+			<BuildActions onRebuild={() => triggerApply()} onRefreshSources={() => triggerApply(true)} />
+		</span>
 	{/if}
 {/snippet}
 
-<div class="relative h-full">
+<div class="relative h-full" data-tour="explore-map">
 	{#if !projectStore.id}
 		<!-- redirecting to the selector -->
 	{:else if manifest.isPending}
@@ -432,7 +434,9 @@
 			/>
 		{/key}
 		{#if layers.length > 0}
-			<LayerPanel {layers} />
+			<div data-tour="explore-layers" class="contents">
+				<LayerPanel {layers} />
+			</div>
 			<div
 				class="pointer-events-none absolute top-4 left-4 z-10 flex items-center gap-2 rounded-lg border border-white/15 bg-zinc-950/82 px-3 py-2 text-[11px] font-medium text-white/70 shadow-lg shadow-black/20 backdrop-blur"
 				data-testid="explore-map-status"
