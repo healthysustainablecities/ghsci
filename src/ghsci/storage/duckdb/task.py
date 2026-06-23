@@ -8,6 +8,7 @@ from typing import Any
 
 import duckdb
 
+from ghsci.storage.duckdb._shared import coerce_json, fetch_all_dicts, fetch_one_dict
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import (
@@ -27,27 +28,30 @@ _COLUMNS = (
 )
 
 
-def _row_from_tuple(t: tuple[Any, ...]) -> TaskRow:
-    deps = t[4]
-    if isinstance(deps, str):
-        deps = json.loads(deps)
+def _row_from_dict(d: dict[str, Any]) -> TaskRow:
     return TaskRow(
-        id=TaskId(t[0]),
-        run_id=RunId(t[1]),
-        kind=t[2],
-        node_ref=t[3],
-        depends_on_task_ids=[TaskId(d) for d in (deps or [])],
-        status=t[5],
-        ingestion_run_id=IngestionRunId(t[6]) if t[6] is not None else None,
-        indicator_result_set_id=IndicatorResultSetId(t[7])
-        if t[7] is not None
+        id=TaskId(d["id"]),
+        run_id=RunId(d["run_id"]),
+        kind=d["kind"],
+        node_ref=d["node_ref"],
+        depends_on_task_ids=[
+            TaskId(dep) for dep in (coerce_json(d["depends_on_task_ids"]) or [])
+        ],
+        status=d["status"],
+        ingestion_run_id=IngestionRunId(d["ingestion_run_id"])
+        if d["ingestion_run_id"] is not None
         else None,
-        report_run_id=ReportRunId(t[8]) if t[8] is not None else None,
-        started_at=t[9],
-        completed_at=t[10],
-        error=t[11],
-        attempt=t[12],
-        created_at=t[13],
+        indicator_result_set_id=IndicatorResultSetId(d["indicator_result_set_id"])
+        if d["indicator_result_set_id"] is not None
+        else None,
+        report_run_id=ReportRunId(d["report_run_id"])
+        if d["report_run_id"] is not None
+        else None,
+        started_at=d["started_at"],
+        completed_at=d["completed_at"],
+        error=d["error"],
+        attempt=d["attempt"],
+        created_at=d["created_at"],
     )
 
 
@@ -97,19 +101,21 @@ class DuckdbTaskRepository:
         return [self.get(w.id) for w in tasks]
 
     def list_for_run(self, run_id: RunId) -> list[TaskRow]:
-        rows = self._con.execute(
-            f"SELECT {_COLUMNS} FROM tasks WHERE run_id = ? ORDER BY created_at",
-            [run_id],
-        ).fetchall()
-        return [_row_from_tuple(r) for r in rows]
+        rows = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM tasks WHERE run_id = ? ORDER BY created_at",
+                [run_id],
+            )
+        )
+        return [_row_from_dict(r) for r in rows]
 
     def get(self, task_id: TaskId) -> TaskRow:
-        row = self._con.execute(
-            f"SELECT {_COLUMNS} FROM tasks WHERE id = ?", [task_id]
-        ).fetchone()
+        row = fetch_one_dict(
+            self._con.execute(f"SELECT {_COLUMNS} FROM tasks WHERE id = ?", [task_id])
+        )
         if row is None:
             raise NotFoundError(f"task {task_id} not found")
-        return _row_from_tuple(row)
+        return _row_from_dict(row)
 
     def mark_task_running(self, task_id: TaskId, *, started_at: datetime) -> TaskRow:
         # State-machine guard: only transition pending|ready → running.

@@ -12,6 +12,7 @@ Consolidates two things every adapter previously hand-copied:
 
 from __future__ import annotations
 
+import json
 from datetime import UTC
 from typing import Any
 
@@ -25,6 +26,34 @@ def aware(dt: Any) -> Any:
     if dt is None or dt.tzinfo is not None:
         return dt
     return dt.replace(tzinfo=UTC)
+
+
+def coerce_json(value: Any) -> Any:
+    """Normalize a DuckDB JSON column to its Python value.
+
+    DuckDB returns a JSON/TEXT column either as a raw ``str`` or, depending on
+    the column type, already-parsed. This mirrors the per-field
+    ``json.loads(v) if isinstance(v, str) else v`` the adapters hand-rolled at
+    every JSON column — the single source so the coercion can't drift."""
+    return json.loads(value) if isinstance(value, str) else value
+
+
+def fetch_all_dicts(result: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
+    """Map every row of an executed DuckDB ``result`` to a column-name dict.
+
+    Pass the value returned by ``con.execute(sql, params)``; the column names
+    come from ``result.description`` so the row→model mapping is **by name**,
+    not by positional ``row[N]`` index (which silently shifts every field when a
+    column is inserted mid-``SELECT`` and the type checker can't catch it)."""
+    columns = [c[0] for c in result.description]
+    return [dict(zip(columns, row, strict=True)) for row in result.fetchall()]
+
+
+def fetch_one_dict(result: duckdb.DuckDBPyConnection) -> dict[str, Any] | None:
+    """Like :func:`fetch_all_dicts` for a single row; ``None`` when no row."""
+    columns = [c[0] for c in result.description]
+    row = result.fetchone()
+    return dict(zip(columns, row, strict=True)) if row is not None else None
 
 
 def bulk_insert_arrow(

@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import duckdb
 
+from ghsci.storage.duckdb._shared import coerce_json, fetch_all_dicts, fetch_one_dict
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature_type import FeatureTypeRow, GeometryFamily
@@ -17,15 +18,15 @@ _COLUMNS = (
 )
 
 
-def _row_from_tuple(row: tuple[Any, ...]) -> FeatureTypeRow:
+def _row_from_dict(d: dict[str, Any]) -> FeatureTypeRow:
     return FeatureTypeRow(
-        id=FeatureTypeId(row[0]),
-        type_slug=row[1],
-        name=row[2],
-        geometry_family=row[3],
-        description=row[4],
-        parent_type_slug=row[5],
-        metadata_json=json.loads(row[6]) if isinstance(row[6], str) else row[6],
+        id=FeatureTypeId(d["id"]),
+        type_slug=d["type_slug"],
+        name=d["name"],
+        geometry_family=d["geometry_family"],
+        description=d["description"],
+        parent_type_slug=d["parent_type_slug"],
+        metadata_json=coerce_json(d["metadata_json"]),
     )
 
 
@@ -43,10 +44,12 @@ class DuckdbFeatureTypeRepository:
         parent_type_slug: str | None = None,
         metadata_json: dict[str, Any] | None = None,
     ) -> FeatureTypeRow:
-        existing = self._con.execute(
-            f"SELECT {_COLUMNS} FROM curated.feature_type WHERE type_slug = ?",
-            [type_slug],
-        ).fetchone()
+        existing = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM curated.feature_type WHERE type_slug = ?",
+                [type_slug],
+            )
+        )
         if existing is not None:
             self._con.execute(
                 "UPDATE curated.feature_type SET name = ?, geometry_family = ?, "
@@ -61,12 +64,14 @@ class DuckdbFeatureTypeRepository:
                     type_slug,
                 ],
             )
-            row = self._con.execute(
-                f"SELECT {_COLUMNS} FROM curated.feature_type WHERE type_slug = ?",
-                [type_slug],
-            ).fetchone()
+            row = fetch_one_dict(
+                self._con.execute(
+                    f"SELECT {_COLUMNS} FROM curated.feature_type WHERE type_slug = ?",
+                    [type_slug],
+                )
+            )
             assert row is not None
-            return _row_from_tuple(row)
+            return _row_from_dict(row)
 
         new_id = uuid4()
         self._con.execute(
@@ -82,27 +87,33 @@ class DuckdbFeatureTypeRepository:
                 json.dumps(metadata_json or {}),
             ],
         )
-        row = self._con.execute(
-            f"SELECT {_COLUMNS} FROM curated.feature_type WHERE id = ?",
-            [str(new_id)],
-        ).fetchone()
+        row = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM curated.feature_type WHERE id = ?",
+                [str(new_id)],
+            )
+        )
         assert row is not None
-        return _row_from_tuple(row)
+        return _row_from_dict(row)
 
     def get_by_slug(self, type_slug: str) -> FeatureTypeRow:
-        row = self._con.execute(
-            f"SELECT {_COLUMNS} FROM curated.feature_type WHERE type_slug = ?",
-            [type_slug],
-        ).fetchone()
+        row = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM curated.feature_type WHERE type_slug = ?",
+                [type_slug],
+            )
+        )
         if row is None:
             raise NotFoundError(type_slug)
-        return _row_from_tuple(row)
+        return _row_from_dict(row)
 
     def list(self) -> list[FeatureTypeRow]:
-        rows = self._con.execute(
-            f"SELECT {_COLUMNS} FROM curated.feature_type ORDER BY type_slug"
-        ).fetchall()
-        return [_row_from_tuple(r) for r in rows]
+        rows = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM curated.feature_type ORDER BY type_slug"
+            )
+        )
+        return [_row_from_dict(r) for r in rows]
 
 
 __all__ = ["DuckdbFeatureTypeRepository"]

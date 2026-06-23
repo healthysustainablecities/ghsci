@@ -18,7 +18,14 @@ from uuid import uuid4
 
 import duckdb
 
-from ghsci.storage.duckdb._shared import aware as _aware
+from ghsci.storage.duckdb._shared import (
+    aware as _aware,
+)
+from ghsci.storage.duckdb._shared import (
+    coerce_json,
+    fetch_all_dicts,
+    fetch_one_dict,
+)
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import (
@@ -44,38 +51,40 @@ _RUN_COLUMNS = (
 )
 
 
-def _def_from_row(r: tuple[Any, ...]) -> ReportDefinitionRow:
+def _def_from_dict(d: dict[str, Any]) -> ReportDefinitionRow:
     return ReportDefinitionRow(
-        slug=r[0],
-        name=r[1],
-        category=r[2],
-        output_kind=r[3],
-        languages_supported=(
-            json.loads(r[4]) if isinstance(r[4], str) else (r[4] or [])
-        ),
-        inputs_json=json.loads(r[5]) if isinstance(r[5], str) else (r[5] or {}),
-        parameters_json=(json.loads(r[6]) if isinstance(r[6], str) else (r[6] or {})),
-        metadata_json=json.loads(r[7]) if isinstance(r[7], str) else (r[7] or {}),
-        synced_at=_aware(r[8]),
+        slug=d["slug"],
+        name=d["name"],
+        category=d["category"],
+        output_kind=d["output_kind"],
+        languages_supported=coerce_json(d["languages_supported"]) or [],
+        inputs_json=coerce_json(d["inputs_json"]) or {},
+        parameters_json=coerce_json(d["parameters_json"]) or {},
+        metadata_json=coerce_json(d["metadata_json"]) or {},
+        synced_at=_aware(d["synced_at"]),
     )
 
 
-def _run_from_row(r: tuple[Any, ...]) -> ReportRunRow:
-    rs_ids = json.loads(r[7]) if isinstance(r[7], str) else (r[7] or [])
+def _run_from_dict(d: dict[str, Any]) -> ReportRunRow:
+    rs_ids = coerce_json(d["indicator_result_set_ids"]) or []
     return ReportRunRow(
-        id=ReportRunId(r[0]),
-        report_slug=r[1],
-        task_id=TaskId(r[2]),
-        config_snapshot_id=ConfigSnapshotId(r[3]),
-        language=r[4],
-        parameters_json=json.loads(r[5]) if isinstance(r[5], str) else (r[5] or {}),
-        sources_json=json.loads(r[6]) if isinstance(r[6], str) else (r[6] or {}),
+        id=ReportRunId(d["id"]),
+        report_slug=d["report_slug"],
+        task_id=TaskId(d["task_id"]),
+        config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
+        language=d["language"],
+        parameters_json=coerce_json(d["parameters_json"]) or {},
+        sources_json=coerce_json(d["sources_json"]) or {},
         indicator_result_set_ids=[IndicatorResultSetId(i) for i in rs_ids],
-        output_asset_id=FileAssetId(r[8]) if r[8] is not None else None,
-        status=r[9],
-        error=r[10],
-        started_at=_aware(r[11]),
-        completed_at=_aware(r[12]),
+        output_asset_id=(
+            FileAssetId(d["output_asset_id"])
+            if d["output_asset_id"] is not None
+            else None
+        ),
+        status=d["status"],
+        error=d["error"],
+        started_at=_aware(d["started_at"]),
+        completed_at=_aware(d["completed_at"]),
     )
 
 
@@ -113,19 +122,23 @@ class DuckdbReportCatalogRepository:
                 )
 
     def list_active(self) -> list[ReportDefinitionRow]:
-        rows = self._con.execute(
-            f"SELECT {_DEF_COLUMNS} FROM curated.report_definition ORDER BY slug"
-        ).fetchall()
-        return [_def_from_row(r) for r in rows]
+        rows = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_DEF_COLUMNS} FROM curated.report_definition ORDER BY slug"
+            )
+        )
+        return [_def_from_dict(r) for r in rows]
 
     def get(self, slug: str) -> ReportDefinitionRow:
-        row = self._con.execute(
-            f"SELECT {_DEF_COLUMNS} FROM curated.report_definition WHERE slug = ?",
-            [slug],
-        ).fetchone()
+        row = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_DEF_COLUMNS} FROM curated.report_definition WHERE slug = ?",
+                [slug],
+            )
+        )
         if row is None:
             raise NotFoundError(slug)
-        return _def_from_row(row)
+        return _def_from_dict(row)
 
 
 class DuckdbReportRunRepository:
@@ -192,27 +205,33 @@ class DuckdbReportRunRepository:
         return self.get(run_id)
 
     def get(self, run_id: ReportRunId) -> ReportRunRow:
-        row = self._con.execute(
-            f"SELECT {_RUN_COLUMNS} FROM curated.report_run WHERE id = ?",
-            [str(run_id)],
-        ).fetchone()
+        row = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_RUN_COLUMNS} FROM curated.report_run WHERE id = ?",
+                [str(run_id)],
+            )
+        )
         if row is None:
             raise NotFoundError(str(run_id))
-        return _run_from_row(row)
+        return _run_from_dict(row)
 
     def list_runs(self, *, language: str | None = None) -> list[ReportRunRow]:
         if language is None:
-            rows = self._con.execute(
-                f"SELECT {_RUN_COLUMNS} FROM curated.report_run "
-                "ORDER BY started_at DESC"
-            ).fetchall()
+            rows = fetch_all_dicts(
+                self._con.execute(
+                    f"SELECT {_RUN_COLUMNS} FROM curated.report_run "
+                    "ORDER BY started_at DESC"
+                )
+            )
         else:
-            rows = self._con.execute(
-                f"SELECT {_RUN_COLUMNS} FROM curated.report_run "
-                "WHERE language = ? ORDER BY started_at DESC",
-                [language],
-            ).fetchall()
-        return [_run_from_row(r) for r in rows]
+            rows = fetch_all_dicts(
+                self._con.execute(
+                    f"SELECT {_RUN_COLUMNS} FROM curated.report_run "
+                    "WHERE language = ? ORDER BY started_at DESC",
+                    [language],
+                )
+            )
+        return [_run_from_dict(r) for r in rows]
 
 
 __all__ = ["DuckdbReportCatalogRepository", "DuckdbReportRunRepository"]

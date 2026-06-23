@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import duckdb
 
+from ghsci.storage.duckdb._shared import coerce_json, fetch_all_dicts, fetch_one_dict
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId, ScenarioId
 from ghsci.storage.interfaces.run import RunKind, RunRow, RunStatus
@@ -20,25 +21,24 @@ _COLUMNS = (
 )
 
 
-def _row_from_tuple(t: tuple[Any, ...]) -> RunRow:
-    intent = t[4]
-    if isinstance(intent, str):
-        intent = json.loads(intent)
+def _row_from_dict(d: dict[str, Any]) -> RunRow:
     return RunRow(
-        id=RunId(t[0]),
-        project_id=ProjectId(t[1]),
-        config_snapshot_id=ConfigSnapshotId(t[2]),
-        kind=t[3],
-        intent_json=intent or {},
-        scenario_id=ScenarioId(t[5]) if t[5] is not None else None,
-        status=t[6],
-        started_at=t[7],
-        completed_at=t[8],
-        error=t[9],
-        created_by=t[10],
-        code_version=t[11],
-        trace_context=t[12],
-        created_at=t[13],
+        id=RunId(d["id"]),
+        project_id=ProjectId(d["project_id"]),
+        config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
+        kind=d["kind"],
+        intent_json=coerce_json(d["intent_json"]) or {},
+        scenario_id=ScenarioId(d["scenario_id"])
+        if d["scenario_id"] is not None
+        else None,
+        status=d["status"],
+        started_at=d["started_at"],
+        completed_at=d["completed_at"],
+        error=d["error"],
+        created_by=d["created_by"],
+        code_version=d["code_version"],
+        trace_context=d["trace_context"],
+        created_at=d["created_at"],
     )
 
 
@@ -102,12 +102,12 @@ class DuckdbRunRepository:
         return self.get(run_id)
 
     def get(self, run_id: RunId) -> RunRow:
-        row = self._con.execute(
-            f"SELECT {_COLUMNS} FROM runs WHERE id = ?", [run_id]
-        ).fetchone()
+        row = fetch_one_dict(
+            self._con.execute(f"SELECT {_COLUMNS} FROM runs WHERE id = ?", [run_id])
+        )
         if row is None:
             raise NotFoundError(f"run {run_id} not found")
-        return _row_from_tuple(row)
+        return _row_from_dict(row)
 
     def open_run_if_none_in_flight(
         self,
@@ -159,49 +159,55 @@ class DuckdbRunRepository:
                 "AND scenario_id IS NULL AND status IN ('pending', 'running') "
                 "ORDER BY created_at DESC LIMIT 1"
             )
-            row = self._con.execute(sql, [project_id]).fetchone()
+            row = fetch_one_dict(self._con.execute(sql, [project_id]))
         else:
             sql = (
                 f"SELECT {_COLUMNS} FROM runs WHERE project_id = ? "
                 "AND scenario_id = ? AND status IN ('pending', 'running') "
                 "ORDER BY created_at DESC LIMIT 1"
             )
-            row = self._con.execute(sql, [project_id, scenario_id]).fetchone()
-        return _row_from_tuple(row) if row else None
+            row = fetch_one_dict(self._con.execute(sql, [project_id, scenario_id]))
+        return _row_from_dict(row) if row else None
 
     def find_any_in_flight(self) -> RunRow | None:
-        row = self._con.execute(
-            f"SELECT {_COLUMNS} FROM runs WHERE status IN ('pending', 'running') "
-            "ORDER BY created_at DESC LIMIT 1"
-        ).fetchone()
-        return _row_from_tuple(row) if row else None
+        row = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM runs WHERE status IN ('pending', 'running') "
+                "ORDER BY created_at DESC LIMIT 1"
+            )
+        )
+        return _row_from_dict(row) if row else None
 
     def list_for_project(
         self, project_id: ProjectId, *, limit: int = 50, kind: RunKind | None = None
     ) -> list[RunRow]:
         kind_clause = "AND kind = ? " if kind is not None else ""
         params: list[Any] = [project_id, *([kind] if kind is not None else []), limit]
-        rows = self._con.execute(
-            f"SELECT {_COLUMNS} FROM runs WHERE project_id = ? "
-            f"{kind_clause}"
-            "ORDER BY created_at DESC LIMIT ?",
-            params,
-        ).fetchall()
-        return [_row_from_tuple(r) for r in rows]
+        rows = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM runs WHERE project_id = ? "
+                f"{kind_clause}"
+                "ORDER BY created_at DESC LIMIT ?",
+                params,
+            )
+        )
+        return [_row_from_dict(r) for r in rows]
 
     def latest_succeeded(
         self, project_id: ProjectId, *, kind: RunKind | None = None
     ) -> RunRow | None:
         kind_clause = "AND kind = ? " if kind is not None else ""
         params: list[Any] = [project_id, *([kind] if kind is not None else [])]
-        row = self._con.execute(
-            f"SELECT {_COLUMNS} FROM runs WHERE project_id = ? "
-            "AND status IN ('succeeded', 'partial_success') "
-            f"{kind_clause}"
-            "ORDER BY created_at DESC LIMIT 1",
-            params,
-        ).fetchone()
-        return _row_from_tuple(row) if row else None
+        row = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM runs WHERE project_id = ? "
+                "AND status IN ('succeeded', 'partial_success') "
+                f"{kind_clause}"
+                "ORDER BY created_at DESC LIMIT 1",
+                params,
+            )
+        )
+        return _row_from_dict(row) if row else None
 
     def reconcile_orphaned(self) -> int:
         cur = self._con.execute(

@@ -25,7 +25,13 @@ import duckdb
 from ghsci.storage._closure_read import Direction, assert_acyclic_containment
 from ghsci.storage._relationship_validation import reject_self_loop, validate_kind
 from ghsci.storage.duckdb._shared import aware as _aware
-from ghsci.storage.duckdb._shared import bulk_insert_arrow, validate_feature_ids_current
+from ghsci.storage.duckdb._shared import (
+    bulk_insert_arrow,
+    coerce_json,
+    fetch_all_dicts,
+    fetch_one_dict,
+    validate_feature_ids_current,
+)
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.ids import (
     FeatureId,
@@ -55,24 +61,26 @@ _REL_COLUMNS = (
 )
 
 
-def _row_from_tuple(row: tuple[Any, ...]) -> RelationshipRow:
+def _row_from_dict(d: dict[str, Any]) -> RelationshipRow:
     return RelationshipRow(
-        id=RelationshipId(row[0]),
-        parent_feature_id=FeatureId(row[1]),
-        child_feature_id=FeatureId(row[2]),
-        relationship_kind=row[3],
-        relationship_metric=row[4],
-        distance_m=row[5],
-        derived_from_ingestion_run_id=IngestionRunId(row[6]),
-        scenario_id=ScenarioId(row[7]) if row[7] is not None else None,
-        is_removal=row[8],
-        metadata_json=(
-            json.loads(row[9]) if isinstance(row[9], str) else (row[9] or {})
+        id=RelationshipId(d["id"]),
+        parent_feature_id=FeatureId(d["parent_feature_id"]),
+        child_feature_id=FeatureId(d["child_feature_id"]),
+        relationship_kind=d["relationship_kind"],
+        relationship_metric=d["relationship_metric"],
+        distance_m=d["distance_m"],
+        derived_from_ingestion_run_id=IngestionRunId(
+            d["derived_from_ingestion_run_id"]
         ),
-        valid_from=_aware(row[10]),
-        valid_to=_aware(row[11]),
-        is_current=row[12],
-        created_at=_aware(row[13]),
+        scenario_id=(
+            ScenarioId(d["scenario_id"]) if d["scenario_id"] is not None else None
+        ),
+        is_removal=d["is_removal"],
+        metadata_json=coerce_json(d["metadata_json"]) or {},
+        valid_from=_aware(d["valid_from"]),
+        valid_to=_aware(d["valid_to"]),
+        is_current=d["is_current"],
+        created_at=_aware(d["created_at"]),
     )
 
 
@@ -98,13 +106,15 @@ class DuckdbFeatureRelationshipRepository:
     def _baseline_current_of_kind(
         self, relationship_kind: RelationshipKind
     ) -> list[RelationshipRow]:
-        rows = self._con.execute(
-            f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
-            "WHERE is_current = TRUE AND scenario_id IS NULL "
-            "AND relationship_kind = ?",
-            [relationship_kind],
-        ).fetchall()
-        return [_row_from_tuple(r) for r in rows]
+        rows = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
+                "WHERE is_current = TRUE AND scenario_id IS NULL "
+                "AND relationship_kind = ?",
+                [relationship_kind],
+            )
+        )
+        return [_row_from_dict(r) for r in rows]
 
     # ---- Write path -------------------------------------------------
 
@@ -165,13 +175,15 @@ class DuckdbFeatureRelationshipRepository:
         if not inserted_ids:
             return []
         placeholders = ",".join(["?"] * len(inserted_ids))
-        rows = self._con.execute(
-            f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
-            f"WHERE id IN ({placeholders})",
-            inserted_ids,
-        ).fetchall()
-        by_id = {str(r[0]): r for r in rows}
-        return [_row_from_tuple(by_id[i]) for i in inserted_ids]
+        rows = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
+                f"WHERE id IN ({placeholders})",
+                inserted_ids,
+            )
+        )
+        by_id = {str(r["id"]): r for r in rows}
+        return [_row_from_dict(by_id[i]) for i in inserted_ids]
 
     def retire_current_for_retired_features(self) -> None:
         """Retire current baseline relationships with retired endpoints."""
@@ -505,13 +517,15 @@ class DuckdbFeatureRelationshipRepository:
     ) -> list[RelationshipRow]:
         del child_type_slug
         if scenario_id is None:
-            rows = self._con.execute(
-                f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
-                "WHERE is_current = TRUE AND scenario_id IS NULL "
-                "AND parent_feature_id = ? AND relationship_kind = ?",
-                [str(parent_feature_id), relationship_kind],
-            ).fetchall()
-            return [_row_from_tuple(r) for r in rows]
+            rows = fetch_all_dicts(
+                self._con.execute(
+                    f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
+                    "WHERE is_current = TRUE AND scenario_id IS NULL "
+                    "AND parent_feature_id = ? AND relationship_kind = ?",
+                    [str(parent_feature_id), relationship_kind],
+                )
+            )
+            return [_row_from_dict(r) for r in rows]
         assert self._scenarios is not None, "scenario repo not bound"
         effective = apply_relationship_overlay(
             baseline=self._baseline_current_of_kind(relationship_kind),
@@ -529,14 +543,16 @@ class DuckdbFeatureRelationshipRepository:
         scenario_id: ScenarioId | None = None,
     ) -> RelationshipRow | None:
         if scenario_id is None:
-            row = self._con.execute(
-                f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
-                "WHERE is_current = TRUE AND scenario_id IS NULL "
-                "AND child_feature_id = ? AND relationship_kind = ? "
-                "LIMIT 1",
-                [str(child_feature_id), relationship_kind],
-            ).fetchone()
-            return _row_from_tuple(row) if row is not None else None
+            row = fetch_one_dict(
+                self._con.execute(
+                    f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
+                    "WHERE is_current = TRUE AND scenario_id IS NULL "
+                    "AND child_feature_id = ? AND relationship_kind = ? "
+                    "LIMIT 1",
+                    [str(child_feature_id), relationship_kind],
+                )
+            )
+            return _row_from_dict(row) if row is not None else None
         assert self._scenarios is not None, "scenario repo not bound"
         effective = apply_relationship_overlay(
             baseline=self._baseline_current_of_kind(relationship_kind),
@@ -708,21 +724,23 @@ class DuckdbFeatureRelationshipRepository:
     ) -> list[RelationshipRow]:
         del target_type_slug
         if scenario_id is None:
-            rows = self._con.execute(
-                f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
-                "WHERE is_current = TRUE AND scenario_id IS NULL "
-                "AND parent_feature_id = ? "
-                "AND relationship_kind = ? "
-                "AND relationship_metric = ? "
-                "AND distance_m IS NOT NULL AND distance_m <= ?",
-                [
-                    str(source_feature_id),
-                    relationship_kind,
-                    relationship_metric,
-                    float(max_distance_m),
-                ],
-            ).fetchall()
-            return [_row_from_tuple(r) for r in rows]
+            rows = fetch_all_dicts(
+                self._con.execute(
+                    f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
+                    "WHERE is_current = TRUE AND scenario_id IS NULL "
+                    "AND parent_feature_id = ? "
+                    "AND relationship_kind = ? "
+                    "AND relationship_metric = ? "
+                    "AND distance_m IS NOT NULL AND distance_m <= ?",
+                    [
+                        str(source_feature_id),
+                        relationship_kind,
+                        relationship_metric,
+                        float(max_distance_m),
+                    ],
+                )
+            )
+            return [_row_from_dict(r) for r in rows]
         assert self._scenarios is not None, "scenario repo not bound"
         effective = apply_relationship_overlay(
             baseline=self._baseline_current_of_kind(relationship_kind),
@@ -773,8 +791,8 @@ class DuckdbFeatureRelationshipRepository:
             if child_type_slug:
                 sql += " AND cf.type_slug = ?"
                 params.append(child_type_slug)
-            rows = self._con.execute(sql, params).fetchall()
-            return [_row_from_tuple(r) for r in rows]
+            rows = fetch_all_dicts(self._con.execute(sql, params))
+            return [_row_from_dict(r) for r in rows]
         assert self._scenarios is not None, "scenario repo not bound"
         return apply_relationship_overlay(
             baseline=self._baseline_current_of_kind(relationship_kind),

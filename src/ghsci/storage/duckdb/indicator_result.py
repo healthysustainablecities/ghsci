@@ -24,7 +24,13 @@ from uuid import uuid4
 import duckdb
 
 from ghsci.storage.duckdb._shared import aware as _aware
-from ghsci.storage.duckdb._shared import bulk_insert_arrow, validate_feature_ids_exist
+from ghsci.storage.duckdb._shared import (
+    bulk_insert_arrow,
+    coerce_json,
+    fetch_all_dicts,
+    fetch_one_dict,
+    validate_feature_ids_exist,
+)
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import DuplicateRunError, NotFoundError
 from ghsci.storage.ids import (
@@ -64,40 +70,44 @@ _RESULT_COLUMNS = (
 )
 
 
-def _set_from_row(r: tuple[Any, ...]) -> IndicatorResultSetRow:
+def _set_from_dict(d: dict[str, Any]) -> IndicatorResultSetRow:
     return IndicatorResultSetRow(
-        id=IndicatorResultSetId(r[0]),
-        indicator_slug=r[1],
-        task_id=TaskId(r[2]),
-        scenario_id=ScenarioId(r[3]) if r[3] is not None else None,
-        source_ingestion_run_id=IngestionRunId(r[4]) if r[4] is not None else None,
-        config_snapshot_id=ConfigSnapshotId(r[5]),
-        parameters_hash=r[6],
-        parameters_json=json.loads(r[7]) if isinstance(r[7], str) else (r[7] or {}),
-        input_fingerprint=r[8],
-        code_version=r[9],
-        status=r[10],
-        lineage_json=json.loads(r[11]) if isinstance(r[11], str) else (r[11] or {}),
-        created_at=_aware(r[12]),
-        completed_at=_aware(r[13]),
-        network_mode=r[14],
+        id=IndicatorResultSetId(d["id"]),
+        indicator_slug=d["indicator_slug"],
+        task_id=TaskId(d["task_id"]),
+        scenario_id=ScenarioId(d["scenario_id"])
+        if d["scenario_id"] is not None
+        else None,
+        source_ingestion_run_id=IngestionRunId(d["source_ingestion_run_id"])
+        if d["source_ingestion_run_id"] is not None
+        else None,
+        config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
+        parameters_hash=d["parameters_hash"],
+        parameters_json=coerce_json(d["parameters_json"]) or {},
+        input_fingerprint=d["input_fingerprint"],
+        code_version=d["code_version"],
+        status=d["status"],
+        lineage_json=coerce_json(d["lineage_json"]) or {},
+        created_at=_aware(d["created_at"]),
+        completed_at=_aware(d["completed_at"]),
+        network_mode=d["network_mode"],
     )
 
 
-def _result_from_row(r: tuple[Any, ...]) -> IndicatorResultRow:
+def _result_from_dict(d: dict[str, Any]) -> IndicatorResultRow:
     return IndicatorResultRow(
-        result_set_id=IndicatorResultSetId(r[1]),
-        feature_id=FeatureId(r[2]),
-        value_type=r[3],
-        value_numeric=r[4],
-        value_text=r[5],
-        value_json=json.loads(r[6]) if isinstance(r[6], str) else r[6],
-        unit=r[7],
-        quality_flag=r[8],
-        confidence=r[9],
-        status=r[10],
-        lineage_json=(json.loads(r[11]) if isinstance(r[11], str) else (r[11] or {})),
-        computed_at=_aware(r[12]),
+        result_set_id=IndicatorResultSetId(d["result_set_id"]),
+        feature_id=FeatureId(d["feature_id"]),
+        value_type=d["value_type"],
+        value_numeric=d["value_numeric"],
+        value_text=d["value_text"],
+        value_json=coerce_json(d["value_json"]),
+        unit=d["unit"],
+        quality_flag=d["quality_flag"],
+        confidence=d["confidence"],
+        status=d["status"],
+        lineage_json=coerce_json(d["lineage_json"]) or {},
+        computed_at=_aware(d["computed_at"]),
     )
 
 
@@ -300,13 +310,15 @@ class DuckdbIndicatorResultRepository:
     def get_result_set(
         self, result_set_id: IndicatorResultSetId
     ) -> IndicatorResultSetRow:
-        row = self._con.execute(
-            f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set WHERE id = ?",
-            [str(result_set_id)],
-        ).fetchone()
+        row = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set WHERE id = ?",
+                [str(result_set_id)],
+            )
+        )
         if row is None:
             raise NotFoundError(str(result_set_id))
-        return _set_from_row(row)
+        return _set_from_dict(row)
 
     def find_active_result_set(
         self,
@@ -319,14 +331,16 @@ class DuckdbIndicatorResultRepository:
         # ``network_mode IS NOT DISTINCT FROM ?`` matches NULL↔NULL too, so the
         # travel-mode dimension folds into the dup-guard beside scenario_id.
         scen_clause, scen_params = _scenario_predicate(scenario_id)
-        row = self._con.execute(
-            f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
-            f"WHERE indicator_slug = ? AND input_fingerprint = ? AND {scen_clause} "
-            "AND network_mode IS NOT DISTINCT FROM ? "
-            "AND status IN ('running', 'succeeded') LIMIT 1",
-            [indicator_slug, input_fingerprint, *scen_params, network_mode],
-        ).fetchone()
-        return _set_from_row(row) if row is not None else None
+        row = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
+                f"WHERE indicator_slug = ? AND input_fingerprint = ? AND {scen_clause} "
+                "AND network_mode IS NOT DISTINCT FROM ? "
+                "AND status IN ('running', 'succeeded') LIMIT 1",
+                [indicator_slug, input_fingerprint, *scen_params, network_mode],
+            )
+        )
+        return _set_from_dict(row) if row is not None else None
 
     def find_current_succeeded_result_set(
         self,
@@ -336,15 +350,17 @@ class DuckdbIndicatorResultRepository:
         network_mode: str | None = None,
     ) -> IndicatorResultSetRow | None:
         scen_clause, scen_params = _scenario_predicate(scenario_id)
-        row = self._con.execute(
-            f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
-            f"WHERE indicator_slug = ? AND {scen_clause} "
-            "AND network_mode IS NOT DISTINCT FROM ? "
-            "AND status = 'succeeded' "
-            "ORDER BY completed_at DESC NULLS LAST LIMIT 1",
-            [indicator_slug, *scen_params, network_mode],
-        ).fetchone()
-        return _set_from_row(row) if row is not None else None
+        row = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
+                f"WHERE indicator_slug = ? AND {scen_clause} "
+                "AND network_mode IS NOT DISTINCT FROM ? "
+                "AND status = 'succeeded' "
+                "ORDER BY completed_at DESC NULLS LAST LIMIT 1",
+                [indicator_slug, *scen_params, network_mode],
+            )
+        )
+        return _set_from_dict(row) if row is not None else None
 
     def current_succeeded_sets_by_slug(
         self,
@@ -355,12 +371,14 @@ class DuckdbIndicatorResultRepository:
         # One query over the deduped serving view (status='succeeded', current per
         # slug/scenario/mode) — no per-slug loop.
         scen_clause, scen_params = _scenario_predicate(scenario_id)
-        rows = self._con.execute(
-            f"SELECT {_SET_COLUMNS} FROM serving.indicator_result_set_v "
-            f"WHERE {scen_clause} AND network_mode IS NOT DISTINCT FROM ?",
-            [*scen_params, network_mode],
-        ).fetchall()
-        sets = [_set_from_row(r) for r in rows]
+        rows = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_SET_COLUMNS} FROM serving.indicator_result_set_v "
+                f"WHERE {scen_clause} AND network_mode IS NOT DISTINCT FROM ?",
+                [*scen_params, network_mode],
+            )
+        )
+        sets = [_set_from_dict(r) for r in rows]
         return {s.indicator_slug: s for s in sets}
 
     def reconcile_orphaned(self) -> int:
@@ -419,8 +437,8 @@ class DuckdbIndicatorResultRepository:
         if limit is not None:
             sql += f" LIMIT {int(limit)}"
 
-        rows = self._con.execute(sql, params).fetchall()
-        return [_result_from_row(r) for r in rows]
+        rows = fetch_all_dicts(self._con.execute(sql, params))
+        return [_result_from_dict(r) for r in rows]
 
     def list_values_for_set(
         self,
