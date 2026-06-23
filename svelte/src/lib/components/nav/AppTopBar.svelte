@@ -14,14 +14,12 @@
 	import { projectsQuery } from '$lib/api/queries';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import { analysisStateQuery, resultsViewable } from '$lib/api/analysis';
-	import { runProgressQuery } from '$lib/api/layers';
-	import { runProgressCount, liveFromSteps } from '$lib/api/runProgress';
+	import { activeRunProgress } from '$lib/api/activeRunProgress.svelte';
 	import { navSections, isActive, type NavSection } from '$lib/nav/sections';
 	import { topbar } from '$lib/stores/topbar.svelte';
 	import { activeRun } from '$lib/stores/activeRun.svelte';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
 	import HelpMenu from '$lib/components/nav/HelpMenu.svelte';
-	import { StatusPill } from '$lib/components/ui/status-pill';
 
 	type ProjectRow = { project_id: string; codename: string; name: string; created_at: string };
 
@@ -38,22 +36,6 @@
 	const indicators = projectIndicatorsQuery(() => projectStore.id);
 	const analysis = analysisStateQuery(() => projectStore.id);
 	const resultsReady = $derived(resultsViewable(indicators.data?.items ?? [], analysis.data));
-
-	// Mirror the settings layout's sync mapping (one sync indicator app-wide).
-	const syncVariant = $derived(
-		projectStore.syncStatus === 'synced'
-			? 'saved'
-			: projectStore.syncStatus === 'saving'
-				? 'working'
-				: 'error'
-	);
-	const syncLabel = $derived(
-		projectStore.syncStatus === 'synced'
-			? 'Changes saved'
-			: projectStore.syncStatus === 'saving'
-				? 'Autosaving…'
-				: 'Sync error'
-	);
 
 	async function switchTo(p: ProjectRow): Promise<void> {
 		if (p.project_id === projectStore.id) return;
@@ -77,20 +59,11 @@
 		activeRun.running && !(RUN_OWNER_ROUTES[activeRun.kind ?? ''] ?? []).includes(page.url.pathname)
 	);
 
-	// Badge progress via the SAME shared definition the owning pages use — the
+	// Badge progress via the SAME shared binding the dashboard cards use — the
 	// authoritative read-model (`indicators`, polled live during a compute) for
 	// indicator runs, task steps for applies. So the badge can never disagree with
-	// the page's bar.
-	const runProgress = runProgressQuery(() => activeRun.runId);
-	const badgeProgress = $derived(
-		runProgressCount({
-			kind: activeRun.kind,
-			items: indicators.data?.items ?? [],
-			live: liveFromSteps(runProgress.data?.steps),
-			taskCounts: runProgress.data?.task_counts,
-			running: activeRun.running
-		})
-	);
+	// the page's bar or the dashboard card.
+	const runProg = activeRunProgress(() => indicators.data?.items ?? []);
 </script>
 
 <header class="bg-background flex h-12 shrink-0 items-center gap-4 border-b px-4">
@@ -196,8 +169,8 @@
 					 DON'T own the run so the background job is followable from anywhere. -->
 				<RunIndicator
 					label={activeRun.label}
-					done={badgeProgress.count}
-					total={badgeProgress.total}
+					done={runProg.count}
+					total={runProg.total}
 					data-testid="run-badge"
 					title="A computation is running in the background — click to view progress"
 					onclick={() =>
@@ -217,7 +190,6 @@
 			>
 				<SlidersHorizontal class="size-4" />
 			</a>
-			<StatusPill variant={syncVariant} label={syncLabel} />
 		{/if}
 		<HelpMenu />
 	</div>

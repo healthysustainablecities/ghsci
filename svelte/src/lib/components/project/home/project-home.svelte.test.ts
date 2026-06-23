@@ -46,33 +46,58 @@ test('readiness banner points to the first missing settings section', async () =
 		.toHaveAttribute('href', '/settings/region');
 });
 
-test('status cards expose compact operational links', async () => {
+test('status cards render a view link, a start button, and fire onstart', async () => {
+	const onstart = vi.fn();
 	const screen = render(ProjectStatusCards, {
 		mapStatus: {
-			href: '/explore',
-			status: 'Up to date',
+			status: 'Ready',
 			statusDot: 'bg-emerald-500',
 			detail: '7 map layers',
-			actionLabel: 'Open map'
+			progress: null,
+			action: { mode: 'link', label: 'View map', href: '/explore' }
 		},
 		indicatorStatus: {
-			href: '/results',
-			value: '52 / 52',
-			detail: 'All computed',
-			actionLabel: 'View results',
-			progress: 100
-		}
+			status: 'Not computed',
+			statusDot: 'bg-muted-foreground',
+			detail: 'Compute to see results',
+			progress: null,
+			action: { mode: 'start', label: 'Compute indicators' }
+		},
+		onstart
 	});
 
+	// A `link` action is an anchor to the section; a `start` action is a button.
 	await expect
-		.element(screen.getByRole('link', { name: /map layers/i }))
+		.element(screen.getByRole('link', { name: /view map/i }))
 		.toHaveAttribute('href', '/explore');
+	await screen.getByRole('button', { name: 'Compute indicators' }).click();
+	expect(onstart).toHaveBeenCalledOnce();
+});
+
+test('status card hint action renders static text, not an interactive control', async () => {
+	const onstart = vi.fn();
+	const screen = render(ProjectStatusCards, {
+		mapStatus: {
+			status: 'Building…',
+			statusDot: 'bg-amber-500',
+			detail: '3 of 8 steps',
+			progress: 38,
+			action: { mode: 'link', label: 'View progress', href: '/explore' }
+		},
+		indicatorStatus: {
+			status: 'Waiting for map layers',
+			statusDot: 'bg-muted-foreground',
+			detail: 'Build map layers first',
+			progress: null,
+			action: { mode: 'hint', label: 'Build map layers first' }
+		},
+		onstart
+	});
+
+	await expect.element(screen.getByText('Waiting for map layers')).toBeInTheDocument();
 	await expect
-		.element(screen.getByRole('link', { name: /indicators/i }))
-		.toHaveAttribute('href', '/results');
-	await expect.element(screen.getByText('Open map')).toBeInTheDocument();
-	await expect.element(screen.getByText('View results')).toBeInTheDocument();
-	await expect.element(screen.getByRole('link', { name: /sources/i })).not.toBeInTheDocument();
+		.element(screen.getByRole('button', { name: /build map layers/i }))
+		.not.toBeInTheDocument();
 });
 
 test('project details stay secondary and do not expose codenames', async () => {
