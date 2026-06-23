@@ -5,36 +5,14 @@ import { queryKeys } from '$lib/api/queryKeys';
 import { unwrap } from '$lib/api/submit';
 import { hasViewableResults, type IndicatorListItem } from '$lib/api/indicators';
 import { activeRun } from '$lib/stores/activeRun.svelte';
+import type { components } from '$lib/api/schema';
 
-export type AnalysisStatus = 'missing' | 'current' | 'stale' | 'running' | 'failed' | 'incomplete';
-
-export type AnalysisComponentState = {
-	status: AnalysisStatus;
-	run_id: string | null;
-	reason_codes: string[];
-};
-
-export type AnalysisState = {
-	project_id: string;
-	map_layers: AnalysisComponentState;
-	indicators: AnalysisComponentState;
-	results: AnalysisComponentState;
-	overall_status: AnalysisStatus;
-	reasons: string[];
-	active_run_id: string | null;
-};
-
-/** Result of the reconcile action: the single next run launched (if any) to move
- *  the project toward `current`. `run_kind` tells the client which kind to track
- *  (`apply` → Explore build page; `indicator_only` → map stays live). `run_id`/
- *  `run_kind` are null when nothing was launched (already current / blocked). */
-export type AnalysisRun = {
-	project_id: string;
-	run_id: string | null;
-	run_kind: 'apply' | 'indicator_only' | null;
-	status: string;
-	state: AnalysisState;
-};
+// Generated from the backend Pydantic models (openapi-typescript) instead of
+// hand-typed mirrors, so the frontend types can't drift from the API contract.
+export type AnalysisState = components['schemas']['AnalysisState'];
+export type AnalysisComponentState = components['schemas']['AnalysisComponentState'];
+export type AnalysisRunResponse = components['schemas']['AnalysisRunResponse'];
+export type AnalysisStatus = AnalysisState['overall_status'];
 
 export function analysisStateQuery(projectId: () => string) {
 	return createQuery(() => ({
@@ -47,7 +25,7 @@ export function analysisStateQuery(projectId: () => string) {
 				await api.GET('/api/v1/projects/{project_id}/analysis/state', {
 					params: { path: { project_id: projectId() } }
 				})
-			) as AnalysisState
+			)
 	}));
 }
 
