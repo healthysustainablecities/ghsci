@@ -15,6 +15,11 @@ from uuid import uuid4
 
 import duckdb
 
+from ghsci.storage.duckdb._shared import (
+    coerce_json,
+    fetch_all_dicts,
+    fetch_one_dict,
+)
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import DuplicateIngestionError, NotFoundError
 from ghsci.storage.ids import (
@@ -36,23 +41,23 @@ _COLUMNS = (
 )
 
 
-def _row_from_tuple(row: tuple[Any, ...]) -> IngestionRunRow:
+def _row_from_dict(d: dict[str, Any]) -> IngestionRunRow:
     return IngestionRunRow(
-        id=IngestionRunId(row[0]),
-        source_id=DataSourceId(row[1]),
-        orchestrator=row[2],
-        orchestrator_run_id=RunId(row[3]),
-        transformation_step=row[4],
-        code_version=row[5],
-        idempotency_key=row[6],
-        source_content_sha256=row[7],
-        status=row[8],
-        started_at=row[9],
-        completed_at=row[10],
-        parameters_json=json.loads(row[11]) if isinstance(row[11], str) else row[11],
-        details_json=json.loads(row[12]) if isinstance(row[12], str) else row[12],
-        error=row[13],
-        config_snapshot_id=ConfigSnapshotId(row[14]),
+        id=IngestionRunId(d["id"]),
+        source_id=DataSourceId(d["source_id"]),
+        orchestrator=d["orchestrator"],
+        orchestrator_run_id=RunId(d["orchestrator_run_id"]),
+        transformation_step=d["transformation_step"],
+        code_version=d["code_version"],
+        idempotency_key=d["idempotency_key"],
+        source_content_sha256=d["source_content_sha256"],
+        status=d["status"],
+        started_at=d["started_at"],
+        completed_at=d["completed_at"],
+        parameters_json=coerce_json(d["parameters_json"]),
+        details_json=coerce_json(d["details_json"]),
+        error=d["error"],
+        config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
     )
 
 
@@ -110,12 +115,14 @@ class DuckdbIngestionRunRepository:
                     str(config_snapshot_id),
                 ],
             )
-            row = self._con.execute(
-                f"SELECT {_COLUMNS} FROM catalog.ingestion_run WHERE id = ?",
-                [str(new_id)],
-            ).fetchone()
+            row = fetch_one_dict(
+                self._con.execute(
+                    f"SELECT {_COLUMNS} FROM catalog.ingestion_run WHERE id = ?",
+                    [str(new_id)],
+                )
+            )
         assert row is not None
-        return _row_from_tuple(row)
+        return _row_from_dict(row)
 
     def complete_ingestion_run(
         self,
@@ -149,22 +156,26 @@ class DuckdbIngestionRunRepository:
         return self.get(run_id)
 
     def get(self, run_id: IngestionRunId) -> IngestionRunRow:
-        row = self._con.execute(
-            f"SELECT {_COLUMNS} FROM catalog.ingestion_run WHERE id = ?",
-            [str(run_id)],
-        ).fetchone()
+        row = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM catalog.ingestion_run WHERE id = ?",
+                [str(run_id)],
+            )
+        )
         if row is None:
             raise NotFoundError(str(run_id))
-        return _row_from_tuple(row)
+        return _row_from_dict(row)
 
     def find_by_idempotency_key(self, idempotency_key: str) -> IngestionRunRow | None:
-        row = self._con.execute(
-            f"SELECT {_COLUMNS} FROM catalog.ingestion_run "
-            "WHERE idempotency_key = ? AND status IN ('running', 'succeeded') "
-            "LIMIT 1",
-            [idempotency_key],
-        ).fetchone()
-        return _row_from_tuple(row) if row is not None else None
+        row = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM catalog.ingestion_run "
+                "WHERE idempotency_key = ? AND status IN ('running', 'succeeded') "
+                "LIMIT 1",
+                [idempotency_key],
+            )
+        )
+        return _row_from_dict(row) if row is not None else None
 
     def list_by_source(
         self,
@@ -173,18 +184,22 @@ class DuckdbIngestionRunRepository:
         status: IngestionStatus | None = None,
     ) -> list[IngestionRunRow]:
         if status is None:
-            rows = self._con.execute(
-                f"SELECT {_COLUMNS} FROM catalog.ingestion_run "
-                "WHERE source_id = ? ORDER BY started_at DESC",
-                [str(source_id)],
-            ).fetchall()
+            rows = fetch_all_dicts(
+                self._con.execute(
+                    f"SELECT {_COLUMNS} FROM catalog.ingestion_run "
+                    "WHERE source_id = ? ORDER BY started_at DESC",
+                    [str(source_id)],
+                )
+            )
         else:
-            rows = self._con.execute(
-                f"SELECT {_COLUMNS} FROM catalog.ingestion_run "
-                "WHERE source_id = ? AND status = ? ORDER BY started_at DESC",
-                [str(source_id), status],
-            ).fetchall()
-        return [_row_from_tuple(r) for r in rows]
+            rows = fetch_all_dicts(
+                self._con.execute(
+                    f"SELECT {_COLUMNS} FROM catalog.ingestion_run "
+                    "WHERE source_id = ? AND status = ? ORDER BY started_at DESC",
+                    [str(source_id), status],
+                )
+            )
+        return [_row_from_dict(r) for r in rows]
 
     def reconcile_orphaned(self) -> int:
         cur = self._con.execute(

@@ -18,7 +18,12 @@ from uuid import uuid4
 import duckdb
 
 from ghsci.storage.duckdb._shared import aware as _aware
-from ghsci.storage.duckdb._shared import bulk_insert_arrow, validate_feature_ids_current
+from ghsci.storage.duckdb._shared import (
+    bulk_insert_arrow,
+    coerce_json,
+    fetch_all_dicts,
+    validate_feature_ids_current,
+)
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.ids import (
     DataSourceId,
@@ -42,27 +47,25 @@ _COLUMNS = (
 )
 
 
-def _row_from_tuple(row: tuple[Any, ...]) -> ObservationRow:
+def _row_from_dict(d: dict[str, Any]) -> ObservationRow:
     return ObservationRow(
-        id=ObservationId(row[0]),
-        feature_id=FeatureId(row[1]),
-        source_id=DataSourceId(row[2]),
-        ingestion_run_id=IngestionRunId(row[3]),
-        attribute_key=row[4],
-        value_type=row[5],
-        value_numeric=row[6],
-        value_text=row[7],
-        value_json=(json.loads(row[8]) if isinstance(row[8], str) else row[8]),
-        unit=row[9],
-        quality_flag=row[10],
-        confidence=row[11],
-        lineage_json=(
-            json.loads(row[12]) if isinstance(row[12], str) else (row[12] or {})
-        ),
-        valid_from=_aware(row[13]),
-        valid_to=_aware(row[14]),
-        is_current=row[15],
-        created_at=_aware(row[16]),
+        id=ObservationId(d["id"]),
+        feature_id=FeatureId(d["feature_id"]),
+        source_id=DataSourceId(d["source_id"]),
+        ingestion_run_id=IngestionRunId(d["ingestion_run_id"]),
+        attribute_key=d["attribute_key"],
+        value_type=d["value_type"],
+        value_numeric=d["value_numeric"],
+        value_text=d["value_text"],
+        value_json=coerce_json(d["value_json"]),
+        unit=d["unit"],
+        quality_flag=d["quality_flag"],
+        confidence=d["confidence"],
+        lineage_json=coerce_json(d["lineage_json"]) or {},
+        valid_from=_aware(d["valid_from"]),
+        valid_to=_aware(d["valid_to"]),
+        is_current=d["is_current"],
+        created_at=_aware(d["created_at"]),
     )
 
 
@@ -164,12 +167,15 @@ class DuckdbObservationRepository:
         if not new_ids:
             return []
         placeholders = ",".join(["?"] * len(new_ids))
-        rows = self._con.execute(
-            f"SELECT {_COLUMNS} FROM curated.observation WHERE id IN ({placeholders})",
-            new_ids,
-        ).fetchall()
-        by_id = {str(r[0]): r for r in rows}
-        return [_row_from_tuple(by_id[i]) for i in new_ids]
+        dicts = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM curated.observation "
+                f"WHERE id IN ({placeholders})",
+                new_ids,
+            )
+        )
+        by_id = {str(d["id"]): d for d in dicts}
+        return [_row_from_dict(by_id[i]) for i in new_ids]
 
     def retire_current_for_retired_features(self) -> None:
         """Retire current observations whose feature row is no longer current."""
@@ -210,8 +216,8 @@ class DuckdbObservationRepository:
             f"WHERE {' AND '.join(clauses)} ORDER BY o.created_at, o.id"
         )
 
-        baseline_rows = self._con.execute(sql, params).fetchall()
-        rows = [_row_from_tuple(r) for r in baseline_rows]
+        baseline_dicts = fetch_all_dicts(self._con.execute(sql, params))
+        rows = [_row_from_dict(d) for d in baseline_dicts]
 
         if scenario_id is not None:
             assert self._scenarios is not None, "scenario repo not bound"
@@ -283,12 +289,14 @@ class DuckdbObservationRepository:
         *,
         scenario_id: ScenarioId | None = None,
     ) -> list[ObservationRow]:
-        baseline_rows = self._con.execute(
-            f"SELECT {_COLUMNS} FROM curated.observation "
-            "WHERE feature_id = ? AND is_current = TRUE",
-            [str(feature_id)],
-        ).fetchall()
-        rows = [_row_from_tuple(r) for r in baseline_rows]
+        baseline_dicts = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM curated.observation "
+                "WHERE feature_id = ? AND is_current = TRUE",
+                [str(feature_id)],
+            )
+        )
+        rows = [_row_from_dict(d) for d in baseline_dicts]
         if scenario_id is not None:
             assert self._scenarios is not None, "scenario repo not bound"
             rows = apply_observation_overlay(
