@@ -205,6 +205,32 @@ export function linePaint(
  *  reads as "no data", not zero. */
 export const NO_DATA_COLOR = 'rgba(15,23,42,0.06)';
 
+/** The classed colour expression both choropleth paint builders share: a `step`
+ *  over the attribute value (`['to-number', ['get', attr]]`) mapped to the scale's
+ *  ramp colours, wrapped in a `case(has attr → step, NO_DATA_COLOR)` so features
+ *  lacking the observation read as "no data". A degenerate (no-break) scale collapses
+ *  the `step` to its single colour. Used for BOTH `fill-color` and `circle-color` so
+ *  the two transports paint byte-identical colours from one source. */
+export function choroplethColorExpr(
+	attribute: string,
+	scale: ChoroplethScale
+): ExpressionSpecification {
+	let colorExpr: ExpressionSpecification | string;
+	if (scale.breaks.length === 0) {
+		colorExpr = scale.colors[0];
+	} else {
+		const step: unknown[] = ['step', ['to-number', ['get', attribute]], scale.colors[0]];
+		scale.breaks.forEach((b, i) => step.push(b, scale.colors[i + 1]));
+		colorExpr = step as ExpressionSpecification;
+	}
+	return [
+		'case',
+		['has', attribute],
+		colorExpr,
+		NO_DATA_COLOR
+	] as unknown as ExpressionSpecification;
+}
+
 /** Paint for a choropleth fill layer: a `step` over the attribute value (with a
  *  no-data case for features lacking the observation), plus a SUBTLE hairline
  *  outline. The outline is a faint white seam — not the layer's solid colour —
@@ -217,23 +243,9 @@ export function choroplethFillPaint(
 	opacity: number,
 	zoomScaling = true
 ): { fill: FillLayerSpecification['paint']; outline: LineLayerSpecification['paint'] } {
-	let colorExpr: ExpressionSpecification | string;
-	if (scale.breaks.length === 0) {
-		colorExpr = scale.colors[0];
-	} else {
-		const step: unknown[] = ['step', ['to-number', ['get', attribute]], scale.colors[0]];
-		scale.breaks.forEach((b, i) => step.push(b, scale.colors[i + 1]));
-		colorExpr = step as ExpressionSpecification;
-	}
-	const withNoData = [
-		'case',
-		['has', attribute],
-		colorExpr,
-		NO_DATA_COLOR
-	] as unknown as ExpressionSpecification;
 	return {
 		fill: {
-			'fill-color': withNoData,
+			'fill-color': choroplethColorExpr(attribute, scale),
 			'fill-opacity': hoverCase(opacity, Math.min(1, opacity + HOVER.opacityBoost))
 		},
 		outline: {
@@ -254,22 +266,8 @@ export function choroplethCirclePaint(
 	radiusPx = 4,
 	zoomScaling = true
 ): CircleLayerSpecification['paint'] {
-	let colorExpr: ExpressionSpecification | string;
-	if (scale.breaks.length === 0) {
-		colorExpr = scale.colors[0];
-	} else {
-		const step: unknown[] = ['step', ['to-number', ['get', attribute]], scale.colors[0]];
-		scale.breaks.forEach((b, i) => step.push(b, scale.colors[i + 1]));
-		colorExpr = step as ExpressionSpecification;
-	}
-	const withNoData = [
-		'case',
-		['has', attribute],
-		colorExpr,
-		NO_DATA_COLOR
-	] as unknown as ExpressionSpecification;
 	return {
-		'circle-color': withNoData,
+		'circle-color': choroplethColorExpr(attribute, scale),
 		'circle-radius': zoomWidth(CIRCLE_SHAPE, radiusPx, zoomScaling),
 		'circle-opacity': hoverCase(opacity, 1),
 		'circle-stroke-color': HOVER.haloColor,

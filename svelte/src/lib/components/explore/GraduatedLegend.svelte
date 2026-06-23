@@ -6,6 +6,7 @@
 	// matches the drawn colours.
 	import type { ChoroplethScale } from '$lib/choropleth';
 	import { compact } from '$lib/utils';
+	import PaletteSwatches from './PaletteSwatches.svelte';
 
 	let { scale, label = '' }: { scale: ChoroplethScale; label?: string } = $props();
 </script>
@@ -16,9 +17,7 @@
 	{/if}
 	<!-- Class colours, in order — identical to the map's `step` ramp. -->
 	<div class="flex h-2 overflow-hidden rounded-sm border">
-		{#each scale.colors as c, i (i)}
-			<span class="flex-1" style={`background-color:${c}`}></span>
-		{/each}
+		<PaletteSwatches colors={scale.colors} layout="flex" />
 	</div>
 	<div class="text-muted-foreground flex justify-between text-[10px] tabular-nums">
 		<span>{compact(scale.min)}</span>

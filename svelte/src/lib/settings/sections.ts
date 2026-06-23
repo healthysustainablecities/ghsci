@@ -16,3 +16,8 @@ export const settingsSections: SettingsSection[] = [
 	{ slug: 'config', label: 'Config (YAML)' },
 	{ slug: 'maintenance', label: 'Maintenance' }
 ];
+
+/** The route for a settings section. Every settings page lives at this path, so
+ *  this is the single place the URL shape is encoded (used by the sidebar and by
+ *  the readiness guidance that deep-links to a section). */
+export const settingsHref = (slug: string): string => `/settings/${slug}`;

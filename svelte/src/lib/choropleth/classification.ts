@@ -4,6 +4,7 @@
 // map, legend, histogram). Colour mapping lives in `scale.ts` + `palettes.ts`; the
 // MapLibre paint expressions live in `components/explore/paint.ts`. Methods sit in a
 // small registry so adding/removing one is local.
+import { quantileSorted } from 'd3-array';
 import { ckmeans } from 'simple-statistics';
 
 /** Classification scheme. `quantile` = equal-count bins; `equal` = equal-width
@@ -27,16 +28,13 @@ export const MAX_CLASSES = 9;
 type BreakFn = (sorted: number[], classes: number) => number[];
 
 const METHODS: Record<ClassMethod, BreakFn> = {
-	quantile: (sorted, classes) => {
-		const n = sorted.length;
-		const q = (p: number): number => {
-			const i = p * (n - 1);
-			const lo = Math.floor(i);
-			const hi = Math.ceil(i);
-			return sorted[lo] + (sorted[hi] - sorted[lo]) * (i - lo);
-		};
-		return Array.from({ length: classes - 1 }, (_, k) => q((k + 1) / classes));
-	},
+	quantile: (sorted, classes) =>
+		// d3 `quantileSorted` is the same linear-interpolation (R-7) percentile the
+		// hand-rolled `q(p)` computed; `sorted` is already ascending.
+		Array.from(
+			{ length: classes - 1 },
+			(_, k) => quantileSorted(sorted, (k + 1) / classes) as number
+		),
 	equal: (sorted, classes) => {
 		const min = sorted[0];
 		const max = sorted[sorted.length - 1];
