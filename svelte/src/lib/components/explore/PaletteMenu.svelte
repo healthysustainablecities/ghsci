@@ -3,6 +3,7 @@
 	import { Popover } from 'bits-ui';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import { PALETTES, paletteRamp } from './palettes';
+	import PaletteSwatches from './PaletteSwatches.svelte';
 
 	let { label = 'Change choropleth palette' }: { label?: string } = $props();
 	let open = $state(false);
@@ -31,9 +32,7 @@
 			class="grid"
 			style={`grid-template-columns: repeat(${activeSwatches.length}, minmax(0, 1fr));`}
 		>
-			{#each activeSwatches as color, i (`active-${i}`)}
-				<span style={`background:${color}`} aria-hidden="true"></span>
-			{/each}
+			<PaletteSwatches colors={activeSwatches} keyPrefix="active-" />
 		</span>
 	</Popover.Trigger>
 
@@ -66,9 +65,7 @@
 							class="grid h-3 overflow-hidden rounded-sm border border-white/20"
 							style={`grid-template-columns: repeat(${swatches.length}, minmax(0, 1fr));`}
 						>
-							{#each swatches as color, i (`${palette.id}-${i}`)}
-								<span style={`background:${color}`} aria-hidden="true"></span>
-							{/each}
+							<PaletteSwatches colors={swatches} keyPrefix={`${palette.id}-`} />
 						</span>
 						<span class="flex items-center justify-end">
 							{#if active}<Check class="size-3.5" />{/if}

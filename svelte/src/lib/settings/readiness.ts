@@ -1,4 +1,5 @@
 import type { ProjectDraftConfig } from '$lib/stores/project.svelte';
+import { settingsHref } from './sections';
 
 export type ReadinessStatus = 'complete' | 'missing' | 'warning' | 'optional';
 
@@ -22,77 +23,44 @@ export type SettingsGuide = {
 	hint: string;
 };
 
-const SECTION_GUIDES: Record<string, SettingsGuide> = {
-	name: {
-		slug: 'general',
-		label: 'General',
-		href: '/settings/general',
-		hint: 'Set project name, country, and target year.'
-	},
-	country: {
-		slug: 'general',
-		label: 'General',
-		href: '/settings/general',
-		hint: 'Set the project country code.'
-	},
-	target_year: {
-		slug: 'general',
-		label: 'General',
-		href: '/settings/general',
-		hint: 'Set the analysis target year.'
-	},
-	region: {
-		slug: 'region',
-		label: 'Region',
-		href: '/settings/region',
-		hint: 'Define and update the study area.'
-	},
+// Config-path → settings-section guidance. Keyed by the FIRST config-path
+// segment (a different key space from the section slug), and the labels here are
+// the guidance-context labels (e.g. 'Sources' for the population/OSM group),
+// which intentionally differ from the sidebar labels in `settings/sections.ts`
+// — so this stays its own table. Only the route is shared, via `settingsHref`.
+const SECTION_GUIDES: Record<string, Omit<SettingsGuide, 'href'>> = {
+	name: { slug: 'general', label: 'General', hint: 'Set project name, country, and target year.' },
+	country: { slug: 'general', label: 'General', hint: 'Set the project country code.' },
+	target_year: { slug: 'general', label: 'General', hint: 'Set the analysis target year.' },
+	region: { slug: 'region', label: 'Region', hint: 'Define and update the study area.' },
 	sources: {
 		slug: 'population',
 		label: 'Sources',
-		href: '/settings/population',
 		hint: 'Configure population and OSM sources.'
 	},
 	street_network: {
 		slug: 'network',
 		label: 'Street Network',
-		href: '/settings/network',
 		hint: 'Review street-network settings.'
 	},
-	indicators: {
-		slug: 'indicators',
-		label: 'Indicators',
-		href: '/settings/indicators',
-		hint: 'Review indicator overrides.'
-	}
+	indicators: { slug: 'indicators', label: 'Indicators', hint: 'Review indicator overrides.' }
 };
+
+function guideWithHref(g: Omit<SettingsGuide, 'href'>): SettingsGuide {
+	return { ...g, href: settingsHref(g.slug) };
+}
 
 export function settingsGuideForConfigPath(path: string): SettingsGuide {
 	const parts = path.replace(/^\//, '').split('/');
 	const first = parts[0] || 'name';
 	if (first === 'sources' && parts[1] === 'osm') {
-		return {
-			slug: 'osm',
-			label: 'OSM Data',
-			href: '/settings/osm',
-			hint: 'Configure the OSM source.'
-		};
+		return guideWithHref({ slug: 'osm', label: 'OSM Data', hint: 'Configure the OSM source.' });
 	}
 	if (first === 'sources' && parts[1] === 'gtfs') {
-		return {
-			slug: 'gtfs',
-			label: 'Public transport',
-			href: '/settings/gtfs',
-			hint: 'Review GTFS feeds.'
-		};
+		return guideWithHref({ slug: 'gtfs', label: 'Public transport', hint: 'Review GTFS feeds.' });
 	}
-	return (
-		SECTION_GUIDES[first] ?? {
-			slug: 'general',
-			label: first,
-			href: '/settings/general',
-			hint: 'Needs attention.'
-		}
+	return guideWithHref(
+		SECTION_GUIDES[first] ?? { slug: 'general', label: first, hint: 'Needs attention.' }
 	);
 }
 
@@ -223,12 +191,11 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 	const gtfs = gtfsStatus(config);
 
 	const baseSections: Array<
-		Omit<ReadinessSection, 'guidanceTitle' | 'guidanceMessage' | 'severity' | 'marker'>
+		Omit<ReadinessSection, 'guidanceTitle' | 'guidanceMessage' | 'severity' | 'marker' | 'href'>
 	> = [
 		{
 			slug: 'general',
 			label: 'General',
-			href: '/settings/general',
 			status: generalComplete ? 'complete' : 'missing',
 			required: true,
 			message: generalComplete ? 'Project basics are set.' : 'Add project name, country, and year.'
@@ -236,7 +203,6 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 		{
 			slug: 'region',
 			label: 'Region',
-			href: '/settings/region',
 			status: regionComplete(config.region) ? 'complete' : 'missing',
 			required: true,
 			message: regionComplete(config.region)
@@ -246,7 +212,6 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 		{
 			slug: 'population',
 			label: 'Population',
-			href: '/settings/population',
 			status: populationComplete ? 'complete' : 'missing',
 			required: true,
 			message: populationComplete ? 'Population source is ready.' : 'Choose a population source.'
@@ -254,7 +219,6 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 		{
 			slug: 'osm',
 			label: 'OSM Data',
-			href: '/settings/osm',
 			status: osmComplete ? 'complete' : 'missing',
 			required: true,
 			message: osmComplete ? 'OSM source is ready.' : 'Choose an OSM source.'
@@ -262,7 +226,6 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 		{
 			slug: 'network',
 			label: 'Street Network',
-			href: '/settings/network',
 			status: 'complete',
 			required: false,
 			message: 'Defaults are ready.'
@@ -270,7 +233,6 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 		{
 			slug: 'gtfs',
 			label: 'Public transport',
-			href: '/settings/gtfs',
 			status: gtfs.status,
 			required: false,
 			message: gtfs.message
@@ -278,7 +240,6 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 		{
 			slug: 'indicators',
 			label: 'Indicators',
-			href: '/settings/indicators',
 			status: 'complete',
 			required: false,
 			message: 'Defaults are ready.'
@@ -286,6 +247,7 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 	];
 	const sections: ReadinessSection[] = baseSections.map((section) => ({
 		...section,
+		href: settingsHref(section.slug),
 		...guidanceFor(section.slug, section.status)
 	}));
 

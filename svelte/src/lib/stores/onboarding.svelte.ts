@@ -3,6 +3,7 @@
 // effects. These are one-shot UI flags only; the getting-started CHECKLIST
 // PROGRESS is never stored here — it is derived from real project state every
 // render (see onboarding/signals.ts) so it can't drift.
+import { readJson, writeJson } from './_localStore';
 
 const KEY = 'ghsci_onboarding';
 
@@ -20,15 +21,7 @@ export class OnboardingStore {
 	flags = $state<Flags>({ ...DEFAULTS });
 
 	constructor() {
-		if (typeof window === 'undefined') return;
-		const raw = localStorage.getItem(KEY);
-		if (raw) {
-			try {
-				this.flags = { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Flags>) };
-			} catch (e) {
-				console.error('Failed to parse onboarding flags:', e);
-			}
-		}
+		this.flags = { ...DEFAULTS, ...readJson<Partial<Flags>>(KEY, {}) };
 	}
 
 	/** First-run welcome dialog has been seen/dismissed. */
@@ -57,12 +50,7 @@ export class OnboardingStore {
 	}
 
 	private persist(): void {
-		if (typeof window === 'undefined') return;
-		try {
-			localStorage.setItem(KEY, JSON.stringify(this.flags));
-		} catch (e) {
-			console.warn('LocalStorage unavailable; onboarding flags not saved.', e);
-		}
+		writeJson(KEY, this.flags);
 	}
 }
 
