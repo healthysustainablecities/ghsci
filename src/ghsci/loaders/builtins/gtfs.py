@@ -227,7 +227,7 @@ def _stop_record_from_json(d: dict[str, Any]) -> _StopRecord:
         namespaced_stop_id=d["namespaced_stop_id"],
         feed_id=d["feed_id"],
         raw_stop_id=d["raw_stop_id"],
-        geometry=shapely.wkb.loads(bytes.fromhex(d["geometry_wkb_hex"])),
+        geometry=_upstreams.decode_wkb_hex(d["geometry_wkb_hex"]),
         headway_min=d["headway_min"],
         num_trips=d["num_trips"],
         route_types=d["route_types"],

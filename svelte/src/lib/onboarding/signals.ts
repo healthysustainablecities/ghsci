@@ -9,7 +9,11 @@
 // it); the manifest and the renderer never change.
 
 import { getProjectReadiness, type ProjectReadiness } from '$lib/settings/readiness';
-import { resultsViewable, type AnalysisState } from '$lib/api/analysis';
+import {
+	resultsViewable,
+	type AnalysisState,
+	type AnalysisComponentState
+} from '$lib/api/analysis';
 import type { IndicatorListItem } from '$lib/api/indicators';
 import type { ProjectDraftConfig } from '$lib/stores/project/types';
 
@@ -37,11 +41,26 @@ type ComputeInput = {
 	loading: boolean;
 };
 
-/** A component-state "exists" (current or stale) counts as done for a milestone:
- *  the user has reached it. Only missing/failed/running mean not-yet-done. */
-function existsAsDone(status: string | undefined, loading: boolean): StepState {
-	if (status === undefined) return loading ? 'unknown' : 'todo';
-	return status === 'current' || status === 'stale' ? 'done' : 'todo';
+/** Map layers are "built" once their state is `current` or `stale`. The backend
+ *  reports `missing` for never-built and `running` mid-build, so neither status
+ *  false-positives as done; `stale` only ever means "built before, inputs since
+ *  changed". `unknown` while the query is still loading (R4). */
+function builtAsDone(state: AnalysisComponentState | undefined, loading: boolean): StepState {
+	if (state === undefined) return loading ? 'unknown' : 'todo';
+	return state.status === 'current' || state.status === 'stale' ? 'done' : 'todo';
+}
+
+/** Indicators are "done" once ANY indicator has a stored result — read from the
+ *  actual catalog, NOT the analysis freshness status. The freshness `status` is
+ *  unreliable here: during a map build the backend reports indicators as `stale`
+ *  (with no reason codes) even though none have ever been computed. The catalog's
+ *  `computed` flag is the authoritative "have results?" signal. */
+function computedAsDone(
+	items: readonly IndicatorListItem[] | undefined,
+	loading: boolean
+): StepState {
+	if (items === undefined) return loading ? 'unknown' : 'todo';
+	return items.some((i) => i.computed) ? 'done' : 'todo';
 }
 
 export function computeSignals(input: ComputeInput): OnboardingSignals {
@@ -49,8 +68,8 @@ export function computeSignals(input: ComputeInput): OnboardingSignals {
 	const resultsDone = analysis === undefined && loading;
 	return {
 		readiness: getProjectReadiness(config),
-		ingest: existsAsDone(analysis?.map_layers.status, loading),
-		indicators: existsAsDone(analysis?.indicators.status, loading),
+		ingest: builtAsDone(analysis?.map_layers, loading),
+		indicators: computedAsDone(indicators, loading),
 		results: resultsDone ? 'unknown' : resultsViewable(indicators ?? [], analysis) ? 'done' : 'todo'
 	};
 }

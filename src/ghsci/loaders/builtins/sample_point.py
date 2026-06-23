@@ -68,6 +68,7 @@ from shapely.geometry.base import BaseGeometry
 
 from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._geometry import wkb_hex
+from ghsci.loaders.builtins._upstreams import decode_wkb_hex
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (
@@ -515,7 +516,7 @@ class SamplePointLoader:
         for feat in feats:
             if feat.type_slug != "grid_cell":
                 continue
-            polygon = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
+            polygon = decode_wkb_hex(feat.geometry_wkb_hex)
             yield feat.id, feat.source_record_ref, polygon
 
     def _load_region_polygon(
@@ -526,7 +527,7 @@ class SamplePointLoader:
         when absent. Used to clip origins to the unbuffered analysis region."""
         for feat in region_result.applied.get("features", []):
             if feat.type_slug == "region" and feat.source_record_ref == record_ref:
-                return shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
+                return decode_wkb_hex(feat.geometry_wkb_hex)
         return None
 
     def _analysis_region_prepared(

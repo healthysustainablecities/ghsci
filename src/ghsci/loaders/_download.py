@@ -1,0 +1,95 @@
+"""Shared file-I/O + HTTP-download primitives for loaders.
+
+Single home for two patterns that were duplicated across the fetch loaders:
+
+- :func:`atomic_write` — write to a unique temp sibling then atomically
+  ``replace`` it into place, so a concurrent apply never sees a truncated file.
+- :func:`download_to_file` — stream a URL to a local path with a connect/read
+  split timeout and connection-establishment retries.
+
+``download_to_file`` is the population + GTFS download policy (it was previously
+``_population_fetch._download_to_cache``, which ``_gtfs_fetch`` reached into as a
+private cross-module import). OsmLoader's Mode-B fetch keeps its OWN downloader:
+it uses ``raise_for_status`` + no retry transport + interleaved MD5 verification
+feeding the content-addressed artifact cache, so its retry/error semantics differ
+deliberately — do not route it through here without changing its behaviour.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+_DOWNLOAD_CHUNK = 1024 * 1024
+
+
+def atomic_write(dest: Path, write_fn: Callable[[Path], object]) -> object:
+    """Write to a unique temp sibling of ``dest`` then atomically ``replace`` it
+    into place, so a concurrent apply never sees a truncated file. ``write_fn``
+    receives the temp path and writes the payload; if it returns ``False`` the
+    write is treated as "no content" and ``dest`` is left untouched (used by the
+    404 / sparse-tile path). Returns whatever ``write_fn`` returned. The temp is
+    always cleaned up. A uuid4 token names the temp (the prior ``id(obj)`` token
+    recycled after GC)."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_suffix(dest.suffix + f".part-{uuid4().hex}")
+    try:
+        result = write_fn(part)
+        if result is not False:
+            part.replace(dest)
+        return result
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def download_to_file(
+    url: str,
+    dest: Path,
+    *,
+    timeout_s: float,
+    allow_missing: bool = False,
+    transport: Any = None,
+) -> bool:
+    """Stream ``url`` to ``dest`` via :func:`atomic_write` (``.part`` temp then
+    atomic rename). Returns ``True`` on success. With ``allow_missing`` a 404
+    returns ``False`` (used for the sparse GHSL tile grid, where ocean tiles
+    legitimately 404); otherwise a non-200 raises ``RuntimeError`` with the URL.
+
+    ``transport`` is an injection seam for tests (an ``httpx.MockTransport``);
+    production passes ``None`` and gets an ``httpx.HTTPTransport(retries=3)``."""
+    import httpx
+
+    # Separate connect timeout: a dead/unreachable host should fail in
+    # seconds, while reads stay generous (``timeout_s``) for the large
+    # country/tile payloads (~90 MB for a WorldPop per-country file).
+    timeout = httpx.Timeout(timeout_s, connect=30.0)
+    # Retry only connection-establishment failures (transient DNS / TCP reset
+    # on a long ~90 MB transfer). HTTPTransport(retries=) does NOT retry
+    # mid-body read failures or 5xx — the ``.part`` temp + atomic rename
+    # already guard against partial bodies, and silently re-pulling on a 5xx
+    # could mask a real upstream outage. follow_redirects + timeout live on the
+    # Client (WorldPop / GHSL 30x to the actual file).
+    if transport is None:
+        transport = httpx.HTTPTransport(retries=3)
+
+    def _write(part: Path) -> bool:
+        with (
+            httpx.Client(
+                transport=transport, follow_redirects=True, timeout=timeout
+            ) as client,
+            client.stream("GET", url) as response,
+        ):
+            if response.status_code == 404 and allow_missing:
+                return False  # sparse-tile 404 → leave dest untouched
+            if response.status_code != 200:
+                raise RuntimeError(
+                    f"population fetch failed: HTTP {response.status_code} for {url}"
+                )
+            with part.open("wb") as fh:
+                for chunk in response.iter_bytes(_DOWNLOAD_CHUNK):
+                    fh.write(chunk)
+        return True
+
+    return atomic_write(dest, _write) is not False

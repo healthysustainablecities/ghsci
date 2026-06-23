@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import duckdb
 
+from ghsci.storage.duckdb._shared import coerce_json, fetch_all_dicts, fetch_one_dict
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import DataSourceId, FileAssetId, IngestionRunId
 from ghsci.storage.interfaces.file_asset import FileAssetRow, FileAssetZone
@@ -20,21 +21,25 @@ _COLUMNS = (
 )
 
 
-def _row_from_tuple(row: tuple[Any, ...]) -> FileAssetRow:
+def _row_from_dict(d: dict[str, Any]) -> FileAssetRow:
     return FileAssetRow(
-        id=FileAssetId(row[0]),
-        source_id=DataSourceId(row[1]) if row[1] is not None else None,
-        ingestion_run_id=IngestionRunId(row[2]) if row[2] is not None else None,
-        zone=row[3],
-        storage_uri=row[4],
-        format=row[5],
-        crs=row[6],
-        resolution=row[7],
-        bounds_json=json.loads(row[8]) if isinstance(row[8], str) else row[8],
-        sha256=row[9],
-        size_bytes=row[10],
-        metadata_json=json.loads(row[11]) if isinstance(row[11], str) else row[11],
-        created_at=row[12],
+        id=FileAssetId(d["id"]),
+        source_id=DataSourceId(d["source_id"]) if d["source_id"] is not None else None,
+        ingestion_run_id=(
+            IngestionRunId(d["ingestion_run_id"])
+            if d["ingestion_run_id"] is not None
+            else None
+        ),
+        zone=d["zone"],
+        storage_uri=d["storage_uri"],
+        format=d["format"],
+        crs=d["crs"],
+        resolution=d["resolution"],
+        bounds_json=coerce_json(d["bounds_json"]),
+        sha256=d["sha256"],
+        size_bytes=d["size_bytes"],
+        metadata_json=coerce_json(d["metadata_json"]),
+        created_at=d["created_at"],
     )
 
 
@@ -57,12 +62,14 @@ class DuckdbFileAssetRepository:
         size_bytes: int | None = None,
         metadata_json: dict[str, Any] | None = None,
     ) -> FileAssetRow:
-        existing = self._con.execute(
-            f"SELECT {_COLUMNS} FROM catalog.file_asset WHERE storage_uri = ?",
-            [storage_uri],
-        ).fetchone()
+        existing = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM catalog.file_asset WHERE storage_uri = ?",
+                [storage_uri],
+            )
+        )
         if existing is not None:
-            return _row_from_tuple(existing)
+            return _row_from_dict(existing)
 
         new_id = uuid4()
         now = datetime.now(UTC)
@@ -85,40 +92,48 @@ class DuckdbFileAssetRepository:
                 now,
             ],
         )
-        row = self._con.execute(
-            f"SELECT {_COLUMNS} FROM catalog.file_asset WHERE id = ?",
-            [str(new_id)],
-        ).fetchone()
+        row = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM catalog.file_asset WHERE id = ?",
+                [str(new_id)],
+            )
+        )
         assert row is not None
-        return _row_from_tuple(row)
+        return _row_from_dict(row)
 
     def get(self, asset_id: FileAssetId) -> FileAssetRow:
-        row = self._con.execute(
-            f"SELECT {_COLUMNS} FROM catalog.file_asset WHERE id = ?",
-            [str(asset_id)],
-        ).fetchone()
+        row = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM catalog.file_asset WHERE id = ?",
+                [str(asset_id)],
+            )
+        )
         if row is None:
             raise NotFoundError(str(asset_id))
-        return _row_from_tuple(row)
+        return _row_from_dict(row)
 
     def list_by_run(self, ingestion_run_id: IngestionRunId) -> list[FileAssetRow]:
-        rows = self._con.execute(
-            f"SELECT {_COLUMNS} FROM catalog.file_asset "
-            "WHERE ingestion_run_id = ? ORDER BY created_at",
-            [str(ingestion_run_id)],
-        ).fetchall()
-        return [_row_from_tuple(r) for r in rows]
+        rows = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM catalog.file_asset "
+                "WHERE ingestion_run_id = ? ORDER BY created_at",
+                [str(ingestion_run_id)],
+            )
+        )
+        return [_row_from_dict(d) for d in rows]
 
     def list_assets(self, *, zone: FileAssetZone | None = None) -> list[FileAssetRow]:
         zone_clause = "WHERE zone = ? " if zone is not None else ""
         params = [zone] if zone is not None else []
-        rows = self._con.execute(
-            f"SELECT {_COLUMNS} FROM catalog.file_asset "
-            f"{zone_clause}"
-            "ORDER BY created_at DESC",
-            params,
-        ).fetchall()
-        return [_row_from_tuple(r) for r in rows]
+        rows = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM catalog.file_asset "
+                f"{zone_clause}"
+                "ORDER BY created_at DESC",
+                params,
+            )
+        )
+        return [_row_from_dict(d) for d in rows]
 
 
 __all__ = ["DuckdbFileAssetRepository"]

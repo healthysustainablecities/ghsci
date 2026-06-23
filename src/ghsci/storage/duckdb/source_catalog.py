@@ -10,6 +10,11 @@ from uuid import uuid4
 import duckdb
 from pydantic import HttpUrl
 
+from ghsci.storage.duckdb._shared import (
+    coerce_json,
+    fetch_all_dicts,
+    fetch_one_dict,
+)
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import DataSourceId
 from ghsci.storage.interfaces.source_catalog import (
@@ -29,34 +34,34 @@ _COLUMNS = (
 )
 
 
-def _row_from_tuple(row: tuple[Any, ...]) -> DataSourceRow:
-    citations = json.loads(row[9]) if isinstance(row[9], str) else (row[9] or [])
-    notes = json.loads(row[22]) if isinstance(row[22], str) else (row[22] or {})
+def _row_from_dict(d: dict[str, Any]) -> DataSourceRow:
+    citations = coerce_json(d["citations_json"]) or []
+    notes = coerce_json(d["notes_json"]) or {}
     return DataSourceRow(
-        id=DataSourceId(row[0]),
-        slot_name=row[1],
-        provider=row[2],
-        storage_type=row[3],
-        integration_role=row[4],
-        loader=row[5],
-        preset_id=row[6],
-        title=row[7],
-        short_name=row[8],
+        id=DataSourceId(d["id"]),
+        slot_name=d["slot_name"],
+        provider=d["provider"],
+        storage_type=d["storage_type"],
+        integration_role=d["integration_role"],
+        loader=d["loader"],
+        preset_id=d["preset_id"],
+        title=d["title"],
+        short_name=d["short_name"],
         citations_json=list(citations),
-        attribution=row[10],
-        license=row[11],
-        methodology_url=row[12],
-        coverage_temporal_from=row[13],
-        coverage_temporal_to=row[14],
-        coverage_spatial=row[15],
-        upstream_version=row[16],
-        last_known_upstream_version=row[17],
-        retrieved_at=row[18],
-        source_url=row[19],
-        storage_uri=row[20],
-        expected_update_frequency=row[21],
+        attribution=d["attribution"],
+        license=d["license"],
+        methodology_url=d["methodology_url"],
+        coverage_temporal_from=d["coverage_temporal_from"],
+        coverage_temporal_to=d["coverage_temporal_to"],
+        coverage_spatial=d["coverage_spatial"],
+        upstream_version=d["upstream_version"],
+        last_known_upstream_version=d["last_known_upstream_version"],
+        retrieved_at=d["retrieved_at"],
+        source_url=d["source_url"],
+        storage_uri=d["storage_uri"],
+        expected_update_frequency=d["expected_update_frequency"],
         notes_json=dict(notes),
-        created_at=row[23],
+        created_at=d["created_at"],
     )
 
 
@@ -84,14 +89,16 @@ class DuckdbSourceCatalogRepository:
                     f"register_or_get_source requires citation.{required}"
                 )
 
-        existing = self._con.execute(
-            f"SELECT {_COLUMNS} FROM catalog.data_source "
-            "WHERE slot_name = ? AND ((upstream_version IS NULL AND ? IS NULL) "
-            "                         OR upstream_version = ?)",
-            [slot_name, upstream_version, upstream_version],
-        ).fetchone()
+        existing = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM catalog.data_source "
+                "WHERE slot_name = ? AND ((upstream_version IS NULL AND ? IS NULL) "
+                "                         OR upstream_version = ?)",
+                [slot_name, upstream_version, upstream_version],
+            )
+        )
         if existing is not None:
-            return _row_from_tuple(existing)
+            return _row_from_dict(existing)
 
         coverage = coverage or {}
         provenance = provenance or {}
@@ -129,27 +136,33 @@ class DuckdbSourceCatalogRepository:
                 now,
             ],
         )
-        row = self._con.execute(
-            f"SELECT {_COLUMNS} FROM catalog.data_source WHERE id = ?",
-            [str(new_id)],
-        ).fetchone()
+        row = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM catalog.data_source WHERE id = ?",
+                [str(new_id)],
+            )
+        )
         assert row is not None
-        return _row_from_tuple(row)
+        return _row_from_dict(row)
 
     def get(self, source_id: DataSourceId) -> DataSourceRow:
-        row = self._con.execute(
-            f"SELECT {_COLUMNS} FROM catalog.data_source WHERE id = ?",
-            [str(source_id)],
-        ).fetchone()
+        row = fetch_one_dict(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM catalog.data_source WHERE id = ?",
+                [str(source_id)],
+            )
+        )
         if row is None:
             raise NotFoundError(str(source_id))
-        return _row_from_tuple(row)
+        return _row_from_dict(row)
 
     def list(self) -> list[DataSourceRow]:
-        rows = self._con.execute(
-            f"SELECT {_COLUMNS} FROM catalog.data_source ORDER BY slot_name"
-        ).fetchall()
-        return [_row_from_tuple(r) for r in rows]
+        rows = fetch_all_dicts(
+            self._con.execute(
+                f"SELECT {_COLUMNS} FROM catalog.data_source ORDER BY slot_name"
+            )
+        )
+        return [_row_from_dict(r) for r in rows]
 
     def update_provenance(
         self,

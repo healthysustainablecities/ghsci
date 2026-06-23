@@ -11,9 +11,9 @@ entry carries a ``fetch`` spec instead of an uploaded ``source_path``, and by th
 - **transitland** (API key) — ``GET /api/v2/rest/feeds?bbox=…&apikey=KEY`` for
   discovery; download via ``/feeds/{onestop_id}/download_latest_feed_version``.
 
-Downloads reuse the population ``_download_to_cache`` streaming/atomic helper into
-a content-addressed file under ``<cache_dir>``. ``transport`` is an injection seam
-for tests (an ``httpx.MockTransport``); production passes ``None``.
+Downloads reuse the shared ``ghsci.loaders._download.download_to_file`` streaming/
+atomic helper into a content-addressed file under ``<cache_dir>``. ``transport`` is
+an injection seam for tests (an ``httpx.MockTransport``); production passes ``None``.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.loaders.builtins._population_fetch import _download_to_cache
+from ghsci.loaders._download import download_to_file
 
 GtfsProvider = Literal["mobilitydatabase", "transitland"]
 GtfsCandidateMatchQuality = Literal["verified", "weak_metadata", "rejected"]
@@ -266,7 +266,7 @@ def fetch_feed(
     if dest.exists() and not spec.force_refetch:
         return dest
     url = _download_url_for(spec, api_key=api_key)
-    _download_to_cache(url, dest, timeout_s=spec.timeout_s, transport=transport)
+    download_to_file(url, dest, timeout_s=spec.timeout_s, transport=transport)
     return dest
 
 

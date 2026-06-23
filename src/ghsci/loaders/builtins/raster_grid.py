@@ -33,7 +33,6 @@ from __future__ import annotations
 from typing import Any, Literal
 from uuid import UUID
 
-import shapely.wkb
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from ghsci.loaders.builtins import _upstreams
@@ -405,7 +404,7 @@ class RasterGridLoader:
             PopulationFetchSpec,
             fetch_population_raster,
         )
-        from ghsci.loaders.builtins._region_geometry import (
+        from ghsci.loaders.builtins._upstreams import (
             region_aoi_bbox,
             region_aoi_country_alpha2,
         )
@@ -554,9 +553,7 @@ class RasterGridLoader:
         region_feat = _upstreams.region_feature(
             region_result, params.region_record_ref, loader_name="RasterGridLoader"
         )
-        region_polygon_4326 = shapely.wkb.loads(
-            bytes.fromhex(region_feat.geometry_wkb_hex)
-        )
+        region_polygon_4326 = _upstreams.decode_wkb_hex(region_feat.geometry_wkb_hex)
         region_id: FeatureId = region_feat.id
         relationship_region_record_ref = (
             params.relationship_region_record_ref or params.region_record_ref
@@ -573,9 +570,7 @@ class RasterGridLoader:
         relationship_region_polygon_4326 = (
             region_polygon_4326
             if relationship_region_feat.id == region_feat.id
-            else shapely.wkb.loads(
-                bytes.fromhex(relationship_region_feat.geometry_wkb_hex)
-            )
+            else _upstreams.decode_wkb_hex(relationship_region_feat.geometry_wkb_hex)
         )
         relationship_region_id: FeatureId = relationship_region_feat.id
 
