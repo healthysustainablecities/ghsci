@@ -8,7 +8,8 @@
 	// The catalog is a single unified set — one slug per metric.
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
-	import { analysisStateQuery, analysisNeedsUpdate, reconcileAnalysis } from '$lib/api/analysis';
+	import { analysisStateQuery } from '$lib/api/analysis';
+	import { advanceProject } from '$lib/api/advanceProject';
 	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import { RUN_TERMINAL, runFailuresQuery, runProgressQuery } from '$lib/api/layers';
 	import { liveFromSteps, runProgressCount } from '$lib/api/runProgress';
@@ -115,55 +116,31 @@
 	const failures = runFailuresQuery(() => failedRunId);
 	const failedSteps = $derived(failures.data ?? []);
 
-	// Reconcile the project one step toward `current`: the server launches the single
-	// next run (ingest if map layers are stale, else compute) and tells us which kind.
+	// Reconcile the project one step toward `current` via the shared launcher (the
+	// optimistic-begin + track/clear mechanics live in advanceProject, used by the
+	// dashboard too). This page keeps only its own extras: the inline error, the no-op
+	// toasts, and the apply→indicator chaining (`awaitingNext`).
 	async function reconcile() {
 		runError = null;
-		// Go OPTIMISTIC (instant "Computing…" pill, synchronously before the POST) only
-		// when the freshness oracle predicts a run will actually launch. If the project is
-		// already current there is nothing to reconcile — flipping to the pill and snapping
-		// back the instant the server returns "nothing to launch" IS the flicker. So when
-		// nothing is predicted, confirm QUIETLY: `posting` disables the button for the fast
-		// no-op round-trip but no longer drives the pill (only `activeRun` does). The
-		// server's reply is authoritative either way (track()/clear() below).
-		if (analysisNeedsUpdate(analysis)) {
-			const optimisticKind = analysis?.map_layers.status === 'current' ? 'indicator_only' : 'apply';
-			activeRun.begin(optimisticKind, projectStore.id);
-		}
 		posting = true;
 		try {
-			const { data, error } = await reconcileAnalysis(projectStore.id, projectStore.config);
-			if (error || !data) {
-				activeRun.clear(); // roll back the optimistic state
-				runError = problemMessage(error);
+			const r = await advanceProject(projectStore.id, projectStore.config, analysis);
+			if (!r.ok) {
+				runError = r.message;
 				awaitingNext = false;
 				return;
 			}
-			const {
-				run_id,
-				run_kind,
-				status: analysisStatus
-			} = data as {
-				run_id: string | null;
-				run_kind: 'apply' | 'indicator_only' | null;
-				status: string;
-			};
-			if (run_id && run_kind) {
-				// Swap the optimistic state for the real run (badge + toast + survives nav).
-				activeRun.track(run_id, run_kind, projectStore.id);
+			if (r.started) {
 				// An ingest has a follow-up (indicators); a compute is the terminal step.
-				awaitingNext = run_kind === 'apply';
+				awaitingNext = r.started === 'apply';
+				return;
+			}
+			// Nothing launched — tell the user why (else Compute reads as a dead button).
+			awaitingNext = false;
+			if (r.reason === 'incomplete') {
+				toast.warning('Finish the project setup before computing indicators.');
 			} else {
-				// Nothing was launched — roll back the optimistic running state AND tell the
-				// user why. Without this, clicking Compute on an already-current (or
-				// config-incomplete) project read as a dead button: no run, no message.
-				activeRun.clear();
-				awaitingNext = false;
-				if (analysisStatus === 'incomplete') {
-					toast.warning('Finish the project setup before computing indicators.');
-				} else {
-					toast.success('Indicators are already up to date.');
-				}
+				toast.success('Indicators are already up to date.');
 			}
 		} finally {
 			posting = false;

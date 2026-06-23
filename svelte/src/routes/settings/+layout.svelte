@@ -7,9 +7,28 @@
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { cn } from '$lib/utils';
 	import { topbar } from '$lib/stores/topbar.svelte';
+	import { StatusPill } from '$lib/components/ui/status-pill';
 	import type { Snippet } from 'svelte';
 
 	let { children }: { children: Snippet } = $props();
+
+	// Draft autosave status — settings is the only place that edits the config
+	// draft, so the sync pill lives here (not the global top bar, where it would
+	// read "Changes saved" about nothing on every other route).
+	const syncVariant = $derived(
+		projectStore.syncStatus === 'synced'
+			? 'saved'
+			: projectStore.syncStatus === 'saving'
+				? 'working'
+				: 'error'
+	);
+	const syncLabel = $derived(
+		projectStore.syncStatus === 'synced'
+			? 'Changes saved'
+			: projectStore.syncStatus === 'saving'
+				? 'Autosaving…'
+				: 'Sync error'
+	);
 
 	// Settings edit the current project's draft — there must be one. With no
 	// project open (e.g. a deep-link before selecting), bounce to the root
@@ -94,6 +113,8 @@
 					</li>
 				{/each}
 			</ul>
+
+			<StatusPill variant={syncVariant} label={syncLabel} />
 		</div>
 	</nav>
 
