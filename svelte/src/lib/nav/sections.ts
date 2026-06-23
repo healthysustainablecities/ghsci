@@ -16,8 +16,8 @@ export type NavSection = {
 
 export const navSections: NavSection[] = [
 	{ href: '/explore', label: 'Explore', icon: Map, match: '/explore' },
-	{ href: '/results', label: 'Results', icon: BarChart3, match: '/results' },
 	{ href: '/indicators', label: 'Indicators', icon: Calculator, match: '/indicators' },
+	{ href: '/results', label: 'Results', icon: BarChart3, match: '/results' },
 	{ href: '/data', label: 'Data', icon: Database, match: '/data' },
 	{ href: '/settings/general', label: 'Settings', icon: Settings, match: '/settings' }
 ];

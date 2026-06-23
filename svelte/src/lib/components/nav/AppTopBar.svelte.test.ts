@@ -79,7 +79,7 @@ beforeEach(() => {
 test('renders the brand + every section link', async () => {
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(screen.getByRole('link', { name: 'GHSCI' })).toBeInTheDocument();
-	for (const label of ['Explore', 'Results', 'Indicators', 'Data', 'Settings']) {
+	for (const label of ['Explore', 'Indicators', 'Results', 'Data', 'Settings']) {
 		await expect.element(screen.getByRole('link', { name: label })).toBeInTheDocument();
 	}
 });
