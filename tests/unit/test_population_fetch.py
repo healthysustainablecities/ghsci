@@ -129,7 +129,7 @@ def test_fetch_worldpop_downloads_when_not_cached(
         dest.parent.mkdir(parents=True, exist_ok=True)
         write_population_raster(dest, **_COUNTRY_KW)
 
-    monkeypatch.setattr(pf, "_download_to_cache", fake_download)
+    monkeypatch.setattr(pf, "download_to_file", fake_download)
     spec = PopulationFetchSpec(provider="worldpop", year=2024, variant="constrained")
     out = _fetch_worldpop(spec, "ESP", _AOI, tmp_path / "c")
     assert out.exists()
@@ -147,7 +147,7 @@ def test_fetch_worldpop_clamps_year_to_variant_range(
         dest.parent.mkdir(parents=True, exist_ok=True)
         write_population_raster(dest, **_COUNTRY_KW)
 
-    monkeypatch.setattr(pf, "_download_to_cache", fake_download)
+    monkeypatch.setattr(pf, "download_to_file", fake_download)
     # Unconstrained covers 2000-2020; a 2030 request clamps to 2020.
     spec = PopulationFetchSpec(provider="worldpop", year=2030, variant="unconstrained")
     out = _fetch_worldpop(spec, "ESP", _AOI, tmp_path / "c")
@@ -263,7 +263,7 @@ def test_ghsl_tile_cached_tif_skips_download(
     """An already-extracted tile tif is a cache hit — no download."""
     calls: list[str] = []
     monkeypatch.setattr(
-        pf, "_download_to_cache", lambda url, *a, **k: calls.append(url) or True
+        pf, "download_to_file", lambda url, *a, **k: calls.append(url) or True
     )
     tif = tmp_path / "_src" / "ghsl_E2025_R7_C17.tif"
     tif.parent.mkdir(parents=True, exist_ok=True)
@@ -289,7 +289,7 @@ def test_ghsl_tile_force_refetch_bypasses_tif_and_zip_cache(
         _write_fake_ghsl_zip(dest, b"fresh-tif")
         return True
 
-    monkeypatch.setattr(pf, "_download_to_cache", fake_download)
+    monkeypatch.setattr(pf, "download_to_file", fake_download)
     src = tmp_path / "_src"
     src.mkdir(parents=True, exist_ok=True)
     (src / "ghsl_E2025_R7_C17.tif").write_bytes(b"stale-tif")
@@ -354,14 +354,14 @@ def test_ghsl_tile_extract_failure_leaves_no_part_file(
 
 
 @pytest.mark.unit
-def test_download_to_cache_happy_path_writes_file(tmp_path: Path) -> None:
+def testdownload_to_file_happy_path_writes_file(tmp_path: Path) -> None:
     import httpx
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=b"payload")
 
     dest = tmp_path / "file.tif"
-    ok = pf._download_to_cache(
+    ok = pf.download_to_file(
         "https://example.org/x.tif",
         dest,
         timeout_s=600.0,
@@ -374,7 +374,7 @@ def test_download_to_cache_happy_path_writes_file(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_download_to_cache_404_allow_missing_returns_false(tmp_path: Path) -> None:
+def testdownload_to_file_404_allow_missing_returns_false(tmp_path: Path) -> None:
     """The sparse GHSL tile grid 404s on ocean tiles; allow_missing swallows it."""
     import httpx
 
@@ -382,7 +382,7 @@ def test_download_to_cache_404_allow_missing_returns_false(tmp_path: Path) -> No
         return httpx.Response(404)
 
     dest = tmp_path / "ocean.tif"
-    result = pf._download_to_cache(
+    result = pf.download_to_file(
         "https://example.org/ocean_tile.zip",
         dest,
         timeout_s=600.0,
@@ -394,7 +394,7 @@ def test_download_to_cache_404_allow_missing_returns_false(tmp_path: Path) -> No
 
 
 @pytest.mark.unit
-def test_download_to_cache_follows_redirects(tmp_path: Path) -> None:
+def testdownload_to_file_follows_redirects(tmp_path: Path) -> None:
     """WorldPop / GHSL 30x-redirect to the actual file — follow_redirects must
     be on the Client."""
     import httpx
@@ -407,7 +407,7 @@ def test_download_to_cache_follows_redirects(tmp_path: Path) -> None:
         return httpx.Response(200, content=b"redirected-payload")
 
     dest = tmp_path / "file.tif"
-    ok = pf._download_to_cache(
+    ok = pf.download_to_file(
         "https://example.org/start",
         dest,
         timeout_s=600.0,
@@ -418,7 +418,7 @@ def test_download_to_cache_follows_redirects(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_download_to_cache_default_transport_retries_connect(
+def testdownload_to_file_default_transport_retries_connect(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The production default transport retries connection failures
@@ -442,7 +442,7 @@ def test_download_to_cache_default_transport_retries_connect(
     monkeypatch.setattr(httpx.Client, "__init__", spy_init)
 
     dest = tmp_path / "file.tif"
-    assert pf._download_to_cache("https://example.org/x.tif", dest, timeout_s=600.0)
+    assert pf.download_to_file("https://example.org/x.tif", dest, timeout_s=600.0)
     assert dest.read_bytes() == b"x"
     assert captured["retries"] == 3
     assert captured["follow_redirects"] is True
